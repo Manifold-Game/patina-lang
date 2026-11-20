@@ -506,3 +506,176 @@ fn a_long_session_collects_its_types_and_goes_on() {
     );
     assert_eq!(c.stop(), 0);
 }
+
+/// Rung 16's editor code in the editor [E1, E6]: a brush's settings hover as its Tool
+/// Options (a range as the type, the unit an angle shows in), a brush and a gizmo say
+/// what they are, completion offers a brush's own members, event and sandbox and none
+/// of them in a component, and formatting spaces a range type.
+#[test]
+fn a_brushs_settings_hover_as_options_and_its_members_complete() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("brushes");
+    let m = example_mod(&dir, "10-scatter-brush");
+    // The gizmo's component, from the door's example.
+    for f in ["hinge.pta", "locked_door.pta"] {
+        write(
+            &m,
+            &format!("scripts/{f}"),
+            &read(&format!("examples/scripts/01-door/{f}")),
+        );
+    }
+    let mut c = Client::start(Some(&engine), json!({}));
+    let strata = c.open(&m.join("scripts/strata.pta"));
+    let trees = c.open(&m.join("scripts/scatter_trees.pta"));
+    let gizmo = c.open(&m.join("scripts/hinge_gizmo.pta"));
+    let door = c.open(&m.join("scripts/locked_door.pta"));
+    c.drain();
+    for u in [&strata, &trees, &gizmo] {
+        let d = c.diagnostics(u);
+        assert!(errors(&d).is_empty(), "{u}: {d:#?}");
+    }
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+
+    // A setting with a range: the range is its type; its tooltip; the option it is.
+    let at = c.pos(&trees, "density: 0.0", 0, 1);
+    let h = md(&c.hover(&trees, at));
+    assert!(h.contains("let density: 0.0..0.2 = 0.02"), "{h}");
+    assert!(h.contains("trees per square metre"), "{h}");
+    assert!(
+        h.contains(
+            "An option of the brush, in the editor's Tool Options: a slider over `0.0..0.2`"
+        ),
+        "{h}"
+    );
+    // Where the code reads it, the same.
+    let at = c.pos(&trees, "density: density", 0, 10);
+    let h = md(&c.hover(&trees, at));
+    assert!(h.contains("let density: 0.0..0.2 = 0.02"), "{h}");
+    // An angle option shows in degrees in Tool Options.
+    let at = c.pos(&trees, "> max_slope", 0, 3);
+    let h = md(&c.hover(&trees, at));
+    assert!(h.contains("let max_slope: angle = 30deg"), "{h}");
+    assert!(h.contains("shown in degrees (°)"), "{h}");
+    // A whole-number range, in a `cell` brush.
+    let at = c.pos(&strata, "div thickness", 0, 5);
+    let h = md(&c.hover(&strata, at));
+    assert!(h.contains("let thickness: 1..8 = 3"), "{h}");
+    // A brush and a gizmo say what they are and where they run.
+    let at = c.pos(&trees, "brush ScatterTrees", 0, 7);
+    let h = md(&c.hover(&trees, at));
+    assert!(h.starts_with("```patina\nbrush ScatterTrees\n```"), "{h}");
+    assert!(h.contains("never in a player's game"), "{h}");
+    let at = c.pos(&gizmo, "gizmo for Hinge", 0, 11);
+    let h = md(&c.hover(&gizmo, at));
+    assert!(h.starts_with("```patina\ngizmo for Hinge\n```"), "{h}");
+    // A gizmo reads its component's settings by their bare names.
+    let at = c.pos(&gizmo, "to: open_angle", 0, 5);
+    let h = md(&c.hover(&gizmo, at));
+    assert!(h.contains("let open_angle: angle = 90deg"), "{h}");
+
+    // A stroke's area and the stroke's own members.
+    let original = c.text(&trees).to_string();
+    edit(
+        &mut c,
+        &trees,
+        "            let tree = random(from: trees)",
+        "            area.\n            let tree = random(from: trees)",
+    );
+    let got = labels(&c.completion(&trees, after(&c, &trees, "            area.")));
+    for want in ["scatter", "cells", "contains"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    edit(&mut c, &trees, "            area.\n", "            edit.\n");
+    let got = labels(&c.completion(&trees, after(&c, &trees, "            edit.")));
+    for want in ["set", "place", "clear", "get"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    // The world as the editor's sandbox has it: reads before the stroke, no changes.
+    edit(
+        &mut c,
+        &trees,
+        "            edit.\n",
+        "            world.\n",
+    );
+    let got = labels(&c.completion(&trees, after(&c, &trees, "            world.")));
+    for want in ["surface_at", "block_at"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    for refused in ["set_block", "spawn", "tell"] {
+        assert!(
+            !got.contains(&refused.to_string()),
+            "`{refused}` among {got:?}"
+        );
+    }
+    // Names: the stroke and the brush's settings; no gizmo's handles.
+    edit(&mut c, &trees, "            world.\n", "            ed\n");
+    let got = labels(&c.completion(&trees, after(&c, &trees, "            ed")));
+    for want in ["edit", "density", "trees", "world"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    assert!(!got.contains(&"handle".to_string()), "{got:?}");
+    // Events: a brush hears `stroke` alone.
+    c.change(&trees, &original);
+    edit(
+        &mut c,
+        &trees,
+        "    on stroke(area: BrushArea) {",
+        "    on \n\n    on stroke(area: BrushArea) {",
+    );
+    let got = labels(&c.completion(&trees, after(&c, &trees, "    on ")));
+    assert_eq!(got, ["stroke"]);
+    c.change(&trees, &original);
+
+    // A component is offered none of it: no stroke, no editor event, no surface.
+    let door_text = c.text(&door).to_string();
+    edit(
+        &mut c,
+        &door,
+        "        if player.inventory",
+        "        world.\n        if player.inventory",
+    );
+    let got = labels(&c.completion(&door, after(&c, &door, "        world.")));
+    assert!(got.contains(&"block_at".to_string()), "{got:?}");
+    assert!(!got.contains(&"surface_at".to_string()), "{got:?}");
+    edit(&mut c, &door, "        world.\n", "        ed\n");
+    let got = labels(&c.completion(&door, after(&c, &door, "        ed")));
+    for refused in ["edit", "handle"] {
+        assert!(
+            !got.contains(&refused.to_string()),
+            "`{refused}` among {got:?}"
+        );
+    }
+    c.change(&door, &door_text);
+    edit(
+        &mut c,
+        &door,
+        "    on use(other) {",
+        "    on \n\n    on use(other) {",
+    );
+    let got = labels(&c.completion(&door, after(&c, &door, "    on ")));
+    assert!(got.contains(&"use".to_string()), "{got:?}");
+    for refused in ["stroke", "draw"] {
+        assert!(
+            !got.contains(&refused.to_string()),
+            "`{refused}` among {got:?}"
+        );
+    }
+    c.change(&door, &door_text);
+
+    // Formatting: a range type's `..` touches its ends.
+    let text = c.text(&strata).to_string();
+    let messy = text
+        .replace("thickness: 1..8 = 3", "thickness:1 .. 8=3")
+        .replace("brush Strata {", "brush  Strata{");
+    assert_ne!(messy, text);
+    c.change(&strata, &messy);
+    let edits = c.request(
+        "textDocument/formatting",
+        json!({ "textDocument": { "uri": strata }, "options": { "tabSize": 4, "insertSpaces": true } }),
+    )["result"]
+        .clone();
+    let edits = edits.as_array().unwrap().clone();
+    c.apply(&strata, &edits);
+    assert_eq!(c.text(&strata), text);
+    assert_eq!(c.stop(), 0);
+}

@@ -242,6 +242,34 @@ fn editor_member(target: &str) -> Option<Holder> {
     }
 }
 
+/// The one event editor code of `holder` hears: a brush's `stroke`, a gizmo's
+/// `draw` [E2, E5]. No other code hears either; other code has none of its own.
+pub fn own_event(holder: Holder) -> Option<&'static str> {
+    match holder {
+        Holder::Brush => Some("stroke"),
+        Holder::Gizmo => Some("draw"),
+        _ => None,
+    }
+}
+
+/// Whether code of `holder` may call the host member `m`, by [`check`]'s rules:
+/// editor code's members only in their own kind of editor code (P0949), a brush
+/// only what the editor's sandbox has (P0958), a gizmo only what reads, draws or
+/// drags (P0950). What the language server offers there.
+pub fn may_call(holder: Holder, m: &crate::prelude::HostMember) -> bool {
+    let target = m.target.as_deref().unwrap_or_default();
+    if editor_member(target).is_some_and(|h| h != holder) {
+        return false;
+    }
+    match holder {
+        Holder::Brush => brush_may_call(target),
+        Holder::Gizmo => {
+            m.reads || GIZMO_DRAWS.contains(&target) || GIZMO_TARGETS.contains(&target)
+        }
+        _ => true,
+    }
+}
+
 /// The body rules above.
 pub fn check(
     components: &[ComponentSig],

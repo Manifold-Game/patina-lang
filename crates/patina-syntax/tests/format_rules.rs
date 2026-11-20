@@ -706,3 +706,13 @@ fn c02_a_strings_operations_are_spaced_as_members_and_calls() {
         "for p in key.split(by: \"/\") { n += p.length }\nlet up = key.last(5).uppercased\nif key.contains(\"harvest\") && !key.starts_with(\"x\") { f() }",
     ));
 }
+
+/// Rung 16's syntax [E1, E6]: a brush and a gizmo are spaced as a component is; a range
+/// as a setting's type touches its ends, a minus touches its number, `step` is spaced.
+#[test]
+fn a_brush_a_gizmo_and_range_settings_format() {
+    let messy = "brush  Tilt{\n    let tilt:- 1.0 .. 1.0=0.0\n    let turn : 0deg ..360deg   step 15deg = 90deg\n    let size: 1..8 step 1 = 3\n\n\n    fn cell(at: BlockPos ,now: Block)->Block? {\n        return none\n    }\n}\n\ngizmo   for Hinge {\n    on draw( selected: bool ) {\n        draw.label(\"{open_angle}\" , at: pivot.position)\n    }\n}\n";
+    let want = "brush Tilt {\n    let tilt: -1.0..1.0 = 0.0\n    let turn: 0deg..360deg step 15deg = 90deg\n    let size: 1..8 step 1 = 3\n\n    fn cell(at: BlockPos, now: Block) -> Block? {\n        return none\n    }\n}\n\ngizmo for Hinge {\n    on draw(selected: bool) {\n        draw.label(\"{open_angle}\", at: pivot.position)\n    }\n}\n";
+    assert_eq!(format(messy).unwrap(), want);
+    assert_eq!(format(want).unwrap(), want);
+}

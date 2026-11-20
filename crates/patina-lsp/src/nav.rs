@@ -7,8 +7,11 @@
 //! - **Hover** gives the type of what is under the cursor; for a name, its
 //!   declaration (`sync var clicks: int`, a function's signature) with its doc: the
 //!   `///` lines above it, as the checker reads them (spec C-L2), a setting's
-//!   end-of-line comment (E6), a host member's prelude lines. A type from a
-//!   dependency says its mod and version (X1). A range (`..`, `until`, `down_to`,
+//!   end-of-line comment (E6), a host member's prelude lines. A setting shows a
+//!   range as its type (`let density: 0.0..0.2 = 0.02`) and says the control it
+//!   gives: a brush's is an option in the editor's Tool Options, with its unit
+//!   (E6; rung 16). A brush and a gizmo say what they are and where they run (E1).
+//!   A type from a dependency says its mod and version (X1). A range (`..`, `until`, `down_to`,
 //!   with or without a `step`) says which way it counts and whether its end is
 //!   included (T4). A function's last parameter that takes any number of values
 //!   shows as declared (`values: ..int`, C12).
@@ -499,15 +502,7 @@ fn expr_sig(
             _ => (None, None),
         },
         ExprKind::Setting(i) => match comp.settings.get(*i) {
-            Some(s) => (
-                Some(format!(
-                    "let {}: {} = {}",
-                    s.name,
-                    s.ty.name(&cx),
-                    s.init_text
-                )),
-                s.tooltip.clone(),
-            ),
+            Some(s) => (Some(setting_sig(s, &cx)), setting_doc(comp, s)),
             None => (None, None),
         },
         ExprKind::Need(i) => match comp.needs.get(*i as usize) {
@@ -584,6 +579,84 @@ fn expr_sig(
         ExprKind::StrOp { op, .. } => (Some(op.signature().to_string()), Some(op.doc().into())),
         _ => (None, None),
     }
+}
+
+/// How an item of the mod is declared: `component Door`, `block Nightbloom`,
+/// `brush Strata`, `gizmo for Hinge` (a gizmo's name says it) [B1, E1].
+pub(crate) fn item_sig(c: &ComponentSig) -> String {
+    use patina_sema::items::Holder;
+    match c.holder {
+        Holder::Gizmo => c.name.clone(),
+        Holder::Brush => format!("brush {}", c.name),
+        Holder::Block => format!("block {}", c.name),
+        _ => format!("component {}", c.name),
+    }
+}
+
+/// An item's doc: its `///` lines; for editor code, also where it runs [E1, E5].
+fn item_doc(a: &Analysis, c: &ComponentSig) -> Option<String> {
+    let mut doc = member_doc(a, &c.file, c.name_range).unwrap_or_default();
+    let runs = if c.is_brush() {
+        "Editor code: it paints the world in the editor, never in a player's game. Its settings are its options in Tool Options."
+    } else if c.is_gizmo() {
+        "Editor code: it draws handles in the editor on every entity with the component, never in a player's game. It reads the component's settings and vars; a handle's drag sets a setting."
+    } else {
+        return (!doc.is_empty()).then_some(doc);
+    };
+    if !doc.is_empty() {
+        doc.push_str("\n\n");
+    }
+    doc.push_str(runs);
+    Some(doc)
+}
+
+/// A setting as declared: `let density: 0.0..0.2 = 0.02`. A range is its type as
+/// written, ends and step [E6].
+pub(crate) fn setting_sig(s: &patina_sema::items::SettingSig, cx: &dyn Names) -> String {
+    let ty = match &s.range {
+        Some(r) => r.text.clone(),
+        None => s.ty.name(cx),
+    };
+    format!("let {}: {ty} = {}", s.name, s.init_text)
+}
+
+/// A setting's doc: its tooltip (the comment at the end of its line), then the
+/// control it gives: a slider with its ends and notches for a range, and in a brush
+/// an option in the editor's Tool Options, an angle in degrees there [E6; rung 16].
+pub(crate) fn setting_doc(c: &ComponentSig, s: &patina_sema::items::SettingSig) -> Option<String> {
+    let mut doc = s.tooltip.clone().unwrap_or_default();
+    let place = if c.is_brush() {
+        "An option of the brush, in the editor's Tool Options"
+    } else if c.is_gizmo() {
+        // A gizmo reads its component's settings; the inspector edits them.
+        "A setting of the component, in the inspector"
+    } else {
+        "A setting, in the inspector"
+    };
+    let mut said = place.to_string();
+    if let Some(r) = &s.range {
+        said.push_str(&format!(
+            ": a slider over `{}`, which keeps the value inside",
+            r.text
+        ));
+    }
+    if c.is_brush() {
+        let unit = match s.ty {
+            Ty::Angle => Some("degrees (°)"),
+            Ty::Distance => Some("metres (m)"),
+            Ty::Time => Some("seconds (s)"),
+            _ => None,
+        };
+        if let Some(unit) = unit {
+            said.push_str(&format!(", shown in {unit}"));
+        }
+    }
+    said.push('.');
+    if !doc.is_empty() {
+        doc.push_str("\n\n");
+    }
+    doc.push_str(&said);
+    Some(doc)
 }
 
 pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names) -> String {
@@ -756,20 +829,13 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
         .filter(|c| c.file == rel && c.foreign.is_none())
     {
         if c.name_range == tok.range {
-            let word = if c.is_block() { "block" } else { "component" };
-            return Some((
-                format!("{word} {}", c.name),
-                member_doc(a, rel, c.name_range),
-            ));
+            return Some((item_sig(c), item_doc(a, c)));
         }
         if let Some(v) = c.vars.iter().find(|v| v.name_range == tok.range) {
             return Some((var_sig(v, &cx), member_doc(a, rel, v.name_range)));
         }
         if let Some(s) = c.settings.iter().find(|s| s.name_range == tok.range) {
-            return Some((
-                format!("let {}: {} = {}", s.name, s.ty.name(&cx), s.init_text),
-                s.tooltip.clone(),
-            ));
+            return Some((setting_sig(s, &cx), setting_doc(c, s)));
         }
         if let Some(f) = c
             .fns
@@ -801,11 +867,10 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
         .iter()
         .find(|c| c.name == name && (c.is_component() || c.is_block()))
     {
-        let word = if c.is_block() { "block" } else { "component" };
         let doc = (c.foreign.is_none())
             .then(|| member_doc(a, &c.file, c.name_range))
             .flatten();
-        return Some((format!("{word} {}", c.name), doc));
+        return Some((item_sig(c), doc));
     }
     if let Some(s) = a.prelude.structs.iter().find(|s| s.name == name) {
         let fields: Vec<String> = s

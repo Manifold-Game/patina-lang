@@ -4950,11 +4950,7 @@ fn handler_sig(
     let prelude = cx.prelude;
     // Editor code hears its own event, and only that; no other code hears either
     // [E2, E5].
-    let own = match sig.holder {
-        Holder::Brush => Some("stroke"),
-        Holder::Gizmo => Some("draw"),
-        _ => None,
-    };
+    let own = crate::editor::own_event(sig.holder);
     let heard: Vec<&str> = h.event().iter().map(|t| t.text.as_str()).collect();
     let heard = heard.join(".");
     if let Some(own) = own
@@ -4974,7 +4970,8 @@ fn handler_sig(
         diags.push(d);
         return None;
     }
-    if own.is_none() && (heard == "stroke" || heard == "draw") && h.request().is_none() {
+    let editors = [Holder::Brush, Holder::Gizmo].map(crate::editor::own_event);
+    if own.is_none() && editors.contains(&Some(heard.as_str())) && h.request().is_none() {
         diags.push(
             Diagnostic::error(
                 "P0942",

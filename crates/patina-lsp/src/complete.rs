@@ -10,12 +10,15 @@
 //! - **Members** by the receiver's type: a component's vars, settings and functions;
 //!   the host's members on a type (an entity's on a player's body), and the
 //!   components an entity can carry; a struct's fields and the functions an `extend`
-//!   gives it; a trait's functions; a list's.
+//!   gives it; a trait's functions; a list's. Only what the code at the cursor may
+//!   call: a brush's members (`edit`, `area.scatter`) in a brush, a gizmo's
+//!   (`handle`) in a gizmo, and in a brush only what the editor's sandbox has [E1].
 //! - **Cases** of an enum where the type is known: in a match arm, an argument, after
 //!   `==`, `!=` or `=`, after the enum's name (`Axis.`).
 //! - **Asset keys** from the catalog, of the kind the argument takes when it is known.
 //! - **Events** after `on`: the host's, and those of the components a component
-//!   needs (`hinge.opened`).
+//!   needs (`hinge.opened`); in editor code its one event (a brush's `stroke`, a
+//!   gizmo's `draw`), which no other code hears.
 //! - **Names** in scope: the body's locals declared above the cursor, the
 //!   component's members, the host's functions, the types.
 //! - **Signature help**: the call around the cursor, its parameters and which one
@@ -23,6 +26,8 @@
 
 use patina_db::Analysis;
 use patina_manifold::BodyRef;
+use patina_sema::items::Holder;
+use patina_sema::prelude::HostMember;
 use patina_sema::thir::StrOp;
 use patina_sema::{ComponentSig, Names, Ty};
 use serde_json::{Value, json};
@@ -220,8 +225,8 @@ fn in_comment_or_string(text: &str, at: usize) -> bool {
     quoted
 }
 
-/// The members a value of type `ty` has.
-pub fn members(a: &Analysis, ty: Ty) -> Vec<Item> {
+/// The members a value of type `ty` has, that code of `holder` may call.
+pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
     let cx = a.names();
     let mut out = Vec::new();
     let ty = ty.inner().unwrap_or(ty);
@@ -299,7 +304,12 @@ pub fn members(a: &Analysis, ty: Ty) -> Vec<Item> {
     // The host's members on the type, and on what it stands for: a player's body
     // and a placed thing are entities.
     let host = |r: Ty| r == ty || (r == Ty::Entity && ty.fits(Ty::Entity));
-    for m in a.prelude.members.iter().filter(|m| host(m.receiver)) {
+    for m in a
+        .prelude
+        .members
+        .iter()
+        .filter(|m| host(m.receiver) && may_call(holder, m))
+    {
         let k = match m.kind {
             patina_sema::prelude::MemberKind::Fn => kind::METHOD,
             patina_sema::prelude::MemberKind::Let => kind::PROPERTY,
@@ -332,12 +342,8 @@ fn component_members(a: &Analysis, c: &ComponentSig, out: &mut Vec<Item>) {
     }
     for s in &c.settings {
         out.push(
-            Item::new(
-                s.name.clone(),
-                kind::CONSTANT,
-                format!("let {}: {} = {}", s.name, s.ty.name(&cx), s.init_text),
-            )
-            .doc(s.tooltip.clone()),
+            Item::new(s.name.clone(), kind::CONSTANT, nav::setting_sig(s, &cx))
+                .doc(nav::setting_doc(c, s)),
         );
     }
     fns_of(a, c, out);
@@ -430,21 +436,54 @@ fn component_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a Compo
                     sf.blocks()
                         .find(|b| holds(b.range(), offset))
                         .and_then(|b| b.name())
+                })
+                .or_else(|| {
+                    sf.brushes()
+                        .find(|b| holds(b.range(), offset))
+                        .and_then(|b| b.name())
+                })
+                // A gizmo is named for its component (`gizmo for Hinge`): its
+                // signature's name is the component's, where it is written.
+                .or_else(|| {
+                    sf.gizmos()
+                        .find(|g| holds(g.range(), offset))
+                        .and_then(|g| g.target()?.name())
                 })?;
             a.components
                 .iter()
-                .find(|c| c.name == name.text && c.foreign.is_none())
+                .find(|c| c.file == rel && c.name_range == name.range && c.foreign.is_none())
         })
 }
 
+/// What holds the code at `offset` in `rel`: a component, a block, a brush, a
+/// gizmo. A component when no item holds it.
+pub fn holder_at(a: &Analysis, rel: &str, offset: u32) -> Holder {
+    component_at(a, rel, offset).map_or(Holder::Component, |c| c.holder)
+}
+
+/// Whether code of `holder` may call the host member `m`: the checker's rules
+/// (P0949, P0950, P0958), so completion never offers what it would refuse.
+fn may_call(holder: Holder, m: &HostMember) -> bool {
+    patina_sema::editor::may_call(holder, m)
+}
+
 /// The events a handler of the component around `offset` can hear: the host's, and
-/// those of the components it needs (`hinge.opened`).
+/// those of the components it needs (`hinge.opened`). Editor code hears its own
+/// event alone, and no other code hears it [E2, E5].
 pub fn events(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
     let cx = a.names();
+    let comp = component_at(a, rel, offset);
+    let own = patina_sema::editor::own_event(comp.map_or(Holder::Component, |c| c.holder));
+    let editors = [Holder::Brush, Holder::Gizmo].map(patina_sema::editor::own_event);
+    let hears = |name: &str| match own {
+        Some(own) => name == own,
+        None => !editors.contains(&Some(name)),
+    };
     let mut out: Vec<Item> = a
         .prelude
         .events
         .iter()
+        .filter(|e| hears(&e.name))
         .map(|e| {
             let params: Vec<String> = e
                 .params
@@ -459,7 +498,7 @@ pub fn events(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
             .doc(Some(e.doc.clone()))
         })
         .collect();
-    if let Some(c) = component_at(a, rel, offset) {
+    if let Some(c) = comp {
         for n in &c.needs {
             let Some(needed) = a.components.iter().find(|x| x.name == n.component) else {
                 continue;
@@ -509,7 +548,8 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
             ));
         }
     }
-    if let Some(c) = component_at(a, rel, offset) {
+    let comp = component_at(a, rel, offset);
+    if let Some(c) = comp {
         component_members(a, c, &mut out);
         // The host's functions on the component's entity, called bare
         // (`play_sound(…)`).
@@ -531,7 +571,8 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
             ));
         }
     }
-    for m in &a.prelude.globals {
+    let holder = comp.map_or(Holder::Component, |c| c.holder);
+    for m in a.prelude.globals.iter().filter(|m| may_call(holder, m)) {
         let k = match m.kind {
             patina_sema::prelude::MemberKind::Fn => kind::FUNCTION,
             patina_sema::prelude::MemberKind::Let => kind::VARIABLE,
