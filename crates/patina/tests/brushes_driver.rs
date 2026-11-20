@@ -68,11 +68,10 @@ fn a_build_of_a_mod_with_brushes_writes_its_extends() {
     let out = s.build(true, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
     // The manifest goes before the component, so the engine's watch reads a
-    // component whose manifest is there.
+    // component whose manifest is there. The shape ledger is a publish's (D09).
     assert_eq!(
         disk.take_written(),
         [
-            "mod/.patina/shapes.txt",
             "mod/contract.toml",
             "mod/mod.toml",
             "mod/brushes.component.wasm"

@@ -63,7 +63,6 @@ pub type HasHook = Box<dyn FnMut(&str, i64) -> bool>;
 /// (`patina.host.find_player`), by the handle.
 pub type PlayersHook = Box<dyn FnMut(i64) -> Option<(i64, i64, i64)>>;
 
-/// Conserved amounts as the engine keeps them [O7]: what each cell of the one
 /// The block a block's run is about, in a test [B2]: its properties by name, and
 /// the draws `random(in:)` gives, in order (none: each draw is its range's low
 /// end) [T4].
@@ -73,6 +72,7 @@ pub struct Cell {
     pub draws: std::collections::VecDeque<i64>,
 }
 
+/// Conserved amounts as the engine keeps them [O7]: what each cell of the one
 /// entity holds, by its path (`balance`, `listings/7`), and what runs hold, by
 /// handle (from 1). A run is balanced when it ends holding nothing.
 #[derive(Clone, Debug, Default)]

@@ -1,5 +1,5 @@
 {
-  "unresolved_chains": 217,
+  "unresolved_chains": 226,
   "names": [
     {
       "name": "event brain.activity_changed",
@@ -586,12 +586,11 @@
     {
       "name": "Entity.model",
       "kind": "member",
-      "uses": 3,
+      "uses": 2,
       "in_scripts": true,
       "files": [
         "examples/decisions/C7/01-through-entity.decided.pta",
-        "examples/scripts/01-door/hinge.pta",
-        "examples/scripts/10-scatter-brush/hinge_gizmo.pta"
+        "examples/scripts/01-door/hinge.pta"
       ]
     },
     {
@@ -1277,7 +1276,7 @@
     {
       "name": "Holder",
       "kind": "type",
-      "uses": 1,
+      "uses": 3,
       "in_scripts": true,
       "files": [
         "examples/scripts/11-questbook/questbook.pta"
@@ -1441,7 +1440,7 @@
     {
       "name": "Player",
       "kind": "type",
-      "uses": 47,
+      "uses": 49,
       "in_scripts": true,
       "files": [
         "examples/decisions/A1/01-value-fails-error.decided.pta",
