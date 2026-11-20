@@ -14,7 +14,10 @@ language server's milestone 2, against engine `6d2df9a353`) did the same. Batch 
 (`batch/2026-11-19c`: the compiler's data defects, brain hooks' declarations and rung 16,
 against engine `cabf7f86c3` and Enki `fc8cd2b`) did the same. Batch D
 (`batch/2026-11-20d`: lang-core-2's lists, maps and kept things, and rung 18's gizmos up
-to the host, against engine bulk-5 `49143d361c`) did the same.
+to the host, against engine bulk-5 `49143d361c`) did the same. Batch F
+(`batch/2026-11-20f`: lang-core-3b's `wait until` rechecked on change, blocks-1 and
+creatures-1, against the slice `7dca445032`) did the same, and ticked what earlier batches
+built but left unticked.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -27,17 +30,17 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 334 decided entries; 40 of the 91 sketchbook IDs (44%) have a part not built; 7 entries still open; 8 provisional calls | maps' entity keys (C03), then the rest by section |
-| 2 | Every engine call reachable or left out on purpose | open | 71 of 146 members reachable (49%), 23 used by the glue only, 9 left out on purpose, 43 not; 25 of 55 events handled (45%) | write the left-out list and a test that holds it |
+| 1 | Every decision built or cut | open | 334 decided entries; 40 of the 91 sketchbook IDs (44%) have a part not built; 6 entries still open; the built rules' PROVISIONAL calls are marked in decisions.md, owner to confirm | maps' entity keys (C03), then the rest by section |
+| 2 | Every engine call reachable or left out on purpose | open | 74 of 146 members reachable (51%), 23 used by the glue only, 9 left out on purpose, 40 not; 31 of 55 events handled (56%) | write the left-out list and a test that holds it |
 | 3 | The base library in Patina, no stand-ins | open | 0 Patina files in the base library; 7 of 12 example folders build on 12 stand-in scripts and 3 prelude stand-ins | spec the base library (backlog 10) |
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
-| 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D) | completion in data files; the studio connection |
+| 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F) | completion in data files; the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | open | no reference; the draft grammar stops at rung 7; no change policy | write the reference from decisions.md |
 
-The checklist below holds 149 items: 34 done, 115 not (59 of them under criterion 1).
+The checklist below holds 149 items: 44 done, 105 not (50 of them under criterion 1).
 
-The ladder after batch D ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
+The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
 to the editor's kernel (rung 18), which no host calls yet. `nowait.pta` is a comparison
 now (rung 17: `03-minigame/compare/`, on rung 1 alone), the option M2 rejected.
@@ -152,17 +155,24 @@ delegation") aren't in the 91.
 
 **Blocks**
 - [ ] A block's states look different: per-state models, light and drops (B2,
-  dec:815-823). Engine E14.
+  dec:815-823). Engine E14 (blocks-1 ask E6; no compiler work).
 - [ ] Block timers counted in ticks (`20t`); an interval felt when its setting changes
-  (B4, dec:864-872). Engine E10.
-- [ ] A failed block run undone alone and said once with a count (dec:873-877). Engine;
-  FL D06, in progress (defects-d).
-- [ ] Reading another block's properties (B6, dec:900-902). FL C23, s11 §11.
-- [ ] `world.can_edit`, `world.break_block`, `wait world.fill` (B6, dec:911-917). Not
-  bound.
-- [ ] `Loot.roll` and `world.drop` (B7, dec:938-945). Not bound.
+  (B4, dec:864-872). Engine E10 (blocks-1 asks E4, E5).
+- [x] A failed block run undone alone and said once with a count (dec:873-877). blocks-1
+  `70c1b1b` (batch F), on the engine's D06 `handled-parts`: each cell of a timer's or
+  catch-up's record runs alone, and the feed says a repeat once with a count.
+- [x] Reading another block's properties (B6, dec:900-902). FL C23. blocks-1 `70c1b1b`
+  (batch F): `world.block_at(p, as: @kind)`, typed by the kind's definition, the mod's own
+  or a dependency's (PROVISIONAL).
+- [ ] `world.can_edit`, `world.break_block`, `wait world.fill` (B6, dec:911-917).
+  blocks-1 `0c9319b` (batch F): `world.can_edit` and `world.break_block`. `wait
+  world.fill` waits on the engine (blocks-1 ask E1).
+- [ ] `Loot.roll` and `world.drop` (B7, dec:938-945). blocks-1 `0c9319b` (batch F):
+  `world.drop`. `Loot.roll` waits on the engine (blocks-1 ask E2).
 - [ ] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
-  dec:843-849). FL C23; `blocks_check.rs:194-234` asserts the refusals.
+  dec:843-849). FL C23. blocks-1 `70c1b1b` (batch F): the three events, by `by:` the
+  player who did it (PROVISIONAL). `needs` on a block waits on the engine (blocks-1 ask
+  E3).
 
 **Creatures**
 - [ ] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
@@ -196,7 +206,9 @@ delegation") aren't in the 91.
   swap of a provider and its dependents at reload (X6, dec:1397-1405, 1490-1494). FL C15.
 - [ ] A handler of another mod's `pub event` checked against `[deps]` (dec:49-52):
   recorded, not built.
-- [ ] A mod plays only its own sounds or a dependency's (dec:1424-1425). Engine; FL D40.
+- [x] A mod plays only its own sounds or a dependency's (dec:1424-1425). FL D40: engine
+  defects-b `d8715aeaec`; another mod's sound is refused at the call
+  (`other("not-a-dependency")`).
 - [ ] One call for a list of things (`call-each`) and a bulk read of one value from many
   entities (dec:1472-1481): decided to build after the ladder.
 
@@ -206,20 +218,23 @@ delegation") aren't in the 91.
   player's game (q7); a stroke's cost is in Enki's commit answer, and showing it is the
   studio's (criterion 5).
 - [ ] A brush's own `fn mask` (E3, dec:1512-1515). FL C32 (P0953).
-- [ ] Gizmos (E5, dec:1520-1524). Rung 18 compiles a gizmo to the editor's kernel
-  (`9552963`, batch D) and the engine's half is built (E5, E6, E9 in bulk-5); no host
-  calls the kernel: the owner put gizmos with the Manifold Studio (2026-11-19).
+- [x] Gizmos (E5, dec:1520-1524), up to the host. Rung 18 compiles a gizmo to the
+  editor's kernel (`9552963`, batch D) and the engine's half is built (E5, E6, E9 in
+  bulk-5). No host calls the kernel yet: the owner put gizmos with the Manifold Studio
+  (2026-11-19), so the compiler stops at that boundary and the host is the studio's
+  (criterion 5).
 
 **Quests, saved state and debugging**
 - [ ] A trait-typed data field takes its structs from dependencies too (Q2,
   dec:1593-1595). Waits on the engine (s13 §10, E-later-1).
 - [ ] `was` for struct names and for quest tasks; an alias for a renamed id (Q7,
   dec:1578-1584). FL C21, lim:276-284.
-- [ ] Persist versions per release: one ledger row per published release, live state
+- [x] Persist versions per release: one ledger row per published release, live state
   carried by field name in a development session, `upgrade(old)` typed against released
-  shapes (dec:1656-1661). FL D09 + D10 (in the final list's top five). D09 is built
-  (defects-c `2293082`, engine E1, batch C); D10, a renamed or new component keeping its
-  values, is the engine's and open.
+  shapes (dec:1656-1661). FL D09: defects-c `2293082`, engine E1 (batch C). A world
+  component's draft carried into the next draft (batch D's gap) is fixed on the engine's
+  `patina/draft-nested-migration`, not merged yet. D10, a renamed or new component
+  keeping its values, is the engine's and open.
 - [ ] `upgrade(old)` across parts and for enums; an enum case renamed keeps its values
   (O5, dec:1662-1672). FL C21 (`variants_were` is always empty, `decls.rs:873`).
 - [ ] `patina publish --strip-debug` (dec:1758-1759).
@@ -230,16 +245,22 @@ delegation") aren't in the 91.
 - [ ] Screens whose subject is a block.
 - [ ] Countdowns on screen.
 - [ ] A `pub fn` that limits which mods may call it.
-- [ ] What `on settings_changed` hands its handler.
+- [x] What `on settings_changed` hands its handler: `why: SettingsChange` (lang-core-3
+  I8, batch E; PROVISIONAL, owner to confirm, the alternative also hands which settings
+  changed).
 - [ ] Conveyors, as an engine-backed base behaviour.
 
 **Provisional calls waiting for the owner** (`OWNER-QUEUE.md` in the review folder)
 - [ ] Rung 17: `after(…, then:)` stays out and the compiler explains M2 at the line (B,
   taken provisionally).
-- [ ] A keyword-named parameter gets a separate inner name (`for length: time`; D62).
-- [ ] In `wait x ?? y` and `try x ?? y`, `??` applies to what the wait gives (D63).
-- [ ] A removed quest is retired, not removed (D19); claims read both the player's and the
-  party's book (D60a).
+- [x] A keyword-named parameter gets a separate inner name (`for length: time`; D62).
+  Built: defects-c `ad4aa0d` (batch C), P0225 for a keyword label with no name;
+  PROVISIONAL in decisions.md, owner to confirm.
+- [x] In `wait x ?? y` and `try x ?? y`, `??` applies to what the wait gives (D63).
+  Built: defects-c `ad4aa0d` (batch C); PROVISIONAL in decisions.md, owner to confirm.
+- [x] A removed quest is retired, not removed (D19); claims read both the player's and the
+  party's book (D60a). Built: defects-c `1d09dea` (batch C); PROVISIONAL in decisions.md,
+  owner to confirm.
 - [ ] The formatter's rules R1 (three labels go one per line) and R2 (align `else =>`).
 - [ ] The string functions' names (`stdlib/strings`, FL C02).
 
@@ -257,34 +278,38 @@ Counted by reading the code paths at `0600940`, not by running them:
 | Kind | Members | Reachable | Glue only | Not reached | Events | Handled |
 |---|---|---|---|---|---|---|
 | Amount | 13 | 11 | 1 | 1 | 0 | – |
-| Block | 10 | 4 | 3 | 3 | 10 | 7 |
+| Block | 10 | 4 | 3 | 3 | 10 | 10 |
 | Brain | 14 | 12 | 0 | 2 | 0 | – |
 | Client | 6 | 2 | 0 | 4 | 0 | – |
 | Data | 3 | 2 | 0 | 1 | 0 | – |
 | Diagnostics | 5 | 1 | 4 | 0 | 0 | – |
-| Entity | 35 | 18 | 6 | 11 | 27 | 12 |
+| Entity | 35 | 18 | 6 | 11 | 27 | 13 |
 | Events | 3 | 0 | 2 | 1 | 0 | – |
 | Inventory | 4 | 2 | 2 | 0 | 0 | – |
 | Player | 7 | 5 | 0 | 2 | 0 | – |
 | Reaction | 8 | 4 | 0 | 4 | 0 | – |
 | Screen | 6 | 0 | 0 | 6 | 2 | 1 |
 | Team | 5 | 1 | 0 | 4 | 4 | 2 |
-| World | 27 | 9 | 5 | 13 | 12 | 3 |
-| **Total** | **146** | **71 (49%)** | **23 (16%)** | **52 (36%)** | **55** | **25 (45%)** |
+| World | 27 | 12 | 5 | 10 | 12 | 5 |
+| **Total** | **146** | **74 (51%)** | **23 (16%)** | **49 (34%)** | **55** | **31 (56%)** |
 
 "Glue only" members are plumbing the compiled code calls for a script's construct
 (`Diagnostics.enter`, `Entity.reserve_ids`, `Inventory.layout`…), not names a script
-writes. Of the 52 members not reached, 9 are left out on purpose with a written reason,
-15 are decided and not built, and 28 have no source either way (creatures-1 reached
+writes. Of the 49 members not reached, 9 are left out on purpose with a written reason,
+13 are decided and not built, and 27 have no source either way (creatures-1 reached
 `Brain.activity`, `target`, `keep_awake` and `raise_event`, and left out `hold_look` and
-`pause_path`). All 6 exports are produced
+`pause_path`; blocks-1 reached `World.can_edit` and `break_block` and handles the
+`Block.placed`, `broken` and `neighbour_changed` events; rung 16 reached
+`World.surface_at` (batch C) and lang-core-3 handles `World.dawn`, `dusk` and
+`Entity.settings_changed` (batch E), counted in batch F). All 6 exports are produced
 and 2 of the 3 client resources are read (`camera_view` is not). Two counting notes:
 `Entity.request` and `Screen.request` are one engine event counted twice, and so are
 `Entity.screen_closed` and `Screen.closed`.
 
 **Keeping it true**
-- [ ] A written left-out list: each member and event not reached, with why. None exists;
-  `docs/host-api.md` is the place.
+- [ ] A written left-out list: each member and event not reached, with why.
+  `docs/host-api.md` has one since creatures-1 (`4117300`), with the brain's two members
+  only.
 - [ ] A test that reads `host.json` and fails on a member or event neither bound nor on
   the left-out list, so a new engine call can't go unnoticed.
 - [ ] Every prelude target checked against `host.json`: `Entity.turn_part` and
@@ -308,9 +333,12 @@ and 2 of the 3 client resources are read (`camera_view` is not). Two counting no
   add first (ask E1).
 - [ ] `World.can_edit`, `break_block` (B6); `World.open`, `reopen`, `close`, `of_kind` and
   the events `opened`, `closing`, `closed` (O8: `realm.open_world`, `experience.worlds`);
-  `World.dawn` (A8).
-- [ ] `Block.placed`, `broken`, `neighbour_changed` (B3).
+  `World.dawn` (A8). `can_edit` and `break_block` are reached (blocks-1 `0c9319b`, batch
+  F) and `dawn` handled (lang-core-3, batch E); O8's are not.
+- [x] `Block.placed`, `broken`, `neighbour_changed` (B3). blocks-1 `70c1b1b` (batch F).
 - [ ] `Entity.settings_changed`, `equipped`, `unequipped` (dec:66-71; O6).
+  `settings_changed` is handled (lang-core-3, batch E); `equipped` and `unequipped` wait
+  for item behaviour (O6).
 
 **No source either way: bind, or list as left out**
 - [ ] Entity: `apply_effect`, `damage`, `heal`, `emit`, `motion`, `play_effect`,
@@ -320,7 +348,8 @@ and 2 of the 3 client resources are read (`camera_view` is not). Two counting no
   and `target_changed`.
 - [ ] World: `info`, `send_entity`, `send_player`, `downtime`, `seed`, `surface_at`,
   `set_time_of_day`; events `dusk`, `edit_refused`, `overflow`, `player_changed_realm`,
-  `player_changed_space`.
+  `player_changed_space`. `surface_at` is reached (brush code, rung 16, batch C) and
+  `dusk` handled (lang-core-3, batch E).
 - [ ] Team: `create`, `disband`, `join`, `leave`; events `created`, `disbanded`.
 - [x] Brain: `hold_look`, `pause_path`, `raise_event`. creatures-1: `raise_event` is how a
   brain hears an `Event([Script("name")])` (`c025b22`); `hold_look` and `pause_path` are
@@ -421,7 +450,9 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
 - [x] Completion and signature help in scripts (Q2, dec:1551-1552): members by the
   receiver's type, cases, asset keys by kind, events after `on`, names; the string
   operations too (batch B). tools-lsp-2 `e522f16`; lists' and maps' operations, and a
-  gizmo's names as rung 18 checks them (batch D).
+  gizmo's names as rung 18 checks them (batch D); a block's events by their short names,
+  a block read `as:` a type, `world.block_at`'s two forms, the brain's members and events
+  through its need, and host calls' defaults (batch F).
 - [ ] Completion in data files (Q2, dec:1551-1552): it needs an error-tolerant read of a
   file being typed. Hover and definition in data and screen files are built (tools-lsp-2
   `e522f16`).
