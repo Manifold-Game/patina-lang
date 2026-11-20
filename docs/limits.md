@@ -389,8 +389,10 @@ Limits are for each mod, each tick:
 - A `unique struct` of plain values is kept in flight and in a map's entry, not in a
   plain `var` (P0407): nothing takes it out of one. `destroy()` spends one; one that
   holds an item stack or coins isn't destroyed (P0727).
-- A struct in a map holds at most one item stack. An amount can't be a struct's
-  field yet.
+- A struct whose fields hold coins or item stacks is kept in flight and in a map's
+  entry, not in a plain `var` or a list. In a map, each such field is in a cell of its
+  own, named after the var, the key and the field (`sales/7/price`); a struct with one
+  keeps it in the entry's cell (`sales/7`).
 - `split` of coins the run holds can't fail; asking for more than it holds fails the
   run: "`payment` holds 50 coins and can't give 51." `split` of a var can fail
   (`AmountError`), and must be handled.

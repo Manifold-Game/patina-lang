@@ -337,3 +337,56 @@ fn a_generic_function_takes_only_a_struct_offering_its_trait() {
     let b = build(&backend, &[("board.pta", &src)]);
     assert_eq!(first_error(&b).0, "P0423", "{:#?}", b.diagnostics);
 }
+
+// ---- I5: an amount as a struct's field; more than one stack in a struct ---------------
+
+const SALES: &str = "pub amount Coins
+
+struct Sale {
+    price: Coins
+    item: ItemStack
+    extra: ItemStack
+    n: int
+}
+
+component Shop {
+    var sales: [int: Sale] = [:]
+
+    pub fn list(id: int, item: ItemStack, extra: ItemStack, n: int) {
+        sales[id] = Sale(price: Coins.mint(n, reason: \"test\"), item: item, extra: extra, n: n)
+    }
+
+    pub fn close(id: int, to: Player) {
+        let s = sales.remove(id) ?? return
+        s.price.burn(\"sold\")
+        to.receive(s.item)
+        to.receive(s.extra)
+    }
+}
+";
+
+/// A struct with coins and two stacks is kept in a map: each in a cell of its own,
+/// named after the var, the key and the field.
+#[test]
+fn a_struct_with_coins_and_two_stacks_is_kept_in_a_map() {
+    let Some(backend) = backend() else { return };
+    let b = build(&backend, &[("shop.pta", SALES)]);
+    let errs: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errs.is_empty(), "{errs:#?}");
+    let linked = linked(b);
+    // Each cell's name ends with its field's.
+    for cell in ["/price", "/item", "/extra"] {
+        assert!(
+            linked.pir.data.iter().any(|d| d == cell.as_bytes()),
+            "no `{cell}` cell"
+        );
+    }
+    // Put in, each in its cell; taken out, each from its cell.
+    for (f, op) in [
+        ("Shop.list", "patina.amount.put_at("),
+        ("Shop.close", "patina.amount.take("),
+    ] {
+        let text = patina_ir::print::function(linked.pir.function(f).unwrap());
+        assert_eq!(text.matches(op).count(), 3, "{text}");
+    }
+}

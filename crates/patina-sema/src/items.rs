@@ -3515,9 +3515,9 @@ fn synced_value_ok(ty: Ty) -> bool {
 }
 
 /// What a map's value may be in this compiler: what a saved record's field may be,
-/// a player, an item stack or an amount, or a struct of those holding at most one
-/// stack or amount. A unique value in a map is kept in a cell of the map's own for
-/// its key, and a key has one cell [A5, A6].
+/// a player, an item stack or an amount, or a struct of those. A unique value in a
+/// map is kept in a cell of the map's own for its key; a struct holding more than
+/// one keeps each in a cell for its key and field [A5, A6; lang-core-4].
 fn map_value_ok(ty: Ty) -> bool {
     let field_ok = |t: Ty| match t {
         // A string, in a map's value or a record kept in one [rung 13, after stage 6].
@@ -3530,14 +3530,13 @@ fn map_value_ok(ty: Ty) -> bool {
         Ty::Thing(_) => true,
         other => record_field_ok(other),
     };
+    // A struct may hold several unique values: each is kept in a cell of the entry's
+    // own, named after its field [A6; lang-core-4].
     match ty {
-        Ty::Struct(s) => {
-            s.fields.iter().filter(|(_, f)| f.is_unique()).count() <= 1
-                && s.fields.iter().all(|(_, f)| match f {
-                    Ty::Struct(_) => !f.is_unique() && record_field_ok(*f),
-                    other => field_ok(*other),
-                })
-        }
+        Ty::Struct(s) => s.fields.iter().all(|(_, f)| match f {
+            Ty::Struct(_) => !f.is_unique() && record_field_ok(*f),
+            other => field_ok(*other),
+        }),
         other => field_ok(other),
     }
 }

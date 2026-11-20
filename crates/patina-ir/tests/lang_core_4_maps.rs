@@ -208,3 +208,112 @@ component Post {
 ";
     assert_eq!(codes(holds).first().copied(), Some("P0727"));
 }
+
+// ---- I5: amounts as a struct's fields ---------------------------------------------------
+
+const DEALS: &str = "pub amount Coins
+pub amount Gems
+
+struct Deal {
+    price: Coins
+    fee: Gems
+    n: int
+}
+
+struct Lot {
+    price: Coins
+}
+
+component House {
+    var deals: [int: Deal] = [:]
+    var lots: [int: Lot] = [:]
+    var got = 0
+
+    pub fn open(id: int, n: int) {
+        deals[id] = Deal(price: Coins.mint(n, reason: \"test\"), fee: Gems.mint(2, reason: \"test\"), n: 1)
+        lots[id] = Lot(price: Coins.mint(n * 2, reason: \"test\"))
+    }
+
+    pub fn close(id: int) {
+        let d = deals.remove(id) ?? return
+        got = d.price.value * 10 + d.fee.value + d.n * 1000
+        d.price.burn(\"out\")
+        d.fee.burn(\"out\")
+        let l = lots.remove(id) ?? return
+        got = got * 100 + l.price.value
+        l.price.burn(\"out\")
+    }
+}
+";
+
+/// Each amount of a map entry's struct is in a cell of its own, named after the var,
+/// the key and the field; a struct with one is kept in the entry's cell, as a stack
+/// is [A5, A6].
+#[test]
+fn each_amount_of_an_entry_is_in_its_own_cell() {
+    assert_eq!(codes(DEALS), Vec::<&str>::new());
+    let c = compile(DEALS);
+    let mut w = World::new(&c);
+    w.call("House.open", &[Val::I64(7), Val::I64(4)]).unwrap();
+    let cells = &w.m.host.amounts.cells;
+    assert_eq!(cells.get("deals/7/price"), Some(&4));
+    assert_eq!(cells.get("deals/7/fee"), Some(&2));
+    assert_eq!(
+        cells.get("lots/7"),
+        Some(&8),
+        "one amount: the entry's cell"
+    );
+    assert_eq!(w.m.host.amounts.holding(), 0, "the run holds nothing");
+    // Put where one is: the run fails at the line, losing nothing.
+    let again = w.call("House.open", &[Val::I64(7), Val::I64(1)]);
+    assert!(
+        matches!(&again, Err(patina_interp::Trap::Fault { reason, .. }) if reason == "`deals[id]` already holds a deal: putting another there would lose it."),
+        "{again:?}"
+    );
+    let mut w = World::new(&c);
+    w.call("House.open", &[Val::I64(7), Val::I64(4)]).unwrap();
+    w.call("House.close", &[Val::I64(7)]).unwrap();
+    assert_eq!(w.int("House", "got"), 104_208);
+    assert!(
+        w.m.host.amounts.cells.is_empty(),
+        "taken out with the entry"
+    );
+    assert_eq!(w.m.host.amounts.holding(), 0);
+}
+
+#[test]
+fn a_struct_s_amounts_are_held_as_coins_are() {
+    let with = |body: &str| {
+        format!(
+            "pub amount Coins
+
+struct Lot {{
+    price: Coins
+    n: int
+}}
+
+component House {{
+    pub fn go() {{
+{body}
+    }}
+}}
+"
+        )
+    };
+    // Its field taken out and spent: the struct is spent.
+    let spent = with(
+        "        let l = Lot(price: Coins.mint(1, reason: \"t\"), n: 1)\n        l.price.burn(\"out\")",
+    );
+    assert_eq!(codes(&spent), Vec::<&str>::new());
+    // Copied: used after it was handed over.
+    let twice = with(
+        "        let l = Lot(price: Coins.mint(1, reason: \"t\"), n: 1)\n        l.price.burn(\"a\")\n        l.price.burn(\"b\")",
+    );
+    assert_eq!(codes(&twice), ["P0721"]);
+    // Never spent: it would vanish.
+    let lost = with("        let l = Lot(price: Coins.mint(1, reason: \"t\"), n: 1)");
+    assert!(
+        !codes(&lost).is_empty(),
+        "unspent coins in a struct are an error"
+    );
+}

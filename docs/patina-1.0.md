@@ -41,7 +41,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (321 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
 
-The checklist below holds 149 items: 53 done, 96 not (46 of them under criterion 1).
+The checklist below holds 149 items: 54 done, 95 not (45 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -88,8 +88,9 @@ delegation") aren't in the 91.
 - [x] `unique struct` and `destroy()` (A6, dec:613-619). lang-core-4 (I2): kept in
   flight and in a map's entry, not in a plain `var`; one holding a stack or coins isn't
   destroyed (P0727).
-- [ ] An amount as a struct's field, and more than one stack in a struct (A6, dec:671-673).
-  FL C25, lim:215-216.
+- [x] An amount as a struct's field, and more than one stack in a struct (A6, dec:671-673).
+  lang-core-4 (I5): in flight and in a map's entry, each in a cell of its own
+  (`sales/7/price`); not in a plain `var`.
 - [x] `fn min(values: ..int)`: a parameter taking any number of values (C12, dec:152),
   and `min`/`max` of two or more. lang-core-1 `5bc37ee` (batch A); on the mod's own
   components' and structs' functions.

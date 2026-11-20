@@ -513,22 +513,25 @@ fn cell_of(t: ValTy) -> (MemTy, ValTy) {
     }
 }
 
-/// Where the one unique part of a map's value is among its flat values, its type,
-/// and the field it is when the value is a struct [A5, A6].
-fn unique_part(ty: Ty) -> Option<(usize, Ty, Option<String>)> {
+/// Where each unique part of a map's value is among its flat values, its type, and
+/// the field it is when the value is a struct [A5, A6]. A struct's unique fields
+/// are each a part of their own (lang-core-4); a unique struct of plain values has
+/// none, the checker alone conserving it.
+fn unique_parts(ty: Ty) -> Vec<(usize, Ty, Option<String>)> {
     match ty {
         Ty::Struct(s) => {
+            let mut parts = Vec::new();
             let mut at = 0;
             for (name, t) in &s.fields {
-                if let Some((o, leaf, _)) = unique_part(*t) {
-                    return Some((at + o, leaf, Some(name.clone())));
+                for (o, leaf, _) in unique_parts(*t) {
+                    parts.push((at + o, leaf, Some(name.clone())));
                 }
                 at += flat(*t).len();
             }
-            None
+            parts
         }
-        t if t.is_unique() => Some((0, t, None)),
-        _ => None,
+        t if t.is_unique() => vec![(0, t, None)],
+        _ => Vec::new(),
     }
 }
 
@@ -1385,10 +1388,14 @@ impl Lw<'_> {
     }
 
     /// The cell a map entry's unique part is kept in, `listings/7`, as text the
-    /// run makes [A5].
-    fn entry_cell(&mut self, var: usize, key: Operand) -> (Operand, Operand) {
+    /// run makes [A5]. When the entry's struct holds more than one, each field's is
+    /// its own, `listings/7/price` (lang-core-4).
+    fn entry_cell(&mut self, var: usize, key: Operand, field: Option<&str>) -> (Operand, Operand) {
         let name = self.var_name(var);
-        let pieces = vec![self.words(&format!("{name}/")), self.int_text(key)];
+        let mut pieces = vec![self.words(&format!("{name}/")), self.int_text(key)];
+        if let Some(f) = field {
+            pieces.push(self.words(&format!("/{f}")));
+        }
         let t = self.text_of(pieces);
         (t[0].clone(), t[1].clone())
     }
@@ -1414,7 +1421,9 @@ impl Lw<'_> {
         // A value that is one of a kind goes into the entry's cell, and its row
         // shows it (its kind and count) without holding it. Putting one where one
         // is would lose it: the run fails at the line (Q8).
-        if let Some((off, leaf, field)) = unique_part(ty) {
+        let parts = unique_parts(ty);
+        let own_cells = parts.len() > 1;
+        if let Some((_, leaf, field)) = parts.first().cloned() {
             let (m, (k_text, range)) = (self.var_name(var), said);
             let reason = match (leaf, field) {
                 // Coins are a quantity: "already holds coins".
@@ -1428,20 +1437,25 @@ impl Lw<'_> {
                 (_, field) => format!(
                     "`{m}[{k_text}]` already holds {}: putting another there would lose {}.",
                     self.a_named(ty),
-                    field.map_or("it".to_string(), |f| format!("its {f}"))
+                    field
+                        .filter(|_| !own_cells)
+                        .map_or("it".to_string(), |f| format!("its {f}"))
                 ),
             };
             self.fault_if(there.clone(), reason, range);
-            let (p, len) = self.entry_cell(var, k.clone());
-            if let Some(held) = value.get(off).cloned() {
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::PutAt {
-                        component: self.component.to_string(),
-                    },
-                    args: vec![Operand::Local(SELF_ID), p, len, held],
-                    results: vec![],
-                });
-                value[off] = Operand::I32(0);
+            for (off, _, field) in &parts {
+                let field = field.as_deref().filter(|_| own_cells);
+                let (p, len) = self.entry_cell(var, k.clone(), field);
+                if let Some(held) = value.get(*off).cloned() {
+                    self.emit(Inst::Amount {
+                        op: crate::AmountInst::PutAt {
+                            component: self.component.to_string(),
+                        },
+                        args: vec![Operand::Local(SELF_ID), p, len, held],
+                        results: vec![],
+                    });
+                    value[*off] = Operand::I32(0);
+                }
             }
         }
         let extra = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, there.clone()));
@@ -1657,10 +1671,15 @@ impl Lw<'_> {
         let mut vals = self.load_row(ty, row, key_width(key_ty));
         // Taken out, a value that is one of a kind comes out of the entry's cell:
         // the run holds it now [A5, A6].
-        if *op == MapOp::Remove
-            && let Some((off, leaf, _)) = unique_part(ty)
-        {
-            let (p, len) = self.entry_cell(*var, k.clone());
+        let parts = if *op == MapOp::Remove {
+            unique_parts(ty)
+        } else {
+            Vec::new()
+        };
+        let own_cells = parts.len() > 1;
+        for (off, leaf, field) in parts {
+            let field = field.as_deref().filter(|_| own_cells);
+            let (p, len) = self.entry_cell(*var, k.clone(), field);
             let count = match leaf {
                 // A stack: its count, which its row shows.
                 Ty::Host(_) => vals.get(off + 3).cloned().unwrap_or(Operand::I64(0)),

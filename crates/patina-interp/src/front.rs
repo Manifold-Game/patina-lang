@@ -226,6 +226,7 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
         .map(|e| Diagnostic::error("P0101", e.range, e.message.clone()))
         .collect();
     let amounts = patina_sema::items::amounts_of(&parse.tree);
+    prelude.amount_names = amounts.clone();
     for (_, d) in patina_sema::prelude::declare_types(&mut prelude, &[(FILE, &parse.tree)]) {
         diagnostics.push(d);
     }

@@ -210,6 +210,10 @@ pub struct HostPrelude {
     /// The mod being built, by its id (`frostcraft`); empty for a host's prelude
     /// alone. Messages name it, and a trait's functions are numbered under it.
     pub module: String,
+    /// The mod's conserved amount types and its dependencies', by name, in the
+    /// order a `Ty::Amount` numbers them: a struct's field may be one
+    /// [A6; lang-core-4]. Empty for a host's prelude alone.
+    pub amount_names: Vec<String>,
     /// The mods it lists as dependencies, by id [X1]. A mod not among them is
     /// unknown here.
     pub deps: Vec<String>,
@@ -1132,6 +1136,13 @@ pub fn declare_types_from(
         let n = t.name()?;
         if t.is_ref() {
             return Some((wrap(Ty::Str), Some(n.text.clone())));
+        }
+        // A conserved amount (`price: Coins`): a struct holding one is unique
+        // [A6; lang-core-4].
+        if p.ty(&n.text).is_none()
+            && let Some(i) = p.amount_names.iter().position(|a| *a == n.text)
+        {
+            return Some((wrap(Ty::Amount(i as u16)), None));
         }
         match p.ty(&n.text)? {
             // A thing found in the world, kept by its lasting form [lang-core-4].

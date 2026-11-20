@@ -959,6 +959,8 @@ impl Db {
                     origin: None,
                 }))
                 .collect();
+            // A struct's field may name a conserved amount [A6; lang-core-4].
+            prelude.amount_names = amounts.clone();
             for (file, d) in patina_sema::prelude::declare_types_from(&mut prelude, &trees) {
                 diagnostics.push(d.in_file(&file));
             }
