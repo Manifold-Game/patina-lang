@@ -10,7 +10,7 @@
 //! an error at the escape; a backslash never continues text onto the next line.
 
 use patina_syntax::lex::lex;
-use patina_syntax::{Parse, SyntaxKind as K, SyntaxToken, ast, parse_file};
+use patina_syntax::{Parse, SyntaxElement, SyntaxKind as K, SyntaxToken, ast, parse_file};
 
 /// The tokens of `src` that are not trivia or line ends.
 fn significant(src: &str) -> Vec<SyntaxToken> {
@@ -144,9 +144,18 @@ fn sy8_the_end_of_a_literal_and_of_each_interpolation() {
         r#""é{日本}é""#,
     ] {
         token(literal);
-        // And in a file it is one argument with no error from the parser.
-        let (_, p) = parse_line(&format!("by.tell({literal})"));
-        assert!(p.errors.is_empty(), "{literal}: {:?}", p.errors);
+        // And in a file it is one argument. The parser reads the code in each `{…}`
+        // where it stands (FL C33), so code that doesn't read is its error (an empty
+        // `{}`, a name that isn't one), and nothing else is.
+        let (src, p) = parse_line(&format!("by.tell({literal})"));
+        let empty = literal.matches("{ }").count() + literal.matches("{}").count();
+        let want = match literal {
+            // Not a name: names are ASCII words.
+            r#""é{日本}é""# => vec!["expected an expression, found `日`"],
+            _ => vec!["expected an expression, found `}`"; empty],
+        };
+        let errors: Vec<&str> = p.errors.iter().map(|e| e.message.as_str()).collect();
+        assert_eq!(errors, want, "{literal}: {:?}", pointed(&src, &p));
         assert!(after_survived(&p), "{literal}");
     }
     // What follows the literal on the line is code again.
@@ -381,4 +390,90 @@ fn nesting_counts_through_a_piece() {
     let errors = descend(&literal, 0, 0, &mut deepest);
     assert_eq!(errors, 1, "one error where it goes too deep");
     assert!(deepest <= MAX_NESTING, "{deepest}");
+}
+
+#[test]
+fn c33_the_code_in_text_is_in_the_tree_where_it_stands() {
+    // FL C33: a `{…}` of text where a value stands is a node of the tree, its code
+    // parsed in place (the checker once parsed each one on its own, so nothing read
+    // the tree there: no hover or completion inside text).
+    let (src, p) = parse_line(r#"by.tell("Bought {count} of {pick("{n}")}.")"#);
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    let at = |n: &patina_syntax::SyntaxNode| &src[n.range.start as usize..n.range.end as usize];
+    let all = p.tree.descendants();
+    let texts: Vec<_> = all.iter().filter(|n| n.kind == K::Text).collect();
+    assert_eq!(texts.len(), 2, "the text, and the one in its code");
+    let kinds: Vec<K> = texts[0]
+        .children
+        .iter()
+        .map(|c| match c {
+            SyntaxElement::Node(n) => n.kind,
+            SyntaxElement::Token(t) => t.kind,
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            K::TextPiece,
+            K::Interp,
+            K::TextPiece,
+            K::Interp,
+            K::TextPiece
+        ]
+    );
+    // Each `{…}` holds its braces and its code, at the file's offsets.
+    let interps: Vec<&str> = all
+        .iter()
+        .filter(|n| n.kind == K::Interp)
+        .map(|n| at(n))
+        .collect();
+    assert_eq!(interps, ["{count}", r#"{pick("{n}")}"#, "{n}"]);
+    let names: Vec<&str> = all
+        .iter()
+        .filter(|n| n.kind == K::NameRef)
+        .map(|n| at(n))
+        .collect();
+    assert_eq!(names, ["by", "tell", "count", "pick", "n", "after"]);
+    // The ast reads its pieces: the text with escapes applied, and each `{…}`'s code.
+    let lit = all
+        .iter()
+        .find_map(|n| match ast::Expr::cast(n).map(|e| e.kind()) {
+            Some(ast::ExprKind::Text(t)) => Some(t),
+            _ => None,
+        })
+        .expect("text");
+    let parts: Vec<String> = lit
+        .parts()
+        .iter()
+        .map(|p| match p {
+            ast::TextPart::Lit(s) => format!("text {s:?}"),
+            ast::TextPart::Interp { value, .. } => {
+                format!("code {}", value.map_or("", |e| at(e.0)))
+            }
+        })
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            r#"text "Bought ""#,
+            "code count",
+            r#"text " of ""#,
+            r#"code pick("{n}")"#,
+            r#"text ".""#
+        ]
+    );
+    assert_eq!(lit.token().text, r#""Bought {count} of {pick("{n}")}.""#);
+    // Text with no `{…}` is the one token it always was.
+    let (_, p) = parse_line(r#"by.tell("plain \{ and \}")"#);
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    assert!(!p.tree.descendants().iter().any(|n| n.kind == K::Text));
+    // A mistake in the code is the parser's, where it stands.
+    let (src, p) = parse_line(r#"by.tell("{count +}")"#);
+    let errors: Vec<(&str, u32)> = p
+        .errors
+        .iter()
+        .map(|e| (e.message.as_str(), e.range.start))
+        .collect();
+    let brace = src.find("+}").unwrap() as u32 + 1;
+    assert_eq!(errors, [("expected an expression, found `}`", brace)]);
 }

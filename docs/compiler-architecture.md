@@ -116,6 +116,12 @@ children by kind.
   structure). The lexer keeps every newline as trivia; the parser decides where one ends
   a statement, using the same continuation rules the draft lexer implements. Keeping the
   decision in the parser, not the lexer, is what makes the tree lossless.
+- **Code in text is in the tree.** A text literal with `{…}` in it, where a value
+  stands, is a `Text` node: its text as written (`TextPiece` tokens) and an `Interp` node
+  for each `{…}`, whose code the parser reads where it stands, counting nesting on from
+  the text (FL C33). Hover, definition and completion inside text read the tree as they
+  do anywhere else; the checker types each `{…}` from it. Text with no `{…}` is one `Str`
+  token, and the formatter prints any literal as written.
 - **Whole-file reparse.** Patina files are small, so a save reparses the file (well
   under a millisecond). Incremental reparsing of edited ranges (red-green trees, as
   rust-analyzer does) was weighed: it saves microseconds on files this size and costs a

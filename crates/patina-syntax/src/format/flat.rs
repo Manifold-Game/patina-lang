@@ -120,6 +120,24 @@ pub(crate) fn flatten(root: &SyntaxNode) -> Flat {
         };
         top.1 += 1;
         let t = match child {
+            // Text with `{…}` in it is printed as written, as text with none is: the
+            // formatter never changes what a literal holds [FL C33].
+            SyntaxElement::Node(n) if n.kind == K::Text => {
+                let text = n.text();
+                let began_line = gap.breaks;
+                f.toks.push(Tok {
+                    kind: K::Str,
+                    text: text.clone(),
+                    node: id,
+                    gap: std::mem::take(&mut gap),
+                    trailing: None,
+                    began_line,
+                    line,
+                });
+                col += text.chars().count();
+                line_empty = false;
+                continue;
+            }
             SyntaxElement::Node(n) => {
                 let first = f.toks.len();
                 f.nodes.push(Node {

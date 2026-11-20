@@ -25,7 +25,7 @@ under.
 | Code | Severity | What it says | Raised in |
 |---|---|---|---|
 | [P0100](p01.md#p0100-a-script-is-not-utf-8-text) | error | A script is not UTF-8 text | `patina/driver.rs` |
-| [P0101](p01.md#p0101-the-text-doesnt-have-the-shape-of-patina) | error | The text doesn't have the shape of Patina | `patina-db/lib.rs`, `patina-interp/front.rs`, `patina-lsp/server.rs`, `patina-sema/check.rs`, `patina-sema/prelude.rs` |
+| [P0101](p01.md#p0101-the-text-doesnt-have-the-shape-of-patina) | error | The text doesn't have the shape of Patina | `patina-db/lib.rs`, `patina-interp/front.rs`, `patina-lsp/server.rs`, `patina-sema/prelude.rs` |
 | [P0201](p02.md#p0201-there-is-no-type-by-that-name) | error | There is no type by that name | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0202](p02.md#p0202-a-local-or-a-parameter-has-a-members-name) | error | A local or a parameter has a member's name | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0203](p02.md#p0203-nothing-has-that-name-here) | error | Nothing has that name here | `patina-sema/check.rs` |

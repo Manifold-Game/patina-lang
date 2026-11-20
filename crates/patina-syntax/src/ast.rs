@@ -1178,6 +1178,9 @@ pub enum ExprKind<'a> {
     },
     /// `[:]`, `[1: a, 2: b]`: a map written out, each key with its value [A5].
     Map(Vec<(Expr<'a>, Option<Expr<'a>>)>),
+    /// Text with `{…}` in it, its code in the tree [C11; FL C33]. Text with none is a
+    /// [`ExprKind::Literal`] of a `Str` token.
+    Text(TextLit<'a>),
     /// Broken beyond reading (already reported).
     Missing,
 }
@@ -1204,6 +1207,7 @@ impl<'a> Expr<'a> {
                 | K::ClosureExpr
                 | K::IndexExpr
                 | K::MapExpr
+                | K::Text
         )
         .then_some(Expr(node))
     }
@@ -1221,6 +1225,7 @@ impl<'a> Expr<'a> {
                 .next()
                 .map_or(ExprKind::Missing, ExprKind::Literal),
             K::NameRef => n.tokens().next().map_or(ExprKind::Missing, ExprKind::Name),
+            K::Text => ExprKind::Text(TextLit(n)),
             K::ParenExpr => ExprKind::Paren(sub().next()),
             K::PrefixExpr => match n.tokens().next() {
                 Some(op) => ExprKind::Prefix {
@@ -1359,13 +1364,63 @@ pub fn string_value(token: &SyntaxToken) -> String {
     value.out
 }
 
+/// Text with `{…}` in it, where a value stands: a [`K::Text`] node [C11; FL C33].
+#[derive(Clone, Copy, Debug)]
+pub struct TextLit<'a>(pub &'a SyntaxNode);
+
+/// One piece of a [`TextLit`], in order.
+#[derive(Clone, Debug)]
+pub enum TextPart<'a> {
+    /// Text as it will be shown: escapes applied.
+    Lit(String),
+    /// A `{…}`: where its code is (between the braces), and the code when it reads as
+    /// an expression (`{}` and broken code have none; the parser said why).
+    Interp {
+        range: TextRange,
+        value: Option<Expr<'a>>,
+    },
+}
+
+impl<'a> TextLit<'a> {
+    pub fn range(self) -> TextRange {
+        self.0.range
+    }
+
+    /// The literal as the one `Str` token it was written as, for what reads a literal
+    /// whole: its value as written, whether it is fixed text.
+    pub fn token(self) -> SyntaxToken {
+        SyntaxToken {
+            kind: K::Str,
+            range: self.0.range,
+            text: self.0.text(),
+        }
+    }
+
+    /// Its pieces: the text with escapes applied, read as [`string_parts`] reads it,
+    /// and each `{…}` with its code from the tree.
+    pub fn parts(self) -> Vec<TextPart<'a>> {
+        let token = self.token();
+        let mut interps = self.0.nodes().filter(|n| n.kind == K::Interp);
+        string_parts(&token)
+            .into_iter()
+            .map(|p| match p {
+                StrPart::Text(s) => TextPart::Lit(s),
+                StrPart::Interp { range, .. } => TextPart::Interp {
+                    range,
+                    value: interps.next().and_then(|n| n.nodes().find_map(Expr::cast)),
+                },
+            })
+            .collect()
+    }
+}
+
 /// One piece of a text literal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StrPart<'a> {
     /// Text as it will be shown: escapes applied.
     Text(String),
-    /// The inside of a `{…}`: its source and where that is in the file. Parse it with
-    /// [`parse_expr_at`](crate::parse_expr_at)`(src, range.start, depth)`.
+    /// The inside of a `{…}`: its source and where that is in the file. Where a value
+    /// stands, the tree holds it parsed ([`TextLit::parts`]).
     Interp { range: TextRange, src: &'a str },
 }
 

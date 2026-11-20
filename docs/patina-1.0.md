@@ -507,7 +507,12 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   value (dec:694-695). Code actions built (tools-lsp `fd67c79`, batch A): each fix the
   checker attaches is one. The last two, the missing arms (O1, P0712) and `sync` (C5,
   P0603), in milestone 2 (tools-lsp-2 `e522f16`).
-- [ ] Interpolations as nodes of the syntax tree, for hover and rename inside text (FL C33).
+- [x] Interpolations as nodes of the syntax tree, for hover and rename inside text (FL C33).
+  tools/criterion-5: a `{…}` of text where a value stands is an `Interp` node of a `Text`
+  node, its code parsed in place; the checker types it from the tree, and the language
+  server hovers, goes to definition and completes inside text (`lsp_protocol`'s
+  `the_code_in_text_…`). The server has no rename yet, anywhere: inside text it will
+  need nothing more than the tree now holds.
 - [x] The formatter: `patina fmt [--check]` and `patina_syntax::format::format`,
   `tools/fmt` `02973f7` (3.3 ms per 1,000 lines, idempotent over 155 files), with
   lang-core-1's syntax, in batch A. The owner's review of rules R1 and R2 is pending.
