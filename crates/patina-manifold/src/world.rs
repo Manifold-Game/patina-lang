@@ -1253,7 +1253,7 @@ impl Glue<'_> {
 
     /// [`WORLD_CARRIER`]: the entity the world's own components are on, and its
     /// lasting id. "This world" is the save's own, as it is for a search.
-    fn world_carrier_fn(&self, m: &mut Module) -> Result<Function, String> {
+    pub(crate) fn world_carrier_fn(&self, m: &mut Module) -> Result<Function, String> {
         let spaces = format!("manifold:world/world-spaces@{}", self.resolved.version);
         let (carrier, carrier_sig) = self.import(m, &spaces, "scope-carrier")?;
         let scope = self.types.param_of(&spaces, "scope-carrier", "scope")?;

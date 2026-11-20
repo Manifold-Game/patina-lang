@@ -273,6 +273,7 @@ impl Names {
                     let ends = match m.target.as_deref()? {
                         "guest:draw.rope" | "guest:draw.line" => vec![0, 1],
                         "guest:draw.ring" => vec![0],
+                        "guest:draw.text" => vec![1],
                         _ => return None,
                     };
                     Some((m.id, ends))

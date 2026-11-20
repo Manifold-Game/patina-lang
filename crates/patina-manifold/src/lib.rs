@@ -1139,7 +1139,6 @@ impl Backend {
         if !gizmo_names.is_empty() {
             gizmos::lower_members(&mut m, &gizmo_names, &self.resolved.lowerings)?;
         }
-        glue.lower_host(&mut m)?;
         // Client code [P6; rung 14]: the shapes' encoders and the sockets its code
         // calls, each only when it does, and its faults returning instead of trapping.
         let client_names: Vec<String> = input
@@ -1148,6 +1147,24 @@ impl Backend {
             .filter(|c| c.client.is_some() && c.foreign.is_none() && c.is_component())
             .map(|c| c.name.clone())
             .collect();
+        glue.client_components.replace(client_names.clone());
+        glue.world_screens.replace(
+            input
+                .prelude
+                .screens
+                .iter()
+                .filter(|(_, about)| about == "world")
+                .map(|(k, _)| k.clone())
+                .collect(),
+        );
+        glue.lower_host(&mut m)?;
+        // The screen calls the mod makes [C5, P6; items-screens-1].
+        for name in screens::GLUE {
+            if m.functions.iter().any(|f| calls(&f.body, name)) {
+                let f = glue.screen_fn(&mut m, name)?;
+                m.functions.push(f);
+            }
+        }
         if !client_names.is_empty() {
             let any = |m: &patina_ir::Module, name: &str| {
                 m.functions.iter().any(|f| calls(&f.body, name))
@@ -1180,7 +1197,9 @@ impl Backend {
                     let Some((base, combo, _)) = Glue::encoder_of(n) else {
                         continue;
                     };
-                    let f = if !combo.contains('s') {
+                    let f = if base == client::TEXT {
+                        glue.text_fn(&mut m, &sh, n, most)?
+                    } else if !combo.contains('s') && !combo.contains('~') {
                         match base {
                             client::ROPE => glue.rope_fn(&mut m, &sh, most),
                             client::LINE => glue.line_fn(&mut m, &sh, most),
@@ -1194,6 +1213,62 @@ impl Backend {
             }
             if any(&m, client::SOCKET) {
                 let f = glue.socket_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            // Each request client code sends [A7; items-screens-1].
+            let sent: std::collections::BTreeSet<String> = m
+                .functions
+                .iter()
+                .flat_map(|f| {
+                    let mut out = Vec::new();
+                    each_inst(&f.body, &mut |i| {
+                        if let patina_ir::Inst::Call {
+                            callee: patina_ir::Callee::Func(n),
+                            ..
+                        } = i
+                            && n.starts_with(requests::SEND)
+                        {
+                            out.push(n.clone());
+                        }
+                    });
+                    out
+                })
+                .collect();
+            for name in sent {
+                let rest = &name[requests::SEND.len()..];
+                let Some((comp, req)) = rest.split_once('.') else {
+                    continue;
+                };
+                let found = input.components.iter().find_map(|c| {
+                    let h = c
+                        .handlers
+                        .iter()
+                        .find(|h| c.name == comp && h.request.as_deref() == Some(req))?;
+                    Some((c, h))
+                });
+                let Some((c, h)) = found else {
+                    return Err(format!(
+                        "client code sends `{comp}.{req}`, which no handler hears"
+                    ));
+                };
+                let f = glue.send_fn(&mut m, c, h)?;
+                m.functions.push(f);
+            }
+            // A colour, a sound, particles and a shake [items-screens-1].
+            if any(&m, client::COLOUR) {
+                let f = glue.colour_fn(&mut m);
+                m.functions.push(f);
+            }
+            if any(&m, client::CUE) {
+                let f = glue.cue_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            if any(&m, client::PARTICLES) {
+                let f = glue.particles_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            if any(&m, client::SHAKE) {
+                let f = glue.shake_fn(&mut m)?;
                 m.functions.push(f);
             }
             if any(&m, client::ME) {
@@ -2000,7 +2075,44 @@ impl Backend {
                 m.functions.push(f);
             }
         }
-        if !dispatches.is_empty() || !requests.is_empty() {
+        // Screens' closes [C5; items-screens-1]: one function each, run from the
+        // entity system.
+        let mut closes: Vec<screens::CloseDispatch<'_>> = Vec::new();
+        if let Some((event, _)) = self.resolved.screen_closed {
+            for (ci, c) in input.components.iter().enumerate() {
+                for (hi, h) in c.handlers.iter().enumerate() {
+                    if h.event_id != event || h.script.is_some() {
+                        continue;
+                    }
+                    let Some(label) = labels.get(&(ci, BodyRef::Handler(hi))) else {
+                        continue;
+                    };
+                    closes.push(screens::CloseDispatch {
+                        component: ci,
+                        handler: h,
+                        label: *label,
+                        reach: reach(input.components, ci),
+                    });
+                }
+            }
+        }
+        if !closes.is_empty() {
+            for d in &closes {
+                let f = glue.close_fn(&mut m, d, &frames)?;
+                m.functions.push(f);
+            }
+            if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN)
+                .is_none()
+            {
+                let f = glue.player_again_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            if m.function(patina_ir::lower::task_rt::AGAIN).is_none() {
+                let f = glue.again_fn(&mut m)?;
+                m.functions.push(f);
+            }
+        }
+        if !dispatches.is_empty() || !requests.is_empty() || !closes.is_empty() {
             for d in &dispatches {
                 let f = glue.dispatch(&mut m, d, &frames)?;
                 m.functions.push(f);
@@ -2024,7 +2136,13 @@ impl Backend {
                 let fp = glue.find_player_fn(&mut m)?;
                 m.functions.push(fp);
             }
-            let sys = glue.entity_system(&mut m, &dispatches, &requests, &frames)?;
+            let sys = glue.entity_system(&mut m, &dispatches, &requests, &closes, &frames)?;
+            // A world's screen closing is heard on the world's carrier.
+            if calls(&sys.body, world::WORLD_CARRIER) && m.function(world::WORLD_CARRIER).is_none()
+            {
+                let f = glue.world_carrier_fn(&mut m)?;
+                m.functions.push(f);
+            }
             system_fns.push(sys.name.clone());
             m.functions.push(sys);
             systems.push(SystemDecl {
@@ -2046,6 +2164,9 @@ impl Backend {
                     .resolved
                     .request_event
                     .ok_or("this engine delivers no requests to handlers")?;
+                host_kinds |= 1 << bit;
+            }
+            if let (false, Some((_, bit))) = (closes.is_empty(), self.resolved.screen_closed) {
                 host_kinds |= 1 << bit;
             }
             let mut scope = decls::HandlerScope::default();
@@ -2245,7 +2366,14 @@ impl Backend {
                 let mut sig = h.clone();
                 sig.qualified = format!("{}#relay", h.qualified);
                 sig.predicted = Some(h.event_range);
-                sig.params.clear();
+                // A release whose handler names `held` is given it, as the
+                // predicted one is, and its relay raises it as the event's value
+                // [items-screens-1]; every other relay is given nothing.
+                let held = (Some(h.event_id) == self.resolved.release_event && h.params.len() == 1)
+                    .then(|| h.params[0].ty);
+                if held.is_none() {
+                    sig.params.clear();
+                }
                 let event = relay_event(c, h);
                 // The event's name is the end of the name its handler listens
                 // for (`<mod>:<event>`), which the module holds already: one
@@ -2253,15 +2381,16 @@ impl Backend {
                 let listened = format!("{}:{event}", input.mod_id);
                 let data = m.data(listened.as_bytes().to_vec());
                 let skip = (listened.len() - event.len()) as i32;
-                let mut b = patina_ir::build::FnBuilder::new(
-                    sig.qualified.clone(),
-                    vec![
-                        patina_ir::ValTy::I32,
-                        patina_ir::ValTy::I64,
-                        patina_ir::ValTy::I64,
-                    ],
-                    vec![],
-                );
+                let mut relay_params = vec![
+                    patina_ir::ValTy::I32,
+                    patina_ir::ValTy::I64,
+                    patina_ir::ValTy::I64,
+                ];
+                if held.is_some() {
+                    relay_params.push(patina_ir::ValTy::F64);
+                }
+                let mut b =
+                    patina_ir::build::FnBuilder::new(sig.qualified.clone(), relay_params, vec![]);
                 let id = b.param(2);
                 let on = b.call_fn(
                     patina_ir::lower::SERVER_BEGIN,
@@ -2274,16 +2403,47 @@ impl Backend {
                         patina_ir::Operand::Data(data),
                         patina_ir::Operand::I32(skip),
                     );
-                    b.call_fn(
-                        glue_ext::EMIT,
-                        vec![
-                            patina_ir::Operand::Local(id),
-                            patina_ir::Operand::Local(name),
-                            patina_ir::Operand::I32(event.len() as i32),
-                            patina_ir::Operand::I32(0),
-                        ],
-                        &[],
-                    );
+                    match held {
+                        // The time held, as the event's one value.
+                        Some(ty) => {
+                            let vals = [b.param(3)];
+                            let size = wire::room(ty, &vals, &mut 0, &mut Vec::new());
+                            let buf = b.call_fn(
+                                patina_ir::runtime::ALLOC,
+                                vec![patina_ir::Operand::I32(size), patina_ir::Operand::I32(8)],
+                                &[patina_ir::ValTy::I32],
+                            )[0];
+                            let q = b.set(
+                                patina_ir::ValTy::I32,
+                                patina_ir::Expr::Op(patina_ir::Operand::Local(buf)),
+                            );
+                            wire::encode(b, ty, &vals, &mut 0, q);
+                            b.call_fn(
+                                glue_ext::EMIT_WITH,
+                                vec![
+                                    patina_ir::Operand::Local(id),
+                                    patina_ir::Operand::Local(name),
+                                    patina_ir::Operand::I32(event.len() as i32),
+                                    patina_ir::Operand::I32(0),
+                                    patina_ir::Operand::Local(buf),
+                                    patina_ir::Operand::I32(size),
+                                ],
+                                &[],
+                            );
+                        }
+                        None => {
+                            b.call_fn(
+                                glue_ext::EMIT,
+                                vec![
+                                    patina_ir::Operand::Local(id),
+                                    patina_ir::Operand::Local(name),
+                                    patina_ir::Operand::I32(event.len() as i32),
+                                    patina_ir::Operand::I32(0),
+                                ],
+                                &[],
+                            );
+                        }
+                    }
                     b.call_fn(patina_ir::lower::SERVER_END, vec![], &[]);
                 });
                 b.ret(vec![]);
@@ -2291,7 +2451,11 @@ impl Backend {
                 relays.push((ci, hi, sig));
             }
         }
-        if !relays.is_empty() && m.function(glue_ext::EMIT).is_none() {
+        if calling::calls(&m, glue_ext::EMIT_WITH) && m.function(glue_ext::EMIT_WITH).is_none() {
+            let f = glue.emit_with(&mut m)?;
+            m.functions.push(f);
+        }
+        if calling::calls(&m, glue_ext::EMIT) && m.function(glue_ext::EMIT).is_none() {
             let f = glue.emit(&mut m)?;
             m.functions.push(f);
         }

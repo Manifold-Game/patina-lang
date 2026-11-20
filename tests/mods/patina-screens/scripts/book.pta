@@ -1,0 +1,32 @@
+// A player's book: a key press opens it as a screen about the player, the next closes
+// it, and the book hears it close.
+component Book {
+    sync var opens = 0
+    sync var closes = 0
+    sync var released = 0s
+    sync var depth = 0.0
+
+    on press(@patina-screens:read) {
+        for p in entity.players {
+            if p.has_screen_open(@patina-screens:book) {
+                p.close_screen(@patina-screens:book)
+            } else {
+                p.open_screen(@patina-screens:book)
+                opens += 1
+            }
+        }
+    }
+
+    on screen_closed(player: Player, screen: Screen) {
+        closes += 1
+    }
+
+    // Server code, given how long the key was held; then how far the floor is.
+    on release(@patina-screens:read, held: time) {
+        released = held
+        let from = entity.position + 1m * .up
+        if let h = world.trace(from: from, to: from + 10m * .down, hits: .blocks) {
+            depth = h.distance / 1m
+        }
+    }
+}

@@ -1,0 +1,20 @@
+// The key a player holds and lets go: the server hears how long.
+[
+    (
+        key: "patina-screens:read",
+        kind: Button,
+        scope: Simulation,
+        contexts: [],
+        defaults: [(slot: KBM0, binding_ron: "Key(KeyR)", host: Any)],
+        category: Some("interaction"),
+        order: 10,
+        sampling: State,
+        accumulation: None,
+        consume: true,
+        a11y: (toggle: false, repeat_to_hold: None),
+        remappable: true,
+        shares_with: [],
+        command: None,
+        processors_ron: [],
+    ),
+]

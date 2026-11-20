@@ -48,6 +48,43 @@ pub const LINE: &str = "patina.draw.line";
 pub const RING: &str = "patina.draw.ring";
 /// `patina.client.socket(entity, key, len) -> x y z`.
 pub const SOCKET: &str = "patina.client.socket";
+/// `patina.draw.text.<a|s>[:name](words, len, at…, colour…, size, on_top)`: a label
+/// [items-screens-1].
+pub const TEXT: &str = "patina.draw.text";
+/// `patina.client.colour(case, r, g, b, alpha) -> rgba`: a `Colour`'s sRGB bytes,
+/// packed little-endian (red first) [items-screens-1].
+pub const COLOUR: &str = "patina.client.colour";
+/// `patina.client.shake(strength, for, rate?, at?, within?)`: `camera.add-shake`.
+pub const SHAKE: &str = "patina.client.shake";
+/// `patina.client.particles(entity, id, key, len, x, y, z, facing?, scale?)`:
+/// `local-cues.play-fx`.
+pub const PARTICLES: &str = "patina.client.particles";
+/// `patina.client.cue(entity, id, key, len, x, y, z)`: `local-cues.play-sound` at
+/// the place, this machine only: client code's `play_cue` [items-screens-1].
+pub const CUE: &str = "patina.client.cue";
+/// The most bytes of words a label carries: a longer one is left out.
+pub const MOST_WORDS: i32 = 256;
+/// The most labels a frame takes (the engine's `MAX_FRAME_LABELS`): the ones past
+/// it are left out.
+pub const MOST_LABELS: i32 = 128;
+/// The values a shape's style passes when a call names one: the colour's case, its
+/// red, green and blue, its alpha; whether a width is given, the width; on top.
+pub(crate) const STYLE_VALUES: usize = 8;
+/// `Colour`'s named cases' sRGB, in the prelude's order; `rgb` is the next case.
+const NAMED: [[u8; 3]; 12] = [
+    [0xc8, 0x9b, 0x5a], // brass: the rope's
+    [0xff, 0xff, 0xff], // white
+    [0x00, 0x00, 0x00], // black
+    [0x80, 0x80, 0x80], // grey
+    [0xe0, 0x40, 0x40], // red
+    [0xf0, 0x90, 0x30], // orange
+    [0xf0, 0xd8, 0x40], // yellow
+    [0x50, 0xc8, 0x50], // green
+    [0x40, 0xd0, 0xe0], // cyan
+    [0x40, 0x80, 0xf0], // blue
+    [0xa0, 0x60, 0xe0], // purple
+    [0xf0, 0x80, 0xc0], // pink
+];
 /// `patina.client.me() -> (peer, high, low, body, body id)`: the player at this
 /// machine, from `manifold:local_player`.
 pub const ME: &str = "patina.client.me";
@@ -130,6 +167,20 @@ pub const SYSTEM_SYNCED: &str = "patina_synced";
 /// Its function.
 pub const SYNCED_FN: &str = "patina.sys.synced";
 
+/// The values a style a call names passes ([`STYLE_VALUES`]).
+fn style_params() -> [ValTy; STYLE_VALUES] {
+    [
+        ValTy::I32,
+        ValTy::I64,
+        ValTy::I64,
+        ValTy::I64,
+        ValTy::F64,
+        ValTy::I32,
+        ValTy::F64,
+        ValTy::I32,
+    ]
+}
+
 /// The encoder of a drawing call whose ends are all places: `{base}.aa`.
 pub(crate) fn plain(base: &str) -> String {
     match base {
@@ -152,12 +203,16 @@ pub struct Shapes {
     pub at: u8,
     pub socket: u8,
     pub style: Vec<u8>,
+    /// `Color::Srgba8` and `DepthMode::Always`: a style a call names [items-screens-1].
+    pub srgba: u8,
+    pub always: u8,
+    pub occluded: u8,
 }
 
 impl Glue<'_> {
     /// Host member `kind.name`'s function, as the host describes it: its interface
     /// (with the contract's version) and its name (client for rung 14, E3).
-    fn host_fn(&self, kind: &str, name: &str) -> Result<(String, String), String> {
+    pub(crate) fn host_fn(&self, kind: &str, name: &str) -> Result<(String, String), String> {
         let f = &self.bundle.description.member(kind, name)?.function;
         let (iface, func) = f
             .split_once('#')
@@ -434,6 +489,7 @@ impl Glue<'_> {
         let mut style = vec![srgba, 0xc8, 0x9b, 0x5a, 0xff, 0];
         style.extend(2.0f32.to_le_bytes());
         style.push(occluded);
+        let always = fields("DepthMode", "Always", &[])?;
         Ok(Shapes {
             rope,
             line,
@@ -441,6 +497,9 @@ impl Glue<'_> {
             at,
             socket,
             style,
+            srgba,
+            always,
+            occluded,
         })
     }
 
@@ -591,16 +650,42 @@ impl Glue<'_> {
             C::Rope => (ROPE, 2),
             C::Line => (LINE, 2),
             C::Ring => (RING, 1),
+            C::Text => (TEXT, 1),
             other => return Err(format!("{other:?} draws nothing")),
         };
-        if args.len() < 7 * ends {
+        // A label's words go first.
+        let lead = if base == TEXT { 2 } else { 0 };
+        if args.len() < lead + 7 * ends {
             return Err(format!("`{base}` is given {} values", args.len()));
         }
         let mut combo = String::new();
         let mut names = Vec::new();
-        let mut out = Vec::new();
+        let mut out: Vec<Operand> = args[..lead].to_vec();
+        let mut args = args;
+        // A shape whose style is the one it always had (`.brass`, 2 px, hidden
+        // behind the world) is encoded as before; one that names a style passes it
+        // [items-screens-1].
+        let mut styled = false;
+        if base != TEXT && args.len() >= lead + 7 * ends + STYLE_VALUES {
+            let at = args.len() - STYLE_VALUES;
+            let plain = [
+                i32c(0),
+                i64c(0),
+                i64c(0),
+                i64c(0),
+                Operand::F64(0),
+                i32c(0),
+                Operand::F64(0),
+                i32c(0),
+            ];
+            if args[at..] == plain {
+                args.truncate(at);
+            } else {
+                styled = true;
+            }
+        }
         for k in 0..ends {
-            let end = &args[7 * k..7 * k + 7];
+            let end = &args[lead + 7 * k..lead + 7 * k + 7];
             if end[0] == i32c(1) {
                 let Operand::Data(d) = end[5] else {
                     return Err(format!("`{base}`'s socket is not named by a constant"));
@@ -618,7 +703,10 @@ impl Glue<'_> {
                 out.extend_from_slice(&end[1..4]);
             }
         }
-        out.extend_from_slice(&args[7 * ends..]);
+        out.extend_from_slice(&args[lead + 7 * ends..]);
+        if styled {
+            combo.push('~');
+        }
         let name = if names.is_empty() {
             format!("{base}.{combo}")
         } else {
@@ -629,7 +717,7 @@ impl Glue<'_> {
 
     /// An encoder's name taken apart: its kind, its ends, its sockets' names.
     pub(crate) fn encoder_of(name: &str) -> Option<(&'static str, String, Vec<String>)> {
-        let base = [ROPE, LINE, RING]
+        let base = [ROPE, LINE, RING, TEXT]
             .into_iter()
             .find(|b| name.strip_prefix(b).is_some_and(|r| r.starts_with('.')))?;
         let rest = &name[base.len() + 1..];
@@ -664,11 +752,15 @@ impl Glue<'_> {
         let tail = match base {
             ROPE => 4 + 1,
             RING => 12 + 4 + 1,
+            // One line of one run: counts, the words' length and bytes, the run's
+            // colour, size, bold and italic; no image, the alignments, the depth.
+            TEXT => 2 + 2 + MOST_WORDS + 4 + 3 + 3 + 1 - style,
             _ => 0,
         };
         let mut sockets = names.iter();
         let ends: i32 = combo
             .chars()
+            .filter(|c| *c != '~')
             .map(|c| match c {
                 's' => {
                     let name = sockets.next().map_or("", String::as_str);
@@ -712,6 +804,8 @@ impl Glue<'_> {
     ) -> Result<Function, String> {
         let (base, combo, names) =
             Self::encoder_of(name).ok_or_else(|| format!("`{name}` is no encoder"))?;
+        let styled = combo.ends_with('~');
+        let combo = combo.trim_end_matches('~').to_string();
         let st = self.client_state(m);
         let mut params = Vec::new();
         for c in combo.chars() {
@@ -727,6 +821,10 @@ impl Glue<'_> {
             _ => 0,
         };
         params.extend(std::iter::repeat_n(ValTy::F64, tail));
+        let style_at = params.len();
+        if styled {
+            params.extend(style_params());
+        }
         let mut b = FnBuilder::new(name, params.clone(), vec![]);
         let vals: Vec<_> = (0..params.len()).map(|i| b.param(i)).collect();
         let floats: Vec<_> = vals
@@ -807,7 +905,11 @@ impl Glue<'_> {
                     }
                     _ => {}
                 }
-                Self::const_bytes(b, here, off, &sh.style);
+                if styled {
+                    Self::style_from(b, here, off, sh, &vals[style_at..]);
+                } else {
+                    Self::const_bytes(b, here, off, &sh.style);
+                }
                 off += sh.style.len() as u32;
                 let end = b.bin32(BinOp::Add, l(here), i32c(off as i32));
                 let size = b.bin32(BinOp::Sub, l(end), l(at));
@@ -818,6 +920,501 @@ impl Glue<'_> {
                 let count = b.bin32(BinOp::Add, l(count), i32c(1));
                 b.emit(Inst::SetGlobal(st.count, l(count)));
             });
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// The frame's label count, made the first time client code draws words.
+    pub(crate) fn labels_global(&self, m: &mut Module) -> GlobalId {
+        *self.labels.borrow_mut().get_or_insert_with(|| m.global(0))
+    }
+
+    /// The 11 bytes of a style a call names, at `here + off`: the colour as
+    /// `Srgba8` ([`COLOUR`]), no fill, the width (2 px when none; held from 0.5 to
+    /// 64), and the depth (`Always` on top, else `Occluded`) [items-screens-1].
+    fn style_from(
+        b: &mut FnBuilder,
+        here: patina_ir::Local,
+        off: u32,
+        sh: &Shapes,
+        v: &[patina_ir::Local],
+    ) {
+        b.store(MemTy::U8, l(here), off, i32c(i32::from(sh.srgba)));
+        let rgba = b.call_fn(
+            COLOUR,
+            vec![l(v[0]), l(v[1]), l(v[2]), l(v[3]), l(v[4])],
+            &[ValTy::I32],
+        )[0];
+        b.store(MemTy::I32, l(here), off + 1, l(rgba));
+        b.store(MemTy::U8, l(here), off + 5, i32c(0));
+        let w = b.set(ValTy::F64, Expr::Op(Operand::F64(2f64.to_bits())));
+        b.if_(l(v[5]), |b| {
+            b.assign(w, Expr::Op(l(v[6])));
+            let low = b.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::F64, l(w), Operand::F64(0.5f64.to_bits())),
+            );
+            b.if_(l(low), |b| {
+                b.assign(w, Expr::Op(Operand::F64(0.5f64.to_bits())))
+            });
+            let high = b.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::GtS, ValTy::F64, l(w), Operand::F64(64f64.to_bits())),
+            );
+            b.if_(l(high), |b| {
+                b.assign(w, Expr::Op(Operand::F64(64f64.to_bits())))
+            });
+        });
+        Self::f32_at(b, here, off + 6, l(w));
+        let depth = b.set(ValTy::I32, Expr::Op(i32c(i32::from(sh.occluded))));
+        b.if_(l(v[7]), |b| {
+            b.assign(depth, Expr::Op(i32c(i32::from(sh.always))))
+        });
+        b.store(MemTy::U8, l(here), off + 10, l(depth));
+    }
+
+    /// [`COLOUR`]: a named case's sRGB from a table, or `rgb`'s parts held from 0 to
+    /// 255 and its alpha from 0 to 1; packed little-endian, red first.
+    pub(crate) fn colour_fn(&self, m: &mut Module) -> Function {
+        let mut table = Vec::new();
+        for [r, g, bl] in NAMED {
+            table.extend([r, g, bl, 0xff]);
+        }
+        let data = m.data(table);
+        let mut b = FnBuilder::new(
+            COLOUR,
+            vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::F64],
+            vec![ValTy::I32],
+        );
+        let case = b.param(0);
+        let named = b.bin32(BinOp::LtU, l(case), i32c(NAMED.len() as i32));
+        b.if_(l(named), |b| {
+            let at = b.bin32(BinOp::Mul, l(case), i32c(4));
+            let at = b.bin32(BinOp::Add, l(at), Operand::Data(data));
+            let v = b.load(MemTy::I32, l(at), 0);
+            b.ret(vec![l(v)]);
+        });
+        let held = |b: &mut FnBuilder, v: Operand| {
+            let x = b.set(ValTy::I64, Expr::Op(v));
+            let low = b.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::I64, l(x), Operand::I64(0)),
+            );
+            b.if_(l(low), |b| b.assign(x, Expr::Op(Operand::I64(0))));
+            let high = b.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::GtS, ValTy::I64, l(x), Operand::I64(255)),
+            );
+            b.if_(l(high), |b| b.assign(x, Expr::Op(Operand::I64(255))));
+            b.un(UnOp::Wrap, ValTy::I64, l(x))
+        };
+        let (p1, p2, p3) = (b.param(1), b.param(2), b.param(3));
+        let r = held(&mut b, l(p1));
+        let g2 = held(&mut b, l(p2));
+        let bl = held(&mut b, l(p3));
+        let a = b.set(
+            ValTy::F64,
+            Expr::Bin(
+                BinOp::Mul,
+                ValTy::F64,
+                l(b.param(4)),
+                Operand::F64(255f64.to_bits()),
+            ),
+        );
+        let a = b.set(
+            ValTy::F64,
+            Expr::Bin(BinOp::Add, ValTy::F64, l(a), Operand::F64(0.5f64.to_bits())),
+        );
+        let a = b.un(UnOp::F64ToI64, ValTy::F64, l(a));
+        let a = held(&mut b, l(a));
+        let g8 = b.bin32(BinOp::Shl, l(g2), i32c(8));
+        let b16 = b.bin32(BinOp::Shl, l(bl), i32c(16));
+        let a24 = b.bin32(BinOp::Shl, l(a), i32c(24));
+        let rg = b.bin32(BinOp::Or, l(r), l(g8));
+        let rgb = b.bin32(BinOp::Or, l(rg), l(b16));
+        let rgba = b.bin32(BinOp::Or, l(rgb), l(a24));
+        b.ret(vec![l(rgba)]);
+        b.finish()
+    }
+
+    /// The engine's label as this compiler writes it: `FrameShape::Label`'s index,
+    /// `LabelSize`'s small, body and large, and the centred alignment's and the
+    /// image-left placement's indexes; checked against the engine's schemas.
+    fn label_layout(&self) -> Result<(u8, [u8; 3], u8, u8), String> {
+        let s = &self.bundle.schemas;
+        let names = |ty: &str| -> Result<Vec<String>, String> {
+            Ok(s.fields(ty)?.iter().map(|f| f.name.clone()).collect())
+        };
+        let want = |ty: &str, have: Vec<String>, want: &[&str]| -> Result<(), String> {
+            if have != want {
+                return Err(format!(
+                    "the engine's `{ty}` is {have:?}, which this compiler does not draw"
+                ));
+            }
+            Ok(())
+        };
+        let label = s.variant("FrameShape", "Label")?;
+        let fields: Vec<String> = match &label.payload {
+            Payload::Struct(f) => f.iter().map(|f| f.name.clone()).collect(),
+            _ => Vec::new(),
+        };
+        want("FrameShape::Label", fields, &["at", "document", "depth"])?;
+        want(
+            "LabelDocument",
+            names("LabelDocument")?,
+            &["lines", "image", "text_align", "image_placement"],
+        )?;
+        want("LabelLine", names("LabelLine")?, &["runs"])?;
+        want(
+            "LabelRun",
+            names("LabelRun")?,
+            &["text", "color", "size", "bold", "italic"],
+        )?;
+        let index = |ty: &str, case: &str| -> Result<u8, String> {
+            u8::try_from(s.variant(ty, case)?.index)
+                .ok()
+                .filter(|i| *i < 128)
+                .ok_or_else(|| format!("`{ty}::{case}`'s index is past one byte"))
+        };
+        Ok((
+            index("FrameShape", "Label")?,
+            [
+                index("LabelSize", "small")?,
+                index("LabelSize", "body")?,
+                index("LabelSize", "large")?,
+            ],
+            index("LabelTextAlign", "center")?,
+            index("LabelImagePlacement", "left")?,
+        ))
+    }
+
+    /// [`TEXT`]'s encoder `name` (`patina.draw.text.a`, or `.s:hand_r` at a
+    /// socket): one label of one line of one run, the words as written. Words past
+    /// [`MOST_WORDS`] bytes, a place that isn't finite, and a frame's label past
+    /// [`MOST_LABELS`] are left out [items-screens-1].
+    pub(crate) fn text_fn(
+        &self,
+        m: &mut Module,
+        sh: &Shapes,
+        name: &str,
+        most: i32,
+    ) -> Result<Function, String> {
+        let (_, combo, names) =
+            Self::encoder_of(name).ok_or_else(|| format!("`{name}` is no encoder"))?;
+        let (kind, sizes, centre, left) = self.label_layout()?;
+        let st = self.client_state(m);
+        let labels = self.labels_global(m);
+        let socket = combo.starts_with('s');
+        let mut params = vec![ValTy::I32, ValTy::I32];
+        if socket {
+            params.push(ValTy::I64);
+        } else {
+            params.extend([ValTy::F64; 3]);
+        }
+        let style_at = params.len();
+        params.extend([
+            ValTy::I32,
+            ValTy::I64,
+            ValTy::I64,
+            ValTy::I64,
+            ValTy::F64,
+            ValTy::I32,
+            ValTy::I32,
+        ]);
+        let mut b = FnBuilder::new(name, params.clone(), vec![]);
+        let vals: Vec<_> = (0..params.len()).map(|i| b.param(i)).collect();
+        let (words, len) = (vals[0], vals[1]);
+        let long = b.bin32(BinOp::LtU, i32c(MOST_WORDS), l(len));
+        b.if_(l(long), |b| b.ret(vec![]));
+        let full = b.bin32(BinOp::GeS, Operand::Global(labels), i32c(MOST_LABELS));
+        b.if_(l(full), |b| b.ret(vec![]));
+        let floats: Vec<_> = vals
+            .iter()
+            .zip(&params)
+            .filter(|(_, t)| **t == ValTy::F64)
+            .map(|(v, _)| *v)
+            .collect();
+        let ok = Self::finite(&mut b, &floats);
+        b.if_(l(ok), |b| {
+            let at = self.shape_at(b, st, most);
+            b.if_(l(at), |b| {
+                let here = b.set(ValTy::I32, Expr::Op(l(at)));
+                b.store(MemTy::U8, l(here), 0, i32c(i32::from(kind)));
+                let mut off: u32 = 1;
+                if socket {
+                    b.store(MemTy::U8, l(here), off, i32c(i32::from(sh.socket)));
+                    off += 1;
+                    b.assign(
+                        here,
+                        Expr::Bin(BinOp::Add, ValTy::I32, l(here), i32c(off as i32)),
+                    );
+                    off = 0;
+                    leb_u64(b, here, vals[2]);
+                    let rest = Self::socket_tail(names.first().map_or("", String::as_str));
+                    Self::const_bytes(b, here, off, &rest);
+                    off += rest.len() as u32;
+                } else {
+                    b.store(MemTy::U8, l(here), off, i32c(i32::from(sh.at)));
+                    for j in 0..3 {
+                        b.store(
+                            MemTy::F64,
+                            l(here),
+                            off + 1 + 8 * j as u32,
+                            l(vals[2 + j as usize]),
+                        );
+                    }
+                    off += 25;
+                }
+                // One line of one run; the words' length (LEB128) and bytes.
+                b.store(MemTy::U8, l(here), off, i32c(1));
+                b.store(MemTy::U8, l(here), off + 1, i32c(1));
+                b.assign(
+                    here,
+                    Expr::Bin(BinOp::Add, ValTy::I32, l(here), i32c(off as i32 + 2)),
+                );
+                let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(len));
+                leb_u64(b, here, n64);
+                b.emit(Inst::Copy {
+                    dst: l(here),
+                    src: l(words),
+                    len: l(len),
+                });
+                b.assign(here, Expr::Bin(BinOp::Add, ValTy::I32, l(here), l(len)));
+                let v = &vals[style_at..];
+                let rgba = b.call_fn(
+                    COLOUR,
+                    vec![l(v[0]), l(v[1]), l(v[2]), l(v[3]), l(v[4])],
+                    &[ValTy::I32],
+                )[0];
+                b.store(MemTy::I32, l(here), 0, l(rgba));
+                // `TextSize`'s case is the engine's size, by the table.
+                let size = b.set(ValTy::I32, Expr::Op(i32c(i32::from(sizes[1]))));
+                for (case, index) in sizes.iter().enumerate() {
+                    let is = b.bin32(BinOp::Eq, l(v[5]), i32c(case as i32));
+                    b.if_(l(is), |b| b.assign(size, Expr::Op(i32c(i32::from(*index)))));
+                }
+                b.store(MemTy::U8, l(here), 4, l(size));
+                // Not bold, not italic; no image; centred; the image's place.
+                Self::const_bytes(b, here, 5, &[0, 0, 0, centre, left]);
+                let depth = b.set(ValTy::I32, Expr::Op(i32c(i32::from(sh.occluded))));
+                b.if_(l(v[6]), |b| {
+                    b.assign(depth, Expr::Op(i32c(i32::from(sh.always))))
+                });
+                b.store(MemTy::U8, l(here), 10, l(depth));
+                let end = b.bin32(BinOp::Add, l(here), i32c(11));
+                let size = b.bin32(BinOp::Sub, l(end), l(at));
+                let total = b.set(ValTy::I32, g(st.len));
+                let total = b.bin32(BinOp::Add, l(total), l(size));
+                b.emit(Inst::SetGlobal(st.len, l(total)));
+                let count = b.set(ValTy::I32, g(st.count));
+                let count = b.bin32(BinOp::Add, l(count), i32c(1));
+                b.emit(Inst::SetGlobal(st.count, l(count)));
+                let n = b.bin32(BinOp::Add, Operand::Global(labels), i32c(1));
+                b.emit(Inst::SetGlobal(labels, l(n)));
+            });
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`CUE`]: client code's `play_cue`, a sound at the place on this machine only
+    /// (`local-cues.play-sound`, volume and pitch 1). A refused one (another mod's
+    /// sound, past 32 a frame) plays nothing [items-screens-1].
+    pub(crate) fn cue_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let (iface, func) = self.host_fn("Client", "play_sound")?;
+        let (play, sig) = self.import(m, &iface, &func)?;
+        let mut b = FnBuilder::new(
+            CUE,
+            vec![
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+            ],
+            vec![],
+        );
+        let one = Operand::F32(1f32.to_bits());
+        let args = vec![
+            l(b.param(2)),
+            l(b.param(3)),
+            i32c(1),
+            l(b.param(4)),
+            l(b.param(5)),
+            l(b.param(6)),
+            one.clone(),
+            one,
+        ];
+        self.checked(&sig, &args, &b)?;
+        b.call(play, args, &[ValTy::I64]);
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`PARTICLES`]: `local-cues.play-fx` of the effect at the place, facing
+    /// `facing` (none: up), at `scale` (none: 1). A scale that isn't above zero, or
+    /// an effect the machine lacks, plays nothing [items-screens-1].
+    pub(crate) fn particles_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let (iface, func) = self.host_fn("Client", "play_fx")?;
+        let (play, sig) = self.import(m, &iface, &func)?;
+        let mut b = FnBuilder::new(
+            PARTICLES,
+            vec![
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::I32,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::I32,
+                ValTy::F64,
+            ],
+            vec![],
+        );
+        let scale = b.set(ValTy::F64, Expr::Op(Operand::F64(1f64.to_bits())));
+        b.if_(l(b.param(11)), |b| {
+            b.assign(scale, Expr::Op(l(b.param(12))))
+        });
+        let f32_of = |b: &mut FnBuilder, v: Operand| b.un(UnOp::F64ToF32, ValTy::F64, v);
+        let s32 = f32_of(&mut b, l(scale));
+        let (p8, p9, p10) = (b.param(8), b.param(9), b.param(10));
+        let dx = f32_of(&mut b, l(p8));
+        let dy = f32_of(&mut b, l(p9));
+        let dz = f32_of(&mut b, l(p10));
+        let args = vec![
+            l(b.param(2)),
+            l(b.param(3)),
+            l(b.param(4)),
+            l(b.param(5)),
+            l(b.param(6)),
+            l(b.param(7)),
+            l(dx),
+            l(dy),
+            l(dz),
+            l(s32),
+        ];
+        self.checked(&sig, &args, &b)?;
+        b.call(play, args, &[ValTy::I64]);
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`SHAKE`]: `camera.add-shake` with the strength in degrees (held to 0..10),
+    /// the time (held to 10 s; none at or under zero), the rate (15 Hz when none;
+    /// held to 1..60) and, at a place, its reach (16 m when none). A refused shake
+    /// is silent [items-screens-1].
+    pub(crate) fn shake_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let (iface, func) = self.host_fn("Client", "add_shake")?;
+        let (add, sig) = self.import(m, &iface, &func)?;
+        let ty = self.types.param_of(&iface, &func, "s")?;
+        let flat = self.types.flat(&ty)?;
+        let want = [
+            ValTy::F32,
+            ValTy::F32,
+            ValTy::F32,
+            ValTy::I32,
+            ValTy::F64,
+            ValTy::F64,
+            ValTy::F64,
+            ValTy::F32,
+        ];
+        if flat != want {
+            return Err(format!(
+                "the engine's camera shake is {flat:?}, which this compiler does not shake"
+            ));
+        }
+        let ret = self.types.result_of(&iface, &func)?;
+        let mut b = FnBuilder::new(
+            SHAKE,
+            vec![
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::I32,
+                ValTy::F64,
+                ValTy::I32,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::I32,
+                ValTy::F64,
+            ],
+            vec![],
+        );
+        let held = |b: &mut FnBuilder, v: Operand, lo: f64, hi: f64| {
+            let x = b.set(ValTy::F64, Expr::Op(v));
+            let low = b.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::F64, l(x), Operand::F64(lo.to_bits())),
+            );
+            b.if_(l(low), |b| {
+                b.assign(x, Expr::Op(Operand::F64(lo.to_bits())))
+            });
+            let high = b.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::GtS, ValTy::F64, l(x), Operand::F64(hi.to_bits())),
+            );
+            b.if_(l(high), |b| {
+                b.assign(x, Expr::Op(Operand::F64(hi.to_bits())))
+            });
+            x
+        };
+        let deg = b.set(
+            ValTy::F64,
+            Expr::Bin(
+                BinOp::Mul,
+                ValTy::F64,
+                l(b.param(0)),
+                Operand::F64((180.0 / std::f64::consts::PI).to_bits()),
+            ),
+        );
+        let amp = held(&mut b, l(deg), 0.0, 10.0);
+        let none = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LeS, ValTy::F64, l(b.param(1)), Operand::F64(0)),
+        );
+        b.if_(l(none), |b| b.ret(vec![]));
+        let for_ = b.param(1);
+        let dur = held(&mut b, l(for_), 0.0, 10.0);
+        let rate = b.set(ValTy::F64, Expr::Op(Operand::F64(15f64.to_bits())));
+        b.if_(l(b.param(2)), |b| b.assign(rate, Expr::Op(l(b.param(3)))));
+        let rate = held(&mut b, l(rate), 1.0, 60.0);
+        let reach = b.set(ValTy::F64, Expr::Op(Operand::F64(16f64.to_bits())));
+        b.if_(l(b.param(8)), |b| b.assign(reach, Expr::Op(l(b.param(9)))));
+        let reach = held(&mut b, l(reach), 0.01, 1.0e6);
+        let f32_of = |b: &mut FnBuilder, v: Operand| b.un(UnOp::F64ToF32, ValTy::F64, v);
+        let (a32, r32, d32, reach32) = (
+            f32_of(&mut b, l(amp)),
+            f32_of(&mut b, l(rate)),
+            f32_of(&mut b, l(dur)),
+            f32_of(&mut b, l(reach)),
+        );
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![
+            l(a32),
+            l(r32),
+            l(d32),
+            l(b.param(4)),
+            l(b.param(5)),
+            l(b.param(6)),
+            l(b.param(7)),
+            l(reach32),
+            l(rp),
+        ];
+        // A refusal (another mod controls the camera, the shake is past what it
+        // takes) is silent: a shake is a look.
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: add,
+            args,
+            results: vec![],
         });
         b.ret(vec![]);
         Ok(b.finish())
@@ -918,6 +1515,10 @@ impl Glue<'_> {
         b.emit(Inst::SetGlobal(st.buf, i32c(0)));
         b.emit(Inst::SetGlobal(st.len, i32c(0)));
         b.emit(Inst::SetGlobal(st.count, i32c(0)));
+        let labels = *self.labels.borrow();
+        if let Some(n) = labels {
+            b.emit(Inst::SetGlobal(n, i32c(0)));
+        }
         if dt {
             self.read_dt(&mut b, m, l(bundle), st)?;
         }
@@ -990,6 +1591,7 @@ impl Glue<'_> {
                     );
                     let len = b.set(ValTy::I32, g(st.len));
                     let count = b.set(ValTy::I32, g(st.count));
+                    let drawn = labels.map(|n| b.set(ValTy::I32, Expr::Op(Operand::Global(n))));
                     b.emit(Inst::SetGlobal(st.faulted, i32c(0)));
                     // On a client an entity is known by this machine's handle: its
                     // lasting id is not sent, so client code's id is the handle too
@@ -1008,6 +1610,9 @@ impl Glue<'_> {
                         |b| {
                             b.emit(Inst::SetGlobal(st.len, l(len)));
                             b.emit(Inst::SetGlobal(st.count, l(count)));
+                            if let (Some(n), Some(d)) = (labels, drawn) {
+                                b.emit(Inst::SetGlobal(n, l(d)));
+                            }
                         },
                         |b| {
                             // Its own vars, written back when they changed; nothing
@@ -1386,4 +1991,26 @@ pub(crate) fn drop_unused_fault(m: &mut Module) {
     if !called {
         m.imports.retain(|i| i.name != "failing");
     }
+}
+
+/// `v` (an `i64`) as LEB128 at `here`, which ends past it.
+pub(crate) fn leb_u64(b: &mut FnBuilder, here: patina_ir::Local, v: patina_ir::Local) {
+    let v = b.set(ValTy::I64, Expr::Op(l(v)));
+    b.loop_(|b| {
+        let low = b.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::And, ValTy::I64, l(v), Operand::I64(0x7f)),
+        );
+        b.assign(v, Expr::Bin(BinOp::ShrU, ValTy::I64, l(v), Operand::I64(7)));
+        let more = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Ne, ValTy::I64, l(v), Operand::I64(0)),
+        );
+        let low = b.un(UnOp::Wrap, ValTy::I64, l(low));
+        let flag = b.bin32(BinOp::Shl, l(more), i32c(7));
+        let byte = b.bin32(BinOp::Or, l(low), l(flag));
+        b.store(MemTy::U8, l(here), 0, l(byte));
+        b.assign(here, Expr::Bin(BinOp::Add, ValTy::I32, l(here), i32c(1)));
+        b.emit(Inst::BrIf(l(more), 0));
+    });
 }

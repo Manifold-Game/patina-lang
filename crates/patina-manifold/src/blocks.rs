@@ -894,7 +894,7 @@ pub const CLOCK_NOW: &str = "patina.clock.now";
 
 impl Glue<'_> {
     /// The run's world: its cell's, or this world (`{0, 0}`) outside a block's run.
-    fn run_space(&self, m: &mut Module, b: &mut FnBuilder) -> (Local, Local) {
+    pub(crate) fn run_space(&self, m: &mut Module, b: &mut FnBuilder) -> (Local, Local) {
         let g = self.cell_global(m);
         let c = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
         let (hi, lo) = (

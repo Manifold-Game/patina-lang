@@ -5877,23 +5877,8 @@ fn handler_sig(
     }
     // A press or a release without `predicted` is server code, as code is by
     // default [P2]: it runs once, on the server, for the body of the player who
-    // pressed. What a release's handler is given (how long the key was held) the
-    // engine hands to the predicted reaction alone.
-    if let (None, Some(_), Some(p)) = (predicted, &action, params.first()) {
-        diags.push(
-            Diagnostic::error(
-                "P0506",
-                p.name_range,
-                format!(
-                    "`{}` isn't given to a server `on {event_name}` in this compiler yet.",
-                    p.name
-                ),
-            )
-            .help(format!(
-                "leave it out, or make the handler `predicted on {event_name}`, which is given it"
-            )),
-        );
-    }
+    // pressed. A release's handler is given how long the key was held, as the
+    // predicted one is: its relay passes it on [items-screens-1].
     // Client code hears the frame; the frame is client code's [P6].
     match (sig.client.is_some(), event_name.as_str()) {
         (false, "frame") => diags.push(

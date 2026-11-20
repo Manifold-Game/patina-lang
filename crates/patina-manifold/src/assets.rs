@@ -90,6 +90,53 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
     }
 }
 
+/// A particle file's effect (`assets/**/particles/<name>.spawner.ron`, `id:
+/// "game:sparks"`): what client code's `play_particles` names [items-screens-1].
+pub fn add_particles_file(assets: &mut Assets, text: &str) {
+    let toks = ron::tokens(text);
+    if let Some(id) = first_field(&toks, "id") {
+        assets.add("particles", id);
+    }
+}
+
+/// What a screen's document says it is about (`subject:`), as the checker keeps it
+/// beside the screen's key: `entity`, `block`, `me`, `world`, `realm`, `experience`
+/// or `team` [C5; items-screens-1].
+pub const SCREEN_SUBJECTS: &[&str] = &[
+    "me",
+    "world",
+    "realm",
+    "experience",
+    "entity",
+    "team",
+    "block",
+];
+
+/// A screen file of mod `mod_id` (`ui/screens/<stem>.ui.ron`, `@<mod>:<stem>`): the
+/// screen, and what it is about as `<key>#<subject>` of kind `screen_subject`
+/// [C5; items-screens-1]. A document that says no subject is about the player.
+pub fn add_screen_file(assets: &mut Assets, mod_id: &str, stem: &str, text: &str) {
+    let key = format!("{mod_id}:{stem}");
+    let toks = ron::tokens(text);
+    let mut subject = "me";
+    for w in toks.windows(3) {
+        if w[0].ident("subject") && w[1].punct(':') {
+            subject = match () {
+                _ if w[2].ident("Entity") => "entity",
+                _ if w[2].ident("Block") => "block",
+                _ if w[2].ident("World") => "world",
+                _ if w[2].ident("Realm") => "realm",
+                _ if w[2].ident("Experience") => "experience",
+                _ if w[2].ident("Team") => "team",
+                _ => "me",
+            };
+            break;
+        }
+    }
+    assets.add("screen_subject", format!("{key}#{subject}"));
+    assets.add("screen", key);
+}
+
 /// The first string that is the value of field `name`.
 fn first_field(toks: &[ron::Token], name: &str) -> Option<String> {
     ron::field_strings(toks, name)

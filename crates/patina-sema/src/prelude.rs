@@ -210,6 +210,10 @@ pub struct HostPrelude {
     /// The mod being built, by its id (`frostcraft`); empty for a host's prelude
     /// alone. Messages name it, and a trait's functions are numbered under it.
     pub module: String,
+    /// The screens the mod knows (its own and its dependencies'), each key with what
+    /// it is about (`world`, `me`, …): where a screen's close is heard
+    /// [C5; items-screens-1].
+    pub screens: Vec<(String, String)>,
     /// The mods it lists as dependencies, by id [X1]. A mod not among them is
     /// unknown here.
     pub deps: Vec<String>,

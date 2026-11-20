@@ -275,7 +275,25 @@ fn the_rope_draws_while_the_grapple_is_anchored() {
     let drawn = draws(&w);
     assert_eq!(drawn.len(), 1);
     let args = &drawn[0];
-    assert_eq!(args.len(), 15, "two ends of seven values, then the sag");
+    assert_eq!(
+        args.len(),
+        23,
+        "two ends of seven values, then the sag, then the style's eight [items-screens-1]"
+    );
+    assert_eq!(
+        args[15..],
+        [
+            I32(0),
+            patina_interp::Val::I64(0),
+            patina_interp::Val::I64(0),
+            patina_interp::Val::I64(0),
+            F64(0.0),
+            I32(0),
+            F64(0.0),
+            I32(0),
+        ],
+        "no style named: `.brass`, no width, not on top"
+    );
     assert_eq!(args[0], I32(1), "the first end is a socket");
     assert_eq!(args[6], I32(6), "named `hand_r`");
     assert_eq!(

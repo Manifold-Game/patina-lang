@@ -911,6 +911,13 @@ impl Db {
         // them.
         let mut prelude = self.prelude.clone();
         prelude.module = mod_id.to_string();
+        prelude.screens = self
+            .assets
+            .iter()
+            .filter(|(_, kind)| *kind == "screen_subject")
+            .filter_map(|(k, _)| k.rsplit_once('#'))
+            .map(|(key, about)| (key.to_string(), about.to_string()))
+            .collect();
         prelude.deps = self.interfaces.keys().cloned().collect();
         for path in &paths {
             let text = self.files[path].clone();

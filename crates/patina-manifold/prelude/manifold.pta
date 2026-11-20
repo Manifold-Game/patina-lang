@@ -273,14 +273,16 @@ host event frame(dt: time) = "guest:frame"
 // its root.
 host fn Entity.socket(socket: Socket) -> Vec3 = "guest:socket"
 
-// A rope from one place to another, sagging by a share of its length.
-host fn Draw.rope(from: Vec3, to: Vec3, sag: float) = "guest:draw.rope"
+// A rope from one place to another, sagging by a share of its length. A shape is
+// drawn in `colour`, `width` screen pixels wide (2 when none; held from 0.5 to 64),
+// hidden behind the world unless it is `on_top` [items-screens-1].
+host fn Draw.rope(from: Vec3, to: Vec3, sag: float, colour: Colour = .brass, width: float? = none, on_top: bool = false) = "guest:draw.rope"
 
 // A straight line from one place to another.
-host fn Draw.line(from: Vec3, to: Vec3) = "guest:draw.line"
+host fn Draw.line(from: Vec3, to: Vec3, colour: Colour = .brass, width: float? = none, on_top: bool = false) = "guest:draw.line"
 
 // A circle around a place, facing `normal`.
-host fn Draw.ring(at: Vec3, normal: Vec3, radius: distance) = "guest:draw.ring"
+host fn Draw.ring(at: Vec3, normal: Vec3, radius: distance, colour: Colour = .brass, width: float? = none, on_top: bool = false) = "guest:draw.ring"
 
 // ---- Base library stand-ins -------------------------------------------------------
 // The base library is written in Patina, and is not written yet. Until it is, the
@@ -784,3 +786,82 @@ host let Camera.forward: Vec3 = "guest:camera.forward"
 host let Camera.up: Vec3 = "guest:camera.up"
 // The vertical field of view, as rendered (zoom included).
 host let Camera.fov: angle = "guest:camera.fov"
+
+// ---- Traces, screens, client code's looks and requests [P5, P6, C5, A7; items-screens-1]
+// (Last, so every binding above keeps its place.)
+
+// The nearest thing on the segment from `from` to `to`, in the code's world: for rays
+// not from a player, never rewound [P5].
+host fn World.trace(from: Vec3, to: Vec3, hits: Hits = .anything) -> Hit? = "guest:world.trace"
+
+// ---- Client code's looks [P6; items-screens-1] -------------------------------------
+
+// A colour client code draws in: a named one, or `.rgb(r, g, b)`, each part from 0 to
+// 255, with `alpha` from 0 (clear) to 1. `.brass` is the rope's.
+enum Colour { brass, white, black, grey, red, orange, yellow, green, cyan, blue, purple, pink, rgb(r: int, g: int, b: int, alpha: float = 1.0) }
+
+// How large words are drawn.
+enum TextSize { small, body, large }
+
+// Words at a place, facing the camera, this frame only. At most 256 bytes of words:
+// longer ones are left out, as is a frame's 129th.
+host fn Draw.text(words: text, at: Vec3, colour: Colour = .white, size: TextSize = .body, on_top: bool = false) = "guest:draw.text"
+
+// A particle effect, by the key its particle file gives it: `@game:sparks`.
+host type Particles: asset(particles)
+
+// Play a particle effect at a place, on this machine only: client code only. It
+// faces `facing` (up when none), at `scale` times its size (1 when none).
+host fn Entity.play_particles(effect: Particles, at: Vec3, facing: Vec3? = none, scale: float? = none) = "guest:client.particles"
+
+// `camera` is the camera section's (above, reach-1): client code only.
+
+// Shake this player's camera (scaled by their own shake setting): `strength` at its
+// peak (up to 10deg), fading to nothing over `for` (up to 10 s), `rate` times a
+// second (15 when none). With `at:`, it fades to nothing `within` of it (16 m when
+// none).
+host fn Camera.shake(strength: angle, for: time, rate: float? = none, at: Vec3? = none, within: distance? = none) = "guest:client.shake"
+
+// ---- Requests from client code [A7, P6; items-screens-1] ---------------------------
+
+// What client code asks the server for: client code only.
+host type Requests: unit
+host let requests: Requests = "guest:client.requests"
+
+// Send a request to a component's `on request` handler, as a screen's button does:
+// `requests.send(AuctionHouse.buy, listing: 3, on: house)`. The values are the
+// handler's, by their names, and the server fills in who sent it; `on` is the entity
+// it is about, this component's own when left out. Nothing comes back: the server
+// answers through synced state or `tell`, and a request it refuses (too many, too far)
+// is dropped.
+host fn Requests.send(request: string) = "guest:client.request"
+
+// ---- Screens from scripts [C5; items-screens-1] -------------------------------------
+
+// A screen: a `.ui.ron` file under `ui/screens/`, named like an asset:
+// `@game:auction_screen`, the mod's own or a dependency's.
+host type Screen: asset(screen)
+
+// Open a screen for the player. A screen about an entity takes it `on:`, one with what
+// the screen needs. It opens when the run succeeds, and not if the run fails. In client
+// code (`me.open_screen(…)`) it opens on this machine at once, about what this machine
+// has: never a screen about a team.
+host fn Player.open_screen(screen: Screen, on: Entity? = none) = "guest:screen.open"
+
+// Close the screen the player has open: in client code, on this machine.
+host fn Player.close_screen(screen: Screen) = "guest:screen.close"
+
+// Whether the player has the screen open.
+host fn Player.has_screen_open(screen: Screen) -> bool = "guest:screen.is_open"
+
+// Open a screen for every player on the team; a screen about the team is about this
+// one.
+host fn Team.open_screen(screen: Screen, on: Entity? = none) = "guest:screen.open_team"
+
+// Open a screen for every player in the world.
+host fn World.open_screen(screen: Screen, on: Entity? = none) = "guest:screen.open_world"
+
+// A screen the server opened has closed, for any reason: heard by the components of
+// what it is about (the entity, the team's, the player's for a screen about them, the
+// world's) [C5].
+host event screen_closed(player: Player, screen: Screen) = "Entity.screen_closed"

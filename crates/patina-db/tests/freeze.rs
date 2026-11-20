@@ -1068,15 +1068,23 @@ fn a_server_press_is_an_ordinary_handler() {
         "on release(@frostcraft:nova)",
         "on release(@frostcraft:nova, held: time)",
     );
+    // A server release is given how long the key was held, as a predicted one is
+    // [items-screens-1]; a press is given nothing.
     let mut db = a_mod(&backend, &[("scripts/bell.pta", &held)], &[]);
+    clean(&db.build("frostcraft", &Default::default()));
+    let pressed = src.replace(
+        "on press(@frostcraft:nova)",
+        "on press(@frostcraft:nova, held: time)",
+    );
+    let mut db = a_mod(&backend, &[("scripts/bell.pta", &pressed)], &[]);
     let b = db.build("frostcraft", &Default::default());
     assert_eq!(
         only(&db, &b),
         (
-            "P0506",
-            8,
-            "held".to_string(),
-            "`held` isn't given to a server `on release` in this compiler yet.".to_string()
+            "P0502",
+            3,
+            "held: time".to_string(),
+            "`press` gives 1 value(s); there is nothing for `held`".to_string()
         )
     );
 }
