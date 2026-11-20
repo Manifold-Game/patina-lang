@@ -485,6 +485,7 @@ impl Backend {
                     l,
                     bindings::Lowering::TurnPart { .. }
                         | bindings::Lowering::Despawn { .. }
+                        | bindings::Lowering::Gameplay(_)
                         | bindings::Lowering::Creature(crate::creature::Member::Face)
                 )
             })

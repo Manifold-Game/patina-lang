@@ -214,6 +214,9 @@ pub enum Lowering {
         op: u32,
         target_entity: u32,
     },
+    /// An op of the gameplay pipeline on the entity: damage, healing or an effect,
+    /// checked at the call and submitted as the mod, as `Despawn` is [reach-1].
+    Gameplay(GameplayOp),
     /// Something carried as nothing: the world, a query of it, a team kind.
     Unit,
     /// `entity.position`: the entity's row, read for its pose.
@@ -603,6 +606,138 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
     }
 }
 
+/// Which op of the gameplay pipeline a [`Lowering::Gameplay`] submits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gameplay {
+    /// `entity.damage(amount, kind:, by:)`: `EntityOp::DealDamage`.
+    Damage,
+    /// `entity.heal(amount, by:)`: `EntityOp::Heal`.
+    Heal,
+    /// `entity.apply_effect(effect, for:, by:)`: `EntityOp::ApplyEffect`, or
+    /// `ApplyEffectFor` with a time.
+    Effect,
+}
+
+/// What a gameplay op's glue writes, every number the bundle's [reach-1].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameplayOp {
+    pub what: Gameplay,
+    /// The op's `EntityOp` variant.
+    pub op: u32,
+    /// `ApplyEffectFor`'s variant, for an effect given a time (0 otherwise).
+    pub timed: u32,
+    /// `Target::Entity`: the entity, by its handle.
+    pub target_entity: u32,
+    /// `Target::Stable`: who did it, by lasting id, resolved when the op applies.
+    pub target_stable: u32,
+    /// The registry the op's asset is looked up in (`manifold:damage-type`,
+    /// `manifold:effect`); empty for healing, which names none.
+    pub registry: String,
+    /// `world-time.tick-rate`, for an effect's time in ticks.
+    pub tick_rate: (String, String),
+}
+
+/// The gameplay op `target` (`Entity.damage`, `heal`, `apply_effect`) submits,
+/// after checking the engine writes its record as this backend does: its fields,
+/// in order, and the ones written as raw bytes of the type written [reach-1].
+fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<GameplayOp, String> {
+    use patina_host::schema::{Prim, Ty as S};
+    let d = &bundle.description;
+    let s = &bundle.schemas;
+    let (what, member, record, asset) = match target {
+        "Entity.damage" => (Gameplay::Damage, "damage", "DealDamage", Some("damage_type")),
+        "Entity.heal" => (Gameplay::Heal, "heal", "Heal", None),
+        "Entity.apply_effect" => (Gameplay::Effect, "apply_effect", "ApplyEffect", Some("effect")),
+        other => return Err(format!("`{other}` is no gameplay op")),
+    };
+    let m = d.member("Entity", member)?;
+    if m.record != format!("EntityOp::{record}") {
+        return Err(format!(
+            "`Entity.{member}` is `{}`, not `EntityOp::{record}`",
+            m.record
+        ));
+    }
+    // The checks before submitting: without them a refused op couldn't fail at
+    // the call.
+    d.member("Entity", "check_ops")?;
+    let target_ty = S::Ref("Target".into());
+    let by_ty = S::Option(Box::new(target_ty.clone()));
+    let want = |name: &str, fields: &[(&str, S)]| -> Result<(), String> {
+        let have = s.fields(name)?;
+        let same = have.len() == fields.len()
+            && have.iter().zip(fields).all(|(h, (n, t))| h.name == *n && h.ty == *t);
+        if same {
+            Ok(())
+        } else {
+            let have: Vec<String> = have.iter().map(|f| format!("{}: {:?}", f.name, f.ty)).collect();
+            Err(format!(
+                "the engine's `{name}` is {have:?}, which this compiler does not write"
+            ))
+        }
+    };
+    let u32_ = S::Prim(Prim::U32);
+    let f32_ = S::Prim(Prim::F32);
+    match what {
+        Gameplay::Damage => want(
+            record,
+            &[
+                ("target", target_ty.clone()),
+                ("attacker", by_ty.clone()),
+                ("damage_type", u32_.clone()),
+                ("amount", f32_.clone()),
+            ],
+        )?,
+        Gameplay::Heal => want(
+            record,
+            &[
+                ("target", target_ty.clone()),
+                ("healer", by_ty.clone()),
+                ("amount", f32_.clone()),
+            ],
+        )?,
+        Gameplay::Effect => {
+            let mut fields = vec![
+                ("target", target_ty.clone()),
+                ("effect", u32_.clone()),
+                ("source", by_ty.clone()),
+                ("level", S::Prim(Prim::U8)),
+            ];
+            want(record, &fields)?;
+            fields.push(("ticks", u32_.clone()));
+            want("ApplyEffectFor", &fields)?;
+        }
+    }
+    let one_tuple = |variant: &str, inner: &str| -> Result<u32, String> {
+        let v = s.variant("EntityOp", variant)?;
+        match &v.payload {
+            patina_host::schema::Payload::Tuple(t) if t == &[S::Ref(inner.into())] => Ok(v.index),
+            other => Err(format!(
+                "the engine's `EntityOp::{variant}` carries {other:?}, not `{inner}`"
+            )),
+        }
+    };
+    let registry = match asset {
+        Some(a) => d
+            .assets
+            .get(a)
+            .cloned()
+            .ok_or_else(|| format!("this engine names no registry for `{a}` assets"))?,
+        None => String::new(),
+    };
+    Ok(GameplayOp {
+        what,
+        op: one_tuple(record, record)?,
+        timed: match what {
+            Gameplay::Effect => one_tuple("ApplyEffectFor", "ApplyEffectFor")?,
+            _ => 0,
+        },
+        target_entity: s.variant("Target", "Entity")?.index,
+        target_stable: s.variant("Target", "Stable")?.index,
+        registry,
+        tick_rate: split_function("manifold:world/world-time#tick-rate", version)?,
+    })
+}
+
 fn split_function(function: &str, version: &str) -> Result<(String, String), String> {
     let (iface, func) = function
         .split_once('#')
@@ -914,6 +1049,10 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                     op: bundle.schemas.variant("EntityOp", "Despawn")?.index,
                     target_entity: bundle.schemas.variant("Target", "Entity")?.index,
                 }
+            }
+            // The gameplay pipeline's ops [reach-1].
+            Some(t @ ("Entity.damage" | "Entity.heal" | "Entity.apply_effect")) => {
+                Lowering::Gameplay(gameplay_op(bundle, t, &version)?)
             }
             Some("guest:part.turn") => {
                 let ease_enum = prelude

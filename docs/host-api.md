@@ -284,7 +284,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Block.sim_clock` | left out | Time away reaches block code as `on catch_up(missed:, away:)` (B5). PROVISIONAL, reach-1. |
 | `Client.add_shake`, `play_fx`, `request`, `stop_cue` | waits | Client code beyond drawing (P6, dec:1292-1295): the items-and-screens batch. |
 | `Data.entry` | left out | Code reads a kind's files with `data.all(Chapter)` (dec:1795-1796); no decision reads one by key. PROVISIONAL, reach-1. |
-| `Entity.apply_effect`, `damage`, `heal` | waits | Reach-1's item 4: the gameplay pipeline's ops, which the base library's `Effects` and `Health` are written on (criterion 3). |
 | `Entity.motion` | left out | No decision reads which motion runs: `on entity.motion.ended(why:)` says when one ends, and the engine answers a kind's key, which no Patina value is. PROVISIONAL, reach-1. |
 | `Entity.play_effect`, `stop_effect` | left out | No decision plays a particle cue from server code: client code plays local effects (P6, dec:1292-1293), and `host.json`'s assets have no particle kind, so a script couldn't name one checked. PROVISIONAL, reach-1. |
 | `Player.allied` | left out | Which teams are allied is the team kinds' data; no decision asks it of a script. PROVISIONAL, reach-1. |

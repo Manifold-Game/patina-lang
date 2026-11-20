@@ -120,6 +120,13 @@ pub fn fail_joined_fn() -> Function {
 pub const SUBMIT_CHECKED: &str = "patina.host.submit_checked";
 pub const HAS_TAG: &str = "patina.host.entity.has_tag";
 pub const DESPAWN: &str = "patina.host.entity.despawn";
+/// `damage(handle, id, amount, kind, len, has_by, by_handle, by_id)` [reach-1].
+pub const DAMAGE: &str = "patina.host.entity.damage";
+/// `heal(handle, id, amount, has_by, by_handle, by_id)` [reach-1].
+pub const HEAL: &str = "patina.host.entity.heal";
+/// `apply_effect(handle, id, effect, len, has_for, for, has_by, by_handle, by_id)`
+/// [reach-1].
+pub const APPLY_EFFECT: &str = "patina.host.entity.apply_effect";
 pub const EMIT: &str = "patina.host.emit";
 /// `emit_with(subject, key, len, public, values, len)`: [`EMIT`] for an event that
 /// carries values, as their bytes.
@@ -582,6 +589,203 @@ impl Glue<'_> {
         b.call_fn(SUBMIT_CHECKED, vec![l(buf), l(total)], &[]);
         b.ret(vec![]);
         b.finish()
+    }
+
+    /// [`DAMAGE`], [`HEAL`] or [`APPLY_EFFECT`]: the gameplay pipeline's op on the
+    /// entity (by its handle), with who did it (by lasting id, resolved when the op
+    /// applies) and the asset's dense id (`entity.asset-id` under the op's
+    /// registry), checked and submitted as the mod [reach-1]. An effect given a time
+    /// is `ApplyEffectFor`, its time in ticks at the world's rate, at least one.
+    pub fn gameplay(
+        &self,
+        m: &mut Module,
+        g: &crate::bindings::GameplayOp,
+    ) -> Result<Function, String> {
+        use crate::bindings::Gameplay;
+        let (name, params) = match g.what {
+            Gameplay::Damage => (
+                DAMAGE,
+                vec![
+                    ValTy::I64,
+                    ValTy::I64,
+                    ValTy::F64,
+                    ValTy::I32,
+                    ValTy::I32,
+                    ValTy::I32,
+                    ValTy::I64,
+                    ValTy::I64,
+                ],
+            ),
+            Gameplay::Heal => (
+                HEAL,
+                vec![
+                    ValTy::I64,
+                    ValTy::I64,
+                    ValTy::F64,
+                    ValTy::I32,
+                    ValTy::I64,
+                    ValTy::I64,
+                ],
+            ),
+            Gameplay::Effect => (
+                APPLY_EFFECT,
+                vec![
+                    ValTy::I64,
+                    ValTy::I64,
+                    ValTy::I32,
+                    ValTy::I32,
+                    ValTy::I32,
+                    ValTy::F64,
+                    ValTy::I32,
+                    ValTy::I64,
+                    ValTy::I64,
+                ],
+            ),
+        };
+        // The asset's dense id, where the op names one.
+        let lookup = if g.registry.is_empty() {
+            None
+        } else {
+            let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+            let (asset_id, id_sig) = self.import(m, &entity_if, "asset-id")?;
+            let id_ret = self.types.result_of(&entity_if, "asset-id")?;
+            let (id_po, id_ok, _) = self.types.result_payload(&id_ret)?;
+            let (some_po, _) = self
+                .types
+                .option_payload(&id_ok.ok_or("`entity.asset-id` gives nothing")?)?;
+            let (reg, reg_len) = Self::text(m, &g.registry);
+            let what = match g.what {
+                Gameplay::Effect => "effect",
+                _ => "damage type",
+            };
+            let lacks = Self::text(m, &format!("the game has no {what} of that key"));
+            Some((asset_id, id_sig, id_ret, id_po, some_po, reg, reg_len, lacks, what))
+        };
+        let rate = match g.what {
+            Gameplay::Effect => Some(self.import(m, &g.tick_rate.0, &g.tick_rate.1)?),
+            _ => None,
+        };
+        let mut b = FnBuilder::new(name, params, vec![]);
+        let (handle, by) = match g.what {
+            Gameplay::Damage => (b.param(0), (b.param(5), b.param(7))),
+            Gameplay::Heal => (b.param(0), (b.param(3), b.param(5))),
+            Gameplay::Effect => (b.param(0), (b.param(6), b.param(8))),
+        };
+        let id = match &lookup {
+            Some((asset_id, id_sig, id_ret, id_po, some_po, reg, reg_len, lacks, what)) => {
+                let (key, len) = match g.what {
+                    Gameplay::Effect => (b.param(2), b.param(3)),
+                    _ => (b.param(3), b.param(4)),
+                };
+                let ip = Self::alloc(&mut b, self.types.size(id_ret).max(16), 8);
+                let args = vec![reg.clone(), reg_len.clone(), l(key), l(len), l(ip)];
+                self.checked_read(id_sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee: asset_id.clone(),
+                    args,
+                    results: vec![],
+                });
+                self.refuse_unless_ok(
+                    &mut b,
+                    m,
+                    id_ret,
+                    ip,
+                    &format!("the {what} was not looked up"),
+                )?;
+                let some = b.load(MemTy::U8, l(ip), *id_po);
+                let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+                b.if_(l(none), |b| {
+                    b.call_fn(FAIL_HERE, vec![lacks.0.clone(), lacks.1.clone()], &[]);
+                });
+                let v = b.load(MemTy::I32, l(ip), id_po + some_po);
+                Some(b.un(UnOp::ExtendU, ValTy::I32, l(v)))
+            }
+            None => None,
+        };
+        // `[u32 length][postcard EntityOp]`: no field is longer than 10 bytes.
+        let buf = Self::alloc(&mut b, 64, 4);
+        let p = b.bin32(BinOp::Add, l(buf), i32c(4));
+        let varint = |b: &mut FnBuilder, v: Operand| {
+            let next = b.call_fn(codec::VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
+            b.assign(p, Expr::Op(l(next)));
+        };
+        let byte = |b: &mut FnBuilder, v: Operand| {
+            b.store(MemTy::U8, l(p), 0, v);
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        };
+        let f32_ = |b: &mut FnBuilder, v: Operand| {
+            let bits = b.un(UnOp::F64ToF32Bits, ValTy::F64, v);
+            b.store(MemTy::I32, l(p), 0, l(bits));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(4)));
+        };
+        // Who did it: `Option<Target::Stable(id)>`.
+        let by_field = |b: &mut FnBuilder| {
+            let (has, by_id) = by;
+            byte(b, l(has));
+            b.if_(l(has), |b| {
+                let next = b.call_fn(
+                    codec::VARINT_WRITE,
+                    vec![l(p), i64c(i64::from(g.target_stable))],
+                    &[ValTy::I32],
+                )[0];
+                let next = b.call_fn(codec::VARINT_WRITE, vec![l(next), l(by_id)], &[ValTy::I32])
+                    [0];
+                b.assign(p, Expr::Op(l(next)));
+            });
+        };
+        let target = |b: &mut FnBuilder| {
+            varint(b, i64c(i64::from(g.target_entity)));
+            varint(b, l(handle));
+        };
+        match g.what {
+            Gameplay::Damage => {
+                let amount = b.param(2);
+                varint(&mut b, i64c(i64::from(g.op)));
+                target(&mut b);
+                by_field(&mut b);
+                varint(&mut b, l(id.expect("a damage type")));
+                f32_(&mut b, l(amount));
+            }
+            Gameplay::Heal => {
+                let amount = b.param(2);
+                varint(&mut b, i64c(i64::from(g.op)));
+                target(&mut b);
+                by_field(&mut b);
+                f32_(&mut b, l(amount));
+            }
+            Gameplay::Effect => {
+                let (has_for, secs) = (b.param(4), b.param(5));
+                let op = b.set(ValTy::I64, Expr::Op(i64c(i64::from(g.op))));
+                b.if_(l(has_for), |b| b.assign(op, Expr::Op(i64c(i64::from(g.timed)))));
+                varint(&mut b, l(op));
+                target(&mut b);
+                varint(&mut b, l(id.expect("an effect")));
+                by_field(&mut b);
+                // Level 1.
+                byte(&mut b, i32c(1));
+                let (rate_callee, rate_sig) = rate.expect("the tick rate");
+                self.checked(&rate_sig, &[], &b)?;
+                b.if_(l(has_for), |b| {
+                    let r = b.call(rate_callee.clone(), vec![], &[ValTy::I32])[0];
+                    let t = crate::glue::ticks(
+                        b,
+                        l(secs),
+                        l(r),
+                        crate::glue::Round::Nearest,
+                        1,
+                        i64::from(u32::MAX),
+                    );
+                    let next = b.call_fn(codec::VARINT_WRITE, vec![l(p), l(t)], &[ValTy::I32])[0];
+                    b.assign(p, Expr::Op(l(next)));
+                });
+            }
+        }
+        let total = b.bin32(BinOp::Sub, l(p), l(buf));
+        let body = b.bin32(BinOp::Sub, l(total), i32c(4));
+        b.store(MemTy::I32, l(buf), 0, l(body));
+        b.call_fn(SUBMIT_CHECKED, vec![l(buf), l(total)], &[]);
+        b.ret(vec![]);
+        Ok(b.finish())
     }
 
     /// `has_tag(handle, id, key, len) -> bool`: Patina names a tag `@ns:tag/a/b`; the

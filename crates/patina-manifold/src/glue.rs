@@ -735,6 +735,10 @@ impl<'a> Glue<'a> {
                     used.submit = true;
                     self.despawn(*op, *target_entity)
                 }
+                Lowering::Gameplay(g) => {
+                    used.submit = true;
+                    self.gameplay(m, g)?
+                }
                 Lowering::PlayersCount { func } => self.players_count(m, &func.0, &func.1)?,
                 Lowering::NowMs { func } => self.now_ms(m, &func.0, &func.1)?,
                 Lowering::StackMint => {
@@ -1167,6 +1171,15 @@ impl<'a> Glue<'a> {
                         Lowering::Despawn { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::glue_ext::DESPAWN, args, results));
+                        }
+                        Lowering::Gameplay(g) => {
+                            needed.insert(binding);
+                            let name = match g.what {
+                                crate::bindings::Gameplay::Damage => crate::glue_ext::DAMAGE,
+                                crate::bindings::Gameplay::Heal => crate::glue_ext::HEAL,
+                                crate::bindings::Gameplay::Effect => crate::glue_ext::APPLY_EFFECT,
+                            };
+                            out.push(call(name, args, results));
                         }
                         Lowering::Unit => {}
                         // An entity is its handle and its lasting id.
