@@ -1530,12 +1530,7 @@ impl<'a> Glue<'a> {
                             let d = m.data(name.as_bytes().to_vec());
                             out.push(crate::glue_ext::call(
                                 &Member::RaiseEvent.name(""),
-                                vec![
-                                    subject.clone(),
-                                    i64c(0),
-                                    Operand::Data(d),
-                                    i32c(name.len() as i32),
-                                ],
+                                vec![subject.clone(), Operand::Data(d), i32c(name.len() as i32)],
                                 vec![],
                             ));
                         }

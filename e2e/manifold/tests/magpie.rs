@@ -37,6 +37,13 @@
 //!   (traced as such) and counts 0: a nugget is left. At Full it is taken.
 //! - `a_live_edit_of_a_hook`: `shininess` edited to like pebbles: after the reload
 //!   the next selection steals the pebble it left.
+//! - `a_magpie_is_followed_along` (creatures-1): its log hears the brain start the
+//!   steal (`on brain.activity_changed`) and take up the nugget as its target (`on
+//!   brain.target_changed`).
+//! - `a_gift_is_remembered_as_its_kinds_say` (creatures-1): the gift's handler
+//!   remembers a list of entities and a tick (two seconds ago, at the world's
+//!   rate), pins the magpie awake (`brain.keep_awake = true`) and emits `spooked`,
+//!   which the brain hears (`Event([Script("spooked")])`): one impulse fires.
 //!
 //! A gift is a use of the magpie's receiving volume with the stack in the giver's
 //! main hand (`interaction::use_entity`, as the engine's own receiver test gives).
@@ -1408,5 +1415,174 @@ fn an_unload_stops_the_task() {
     assert_eq!(r.on_ground(NUGGET), 1, "the nugget is on the ground, once");
     assert_eq!(r.holds(nest, NUGGET), 0);
     assert_eq!(r.log(magpie)[0], 0, "no `hid`");
+    r.no_problems();
+}
+
+// ---- Creatures, batch 1 (specs/creatures-1.md) -----------------------------------
+
+/// The magpie with its log following its brain along [H6, H7; creatures-1]: the
+/// log counts the steals the brain starts (`on brain.activity_changed`) and the
+/// targets it takes up (`on brain.target_changed`); a gift pins it awake, remembers a
+/// list of entities and a tick, and raises `spooked`, which the brain hears
+/// (`Event([Script("spooked")])`): an impulse. The gift remembers no friend here, so
+/// that impulse is the only one.
+fn followed(dir: &Path) {
+    let edit = |rel: &str, from: &str, to: &str| {
+        let p = dir.join(rel);
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains(from), "{rel} has `{from}`");
+        std::fs::write(&p, text.replacen(from, to, 1)).unwrap();
+    };
+    edit(
+        "data/memories/magpie.ron",
+        "    MemoryKind(id: \"patina-magpie:friend\", value: Entity, persist: true),\n",
+        "    MemoryKind(id: \"patina-magpie:friend\", value: Entity, persist: true),\n    MemoryKind(id: \"patina-magpie:flock\", value: EntityList(3)),\n    MemoryKind(id: \"patina-magpie:fed\", value: Tick),\n",
+    );
+    edit(
+        "data/brains/magpie.ron",
+        "\"manifold:last_hurt_by\"]",
+        "\"manifold:last_hurt_by\", \"patina-magpie:flock\", \"patina-magpie:fed\"]",
+    );
+    edit(
+        "data/brains/magpie.ron",
+        "activity: Some(\"patina-magpie:follow_friend\"), rank: 4)",
+        "activity: Some(\"patina-magpie:follow_friend\"), rank: 4),\n                   (on: Event([Script(\"spooked\")]), activity: Some(\"patina-magpie:flee\"), rank: 5)",
+    );
+    edit(
+        "scripts/magpie_log.pta",
+        "    var befriended = 0\n",
+        "    var befriended = 0
+    var took = 0
+    var chased = 0
+    needs brain: Brain
+
+    on brain.activity_changed(from: Activity?, to: Activity?) {
+        if to == @patina-magpie:steal {
+            took += 1
+        }
+    }
+
+    on brain.target_changed(from: Entity?, to: Entity?) {
+        if to != none {
+            chased += 1
+        }
+    }
+
+    event spooked()
+",
+    );
+    edit(
+        "scripts/magpie.pta",
+        "brain.remember(@patina-magpie:friend, value: by)",
+        "befriended_quietly()",
+    );
+    edit(
+        "scripts/magpie.pta",
+        "    event hid(kind: Item)",
+        "    fn befriended_quietly() {}\n\n    event hid(kind: Item)",
+    );
+    edit(
+        "scripts/magpie_log.pta",
+        "        befriended += 1\n",
+        "        befriended += 1
+        brain.keep_awake = true
+        brain.remember(@patina-magpie:flock, value: [entity, entity])
+        brain.remember(@patina-magpie:fed, value: 2s)
+        emit spooked()
+",
+    );
+}
+
+#[test]
+fn a_magpie_is_followed_along() {
+    support::home();
+    let mut r = rig_with(followed);
+    let (magpie, _nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let nugget = r.drop_at(NUGGET, 1, v(7.0, 0.0), None);
+    r.until(400, "the nugget is carried", |r| {
+        r.carried(magpie) == Some(nugget)
+    });
+    let log = r.log(magpie);
+    // hid, nuggets, befriended, took, chased.
+    assert!(log[3] >= 1, "the steal's start heard: {log:?}");
+    assert!(log[4] >= 1, "its target heard: {log:?}");
+    assert_eq!(activity(&mut r.server, magpie).as_deref(), Some(STEAL));
+    r.no_problems();
+}
+
+#[test]
+fn a_gift_is_remembered_as_its_kinds_say() {
+    support::home();
+    let mut r = rig_with(followed);
+    let (magpie, _nest) = r.place(v(2.0, 0.0), v(2.0, 6.0));
+    let (ada, peer) = (r.ada.body, r.ada.peer);
+    // Long enough that two seconds ago is a tick of this world's.
+    r.step(120);
+    r.hold("ada", ada, COIN, 1);
+    // The world's tick, as a script reads it, and its rate.
+    let clock = |r: &mut Rig| {
+        r.server
+            .with_world(|world| {
+                (
+                    manifold_server_state::teams::current_tick(world),
+                    u64::from(manifold_engine::TickRate::of(world).hz),
+                )
+            })
+            .unwrap()
+    };
+    let (before, rate) = clock(&mut r);
+    r.give(ada, peer, magpie);
+    assert_eq!(r.log(magpie)[2], 1, "`befriended` heard once");
+    let key = support::durable(&mut r.server, magpie);
+    // A list of entities: the magpie, twice.
+    match r.memory(magpie, "patina-magpie:flock") {
+        Some(MemoryValue::EntityList(l)) => {
+            assert_eq!(l.iter().map(|e| e.id).collect::<Vec<_>>(), [key, key]);
+        }
+        other => panic!("a list of entities: {other:?}"),
+    }
+    // A tick: two seconds before the gift was heard, at the world's rate.
+    match r.memory(magpie, "patina-magpie:fed") {
+        Some(MemoryValue::Tick(t)) => {
+            let (now, _) = clock(&mut r);
+            assert!(
+                t + 2 * rate >= before && t + 2 * rate <= now,
+                "remembered 2 s ago: {t} (+{} within {before}..={now})",
+                2 * rate
+            );
+        }
+        other => panic!("a tick: {other:?}"),
+    }
+    // Pinned awake.
+    let awake = r
+        .server
+        .with_world(move |world| {
+            world
+                .hecs_ref()
+                .get::<&manifold_ai::brain::Brain>(Entity::from_bits(magpie).unwrap().0)
+                .map(|b| b.keep_awake)
+                .unwrap_or(false)
+        })
+        .unwrap();
+    assert!(awake, "`brain.keep_awake = true` pinned it awake");
+    // `spooked` heard by the brain: its impulse fires, the only one this rig's
+    // magpie has a cause for (the gift remembers no friend here).
+    r.step(5);
+    let impulses: Vec<u64> = r
+        .trace(magpie)
+        .into_iter()
+        .filter(|(tick, rec)| {
+            *tick >= before
+                && matches!(
+                    rec,
+                    TraceRecord::SelectBegin {
+                        reason: manifold_ai::api::trace::SelectReason::Impulse,
+                        ..
+                    }
+                )
+        })
+        .map(|(tick, _)| tick)
+        .collect();
+    assert_eq!(impulses.len(), 1, "one impulse, `spooked`'s: {impulses:?}");
     r.no_problems();
 }

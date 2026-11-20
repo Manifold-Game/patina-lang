@@ -26,7 +26,8 @@
 //! - **Keeping awake** (`brain.keep_awake = …`, H7): `brain.set-keep-awake`.
 //! - **An event a brain hears** (`Event([Script("spooked")])`, H6): an `emit` of
 //!   it also raises the brain's signal of that name (`brain.raise-event`) on the
-//!   emitting entity; an entity with no brain hears nothing, and the run goes on.
+//!   emitting entity, found by its lasting id (the emit's subject); an entity with
+//!   no brain hears nothing, and the run goes on.
 //! - **Following along** (`brain.activity`, `brain.target`, creatures-1): the
 //!   running activity's key as an `Activity`, and the target's handle with its
 //!   lasting id (none when the target has none: it is gone).
@@ -891,15 +892,42 @@ impl Glue<'_> {
                 b.finish()
             }
             Member::RaiseEvent => {
-                // The entity, and the signal's name as the brain file writes it.
-                let mut b = FnBuilder::new(member.name(shape), [entity, key].concat(), vec![]);
-                let (agent, np, nl) = (b.param(0), b.param(2), b.param(3));
+                // The emitting entity's lasting id (an `emit`'s subject), and the
+                // signal's name as the brain file writes it.
+                let mut b = FnBuilder::new(
+                    member.name(shape),
+                    vec![ValTy::I64, ValTy::I32, ValTy::I32],
+                    vec![],
+                );
+                let (id, np, nl) = (b.param(0), b.param(1), b.param(2));
+                let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+                let (resolve, rsig) = self.import(m, &entity_if, "resolve-id")?;
+                let rret = self.types.result_of(&entity_if, "resolve-id")?;
+                let (rpo, rok, _) = self.types.result_payload(&rret)?;
+                let (opt_po, _) = self
+                    .types
+                    .option_payload(&rok.ok_or("resolve-id gives nothing")?)?;
+                let rr = Self::alloc(&mut b, self.types.size(&rret).max(16), 8);
+                let args = vec![l(id), l(rr)];
+                self.checked_read(&rsig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee: resolve,
+                    args,
+                    results: vec![],
+                });
+                let bad = b.load(MemTy::U8, l(rr), 0);
+                let some = b.load(MemTy::U8, l(rr), rpo);
+                let ok = b.un(UnOp::Eqz, ValTy::I32, l(bad));
+                let live = b.bin32(BinOp::And, l(ok), l(some));
+                let gone = b.un(UnOp::Eqz, ValTy::I32, l(live));
+                b.if_(l(gone), |b| b.ret(vec![]));
+                let agent = b.load(MemTy::I64, l(rr), rpo + opt_po);
                 let (callee, sig) = self.import(m, &brain, "raise-event")?;
                 let ret = self.types.result_of(&brain, "raise-event")?;
                 let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
                 let args = vec![l(agent), l(np), l(nl), l(rp)];
                 self.checked_read(&sig, &args, &b)?;
-                // A refusal (no brain) leaves the run as it was.
+                // A refusal (an entity with no brain) leaves the run as it was.
                 b.emit(Inst::Call {
                     callee,
                     args,
