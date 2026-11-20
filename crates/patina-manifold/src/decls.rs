@@ -909,23 +909,97 @@ pub struct BlockTimerDecl {
     /// Its block type's key.
     pub block_type: String,
     pub form: patina_sema::items::BlockTimer,
+    /// The block's settings' names, by index: what an interval that follows a
+    /// setting names [blocks-1b].
+    pub settings: Vec<String>,
 }
 
-/// A block timer's form, in seconds (`TimerFormWire`).
-fn timer_form(t: patina_sema::items::BlockTimer) -> Value {
-    use patina_sema::items::BlockTimer as T;
-    let s = |bits: u64| Value::F32(f64::from_bits(bits) as f32);
+/// A block timer's form (`TimerFormWire`): in seconds (0 to 3) when every interval
+/// is, in ticks (4 to 7) when every interval is, else with each interval its own
+/// (8 to 11, `IntervalWire`): a time, a count of ticks, or a setting times a
+/// number [blocks-1 E4, E5].
+fn timer_form(t: patina_sema::items::BlockTimer, settings: &[String]) -> Value {
+    use patina_sema::items::{BlockTimer as T, Interval as I};
+    let f = |bits: u64| Value::F32(f64::from_bits(bits) as f32);
+    let intervals = t.intervals();
+    if let Some(secs) = intervals
+        .iter()
+        .map(|i| match i {
+            I::Secs(x) => Some(*x),
+            _ => None,
+        })
+        .collect::<Option<Vec<u64>>>()
+    {
+        return match t {
+            T::Exact(_) => Value::variant("Exact", Value::record([("every_secs", f(secs[0]))])),
+            T::Memoryless(_) => {
+                Value::variant("Memoryless", Value::record([("mean_secs", f(secs[0]))]))
+            }
+            T::Chance { chance, .. } => Value::variant(
+                "Chance",
+                Value::record([("step_secs", f(secs[0])), ("chance", f(chance))]),
+            ),
+            T::Range(..) => Value::variant(
+                "Range",
+                Value::record([("min_secs", f(secs[0])), ("max_secs", f(secs[1]))]),
+            ),
+        };
+    }
+    if let Some(ticks) = intervals
+        .iter()
+        .map(|i| match i {
+            I::Ticks(n) => Some(u64::from(*n)),
+            _ => None,
+        })
+        .collect::<Option<Vec<u64>>>()
+    {
+        let n = |k: usize| Value::Uint(ticks[k]);
+        return match t {
+            T::Exact(_) => Value::variant("ExactTicks", Value::record([("every", n(0))])),
+            T::Memoryless(_) => Value::variant("MemorylessTicks", Value::record([("mean", n(0))])),
+            T::Chance { chance, .. } => Value::variant(
+                "ChanceTicks",
+                Value::record([("step", n(0)), ("chance", f(chance))]),
+            ),
+            T::Range(..) => {
+                Value::variant("RangeTicks", Value::record([("min", n(0)), ("max", n(1))]))
+            }
+        };
+    }
+    let i = |x: I| match x {
+        I::Secs(s) => Value::variant("Secs", f(s)),
+        I::Ticks(n) => Value::variant("Ticks", Value::Uint(u64::from(n))),
+        I::Setting {
+            setting,
+            scale,
+            ticks,
+            ..
+        } => Value::variant(
+            if ticks { "SettingTicks" } else { "SettingSecs" },
+            Value::record([
+                (
+                    "name",
+                    Value::str(
+                        settings
+                            .get(usize::from(setting))
+                            .cloned()
+                            .unwrap_or_default(),
+                    ),
+                ),
+                ("scale", f(scale)),
+            ]),
+        ),
+    };
     match t {
-        T::Exact(x) => Value::variant("Exact", Value::record([("every_secs", s(x))])),
-        T::Memoryless(x) => Value::variant("Memoryless", Value::record([("mean_secs", s(x))])),
+        T::Exact(x) => Value::variant("ExactIn", Value::record([("every", i(x))])),
+        T::Memoryless(x) => Value::variant("MemorylessIn", Value::record([("mean", i(x))])),
         T::Chance { step, chance } => Value::variant(
-            "Chance",
-            Value::record([("step_secs", s(step)), ("chance", s(chance))]),
+            "ChanceIn",
+            Value::record([("step", i(step)), ("chance", f(chance))]),
         ),
-        T::Range(lo, hi) => Value::variant(
-            "Range",
-            Value::record([("min_secs", s(lo)), ("max_secs", s(hi))]),
-        ),
+        T::Range(lo, hi) => {
+            Value::variant("RangeIn", Value::record([("min", i(lo)), ("max", i(hi))]))
+        }
     }
 }
 
@@ -1060,6 +1134,78 @@ pub fn amount_kind_files(key_ns: &str, mod_id: &str, amounts: &[String]) -> Vec<
             )
         })
         .collect()
+}
+
+/// The part of a component a block needs that its cell keeps: the part of its vars
+/// (one audience: the checker holds it), none when it has no vars [B3; blocks-1b].
+pub fn held_part(c: &ComponentSig) -> Option<Part> {
+    parts(c)
+        .into_iter()
+        .find(|p| !p.settings && !p.vars.is_empty())
+}
+
+/// The block component a component the mod's blocks need is kept in, by the part's
+/// key (`game:sign_text--public`).
+pub fn held_key(key_ns: &str, part: &Part) -> String {
+    part.key(key_ns)
+}
+
+/// The engine's declaration of each component the mod's blocks need, kept on their
+/// cells (`data/block_components/<part>.ron`, the engine's `manifold:block_component`)
+/// [B3; blocks-1b]: its vars as the part's codec writes them, at the part's persist
+/// version, sent with the chunk when they are `sync`, on the cells of the blocks that
+/// need it, at most 64 KB a record.
+pub fn block_component_files(
+    key_ns: &str,
+    components: &[ComponentSig],
+    persist: &dyn Fn(&str) -> u16,
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for c in components
+        .iter()
+        .filter(|c| c.is_component() && c.foreign.is_none())
+    {
+        let blocks: Vec<&str> = components
+            .iter()
+            .filter(|b| b.is_block() && b.needs.iter().any(|n| n.component == c.name))
+            .filter_map(|b| b.block.as_ref()?.def.as_ref().map(|d| d.key.as_str()))
+            .collect();
+        if blocks.is_empty() {
+            continue;
+        }
+        let Some(part) = held_part(c) else { continue };
+        let schema: Vec<String> = part
+            .vars
+            .iter()
+            .filter_map(|&i| {
+                let v = &c.vars[i];
+                let kind = patina_sema::blocks::block_schema_kind(v.ty)?;
+                Some(format!("        (name: \"{}\", kind: {kind}),\n", v.name))
+            })
+            .collect();
+        let replicate = match part.audience {
+            Audience::Server => "None",
+            _ => "ToAll",
+        };
+        let needing: Vec<String> = components
+            .iter()
+            .filter(|b| b.is_block() && b.needs.iter().any(|n| n.component == c.name))
+            .map(|b| format!("`{}`", b.name))
+            .collect();
+        out.push((
+            format!("data/block_components/{}.ron", part.local_id),
+            format!(
+                "// Generated by patina from `{}`, kept on the cells of the blocks that need it ({}).\nBlockComponent(\n    id: \"{}\",\n    codec: Dynamic,\n    schema: [\n{}    ],\n    persist: {},\n    audience: Public,\n    replicate: {replicate},\n    applies_to: \"{}\",\n    max_bytes: 65536,\n)\n",
+                c.name,
+                needing.join(", "),
+                held_key(key_ns, &part),
+                schema.concat(),
+                persist(&part.local_id),
+                blocks.join(" | "),
+            ),
+        ));
+    }
+    out
 }
 
 /// `ScriptDecls`' fields, with the handler scopes and the timers when the engine
@@ -1457,7 +1603,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                             Value::record([
                                 ("name", Value::str(t.name.clone())),
                                 ("block_type", Value::str(t.block_type.clone())),
-                                ("form", timer_form(t.form)),
+                                ("form", timer_form(t.form, &t.settings)),
                                 ("values", Value::List(Vec::new())),
                             ])
                         })),

@@ -73,6 +73,7 @@ pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
         took: Vec::new(),
         returning: false,
         closure: 0,
+        rolls: Vec::new(),
     };
     // A parameter of a unique type takes what it is given (Q7).
     for id in b.params {
@@ -213,6 +214,10 @@ struct Pass<'a> {
     returning: bool,
     /// Inside a closure, which computes only.
     closure: u32,
+    /// The loops over a roll's stacks (`for stack in Loot.roll(…)`) open here, by
+    /// their place among [`Self::loops`]: each stack is handed on in its turn, so
+    /// none may stop early or wait [B7; blocks-1b].
+    rolls: Vec<usize>,
 }
 
 fn merge(a: Option<Flow>, b: Option<Flow>) -> Option<Flow> {
@@ -819,6 +824,7 @@ impl Pass<'_> {
 
     /// A wait ends the run: nothing may be held across it.
     fn wait_check(&mut self, at: TextRange) {
+        self.roll_left(at, "waits");
         let Some(f) = &self.flow else { return };
         let held: Vec<(LocalId, Vec<usize>)> = f
             .iter()
@@ -838,6 +844,28 @@ impl Pass<'_> {
                 .help("what a run holds is handed on before the run ends: give it, put it in a var or a map, or wait first"),
             );
         }
+    }
+
+    /// Whether `list` is a roll of a loot table (`Loot.roll(…)`) [B7; blocks-1b].
+    fn rolls_loot(&self, list: &Expr) -> bool {
+        matches!(&list.kind, ExprKind::HostCall { binding, .. }
+            if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
+                == Some(crate::check::LOOT_ROLL))
+    }
+
+    /// P0726: code inside a loop over a roll's stacks that `does` (returns, breaks
+    /// out, waits) while stacks are still to come [B7; blocks-1b].
+    fn roll_left(&mut self, at: TextRange, does: &str) {
+        if self.rolls.is_empty() || self.flow.is_none() {
+            return;
+        }
+        let d = Diagnostic::error(
+            "P0726",
+            at,
+            format!("this {does} while the roll still has stacks to hand on: each one would vanish"),
+        )
+        .help("hand each stack on in its turn and let the loop end: put what comes after the loop, or test before rolling");
+        self.say(2, at, d);
     }
 
     /// Parts of a `T?` place on the path where it is none.
@@ -988,6 +1016,7 @@ impl Pass<'_> {
                 }
             }
             Stmt::Return { value, range } => {
+                self.roll_left(*range, "returns");
                 if let Some(x) = value {
                     self.returning = true;
                     let v = self.value(x);
@@ -1016,6 +1045,14 @@ impl Pass<'_> {
                 range,
             } => self.run_loop(*range, Some(cond), &[], body, step),
             Stmt::Break { range } | Stmt::Continue { range } => {
+                if matches!(s, Stmt::Break { .. })
+                    && self
+                        .rolls
+                        .last()
+                        .is_some_and(|k| *k + 1 == self.loops.len())
+                {
+                    self.roll_left(*range, "breaks out");
+                }
                 let Some(depth) = self.loops.last().map(|l| l.depth) else {
                     self.flow = None;
                     return;
@@ -1050,11 +1087,20 @@ impl Pass<'_> {
             } => {
                 let v = self.value(list);
                 self.read(&v, None);
+                // A roll's stacks: each is the turn's to hand on [B7; blocks-1b].
+                let rolled = self.rolls_loot(list);
                 let item = match v {
                     Val::Look(s) => Val::Look(s),
+                    _ if rolled => Val::Fresh,
                     _ => Val::Plain,
                 };
+                if rolled {
+                    self.rolls.push(self.loops.len());
+                }
                 self.run_loop(*range, None, &[(*local, item)], body, &[]);
+                if rolled {
+                    self.rolls.pop();
+                }
             }
             // A map value holds nothing unique [lang-core-2].
             Stmt::ForMapAt {

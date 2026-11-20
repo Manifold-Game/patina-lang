@@ -35,6 +35,14 @@
 //! - `a_failing_cell_is_undone_alone` (blocks-1, the engine's D06): of two cells
 //!   of a timer that runs every tick, so they come in one record, the one on water
 //!   fails each tick and the other counts on; the failure is said once.
+//! - `a_timer_in_ticks_runs_every_so_many_ticks` (blocks-1b, E4): the test-only
+//!   tally's `on every 2t` runs about every second tick.
+//! - `a_broken_pinata_drops_its_loot_tables_stacks` (blocks-1b, E2): the test-only
+//!   piñata's `on broken` rolls its loot table (`Loot.roll`) and drops the stack it
+//!   gives, minted under the table.
+//! - `a_needed_component_is_kept_on_the_cell` (blocks-1b, E3b): the test-only
+//!   keeper's `needs counter: Counter` is a record on its cell, which its timer's runs
+//!   count on in turn, and which goes with the block when it breaks.
 //! - `a_setting_changed_in_data_reaches_the_built_script`: the block's definition
 //!   edited, its `petal` another item kind, and the mod not built again: after a
 //!   restart a pick gives that kind. A block's settings are its kind's, read when it
@@ -66,6 +74,9 @@ const GRASS: &str = "patina-crops:grass";
 const TICKER: &str = "patina-crops:ticker";
 const WATCHER: &str = "patina-crops:watcher";
 const BREAKER: &str = "patina-crops:breaker";
+const TALLY: &str = "patina-crops:tally";
+const PINATA: &str = "patina-crops:pinata";
+const KEEPER: &str = "patina-crops:keeper";
 const PETAL: &str = "patina-crops:night_petal";
 const DEW: &str = "patina-crops:dew";
 /// The player's bag: one slot, which any mod may put into (a pick's `receive`).
@@ -913,5 +924,69 @@ fn a_failing_cell_is_undone_alone() {
         .filter(|n| n.contains("by zero"))
         .collect();
     assert_eq!(said.len(), 1, "said once: {said:#?}");
+    r.server.shutdown().unwrap();
+}
+
+/// blocks-1b, E4: the test-only tally (`scripts/tally.pta`) counts on every 2 ticks:
+/// a block timer counted in ticks is the engine's count of them.
+#[test]
+fn a_timer_in_ticks_runs_every_so_many_ticks() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, TALLY);
+    r.step(20);
+    let n: i64 = r.prop(at, "count").expect("a tally").parse().unwrap();
+    assert!((8..=11).contains(&n), "about one run in 2 ticks of 20: {n}");
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// blocks-1b, E2: the test-only piñata (`scripts/pinata.pta`) rolls its loot table
+/// when it breaks (`Loot.roll`) and drops what it gives where it stood: two petals,
+/// made under the table.
+#[test]
+fn a_broken_pinata_drops_its_loot_tables_stacks() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, PINATA);
+    r.step(2);
+    r.put(at, "manifold:air");
+    r.step(2);
+    let rolled: Vec<_> = r
+        .minted()
+        .into_iter()
+        .filter(|(_, _, source)| source.contains("pinata"))
+        .collect();
+    assert_eq!(rolled.len(), 1, "one roll's stack: {:?}", r.minted());
+    assert_eq!((rolled[0].0.as_str(), rolled[0].1), (PETAL, 2));
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// blocks-1b, E3b: the test-only keeper (`scripts/keeper.pta`) needs `Counter`, kept
+/// on its cell: each run of its timer (every 2 ticks) counts on from the record the
+/// last one left. Broken and placed again, the cell has a new record, from 0.
+#[test]
+fn a_needed_component_is_kept_on_the_cell() {
+    let mut r = rig();
+    let at = r.cell(5);
+    let count = |r: &mut Rig| -> i64 { r.prop(at, "count").expect("a keeper").parse().unwrap() };
+    // `put` steps 2 ticks itself: 22 ticks, about 11 runs.
+    r.put(at, KEEPER);
+    r.step(20);
+    let n = count(&mut r);
+    assert!((8..=12).contains(&n), "counted on from run to run: {n}");
+    r.put(at, "manifold:air");
+    r.step(2);
+    // 5 ticks: at most 3 runs from a new record, where the old one would go on
+    // past `n`.
+    r.put(at, KEEPER);
+    r.step(3);
+    let again = count(&mut r);
+    assert!(
+        (1..=3).contains(&again),
+        "a new record: {again} (after {n})"
+    );
+    r.no_problems();
     r.server.shutdown().unwrap();
 }

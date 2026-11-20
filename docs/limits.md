@@ -287,8 +287,9 @@ Limits are for each mod, each tick:
   id; the editor's own picker for it is not used yet.
 - A rate is a number over a time unit glued to it (`2/s`, `30/min`, `5/h`, `1/d`,
   `10/ms`), and a speed a distance over one (`5m/min`); both are kept per second. A
-  rate or a time in ticks (`2/t`, `20t`) is refused: how long a tick lasts is the
-  world's. A rate's unit glued to a call (`2/min(a, b)`) is a division by the call.
+  rate or a time in ticks (`2/t`, `20t`) is refused outside a block's timer: how long
+  a tick lasts is the world's. A rate's unit glued to a call (`2/min(a, b)`) is a
+  division by the call.
 - A `let` list setting (`let liked: [Item] = [...]`) is written in data item by item and
   checked when an edit is saved, but the editor has no control for editing a list in
   place yet (the engine's list).
@@ -823,16 +824,38 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - **`on broken`** reads the block as it was, and refuses writing its properties
   (P0498): its cell holds what replaced it. A function it calls is not checked for
   that, and a property it sets would put the broken block back.
-- **`needs` on a block** is refused (P0456): the engine keeps block components on a
-  cell, but a run can neither read nor write one yet (blocks-1 E3).
+- **`needs` on a block** keeps a component of the mod on the block's cell, in a block
+  component the build declares (`data/block_components/<part>.ron`, sent with the
+  chunk when its vars are `sync`). A run reads the cell's record when it starts (the
+  component's starting values when it has none) and writes it back when it ends, if
+  it changed, as the mod. The block changes it through the component's functions;
+  its vars aren't read from the block (C3). The component hears no events, has no
+  settings, raises no event and doesn't wait, and its code has no `entity`; its
+  vars are numbers, bools, text, plain enums, entities or lists of them, all of one
+  audience (P0456, P0465). A block that needs one offers no trait and doesn't wait.
+- **A needed component's record goes with its block:** a break removes it, and `on
+  broken` reads the starting values; what `on broken` changes in it is not kept. Items kept in it, dropping on a break, wait on
+  the engine (blocks-1 E3(c)). A change of its vars' types needs its persist version
+  to rise, as an entity's part does (O5).
 - **In the game a block's stages look the same:** a definition gives one look and one
   light to every state of a type until the engine draws states apart (E14). A
   nightbloom grows, but a player sees it only by using it.
-- **A block's timer is taken when the mod loads.** Its interval comes from the
-  definition's setting (else the script's default) as it was then: a data patch of
-  `grow_time`, or a live edit that changes how often a timer runs or takes one away,
-  is felt after a restart (E10). The edit is warned (P0970) and saved. A live edit of
-  the timer's code is felt at its next run.
+- **A block's timer follows its setting** when its interval is the setting times or
+  over a number (`~grow_time`, `grow_time / 2`, `stages * 20t`): a data patch or a
+  live edit of the definition's `grow_time` changes how often it runs. An interval
+  that uses a setting another way (`1 / rate`, `grow_time + 30s`) and a `chance:`
+  that names one are worked out when the mod loads, so a change of that setting is
+  felt after a restart; the build warns of the interval (P0446). A live edit that
+  changes how a timer is written, or takes one away, is felt after a restart (E10),
+  warned (P0970) and saved. A live edit of the timer's code is felt at its next run.
+- **A block's timer in ticks** (`on every 20t`, `~200t`, `20t..40t`) counts whole
+  ticks, at least one: `0.5t` and a sum of seconds and ticks are P0475. Ticks are a
+  block timer's only: `wait 20t` and an entity's `on every 20t` are P0902.
+- **`Loot.roll(@table)`** is a `for` loop's list (P0728): each turn hands its stack
+  on (P0706), and the loop can't `break`, `return` or `wait` while stacks are still
+  to come (P0726). A roll gives at most 64 stacks; it needs `item.give`. Two rolls in
+  one tick at one call's place draw apart, and the roll has no entity, luck or block
+  of its own: a table's conditions on those don't hold.
 - **A block's other settings are its kind's**, read when its code runs, so a change
   to them in data reaches the code without building the mod again.
 - **A failed run of a block** is undone alone: each cell of a timer's runs (or of a

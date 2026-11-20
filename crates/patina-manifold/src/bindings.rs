@@ -217,6 +217,8 @@ pub enum Lowering {
     StackMint,
     PlayerReceive,
     StackBurn,
+    /// `Loot.roll(table)`: the table's stacks, held [B7; blocks-1 E2].
+    LootRoll,
     /// An entity's model: the entity.
     Model,
     /// A model's part: the entity and the part's name.
@@ -1096,6 +1098,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:stack.mint") => Lowering::StackMint,
             Some("guest:player.receive") => Lowering::PlayerReceive,
             Some("guest:stack.burn") => Lowering::StackBurn,
+            Some("guest:loot.roll") => Lowering::LootRoll,
             Some("guest:model") => Lowering::Model,
             Some("guest:part") => Lowering::Part,
             Some("Inventory.count") => Lowering::InventoryHas {

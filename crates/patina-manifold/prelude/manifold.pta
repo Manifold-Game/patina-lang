@@ -884,3 +884,16 @@ host event Vitals.damaged(amount: float, by: Entity?, left: float) = "Entity.dam
 
 // It was healed: how much, by whom (none for the world), and how much it has now.
 host event Vitals.healed(amount: float, by: Entity?, left: float) = "Entity.healed"
+
+// ---- Loot tables [B7; blocks-1b] -------------------------------------------------------
+
+// A loot table: what a roll of it gives, a data file under `data/loot_tables/`
+// (`LootTable(id: "game:bloom_pick", pools: […])`), the mod's own or a dependency's.
+host type LootTable: asset(loot_table)
+host type Loot: unit
+
+// Roll a loot table: the stacks it gives, made by the experience and logged under the
+// table, drawn from the world's seed, so a replay rolls the same. A loop hands each one
+// on: `for stack in Loot.roll(@game:bloom_pick) { player.receive(stack) }`. It needs
+// `item.give` [B7].
+host fn Loot.roll(table: LootTable) -> [ItemStack] = "guest:loot.roll"

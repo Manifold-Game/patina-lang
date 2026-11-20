@@ -170,6 +170,8 @@ pub(crate) struct CallWords {
     pub no_room: bool,
     /// For `other`, before the engine's code.
     pub other: Option<&'static str>,
+    /// For `unknown-kind`.
+    pub unknown_kind: Option<&'static str>,
 }
 
 /// What an amount call gives back when it succeeds.
@@ -178,6 +180,9 @@ pub(crate) enum Gives {
     Nothing,
     Held,
     Value,
+    /// A list (`list<held>`): where its items are, and how many (none on a
+    /// failure).
+    List,
 }
 
 impl Glue<'_> {
@@ -1104,7 +1109,12 @@ impl Glue<'_> {
         };
         for (name, words) in [
             ("kind-mismatch", "the amounts are of different kinds"),
-            ("unknown-kind", "this world has no such amount kind"),
+            (
+                "unknown-kind",
+                words
+                    .unknown_kind
+                    .unwrap_or("this world has no such amount kind"),
+            ),
             (
                 "too-many-cells",
                 words
@@ -1237,6 +1247,19 @@ impl Glue<'_> {
                     b.assign(v, Expr::Op(l(x)));
                 });
                 out.push(v);
+            }
+            Gives::List => {
+                let at = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                let n = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+                b.if_(l(ok), |b| {
+                    let x = b.load(MemTy::I32, l(rp), po);
+                    let y = b.load(MemTy::I32, l(rp), po + 4);
+                    b.assign(at, Expr::Op(l(x)));
+                    b.assign(n, Expr::Op(l(y)));
+                });
+                out.push(at);
+                out.push(n);
             }
         }
         Ok(out)

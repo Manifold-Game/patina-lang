@@ -1,0 +1,11 @@
+// Test-only: a block that needs a component, kept on its cell (blocks-1b;
+// scripts/keeper.pta).
+Block(
+    name: "patina-crops:keeper",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-crops:block/ticker"),
+    properties: [
+        (name: "count", kind: Int(min: 0, max: 15), default: 0),
+    ],
+)

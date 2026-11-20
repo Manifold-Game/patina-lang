@@ -6,4 +6,7 @@
     "blocks/ticker.ron",
     "blocks/watcher.ron",
     "blocks/breaker.ron",
+    "blocks/tally.ron",
+    "blocks/pinata.ron",
+    "blocks/keeper.ron",
 ]

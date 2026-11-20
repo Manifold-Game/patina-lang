@@ -191,7 +191,7 @@ fn what_a_block_cant_have() {
         (
             "    needs mover: PathFollower",
             "P0456",
-            "a block's `needs` (a component kept on the block's cell) isn't built in this compiler yet",
+            "`PathFollower` is the engine's, kept on an entity: a block needs a component of its own mod, kept on its cell",
         ),
         (
             "    upgrade(old) {\n        return\n    }",

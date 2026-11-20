@@ -913,6 +913,7 @@ fn bloom_mod(src: &str) -> patina_manifold::Linked {
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
     let mut db = Db::new(Arc::clone(&backend));
     let mut assets = Assets::parse("block m:water\nitem m:petal\n");
+    assets.add("loot_table", "m:bloom_pick");
     assets.add_block(
         patina_manifold::block_defs::read("bloom.ron", BLOOM_HANDLERS_DEF).expect("a definition"),
     );
@@ -1788,6 +1789,147 @@ fn a_drop_goes_on_the_ground_at_the_places_middle() {
     assert_eq!(into, want);
     let said = heard_failing(&linked, host(true), bloom_used(0));
     assert_eq!(said, "the items were not dropped: unloaded");
+}
+
+/// `for stack in Loot.roll(@table)` rolls the table at the call's place
+/// (`amounts.roll-loot`) and hands each stack it holds to the loop, its kind and
+/// count read from the engine; a refusal fails the run in words [B7; blocks-1 E2].
+#[test]
+fn a_rolled_tables_stacks_are_each_handed_on() {
+    let linked = bloom_mod(
+        "block Bloom {
+    let grow_time = 8min
+
+    on use(player: Player) {
+        for stack in Loot.roll(@m:bloom_pick) {
+            world.drop(stack, at: block.position.above)
+        }
+    }
+}
+",
+    );
+    let host = |refuse: bool| {
+        let mut h = bloom_host(0);
+        // `result<list<held>, amount-error>`, its payload at 8 (`not-enough`
+        // carries a u64): two stacks, held as 5 and 6.
+        h.on("manifold:item/amounts#roll-loot", move |cx, args| {
+            let rp = args[4].i32() as u32;
+            if refuse {
+                // `unknown-kind`.
+                cx.u8(rp, 1);
+                cx.u8(rp + 8, 2);
+            } else {
+                let held = cx.alloc(&[5, 0, 0, 0, 6, 0, 0, 0]);
+                cx.u8(rp, 0);
+                cx.u32(rp + 8, held);
+                cx.u32(rp + 12, 2);
+            }
+            Ok(vec![])
+        });
+        h.on("manifold:item/amounts#held-kind", |cx, args| {
+            let rp = args[1].i32() as u32;
+            let kind = cx.alloc(b"m:petal");
+            cx.u8(rp, 0);
+            cx.u32(rp + 8, kind);
+            cx.u32(rp + 12, 7);
+            Ok(vec![])
+        });
+        h.on("manifold:item/amounts#held-value", |cx, args| {
+            let rp = args[1].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u64(rp + 8, 3);
+            Ok(vec![])
+        });
+        h.on("manifold:item/amounts#place", |cx, args| {
+            cx.u8(args[3].i32() as u32, 0);
+            Ok(vec![])
+        });
+        h
+    };
+    let run = heard_on(&linked, host(false), bloom_used(0));
+    let rolled = asked(&run, "roll-loot");
+    assert_eq!(rolled.len(), 1);
+    let text = |p: Val, n: Val| String::from_utf8(bytes(&run, p, n)).unwrap();
+    assert_eq!(text(rolled[0][0], rolled[0][1]), "m:bloom_pick");
+    let site = text(rolled[0][2], rolled[0][3]);
+    assert!(site.starts_with("Bloom@"), "the call's place: {site}");
+    let placed: Vec<Val> = asked(&run, "place").into_iter().map(|a| a[0]).collect();
+    assert_eq!(placed, [Val::I32(5), Val::I32(6)], "each stack, in turn");
+    let said = heard_failing(&linked, host(true), bloom_used(0));
+    assert!(said.contains("no such loot table"), "{said}");
+}
+
+/// A block's `needs` keeps a component of the mod on its cell [B3; blocks-1b]: the
+/// run reads its record (`world-edit.component-at`, the part's starting values when
+/// the cell has none), the block calls the component's function, and the record is
+/// written back (`set-component`, as the mod) when it changed; a run that changes
+/// nothing writes nothing.
+#[test]
+fn a_component_kept_on_a_cell_is_read_and_written_back() {
+    let linked = bloom_mod(
+        "component Jar {
+    var count = 0
+
+    pub fn add(n: int) {
+        count += n
+    }
+}
+
+block Bloom {
+    let grow_time = 8min
+    needs jar: Jar
+
+    on use(player: Player) {
+        jar.add(block.stage)
+    }
+}
+",
+    );
+    // The jar's record: none, or `count` as a zigzag varint.
+    let host = |stage: u32, record: Option<Vec<u8>>| {
+        let mut h = bloom_host(stage);
+        h.on("manifold:world/world-edit#component-at", move |cx, args| {
+            let rp = args[7].i32() as u32;
+            assert_eq!(cx.text(args[5], args[6]), "m:jar");
+            cx.u8(rp, 0);
+            match &record {
+                Some(bytes) => {
+                    let at = cx.alloc(bytes);
+                    cx.u8(rp + 4, 1);
+                    cx.u32(rp + 8, at);
+                    cx.u32(rp + 12, bytes.len() as u32);
+                }
+                None => cx.u8(rp + 4, 0),
+            }
+            Ok(vec![])
+        });
+        h.on("manifold:world/world-edit#set-component", |cx, args| {
+            cx.u8(args[13].i32() as u32, 0);
+            Ok(vec![])
+        });
+        h
+    };
+    let written = |run: &Machine<'_, Scripted>| -> Vec<Vec<u8>> {
+        asked(run, "set-component")
+            .into_iter()
+            .map(|a| bytes(run, a[11], a[12]))
+            .collect()
+    };
+    // No record yet: the jar starts at 0, and the use adds the stage (2).
+    let run = heard_on(&linked, host(2, None), bloom_used(2));
+    assert_eq!(written(&run), [vec![4u8]]);
+    let a = &asked(&run, "set-component")[0];
+    assert_eq!(
+        [a[6], a[7], a[8]],
+        [Val::I32(5), Val::I32(64), Val::I32(-3)],
+        "the run's own cell"
+    );
+    // A record of 5: 5 + 3.
+    let run = heard_on(&linked, host(3, Some(vec![10])), bloom_used(3));
+    assert_eq!(written(&run), [vec![16u8]]);
+    // Adding 0 changes nothing: nothing is written.
+    let run = heard_on(&linked, host(0, Some(vec![10])), bloom_used(0));
+    assert!(written(&run).is_empty());
 }
 
 /// `world.block_at(p, as: @kind)` reads the cell and its type: none for another
