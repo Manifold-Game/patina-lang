@@ -236,10 +236,36 @@ block Glowcap {
 
 An `ItemStack` and a conserved amount are **unique**: they can't be copied, only handed
 over, and using one after handing it over is an error. A struct holding one is unique
-too. A unique value can't vanish either: it must be given, stored, merged, mailed or
+too, and so is a struct marked `unique struct` (`unique struct Ticket { seat: int }`).
+A unique value can't vanish either: it must be given, stored, merged, mailed or
 burned, and leaving one unspent is an error at the first line after its last use, with a
 quick fix that inserts the hand-over. A value given away in only one branch "might be
 gone" after it. A unique value the run holds can't be held across a `wait`.
+
+`ticket.destroy()` spends a `unique struct`'s value on purpose. One that holds an item
+stack or coins isn't destroyed (P0727): the engine keeps count of those, so burn the
+coins or hand the stack on, and what is left then ends with nothing to keep. A `unique
+struct` is kept in flight, in a map (`var seats: [int: Ticket] = [:]`, taken out with
+`remove`), not in a plain `var`: nothing would take it out of one.
+
+```patina
+unique struct Ticket {
+    seat: int
+}
+
+component Booth {
+    var seats: [int: Ticket] = [:]
+
+    pub fn sell(seat: int) {
+        seats[seat] = Ticket(seat: seat)
+    }
+
+    pub fn tear(seat: int) {
+        let ticket = seats.remove(seat) ?? return
+        ticket.destroy()
+    }
+}
+```
 
 `amount Coins` declares a conserved amount. Each one has `Coins.mint(n, reason:)`,
 `burn(reason)`, `split(n)`, `merge(other)`, `value` and `Coins.zero`. Amounts are whole

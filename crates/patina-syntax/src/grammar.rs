@@ -662,7 +662,7 @@ impl Parser {
                 self.peek_nth(word).is_some_and(|t| t.text == "for")
             } {
                 self.gizmo_item();
-            } else if modified(self, "struct") {
+            } else if modified(self, "struct") || self.unique_struct_ahead() {
                 self.struct_item();
             } else if modified(self, "trait") {
                 self.trait_item();
@@ -781,9 +781,18 @@ impl Parser {
     }
 
     /// `struct Pull: Motion { toward: Vec3 … fn step(…) { … } }` [A4].
+    /// `unique struct Ticket`, perhaps `pub` first [A6; lang-core-4]. `unique` is no
+    /// keyword: anywhere else it is a name.
+    fn unique_struct_ahead(&mut self) -> bool {
+        let at = usize::from(self.at("pub"));
+        self.peek_nth(at).is_some_and(|t| t.text == "unique")
+            && self.peek_nth(at + 1).is_some_and(|t| t.text == "struct")
+    }
+
     fn struct_item(&mut self) {
         self.start(K::StructItem);
         self.eat("pub");
+        self.eat("unique");
         self.bump();
         self.declared_name();
         self.trait_list();

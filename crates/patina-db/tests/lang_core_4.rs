@@ -66,3 +66,69 @@ fn a_gone_entity_key_drops_out_of_a_kept_map() {
         .done();
     assert_eq!(after, want, "two found again, the gone one left out");
 }
+
+// ---- I2: `unique struct` and `destroy()` ----------------------------------------------
+
+const TICKETS: &str = "unique struct Ticket {
+    seat: int
+}
+
+component Booth {
+    var seats: [int: Ticket] = [:]
+    var torn = 0
+
+    on use(by) {
+        seats[3] = Ticket(seat: 3)
+        let t = seats.remove(3) ?? return
+        torn += t.seat
+        t.destroy()
+    }
+}
+";
+
+/// A map of unique structs is kept, and one taken out and destroyed, through every
+/// stage and on a scripted host: the struct of plain values is a row like any other.
+#[test]
+fn a_unique_struct_in_a_map_is_taken_out_and_destroyed() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("booth.pta", TICKETS)]));
+    let mut h = Scripted::new();
+    h.server = true;
+    h.parts
+        .insert((4, part("booth")), Bytes::default().uint(0).int(0).done());
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Booth", "use", (4, 40), (5, 50)).unwrap();
+    let after = run.host().parts[&(4, part("booth"))].clone();
+    assert_eq!(
+        after,
+        Bytes::default().uint(0).int(3).done(),
+        "taken out, torn"
+    );
+}
+
+#[test]
+fn where_a_unique_struct_is_kept() {
+    let Some(backend) = backend() else { return };
+    let b = build(
+        &backend,
+        &[(
+            "booth.pta",
+            "unique struct Ticket {
+    seat: int
+}
+
+component Booth {
+    var held: Ticket? = none
+}
+",
+        )],
+    );
+    let errs: Vec<&str> = b
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| d.code)
+        .collect();
+    // Not in a plain var: nothing would take it out, so reading it would copy it.
+    assert_eq!(errs, ["P0407"], "{:#?}", b.diagnostics);
+}

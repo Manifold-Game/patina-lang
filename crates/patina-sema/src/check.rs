@@ -753,6 +753,8 @@ enum Callee<'a> {
 
 /// What `receiver.name` is (see [`Cx::member_of`]).
 enum MemberOf {
+    /// `ticket.destroy()` on a unique struct [A6; lang-core-4].
+    Destroy,
     /// A function of a needed component, by its index.
     Component(u16),
     /// A struct's field: its index and type.
@@ -1496,6 +1498,7 @@ impl Cx<'_> {
                 }
                 | ExprKind::AddComponent { .. }
                 | ExprKind::Print { .. }
+                | ExprKind::Destroy(_)
                 | ExprKind::AmountVar { .. }
                 | ExprKind::AmountHeld { .. }
                 | ExprKind::Try(_)
@@ -3153,6 +3156,37 @@ impl Cx<'_> {
                 error_expr(range)
             }
             _ => error_expr(range),
+        }
+    }
+
+    /// `ticket.destroy()`: a unique struct's value spent on purpose [A6; lang-core-4].
+    /// One that holds coins or an item stack isn't destroyed: the engine conserves
+    /// those, so they are burned, with a reason, or handed on first.
+    fn destroy(&mut self, receiver: Box<Expr>, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        if !args.is_empty() {
+            self.report(diag(|| {
+                Diagnostic::error("P0727", range, "`destroy()` takes nothing")
+            }));
+            return error_expr(range);
+        }
+        if let Ty::Struct(s) = receiver.ty
+            && let Some((field, _)) = s.fields.iter().find(|(_, t)| t.is_unique())
+        {
+            let (name, field) = (s.name.clone(), field.clone());
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0727",
+                    range,
+                    format!("a `{name}` holds `{field}`, which the engine keeps count of: it can't be destroyed"),
+                )
+                .help("burn its coins with a reason, or hand its stack on: what is left of it then ends with nothing to keep")
+            }));
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::Destroy(receiver),
+            ty: Ty::Unit,
+            range,
         }
     }
 
@@ -5385,6 +5419,7 @@ impl Cx<'_> {
             MemberOf::HolderFn(_) | MemberOf::Host(_) | MemberOf::Component(_) => {
                 unreachable!("told apart in `member`")
             }
+            MemberOf::Destroy => self.destroy(receiver, call.unwrap_or(&[]), range),
             MemberOf::Field(index, ty) => field_of(receiver, index, ty, range),
             MemberOf::Place => self.vec_member(receiver, n, range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
@@ -7151,6 +7186,17 @@ impl Cx<'_> {
     fn member_of(&mut self, receiver: &Expr, n: &SyntaxToken, called: bool) -> MemberOf {
         if receiver.ty.is_error() {
             return MemberOf::Unknown;
+        }
+        // `ticket.destroy()`: a unique struct's value spent, unless its own type has a
+        // function of that name [A6; lang-core-4].
+        if called
+            && n.text == "destroy"
+            && matches!(receiver.ty, Ty::Struct(s) if s.unique)
+            && self
+                .holder_of(Holder::Struct(receiver.ty), "destroy")
+                .is_none()
+        {
+            return MemberOf::Destroy;
         }
         // A needed component's function: `hinge.toggle()`.
         if let Ty::Component(ci) = receiver.ty {
@@ -12372,6 +12418,7 @@ impl Cx<'_> {
                 _ => Ty::strukt(crate::ty::StructTy {
                     name: format!("{}.{}", c.name, ev.name),
                     fields: ev.params.clone(),
+                    unique: false,
                 }),
             };
             (

@@ -16,7 +16,7 @@ Syntax and features [decisions.md](decisions.md) settles that this compiler does
 Each is an error today, with the code it gives.
 
 - **Declarations:** `import` (renaming a dependency's name), type aliases
-  (`type Critter = Entity with Health`), `unique struct`, an item kind's behaviour
+  (`type Critter = Entity with Health`), an item kind's behaviour
   (`item Name { … }`), `deprecated("…")`, optional dependencies with `if mod name { … }`,
   and functions or constants outside a component. None of them parses (P0101).
 - **`pub var`** doesn't parse (P0101). A var is changed through its component's `pub fn`s
@@ -382,6 +382,9 @@ Limits are for each mod, each tick:
   is given: the function must hand it on, on every path. `look` before a parameter's
   type is a word of the host's functions only.
 - Nothing is held across a `wait`: a wait ends the run.
+- A `unique struct` of plain values is kept in flight and in a map's entry, not in a
+  plain `var` (P0407): nothing takes it out of one. `destroy()` spends one; one that
+  holds an item stack or coins isn't destroyed (P0727).
 - A struct in a map holds at most one item stack. An amount can't be a struct's
   field yet.
 - `split` of coins the run holds can't fail; asking for more than it holds fails the

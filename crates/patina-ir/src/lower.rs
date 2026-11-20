@@ -2693,6 +2693,11 @@ impl Lw<'_> {
             TK::MapAllOf { .. } => self.expr_map_all_of(e),
             TK::EmptyMap => vec![Operand::I32(0), Operand::I32(0)],
             TK::MapOf(_) => self.expr_map_of(e),
+            // A unique struct spent: worked out, and nothing kept of it [A6].
+            TK::Destroy(x) => {
+                self.expr(x);
+                vec![]
+            }
             TK::ListItem { list, index } => self.expr_list_item(list, index),
             TK::ListSet { .. } => self.expr_list_set(e),
             TK::ListEdit { .. } => self.expr_list_edit(e),
@@ -10282,6 +10287,7 @@ fn map_row_ty(key: Ty, value: Ty) -> Ty {
     Ty::strukt(patina_sema::ty::StructTy {
         name: String::new(),
         fields: vec![("key".into(), key), ("value".into(), value)],
+        unique: false,
     })
 }
 

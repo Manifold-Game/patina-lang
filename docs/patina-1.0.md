@@ -41,7 +41,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (321 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
 
-The checklist below holds 149 items: 51 done, 98 not (48 of them under criterion 1).
+The checklist below holds 149 items: 52 done, 97 not (47 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -85,8 +85,9 @@ delegation") aren't in the 91.
   `T?` `bb90280` (batch A).
 - [x] Struct fields with defaults (A4, dec:579-580): they reach the engine as element
   defaults. lang-core-1 `faafc1d` (batch A); a default is a value written out.
-- [ ] `unique struct` and `destroy()` (A6, dec:613-619). Only the draft parser knows
-  `unique` (`patina-syntax/src/parser.rs:277`); the checker has neither.
+- [x] `unique struct` and `destroy()` (A6, dec:613-619). lang-core-4 (I2): kept in
+  flight and in a map's entry, not in a plain `var`; one holding a stack or coins isn't
+  destroyed (P0727).
 - [ ] An amount as a struct's field, and more than one stack in a struct (A6, dec:671-673).
   FL C25, lim:215-216.
 - [x] `fn min(values: ..int)`: a parameter taking any number of values (C12, dec:152),

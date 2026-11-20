@@ -1249,6 +1249,7 @@ pub fn declare_types_from(
                             let ty = Ty::strukt(StructTy {
                                 name: n.text.clone(),
                                 fields,
+                                unique: s.is_unique(),
                             });
                             prelude.structs.push(StructSig {
                                 name: n.text.clone(),
