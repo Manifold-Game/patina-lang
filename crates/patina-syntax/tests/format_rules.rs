@@ -716,3 +716,39 @@ fn a_brush_a_gizmo_and_range_settings_format() {
     assert_eq!(format(messy).unwrap(), want);
     assert_eq!(format(want).unwrap(), want);
 }
+
+/// lang-core-2's values [T3, A5]: a list and a map written out, an empty one, an item
+/// by its place and a change by it, a map's default, and the list changes, spaced as
+/// any call and index are.
+#[test]
+fn lists_and_maps_written_out_format() {
+    fmt(
+        &in_handler(
+            "var xs : [int] = [ 5,8 ,12 ]\nvar m: [string: int] = [ \"a\" :1, \"b\": 2 ]\nvar e: [int: int] = [ : ]\nvar none_yet: [int] = [ ]\nxs[ 0 ] = 3\nm[ \"a\" , or: 0 ] += 1\nxs.insert( 4 , at: 0 )\nlet y = xs.remove( at :0 )\nlet s = xs.sort_by( x => -x ).map( x => x * 2 )",
+        ),
+        &in_handler(
+            "var xs: [int] = [5, 8, 12]\nvar m: [string: int] = [\"a\": 1, \"b\": 2]\nvar e: [int: int] = [:]\nvar none_yet: [int] = []\nxs[0] = 3\nm[\"a\", or: 0] += 1\nxs.insert(4, at: 0)\nlet y = xs.remove(at: 0)\nlet s = xs.sort_by(x => -x).map(x => x * 2)",
+        ),
+    );
+}
+
+/// Rung 18's gizmo as built [E5]: a direction is a leading-dot name (`.up`), and
+/// `handle.arc`'s five labelled arguments go one per line (R1); the example writes
+/// them on one line, which the corpus test lists under R1.
+#[test]
+fn a_gizmos_handle_and_directions_format() {
+    same(
+        "gizmo for Hinge {\n    on draw(selected: bool) {\n        let at = pivot.position\n        handle.arc(\n            around: at,\n            axis: .up,\n            from: 0deg,\n            to: open_angle,\n            radius: 1m,\n        ).drag(sets: open_angle, snap: 15deg)\n        if selected {\n            draw.label(\"{open_angle}\", at: at + 1.2m * .up)\n        }\n    }\n}\n",
+    );
+    let example = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/scripts/10-scatter-brush/hinge_gizmo.pta"),
+    )
+    .unwrap();
+    let got = format(&example).unwrap();
+    assert!(
+        got.contains("        handle.arc(\n            around: at,\n"),
+        "{got}"
+    );
+    assert_eq!(format(&got).unwrap(), got);
+}

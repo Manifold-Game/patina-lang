@@ -379,7 +379,7 @@ pub fn hover(
         Some(Target::Expr(e, body)) => {
             out.range = e.range;
             let comp = &a.components[body.component_index as usize];
-            let (sig, doc) = expr_sig(a, e, comp);
+            let (sig, doc) = expr_sig(a, e, comp, body);
             out.markdown = code(&sig.unwrap_or_else(|| e.ty.name(&cx)));
             if let Some(doc) = doc.filter(|d| !d.is_empty()) {
                 out.markdown.push_str("\n\n");
@@ -472,8 +472,12 @@ fn expr_sig(
     a: &Analysis,
     e: &patina_sema::thir::Expr,
     comp: &ComponentSig,
+    body: &TypedBody,
 ) -> (Option<String>, Option<String>) {
     let cx = a.names();
+    if let Some(said) = list_or_map_sig(e, comp, body, &cx) {
+        return said;
+    }
     match &e.kind {
         ExprKind::Var(i) => match comp.vars.get(*i) {
             Some(v) => (
@@ -581,6 +585,247 @@ fn expr_sig(
     }
 }
 
+/// One thing a list or a map is asked, or a `var` one changed by: its name, its
+/// signature and what it does, as completion lists it and hover shows it
+/// (`docs/limits.md`, Lists and Maps) [T3, A5; lang-core-2].
+pub(crate) struct Op {
+    pub name: &'static str,
+    pub property: bool,
+    pub sig: String,
+    pub doc: &'static str,
+}
+
+/// What a list of type `list` (items `item`) is asked, and how a `var` list
+/// changes [T3; lang-core-2].
+pub(crate) fn list_ops(list: &str, item: &str) -> Vec<Op> {
+    let let_ = |name, ty: String, doc| Op {
+        name,
+        property: true,
+        sig: format!("let {list}.{name}: {ty}"),
+        doc,
+    };
+    let fn_ = |name, params: String, ret: String, doc| Op {
+        name,
+        property: false,
+        sig: if ret.is_empty() {
+            format!("fn {list}.{name}({params})")
+        } else {
+            format!("fn {list}.{name}({params}) -> {ret}")
+        },
+        doc,
+    };
+    vec![
+        let_(
+            "count",
+            "int".into(),
+            "How many items it holds. `count(x => …)` counts the items the closure says yes for.",
+        ),
+        let_(
+            "first",
+            format!("{item}?"),
+            "The first item, or `none` when it is empty.",
+        ),
+        let_(
+            "last",
+            format!("{item}?"),
+            "The last item, or `none` when it is empty.",
+        ),
+        fn_(
+            "max_by",
+            format!("key: ({item}) -> number"),
+            format!("{item}?"),
+            "The item whose key is greatest: the earlier of two alike, `none` of an empty list.",
+        ),
+        fn_(
+            "min_by",
+            format!("key: ({item}) -> number"),
+            format!("{item}?"),
+            "The item whose key is least: the earlier of two alike, `none` of an empty list.",
+        ),
+        fn_(
+            "any",
+            format!("test: ({item}) -> bool"),
+            "bool".into(),
+            "Whether the closure says yes for any item.",
+        ),
+        fn_(
+            "filter",
+            format!("test: ({item}) -> bool"),
+            list.into(),
+            "The items the closure says yes for, in their order.",
+        ),
+        fn_(
+            "contains",
+            format!("x: {item}"),
+            "bool".into(),
+            "Whether an item is `==` to `x`.",
+        ),
+        fn_(
+            "sort_by",
+            format!("key: ({item}) -> K"),
+            list.into(),
+            "The items in the order of the closure's key (a number, a quantity, a moment, or a string by its bytes), least first. Items with equal keys keep their order; a float that is not a number goes last.",
+        ),
+        fn_(
+            "map",
+            format!("f: ({item}) -> U"),
+            "[U]".into(),
+            "What the closure gives for each item, in their order: a new list.",
+        ),
+        fn_(
+            "add",
+            format!("x: {item}"),
+            String::new(),
+            "Puts `x` after the last item of a `var` list.",
+        ),
+        fn_(
+            "insert",
+            format!("x: {item}, at: int"),
+            String::new(),
+            "Puts `x` before item `at` of a `var` list (`at` from 0 to the count). A place outside fails the run at the line.",
+        ),
+        fn_(
+            "remove",
+            "at: int".into(),
+            format!("{item}?"),
+            "Takes item `at` out of a `var` list and gives it, or `none` when the list has no item there.",
+        ),
+    ]
+}
+
+/// What a map of type `map` (keys `key`, values `value`) is asked [A5; lang-core-2].
+pub(crate) fn map_ops(map: &str, key: &str, value: &str) -> Vec<Op> {
+    let let_ = |name, ty: String, doc| Op {
+        name,
+        property: true,
+        sig: format!("let {map}.{name}: {ty}"),
+        doc,
+    };
+    let fn_ = |name, params: String, ret: String, doc| Op {
+        name,
+        property: false,
+        sig: format!("fn {map}.{name}({params}) -> {ret}"),
+        doc,
+    };
+    vec![
+        let_("count", "int".into(), "How many entries it holds."),
+        let_(
+            "keys",
+            format!("[{key}]"),
+            "The keys, in the order their entries were added.",
+        ),
+        let_("values", format!("[{value}]"), "The values, in that order."),
+        fn_(
+            "contains",
+            format!("key: {key}"),
+            "bool".into(),
+            "Whether it has an entry for `key`.",
+        ),
+        fn_(
+            "remove",
+            format!("key: {key}"),
+            format!("{value}?"),
+            "Takes the entry for `key` out of a `var` map and gives its value, or `none` when it has none.",
+        ),
+    ]
+}
+
+/// What a list's or a map's operation says on hover: its signature and words, from
+/// the table completion lists [T3, A5; lang-core-2]. None for anything else.
+fn list_or_map_sig(
+    e: &patina_sema::thir::Expr,
+    comp: &ComponentSig,
+    body: &TypedBody,
+    cx: &dyn Names,
+) -> Option<(Option<String>, Option<String>)> {
+    use patina_sema::thir::{ListEdit, ListFn, MapOp, Place};
+    let op_of = |list: Ty, name: &str| -> Option<(Option<String>, Option<String>)> {
+        let ops = match list {
+            Ty::List(item) => list_ops(&list.name(cx), &item.name(cx)),
+            Ty::Map(kv) => map_ops(&list.name(cx), &kv.0.name(cx), &kv.1.name(cx)),
+            _ => return None,
+        };
+        let op = ops.into_iter().find(|o| o.name == name)?;
+        Some((Some(op.sig), Some(op.doc.into())))
+    };
+    let var_ty = |i: usize| comp.vars.get(i).map(|v| v.ty);
+    // `m[key]` (`, or: x`), `m.remove(key)`, `m.contains(key)`.
+    let map_key = |map: Ty, op: MapOp, or: bool| {
+        if op != MapOp::Get {
+            return op_of(map, map_op_name(op));
+        }
+        let (_, value) = map.map_types()?;
+        Some(if or {
+            (
+                Some(format!("{}[key, or: x]: {}", map.name(cx), value.name(cx))),
+                Some("The value for `key`, or `x` when it has none (worked out only then).".into()),
+            )
+        } else {
+            (
+                Some(format!("{}[key]: {}?", map.name(cx), value.name(cx))),
+                Some("The value for `key`, or `none` when it has none.".into()),
+            )
+        })
+    };
+    match &e.kind {
+        ExprKind::ListFn { kind, list, .. } if *kind != ListFn::Others => {
+            op_of(list.ty, kind.name())
+        }
+        ExprKind::Count(list) if matches!(list.ty, Ty::List(_)) => op_of(list.ty, "count"),
+        ExprKind::ListEdit { edit, place, .. } => {
+            let list = match place {
+                Place::Local(id) => body.locals.get(id.0 as usize).map(|l| l.ty),
+                Place::Var(i) => var_ty(*i),
+                Place::BlockProp(_) => None,
+            }?;
+            let name = match edit {
+                ListEdit::Insert => "insert",
+                ListEdit::RemoveAt => "remove",
+                ListEdit::Push => "add",
+            };
+            op_of(list, name)
+        }
+        ExprKind::ListAt { list, .. } => {
+            let item = list.ty.item()?;
+            Some((
+                Some(format!("{}[i]: {}?", list.ty.name(cx), item.name(cx))),
+                Some("The item at place `i`, counted from 0, or `none` outside the list.".into()),
+            ))
+        }
+        ExprKind::ListSet { list, .. } => Some((
+            Some(format!("{}[i] = x", list.ty.name(cx))),
+            Some("Puts `x` at place `i` of a `var` list, in place of the item there. A place outside the list fails the run at the line.".into()),
+        )),
+        ExprKind::MapAll { op, var } => op_of(var_ty(*var)?, map_all_name(*op)),
+        ExprKind::MapAllOf { op, map } => op_of(map.ty, map_all_name(*op)),
+        ExprKind::MapKey { op, var, .. } => map_key(var_ty(*var)?, *op, false),
+        ExprKind::MapAt { op, home, or, .. } => {
+            let map = match home {
+                patina_sema::thir::MapHome::Local(id) => body.locals.get(id.0 as usize)?.ty,
+                patina_sema::thir::MapHome::Value(m) => m.ty,
+            };
+            map_key(map, *op, or.is_some())
+        }
+        _ => None,
+    }
+}
+
+fn map_all_name(op: patina_sema::thir::MapAll) -> &'static str {
+    match op {
+        patina_sema::thir::MapAll::Count => "count",
+        patina_sema::thir::MapAll::Keys => "keys",
+        patina_sema::thir::MapAll::Values => "values",
+    }
+}
+
+fn map_op_name(op: patina_sema::thir::MapOp) -> &'static str {
+    match op {
+        patina_sema::thir::MapOp::Get => "get",
+        patina_sema::thir::MapOp::Remove => "remove",
+        patina_sema::thir::MapOp::Contains => "contains",
+    }
+}
+
 /// How an item of the mod is declared: `component Door`, `block Nightbloom`,
 /// `brush Strata`, `gizmo for Hinge` (a gizmo's name says it) [B1, E1].
 pub(crate) fn item_sig(c: &ComponentSig) -> String {
@@ -599,7 +844,7 @@ fn item_doc(a: &Analysis, c: &ComponentSig) -> Option<String> {
     let runs = if c.is_brush() {
         "Editor code: it paints the world in the editor, never in a player's game. Its settings are its options in Tool Options."
     } else if c.is_gizmo() {
-        "Editor code: it draws handles in the editor on every entity with the component, never in a player's game. It reads the component's settings and vars; a handle's drag sets a setting."
+        "Editor code: it draws handles in the editor on every entity with the component, never in a player's game. It reads the component's settings and its parts' places, not its vars, which are the running game's; a handle's drag sets a setting."
     } else {
         return (!doc.is_empty()).then_some(doc);
     };

@@ -26,6 +26,7 @@
 
 use patina_db::Analysis;
 use patina_manifold::BodyRef;
+use patina_sema::editor;
 use patina_sema::items::Holder;
 use patina_sema::prelude::HostMember;
 use patina_sema::thir::StrOp;
@@ -271,22 +272,15 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
                 }
             }
         }
+        // What a list and a map are asked, and how a `var` one changes, as hover
+        // says them [T3, A5; lang-core-2].
         Ty::List(item) => {
-            let list = ty.name(&cx);
-            let item = item.name(&cx);
-            for (n, sig) in [
-                ("count", "int".to_string()),
-                ("first", format!("{item}?")),
-                ("last", format!("{item}?")),
-                ("max_by", format!("(closure) -> {item}?")),
-                ("min_by", format!("(closure) -> {item}?")),
-                ("any", "(closure) -> bool".to_string()),
-                ("filter", format!("(closure) -> {list}")),
-                ("contains", format!("({item}) -> bool")),
-                ("add", format!("({item})")),
-            ] {
-                out.push(Item::new(n, kind::METHOD, format!("{list}.{n} {sig}")));
-            }
+            let ops = nav::list_ops(&ty.name(&cx), &item.name(&cx));
+            out.extend(ops.into_iter().map(op_item));
+        }
+        Ty::Map(kv) => {
+            let ops = nav::map_ops(&ty.name(&cx), &kv.0.name(&cx), &kv.1.name(&cx));
+            out.extend(ops.into_iter().map(op_item));
         }
         // The standard library's string operations (C02), as hover shows them.
         Ty::Str => {
@@ -329,9 +323,22 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
     dedupe(out)
 }
 
+/// A list's or a map's operation as a completion item.
+fn op_item(op: nav::Op) -> Item {
+    let k = if op.property {
+        kind::PROPERTY
+    } else {
+        kind::METHOD
+    };
+    Item::new(op.name, k, op.sig).doc(Some(op.doc.into()))
+}
+
 fn component_members(a: &Analysis, c: &ComponentSig, out: &mut Vec<Item>) {
     let cx = a.names();
-    for v in &c.vars {
+    // A gizmo reads its component's settings and not its vars (P0959), nor a
+    // setting that names an asset (P0969) [rung 18].
+    let reader = c.holder;
+    for v in c.vars.iter().filter(|_| editor::may_read_var(reader)) {
         out.push(
             Item::new(v.name.clone(), kind::FIELD, nav::var_sig(v, &cx)).doc(nav::member_doc(
                 a,
@@ -340,7 +347,11 @@ fn component_members(a: &Analysis, c: &ComponentSig, out: &mut Vec<Item>) {
             )),
         );
     }
-    for s in &c.settings {
+    for s in c
+        .settings
+        .iter()
+        .filter(|s| editor::may_read_setting(reader, s.ty))
+    {
         out.push(
             Item::new(s.name.clone(), kind::CONSTANT, nav::setting_sig(s, &cx))
                 .doc(nav::setting_doc(c, s)),

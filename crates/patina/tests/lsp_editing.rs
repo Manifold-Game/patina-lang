@@ -679,3 +679,129 @@ fn a_brushs_settings_hover_as_options_and_its_members_complete() {
     assert_eq!(c.text(&strata), text);
     assert_eq!(c.stop(), 0);
 }
+
+/// lang-core-2's lists and maps [T3, A5]: what a list and a map are asked, and how a
+/// `var` one changes, complete with their signatures and hover with their words; a
+/// list's item by its place and a map's default say what they give.
+#[test]
+fn a_lists_and_a_maps_operations_complete_and_hover() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("lists-maps");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let door = c.open(&m.join("scripts/locked_door.pta"));
+    c.drain();
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+    edit(
+        &mut c,
+        &door,
+        "        if player.inventory",
+        "        var queue: [int] = [5, 8, 12]\n        var seen: [string: int] = [:]\n        seen[\"a\"] = 1\n        queue.insert(4, at: 0)\n        let sorted = queue.sort_by(x => -x)\n        let second = queue[1]\n        seen[\"b\", or: 0] += 1\n        let tally = seen[\"c\", or: 0]\n        let names = seen.keys\n        if player.inventory",
+    );
+    let d = c.diagnostics(&door);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+
+    // Hover: an operation's signature and words.
+    let at = c.pos(&door, "queue.sort_by", 0, 8);
+    let h = md(&c.hover(&door, at));
+    assert!(
+        h.contains("fn [int].sort_by(key: (int) -> K) -> [int]"),
+        "{h}"
+    );
+    assert!(h.contains("least first"), "{h}");
+    let at = c.pos(&door, "queue.insert", 0, 8);
+    let h = md(&c.hover(&door, at));
+    assert!(h.contains("fn [int].insert(x: int, at: int)"), "{h}");
+    assert!(h.contains("fails the run"), "{h}");
+    let at = c.pos(&door, "queue[1]", 0, 8);
+    let h = md(&c.hover(&door, at));
+    assert!(h.contains("[int][i]: int?"), "{h}");
+    assert!(h.contains("counted from 0"), "{h}");
+    let at = c.pos(&door, "seen[\"c\", or: 0]", 0, 16);
+    let h = md(&c.hover(&door, at));
+    assert!(h.contains("[string: int][key, or: x]: int"), "{h}");
+    let at = c.pos(&door, "seen.keys", 0, 6);
+    let h = md(&c.hover(&door, at));
+    assert!(h.contains("let [string: int].keys: [string]"), "{h}");
+
+    // Completion: a list's operations and changes, then a map's.
+    edit(
+        &mut c,
+        &door,
+        "        let names = seen.keys\n",
+        "        let names = seen.keys\n        queue.\n",
+    );
+    let items = c.completion(&door, after(&c, &door, "        queue."));
+    let got = labels(&items);
+    for want in [
+        "count", "first", "last", "max_by", "filter", "contains", "sort_by", "map", "add",
+        "insert", "remove",
+    ] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    let remove = items.iter().find(|i| i["label"] == "remove").unwrap();
+    assert_eq!(
+        remove["detail"], "fn [int].remove(at: int) -> int?",
+        "{remove:#}"
+    );
+    edit(&mut c, &door, "        queue.\n", "        seen.\n");
+    let items = c.completion(&door, after(&c, &door, "        seen."));
+    let got = labels(&items);
+    for want in ["count", "keys", "values", "contains", "remove"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    assert!(
+        !got.contains(&"sort_by".to_string()),
+        "a map's, not a list's: {got:?}"
+    );
+    let values = items.iter().find(|i| i["label"] == "values").unwrap();
+    assert_eq!(
+        values["detail"], "let [string: int].values: [int]",
+        "{values:#}"
+    );
+    assert_eq!(c.stop(), 0);
+}
+
+/// Rung 18's gizmo as built [E5]: it is offered its component's settings, not its
+/// vars (P0959) nor a setting that names an asset (P0969), and its sandbox's reads.
+#[test]
+fn a_gizmo_is_offered_its_settings_not_its_state() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("gizmo-names");
+    let m = example_mod(&dir, "10-scatter-brush");
+    for f in ["hinge.pta", "locked_door.pta"] {
+        write(
+            &m,
+            &format!("scripts/{f}"),
+            &read(&format!("examples/scripts/01-door/{f}")),
+        );
+    }
+    let mut c = Client::start(Some(&engine), json!({}));
+    let gizmo = c.open(&m.join("scripts/hinge_gizmo.pta"));
+    c.drain();
+    let d = c.diagnostics(&gizmo);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let hover = c.hover(&gizmo, c.pos(&gizmo, "gizmo for Hinge", 0, 11));
+    let h = hover["contents"]["value"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    assert!(h.contains("not its vars"), "{h}");
+    edit(
+        &mut c,
+        &gizmo,
+        "        let at = pivot.position",
+        "        o\n        let at = pivot.position",
+    );
+    let got = labels(&c.completion(&gizmo, after(&c, &gizmo, "        o")));
+    for want in ["open_angle", "pivot", "axis", "duration", "handle", "draw"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    for refused in ["open", "sound", "edit"] {
+        assert!(
+            !got.contains(&refused.to_string()),
+            "`{refused}` among {got:?}"
+        );
+    }
+    assert_eq!(c.stop(), 0);
+}
