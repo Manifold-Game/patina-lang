@@ -503,6 +503,16 @@ fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
 /// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
 /// lower of its pin and that run's measure, so no gate rose (the compiler's
 /// optimiser, integer checks, map index and inlining).
+///
+/// Re-set for code placement (2026-11-19, the owner's rule: a time that moves only
+/// with where the release build places code is re-gated): the find's three times
+/// at 1,000 in reach, `bench_find`, `bench_nearest` and `bench_shoot`, were 79.8,
+/// 79.7 and 82.5 us; each is now the highest of three runs on engine `0597df60a2`
+/// (laptop, release, CPUs 0-3, the lease held alone), fuel unchanged. The probe:
+/// engine `42525c6d6d` measured 81.0, 81.5 and 84.4, and the same engine with one
+/// unused field added to `ComponentMeta`, never read, 93.9, 94.6 and 98.4. The engine
+/// change that moved them (`ComponentMeta::write_check`, D67a's write check following
+/// a live reload) adds to a firing one lookup of its write check, 29 ns.
 const PINNED: &[(&str, usize, f64, f64)] = &[
     ("bench_timer", 100, 892.0, 4.0),
     ("bench_find", 100, 3324.0, 13.0),
@@ -512,11 +522,11 @@ const PINNED: &[(&str, usize, f64, f64)] = &[
     ("bench_shoot", 100, 4643.0, 15.0),
     ("bench_splash", 100, 87252.0, 65.7),
     ("bench_timer", 1000, 892.0, 5.8),
-    ("bench_find", 1000, 19524.0, 79.8),
+    ("bench_find", 1000, 19524.0, 96.3),
     ("bench_first", 1000, 117711.0, 194.0),
-    ("bench_nearest", 1000, 19703.0, 79.7),
+    ("bench_nearest", 1000, 19703.0, 96.2),
     ("bench_strongest", 1000, 526719.0, 629.7),
-    ("bench_shoot", 1000, 20843.0, 82.5),
+    ("bench_shoot", 1000, 20843.0, 99.7),
     ("bench_splash", 1000, 858552.0, 646.3),
     ("bench_across", 1, 3277.0, 10.0),
     ("bench_across", 100, 181827.0, 253.1),
