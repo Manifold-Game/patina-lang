@@ -872,6 +872,8 @@ pub const IS_EMPTY: &str = "patina.world.is_empty";
 pub const SET_BLOCK: &str = "patina.world.set_block";
 /// `() -> bool`: whether the sun is down in the run's world [A8].
 pub const IS_NIGHT: &str = "patina.clock.is_night";
+/// `() -> i64`: the world's time of day, in whole seconds from midnight [A8].
+pub const CLOCK_NOW: &str = "patina.clock.now";
 
 impl Glue<'_> {
     /// The run's world: its cell's, or this world (`{0, 0}`) outside a block's run.
@@ -1175,6 +1177,55 @@ impl Glue<'_> {
             b.assign(night, Expr::Op(l(n)));
         });
         b.ret(vec![l(night)]);
+        Ok(b.finish())
+    }
+
+    /// `world.clock.now`: the sun's day fraction in the run's world as whole
+    /// seconds from midnight, 0 to 86,399; noon in a world with no day, where
+    /// `is_night` is false (dec:934) [A8].
+    pub fn clock_now_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:world/world-time@{}", self.resolved.version);
+        let (sun_of, sig) = self.import(m, &iface, "sun-of")?;
+        let ret = self.types.result_of(&iface, "sun-of")?;
+        let (spo, sun) = self.types.option_payload(&ret)?;
+        let (fraction_at, _) = self.types.field(&sun, "day-fraction")?;
+        let mut b = FnBuilder::new(CLOCK_NOW, vec![], vec![ValTy::I64]);
+        let (hi, lo) = self.run_space(m, &mut b);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(hi), l(lo), l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: sun_of,
+            args,
+            results: vec![],
+        });
+        let some = b.load(MemTy::U8, l(rp), 0);
+        let secs = b.set(ValTy::I64, Expr::Op(i64c(43_200)));
+        b.if_(l(some), |b| {
+            let bits = b.load(MemTy::I32, l(rp), spo + fraction_at);
+            let f = b.set(
+                ValTy::F64,
+                Expr::Un(UnOp::F32BitsToF64, ValTy::I32, l(bits)),
+            );
+            let x = b.set(
+                ValTy::F64,
+                Expr::Bin(
+                    BinOp::Mul,
+                    ValTy::F64,
+                    l(f),
+                    Operand::F64(86_400f64.to_bits()),
+                ),
+            );
+            let x = b.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, l(x)));
+            let n = b.set(ValTy::I64, Expr::Un(UnOp::F64ToI64, ValTy::F64, l(x)));
+            // A fraction a hair under 1, or a stray one past it, is still today.
+            let low = b.bin64(BinOp::LtS, l(n), i64c(0));
+            b.if_(l(low), |b| b.assign(n, Expr::Op(i64c(0))));
+            let high = b.bin64(BinOp::GtS, l(n), i64c(86_399));
+            b.if_(l(high), |b| b.assign(n, Expr::Op(i64c(86_399))));
+            b.assign(secs, Expr::Op(l(n)));
+        });
+        b.ret(vec![l(secs)]);
         Ok(b.finish())
     }
 }

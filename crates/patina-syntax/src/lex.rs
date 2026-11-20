@@ -203,14 +203,17 @@ fn raw(src: &str, base: u32) -> Vec<SyntaxToken> {
                     kind = SyntaxKind::ErrorToken;
                 }
             }
-            // `2/s`: a rate, so many a second [T5]. Only a number with no unit of its
-            // own, glued to `/s`: `2 / s` divides by something called `s`.
+            // `2/s`, `30/min`: a rate, so many a time [T5; dec:185-190]. Only a number
+            // with no unit of its own, glued to `/` and a time unit: `2 / s` divides by
+            // something called `s`, and `2/min(a, b)` divides by a call.
             if matches!(kind, SyntaxKind::Int | SyntaxKind::Float)
                 && ch(j) == Some('/')
-                && ch(j + 1) == Some('s')
-                && !ch(j + 2).is_some_and(is_word)
+                && let Some(len) = unit_at(&chars, j + 1)
+                && let unit = &src[at(j + 1) as usize..at(j + 1 + len) as usize]
+                && matches!(unit, "ms" | "s" | "min" | "h" | "d" | "t")
+                && (unit == "s" || ch(j + 1 + len) != Some('('))
             {
-                j += 2;
+                j += 1 + len;
                 kind = SyntaxKind::Quantity;
             }
             i = j;

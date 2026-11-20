@@ -837,6 +837,7 @@ impl<'a> Glue<'a> {
                     self.set_block_fn(m)?
                 }
                 Lowering::IsNight => self.is_night_fn(m)?,
+                Lowering::ClockNow => self.clock_now_fn(m)?,
                 _ => continue,
             };
             add(m, f);
@@ -1352,13 +1353,15 @@ impl<'a> Glue<'a> {
                         | Lowering::BlockAt
                         | Lowering::IsEmpty
                         | Lowering::SetBlock
-                        | Lowering::IsNight => {
+                        | Lowering::IsNight
+                        | Lowering::ClockNow => {
                             needed.insert(binding);
                             let name = match lowering {
                                 Lowering::BlockPosition => crate::blocks::POSITION,
                                 Lowering::BlockAt => crate::blocks::BLOCK_AT,
                                 Lowering::IsEmpty => crate::blocks::IS_EMPTY,
                                 Lowering::SetBlock => crate::blocks::SET_BLOCK,
+                                Lowering::ClockNow => crate::blocks::CLOCK_NOW,
                                 _ => crate::blocks::IS_NIGHT,
                             };
                             out.push(call(name, args, results));

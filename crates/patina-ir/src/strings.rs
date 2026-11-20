@@ -60,12 +60,179 @@ pub fn functions() -> Vec<Function> {
         split(),
         case(),
         utf8(),
+        moment_text(),
+        clock_text(),
     ]
+}
+
+/// `moment_text(ms) -> (p, len)`: a `Moment` as its date and time in UTC,
+/// `2026-11-20 14:05 UTC` (a year below 1000 with its zeros, one before year 0 with
+/// `-`). Until text is formatted for each reader (C11), every reader reads this
+/// [A8; dec:1871].
+pub const MOMENT_TEXT: &str = "patina.rt.moment_text";
+/// `clock_text(seconds) -> (p, len)`: a time of day, `20:00` [A8].
+pub const CLOCK_TEXT: &str = "patina.rt.clock_text";
+
+/// Two digits of `n` (0 to 99) at `p`.
+fn two_digits(b: &mut FnBuilder, p: Local, at: u32, n: Local) {
+    let tens = b.bin64(BinOp::DivS, l(n), i64c(10));
+    let ones = b.bin64(BinOp::RemS, l(n), i64c(10));
+    for (off, d) in [(at, tens), (at + 1, ones)] {
+        let c = b.bin64(BinOp::Add, l(d), i64c(48));
+        let c = b.un(UnOp::Wrap, ValTy::I64, l(c));
+        b.store(MemTy::U8, l(p), off, l(c));
+    }
+}
+
+/// `a` divided by `b` rounded down, and what is left (from 0 up to `b`), for a `b`
+/// above zero.
+fn floor_div(b: &mut FnBuilder, a: Local, by: i64) -> (Local, Local) {
+    let q = b.bin64(BinOp::DivS, l(a), i64c(by));
+    let r = b.bin64(BinOp::RemS, l(a), i64c(by));
+    let q = b.set(ValTy::I64, Expr::Op(l(q)));
+    let r = b.set(ValTy::I64, Expr::Op(l(r)));
+    let under = b.bin64(BinOp::LtS, l(r), i64c(0));
+    b.if_(l(under), |b| {
+        b.assign(q, Expr::Bin(BinOp::Sub, ValTy::I64, l(q), i64c(1)));
+        b.assign(r, Expr::Bin(BinOp::Add, ValTy::I64, l(r), i64c(by)));
+    });
+    (q, r)
+}
+
+fn moment_text() -> Function {
+    let mut b = FnBuilder::new(MOMENT_TEXT, vec![ValTy::I64], vec![ValTy::I32, ValTy::I32]);
+    let ms = b.set(ValTy::I64, Expr::Op(l(b.param(0))));
+    let (secs, _) = floor_div(&mut b, ms, 1000);
+    let (days, sod) = floor_div(&mut b, secs, 86_400);
+    // The civil date of a day count from 1970-01-01 (Howard Hinnant's
+    // `civil_from_days`): eras of 400 years from 0000-03-01.
+    let z = b.bin64(BinOp::Add, l(days), i64c(719_468));
+    let (era, doe) = floor_div(&mut b, z, 146_097);
+    let a = b.bin64(BinOp::DivS, l(doe), i64c(1460));
+    let c = b.bin64(BinOp::DivS, l(doe), i64c(36_524));
+    let e = b.bin64(BinOp::DivS, l(doe), i64c(146_096));
+    let t = b.bin64(BinOp::Sub, l(doe), l(a));
+    let t = b.bin64(BinOp::Add, l(t), l(c));
+    let t = b.bin64(BinOp::Sub, l(t), l(e));
+    let yoe = b.bin64(BinOp::DivS, l(t), i64c(365));
+    let eras = b.bin64(BinOp::Mul, l(era), i64c(400));
+    let y = b.bin64(BinOp::Add, l(yoe), l(eras));
+    let y = b.set(ValTy::I64, Expr::Op(l(y)));
+    let d365 = b.bin64(BinOp::Mul, l(yoe), i64c(365));
+    let d4 = b.bin64(BinOp::DivS, l(yoe), i64c(4));
+    let d100 = b.bin64(BinOp::DivS, l(yoe), i64c(100));
+    let s = b.bin64(BinOp::Add, l(d365), l(d4));
+    let s = b.bin64(BinOp::Sub, l(s), l(d100));
+    let doy = b.bin64(BinOp::Sub, l(doe), l(s));
+    let x = b.bin64(BinOp::Mul, l(doy), i64c(5));
+    let x = b.bin64(BinOp::Add, l(x), i64c(2));
+    let mp = b.bin64(BinOp::DivS, l(x), i64c(153));
+    let x = b.bin64(BinOp::Mul, l(mp), i64c(153));
+    let x = b.bin64(BinOp::Add, l(x), i64c(2));
+    let x = b.bin64(BinOp::DivS, l(x), i64c(5));
+    let x = b.bin64(BinOp::Sub, l(doy), l(x));
+    let day = b.bin64(BinOp::Add, l(x), i64c(1));
+    let month = b.bin64(BinOp::Add, l(mp), i64c(3));
+    let month = b.set(ValTy::I64, Expr::Op(l(month)));
+    let past = b.bin64(BinOp::GtS, l(month), i64c(12));
+    b.if_(l(past), |b| {
+        b.assign(month, Expr::Bin(BinOp::Sub, ValTy::I64, l(month), i64c(12)));
+    });
+    let early = b.bin64(BinOp::LeS, l(month), i64c(2));
+    b.if_(l(early), |b| {
+        b.assign(y, Expr::Bin(BinOp::Add, ValTy::I64, l(y), i64c(1)));
+    });
+    let hour = b.bin64(BinOp::DivS, l(sod), i64c(3600));
+    let minute = b.bin64(BinOp::DivS, l(sod), i64c(60));
+    let minute = b.bin64(BinOp::RemS, l(minute), i64c(60));
+    // The year as an int's digits, with zeros before it up to four.
+    let yr = b.call_fn(runtime::INT_TO_STR, vec![l(y)], &[ValTy::I32, ValTy::I32]);
+    let (yp, yl) = (yr[0], yr[1]);
+    let pad = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let short = b.bin32(BinOp::LtS, l(yl), i32c(4));
+    let plain = b.bin64(BinOp::GeS, l(y), i64c(0));
+    let both = b.bin32(BinOp::And, l(short), l(plain));
+    b.if_(l(both), |b| {
+        b.assign(pad, Expr::Bin(BinOp::Sub, ValTy::I32, i32c(4), l(yl)));
+    });
+    let head = b.bin32(BinOp::Add, l(pad), l(yl));
+    let total = b.bin32(BinOp::Add, l(head), i32c(16));
+    let buf = b.call_fn(runtime::ALLOC, vec![l(total), i32c(1)], &[ValTy::I32])[0];
+    let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+    b.loop_(|b| {
+        let written = b.bin32(BinOp::Sub, l(q), l(buf));
+        let filled = b.bin32(BinOp::GeS, l(written), l(pad));
+        b.emit(Inst::BrIf(l(filled), 1));
+        b.store(MemTy::U8, l(q), 0, i32c(48));
+        b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    b.emit(Inst::Copy {
+        dst: l(q),
+        src: l(yp),
+        len: l(yl),
+    });
+    let p = b.bin32(BinOp::Add, l(q), l(yl));
+    // `-MM-DD HH:MM UTC`
+    for (off, ch) in [
+        (0u32, b'-'),
+        (3, b'-'),
+        (6, b' '),
+        (9, b':'),
+        (12, b' '),
+        (13, b'U'),
+        (14, b'T'),
+        (15, b'C'),
+    ] {
+        b.store(MemTy::U8, l(p), off, i32c(i32::from(ch)));
+    }
+    let (month, day, hour, minute) = (
+        b.set(ValTy::I64, Expr::Op(l(month))),
+        b.set(ValTy::I64, Expr::Op(l(day))),
+        b.set(ValTy::I64, Expr::Op(l(hour))),
+        b.set(ValTy::I64, Expr::Op(l(minute))),
+    );
+    two_digits(&mut b, p, 1, month);
+    two_digits(&mut b, p, 4, day);
+    two_digits(&mut b, p, 7, hour);
+    two_digits(&mut b, p, 10, minute);
+    b.ret(vec![l(buf), l(total)]);
+    b.finish()
+}
+
+fn clock_text() -> Function {
+    let mut b = FnBuilder::new(CLOCK_TEXT, vec![ValTy::I64], vec![ValTy::I32, ValTy::I32]);
+    let s = b.set(ValTy::I64, Expr::Op(l(b.param(0))));
+    let (_, s) = floor_div(&mut b, s, 86_400);
+    let hour = b.bin64(BinOp::DivS, l(s), i64c(3600));
+    let minute = b.bin64(BinOp::DivS, l(s), i64c(60));
+    let minute = b.bin64(BinOp::RemS, l(minute), i64c(60));
+    let (hour, minute) = (
+        b.set(ValTy::I64, Expr::Op(l(hour))),
+        b.set(ValTy::I64, Expr::Op(l(minute))),
+    );
+    let buf = b.call_fn(runtime::ALLOC, vec![i32c(5), i32c(1)], &[ValTy::I32])[0];
+    two_digits(&mut b, buf, 0, hour);
+    b.store(MemTy::U8, l(buf), 2, i32c(i32::from(b':')));
+    two_digits(&mut b, buf, 3, minute);
+    b.ret(vec![l(buf), i32c(5)]);
+    b.finish()
 }
 
 /// The functions `fns` call, and those they call in turn, and no others.
 pub fn used(fns: &[Function]) -> Vec<Function> {
-    let names = [LENGTH, FIND, TRIM, FIRST, LAST, SPLIT, CASE, UTF8];
+    let names = [
+        LENGTH,
+        FIND,
+        TRIM,
+        FIRST,
+        LAST,
+        SPLIT,
+        CASE,
+        UTF8,
+        MOMENT_TEXT,
+        CLOCK_TEXT,
+    ];
     let mut called = BTreeSet::new();
     for f in fns {
         let mut lists: Vec<&[Inst]> = vec![&f.body];

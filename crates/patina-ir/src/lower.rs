@@ -282,7 +282,7 @@ impl Names {
 pub fn flat(ty: Ty) -> Vec<ValTy> {
     match ty {
         // A moment is milliseconds since 1970, UTC [A8].
-        Ty::Int | Ty::Moment => vec![ValTy::I64],
+        Ty::Int | Ty::Moment | Ty::TimeOfDay => vec![ValTy::I64],
         Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         // A struct is its fields in order [A4].
@@ -4172,6 +4172,16 @@ impl Lw<'_> {
                 args.extend([Operand::I32(from), Operand::I32(to), Operand::I32(add)]);
                 call(self, rt::CASE, args, &pair)
             }
+            // A moment or a time of day as it stands in text [A8].
+            (StrOp::MomentText | StrOp::ClockText, _) => {
+                let args = self.expr(s);
+                let f = if op == StrOp::MomentText {
+                    rt::MOMENT_TEXT
+                } else {
+                    rt::CLOCK_TEXT
+                };
+                call(self, f, args, &pair)
+            }
             // The checker gives every function its argument.
             (_, None) => unreachable!("`{}` without its argument", op.name()),
         }
@@ -6641,7 +6651,7 @@ impl Lw<'_> {
     /// How a type's flat values cross a frame: varints, floats, strings.
     fn shape(ty: Ty) -> Vec<Piece> {
         match ty {
-            Ty::Int | Ty::Task | Ty::Moment => vec![Piece::Long],
+            Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay => vec![Piece::Long],
             Ty::Opt(t) if t.has_niche() => Self::shape(*t),
             Ty::Opt(t) => {
                 let mut v = vec![Piece::Int];

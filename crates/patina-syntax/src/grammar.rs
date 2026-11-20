@@ -1944,7 +1944,8 @@ impl Parser {
                 self.finish();
                 true
             }
-            K::Int | K::Float | K::Str | K::Quantity | K::Asset => {
+            // `20:00`: a time of day [A8].
+            K::Int | K::Float | K::Str | K::Quantity | K::Asset | K::Clock => {
                 self.start(K::Literal);
                 self.bump();
                 self.finish();

@@ -3266,6 +3266,7 @@ fn var_type_ok(ty: Ty) -> bool {
         | Ty::Speed
         | Ty::Rate
         | Ty::Moment
+        | Ty::TimeOfDay
         | Ty::Task => true,
         // A map of ints to what a map's value may be [A5].
         // A map of ints, strings or players to what a map's value may be [A5;
@@ -3291,6 +3292,7 @@ fn var_type_ok(ty: Ty) -> bool {
             | Ty::Speed
             | Ty::Rate
             | Ty::Moment
+            | Ty::TimeOfDay
             | Ty::Str
             | Ty::Text
             | Ty::Player => true,
@@ -3341,7 +3343,8 @@ fn record_field_ok(ty: Ty) -> bool {
         | Ty::Distance
         | Ty::Speed
         | Ty::Rate
-        | Ty::Moment => true,
+        | Ty::Moment
+        | Ty::TimeOfDay => true,
         Ty::Host(h) => h.repr == crate::ty::Repr::Point,
         Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
         _ => false,
@@ -4411,11 +4414,31 @@ pub fn quantity(text: &str) -> Option<(f64, Ty)> {
     {
         return Some((num.replace('_', "").parse().ok()?, Ty::Rate));
     }
+    // `30/min`: so many a minute, kept a second (dec:185-190).
+    if let Some((num, per)) = text.split_once('/')
+        && num
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '_' || c == '.')
+    {
+        let n: f64 = num.replace('_', "").parse().ok()?;
+        return Some((n / seconds_of(per)?, Ty::Rate));
+    }
     let split = text
         .find(|c: char| c.is_ascii_alphabetic())
         .unwrap_or(text.len());
     let (num, unit) = text.split_at(split);
     let n: f64 = num.replace('_', "").parse().ok()?;
+    // A distance over a time: a speed, kept in metres a second (`5m/min`).
+    if let Some((d, per)) = unit.split_once('/')
+        && !matches!(unit, "m/s" | "cm/s" | "km/h")
+    {
+        let metres = match d {
+            "m" => 1.0,
+            "cm" => 0.01,
+            _ => return None,
+        };
+        return Some((n * metres / seconds_of(per)?, Ty::Speed));
+    }
     Some(match unit {
         "deg" => (n * std::f64::consts::PI / 180.0, Ty::Angle),
         "rad" => (n, Ty::Angle),
@@ -4433,6 +4456,26 @@ pub fn quantity(text: &str) -> Option<(f64, Ty)> {
         "km/h" => (n / 3.6, Ty::Speed),
         _ => return None,
     })
+}
+
+/// Seconds in one of a time unit a rate or a speed is over; none for a tick, whose
+/// length is the world's.
+fn seconds_of(unit: &str) -> Option<f64> {
+    Some(match unit {
+        "ms" => 0.001,
+        "s" => 1.0,
+        "min" => 60.0,
+        "h" => 3600.0,
+        "d" => 86400.0,
+        _ => return None,
+    })
+}
+
+/// Whether a quantity is counted in ticks (`20t`, `2/t`): how long a tick lasts is the
+/// world's, so no constant holds one.
+fn in_ticks(text: &str) -> bool {
+    let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '_' || c == '.');
+    unit == "t" || unit.ends_with("/t")
 }
 
 /// A literal token's value and type.
@@ -4490,6 +4533,20 @@ pub fn literal(t: &SyntaxToken, diags: &mut Vec<Diagnostic>) -> Option<(Const, T
         }
         SyntaxKind::Quantity => match quantity(&t.text) {
             Some((x, ty)) => Some((Const::float(x), ty)),
+            None if in_ticks(&t.text) => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0902",
+                        t.range,
+                        format!(
+                            "`{}` is counted in ticks, and how long a tick lasts is the world's: this compiler takes times in `ms`, `s`, `min`, `h` and `d`",
+                            t.text
+                        ),
+                    )
+                    .help("write it in seconds or minutes (`2/s`, `30/min`, `0.5s`)"),
+                );
+                None
+            }
             None => {
                 diags.push(Diagnostic::error(
                     "P0902",
@@ -4503,6 +4560,26 @@ pub fn literal(t: &SyntaxToken, diags: &mut Vec<Diagnostic>) -> Option<(Const, T
             }
         },
         SyntaxKind::Str => Some((Const::Str(ast::string_value(t)), Ty::Str)),
+        // `20:00`: a time of day, in seconds from midnight [A8].
+        SyntaxKind::Clock => {
+            let (h, m) = t.text.split_once(':')?;
+            let (h, m): (i64, i64) = (h.parse().ok()?, m.parse().ok()?);
+            if h > 23 || m > 59 {
+                diags.push(
+                    Diagnostic::error(
+                        "P0302",
+                        t.range,
+                        format!(
+                            "`{}` is no time of day: the day runs from `00:00` to `23:59`",
+                            t.text
+                        ),
+                    )
+                    .help("write the hour from 00 to 23 and the minute from 00 to 59"),
+                );
+                return None;
+            }
+            Some((Const::Int(h * 3600 + m * 60), Ty::TimeOfDay))
+        }
         SyntaxKind::Ident if t.text == "true" => Some((Const::Bool(true), Ty::Bool)),
         SyntaxKind::Ident if t.text == "false" => Some((Const::Bool(false), Ty::Bool)),
         _ => None,

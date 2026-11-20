@@ -3079,9 +3079,10 @@ impl Cx<'_> {
     /// A number, a quantity, `true` or `false`.
     fn plain_lit(&mut self, t: &SyntaxToken, range: TextRange) -> Expr {
         match literal(t, &mut self.diags) {
-            Some((Const::Int(n), _)) => Expr {
+            // An int, or a time of day (`20:00`) [A8].
+            Some((Const::Int(n), ty)) => Expr {
                 kind: ExprKind::Int(n),
-                ty: Ty::Int,
+                ty,
                 range,
             },
             Some((Const::Float(b), ty)) => Expr {
@@ -10516,6 +10517,8 @@ impl Cx<'_> {
             BinOp::Add if left == Ty::Moment => Some(Ty::Time),
             BinOp::Sub if left == Ty::Moment => None,
             _ if left == Ty::Moment => Some(Ty::Moment),
+            // Two times of day compare [A8].
+            _ if left == Ty::TimeOfDay => Some(Ty::TimeOfDay),
             _ if self.is_vec(left) => matches!(op, BinOp::Add | BinOp::Sub).then_some(left),
             _ if left.is_floating() => Some(left),
             _ => Some(Ty::Int),
@@ -10622,6 +10625,7 @@ impl Cx<'_> {
                     | Ty::Distance
                     | Ty::Enum(_)
                     | Ty::Moment
+                    | Ty::TimeOfDay
                     // Two players are the same player by their lasting ids.
                     | Ty::Player
                     | Ty::Error
@@ -10800,6 +10804,8 @@ impl Cx<'_> {
             | (Ty::Time, Ty::Moment, BinOp::Add) => Some(Ty::Moment),
             (Ty::Moment, Ty::Moment, BinOp::Sub) => Some(Ty::Time),
             (Ty::Moment, Ty::Moment, _) if ordering => Some(Ty::Bool),
+            // Two times of day: which comes first in the day [A8].
+            (Ty::TimeOfDay, Ty::TimeOfDay, _) if ordering => Some(Ty::Bool),
             _ => None,
         };
         if let Some(ty) = moment {
@@ -11389,6 +11395,26 @@ impl Cx<'_> {
             Ty::Int | Ty::Str | Ty::Text | Ty::Error => *x,
             // An angle in whole degrees with `°`: `90°` [rung 16].
             Ty::Angle => angle_shown(x, string),
+            // A moment as its date and time in UTC, a time of day as `20:00`: the
+            // same for every reader until text is formatted for each (C11) [A8;
+            // dec:1871].
+            Ty::Moment | Ty::TimeOfDay => {
+                let range = x.range;
+                let op = if x.ty == Ty::Moment {
+                    StrOp::MomentText
+                } else {
+                    StrOp::ClockText
+                };
+                Expr {
+                    kind: ExprKind::StrOp {
+                        op,
+                        s: x,
+                        arg: None,
+                    },
+                    ty: if string { Ty::Str } else { Ty::Text },
+                    range,
+                }
+            }
             Ty::Trait(_) if string => {
                 let range = x.range;
                 Expr {

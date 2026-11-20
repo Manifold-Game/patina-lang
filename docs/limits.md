@@ -166,7 +166,10 @@ Limits are for each mod, each tick:
 
 - A setting that points at a placed thing (`let lever: Button`) is that thing's lasting
   id; the editor's own picker for it is not used yet.
-- Rates are per second only (`2/s`).
+- A rate is a number over a time unit glued to it (`2/s`, `30/min`, `5/h`, `1/d`,
+  `10/ms`), and a speed a distance over one (`5m/min`); both are kept per second. A
+  rate or a time in ticks (`2/t`, `20t`) is refused: how long a tick lasts is the
+  world's. A rate's unit glued to a call (`2/min(a, b)`) is a division by the call.
 - A `let` list setting (`let liked: [Item] = [...]`) is written in data item by item and
   checked when an edit is saved, but the editor has no control for editing a list in
   place yet (the engine's list).
@@ -493,8 +496,26 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 ## Real time and players kept
 
 - `now()` is the real time, the same for the whole tick; a `Moment` plus or minus a
-  time that would pass the largest or the smallest moment is held there. Not built: a
-  `Moment` in text, a `Moment` setting, `world.clock` beyond `is_night` (rung 11).
+  time that would pass the largest or the smallest moment is held there.
+- A `Moment` in text is its date and time in UTC, `2026-11-20 14:05 UTC`, the same for
+  every reader: text is not yet formatted for each reader. A year before 1000 is
+  written with its zeros (`0110-05-09`).
+- A `Moment` setting may be `none` and is written so (`let opens: Moment? = none`):
+  the editor sets it, as a date and time. One that can't be `none` is refused, since
+  no default can be written for it.
+
+## Time of day
+
+- `world.clock.now` is the time of day where the code runs, a `TimeOfDay`, written
+  `20:00` (`00:00` to `23:59`). Times of day compare (`world.clock.now > 20:00`) and
+  stand in text as `20:30`; they don't add or subtract, so a span across midnight is
+  two comparisons (`now >= 22:00 || now < 06:00`). In a world with no day it is always
+  `12:00`, as `is_night` is false there. A var or a setting may hold one.
+- `on dawn` and `on dusk` are the world's events, heard as `player_joined` is: by the
+  components on the world. They come for the world's own space, not a world a realm
+  opened, at most one a clock update, and none while the clock is frozen or in a polar
+  day or night. A component on any other entity doesn't hear them.
+- The world's day length is not something code can read.
 - A player kept in a map is their id. Comparing two never looks them up; telling
   them, or reaching their components or their bag, finds them first. One who is away
   is still who they are: `online` is false, and their bag and purse can't be reached.

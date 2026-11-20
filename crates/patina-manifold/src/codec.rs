@@ -1075,7 +1075,7 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             }
         }
         // A moment is milliseconds, an `I64` [A8].
-        Ty::Int | Ty::Moment => {
+        Ty::Int | Ty::Moment | Ty::TimeOfDay => {
             let u = read_varint(b, p);
             let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
             let low = b.bin64(BinOp::And, l(u), i64c(1));
@@ -1280,7 +1280,7 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             b.assign(p, patina_ir::Expr::Op(l(next)));
             *k += 2;
         }
-        Ty::Int | Ty::Moment => {
+        Ty::Int | Ty::Moment | Ty::TimeOfDay => {
             let v = b.load(MemTy::I64, l(f), at(*k));
             write_zigzag(b, p, v);
             *k += 1;

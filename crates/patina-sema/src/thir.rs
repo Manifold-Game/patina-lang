@@ -482,6 +482,11 @@ pub enum StrOp {
     Lowercased,
     /// `s.uppercased`: `a` to `z` as `A` to `Z`.
     Uppercased,
+    /// Not written: a `Moment` (`s`) as it stands in text, `2026-11-20 14:05 UTC`
+    /// [A8; dec:1871].
+    MomentText,
+    /// Not written: a time of day (`s`) as it stands in text, `20:00` [A8].
+    ClockText,
 }
 
 impl StrOp {
@@ -516,6 +521,7 @@ impl StrOp {
             StrOp::Split => "split",
             StrOp::Lowercased => "lowercased",
             StrOp::Uppercased => "uppercased",
+            StrOp::MomentText | StrOp::ClockText => "",
         }
     }
 
@@ -539,6 +545,7 @@ impl StrOp {
             StrOp::First => "fn string.first(n: int) -> string",
             StrOp::Last => "fn string.last(n: int) -> string",
             StrOp::Split => "fn string.split(by: string) -> [string]",
+            StrOp::MomentText | StrOp::ClockText => "",
         }
     }
 
@@ -580,6 +587,7 @@ impl StrOp {
                  a query's: looped over, counted, kept in a `let`; not kept in a `var` or across \
                  a `wait`."
             }
+            StrOp::MomentText | StrOp::ClockText => "",
         }
     }
 

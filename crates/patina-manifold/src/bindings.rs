@@ -143,6 +143,8 @@ pub enum Lowering {
     SetBlock,
     /// Whether the sun is down where the run is [A8].
     IsNight,
+    /// `world.clock.now`: the world's time of day [A8].
+    ClockNow,
     /// New items from the experience; items given by the experience's rule; items
     /// ended on purpose [B7].
     StackMint,
@@ -503,7 +505,9 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         "guest:position" | "guest:placed.position" | "guest:owner" | "guest:player.online" => {
             read_mode("manifold:entity/entity#read-entities")
         }
-        "guest:now" | "guest:clock.is_night" => read_mode("manifold:world/world-time#now-ms"),
+        "guest:now" | "guest:clock.is_night" | "guest:clock.now" => {
+            read_mode("manifold:world/world-time#now-ms")
+        }
         "guest:player.realm" => {
             read_mode("manifold:world/world-spaces#realm-of-player")
                 && read_mode("manifold:world/world-spaces#scope-carrier")
@@ -805,6 +809,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:world.is_empty") => Lowering::IsEmpty,
             Some("guest:world.set_block") => Lowering::SetBlock,
             Some("guest:clock.is_night") => Lowering::IsNight,
+            Some("guest:clock.now") => Lowering::ClockNow,
             Some("guest:stack.mint") => Lowering::StackMint,
             Some("guest:player.receive") => Lowering::PlayerReceive,
             Some("guest:stack.burn") => Lowering::StackBurn,

@@ -666,3 +666,14 @@ host let Vec3.north: Vec3 = "guest:vec.north"
 host let Vec3.south: Vec3 = "guest:vec.south"
 host let Vec3.east: Vec3 = "guest:vec.east"
 host let Vec3.west: Vec3 = "guest:vec.west"
+
+// ---- Time of day [A8; lang-core-3] ------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The time of day where the code runs, `20:00`: compare it with a time of day
+// (`world.clock.now > 20:00`). In a world with no day it is always `12:00`.
+host let Clock.now: TimeOfDay = "guest:clock.now"
+// The sun came up, or went down, in the world's own space: heard by the components
+// on the world, as `player_joined` is.
+host event dawn() = "World.dawn"
+host event dusk() = "World.dusk"

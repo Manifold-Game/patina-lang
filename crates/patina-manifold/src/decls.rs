@@ -217,7 +217,7 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         // player's machine as that machine knows the entity.
         Ty::Entity => Value::unit("EntityRef"),
         // A moment: milliseconds since 1970, UTC (the engine's role says so).
-        Ty::Int | Ty::Task | Ty::Moment | Ty::Opt(_) => Value::unit("I64"),
+        Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay | Ty::Opt(_) => Value::unit("I64"),
         // A placed thing, by its durable id: 0 until it is picked.
         Ty::Host(h) if h.repr == Repr::Placed => Value::unit("I64"),
         Ty::Bool => Value::unit("Bool"),
@@ -1073,6 +1073,20 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ])),
                 ),
             ]));
+            // A moment setting (`let opens: Moment? = none`): the editor shows and
+            // takes a date and time [A8; lang-core-3].
+            if p.settings {
+                for &i in &p.vars {
+                    let s = &c.settings[i];
+                    if matches!(s.ty, Ty::Moment) || s.ty == Ty::opt(Ty::Moment) {
+                        roles.push(Value::record([
+                            ("component", Value::str(p.local_id.clone())),
+                            ("field", Value::str(s.name.clone())),
+                            ("role", Value::unit("Moment")),
+                        ]));
+                    }
+                }
+            }
             // A player or a moment anywhere in a var: the role at its path
             // (`listings.value.seller`), so the engine reads it for what it is.
             if !p.settings {
