@@ -1589,36 +1589,6 @@ impl Db {
             };
         }
 
-        // Editor code this compiler checks but does not build yet [E1 to E5; rung 16]:
-        // left out of the component, with a warning that names the limit, so the rest
-        // of the mod still builds. A gizmo waits for the editor's settings edits, and
-        // an `on stroke` brush for the editor's area brushes; a `cell` brush is built.
-        let mut left_out = std::collections::BTreeSet::new();
-        for (ci, c) in components.iter().enumerate() {
-            if c.foreign.is_some() || !c.is_editor() {
-                continue;
-            }
-            // Every brush is built; a gizmo waits for the editor's settings edits.
-            if !c.is_gizmo() {
-                continue;
-            }
-            let why = (
-                patina_sema::editor::GIZMO_LEFT_OUT,
-                format!(
-                    "`{}` checks, but compiling a gizmo isn't built in this compiler yet: it is left out",
-                    c.name
-                ),
-                "a gizmo's handles set settings through the editor, which can't edit settings from a mod yet",
-            );
-            diagnostics.push(
-                Diagnostic::warning(why.0, c.name_range, why.1)
-                    .help(why.2)
-                    .in_file(&c.file),
-            );
-            left_out.insert(ci);
-        }
-        bodies.retain(|(ci, ..)| !left_out.contains(ci));
-
         // From here on the components are the mod's own: a dependency's go to the
         // backend apart, as what the mod calls through the host [X4; rung 13].
         let foreign = components.split_off(own_components);

@@ -113,6 +113,9 @@ pub struct Names {
     /// socket [P6; rung 14].
     pub draw_points: Vec<(patina_host::BindingId, Vec<usize>)>,
     pub socket: Option<patina_host::BindingId>,
+    /// A handle's `drag` and the place of its `sets:` among its arguments: the
+    /// setting it ties is passed as its index, not its value [E5; rung 18].
+    pub drag: Option<(patina_host::BindingId, usize)>,
 }
 
 /// A member of the host's the compiled code works out itself ([`Names::pure`]).
@@ -126,6 +129,9 @@ pub enum Pure {
     Step([i64; 3]),
     /// `random_offset(within: n)`: each axis drawn from `-n` to `n`.
     RandomOffset,
+    /// A direction one metre long: `.up` is `[0, 1, 0]`, `.north` `[0, 0, -1]`
+    /// [E5; rung 18].
+    Direction([i8; 3]),
 }
 
 impl Pure {
@@ -144,6 +150,13 @@ impl Pure {
             "guest:pos.east" => Pure::Step([1, 0, 0]),
             "guest:pos.west" => Pure::Step([-1, 0, 0]),
             "guest:world.random_offset" => Pure::RandomOffset,
+            // The same ways, as directions in metres.
+            "guest:vec.up" => Pure::Direction([0, 1, 0]),
+            "guest:vec.down" => Pure::Direction([0, -1, 0]),
+            "guest:vec.north" => Pure::Direction([0, 0, -1]),
+            "guest:vec.south" => Pure::Direction([0, 0, 1]),
+            "guest:vec.east" => Pure::Direction([1, 0, 0]),
+            "guest:vec.west" => Pure::Direction([-1, 0, 0]),
             _ => return None,
         })
     }
@@ -244,6 +257,10 @@ impl Names {
                 .all_members()
                 .find(|m| m.target.as_deref() == Some("guest:socket"))
                 .map(|m| m.id),
+            drag: prelude
+                .all_members()
+                .find(|m| m.target.as_deref() == Some(patina_sema::editor::DRAG))
+                .and_then(|m| Some((m.id, m.params.iter().position(|p| p.name == "sets")?))),
             need_layouts: components
                 .iter()
                 .filter(|c| c.client.is_some())
@@ -4274,7 +4291,19 @@ impl Lw<'_> {
             return vec![];
         }
         let mut flat_args = self.found_player(receiver.ty, r);
-        for a in args {
+        let sets = self
+            .names
+            .drag
+            .filter(|(b, _)| b == binding)
+            .map(|(_, at)| at);
+        for (k, a) in args.iter().enumerate() {
+            // A handle's `sets:` is a setting (the checker holds it so): its index.
+            if Some(k) == sets
+                && let TK::Setting(i) = a.kind
+            {
+                flat_args.push(Operand::I32(i as i32));
+                continue;
+            }
             flat_args.extend(self.expr(a));
         }
         // A host function that can fail gives its status first [A1].
@@ -4310,6 +4339,10 @@ impl Lw<'_> {
         match p {
             Pure::Nothing => vec![],
             Pure::Axis(k) => vec![r[k].clone()],
+            Pure::Direction(d) => d
+                .iter()
+                .map(|&k| Operand::F64(f64::from(k).to_bits()))
+                .collect(),
             Pure::Step(d) => (0..3)
                 .map(|k| {
                     self.set(

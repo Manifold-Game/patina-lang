@@ -20,6 +20,7 @@ pub mod creature;
 pub mod data_kinds;
 pub mod decls;
 pub mod frames;
+pub mod gizmos;
 pub use patina_wasm::ship;
 pub mod glue;
 pub mod glue_ext;
@@ -1018,6 +1019,17 @@ impl Backend {
         if !brush_names.is_empty() {
             brushes::lower_members(&mut m, &brush_names, &self.resolved.lowerings)?;
         }
+        // A gizmo's code calls its own members too: it runs in the editor's
+        // sandbox [E5; rung 18].
+        let gizmo_names: Vec<String> = input
+            .components
+            .iter()
+            .filter(|c| c.is_gizmo() && c.foreign.is_none())
+            .map(|c| c.name.clone())
+            .collect();
+        if !gizmo_names.is_empty() {
+            gizmos::lower_members(&mut m, &gizmo_names, &self.resolved.lowerings)?;
+        }
         glue.lower_host(&mut m)?;
         // Client code [P6; rung 14]: the shapes' encoders and the sockets its code
         // calls, each only when it does, and its faults returning instead of trapping.
@@ -1126,8 +1138,19 @@ impl Backend {
                 })
             })
             .collect();
+        // The kernel points the mod extends: `enki:brush` for its brushes, and the
+        // editor's gizmo point for its gizmos [E5; rung 18], with one `describe` and
+        // one `invoke` between them.
+        let mut points = Vec::new();
         if !brushes.is_empty() {
-            brushes::export(&glue, &mut m, &brushes, input.prelude)?;
+            points.push(brushes::export(&mut m, &brushes, input.prelude)?);
+        }
+        let gizmos = gizmos::of_components(&m, input.mod_id, input.components)?;
+        if !gizmos.is_empty() {
+            points.push(gizmos::export(&mut m, &gizmos)?);
+        }
+        if !points.is_empty() {
+            brushes::exports(&glue, &mut m, &points)?;
         }
         // An event that carries values is raised by a function of its own.
         let emitted: Vec<(String, String)> = glue.emits.borrow().iter().cloned().collect();

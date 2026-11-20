@@ -719,11 +719,10 @@ impl State {
 /// turn their code's faults into returns. Called once the mod's code is lowered, and
 /// its brushes' members ([`lower_members`]).
 pub fn export(
-    g: &Glue<'_>,
     m: &mut Module,
     brushes: &[Brush<'_>],
     prelude: &HostPrelude,
-) -> Result<(), String> {
+) -> Result<Point, String> {
     let block = prelude.ty("Block");
     let trait_ty = prelude.ty("BlockTrait");
     let st = State::new(m);
@@ -808,7 +807,24 @@ pub fn export(
         let f = apply_fn(m, b, i, st, block, &named[i], &traits[i])?;
         m.functions.push(f);
     }
-    exports(g, m, brushes, &named, &traits)
+    Ok(Point {
+        point: POINT,
+        listed: describe(brushes, &named, &traits),
+        entries: brushes
+            .iter()
+            .enumerate()
+            .map(|(i, br)| (br.id.clone(), format!("{APPLY}{i}")))
+            .collect(),
+    })
+}
+
+/// A kernel point the mod extends: what `describe` lists for it, and each entry's id
+/// with the function that answers `invoke` for it, `(input, len) -> (ok, ptr, len)`
+/// (a reply, or a failure's words).
+pub struct Point {
+    pub point: &'static str,
+    pub listed: Vec<u8>,
+    pub entries: Vec<(String, String)>,
 }
 
 /// The keys of brush `b`'s constant settings of type `ty`, each once, in its settings'
@@ -932,6 +948,18 @@ fn of_brush(name: &str, brush: &str) -> bool {
 /// A fault's `patina.host.fault` and trap become its note and a return; a call of
 /// the brush's code is followed by a return when it faulted (rung 14's way).
 fn rewrite_faults(body: Vec<Inst>, st: State, results: &[ValTy], names: &[String]) -> Vec<Inst> {
+    rewrite_faults_to(body, st.faulted, NOTE, results, names)
+}
+
+/// [`rewrite_faults`] for any editor code: its fault becomes a call of `note` and a
+/// return, and a call of one of `names` returns when `faulted` is set.
+pub(crate) fn rewrite_faults_to(
+    body: Vec<Inst>,
+    faulted: GlobalId,
+    note: &str,
+    results: &[ValTy],
+    names: &[String],
+) -> Vec<Inst> {
     let mut out = Vec::with_capacity(body.len());
     let mut it = body.into_iter().peekable();
     while let Some(i) = it.next() {
@@ -943,7 +971,7 @@ fn rewrite_faults(body: Vec<Inst>, st: State, results: &[ValTy], names: &[String
             } if name == glue::FAULT && matches!(it.peek(), Some(Inst::Trap)) => {
                 it.next();
                 out.push(Inst::Call {
-                    callee: Callee::Func(NOTE.into()),
+                    callee: Callee::Func(note.into()),
                     args,
                     results: vec![],
                 });
@@ -960,21 +988,25 @@ fn rewrite_faults(body: Vec<Inst>, st: State, results: &[ValTy], names: &[String
                     results: r,
                 });
                 out.push(Inst::If {
-                    cond: Operand::Global(st.faulted),
+                    cond: Operand::Global(faulted),
                     then: vec![Inst::Return(zeros(results))],
                     otherwise: vec![],
                 });
             }
-            Inst::Block(b) => out.push(Inst::Block(rewrite_faults(b, st, results, names))),
-            Inst::Loop(b) => out.push(Inst::Loop(rewrite_faults(b, st, results, names))),
+            Inst::Block(b) => out.push(Inst::Block(rewrite_faults_to(
+                b, faulted, note, results, names,
+            ))),
+            Inst::Loop(b) => out.push(Inst::Loop(rewrite_faults_to(
+                b, faulted, note, results, names,
+            ))),
             Inst::If {
                 cond,
                 then,
                 otherwise,
             } => out.push(Inst::If {
                 cond,
-                then: rewrite_faults(then, st, results, names),
-                otherwise: rewrite_faults(otherwise, st, results, names),
+                then: rewrite_faults_to(then, faulted, note, results, names),
+                otherwise: rewrite_faults_to(otherwise, faulted, note, results, names),
             }),
             other => out.push(other),
         }
@@ -1099,12 +1131,12 @@ pub(crate) fn mix(b: &mut FnBuilder, z: Local) -> Local {
 /// a table of where each starts in it and how long it is, a site's two `i32`s.
 #[derive(Clone)]
 pub(crate) struct Sites {
-    words: Operand,
-    table: Operand,
-    count: i32,
+    pub(crate) words: Operand,
+    pub(crate) table: Operand,
+    pub(crate) count: i32,
 }
 
-fn site_table(m: &mut Module) -> Sites {
+pub(crate) fn site_table(m: &mut Module) -> Sites {
     let mut words = Vec::new();
     let mut at = Vec::new();
     for s in &m.sites {
@@ -2233,39 +2265,49 @@ fn apply_fn(
 }
 
 /// `plugin-extensions`' `describe` and `invoke`, over the brushes.
-fn exports(
-    g: &Glue<'_>,
-    m: &mut Module,
-    brushes: &[Brush<'_>],
-    named: &[Vec<String>],
-    traits: &[Vec<String>],
-) -> Result<(), String> {
+/// `describe` and `invoke` of `plugin-extensions` for every kernel point the mod
+/// extends (`enki:brush`, a gizmo's point): one export each, which answers the point
+/// it is asked about. A mod with brushes alone is the one point's code it was.
+pub fn exports(g: &Glue<'_>, m: &mut Module, points: &[Point]) -> Result<(), String> {
     let iface = format!("manifold:interop/plugin-extensions@{}", g.resolved.version);
-    let point = words(m, POINT);
-    let listed = describe(brushes, named, traits);
-    let listed_len = listed.len() as i32;
-    let listed = Operand::Data(m.data(listed));
-
+    // Each point's name and what it lists, then its entries' ids, in order.
+    let mut words_of = Vec::new();
+    for p in points {
+        let point = words(m, p.point);
+        let listed_len = p.listed.len() as i32;
+        let listed = Operand::Data(m.data(p.listed.clone()));
+        words_of.push((point, listed, listed_len));
+    }
     let sig = abi::export_sig(g.types.resolve, &iface, "describe")?;
     let mut b = FnBuilder::new(DESCRIBE_EXPORT, sig.params.clone(), sig.results.clone());
     let (pp, pl) = (b.param(0), b.param(1));
     let rp = b.call_fn(runtime::ALLOC, vec![i32c(8), i32c(4)], &[ValTy::I32])[0];
-    let ours = b.call_fn(
-        runtime::STR_EQ,
-        vec![l(pp), l(pl), point.0.clone(), point.1.clone()],
-        &[ValTy::I32],
-    )[0];
-    b.if_else(
-        l(ours),
-        |b| {
-            b.store(MemTy::I32, l(rp), 0, listed.clone());
-            b.store(MemTy::I32, l(rp), 4, i32c(listed_len));
-        },
-        |b| {
+    // The first point asked about lists its own; any other lists nothing.
+    fn listing(
+        b: &mut FnBuilder,
+        (pp, pl, rp): (Local, Local, Local),
+        points: &[((Operand, Operand), Operand, i32)],
+    ) {
+        let Some(((point, listed, listed_len), rest)) = points.split_first() else {
             b.store(MemTy::I32, l(rp), 0, i32c(0));
             b.store(MemTy::I32, l(rp), 4, i32c(0));
-        },
-    );
+            return;
+        };
+        let ours = b.call_fn(
+            runtime::STR_EQ,
+            vec![l(pp), l(pl), point.0.clone(), point.1.clone()],
+            &[ValTy::I32],
+        )[0];
+        b.if_else(
+            l(ours),
+            |b| {
+                b.store(MemTy::I32, l(rp), 0, listed.clone());
+                b.store(MemTy::I32, l(rp), 4, i32c(*listed_len));
+            },
+            |b| listing(b, (pp, pl, rp), rest),
+        );
+    }
+    listing(&mut b, (pp, pl, rp), &words_of);
     b.ret(vec![l(rp)]);
     let describe_fn = (sig.module.clone(), b.finish());
 
@@ -2274,7 +2316,15 @@ fn exports(
     let sig = abi::export_sig(g.types.resolve, &iface, "invoke")?;
     let ret = g.types.result_of(&iface, "invoke")?;
     let size = g.types.size(&ret).max(16);
-    let ids: Vec<(Operand, Operand)> = brushes.iter().map(|br| words(m, &br.id)).collect();
+    let ids: Vec<Vec<((Operand, Operand), String)>> = points
+        .iter()
+        .map(|p| {
+            p.entries
+                .iter()
+                .map(|(id, apply)| (words(m, id), apply.clone()))
+                .collect()
+        })
+        .collect();
     let mut b = FnBuilder::new(INVOKE_EXPORT, sig.params.clone(), sig.results.clone());
     let (pp, pl, ep, el, ip, il) = (
         b.param(0),
@@ -2289,45 +2339,64 @@ fn exports(
         vec![i32c(size as i32), i32c(4)],
         &[ValTy::I32],
     )[0];
-    let ours = b.call_fn(
-        runtime::STR_EQ,
-        vec![l(pp), l(pl), point.0, point.1],
-        &[ValTy::I32],
-    )[0];
-    let theirs = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(ours)));
-    b.if_(l(theirs), |b| {
+    // Each entry of a point: its answer, else `unknown-entry`.
+    let entries = |b: &mut FnBuilder, ids: Vec<((Operand, Operand), String)>| {
+        for ((d, dl), apply) in ids {
+            let is = b.call_fn(runtime::STR_EQ, vec![l(ep), l(el), d, dl], &[ValTy::I32])[0];
+            b.if_(l(is), |b| {
+                let out = b.call_fn(
+                    &apply,
+                    vec![l(ip), l(il)],
+                    &[ValTy::I32, ValTy::I32, ValTy::I32],
+                );
+                b.if_else(
+                    l(out[0]),
+                    |b| {
+                        b.store(MemTy::U8, l(rp), 0, i32c(0));
+                        b.store(MemTy::I32, l(rp), 4, l(out[1]));
+                        b.store(MemTy::I32, l(rp), 8, l(out[2]));
+                    },
+                    |b| {
+                        b.store(MemTy::U8, l(rp), 0, i32c(1));
+                        b.store(MemTy::U8, l(rp), 4, i32c(2)); // bad-input
+                        b.store(MemTy::I32, l(rp), 8, l(out[1]));
+                        b.store(MemTy::I32, l(rp), 12, l(out[2]));
+                    },
+                );
+                b.ret(vec![l(rp)]);
+            });
+        }
+        b.store(MemTy::U8, l(rp), 0, i32c(1));
+        b.store(MemTy::U8, l(rp), 4, i32c(1)); // unknown-entry
+        b.ret(vec![l(rp)]);
+    };
+    if let [((point, _, _), ids)] = &words_of.iter().zip(ids.clone()).collect::<Vec<_>>()[..] {
+        // One point: not it is `unknown-point`, then its entries.
+        let ours = b.call_fn(
+            runtime::STR_EQ,
+            vec![l(pp), l(pl), point.0.clone(), point.1.clone()],
+            &[ValTy::I32],
+        )[0];
+        let theirs = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(ours)));
+        b.if_(l(theirs), |b| {
+            b.store(MemTy::U8, l(rp), 0, i32c(1));
+            b.store(MemTy::U8, l(rp), 4, i32c(0)); // unknown-point
+            b.ret(vec![l(rp)]);
+        });
+        entries(&mut b, ids.clone());
+    } else {
+        for ((point, _, _), ids) in words_of.iter().zip(ids) {
+            let ours = b.call_fn(
+                runtime::STR_EQ,
+                vec![l(pp), l(pl), point.0.clone(), point.1.clone()],
+                &[ValTy::I32],
+            )[0];
+            b.if_(l(ours), |b| entries(b, ids));
+        }
         b.store(MemTy::U8, l(rp), 0, i32c(1));
         b.store(MemTy::U8, l(rp), 4, i32c(0)); // unknown-point
         b.ret(vec![l(rp)]);
-    });
-    for (i, (d, dl)) in ids.into_iter().enumerate() {
-        let is = b.call_fn(runtime::STR_EQ, vec![l(ep), l(el), d, dl], &[ValTy::I32])[0];
-        b.if_(l(is), |b| {
-            let out = b.call_fn(
-                &format!("{APPLY}{i}"),
-                vec![l(ip), l(il)],
-                &[ValTy::I32, ValTy::I32, ValTy::I32],
-            );
-            b.if_else(
-                l(out[0]),
-                |b| {
-                    b.store(MemTy::U8, l(rp), 0, i32c(0));
-                    b.store(MemTy::I32, l(rp), 4, l(out[1]));
-                    b.store(MemTy::I32, l(rp), 8, l(out[2]));
-                },
-                |b| {
-                    b.store(MemTy::U8, l(rp), 0, i32c(1));
-                    b.store(MemTy::U8, l(rp), 4, i32c(2)); // bad-input
-                    b.store(MemTy::I32, l(rp), 8, l(out[1]));
-                    b.store(MemTy::I32, l(rp), 12, l(out[2]));
-                },
-            );
-            b.ret(vec![l(rp)]);
-        });
     }
-    b.store(MemTy::U8, l(rp), 0, i32c(1));
-    b.store(MemTy::U8, l(rp), 4, i32c(1)); // unknown-entry
-    b.ret(vec![l(rp)]);
     let invoke_fn = (sig.module.clone(), b.finish());
 
     for (name, f) in [describe_fn, invoke_fn] {
