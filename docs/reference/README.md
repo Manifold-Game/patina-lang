@@ -38,11 +38,10 @@ is [limits.md](../limits.md).
 
 ## Status
 
-The reference describes patina-lang batch H (2026-11-20: `main` at `deb748a`, with the
-reference's fixes, creatures-1b's styles, tag memories and calls from a score, reach-1's
-damage and camera, items-screens-1's screens, requests and client looks, and base-lib-1's
-namespaces and needs across mods), against Manifold's host as the engine's slice
-(`03da7ea01d`) gives it. Every example on these pages builds as its fence says: 703
+The reference describes patina-lang batch I (2026-11-20: `main` at `858e550`, batch H's
+screens, requests, client looks, styles, namespaces and needs across mods, with
+base-lib-2's `pub var` reads across mods, teams and optionals across a call, and
+`Vitals`), against Manifold's host as the engine's bulk-11 (`654aa0764a`) gives it. Every example on these pages builds as its fence says: 703
 examples, among them 305 mistakes that each give their code first and 4 that give their
 warning.
 

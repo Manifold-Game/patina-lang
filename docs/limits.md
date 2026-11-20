@@ -1,10 +1,10 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch H
-(2026-11-20: on `main` at `deb748a`, with the reference's fixes, creatures-1b, reach-1,
-items-screens-1 and base-lib-1's compiler side), against the engine's slice
-(`03da7ea01d`) and the base library's `patina/base-lib-1`.
+to, and what a script meets at the engine's limits. As of patina-lang batch I
+(2026-11-20: on `main` at `858e550`, with base-lib-2's compiler side), against the
+engine's bulk-11 (`654aa0764a`, which keys a code module's components in its namespace)
+and the base library at `31c15ad`.
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
@@ -446,6 +446,11 @@ Limits are for each mod, each tick:
   host, so its layout stays the mod's own. An amount reads as how much it holds. Other
   mods never write it. Inside its own mod, `pub var` doesn't yet let another component
   change it (C3's opt-out): only its component does.
+- **A trait a namespaced mod declares** (base-logic's `base::Freezable`, keyed in the
+  namespace by K1) is "not its own" to the engine, which owns a trait declaration only
+  when its key's prefix is the module's id: the engine says so as a problem and ignores
+  the declaration, comparing offers with uses instead, so a shape that differs is still
+  found. Offering and finding the trait work. Which side changes is open (batch I).
 - A dependency's `pub amount` is minted only where its owner grants it (its
   `data/declarations/mint_grants.ron`) and the mod lists `item.mint-granted` under
   `[permissions] uses`; without the node the build is refused (P0472).

@@ -283,6 +283,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Reaction.cooldown_ready`, `start_cooldown` | left out | The `_of` forms, which name the entity. |
 | `Brain.hold_look` | left out | `entity.look_at` turns a creature's head; a task's look is let go when the task ends (dec:1121-1123). A look held past every task is the brain's data, not a script's (creatures-1). |
 | `Brain.pause_path` | left out | A script follows a path through `mover`. A brain's own path is the brain's: a script changes what it wants (a memory, a style), never pauses it (dec:1148-1149; creatures-1). |
+| `Amount.roll_loot` | waits | `Loot.roll` (B7): a loot table's stacks held in the run, seeded by the world, the table, the site and the tick. blocks-1's engine ask E2, in the engine since bulk-11; the compiler doesn't bind it yet. |
 | `Amount.read` | left out | An amount is read where it is kept (a var's `.value`, a held one's); an amount in a block's cell isn't decided. PROVISIONAL, reach-1. |
 | `Block.pause_timer`, `resume_timer` | left out | A block's timers run while its chunk is loaded and are the engine's (B4, dec:962-963, 893-896); no decision pauses one from a script. PROVISIONAL, reach-1. |
 | `Block.sim_clock` | left out | Time away reaches block code as `on catch_up(missed:, away:)` (B5). PROVISIONAL, reach-1. |
@@ -295,6 +296,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Reaction.has_tag`, `set_tag` | waits | Predicted code may change tags on its own body (P3, dec:1261-1262), but no decision spells setting a tag; `entity.has_tag` reads one through `Entity.has_tag`. |
 | `Team.create`, `join`, `leave`, `disband` | waits | Changing teams from a team kind's code (M6, dec:384-394): engine ask reach-1 E1, a run reading its own team changes back. |
 | `World.info`, `send_entity`, `send_player`, `open`, `reopen`, `close`, `of_kind` | waits | Worlds opened at runtime and reached through `experience.worlds(kind)` (O8, dec:109-113): experience components aren't built. |
+| `World.component_at`, `set_component`, `remove_component` | waits | A block's `needs` of an engine block component on its cell (B3, P0456): its record read and drafted with the run's block edits. blocks-1's engine ask E3(b), in the engine since bulk-11; the compiler doesn't bind them yet. |
 | `World.downtime` | left out | How long the server was off is `now()` against a kept `Moment` (dec:477-485); code that was away is handed `away:` in `on catch_up`. PROVISIONAL, reach-1. |
 | `World.seed` | left out | Randomness is `random`, seeded by the engine (dec:962-963); predicted code never sees the terrain seed (dec:1359-1360). |
 | `World.set_time_of_day` | left out | The time of day is read (`world.clock.now`, `on dawn`; A8, dec:841-843); no decision sets it from a script, and `/time` is the admin's. PROVISIONAL, reach-1. |

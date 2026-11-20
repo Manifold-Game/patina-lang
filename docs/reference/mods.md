@@ -32,8 +32,8 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
 ## What crosses between mods
 
 Across mods only `pub` things exist: components, functions, events, traits, enums,
-structs and amounts. A public signature must be public all the way down: a `pub fn`
-can't take a type that isn't `pub`.
+structs, amounts and `pub var`s. A public signature must be public all the way down: a
+`pub fn` can't take a type that isn't `pub`.
 
 - **Calls.** `by.Purse.add(1)` calls another mod's `pub fn` on a `pub` component. The call
   runs as that mod, under its permissions, inside the caller's run and on its fuel. A
@@ -45,11 +45,17 @@ can't take a type that isn't `pub`.
   Hinge`): its runs go only where the entity carries both, `hinge.toggle()` calls the
   dependency's `pub fn` on the same entity, and `on hinge.opened` hears its `pub event`.
   Client code and a block's code need only their own mod's components (P0223).
+- **Vars.** A `pub var` of a `pub` component is read by other mods (`v.Vault.visits`, or
+  `vault.visits` through `needs`), through a function its mod makes for it, so its
+  layout stays the mod's own; an amount reads as how much it holds. Other mods never
+  write it.
 - **Events.** A `pub event` reaches handlers in mods that depend on its raiser.
 - **Traits.** A `pub trait` in one mod can be offered by components, blocks and structs of
   any mod that depends on it, and `world.all(Trait)` finds things of every loaded mod
-  that offers it. Values cross as plain values and quantities, `bool`, `string`, places,
-  `Entity`, and `pub` enums and structs of those.
+  that offers it. Values cross as plain values and quantities, `bool`, `string`, `text`,
+  places, `Entity`, a `Team` or another placed thing (by its lasting id), a `T?` of any
+  of these, and `pub` enums and structs of those. Lists, maps and trait values don't
+  cross yet, nor does a call that can fail.
 - **Data.** Data files may build a dependency's `pub` structs by name; its keys stay
   addressable.
 
@@ -125,5 +131,5 @@ built against another shape of a trait is never called with values it can't read
 
 **Not built yet:** `import`, to rename a dependency's name; optional dependencies and
 `if mod name { … }`; `deprecated("…")`; grading a release's changes against the last one
-as breaking, compatible or internal; reading another mod's `pub var`; hearing a trait's
+as breaking, compatible or internal; hearing a trait's
 events from another mod. Still open: letting a `pub fn` limit which mods may call it.
