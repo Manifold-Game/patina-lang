@@ -772,3 +772,51 @@ fn the_code_in_text_hovers_goes_to_its_names_and_completes() {
     assert!(c.completion(&waves, at).is_empty());
     assert_eq!(c.stop(), 0);
 }
+
+#[test]
+fn a_data_file_being_typed_completes_fields_structs_and_keys() {
+    // Q2, criterion 5: completion in a data file reads the text before the cursor
+    // as typed (it rarely reads as RON), walked with the kind's structs.
+    let Some(engine) = engine() else { return };
+    let dir = folder("data-completion");
+    let m = questbook(&dir);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let quests = c.open(&m.join("data/quests/harvest.ron"));
+    c.drain();
+    let labels = |items: &[Value]| -> Vec<String> {
+        items
+            .iter()
+            .map(|i| i["label"].as_str().unwrap_or("").to_string())
+            .collect()
+    };
+    let original = c.text(&quests).to_string();
+    let seeds = r#"Collect(item: "base:wheat_seeds", count: 16)"#;
+    // A field's name in a record: the struct's fields not written yet.
+    let text = original.replacen(seeds, r#"Collect(item: "base:wheat_seeds", co"#, 1);
+    c.change(&quests, &text);
+    let at = c.pos(&quests, "wheat_seeds\", co", 0, 16);
+    let got = labels(&c.completion(&quests, at));
+    assert!(got.contains(&"count".to_string()), "{got:?}");
+    assert!(!got.contains(&"item".to_string()), "{got:?}");
+    // A value a trait types: the structs of the mod that offer it, and no others.
+    let text = original.replacen(seeds, "Co", 1);
+    c.change(&quests, &text);
+    let at = c.pos(&quests, "kind: Co", 0, 8);
+    let got = labels(&c.completion(&quests, at));
+    assert!(
+        got.contains(&"Collect".to_string()) && got.contains(&"Kill".to_string()),
+        "{got:?}"
+    );
+    assert!(!got.contains(&"Items".to_string()), "{got:?}");
+    // An asset's key inside its quotes: the catalog's keys of the field's kind.
+    let text = original.replacen(seeds, r#"Collect(item: "ba"#, 1);
+    c.change(&quests, &text);
+    let at = c.pos(&quests, r#"item: "ba"#, 0, 9);
+    let got = labels(&c.completion(&quests, at));
+    assert!(got.contains(&"base:wheat_seeds".to_string()), "{got:?}");
+    assert!(
+        !got.contains(&"frostcraft:ice_golem".to_string()),
+        "{got:?}"
+    );
+    assert_eq!(c.stop(), 0);
+}

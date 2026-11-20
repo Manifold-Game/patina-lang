@@ -66,7 +66,7 @@ pub struct Item {
 }
 
 impl Item {
-    fn new(label: impl Into<String>, kind: u8, detail: impl Into<String>) -> Self {
+    pub(crate) fn new(label: impl Into<String>, kind: u8, detail: impl Into<String>) -> Self {
         Item {
             label: label.into(),
             kind,

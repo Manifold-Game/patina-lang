@@ -174,6 +174,27 @@ text bound to a local above the statement being typed (code being typed rarely p
 read-only once, or the dependency's own files; data and screen files hover and go to the
 scripts' declarations they name.
 
+**Completion in data files** (Q2; criterion 5). A data file being typed rarely reads as
+RON, and the checker's reader (`patina_sema::data::read`) rightly refuses it, so
+completion doesn't parse the file. It reads only the text *before the cursor*, with a
+tolerant scanner that keeps strings, comments and brackets apart and needs nothing to
+close, into the path from the file's top to the cursor: each record still open, with the
+struct it names (`Collect(`) or none, the fields it has written, and the label being
+filled (`count:`); each list still open. That path is walked from the kind's root struct,
+as hover walks a whole file, to what the cursor stands in:
+
+- in a record, where a field's name goes (after `(` or `,`): the struct's fields not
+  written yet, each with its type;
+- where a value goes (after `label:`, in a list, at the top): by the type wanted. A
+  struct: its name, to open with `(`; a trait: the structs of the mod and its dependencies
+  that offer it, as the checker accepts; an enum: its cases; an asset: the catalog's keys
+  of its kind (inside the string's quotes too); a `bool`: `true` and `false`; an optional:
+  what its value takes, and `None` and `Some`.
+
+It costs one scan of the text before the cursor and the analysis the server already holds
+(the kinds, the structs, the catalog): no check or build runs. It stays within the
+language server. Screens (`.ui.ron`) are a grammar of their own, and are not completed.
+
 **Salsa or our own.** Salsa (rust-analyzer's and ty's query engine, which runs in the
 browser in ty's playground) was weighed against a small database of our own. The design
 is salsa-shaped either way: inputs, memoised queries, early cutoff by value equality, ids

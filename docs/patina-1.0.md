@@ -497,9 +497,15 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   gizmo's names as rung 18 checks them (batch D); a block's events by their short names,
   a block read `as:` a type, `world.block_at`'s two forms, the brain's members and events
   through its need, and host calls' defaults (batch F).
-- [ ] Completion in data files (Q2, dec:1579-1580): it needs an error-tolerant read of a
+- [x] Completion in data files (Q2, dec:1579-1580): it needs an error-tolerant read of a
   file being typed. Hover and definition in data and screen files are built (tools-lsp-2
-  `e522f16`).
+  `e522f16`). tools/criterion-5: specified in docs/compiler-architecture.md
+  ("Completion in data files") and built in the language server alone: the text before
+  the cursor is read as typed into what stands open, walked with the kind's structs, and
+  completes a record's unwritten fields, the structs a trait-typed value takes, an
+  enum's cases, an asset's keys (inside its quotes too), `true`/`false`, and
+  `None`/`Some` (`lsp_protocol`'s `a_data_file_being_typed_…`). Screens are not
+  completed.
 - [x] Quick fixes as code actions (milestone 1), covering the decided ones: missing match
   arms (dec:261), a bare value into `return` (dec:264-265), wrap in `server { }`
   (dec:1229-1230), add `sync` to a bound var (dec:437), add a block property (dec:857-858),
