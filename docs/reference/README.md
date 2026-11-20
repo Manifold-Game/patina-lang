@@ -1,0 +1,57 @@
+# The Patina language reference
+
+What Patina is today: every construct, type and rule as the compiler builds it, without
+the history of how it was decided. The design record, with the reasons and the options
+turned down, is [decisions.md](../decisions.md); the syntax alone is
+[grammar.md](../grammar.md); what a script meets at the compiler's and the engine's limits
+is [limits.md](../limits.md).
+
+| Page | Covers |
+|---|---|
+| [Lexical structure](lexical.md) | files, comments, names, the words of the language, literals, units, text, assets, lines |
+| [Types](types.md) | numbers, quantities, time, text and strings, optionals, lists, maps, ranges, structs, enums and traits as values, entities, assets, conversions |
+| [Items](items.md) | components and their members, functions, structs, enums, traits, amounts, data kinds, `extend` |
+| [Statements](statements.md) | locals, assignment, `if`, `match` and patterns, loops, `return`, `fail`, `emit`, `defer` |
+| [Expressions](expressions.md) | precedence, names, arithmetic, comparison, calls and labels, building values, closures, randomness |
+| [Waits and tasks](waits-and-tasks.md) | `wait`, `wait first`, where a wait may stand, `start` and `Task`, paused calls through edits, `on load` |
+| [Events and handlers](events.md) | `event`, `emit`, `on`, the engine's events, timers, requests, input, predicted and client code |
+| [Components and data](components-and-data.md) | components and scopes, settings, sync, traits, blocks, unique values, data files, screens, saved state, creatures |
+| [Editor code](editor.md) | brushes, strokes, cell brushes, gizmos |
+| [Mods and dependencies](mods.md) | the namespace, dependencies, what crosses between mods, permissions, versions |
+| [Error codes](errors/README.md) | every diagnostic, `P0100` to `P0991`, with an example that gives it and the fix |
+| [Changes to the language](change.md) | what a newer compiler may change, and what it keeps (a draft) |
+
+## How to read it
+
+- **Examples compile.** Every ```` ```patina ```` block on these pages is a whole script,
+  built through every stage of the compiler, against Manifold's host, by
+  `crates/patina-db/tests/reference.rs`: a change to the compiler that breaks one fails the
+  suite. A block marked `fails=P0712` is a mistake that gives that error; the pages of the
+  error catalogue are made of such pairs. A script names assets from the example catalog
+  (`examples/assets.txt`) and is mod `game` unless its fence says otherwise.
+- **Not built yet** marks what is decided and not in this compiler, so nothing in a page
+  is a promise the compiler doesn't keep. **(provisional)** marks a rule built under
+  delegation that the owner has yet to confirm; it may change.
+- **The host.** Everything a script asks of Manifold (its types, functions and events,
+  with their documentation) is in the host's prelude,
+  [`crates/patina-manifold/prelude/manifold.pta`](../../crates/patina-manifold/prelude/manifold.pta).
+  These pages use the host's names in examples without describing each one.
+
+## Status
+
+The reference describes patina-lang `main` at `a66a36c` (2026-11-20), against Manifold's
+host as the engine's `claude/patina-slice` (`7dca445032`) gives it. Every example on
+these pages builds as its fence says: 663 examples, among them 287 mistakes that each give
+their code first and 4 that give their warning.
+
+Error codes with no example (a mistake no single build can show, or a compiler bug): P0100,
+P0471, P0490, P0606, P0801, P0802, P0803, P0812, P0905, P0974, P0975, P0990 and P0991;
+each entry says why.
+
+To check the reference after a change:
+
+```text
+cargo test -p patina-db --test reference
+PATINA_REFERENCE=errors/p03.md cargo test -p patina-db --test reference   # one page
+PATINA_REGEN_REFERENCE=1 cargo test -p patina-db --test reference         # rewrite the error index
+```
