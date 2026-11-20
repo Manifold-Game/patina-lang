@@ -16,6 +16,9 @@
 //!   ships (Enki's K2) on the stroke's flat ground, skipping water (a
 //!   `base:liquid`) and a bank steeper than its 30°, spaced apart; it commits as
 //!   one transaction, undoes in one step, and previews what it commits.
+//! - Stage 8: a stroke's batches run on job lanes (engine E3, Enki K6). The server
+//!   sends strata's batches to its lanes, and they write what the tick path writes,
+//!   for the same fuel; Enki's run on one, two and four lanes writes the same.
 
 mod enki_support;
 mod support;
@@ -181,16 +184,17 @@ fn an_over_grant_refuses_the_stroke_and_the_next_still_runs() {
     let work = |n: i64| OptionValues(vec![("work".into(), OptionValue::Int(n))]);
     // Past its call's grant (the mod's hint, about 8,000,000 a call): 100,000 steps a
     // target.
+    // Enki fails the stroke (K5): the same input runs out again, so it is not retried.
     let reply = rig.stroke(1, "toil", at, 4, 1, work(100_000));
     let ScriptReply::Rejected {
-        reason: ScriptReject::BrushUnavailable { brush, reason },
+        reason: ScriptReject::BrushFailed { brush, error },
         ..
     } = reply
     else {
         panic!("an over-grant refuses the stroke: {reply:?}")
     };
     assert_eq!(brush, format!("{MOD}:toil"));
-    assert_eq!(reason, "over-grant");
+    assert_eq!(error.code, "over-grant");
     // One strike, not a throttle: the brush's next stroke, in its grant, runs and
     // commits.
     let reply = rig.stroke(2, "toil", at, 2, 1, work(1));
@@ -298,4 +302,133 @@ fn scatter_trees_previews_what_it_commits_and_skips_water_and_slopes() {
     assert_eq!(ghost.changes, result, "the preview is the stroke");
     rig.undo();
     assert_eq!(rig.cells(min, max), before);
+}
+
+/// Strata over a radius-13 sphere from the floor's lowest layer: 9,171 targets,
+/// three batches.
+fn three_batches(rig: &Rig) -> ([i32; 3], u16) {
+    ([0, rig.top - 7, 0], 13)
+}
+
+#[test]
+fn strata_on_one_two_and_four_lanes_writes_what_the_tick_writes() {
+    let mut rig = rig();
+    let side = enki_support::ClientSide::load(&mut rig, true);
+    let (at, radius) = three_batches(&rig);
+    let world = rig.client_world(at, radius);
+    let run = || {
+        enki_support::brush_run(
+            &side,
+            &world,
+            "strata",
+            at,
+            BrushShape::Sphere,
+            radius,
+            1,
+            &OptionValues(Vec::new()),
+        )
+    };
+    let tick = enki_support::tick_run(&side, &world, run());
+    assert_eq!(tick.cost.calls, 3, "three batches");
+    assert!(tick.cost.fuel.is_some(), "metered");
+    assert!(
+        tick.changes.iter().any(|(_, b, a)| *b != Some(*a)),
+        "strata paints"
+    );
+    for lanes in [1, 2, 4] {
+        let on = side.lanes(lanes);
+        let run = enki_support::lane_run(&side, &world, &on, "strata", run());
+        assert_eq!(run.on_lanes, 3, "{lanes} lanes: every batch on the lanes");
+        assert_eq!(
+            run.cost, tick.cost,
+            "{lanes} lanes: the tick's calls and fuel"
+        );
+        assert!(
+            run.changes == tick.changes,
+            "{lanes} lanes write what the tick writes"
+        );
+    }
+}
+
+#[test]
+fn a_stroke_runs_on_the_servers_lanes_as_in_the_tick() {
+    let mut rig = rig();
+    let side = enki_support::ClientSide::load(&mut rig, true);
+    let (at, radius) = three_batches(&rig);
+    let world = rig.client_world(at, radius);
+    let (min, max) = around(at, i32::from(radius));
+    let before = rig.cells(min, max);
+    // The tick path's run over the world before the stroke: what the server's lanes
+    // must write, for its calls and fuel.
+    let tick = enki_support::tick_run(
+        &side,
+        &world,
+        enki_support::brush_run(
+            &side,
+            &world,
+            "strata",
+            at,
+            BrushShape::Sphere,
+            radius,
+            1,
+            &OptionValues(Vec::new()),
+        ),
+    );
+    let reply = rig.stroke(1, "strata", at, radius, 1, OptionValues(Vec::new()));
+    let ScriptReply::Committed {
+        changed: n,
+        brush: Some(cost),
+        ..
+    } = reply
+    else {
+        panic!("strata's stroke commits with its cost: {reply:?}")
+    };
+    assert_eq!(
+        cost, tick.cost,
+        "the server's calls and fuel are the tick path's"
+    );
+    let written: BTreeMap<[i32; 3], String> = tick
+        .changes
+        .iter()
+        .filter(|(_, b, a)| *b != Some(*a))
+        .map(|(pos, _, a)| {
+            let name = world
+                .registry
+                .state_string(manifold_world::BlockId::from_raw(*a as u16))
+                .expect("a state the server has");
+            (*pos, name.to_string())
+        })
+        .collect();
+    let result = changed(&before, &rig.cells(min, max));
+    assert_eq!(result.len() as u64, n);
+    assert_eq!(
+        result, written,
+        "the server writes what the tick path writes"
+    );
+    // The calls ran on the server's lanes: the cost ledger's `(lane)` rows hold them,
+    // and no tick-path row does.
+    let rows: Vec<(String, u64, u64)> = rig
+        .server
+        .read_world(|w| {
+            w.resource::<manifold_wasm_host_core::diagnostics::ScriptCosts>()
+                .entries(Some(MOD))
+                .into_iter()
+                .filter(|r| r.name.contains("enki:brush/"))
+                .map(|r| (r.name.to_string(), r.stats.calls, r.stats.fuel))
+                .collect()
+        })
+        .unwrap();
+    let lane = format!("enki:brush/{MOD}:strata (lane)");
+    assert!(
+        rows.iter().all(|(name, ..)| name.ends_with(&lane)),
+        "every call on the lanes: {rows:?}"
+    );
+    let (calls, fuel) = rows
+        .iter()
+        .fold((0, 0), |(c, f), (_, calls, fuel)| (c + calls, f + fuel));
+    assert_eq!(
+        (calls, Some(fuel)),
+        (u64::from(cost.calls), cost.fuel),
+        "{rows:?}"
+    );
 }

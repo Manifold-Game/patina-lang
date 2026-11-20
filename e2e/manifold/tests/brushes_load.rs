@@ -16,7 +16,14 @@
 //!   its calls, the client ticks they take (Enki's preview makes two calls a tick)
 //!   and the time of a call, the best of [`TIMES`].
 //!
-//! Fuel is gated at what was measured and a tenth, rounded down. The time is gated
+//! - **Throughput across lanes** (stage 8; engine E3, Enki K6): strata's full batch,
+//!   as Enki makes it for the lanes, run [`LANE_CALLS`] times a round on 1, 2 and 4
+//!   job lanes of the test's own over the same copy of the mod; each call answers
+//!   what the tick path answers, for the same fuel. Gated: a full batch's time on one
+//!   lane (a round's time × lanes / calls), the median of [`LANE_ROUNDS`], which
+//!   stays flat as lanes are added.
+//!
+//! Fuel is gated at what was measured and a tenth, rounded down. The times are gated
 //! the same way, and means something only at release, the test binary pinned to the
 //! laptop's full-speed cores and the machine held alone: a release gate, which the
 //! suite ignores and `release-gates.sh` runs. Run without optimisation, the test says
@@ -25,11 +32,13 @@
 mod enki_support;
 mod support;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use enki_brush_api::OptionValues;
 use enki_script::stroke::BrushShape;
-use enki_support::{ClientSide, ClientWorld, Preview, Rig, preview, rig};
+use enki_support::{
+    ClientHost, ClientSide, ClientWorld, MOD, Preview, Rig, brush_ref, brush_run, preview, rig,
+};
 
 /// The most fuel the engine grants one kernel call
 /// (`manifold_hook_abi::fuel::CALL_FUEL_CAP`).
@@ -71,6 +80,16 @@ const GATES: Gates = Gates {
     // 61, 60, 60 and 61 µs in four runs: the highest and a tenth
     preview_us: Some(67),
 };
+
+/// Full batches a timed round sends to the lanes.
+const LANE_CALLS: u32 = 192;
+
+/// Rounds each lane count is timed: the median is gated.
+const LANE_ROUNDS: usize = 7;
+
+/// The lane gates: a full batch's time on one lane, µs, at 1, 2 and 4 lanes. `None`:
+/// printed, not gated yet.
+const LANE_GATES: [(u32, Option<u64>); 3] = [(1, None), (2, None), (4, None)];
 
 fn gated(what: &str, measured: u64, gate: Option<u64>) {
     match gate {
@@ -237,4 +256,117 @@ fn what_a_compiled_brush_costs_enki() {
         best.as_micros() as u64,
         GATES.preview_us,
     );
+}
+
+#[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
+fn cell_throughput_across_lanes() {
+    if cfg!(debug_assertions) {
+        eprintln!(
+            "brushes_load: built without optimisation; its figures mean something only at release (release-gates.sh)"
+        );
+        return;
+    }
+    let mut rig = rig();
+    let side = ClientSide::load(&mut rig, true);
+    // A full batch: the first of a cube of radius 8 from the floor's lowest layer,
+    // all floor, as Enki makes it for the lanes.
+    let low = [0, rig.top - 7, 0];
+    let world = rig.client_world(low, 8);
+    let mut run = brush_run(
+        &side,
+        &world,
+        "strata",
+        low,
+        BrushShape::Cube,
+        8,
+        1,
+        &OptionValues(Vec::new()),
+    );
+    let mut host = ClientHost {
+        world: &world,
+        hub: side.hub(),
+        costs: Vec::new(),
+    };
+    let input = run
+        .lane_call(&mut host, true)
+        .expect("strata's batch")
+        .expect("a final batch");
+    let request =
+        <enki_brush_api::wire::ApplyRequest as enki_brush_api::wire::Message>::decode(&input)
+            .expect("Enki's request");
+    assert_eq!(request.targets.len() as u64, FULL);
+    let id = brush_ref("strata").id;
+    side.hub().begin_period();
+    let tick = side
+        .hub()
+        .invoke_metered("enki", MOD, enki_brush_api::wire::POINT, &id, &input);
+    assert!(tick.output.is_ok(), "{:?}", tick.output);
+    let fuel = tick.cost.expect("a metered call").used;
+    eprintln!(
+        "lanes: a full batch: {FULL} targets, {} bytes in, {fuel} fuel",
+        input.len()
+    );
+    let mut measured = Vec::new();
+    for lanes in [1u32, 2, 4] {
+        let on = side.lanes(lanes);
+        // Each lane's instance built before the clock starts.
+        for _ in 0..lanes * 2 {
+            on.submit(side.hub(), &id, input.clone(), 0);
+        }
+        on.settle(side.hub());
+        let mut times = Vec::new();
+        for round in 0..LANE_ROUNDS {
+            let inputs: Vec<Vec<u8>> = (0..LANE_CALLS).map(|_| input.clone()).collect();
+            let started = Instant::now();
+            for input in inputs {
+                on.submit(side.hub(), &id, input, round as u64 + 1);
+            }
+            assert!(on.hub.shared().wait_settled(Duration::from_secs(120)));
+            times.push(started.elapsed());
+            let replies = on.settle(side.hub());
+            assert_eq!(replies.len(), LANE_CALLS as usize);
+            for reply in &replies {
+                assert_eq!(
+                    reply.output, tick.output,
+                    "{lanes} lanes answer as the tick"
+                );
+                assert_eq!(
+                    reply.cost.map(|c| c.used),
+                    Some(fuel),
+                    "{lanes} lanes: a call's fuel is the tick's"
+                );
+            }
+        }
+        let mut sorted = times.clone();
+        sorted.sort();
+        let median = sorted[LANE_ROUNDS / 2];
+        let a_lane = median.as_secs_f64() * 1e6 * f64::from(lanes) / f64::from(LANE_CALLS);
+        eprintln!(
+            "lanes: {lanes}: {LANE_CALLS} full batches in {:.1} ms (median of {:?} ms): {:.0} batches a second, {:.1} M targets a second; {a_lane:.0} µs a batch on a lane",
+            median.as_secs_f64() * 1e3,
+            times
+                .iter()
+                .map(|t| (t.as_secs_f64() * 1e4).round() / 10.0)
+                .collect::<Vec<_>>(),
+            f64::from(LANE_CALLS) / median.as_secs_f64(),
+            f64::from(LANE_CALLS) * FULL as f64 / median.as_secs_f64() / 1e6,
+        );
+        measured.push((lanes, a_lane));
+    }
+    let one = measured[0].1;
+    for (lanes, a_lane) in &measured {
+        eprintln!(
+            "lanes: {lanes}: a batch on a lane takes {:.2}x what it takes on one lane alone",
+            a_lane / one
+        );
+    }
+    for ((lanes, a_lane), (gate_lanes, gate)) in measured.iter().zip(LANE_GATES) {
+        assert_eq!(*lanes, gate_lanes);
+        gated(
+            &format!("{lanes} lanes, a full batch on a lane (µs)"),
+            a_lane.round() as u64,
+            gate,
+        );
+    }
 }

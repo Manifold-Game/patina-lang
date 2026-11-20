@@ -11,12 +11,19 @@ use std::process::Command;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use enki::brushes::{BrushHost, BrushRef, BrushRow, BrushRun, Called, Catalogue, StrokeBlocks};
-use enki::protocol::{BrushBegin, BrushMsg, DEFAULT_SPACE, EditMsg, PROTOCOL, ScriptReply};
+use enki::brushes::{
+    BrushHost, BrushRef, BrushRow, BrushRun, Called, Catalogue, LaneFold, StrokeBlocks,
+};
+use enki::protocol::{
+    BrushBegin, BrushCost, BrushMsg, DEFAULT_SPACE, EditMsg, PROTOCOL, ScriptReply,
+};
 use enki_brush_api::OptionValues;
-use manifold_mod_substrate::extensions::InvokeError;
+use manifold_mod_substrate::extensions as guest;
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
-use manifold_wasm_host_core::extensions::KernelError;
+use manifold_wasm_host_core::extensions::{ExtensionsHub, KernelError, KernelReply};
+use manifold_wasm_host_core::jobs::{
+    JobExecutor, JobLanesShared, JobModule, JobOutcomeExt, JobPriority, JobsHub, KernelJobSpec,
+};
 
 use crate::support::{Session, player_pack, repo, write};
 
@@ -668,7 +675,7 @@ impl BrushHost for ClientHost<'_> {
         enki::placed_value(&self.world.model, state, turn)
     }
 
-    fn invoke(&mut self, mod_id: &str, entry: &str, input: &[u8]) -> Result<Vec<u8>, InvokeError> {
+    fn invoke(&mut self, mod_id: &str, entry: &str, input: &[u8]) -> guest::KernelReply {
         let started = Instant::now();
         let reply =
             self.hub
@@ -676,48 +683,73 @@ impl BrushHost for ClientHost<'_> {
         let took = started.elapsed();
         self.costs
             .push((reply.cost.map(|c| (c.used, c.granted)), took));
-        let cost = reply.cost;
-        reply.output.map_err(|e| {
+        if let Err(e) = &reply.output {
             if !matches!(e, KernelError::BudgetExceeded) {
-                eprintln!(
-                    "enki_support: {mod_id}'s `{entry}` answered {e:?} ({} bytes in; cost {cost:?})",
-                    input.len()
-                );
-                if let Ok(req) = <enki_brush_api::wire::ApplyRequest as enki_brush_api::wire::Message>::decode(input) {
-                    eprintln!(
-                        "enki_support:   region {:?} {:?} ({} value bytes, {} missing words), {} targets, {} options, extensions {:?}",
-                        req.region.min,
-                        req.region.size,
-                        req.region.values.len(),
-                        req.region.missing.len(),
-                        req.targets.len(),
-                        req.options.iter().count(),
-                        req.extensions
-                            .iter()
-                            .map(|x| (x.tag, x.data.len()))
-                            .collect::<Vec<_>>()
-                    );
-                }
+                diagnose(mod_id, entry, e, &reply, input);
             }
-            invoke_error(e)
-        })
+        }
+        guest_reply(reply)
+    }
+
+    fn call_grant(&mut self, mod_id: &str) -> Option<guest::KernelGrant> {
+        self.hub
+            .call_grant(enki_brush_api::wire::POINT, mod_id)
+            .map(|g| guest::KernelGrant {
+                base: g.hint.base,
+                per_row: g.hint.per_row,
+                rows: g.rows,
+                fuel: g.fuel,
+                metered: g.metered,
+            })
     }
 }
 
-/// What a mod's `extensions::invoke` answers for the host's error (the engine's own
-/// mapping, `InvokeError::from(KernelError)`): `over-grant` is a `disabled` code.
-fn invoke_error(e: KernelError) -> InvokeError {
-    match e {
-        KernelError::UnknownProvider => InvokeError::UnknownProvider,
-        KernelError::UnknownEntry => InvokeError::UnknownEntry,
-        KernelError::UnknownPoint => InvokeError::UnknownPoint,
-        KernelError::NotAKernel => InvokeError::NotAKernel,
-        KernelError::Refused(why) => InvokeError::Refused(why),
-        KernelError::Trapped => InvokeError::Trapped,
-        KernelError::BudgetExceeded => InvokeError::BudgetExceeded,
-        KernelError::OverGrant => InvokeError::Disabled("over-grant".into()),
-        KernelError::TooLarge => InvokeError::TooLarge,
-        KernelError::Disabled(code) => InvokeError::Disabled(code),
+/// A failed call's request, said on stderr: what a failing test needs to see.
+fn diagnose(mod_id: &str, entry: &str, e: &KernelError, reply: &KernelReply, input: &[u8]) {
+    eprintln!(
+        "enki_support: {mod_id}'s `{entry}` answered {e:?} ({} bytes in; cost {:?})",
+        input.len(),
+        reply.cost
+    );
+    if let Ok(req) =
+        <enki_brush_api::wire::ApplyRequest as enki_brush_api::wire::Message>::decode(input)
+    {
+        eprintln!(
+            "enki_support:   region {:?} {:?} ({} value bytes, {} missing words), {} targets, {} options, extensions {:?}",
+            req.region.min,
+            req.region.size,
+            req.region.values.len(),
+            req.region.missing.len(),
+            req.targets.len(),
+            req.options.iter().count(),
+            req.extensions
+                .iter()
+                .map(|x| (x.tag, x.data.len()))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+/// The host's kernel reply as a mod reads it (`manifold_mod_substrate::extensions`,
+/// what Enki's `BrushHost` answers): the same cases, field for field.
+pub fn guest_reply(reply: KernelReply) -> guest::KernelReply {
+    guest::KernelReply {
+        output: reply.output.map_err(|e| match e {
+            KernelError::UnknownProvider => guest::KernelError::UnknownProvider,
+            KernelError::UnknownEntry => guest::KernelError::UnknownEntry,
+            KernelError::UnknownPoint => guest::KernelError::UnknownPoint,
+            KernelError::NotAKernel => guest::KernelError::NotAKernel,
+            KernelError::Refused(why) => guest::KernelError::Refused(why),
+            KernelError::Trapped => guest::KernelError::Trapped,
+            KernelError::BudgetExceeded => guest::KernelError::BudgetExceeded,
+            KernelError::OverGrant => guest::KernelError::OverGrant,
+            KernelError::TooLarge => guest::KernelError::TooLarge,
+            KernelError::Disabled(code) => guest::KernelError::Disabled(code),
+        }),
+        cost: reply.cost.map(|c| guest::KernelCost {
+            granted: c.granted,
+            used: c.used,
+        }),
     }
 }
 
@@ -747,34 +779,7 @@ pub fn preview(
     seed: u64,
     values: &OptionValues,
 ) -> Preview {
-    let row = side.row(brush);
-    let catalogue = side.blueprints();
-    let resolve = |name: &str| {
-        world
-            .registry
-            .lookup_by_name(name)
-            .map(|v| u32::from(v.raw()))
-    };
-    let options = enki::brushes::resolve_options(&row.descriptor, values, resolve, |key| {
-        catalogue.number(key)
-    })
-    .expect("its options resolve");
-    let named = enki::brushes::resolve_named(&row, resolve).expect("its blocks resolve");
-    let blocks = StrokeBlocks {
-        named,
-        tables: enki::brushes::stroke_tables(&world.tables, row.traits.as_deref()),
-        blueprints: enki::brushes::option_blueprints(&options, &catalogue),
-    };
-    let mut run = BrushRun::new(
-        &row,
-        options,
-        blocks,
-        seed,
-        world.model.value_count() as u64,
-        u64::from(enki_brush_api::wire::MAX_WRITES),
-        1 << 20,
-    );
-    run.targets_mut().add_dab(at, shape, radius, |_| true);
+    let mut run = brush_run(side, world, brush, at, shape, radius, seed, values);
     let mut host = ClientHost {
         world,
         hub: side.hub(),
@@ -825,5 +830,229 @@ pub fn preview(
         changes,
         calls,
         ticks,
+    }
+}
+
+/// Enki's run of a stroke of one dab, as its halves make one: the brush's options,
+/// named blocks, tables and blueprints resolved over `world`, the dab's targets
+/// listed.
+#[allow(clippy::too_many_arguments)]
+pub fn brush_run(
+    side: &ClientSide,
+    world: &ClientWorld,
+    brush: &str,
+    at: [i32; 3],
+    shape: enki_script::stroke::BrushShape,
+    radius: u16,
+    seed: u64,
+    values: &OptionValues,
+) -> BrushRun {
+    let row = side.row(brush);
+    let catalogue = side.blueprints();
+    let resolve = |name: &str| {
+        world
+            .registry
+            .lookup_by_name(name)
+            .map(|v| u32::from(v.raw()))
+    };
+    let options = enki::brushes::resolve_options(&row.descriptor, values, resolve, |key| {
+        catalogue.number(key)
+    })
+    .expect("its options resolve");
+    let named = enki::brushes::resolve_named(&row, resolve).expect("its blocks resolve");
+    let blocks = StrokeBlocks {
+        named,
+        tables: enki::brushes::stroke_tables(&world.tables, row.traits.as_deref()),
+        blueprints: enki::brushes::option_blueprints(&options, &catalogue),
+    };
+    let mut run = BrushRun::new(
+        &row,
+        options,
+        blocks,
+        seed,
+        world.model.value_count() as u64,
+        u64::from(enki_brush_api::wire::MAX_WRITES),
+        1 << 20,
+    );
+    run.targets_mut().add_dab(at, shape, radius, |_| true);
+    run
+}
+
+/// What a stroke's run did: every cell it wrote (by place: before and after) and
+/// what its calls cost, and how many of them went to the lanes.
+pub struct StrokeRun {
+    pub changes: Vec<([i32; 3], Option<u32>, u32)>,
+    pub cost: BrushCost,
+    pub on_lanes: u64,
+}
+
+/// A stroke's run on the tick path, as Enki's server runs one on a host without
+/// lanes: each call `invoke-metered`, a fresh period before each (no throttle).
+pub fn tick_run(side: &ClientSide, world: &ClientWorld, mut run: BrushRun) -> StrokeRun {
+    let mut host = ClientHost {
+        world,
+        hub: side.hub(),
+        costs: Vec::new(),
+    };
+    loop {
+        side.hub().begin_period();
+        match run.call(&mut host, true) {
+            Ok(Called::Ran) => {}
+            Ok(Called::Throttled) => panic!("a fresh period throttles no call"),
+            Ok(Called::Idle) => break,
+            Err(e) => panic!("the stroke fails in the tick: {e:?}"),
+        }
+    }
+    assert!(run.caught_up(), "the stroke finishes in the tick");
+    StrokeRun {
+        changes: run.changes(),
+        cost: run.cost(),
+        on_lanes: 0,
+    }
+}
+
+/// Job lanes of the test's own over the client's copy of the brush mod: Enki the
+/// provider, the brush mod's component on each lane, metered, as a host's lanes run
+/// a stroke's batches (`jobs.submit-kernel`, engine E3; Enki K6). A host spawns
+/// `min(cores - 2, 4)` lanes; these spawn as many as asked.
+pub struct BrushLanes {
+    pub hub: JobsHub,
+}
+
+impl ClientSide {
+    /// The client orchestrator's index of mod `id`: the key its hubs and lanes use.
+    fn index_of(&self, id: &str) -> u32 {
+        self.orch
+            .mods
+            .iter()
+            .position(|m| m.id == id)
+            .unwrap_or_else(|| panic!("the client loads {id}")) as u32
+    }
+
+    /// `lanes` job lanes running the brush mod's kernel calls.
+    pub fn lanes(&self, lanes: u32) -> BrushLanes {
+        let enki = self.index_of("enki");
+        let brushes = self.index_of(MOD);
+        let kernel = self.orch.mods[brushes as usize]
+            .instance
+            .lock()
+            .unwrap()
+            .kernel_module()
+            .clone();
+        let shared = Arc::new(JobLanesShared::new());
+        let executor = manifold_wasm_host::jobs::WasmtimeJobLanes::spawn(
+            &shared,
+            BTreeMap::from([(
+                brushes,
+                manifold_wasm_host::jobs::JobLaneModule::extender(kernel),
+            )]),
+            lanes,
+        )
+        .expect("the lanes start");
+        assert_eq!(executor.lane_count(), lanes);
+        let provider = JobModule {
+            index: enki,
+            id: "enki".into(),
+            section: manifold_modloader::jobs::JobsSection {
+                kinds: Vec::new(),
+                max_queued: 1 << 16,
+                ..manifold_modloader::jobs::JobsSection::default()
+            },
+            trust: manifold_hook_abi::kernel::Trust::Trusted,
+        };
+        BrushLanes {
+            hub: JobsHub::new(
+                manifold_wasm_host_core::capability::platform::CallSide::Client,
+                vec![provider],
+                shared,
+                Some(Box::new(executor)),
+            ),
+        }
+    }
+}
+
+impl BrushLanes {
+    /// Submit a call of brush `brush_id` (`<mod>:<local>`) to the lanes, in job
+    /// group `group`, checked against `points` as `invoke` checks it.
+    pub fn submit(&self, points: &ExtensionsHub, brush_id: &str, input: Vec<u8>, group: u64) {
+        self.hub
+            .submit_kernel(
+                "enki",
+                KernelJobSpec {
+                    mod_id: MOD.into(),
+                    point: enki_brush_api::wire::POINT.into(),
+                    entry: brush_id.into(),
+                    input,
+                    group,
+                    priority: JobPriority::Interactive,
+                },
+                Some(points),
+            )
+            .expect("the lanes take the call");
+    }
+
+    /// Wait for every call out to finish, and take their replies, a group's in
+    /// submission order.
+    pub fn settle(&self, points: &ExtensionsHub) -> Vec<KernelReply> {
+        assert!(
+            self.hub.shared().wait_settled(Duration::from_secs(120)),
+            "the lanes settle"
+        );
+        self.hub.collect(Some(points));
+        self.hub
+            .take_completed_ext("enki")
+            .into_iter()
+            .map(|done| match done.outcome {
+                JobOutcomeExt::Kernel(reply) => reply,
+                other => panic!("a brush call on the lanes ended {other:?}"),
+            })
+            .collect()
+    }
+}
+
+/// A stroke's run on the lanes, as Enki's server sends one (K6): each batch out once
+/// final, at most `enki::server::brush::LANE_BATCHES` out at once, all in one job
+/// group, their answers folded in submission order.
+pub fn lane_run(
+    side: &ClientSide,
+    world: &ClientWorld,
+    lanes: &BrushLanes,
+    brush: &str,
+    mut run: BrushRun,
+) -> StrokeRun {
+    let mut host = ClientHost {
+        world,
+        hub: side.hub(),
+        costs: Vec::new(),
+    };
+    let id = brush_ref(brush).id;
+    let mut sent = 0;
+    loop {
+        while run.in_flight() < enki::server::brush::LANE_BATCHES {
+            match run.lane_call(&mut host, true) {
+                Ok(Some(input)) => {
+                    lanes.submit(side.hub(), &id, input, 1);
+                    sent += 1;
+                }
+                Ok(None) => break,
+                Err(e) => panic!("{brush}'s batch for the lanes fails: {e:?}"),
+            }
+        }
+        if run.in_flight() == 0 {
+            break;
+        }
+        for reply in lanes.settle(side.hub()) {
+            match run.fold_lane(&mut host, guest_reply(reply)) {
+                Ok(LaneFold::Folded) => {}
+                other => panic!("{brush}'s batch on the lanes: {other:?}"),
+            }
+        }
+    }
+    assert!(run.caught_up(), "the stroke finishes on the lanes");
+    assert!(host.costs.is_empty(), "no call ran in the tick");
+    StrokeRun {
+        changes: run.changes(),
+        cost: run.cost(),
+        on_lanes: sent,
     }
 }
