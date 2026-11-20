@@ -915,19 +915,31 @@ fn a_hundred_towers_on_one_tick() {
         let (at, first, _) = &by_tick[0];
         assert!(first.iter().sum::<i64>() <= ROWS_A_TICK);
         if near as i64 * QUERIES_A_TICK as i64 > ROWS_A_TICK {
-            // TODAY (engine `5936417bc` and since): the tower that meets the row
-            // limit is handed the rows that are left and no error: it was told
-            // there are fewer enemies than there are. (Each tower also reads where
-            // it stands, a row.) The tower after it meets the limit at that read,
-            // and the timers stop there for the tick. When the engine refuses a
-            // find it cannot answer in full, `short` is 0.
-            let whole = first.iter().filter(|n| **n == near as i64).count();
-            let short: Vec<i64> = first.iter().copied().filter(|n| *n < near as i64).collect();
-            assert_eq!(whole, (ROWS_A_TICK / (near as i64 + 1)) as usize);
-            assert_eq!(
-                short,
-                [ROWS_A_TICK - (whole as i64) * (near as i64 + 1) - 1],
-                "one tower was handed what was left"
+            // The row limit (engine D01/D44, since `291e429fb1`): a find the
+            // tick's rows left cannot answer in full is refused `tick-limit`, and
+            // the run that met it is due again next tick, with no strike and
+            // nobody told. Each tower reads where it stands (a row) and finds
+            // `near`, so the towers that fit in a tick's rows fire on each tick in
+            // turn, every find whole, until all have fired: at 1,000 in reach, 16
+            // a tick for six ticks, then 4. (Before, the tower that met the limit
+            // was handed the rows that were left and no error, 367 of the 1,000,
+            // and the timers stopped there for the tick.)
+            let per_tick = (ROWS_A_TICK / (near as i64 + 1)) as usize;
+            let ticks = TOWERS.div_ceil(per_tick);
+            assert!(by_tick.len() >= ticks, "{by_tick:?}");
+            for (k, (tick, found, _)) in by_tick[..ticks].iter().enumerate() {
+                assert_eq!(*tick, at + k as u32, "a tick each in turn: {by_tick:?}");
+                assert_eq!(
+                    found.len(),
+                    per_tick.min(TOWERS - k * per_tick),
+                    "as many as fit in a tick's rows: {by_tick:?}"
+                );
+            }
+            assert!(
+                by_tick
+                    .iter()
+                    .all(|(_, found, _)| found.iter().all(|n| *n == near as i64)),
+                "nothing is cut short: {by_tick:?}"
             );
         } else {
             // The 64 searches a mod may make in a tick, then the other 36 on the
@@ -987,6 +999,10 @@ fn where_the_shipped_schedule_meets_the_limits() {
             let (mut most, mut most_rows) = (0usize, 0i64);
             let mut short_on: Option<(u32, usize, i64)> = None;
             let mut failed_on: Option<(u32, usize)> = None;
+            // The first tick whose finds left no room in the tick's rows for
+            // another whole find: a tower due then fires on the next tick, its
+            // find whole (engine D01/D44; before, it was handed what was left).
+            let mut rows_full_on: Option<(u32, usize, i64)> = None;
             // The first tick with as many searches as a mod may make in one: the
             // timers stop there, and the rest fire on the next tick.
             let mut full_on: Option<u32> = None;
@@ -1011,6 +1027,9 @@ fn where_the_shipped_schedule_meets_the_limits() {
                 if fired >= QUERIES_A_TICK && full_on.is_none() {
                     full_on = Some(tick);
                 }
+                if rows + near as i64 + 1 > ROWS_A_TICK && rows_full_on.is_none() {
+                    rows_full_on = Some((tick, fired, rows));
+                }
                 if let Some(found) = short
                     && short_on.is_none()
                 {
@@ -1024,7 +1043,7 @@ fn where_the_shipped_schedule_meets_the_limits() {
             }
             let notices = support::notices(&mut r.server);
             eprintln!(
-                "[{p}] {towers} towers, {near} in reach: at most {most} fired on one tick ({} on an even spread), {most} region queries and {most_rows} rows{}{}{}",
+                "[{p}] {towers} towers, {near} in reach: at most {most} fired on one tick ({} on an even spread), {most} region queries and {most_rows} rows{}{}{}{}",
                 towers / 20,
                 match full_on {
                     Some(tick) => format!(
@@ -1038,6 +1057,12 @@ fn where_the_shipped_schedule_meets_the_limits() {
                     ),
                     None => String::new(),
                 },
+                match rows_full_on {
+                    Some((tick, fired, rows)) => format!(
+                        "; at tick {tick} {fired} firing read {rows} of the {ROWS_A_TICK} rows of a tick, no room for another find"
+                    ),
+                    None => String::new(),
+                },
                 match failed_on {
                     Some((tick, fired)) => format!(
                         "; at tick {tick}, with {fired} having fired, a run failed: {notices:?}"
@@ -1046,9 +1071,12 @@ fn where_the_shipped_schedule_meets_the_limits() {
                 },
             );
             r.server.shutdown().unwrap();
-            // A limit met stops the timers for the tick: no run fails.
+            // A limit met stops the timers for the tick: no run fails, and no find
+            // is cut short (engine D01: a search it cannot answer in full is
+            // refused, and the run that met it is due again next tick).
             assert!(failed_on.is_none(), "{notices:#?}");
-            if short_on.is_some() || full_on.is_some() {
+            assert!(short_on.is_none(), "nothing is cut short: {short_on:?}");
+            if rows_full_on.is_some() || full_on.is_some() {
                 met = Some(towers);
                 break;
             }

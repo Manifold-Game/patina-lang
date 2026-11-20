@@ -302,6 +302,12 @@ impl Run {
 /// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
 /// lower of its pin and that run's measure, so no gate rose (the compiler's
 /// optimiser, integer checks, map index and inlining).
+///
+/// The grown map's last step (2026-11-19, engine `0597df60a2`, release, pinned): a
+/// map holds at most 65,536 entries and since engine D67a a run adding past that
+/// is refused at its write, so the last thousand is added at 64,536, filling it;
+/// its two pins are that run's measure. The pin of a thousand added at 65,536
+/// (16,548,865) is retired: that run is refused now (spending the same fuel).
 const PINNED: &[(&str, i64, &str, u64)] = &[
     ("scores", 1_000, "one key", 141_256),
     ("scores", 1_000, "every entry", 178_750),
@@ -313,8 +319,9 @@ const PINNED: &[(&str, i64, &str, u64)] = &[
     ("scores, grown", 4_000, "a thousand more", 1_253_735),
     ("scores, grown", 16_000, "one key", 4_904_547),
     ("scores, grown", 16_000, "a thousand more", 4_405_331),
+    ("scores, grown", 64_536, "one key", 22_183_476),
+    ("scores, grown", 64_536, "a thousand more", 16_936_772),
     ("scores, grown", 65_536, "one key", 22_539_434),
-    ("scores, grown", 65_536, "a thousand more", 16_548_865),
 ];
 
 /// Hold a run's fuel to what was pinned for it.
@@ -361,14 +368,17 @@ fn a_map_at_a_thousand_entries() {
 }
 
 /// An int map as it grows: its part, a run reading one key, and a run adding a
-/// thousand keys to it.
+/// thousand keys to it, up to the most entries a map holds; then a run adding past
+/// that is refused at its write.
 #[test]
 #[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn an_int_map_as_it_grows() {
+    // The most entries a map in a part holds (the codec's `MAX_LIST_LEN`).
+    let most = manifold_engine::component_codec::MAX_LIST_LEN as i64;
     let mut r = Run::boot();
     eprintln!("== rung 10: an int map as it grows ({}) ==", profile());
     let mut held = 0i64;
-    for at in [1_000i64, 4_000, 16_000, 65_536] {
+    for at in [1_000i64, 4_000, 16_000, most - 1_000] {
         assert!(r.fill("scores", held + 1, at, 2_000), "{:#?}", r.problems());
         let (n, bytes) = r.entries("scores");
         assert_eq!(n as i64, at);
@@ -382,14 +392,38 @@ fn an_int_map_as_it_grows() {
         held_to_its_pin("scores, grown", at, "one key", one);
         held_to_its_pin("scores, grown", at, "a thousand more", add);
     }
+    assert_eq!(held, most);
     let problems = r.problems();
     assert!(problems.is_empty(), "{problems:#?}");
+    // Full: a key reads as before, and a run adding a thousand more is refused at
+    // its write (engine D67a): the run fails, nothing of it lands, and the creator
+    // is told. (Before, the write landed, 66,536 entries, and the first decoder
+    // downstream failed: a part past the cap cannot be sent or saved.)
+    let (one, one_us) = r.measure("scores", "one", ints(&[1]));
+    let (add, _) = r.measure("scores", "fill", ints(&[held + 1, held + 1_000]));
+    let (n, bytes) = r.entries("scores");
+    eprintln!(
+        "at {held}: part {bytes} B; a one-key run {one} fuel, its tick {one_us} us; adding a thousand more refused at its write ({add} fuel)"
+    );
+    assert_eq!(n as i64, held, "the refused run changed nothing");
+    held_to_its_pin("scores, grown", held, "one key", one);
+    let problems = r.problems();
+    let said = format!(
+        "patina-auction:scores: list length {} exceeds maximum {most}",
+        held + 1_000
+    );
+    assert!(
+        problems.len() == 1 && problems[0].contains(&said),
+        "{problems:#?}"
+    );
 }
 
-/// Where a map meets its first limit. The engine has no limit of its own on a
-/// part's bytes: what a map meets first is a run's memory (64 MiB), which holds the
-/// part as it came, its rows, and the part going back. A map of wide rows (sixteen
-/// ints a value) meets it at a size a test can fill: finding a key looks at every
+/// Where a map meets its first limit. Since engine D67a a part is checked at its
+/// write, so what a map meets first is the most entries a list or map holds
+/// (65,536): a run that would add past it fails at the write and nothing of it
+/// lands (on engine `6d2df9a353`, before D67a, it was a run's memory, 64 MiB, at
+/// 94,000 wide rows). A map of wide rows (sixteen ints a value) is filled because
+/// it reaches a run's memory soonest of the maps here: finding a key looks at every
 /// row, so filling n entries takes time growing as n squared. Grown until a run
 /// that adds to it is refused, then read again.
 #[test]
