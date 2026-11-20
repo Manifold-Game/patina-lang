@@ -119,7 +119,9 @@ What a mod may do beyond its own entities is the engine's to grant: a mod lists 
 permissions its own operations use under `[permissions] uses` in `mod.toml`
 (`build.state` to change block properties, `item.give`, `world.manage`, `team.manage`,
 `message.send`). An experience's own game mods hold the common ones by default; any other
-mod needs the server operator to grant them. Safety is the engine's to enforce, never the
+mod needs the server operator to grant them. The build checks the calls that always need
+a node against the list (P0445: `ItemStack.mint` needs `item.give`, `Inventory.take`
+`item.edit`, a block's property write `build.state`), with a quick fix that adds it. Safety is the engine's to enforce, never the
 compiler's; but where a call always needs a node (`ItemStack.mint` needs `item.give`,
 changing a block's properties `build.state`), the build of a mod folder holds the call
 against `uses` and says what is missing, with the fix that adds it (P0445).

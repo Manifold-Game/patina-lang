@@ -125,8 +125,20 @@ the run is about (`block.position`).
   and fall back to the script's defaults.
 - **Timers** take four forms: `on every 2s` exactly; `on every ~8min`, a chance each tick
   averaging that; `on every 1s, chance: 0.05`, a roll each second; and
-  `on every 6min..10min`, a random wait.
-  A timer's interval is fixed when the mod loads.
+  `on every 6min..10min`, a random wait. A block's timer may count in ticks
+  (`on every 20t`, a whole count of at least one; elsewhere ticks are refused, P0902). An
+  interval that is a setting, or a setting times or over a number (`~grow_time`,
+  `stages * 20t`), follows the setting when a data patch or a live edit changes it; one
+  that uses a setting any other way is worked out when the mod loads, and the build
+  warns (P0446).
+- **`needs` on a block** keeps a component of the mod on the block's cell, read when the
+  block's run starts and written back when it changed; the block calls its functions. The
+  component keeps plain vars only, hears no events, has no settings and doesn't wait
+  (P0456), and its code names no `entity` (P0465). In `on broken` it reads its starting
+  values: its record went with the block.
+- **`Loot.roll(@table)`** rolls a loot table (`data/loot_tables/`), as a `for` loop's list
+  only (P0728): each turn holds one stack and hands it on, and the loop can't `break`,
+  `return` or `wait` (P0726). It needs `item.give`.
 - `on catch_up(missed: int, away: time)` runs once per block when its chunk loads, with
   how many timer runs it missed and how long it was away.
 - `on use(player: Player)` runs for a block whose definition marks it `manifold:usable`.

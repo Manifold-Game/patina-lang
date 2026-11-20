@@ -1,10 +1,9 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch I
-(2026-11-20: on `main` at `858e550`, with base-lib-2's compiler side), against the
-engine's bulk-11 (`654aa0764a`, which keys a code module's components in its namespace)
-and the base library at `31c15ad`.
+to, and what a script meets at the engine's limits. As of patina-lang batch J
+(2026-11-20: on batch I's `30347c2`, with lang-core-4, blocks-1b and criterion-5),
+against the engine's bulk-12 (`481ab72efe`) and the base library at `31c15ad`.
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
@@ -19,8 +18,9 @@ Each is an error today, with the code it gives.
   (`type Critter = Entity with Health`), an item kind's behaviour
   (`item Name { … }`), `deprecated("…")`, optional dependencies with `if mod name { … }`,
   and functions or constants outside a component. None of them parses (P0101).
-- **`pub var`** doesn't parse (P0101). A var is changed through its component's `pub fn`s
-  only, as it would be anyway, and is read from elsewhere through a function.
+- **`pub var`'s opt-out inside its mod** isn't built: another component of the mod still
+  can't change it, only its own component does. (Other mods read a `pub var`: see
+  "Mods working together".)
 - **Reading another component's var** (`c.Counter.count`, or a needed component's) is
   refused (P0909): call a function of it that gives the value.
 - **A component that may be missing** (`player.CoinPurse?.add(1)`) isn't built. A
@@ -42,7 +42,9 @@ Each is an error today, with the code it gives.
   (`beltworks.Conveyor`) isn't built.
 - **A trait function that `fails`** is offered by a struct only; a component offering one
   is refused (P0439).
-- **A block's `needs`** (an engine block component on its cell) is refused (P0456).
+- **A block's `needs` of a component that hears events, has settings, raises events or
+  waits**, or holds an optional, a struct, a map, an asset or a place, is refused
+  (P0456): the component a block needs keeps plain vars on its cell (blocks-1b).
 - **A function that waits, of another entity's component** (P0804) or of a dependency
   (P0215), can't be called: call it on the entity's own code, or `emit` an event its
   component hears.
@@ -464,7 +466,8 @@ Limits are for each mod, each tick:
   namespace by K1) is "not its own" to the engine, which owns a trait declaration only
   when its key's prefix is the module's id: the engine says so as a problem and ignores
   the declaration, comparing offers with uses instead, so a shape that differs is still
-  found. Offering and finding the trait work. Which side changes is open (batch I).
+  found. Offering and finding the trait work. The owner kept the namespace key
+  (2026-11-20): the engine is to take such a declaration (an E7 follow-up).
 - A dependency's `pub amount` is minted only where its owner grants it (its
   `data/declarations/mint_grants.ron`) and the mod lists `item.mint-granted` under
   `[permissions] uses`; without the node the build is refused (P0472).
