@@ -73,7 +73,10 @@ not listed here is still open.
   component then gets `on settings_changed`, which also runs when a new default from a
   release or a live code edit reaches a placed thing nobody tuned by hand, and when a
   setting is cleared because the placed thing it pointed at was destroyed
-  [agreed with the settings-declarations engine spec, 2026-11-09].
+  [agreed with the settings-declarations engine spec, 2026-11-09]. It is
+  `on settings_changed(why: SettingsChange)`: `why` says an edit, a reset, a new default or a
+  cleared reference [built 2026-11-20 (lang-core-3); handing only `why` is PROVISIONAL, owner to
+  confirm: the alternative also hands which settings changed].
 - `needs hinge: Hinge` declares a sibling component. The studio adds it for you, and you
   reach it by the name you gave it.
 - A member is used by its bare name. A local or parameter may not reuse a member's name,
@@ -830,6 +833,31 @@ not listed here is still open.
   [decided under the owner's delegation, 2026-11-14].
 - The studio warns about a `while` that never waits. Fuel metering stops any loop that
   slips through, and the rest of the world keeps running.
+
+How lang-core-3 built time and events [built 2026-11-20; each call below is PROVISIONAL,
+owner to confirm]:
+- **Rates and speeds** take any time unit: `30/min`, `5/h`, `1/d`, `10/ms`, `5m/min`. A rate
+  per tick (`2/t`) is refused.
+- **Time of day** is the type `TimeOfDay`, written `20:00`. `world.clock.now` gives it, and a
+  world with no day reads `12:00`. `on dawn` and `on dusk` are heard by the world's components
+  only.
+- **A `Moment` in text** shows as `2026-11-20 14:05 UTC` for every reader, and a `Moment?` can
+  be a setting.
+- **`on tick`** is a timer of one tick and is handed nothing.
+- **A timer whose code waits** runs that code as a task the timer starts. The timer's runs
+  skip while the task waits, and its first lines run in the task system, as a waiting
+  handler's do.
+- **`wait until c, at_most: t`** gives `true` or `false`. `at_most:` works on `wait until`
+  only.
+- **`wait first`** races any number of calls. A race checks every tick when one of its calls
+  waits on something other than time. Before this, a second call arm was accepted and never
+  ran.
+- **`sync` and `sync(owner)` events** reach players' machines, where a client component hears
+  them. They carry plain values only (no entity or player), and a client handler of one
+  can't draw. No other audiences are built.
+- **Not built yet:** waiting on an entity's event (`wait mover.arrived`, and event arms of
+  `wait first`) needs a task woken by an entity's event. `wait until` rechecked only when what
+  it reads changes needs the engine to report those changes. Both are engine asks.
 
 ## Timers
 
@@ -1935,6 +1963,4 @@ except where marked]:
 - Screens whose subject is a block (a chest's own block component), not an entity.
 - Countdowns on screen ("ends in 3 h"); a `Moment` shows as a date and time for now.
 - Letting a `pub fn` limit which mods may call it (the engine already passes the caller).
-- What `on settings_changed` hands its handler: the engine's event says which settings
-  changed and why (an edit, a reset, a new default, a cleared reference).
 - Conveyors, as an engine-backed base behaviour.
