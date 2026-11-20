@@ -690,7 +690,7 @@ enum SettingsChange { edited, reset, new_default, cleared }
 host event settings_changed(why: SettingsChange) = "Entity.settings_changed"
 
 // ---- Blocks: edits, items and events [B3, B6, B7; blocks-1] ---------------------------
-// (Last, so every binding above keeps its place.)
+// (After every binding before it, so each keeps its place.)
 
 // Whether a place may be edited now, without editing it: the rights and the
 // protections an edit there would meet, as this run's edits act (the player who
@@ -716,3 +716,26 @@ host event Block.broken(by: Player?) = "Block.broken"
 // A block beside it (a face away) changed type or state: where, what was there and
 // what is there now, and who changed it [B1].
 host event Block.neighbour_changed(at: BlockPos, was: Block, now: Block, by: Player?) = "Block.neighbour_changed"
+
+// ---- A creature's brain, followed along [H6, H7; creatures-1] ---------------------------
+// (Last, so every binding above keeps its place.)
+
+// An activity a creature's brain runs, by its key in the brain's data: `@game:steal`.
+host type Activity: asset(activity)
+// The activity the brain runs now: none while it idles. Scripts never choose it: a
+// memory with a high-rank impulse, or a style, does [H6].
+host let Brain.activity: Activity? = "Brain.activity"
+// The entity the running activity is about: none with none, or when it is about a
+// place [H6].
+host let Brain.target: Entity? = "Brain.target"
+// The activity the brain runs changed: from the last one (none from idle) to the
+// next (none to idle). Heard through `needs brain: Brain`, as
+// `on brain.activity_changed(from:, to:)` [H6].
+host event Brain.activity_changed(from: Activity?, to: Activity?) = "Entity.activity_changed"
+// What the running activity is about changed: from the last entity to the next, none
+// for none [creatures-1].
+host event Brain.target_changed(from: Entity?, to: Entity?) = "Entity.target_changed"
+// Pin the creature awake (`brain.keep_awake = true`): its brain keeps thinking and
+// its component's timers keep running while no player is near. Set, never read: the
+// engine keeps no answer. A dormant creature set awake wakes [H7].
+host set Brain.keep_awake: bool = "Brain.keep_awake"

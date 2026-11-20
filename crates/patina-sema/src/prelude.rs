@@ -54,6 +54,9 @@ pub enum MemberKind {
     Fn,
     /// `host let`: read as a field.
     Let,
+    /// `host set`: set as a field (`brain.keep_awake = true`), never read: its one
+    /// parameter is the value [H7; creatures-1].
+    Set,
 }
 
 /// A parameter: the first is bare, the rest labelled with their names [C12].
@@ -795,15 +798,26 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             ));
             continue;
         };
-        let result = ty_of(item.ty(), &mut diags);
+        let mut result = ty_of(item.ty(), &mut diags);
+        let mut params = params;
+        if kind == HostKind::Set {
+            // Its value is its one parameter.
+            params = vec![ParamSig {
+                name: name.text.clone(),
+                ty: result,
+                default: None,
+                look: false,
+            }];
+            result = Ty::Unit;
+        }
         let fails = item.fails().map(|t| ty_of(Some(t), &mut diags));
         p.members.push(HostMember {
             receiver: receiver_ty,
             name: name.text.clone(),
-            kind: if kind == HostKind::Let {
-                MemberKind::Let
-            } else {
-                MemberKind::Fn
+            kind: match kind {
+                HostKind::Let => MemberKind::Let,
+                HostKind::Set => MemberKind::Set,
+                _ => MemberKind::Fn,
             },
             params,
             result,

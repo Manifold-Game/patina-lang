@@ -172,6 +172,7 @@ mod tests {
             block: None,
             brains: vec![],
             hooks: vec![],
+            brain_events: vec![],
             public: false,
             foreign: None,
             gizmo_for: None,

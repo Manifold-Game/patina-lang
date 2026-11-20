@@ -87,6 +87,8 @@ impl Hooks {
 const MEMORIES: &str = r#"[
     MemoryKind(id: "game:seen", value: Entity, ttl: Some(2.0)),
     MemoryKind(id: "game:pal", value: Entity, persist: true),
+    MemoryKind(id: "game:fed", value: Tick),
+    MemoryKind(id: "game:flock", value: EntityList(3)),
 ]"#;
 
 /// A brain naming `h`: each score an activity's consideration over the drops it
@@ -111,7 +113,7 @@ fn brain(h: &Hooks) -> String {
         .map(|c| format!("enter: Script(\"{c}\"), "))
         .collect::<String>();
     format!(
-        "Brain(\n    id: \"game:bird\",\n    senses: [Items(radius: 8.0, interval_ticks: 20, write: \"game:seen\", filter: Unreserved)],\n    memories: [\"game:seen\", \"game:pal\"],\n    kind: Some(Full(activities: [\n{activities}    ])),\n)\nStateTree(id: \"game:t\", root: State(name: \"go\", {enter}tasks: [{}]))\n",
+        "Brain(\n    id: \"game:bird\",\n    senses: [Items(radius: 8.0, interval_ticks: 20, write: \"game:seen\", filter: Unreserved)],\n    memories: [\"game:seen\", \"game:pal\", \"game:fed\", \"game:flock\"],\n    kind: Some(Full(activities: [\n{activities}    ])),\n)\nStateTree(id: \"game:t\", root: State(name: \"go\", {enter}tasks: [{}]))\n",
         tasks.join(", ")
     )
 }
@@ -246,6 +248,60 @@ fn rows() -> Vec<(&'static str, i64)> {
     out.push((
         "brain.remember, further",
         with_task(&remember(2), &["t0"]) - with_task(&remember(1), &["t0"]),
+    ));
+    // Following the brain along, a tick and a list [creatures-1].
+    let reading = |line: &str| {
+        format!(
+            "    fn s0(drop: Entity) -> float {{\n{line}        if seen > 2 {{ return 1.0 }}\n        return 0.5\n    }}\n"
+        )
+    };
+    out.push((
+        "brain.activity, first",
+        shipped(
+            &bird(&reading(
+                "        if brain.activity == @game:a0 { return 0.9 }\n",
+            )),
+            &score,
+        ) - one_score,
+    ));
+    out.push((
+        "brain.target, first",
+        shipped(
+            &bird(&reading("        if brain.target == drop { return 0.9 }\n")),
+            &score,
+        ) - one_score,
+    ));
+    out.push((
+        "brain.keep_awake = …, first",
+        with_task(
+            &task("t0", &format!("{wait}        brain.keep_awake = true\n")),
+            &["t0"],
+        ) - tasked,
+    ));
+    out.push((
+        "a tick memory, remembered and recalled, first",
+        with_task(
+            &task(
+                "t0",
+                &format!("{wait}        brain.remember(@game:fed, value: 0s)\n        let ago = brain.recall(@game:fed) ?? 1h\n        if ago > 5s {{ seen += 1 }}\n"),
+            ),
+            &["t0"],
+        ) - tasked,
+    ));
+    out.push((
+        "a list memory, remembered and recalled, first",
+        with_task(
+            &task(
+                "t0",
+                &format!("{wait}        brain.remember(@game:flock, value: [entity])\n        let flock = brain.recall(@game:flock) ?? []\n        seen += flock.count\n"),
+            ),
+            &["t0"],
+        ) - tasked,
+    ));
+    let changed = "    on brain.activity_changed(from: Activity?, to: Activity?) {\n        seen += 1\n    }\n";
+    out.push((
+        "on brain.activity_changed, first",
+        shipped(&bird(&format!("{S0}{changed}")), &score) - one_score,
     ));
     // A drop's reads.
     let kind = |n: usize| {
@@ -387,19 +443,26 @@ const GATES: &[(&str, i64)] = &[
     ("brain.recall, further", 80),                  // measured 73
     ("brain.remember (an Entity kind), first", 1118), // measured 1017
     ("brain.remember, further", 48),                // measured 44
-    ("ItemDrop.kind, first", 2042),                 // measured 1857
-    ("ItemDrop.kind, further", 73),                 // measured 67
-    ("ItemDrop.dropped_by, first", 1351),           // measured 1229
-    ("Carrier.held and drop_here, first", 1395),    // measured 1269
+    // creatures-1, against engine `7dca445032`.
+    ("brain.activity, first", 407),       // measured 370
+    ("brain.target, first", 434),         // measured 395
+    ("brain.keep_awake = …, first", 713), // measured 649
+    ("a tick memory, remembered and recalled, first", 1779), // measured 1618
+    ("a list memory, remembered and recalled, first", 1896), // measured 1724
+    ("on brain.activity_changed, first", 489), // measured 445
+    ("ItemDrop.kind, first", 2042),       // measured 1857
+    ("ItemDrop.kind, further", 73),       // measured 67
+    ("ItemDrop.dropped_by, first", 1351), // measured 1229
+    ("Carrier.held and drop_here, first", 1395), // measured 1269
     ("Carrier.take with Container.put, first", 3635), // measured 3305
-    ("Container.put, further", 110),                // measured 100
+    ("Container.put, further", 110),      // measured 100
     ("Container.put_or_drop beside put, more", 1713), // measured 1558
     ("on given(stack, by: Player), handed to put_or_drop", 4260), // measured 3873
-    ("look_at, first", 4392),                       // measured 3993 (re-set by the orchestrator)
-    ("look_at, further", 17),                       // measured 16
-    ("play_animation, first", 911),                 // measured 829
-    ("play_animation, further", 16),                // measured 15
-    ("the magpie's mod", 39542),                    // measured 35948 (re-set by the orchestrator)
+    ("look_at, first", 4392),             // measured 3993 (re-set by the orchestrator)
+    ("look_at, further", 17),             // measured 16
+    ("play_animation, first", 911),       // measured 829
+    ("play_animation, further", 16),      // measured 15
+    ("the magpie's mod", 39542),          // measured 35948 (re-set by the orchestrator)
 ];
 
 #[test]

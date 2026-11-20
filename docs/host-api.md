@@ -87,6 +87,11 @@ Later layers add their own rows to `host.json`: `print`, faults and costs
 How Patina's constructs lower onto Manifold, as agreed with the engine specs. The
 language rules are in [decisions](decisions.md); these are the compiler's side of them.
 
+- **The prelude** names each host member a script reaches: `host fn` (called),
+  `host let` (read) and `host event` (heard), and `host set` (set with `=`, never read:
+  `host set Brain.keep_awake: bool`, for a member the engine keeps no answer to; reading
+  it is P0226, `+=` P0227). New bindings go last, so every binding above keeps its
+  place.
 - **Handlers** become declared handler systems. Each event is its own nested run, and the
   handler acknowledges each event it handled, so events after a trap are delivered again.
   Events about one entity come on the entity channel; the rest on the host-events
@@ -178,6 +183,20 @@ language rules are in [decisions](decisions.md); these are the compiler's side o
 - **Permissions:** `world.manage`, `team.manage` and `message.send` are held by every
   game module by default; any other mod needs them granted by the operator and listed in
   its `uses`.
+
+## Left out on purpose
+
+Members of `host.json` that no Patina name reaches, each with why. The rest of what isn't
+reached is listed in [the 1.0 checklist](patina-1.0.md), criterion 2.
+
+| Member | Why |
+|---|---|
+| `Entity.all`, `count`, `nearby` | Finding is one `entity.offering` question: `world.all`, `entity.nearby(Component)`. |
+| `Entity.spawn` | A spawned entity is made `SpawnAs` with reserved ids, so a script can keep it. |
+| `Events.log` | `print` goes to `Diagnostics.log`. |
+| `Reaction.cooldown_ready`, `start_cooldown` | The `_of` forms, which name the entity. |
+| `Brain.hold_look` | `entity.look_at` turns a creature's head; a task's look is let go when the task ends (dec:1120-1122). A look held past every task is the brain's data, not a script's (PROVISIONAL, creatures-1). |
+| `Brain.pause_path` | A script follows a path through `mover`. A brain's own path is the brain's: a script changes what it wants (a memory, a style), never pauses it (dec:1147-1148; PROVISIONAL, creatures-1). |
 
 ## Checking the corpus against the host
 

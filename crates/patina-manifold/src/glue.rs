@@ -4,7 +4,7 @@
 //! the lowering of host instructions (bindings and faults) onto the host's imports
 //! through the canonical ABI.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use patina_host::schema::{Payload, Prim, Ty as STy};
 use patina_host::{HostBundle, Value};
@@ -104,6 +104,12 @@ pub struct Glue<'a> {
     /// The amount types of [`Self::amounts`] that are a dependency's, by index,
     /// each with its mod [X4; rung 13].
     pub amount_owners: Vec<(usize, String)>,
+    /// Every memory kind's value type, by key: a tick's and a list's memory is
+    /// written as its kind declares [H6; creatures-1].
+    pub memory_types: BTreeMap<String, patina_sema::brains::MemoryType>,
+    /// The events a brain hears, by component and event: the names the brain files
+    /// write for each, which an `emit` of it raises on the brain too [H6].
+    pub brain_events: BTreeMap<(String, String), Vec<String>>,
 }
 
 /// What [`Glue::lower_host`] found the module uses.
@@ -149,6 +155,12 @@ pub enum DispatchEvent {
     Killed,
     /// The component's settings changed (`on settings_changed`) [dec:71-76].
     SettingsChanged,
+    /// What the creature's brain runs changed (`on brain.activity_changed`) [H6;
+    /// creatures-1].
+    ActivityChanged,
+    /// What the running activity is about changed (`on brain.target_changed`)
+    /// [creatures-1].
+    TargetChanged,
 }
 
 impl DispatchEvent {
@@ -277,6 +289,8 @@ impl<'a> Glue<'a> {
             sum_at: Default::default(),
             summed_keys: BTreeSet::new(),
             amount_owners: Vec::new(),
+            memory_types: Default::default(),
+            brain_events: Default::default(),
         }
     }
 
@@ -1091,23 +1105,35 @@ impl<'a> Glue<'a> {
                                 Operand::F32(_) => ValTy::F32,
                                 _ => ValTy::I32,
                             };
-                            let shape = match member {
-                                Member::Recall => {
+                            // A tick and a list of entities are as the kind
+                            // declares them, whose key is written out [creatures-1].
+                            let declared = match (member, args.get(2)) {
+                                (Member::Recall | Member::Remember, Some(Operand::Data(d))) => m
+                                    .data
+                                    .get(d.0 as usize)
+                                    .and_then(|k| std::str::from_utf8(k).ok())
+                                    .and_then(|k| self.memory_types.get(k))
+                                    .and_then(crate::creature::declared_shape),
+                                _ => None,
+                            };
+                            let shape = match (member, declared) {
+                                (_, Some(shape)) => shape,
+                                (Member::Recall, None) => {
                                     let tys: Vec<ValTy> =
                                         results[1..].iter().map(|r| locals[r.0 as usize]).collect();
-                                    shape_of(&tys)
+                                    shape_of(&tys).to_string()
                                 }
-                                Member::Remember => {
+                                (Member::Remember, None) => {
                                     let tys: Vec<ValTy> =
                                         args[4..args.len() - 2].iter().map(ty_of).collect();
-                                    shape_of(&tys)
+                                    shape_of(&tys).to_string()
                                 }
-                                _ => "",
+                                _ => String::new(),
                             };
                             self.creature_fns
                                 .borrow_mut()
                                 .insert((*member, shape.to_string()));
-                            out.push(call(&member.name(shape), args, results));
+                            out.push(call(&member.name(&shape), args, results));
                         }
                         // A player: peer, durable id, body; then the text.
                         Lowering::Tell { .. } => {
@@ -1552,6 +1578,23 @@ impl<'a> Glue<'a> {
                     subject,
                     args,
                 } => {
+                    // An event a brain hears raises its signal too, by each
+                    // name its brain files write [H6].
+                    if let Some(names) = self.brain_events.get(&(component.clone(), event.clone()))
+                    {
+                        use crate::creature::Member;
+                        self.creature_fns
+                            .borrow_mut()
+                            .insert((Member::RaiseEvent, String::new()));
+                        for name in names {
+                            let d = m.data(name.as_bytes().to_vec());
+                            out.push(crate::glue_ext::call(
+                                &Member::RaiseEvent.name(""),
+                                vec![subject.clone(), Operand::Data(d), i32c(name.len() as i32)],
+                                vec![],
+                            ));
+                        }
+                    }
                     // An event with values, or one players' machines hear: a
                     // function of its own writes them out.
                     if !args.is_empty() || self.synced.contains(&(component.clone(), event.clone()))
@@ -2001,6 +2044,25 @@ impl<'a> Glue<'a> {
             }
             _ => None,
         };
+        let brain_changes = [
+            (
+                DispatchEvent::ActivityChanged,
+                self.resolved.activity_changed_event,
+                "ActivityChanged",
+            ),
+            (
+                DispatchEvent::TargetChanged,
+                self.resolved.target_changed_event,
+                "TargetChanged",
+            ),
+        ];
+        let mut brain_fields = Vec::new();
+        for (event, resolved, variant) in brain_changes {
+            if resolved.is_some() && dispatches.iter().any(|d| d.event == event) {
+                let (index, fields) = entity_fields(variant)?;
+                brain_fields.push((event, index, fields));
+            }
+        }
         let settings = match self.resolved.settings_changed_event {
             Some(_)
                 if dispatches
@@ -2207,6 +2269,16 @@ impl<'a> Glue<'a> {
                                 frames,
                                 &settings_keys,
                                 &mut skips,
+                            ) {
+                                failure = Err(e);
+                            }
+                        });
+                    }
+                    for (event, index, fields) in &brain_fields {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*index as i32));
+                        b.if_(l(is), |b| {
+                            if let Err(e) = self.brain_changed_event(
+                                b, event, fields, p, handle, dispatches, frames, &mut skips,
                             ) {
                                 failure = Err(e);
                             }
@@ -2518,6 +2590,94 @@ impl<'a> Glue<'a> {
                 ],
                 &[],
             );
+        }
+        Ok(())
+    }
+
+    /// An `EntityEvent::ActivityChanged` or `TargetChanged` record at `p` [H6;
+    /// creatures-1]: the agent (whose components hear it), then `from` and `to`:
+    /// each an `option<string>` key (an `Activity?`: its tag, where its text is
+    /// and how long) or an `option<EntityRef>` (an `Entity?`: its tag, handle and
+    /// lasting id); the rest skipped. Each component's dispatch of `event` run on
+    /// the agent.
+    #[allow(clippy::too_many_arguments)]
+    fn brain_changed_event(
+        &self,
+        b: &mut FnBuilder,
+        event: &DispatchEvent,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        handle: Local,
+        dispatches: &[UseDispatch<'_>],
+        frames: &[Frame<'_>],
+        skips: &mut Skips<'_>,
+    ) -> Result<(), String> {
+        let read_ref =
+            |b: &mut FnBuilder, r: &str, skips: &mut Skips<'_>| -> Result<(Local, Local), String> {
+                let mut pair = (None, None);
+                for rf in self.bundle.schemas.fields(r)? {
+                    match (rf.name.as_str(), &rf.ty) {
+                        ("entity", STy::Prim(Prim::U64)) => pair.0 = Some(read_varint(b, p)),
+                        ("id", STy::Prim(Prim::U64)) => pair.1 = Some(read_varint(b, p)),
+                        _ => skips.skip(b, &rf.ty, p),
+                    }
+                }
+                Ok((
+                    pair.0.ok_or("an entity reference without its handle")?,
+                    pair.1.ok_or("an entity reference without its id")?,
+                ))
+            };
+        let mut agent = None;
+        let mut values: Vec<Operand> = Vec::new();
+        for f in fields {
+            match (f.name.as_str(), &f.ty) {
+                ("agent", STy::Ref(r)) => agent = Some(read_ref(b, r, skips)?),
+                ("from" | "to", STy::Option(inner)) => {
+                    let tag = b.load(MemTy::U8, l(p), 0);
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                    match inner.as_ref() {
+                        STy::Ref(r) => {
+                            let h = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                            let id = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                            let mut failed = None;
+                            b.if_(l(tag), |b| match read_ref(b, r, skips) {
+                                Ok((x, y)) => {
+                                    b.assign(h, Expr::Op(l(x)));
+                                    b.assign(id, Expr::Op(l(y)));
+                                }
+                                Err(e) => failed = Some(e),
+                            });
+                            if let Some(e) = failed {
+                                return Err(e);
+                            }
+                            values.extend([l(tag), l(h), l(id)]);
+                        }
+                        _ => {
+                            let at = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                            let n = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                            b.if_(l(tag), |b| {
+                                let len = read_varint32(b, p);
+                                b.assign(at, Expr::Op(l(p)));
+                                b.assign(n, Expr::Op(l(len)));
+                                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)));
+                            });
+                            values.extend([l(tag), l(at), l(n)]);
+                        }
+                    }
+                }
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let Some(agent) = agent else {
+            return Err("a brain's change lacks its agent".into());
+        };
+        if values.len() != 6 {
+            return Err("a brain's change lacks its `from` or `to`".into());
+        }
+        for d in dispatches.iter().filter(|d| &d.event == event) {
+            let mut args = vec![l(handle), l(agent.0), l(agent.1), i64c(0), i64c(0)];
+            args.extend(values.iter().cloned());
+            b.call_fn(&dispatch_name(&frames[d.component], &d.event), args, &[]);
         }
         Ok(())
     }
@@ -3200,7 +3360,18 @@ impl<'a> Glue<'a> {
             d.event,
             DispatchEvent::PickedUp | DispatchEvent::Killed | DispatchEvent::SettingsChanged
         );
-        let mut b = if given {
+        let mut b = if d.event == DispatchEvent::ActivityChanged {
+            // No other entity; `from` and `to`, each an `Activity?`.
+            let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
+            params.extend([ValTy::I32; 6]);
+            FnBuilder::new(name, params, vec![])
+        } else if d.event == DispatchEvent::TargetChanged {
+            // No other entity; `from` and `to`, each an `Entity?`.
+            let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
+            params.extend([ValTy::I32, ValTy::I64, ValTy::I64]);
+            params.extend([ValTy::I32, ValTy::I64, ValTy::I64]);
+            FnBuilder::new(name, params, vec![])
+        } else if given {
             // The gift: its giver, then its items' key and count and where they
             // are (the section's name and the slot).
             let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
@@ -3323,6 +3494,11 @@ impl<'a> Glue<'a> {
                 // Why, when the handler names it: a case of `SettingsChange`.
                 DispatchEvent::SettingsChanged if h.params.is_empty() => vec![],
                 DispatchEvent::SettingsChanged => vec![l(b.param(5))],
+                // `from` and `to`, as many as the handler names [H6].
+                DispatchEvent::ActivityChanged | DispatchEvent::TargetChanged => (5..11)
+                    .take(3 * h.params.len().min(2))
+                    .map(|i| l(b.param(i)))
+                    .collect(),
                 // A script event's values: read from their bytes (`user` is where
                 // they are), each into its flat values, in the handler's order. The
                 // raiser of a placed thing's event goes first.
@@ -3602,6 +3778,8 @@ pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
         DispatchEvent::PickedUp => format!("patina.dispatch.{c}.picked_up"),
         DispatchEvent::Killed => format!("patina.dispatch.{c}.killed"),
         DispatchEvent::SettingsChanged => format!("patina.dispatch.{c}.settings_changed"),
+        DispatchEvent::ActivityChanged => format!("patina.dispatch.{c}.activity_changed"),
+        DispatchEvent::TargetChanged => format!("patina.dispatch.{c}.target_changed"),
     }
 }
 

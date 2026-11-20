@@ -178,6 +178,7 @@ fn events(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) ->
                             Act::Change(match m.kind {
                                 MemberKind::Fn => format!("calls `{}`", m.name),
                                 MemberKind::Let => format!("asks `{}`", m.name),
+                                MemberKind::Set => format!("sets `{}`", m.name),
                             })
                         })
                     }

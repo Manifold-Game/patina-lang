@@ -28,14 +28,14 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
 | 1 | Every decision built or cut | open | 334 decided entries; 40 of the 91 sketchbook IDs (44%) have a part not built; 7 entries still open; 8 provisional calls | maps' entity keys (C03), then the rest by section |
-| 2 | Every engine call reachable or left out on purpose | open | 67 of 146 members reachable (46%), 23 used by the glue only, 7 left out on purpose, 49 not; 23 of 55 events handled (42%) | write the left-out list and a test that holds it |
+| 2 | Every engine call reachable or left out on purpose | open | 71 of 146 members reachable (49%), 23 used by the glue only, 9 left out on purpose, 43 not; 25 of 55 events handled (45%) | write the left-out list and a test that holds it |
 | 3 | The base library in Patina, no stand-ins | open | 0 Patina files in the base library; 7 of 12 example folders build on 12 stand-in scripts and 3 prelude stand-ins | spec the base library (backlog 10) |
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D) | completion in data files; the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | open | no reference; the draft grammar stops at rung 7; no change policy | write the reference from decisions.md |
 
-The checklist below holds 149 items: 31 done, 118 not (60 of them under criterion 1).
+The checklist below holds 149 items: 34 done, 115 not (59 of them under criterion 1).
 
 The ladder after batch D ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -166,11 +166,16 @@ delegation") aren't in the 91.
 
 **Creatures**
 - [ ] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
-  dec:1052-1056). Not bound; `host.json` has no member for `style` yet.
-- [ ] `brain.keep_awake` (H7, dec:1061-1062). Not bound.
+  dec:1052-1056). creatures-1 `c025b22`: `brain.activity`, `brain.target`,
+  `on brain.activity_changed` and `on brain.target_changed` (PROVISIONAL). `brain.style`
+  waits for the engine's member (creatures-1 ask E1).
+- [x] `brain.keep_awake` (H7, dec:1061-1062). creatures-1 `c025b22`: `host set`, set and
+  never read (PROVISIONAL).
 - [ ] Memories of a tick, a tag or a list of entities (H6). FL C26 (P0488), lim:458-459.
+  creatures-1 `c025b22`: a tick (how long ago, a `time`; PROVISIONAL) and a list of
+  entities. A tag waits for the engine to say what its number names (ask E2).
 - [ ] A score calling another entity's or a trait's read-only function (H3,
-  dec:998-1002). FL C16; engine E16.
+  dec:998-1002). FL C16; engine E16. creatures-1 ask E3: `call_on` in read mode.
 - [x] A reload runs a stopped brain task's old `defer`s (dec:1014-1018): the engine stops a
   task whose frames aren't at the new code's waits on the old code first (engine
   `cabf7f86c3`, defects-b), and each task hook declares its waits and a hook its
@@ -253,11 +258,11 @@ Counted by reading the code paths at `0600940`, not by running them:
 |---|---|---|---|---|---|---|
 | Amount | 13 | 11 | 1 | 1 | 0 | – |
 | Block | 10 | 4 | 3 | 3 | 10 | 7 |
-| Brain | 14 | 8 | 0 | 6 | 0 | – |
+| Brain | 14 | 12 | 0 | 2 | 0 | – |
 | Client | 6 | 2 | 0 | 4 | 0 | – |
 | Data | 3 | 2 | 0 | 1 | 0 | – |
 | Diagnostics | 5 | 1 | 4 | 0 | 0 | – |
-| Entity | 35 | 18 | 6 | 11 | 27 | 10 |
+| Entity | 35 | 18 | 6 | 11 | 27 | 12 |
 | Events | 3 | 0 | 2 | 1 | 0 | – |
 | Inventory | 4 | 2 | 2 | 0 | 0 | – |
 | Player | 7 | 5 | 0 | 2 | 0 | – |
@@ -265,12 +270,14 @@ Counted by reading the code paths at `0600940`, not by running them:
 | Screen | 6 | 0 | 0 | 6 | 2 | 1 |
 | Team | 5 | 1 | 0 | 4 | 4 | 2 |
 | World | 27 | 9 | 5 | 13 | 12 | 3 |
-| **Total** | **146** | **67 (46%)** | **23 (16%)** | **56 (38%)** | **55** | **23 (42%)** |
+| **Total** | **146** | **71 (49%)** | **23 (16%)** | **52 (36%)** | **55** | **25 (45%)** |
 
 "Glue only" members are plumbing the compiled code calls for a script's construct
 (`Diagnostics.enter`, `Entity.reserve_ids`, `Inventory.layout`…), not names a script
-writes. Of the 56 members not reached, 7 are left out on purpose with a written reason,
-18 are decided and not built, and 31 have no source either way. All 6 exports are produced
+writes. Of the 52 members not reached, 9 are left out on purpose with a written reason,
+15 are decided and not built, and 28 have no source either way (creatures-1 reached
+`Brain.activity`, `target`, `keep_awake` and `raise_event`, and left out `hold_look` and
+`pause_path`). All 6 exports are produced
 and 2 of the 3 client resources are read (`camera_view` is not). Two counting notes:
 `Entity.request` and `Screen.request` are one engine event counted twice, and so are
 `Entity.screen_closed` and `Screen.closed`.
@@ -296,8 +303,9 @@ and 2 of the 3 client resources are read (`camera_view` is not). Two counting no
 - [ ] `Screen`: all 6 members (`open`, `open_for`, `open_local`, `close`, `close_local`,
   `is_open`) and `Screen.closed` / `Entity.screen_closed` (C5, P6).
 - [ ] `Client.add_shake`, `play_fx`, `request` (P6; lim:316, 345).
-- [ ] `Brain.activity`, `target`, `keep_awake` (H6, H7). `host.json` has no member for the
-  decided `brain.style`: that one is the engine's to add first.
+- [x] `Brain.activity`, `target`, `keep_awake` (H6, H7). creatures-1 `c025b22`.
+  `host.json` has no member for the decided `brain.style`: that one is the engine's to
+  add first (ask E1).
 - [ ] `World.can_edit`, `break_block` (B6); `World.open`, `reopen`, `close`, `of_kind` and
   the events `opened`, `closing`, `closed` (O8: `realm.open_world`, `experience.worlds`);
   `World.dawn` (A8).
@@ -308,12 +316,15 @@ and 2 of the 3 client resources are read (`camera_view` is not). Two counting no
 - [ ] Entity: `apply_effect`, `damage`, `heal`, `emit`, `motion`, `play_effect`,
   `stop_effect`; events `ability_started`, `ability_ended`, `activity_changed`,
   `block_hit`, `damaged`, `despawned`, `died`, `healed`, `hit_region`, `lod_changed`,
-  `synced`, `target_changed`, `spawned`.
+  `synced`, `target_changed`, `spawned`. creatures-1 `c025b22` handles `activity_changed`
+  and `target_changed`.
 - [ ] World: `info`, `send_entity`, `send_player`, `downtime`, `seed`, `surface_at`,
   `set_time_of_day`; events `dusk`, `edit_refused`, `overflow`, `player_changed_realm`,
   `player_changed_space`.
 - [ ] Team: `create`, `disband`, `join`, `leave`; events `created`, `disbanded`.
-- [ ] Brain: `hold_look`, `pause_path`, `raise_event`.
+- [x] Brain: `hold_look`, `pause_path`, `raise_event`. creatures-1: `raise_event` is how a
+  brain hears an `Event([Script("name")])` (`c025b22`); `hold_look` and `pause_path` are
+  left out with reasons in [host-api.md](host-api.md) (`4117300`, PROVISIONAL).
 - [ ] Block: `pause_timer`, `resume_timer`, `sim_clock`.
 - [ ] Player: `allied`, `teams`. Reaction: `has_tag`, `set_tag`. Client: `stop_cue`.
   Amount: `read`. Data: `entry`.

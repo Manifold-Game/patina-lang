@@ -107,10 +107,14 @@ pub struct Assets {
 }
 
 impl Assets {
-    /// What one brain file holds: its brains and trees as the mod's own, its memory
-    /// kinds (also `memory` assets).
+    /// What one brain file holds: its brains and trees as the mod's own (each
+    /// brain's activities also `activity` assets [H6]), its memory kinds (also
+    /// `memory` assets).
     pub fn add_brain_data(&mut self, data: crate::brains::BrainData) {
         for b in data.brains {
+            for a in &b.activities {
+                self.add("activity", a.id.clone());
+            }
             self.brains.insert(b.key.clone(), b);
         }
         for t in data.trees {
@@ -141,6 +145,15 @@ impl Assets {
     /// The memory kind `key`, when one is declared.
     pub fn memory_kind(&self, key: &str) -> Option<&crate::brains::MemoryKindDef> {
         self.memory_kinds.get(key)
+    }
+
+    /// Every memory kind's value type, by key: how a backend writes and reads a
+    /// memory of each [H6; creatures-1].
+    pub fn memory_types(&self) -> BTreeMap<String, crate::brains::MemoryType> {
+        self.memory_kinds
+            .iter()
+            .map(|(k, d)| (k.clone(), d.value.clone()))
+            .collect()
     }
     /// A block definition of the mod's own; its key is a `block` asset too.
     pub fn add_block(&mut self, def: crate::blocks::BlockDef) {
@@ -656,6 +669,10 @@ pub struct ComponentSig {
     /// Each place a brain file names one of its members, in the files' order [H2].
     /// Set for the whole mod by [`crate::brains::check_mod`].
     pub hooks: Vec<crate::brains::HookUse>,
+    /// Its events a brain hears (`Event([Script("spooked")])`, H6): each by its
+    /// index in `events`, with the name as the brain file writes it, which the
+    /// brain's signal is. Set for the whole mod by [`crate::brains::check_mod`].
+    pub brain_events: Vec<(usize, String)>,
     /// `pub component`: another mod's brain file may name its `pub` functions
     /// [X4, H2].
     pub public: bool,
@@ -1679,6 +1696,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 .map(|b| crate::blocks::block_sig(b, name, cx, &mut out.diagnostics)),
             brains: Vec::new(),
             hooks: Vec::new(),
+            brain_events: Vec::new(),
             public: comp.public,
             foreign: None,
             gizmo_for: comp.gizmo_for.clone(),
@@ -2274,6 +2292,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             block: None,
             brains: Vec::new(),
             hooks: Vec::new(),
+            brain_events: Vec::new(),
             public: false,
             foreign: None,
             gizmo_for: None,

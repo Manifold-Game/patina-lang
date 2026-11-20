@@ -101,7 +101,7 @@ fn bird_brain(score: &str, idle: &str, target: &str, task: &str) -> String {
         r#"Brain(
     id: "m:bird",
     senses: [Items(radius: 8.0, interval_ticks: 20, write: "m:seen", filter: Unreserved)],
-    memories: ["m:seen", "m:pal", "m:spot", "m:count", "m:when"],
+    memories: ["m:seen", "m:pal", "m:spot", "m:count", "m:when", "m:mood"],
     kind: Some(Full(activities: [
         (id: "m:take", tree: "m:take_tree", rank: Fixed(2), targets: Memory("m:seen"),
          considerations: [(input: Script("{score}"), max: 1.0)]),
@@ -121,6 +121,7 @@ const BIRD_MEMORIES: &str = r#"[
     MemoryKind(id: "m:spot", value: Position),
     MemoryKind(id: "m:count", value: Int),
     MemoryKind(id: "m:when", value: Tick),
+    MemoryKind(id: "m:mood", value: Tag),
     MemoryKind(id: "m:stray", value: Entity),
 ]"#;
 
@@ -322,7 +323,7 @@ fn another_mods_function_needs_the_dependency() {
 }
 
 #[test]
-fn a_world_hook_and_an_event_slot_are_left_out_with_words() {
+fn a_world_hook_is_left_out_with_words_and_an_event_is_heard() {
     let (_, _, d) = bird(FITTING, ["score", "world.Seasons.idle", "home", "go"]);
     assert_eq!(
         coded(&d),
@@ -343,12 +344,20 @@ fn a_world_hook_and_an_event_slot_are_left_out_with_words() {
         ("bird.memories.ron", BIRD_MEMORIES),
     ];
     let d = diagnostics(&[("bird.pta", &src)], &data);
+    assert!(coded(&d).is_empty(), "{:?}", coded(&d));
+    // An event no component declares is the usual both-ways error, with the
+    // closest event's name [H6; creatures-1].
+    let brain = brain.replace("Script(\"called\")", "Script(\"caled\")");
+    let data = [
+        ("bird.brain.ron", brain.as_str()),
+        ("bird.memories.ron", BIRD_MEMORIES),
+    ];
+    let d = diagnostics(&[("bird.pta", &src)], &data);
     assert_eq!(
         coded(&d),
         [(
-            "P0484",
-            "a brain hearing a script's event (`called`) isn't built in this compiler yet"
-                .to_string()
+            "P0480",
+            "no script of this mod declares an event `caled`.".to_string()
         )]
     );
 }
@@ -459,6 +468,9 @@ fn recall_and_remember_are_typed_by_the_kind() {
         "brain.remember(@m:pal, value: entity)",
         "brain.remember(@m:spot, value: entity.position, for: 5s)",
         "brain.forget(@m:count)",
+        // A tick is how long ago, on the play clock [creatures-1].
+        "let w: time? = brain.recall(@m:when)",
+        "brain.remember(@m:when, value: 2s)",
     ] {
         assert_eq!(bird_doing(ok), [], "{ok}");
     }
@@ -478,10 +490,10 @@ fn a_memory_the_brain_doesnt_list_is_refused() {
         )]
     );
     assert_eq!(
-        bird_doing("let w = brain.recall(@m:when)"),
+        bird_doing("let w = brain.recall(@m:mood)"),
         [(
             "P0488",
-            "`m:when` remembers a tick, which this compiler can't read or write yet".to_string()
+            "`m:mood` remembers a tag, which this compiler can't read or write yet".to_string()
         )]
     );
 }
@@ -677,6 +689,8 @@ fn a_score_changes_nothing() {
         ),
         // The brain's own memory, written.
         ("brain.forget(@m:pal)", "", "forget"),
+        // The creature pinned awake, a member that is set [H7; creatures-1].
+        ("brain.keep_awake = true", "", "keep_awake"),
         // The carry: a stack let go of.
         ("beak.drop_here()", "needs beak: Carrier", "drop_here"),
     ] {

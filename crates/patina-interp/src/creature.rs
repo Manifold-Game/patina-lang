@@ -39,6 +39,9 @@ pub struct Creature {
     /// What its brain remembers, by the memory kind's key: an entity's handle and
     /// lasting id.
     pub memories: BTreeMap<String, (i64, i64)>,
+    /// What it remembers of any other value, by kind: the code's flat values (a
+    /// tick as how long ago, a list where its rows are and how many).
+    pub values: BTreeMap<String, Vec<Val>>,
     /// The drop in its mouth.
     pub carry: Option<Drop>,
     /// The drops it can see.
@@ -55,6 +58,12 @@ pub struct Creature {
     /// Where it was turned to look, and the plays it played, in order.
     pub looks: Vec<[f64; 3]>,
     pub plays: Vec<String>,
+    /// The activity its brain runs, by key, and that activity's target: an
+    /// entity's handle and lasting id.
+    pub activity: Option<String>,
+    pub target: Option<(i64, i64)>,
+    /// Whether code pinned it awake [H7].
+    pub keep_awake: bool,
     text_at: u32,
     /// What it was when each open nested run began: a run that fails puts it back
     /// [A2].
@@ -143,16 +152,40 @@ impl Creature {
             "Entity.Brain" | "Entity.Carrier" => args[..2].to_vec(),
             "Brain.recall" => {
                 let kind = text(mem, args[2], args[3]);
-                maybe(self.memories.get(&kind).copied())
+                match self.values.get(&kind) {
+                    Some(v) => [vec![Val::I32(1)], v.clone()].concat(),
+                    None => maybe(self.memories.get(&kind).copied()),
+                }
             }
             "Brain.remember" => {
                 let kind = text(mem, args[2], args[3]);
-                self.memories.insert(kind, (args[4].i64(), args[5].i64()));
+                let vals = &args[4..args.len() - 2];
+                match vals {
+                    [Val::I64(h), Val::I64(id)] => {
+                        self.memories.insert(kind, (*h, *id));
+                    }
+                    _ => {
+                        self.values.insert(kind, vals.to_vec());
+                    }
+                }
                 vec![]
             }
             "Brain.forget" => {
                 let kind = text(mem, args[2], args[3]);
                 self.memories.remove(&kind);
+                self.values.remove(&kind);
+                vec![]
+            }
+            "Brain.activity" => match self.activity.clone() {
+                Some(a) => {
+                    let [p, n] = self.put_text(mem, &a);
+                    vec![Val::I32(1), p, n]
+                }
+                None => vec![Val::I32(0), Val::I32(0), Val::I32(0)],
+            },
+            "Brain.target" => maybe(self.target),
+            "Brain.keep_awake" => {
+                self.keep_awake = args[2].i32() != 0;
                 vec![]
             }
             "Carrier.held" => maybe(self.carry.as_ref().map(|d| (d.handle, d.id))),
