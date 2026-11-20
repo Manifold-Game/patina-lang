@@ -3,7 +3,8 @@
 //! byte what `main` builds. The test mods are built as `patina build` builds them
 //! (their folders, with the mods they depend on given), and each one's component
 //! and its shipped form (without the names) are pinned at what `main` (`be904c2`)
-//! gives against the same engine. Fails without an engine.
+//! gives against the same engine; the crops, which carry the e2e's test-only blocks,
+//! are gated instead (`GATED`, since batch F). Fails without an engine.
 
 mod review_driver_support;
 
@@ -76,7 +77,18 @@ fn mods_without_creatures_are_what_main_builds() {
     for (name, (component, shipped)) in &got {
         eprintln!("bytes: {name}: {component} ({shipped} shipped)");
     }
-    assert_eq!(got, MAIN);
+    let (gated, pinned): (Vec<_>, Vec<_>) = got
+        .into_iter()
+        .partition(|(name, _)| GATED.iter().any(|(g, _)| g == name));
+    assert_eq!(pinned, MAIN);
+    assert_eq!(gated.len(), GATED.len());
+    for (name, (component, shipped)) in gated {
+        let (_, (most, most_shipped)) = GATED.iter().find(|(g, _)| *g == name).unwrap();
+        assert!(
+            component <= *most && shipped <= *most_shipped,
+            "{name}: {component} ({shipped} shipped), over its gate of {most} ({most_shipped})"
+        );
+    }
 }
 
 /// What each builds against the same engine: what `main` (`be904c2`) built, less
@@ -158,15 +170,22 @@ fn mods_without_creatures_are_what_main_builds() {
 /// (the engine's D06), so a failed cell is undone alone: the crops, the one of these
 /// with a block timer, 273 bytes more (196 shipped; 37,344 / 29,385 alone). Then
 /// the crops took two test-only blocks for the e2e (`watcher.pta`, `breaker.pta`),
-/// 9,859 more (9,096 shipped). Grown, so for the orchestrator to re-set: every
-/// other mod is byte for byte as it was (37,071 / 29,189 before).
-const MAIN: [(&str, (usize, usize)); 8] = [
+/// 9,859 more (9,096 shipped). Every other mod is byte for byte as it was (37,071 /
+/// 29,189 before). Batch F took the growth and gates the crops (`GATED`).
+const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (37_626, 28_439)),
     ("patina-belt", (27_855, 20_501)),
     ("patina-grapple", (28_778, 21_833)),
     ("patina-towers", (74_248, 60_777)),
     ("patina-coin", (33_365, 24_862)),
     ("patina-auction", (54_654, 44_023)),
-    ("patina-crops", (47_203, 38_481)),
     ("patina-beltworks", (35_004, 26_544)),
 ];
+
+/// The mods gated rather than pinned: at most these bytes (component, shipped). Batch
+/// F (2026-11-20, engine `7dca445032`) took the crops' growth from blocks-1 (each cell
+/// of a block timer's or catch-up's record run alone, 273 bytes, 196 shipped; and the
+/// e2e's two test-only blocks) and gates the crops at what it measured, 47,203 /
+/// 38,481, plus 10%: its test-only blocks move with the blocks work to come, while
+/// the mods above stay pinned to the byte.
+const GATED: [(&str, (usize, usize)); 1] = [("patina-crops", (51_923, 42_329))];
