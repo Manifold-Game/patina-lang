@@ -294,7 +294,10 @@ fn audit(d: &HostDescription, doc: &str, src: &str) -> (Vec<String>, BTreeMap<St
             .or_default()
             .push((Place::Bound, format!("prelude `{item}`")));
     }
-    for (section, reached) in [("Reached by the compiled code", true), ("Not reached", false)] {
+    for (section, reached) in [
+        ("Reached by the compiled code", true),
+        ("Not reached", false),
+    ] {
         let rows = table(doc, section);
         assert!(!rows.is_empty(), "host-api.md has no `## {section}` tables");
         for (sort, rows) in rows {

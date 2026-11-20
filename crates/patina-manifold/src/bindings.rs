@@ -661,9 +661,19 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
     let d = &bundle.description;
     let s = &bundle.schemas;
     let (what, member, record, asset) = match target {
-        "Entity.damage" => (Gameplay::Damage, "damage", "DealDamage", Some("damage_type")),
+        "Entity.damage" => (
+            Gameplay::Damage,
+            "damage",
+            "DealDamage",
+            Some("damage_type"),
+        ),
         "Entity.heal" => (Gameplay::Heal, "heal", "Heal", None),
-        "Entity.apply_effect" => (Gameplay::Effect, "apply_effect", "ApplyEffect", Some("effect")),
+        "Entity.apply_effect" => (
+            Gameplay::Effect,
+            "apply_effect",
+            "ApplyEffect",
+            Some("effect"),
+        ),
         other => return Err(format!("`{other}` is no gameplay op")),
     };
     let m = d.member("Entity", member)?;
@@ -681,11 +691,17 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
     let want = |name: &str, fields: &[(&str, S)]| -> Result<(), String> {
         let have = s.fields(name)?;
         let same = have.len() == fields.len()
-            && have.iter().zip(fields).all(|(h, (n, t))| h.name == *n && h.ty == *t);
+            && have
+                .iter()
+                .zip(fields)
+                .all(|(h, (n, t))| h.name == *n && h.ty == *t);
         if same {
             Ok(())
         } else {
-            let have: Vec<String> = have.iter().map(|f| format!("{}: {:?}", f.name, f.ty)).collect();
+            let have: Vec<String> = have
+                .iter()
+                .map(|f| format!("{}: {:?}", f.name, f.ty))
+                .collect();
             Err(format!(
                 "the engine's `{name}` is {have:?}, which this compiler does not write"
             ))

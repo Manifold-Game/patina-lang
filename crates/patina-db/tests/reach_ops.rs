@@ -46,7 +46,10 @@ fn trap_assets() -> patina_sema::Assets {
 
 /// The ops a run submitted, each decoded through the engine's `EntityOp`, and the
 /// (registry, key) of each asset it looked up.
-type Seen = (Rc<RefCell<Vec<Vec<u8>>>>, Rc<RefCell<Vec<(String, String)>>>);
+type Seen = (
+    Rc<RefCell<Vec<Vec<u8>>>>,
+    Rc<RefCell<Vec<(String, String)>>>,
+);
 
 fn host(seen: &Seen) -> Scripted {
     let mut h = Scripted::new();
@@ -75,7 +78,9 @@ fn host(seen: &Seen) -> Scripted {
         cx.u32(rp + 8, 7);
         Ok(vec![])
     });
-    h.on("manifold:world/world-time#tick-rate", |_, _| Ok(vec![Val::I32(20)]));
+    h.on("manifold:world/world-time#tick-rate", |_, _| {
+        Ok(vec![Val::I32(20)])
+    });
     h
 }
 
@@ -136,7 +141,12 @@ fn each_op_reaches_the_engine_as_it_reads_it() {
     run.dispatch("Trap", "use", POST, USER).unwrap();
     assert_eq!(run.host().journal.last(), Some(&"commit"));
 
-    let ops: Vec<Value> = seen.0.borrow().iter().map(|o| decode(&backend, o)).collect();
+    let ops: Vec<Value> = seen
+        .0
+        .borrow()
+        .iter()
+        .map(|o| decode(&backend, o))
+        .collect();
     assert_eq!(ops.len(), 4, "{ops:#?}");
 
     let (name, d) = variant(&ops[0]);
@@ -217,7 +227,10 @@ fn predicted_code_puts_them_in_server_blocks() {
     a.add("action", "game:zap");
     let b = build_with(&backend, &[("zap.pta", src)], a.clone());
     let (code, msg) = first_error(&b);
-    assert!(msg.contains("damage") && msg.contains("server"), "{code}: {msg}");
+    assert!(
+        msg.contains("damage") && msg.contains("server"),
+        "{code}: {msg}"
+    );
     // In `server { }` it builds.
     let fixed = src.replace(
         "entity.damage(1.0, kind: @base:fire)",
@@ -265,11 +278,11 @@ fn trap(body: &str) -> String {
 /// The gates, each the measured bytes plus a tenth, rounded down, set in the commit
 /// that measured them (against engine `c9414b931f`).
 const GATES: &[(&str, i64)] = &[
-    ("damage, first", 5350), // measured 4864
-    ("damage, further", 33), // measured 30
-    ("heal, first", 4748), // measured 4317
-    ("heal beside damage", 189), // measured 172
-    ("apply_effect, first", 5655), // measured 5141
+    ("damage, first", 5350),                              // measured 4864
+    ("damage, further", 33),                              // measured 30
+    ("heal, first", 4748),                                // measured 4317
+    ("heal beside damage", 189),                          // measured 172
+    ("apply_effect, first", 5655),                        // measured 5141
     ("apply_effect for a time, by someone, further", 35), // measured 32
 ];
 
@@ -308,6 +321,9 @@ fn what_the_ops_cost_in_bytes() {
         let Some(gate) = GATES.iter().find(|(w, _)| w == what).map(|(_, g)| *g) else {
             panic!("`{what}` has no gate");
         };
-        assert!(*bytes <= gate, "{what}: {bytes} bytes, over its gate of {gate}");
+        assert!(
+            *bytes <= gate,
+            "{what}: {bytes} bytes, over its gate of {gate}"
+        );
     }
 }

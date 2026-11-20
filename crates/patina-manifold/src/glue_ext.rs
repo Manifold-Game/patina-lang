@@ -659,7 +659,9 @@ impl Glue<'_> {
                 _ => "damage type",
             };
             let lacks = Self::text(m, &format!("the game has no {what} of that key"));
-            Some((asset_id, id_sig, id_ret, id_po, some_po, reg, reg_len, lacks, what))
+            Some((
+                asset_id, id_sig, id_ret, id_po, some_po, reg, reg_len, lacks, what,
+            ))
         };
         let rate = match g.what {
             Gameplay::Effect => Some(self.import(m, &g.tick_rate.0, &g.tick_rate.1)?),
@@ -728,8 +730,8 @@ impl Glue<'_> {
                     vec![l(p), i64c(i64::from(g.target_stable))],
                     &[ValTy::I32],
                 )[0];
-                let next = b.call_fn(codec::VARINT_WRITE, vec![l(next), l(by_id)], &[ValTy::I32])
-                    [0];
+                let next =
+                    b.call_fn(codec::VARINT_WRITE, vec![l(next), l(by_id)], &[ValTy::I32])[0];
                 b.assign(p, Expr::Op(l(next)));
             });
         };
@@ -756,7 +758,9 @@ impl Glue<'_> {
             Gameplay::Effect => {
                 let (has_for, secs) = (b.param(4), b.param(5));
                 let op = b.set(ValTy::I64, Expr::Op(i64c(i64::from(g.op))));
-                b.if_(l(has_for), |b| b.assign(op, Expr::Op(i64c(i64::from(g.timed)))));
+                b.if_(l(has_for), |b| {
+                    b.assign(op, Expr::Op(i64c(i64::from(g.timed))))
+                });
                 varint(&mut b, l(op));
                 target(&mut b);
                 varint(&mut b, l(id.expect("an effect")));

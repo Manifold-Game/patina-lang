@@ -250,7 +250,10 @@ impl Glue<'_> {
                 .zip(&want)
                 .all(|(f, (n, ty))| f.name == *n && f.ty == *ty);
         if !same {
-            let have: Vec<String> = fields.iter().map(|f| format!("{}: {:?}", f.name, f.ty)).collect();
+            let have: Vec<String> = fields
+                .iter()
+                .map(|f| format!("{}: {:?}", f.name, f.ty))
+                .collect();
             return Err(format!(
                 "the camera starts with {have:?}, not the eye, its directions and its field of view this compiler reads"
             ));

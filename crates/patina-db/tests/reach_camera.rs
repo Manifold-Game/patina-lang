@@ -123,17 +123,23 @@ fn the_frame_reads_the_camera_as_the_engine_writes_it() {
         );
         let drawn: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
         let into = Rc::clone(&drawn);
-        h.on("manifold:render/world-overlay#draw-frame", move |cx, args| {
-            into.borrow_mut().push(cx.bytes(args[0], args[1]));
-            ok(cx, args)
-        });
+        h.on(
+            "manifold:render/world-overlay#draw-frame",
+            move |cx, args| {
+                into.borrow_mut().push(cx.bytes(args[0], args[1]));
+                ok(cx, args)
+            },
+        );
         let mut run = Run::new(&linked, h);
         const AT: u32 = 3 << 20;
         run.m.mem.ensure(AT + 16);
         run.m.mem.write(AT, &[1, 1]).unwrap();
         run.call(
             "patina.export.start",
-            &[patina_interp::Val::I32(AT as i32), patina_interp::Val::I32(2)],
+            &[
+                patina_interp::Val::I32(AT as i32),
+                patina_interp::Val::I32(2),
+            ],
         )
         .unwrap();
         run.call(
@@ -252,7 +258,7 @@ fn look(body: &str) -> String {
 /// The gates, each the measured bytes plus a tenth, rounded down, set in the commit
 /// that measured them (against engine `c9414b931f`).
 const GATES: &[(&str, i64)] = &[
-    ("camera.position, first", 514), // measured 468
+    ("camera.position, first", 514),         // measured 468
     ("camera.forward beside position", 152), // measured 139
 ];
 
@@ -276,6 +282,9 @@ fn what_the_camera_costs_in_bytes() {
         let Some(gate) = GATES.iter().find(|(w, _)| w == what).map(|(_, g)| *g) else {
             panic!("`{what}` has no gate");
         };
-        assert!(*bytes <= gate, "{what}: {bytes} bytes, over its gate of {gate}");
+        assert!(
+            *bytes <= gate,
+            "{what}: {bytes} bytes, over its gate of {gate}"
+        );
     }
 }
