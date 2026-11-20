@@ -1066,12 +1066,22 @@ fn screens_traces_damage_and_client_looks_complete_and_hover() {
     for want in ["open_screen", "close_screen", "has_screen_open", "tell"] {
         assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
     }
-    edit(&mut c, &b, "                p.\n", "                world.\n");
+    edit(
+        &mut c,
+        &b,
+        "                p.\n",
+        "                world.\n",
+    );
     let got = labels(&c.completion(&b, after(&c, &b, "                world.")));
     for want in ["trace", "open_screen"] {
         assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
     }
-    edit(&mut c, &b, "                world.\n", "                entity.\n");
+    edit(
+        &mut c,
+        &b,
+        "                world.\n",
+        "                entity.\n",
+    );
     let items = c.completion(&b, after(&c, &b, "                entity."));
     let got = labels(&items);
     for want in ["damage", "heal", "apply_effect"] {
@@ -1079,8 +1089,7 @@ fn screens_traces_damage_and_client_looks_complete_and_hover() {
     }
     let damage = items.iter().find(|i| i["label"] == "damage").unwrap();
     assert_eq!(
-        damage["detail"],
-        "fn Entity.damage(amount: float, kind: DamageType, by: Entity? = none)",
+        damage["detail"], "fn Entity.damage(amount: float, kind: DamageType, by: Entity? = none)",
         "{damage:#}"
     );
 
@@ -1095,21 +1104,25 @@ fn screens_traces_damage_and_client_looks_complete_and_hover() {
     );
     for (typed, wants) in [
         ("draw.", &["text", "line", "ring"][..]),
-        ("camera.", &["position", "forward", "up", "fov", "shake"][..]),
+        (
+            "camera.",
+            &["position", "forward", "up", "fov", "shake"][..],
+        ),
         ("entity.", &["play_particles", "play_cue", "socket"][..]),
         ("requests.", &["send"][..]),
     ] {
-        let text = c
-            .text(&h)
-            .replacen(
-                "        let hand =",
-                &format!("        {typed}\n        let hand ="),
-                1,
-            );
+        let text = c.text(&h).replacen(
+            "        let hand =",
+            &format!("        {typed}\n        let hand ="),
+            1,
+        );
         c.change(&h, &text);
         let got = labels(&c.completion(&h, after(&c, &h, &format!("        {typed}"))));
         for want in wants {
-            assert!(got.contains(&want.to_string()), "`{typed}{want}` among {got:?}");
+            assert!(
+                got.contains(&want.to_string()),
+                "`{typed}{want}` among {got:?}"
+            );
         }
         let text = c.text(&h).replacen(&format!("        {typed}\n"), "", 1);
         c.change(&h, &text);
@@ -1149,9 +1162,10 @@ fn a_brains_style_completes_and_hovers() {
     let style: Vec<&Value> = items.iter().filter(|i| i["label"] == "style").collect();
     assert!(!style.is_empty(), "{:?}", labels(&items));
     assert!(
-        style
-            .iter()
-            .any(|i| i["detail"].as_str().unwrap_or("").contains("Brain.style: BrainStyle?")),
+        style.iter().any(|i| i["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Brain.style: BrainStyle?")),
         "{style:#?}"
     );
     assert_eq!(c.stop(), 0);
