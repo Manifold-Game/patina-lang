@@ -3848,13 +3848,20 @@ impl Lw<'_> {
         v: Vec<Operand>,
         arms: &[patina_sema::thir::Arm],
         optional: bool,
+        failing: bool,
     ) -> (Operand, Vec<Operand>) {
+        // A call that can fail: its status chooses, and its success follows,
+        // whatever the success is. (An `Entity` success was taken for an entity
+        // matched as a player, and its status asked whose body it was.)
+        if failing {
+            return (v[0].clone(), v[1..].to_vec());
+        }
         // A value that may be none: what is inside chooses, and none is
         // [`NONE_ARM`] [dec:235].
         if let (true, Ty::Opt(inner)) = (optional, ty) {
             let there = self.is_some(ty, &v);
             let inside = self.unwrap_opt(ty, v);
-            let (chosen, rest) = self.match_subject_of(*inner, inside, arms, false);
+            let (chosen, rest) = self.match_subject_of(*inner, inside, arms, false, false);
             // An int's or a string's own value isn't a selector: only none is told
             // apart from the rest.
             let chosen = match *inner {
@@ -3958,6 +3965,16 @@ impl Lw<'_> {
                 rest.to_vec(),
                 whole.to_vec(),
             ),
+        }
+    }
+
+    /// A `match` over a call that can fail, whose status chooses the arm [A1]: a
+    /// call of the mod's, of another mod's, or of the host's.
+    fn failing_subject(&self, scrutinee: &TE) -> bool {
+        match &scrutinee.kind {
+            TK::Call { fails, .. } | TK::RemoteCall { fails, .. } => fails.is_some(),
+            TK::HostCall { binding, .. } => self.names.fails_of(*binding).is_some(),
+            _ => false,
         }
     }
 
@@ -5912,7 +5929,13 @@ impl Lw<'_> {
         };
         let v = self.expr(scrutinee);
         let optional = Self::optional_subject(scrutinee);
-        let (sel, rest) = self.match_subject_of(scrutinee.ty, v.clone(), arms, optional);
+        let (sel, rest) = self.match_subject_of(
+            scrutinee.ty,
+            v.clone(),
+            arms,
+            optional,
+            self.failing_subject(scrutinee),
+        );
         let inside = self.inside(scrutinee, v);
         let values = Self::arm_values(scrutinee, &rest, &inside);
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
@@ -8905,7 +8928,13 @@ impl Lw<'_> {
         let v = self.expr(scrutinee);
         self.plain -= 1;
         let optional = Self::optional_subject(scrutinee);
-        let (chosen, rest) = self.match_subject_of(scrutinee.ty, v.clone(), arms, optional);
+        let (chosen, rest) = self.match_subject_of(
+            scrutinee.ty,
+            v.clone(),
+            arms,
+            optional,
+            self.failing_subject(scrutinee),
+        );
         self.emit(Inst::Set(sel, Expr::Op(chosen)));
         let inside = self.inside(scrutinee, v);
         let values = Self::arm_values(scrutinee, &rest, &inside);
@@ -9006,7 +9035,13 @@ impl Lw<'_> {
         self.plain += 1;
         let v = self.expr(scrutinee);
         let optional = Self::optional_subject(scrutinee);
-        let (sel, rest) = self.match_subject_of(scrutinee.ty, v.clone(), arms, optional);
+        let (sel, rest) = self.match_subject_of(
+            scrutinee.ty,
+            v.clone(),
+            arms,
+            optional,
+            self.failing_subject(scrutinee),
+        );
         let inside = self.inside(scrutinee, v);
         let values = Self::arm_values(scrutinee, &rest, &inside);
         self.emit(Inst::Set(chosen, Expr::Op(Operand::I32(-1))));

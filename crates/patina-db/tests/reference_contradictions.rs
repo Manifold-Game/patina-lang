@@ -528,6 +528,50 @@ fn p0812_comes_first_for_a_started_function_that_can_fail() {
     assert!(e.iter().all(|e| e.code != "P0703"), "{e:#?}");
 }
 
+const SUMMONER: &str = "component Summoner {
+    fn find(by: Player) -> Entity fails Oops {
+        if let e = by.entity_within(5m) {
+            return e
+        }
+        fail .bad
+    }
+
+    on use(by: Player) {
+        if let e = find(by) {
+            e.despawn()
+        } else {
+            by.tell(\"Nothing near.\")
+        }
+    }
+}
+";
+
+#[test]
+fn p0990_an_entity_success_bound_by_if_let_builds() {
+    // The module was invalid (an i32 where an i64 was wanted): the call's status was
+    // asked whose body it was, as an entity matched as a player is.
+    let Some(o) = probe(SUMMONER) else { return };
+    o.clean();
+}
+
+#[test]
+fn p0990_an_entity_success_matched_builds() {
+    let src = SUMMONER.replace(
+        "if let e = find(by) {
+            e.despawn()
+        } else {
+            by.tell(\"Nothing near.\")
+        }",
+        "match find(by) {
+            e: Entity => e.despawn()
+            .bad => by.tell(\"Nothing near.\")
+            else => {}
+        }",
+    );
+    let Some(o) = probe(&src) else { return };
+    o.clean();
+}
+
 #[test]
 fn a_waiting_call_in_a_started_calls_arguments_is_refused_in_a_function_too() {
     // A function's code may wait, but not inside an argument (P0811): the started
