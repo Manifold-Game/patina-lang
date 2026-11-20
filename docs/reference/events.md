@@ -28,9 +28,10 @@ raises in one tick at 4,096 events and 1 MiB.
 - **A placed thing's events** go through the setting that points at it:
   `on start_button.pressed`.
 
-A handler's values are matched by position; their names are the handler's own. A type on
-one filters: `on use(by: Player)` runs only when a player used the thing, and
-`on touch(other: Player with Purse)` only for players carrying a `Purse`. When several
+A handler's values are matched by position; their names are the handler's own. On an
+engine event, a type on one filters: `on use(by: Player)` runs only when a player used
+the thing, and `on touch(other: Player with Purse)` only for players carrying a `Purse`.
+A mod's own events give their declared types, and a narrower type there is an error. When several
 handlers of a component hear one event, the most specific runs, and none runs if none
 fits. A handler has no `where`: a condition on values is its first line
 (`if … { return }`).

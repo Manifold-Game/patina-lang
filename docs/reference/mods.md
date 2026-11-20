@@ -18,8 +18,9 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
 
 - A dependency's `pub` names are visible bare. The mod's own names win, so adding a
   dependency never changes code that worked.
-- A name two dependencies share is an error where it is used; qualify it with the mod's
-  id (`beltworks.Conveyor`).
+- A name two dependencies share is in scope from neither, and using it is an error.
+  Naming which one (`beltworks.Conveyor`, or renaming with `import`) is decided and not
+  built yet.
 - A script names its own mod's assets and its dependencies'. An asset that only a mod it
   doesn't list declares is an error where it is named.
 - A `match` on another mod's enum always needs `else`, so adding a case to a `pub enum` is

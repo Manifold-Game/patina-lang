@@ -93,7 +93,9 @@ These can't wait at all:
 ## Calling a function that waits
 
 A call to a function that waits makes the caller wait with it, as one task: if the task
-is stopped, every function in it stops. Calls that wait nest at most 32 deep; the call
+is stopped, every function in it stops. The function must be the component's own, or a
+`needs` component's on the same entity: a waiting function of a component on another
+entity, or of another mod, can't be called yet. Calls that wait nest at most 32 deep; the call
 that would make the 33rd fails the run at that call.
 
 ## `start` and `Task`
