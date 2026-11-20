@@ -648,7 +648,7 @@ fn mods_built_against_different_versions_of_a_trait_are_told() {
         (
             BELT_MOD.to_string(),
             format!(
-                "`patina-belt:{component}` and `patina-nova` were built against different versions of `base-standins` `Freezable`, so `patina-nova` won't find it. Rebuild both against the same `base-standins`."
+                "`patina-belt:{component}` and `patina-nova` were built against different versions of `base` `Freezable`, so `patina-nova` won't find it. Rebuild both against the same `base`."
             ),
         )
     };
