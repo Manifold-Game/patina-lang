@@ -712,6 +712,10 @@ pub struct DeclInput<'a> {
     pub motion_kinds: &'a [(String, u64)],
     /// The requests clients may send (`ScriptDecls.requests`) [A7].
     pub requests: &'a [RequestDecl],
+    /// The events whose raises players' machines hear too
+    /// (`ScriptDecls.synced_events`): each `<component>.<event>` and who hears it
+    /// (0 everyone who can see the entity, 1 its owner) [C9].
+    pub synced_events: &'a [(String, u8)],
     /// The mod's timers (`ScriptDecls.entity_timers`) [T5].
     pub timers: &'a [TimerDecl],
     /// The system that runs the due ones (`ScriptDecls.timer_system`), if the mod
@@ -1159,7 +1163,16 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
     let client_systems: Vec<Value> = input
         .client_systems
         .iter()
-        .map(|s| system(s, "ClientFrame"))
+        // A `sync` event comes in a client tick, around its walk [C9]; every
+        // other client system draws in a frame.
+        .map(|s| {
+            let schedule = if s.name == crate::client::SYSTEM_SYNCED {
+                "ClientTick"
+            } else {
+                "ClientFrame"
+            };
+            system(s, schedule)
+        })
         .collect();
     let systems: Vec<Value> = input
         .systems
@@ -1357,6 +1370,15 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ),
                     ("parts", Value::List(part_decls)),
                     ("field_roles", Value::List(roles)),
+                    (
+                        "synced_events",
+                        Value::list(input.synced_events.iter().map(|(key, audience)| {
+                            Value::record([
+                                ("key", Value::str(key.clone())),
+                                ("audience", Value::Uint(u64::from(*audience))),
+                            ])
+                        })),
+                    ),
                     (
                         "requests",
                         Value::list(input.requests.iter().map(|r| {

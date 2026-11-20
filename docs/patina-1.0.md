@@ -83,21 +83,27 @@ delegation") aren't in the 91.
   (dec:1351-1356). FL C17, C19.
 - [ ] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
   dec:213-214, 1728-1730). lim:220-221.
-- [ ] A `Moment` in text and as a setting (A8, dec:469-472). FL C27, lim:377.
+- [x] A `Moment` in text and as a setting (A8, dec:469-472). lang-core-3 (I9): UTC date
+  and time for every reader until text is formatted per reader (C11); a setting is `Moment?`.
 - [x] Optional component vars of any type, not only tasks and enums (dec:226-234).
   lang-core-1 `2ae3772` (batch A); `upgrade(old)` can't read an optional var's older
   copy yet.
-- [ ] `sync` events (C9, dec:394-395). No checker support found.
-- [ ] Rates over units other than seconds (dec:180-184). lim:139.
+- [x] `sync` events (C9, dec:394-395). lang-core-3 (I7): `sync` and `sync(owner)`; heard by
+  client code that needs the component; plain values only.
+- [x] Rates over units other than seconds (dec:180-184). lang-core-3 (I1); ticks refused.
 
 **Time and waiting**
-- [ ] Time of day: `world.clock.now`, `on dawn` (A8, dec:182, 464-468). Only
-  `world.clock.is_night` is bound. FL C11, lim:377.
-- [ ] `on tick` (T5, dec:776, 803-804). FL C11.
-- [ ] A timer's code that waits (T5, dec:779-780). FL C11, lim:30.
+- [x] Time of day: `world.clock.now`, `on dawn` (A8, dec:182, 464-468). lang-core-3 (I6):
+  `TimeOfDay` (`20:00`), `on dawn`/`on dusk` on the world's components; an entity's
+  `on dawn` and `day_length` are not built.
+- [x] `on tick` (T5, dec:776, 803-804). lang-core-3 (I2): a timer of one tick.
+- [x] A timer's code that waits (T5, dec:779-780). lang-core-3 (I3): a task its run starts;
+  runs skip while it waits.
 - [ ] `wait first` with `at_most:`, event arms and several call arms (O4, dec:496-504).
-  FL C12; `patina-sema/src/check.rs:8830` refuses `at_most:`.
-- [ ] `wait until` rechecked only when what it reads changes (T6, dec:490-493). s9 §11.
+  lang-core-3 (I4): `wait until …, at_most:` and several call arms built; event waits and
+  event arms wait on engine E1 (`lang-core-3-engine-asks.md`).
+- [ ] `wait until` rechecked only when what it reads changes (T6, dec:490-493). Waits on
+  engine E2 (a watched change in the pause's own tick); lang-core-3 I5 not built.
 - [ ] A call on another entity's function that waits (M3, dec:479-489). FL C13.
 - [ ] Held calls on a just-spawned entity outside the function that spawned it
   (dec:362-367). s9 §11.
@@ -107,8 +113,8 @@ delegation") aren't in the 91.
 **Components, scopes and things kept**
 - [ ] Experience components, `experience.worlds(kind)`, `realm.open_world(…)` (O8,
   dec:94-105). None is bound in the prelude.
-- [ ] `on settings_changed` (dec:66-71). Not in the checker; what it hands over is still
-  open (dec:1768).
+- [x] `on settings_changed` (dec:66-71). lang-core-3 (I8): hands `why: SettingsChange`
+  (PROVISIONAL, dec:1873 open).
 - [ ] A component's `on catch_up` when its entity reloads (B5, dec:893-896). Only
   `Block.catch_up` is bound (prelude:474).
 - [ ] A thing found through a trait kept in a `var`; a `sync` entity var (dec:1432-1438).

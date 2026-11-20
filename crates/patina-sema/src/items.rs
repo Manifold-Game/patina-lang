@@ -358,6 +358,9 @@ pub struct EventDecl {
     /// The values it carries, in order: `by: Entity` of `event died(by: Entity)`.
     /// They travel as a trait call's arguments do.
     pub params: Vec<(String, Ty)>,
+    /// `sync event`, `sync(owner) event`: who else hears its raises, on their own
+    /// machines [C9]. None: the server only.
+    pub synced: Option<Audience>,
 }
 
 /// `pub amount Coins`: a conserved amount type of the mod [O7].
@@ -1107,26 +1110,53 @@ pub const SOURCE: &str = "source#";
 pub fn event_values(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     // Each event: whose it is, its name, and the values it carries.
-    type Declared = (String, String, Vec<(String, Ty)>);
+    type Declared = (String, String, Vec<(String, Ty)>, bool);
     let declared: Vec<Declared> = components
         .iter()
         .flat_map(|c| {
-            c.events
-                .iter()
-                .map(|e| (c.name.clone(), e.name.clone(), e.params.clone()))
+            c.events.iter().map(|e| {
+                (
+                    c.name.clone(),
+                    e.name.clone(),
+                    e.params.clone(),
+                    e.synced.is_some(),
+                )
+            })
         })
         .collect();
     for c in components.iter_mut() {
         let file = c.file.clone();
+        let client = c.client.is_some();
         for hi in 0..c.handlers.len() {
             let h = &mut c.handlers[hi];
             let Some((owner, event)) = h.script.clone() else {
                 continue;
             };
+            // Client code hears an event only on the machines it reaches: a `sync`
+            // event of a component it needs [C9].
+            if client
+                && declared
+                    .iter()
+                    .any(|(o, e, _, synced)| *o == owner && *e == event && !synced)
+            {
+                out.push((
+                    file.clone(),
+                    Diagnostic::error(
+                        "P0853",
+                        h.event_range,
+                        format!("`{owner}.{event}` stays on the server: client code hears an event marked `sync`"),
+                    )
+                    .help(format!("declare it `sync event {event}` in `{owner}` for players' machines to hear it")),
+                ));
+                for p in &mut h.params {
+                    p.ty = Ty::Error;
+                }
+                continue;
+            }
             let gives = declared
                 .iter()
-                .find(|(o, e, _)| *o == owner && *e == event)
-                .map(|(_, _, p)| p.clone());
+                .find(|(o, e, _, _)| *o == owner && *e == event)
+                .map(|(_, _, p, _)| p.clone());
             let Some(gives) = gives else {
                 // No such event: said where the handler is, by the mod's check.
                 for p in &mut h.params {
@@ -1253,6 +1283,74 @@ pub fn mark_waits(components: &mut [ComponentSig]) {
         }
         if !changed {
             break;
+        }
+    }
+}
+
+/// The hidden var that keeps a waiting timer's task: `task#` and a hash of the
+/// timer's name, which no var a script writes can be called (T5).
+pub fn timer_task_var(timer: &str) -> String {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in timer.bytes() {
+        h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+    }
+    format!("task#{h:08x}")
+}
+
+/// The function a waiting timer's code is: `<timer>#body`.
+pub fn timer_body_name(timer: &str) -> String {
+    format!("{timer}#body")
+}
+
+/// A timer whose code waits (T5; dec:134-137, 806-808): its code becomes a function
+/// of its own, `<timer>#body`, that the timer's run starts as a task owned by the
+/// component and keeps in a hidden var, `task#…`. While that var holds a task the
+/// timer's runs skip; the task system lets it go when the task ends, however it
+/// ends. The timer's run itself waits for nothing. Run after [`mark_waits`].
+pub fn waiting_timers(components: &mut [ComponentSig]) {
+    for c in components.iter_mut() {
+        if c.is_block() {
+            continue;
+        }
+        let mut added = Vec::new();
+        for (fi, f) in c.fns.iter().enumerate() {
+            let Some(hi) = f.timer else { continue };
+            if !(f.waits || f.wait_at.is_some()) {
+                continue;
+            }
+            let h = &c.handlers[hi];
+            let qualified = timer_body_name(&h.qualified);
+            added.push((
+                fi,
+                FnSig {
+                    name: qualified
+                        .strip_prefix(&format!("{}.", c.name))
+                        .unwrap_or(&qualified)
+                        .to_string(),
+                    qualified,
+                    waits: true,
+                    waits_itself: f.wait_at.is_some(),
+                    timer: None,
+                    ..f.clone()
+                },
+                VarSig {
+                    name: timer_task_var(&h.qualified),
+                    // No text names it: a hover or a rename never finds it.
+                    name_range: TextRange::new(h.event_range.start, h.event_range.start),
+                    ty: Ty::opt(Ty::Task),
+                    audience: Audience::Server,
+                    init: Const::None,
+                    was: Vec::new(),
+                },
+            ));
+        }
+        for (fi, body, var) in added {
+            let run = &mut c.fns[fi];
+            run.waits = false;
+            run.wait_at = None;
+            run.calls = Vec::new();
+            c.fns.push(body);
+            c.vars.push(var);
         }
     }
 }
@@ -1753,11 +1851,53 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             }
                             params.push((pn.text.clone(), ty));
                         }
+                        let synced = e.sync().map(|s| match s.audience.as_deref() {
+                            None => Audience::Public,
+                            Some("owner") => Audience::Owner,
+                            Some(other) => {
+                                out.diagnostics.push(
+                                    Diagnostic::error(
+                                        "P0406",
+                                        s.range,
+                                        format!("`sync({other})` isn't supported for an event by this compiler yet"),
+                                    )
+                                    .help("use `sync` (everyone who can see it) or `sync(owner)`"),
+                                );
+                                Audience::Public
+                            }
+                        });
+                        if let (Some(_), Some(s)) = (synced, e.sync()) {
+                            if sig.is_block() {
+                                out.diagnostics.push(Diagnostic::error(
+                                    "P0406",
+                                    s.range,
+                                    "a block's events stay on the server: a block has no entity players' machines know",
+                                ));
+                            }
+                            // Players' machines know the values, not this world's
+                            // entities or its players' bodies [C9].
+                            for (pn, ty) in &params {
+                                if !synced_value_ok(*ty) {
+                                    out.diagnostics.push(
+                                        Diagnostic::error(
+                                            "P0406",
+                                            nm.range,
+                                            format!(
+                                                "a `sync` event carries values players' machines can read: `{pn}` is {}",
+                                                a_type(cx.prelude, *ty)
+                                            ),
+                                        )
+                                        .help("carry numbers, text, enum cases or places; keep the rest in a `sync var`"),
+                                    );
+                                }
+                            }
+                        }
                         sig.events.push(EventDecl {
                             name: nm.text.clone(),
                             name_range: nm.range,
                             public: e.is_pub(),
                             params,
+                            synced,
                         });
                     }
                 }
@@ -1775,6 +1915,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         name_range: at,
                         public: tr.public || cx.prelude.is_foreign(&tr.name),
                         params: Vec::new(),
+                        synced: None,
                     });
                 }
             }
@@ -1828,7 +1969,14 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 calls,
                                 of_handler: Some(sig.handlers.len()),
                                 ret_range: hs.event_range,
-                                wait_at: None,
+                                // Where the timer's code waits itself, if it does:
+                                // [`waiting_timers`] makes that code a task of its
+                                // own (T5).
+                                wait_at: if sig.is_block() {
+                                    None
+                                } else {
+                                    h.body().and_then(|b| first_wait(b.syntax()))
+                                },
                                 acts: false,
                                 default_of: None,
                                 timer: Some(sig.handlers.len()),
@@ -3300,6 +3448,12 @@ fn var_type_ok(ty: Ty) -> bool {
         },
         _ => false,
     }
+}
+
+/// A value a `sync` event may carry to players' machines [C9]: what a saved
+/// record's field may be, and text.
+fn synced_value_ok(ty: Ty) -> bool {
+    matches!(ty, Ty::Str | Ty::Text) || record_field_ok(ty)
 }
 
 /// What a map's value may be in this compiler: what a saved record's field may be,
@@ -5095,6 +5249,76 @@ fn handler_sig(
         },
         _ => (words, event_name),
     };
+    // `on settings_changed` [dec:71-76] is heard for the component's own settings:
+    // one with none hears nothing.
+    if let [_] = words.as_slice()
+        && event_name == "settings_changed"
+        && sig.settings.is_empty()
+        && prelude.event("settings_changed").is_some()
+    {
+        diags.push(
+            Diagnostic::error(
+                "P0501",
+                range,
+                format!(
+                    "`{component}` has no settings, so `settings_changed` never comes"
+                ),
+            )
+            .help("a component hears it when one of its own `let` settings is tuned, reset, given a new default or cleared"),
+        );
+        return None;
+    }
+    // `on tick` [T5; dec:803, 831-832]: a timer whose interval is one tick, so an
+    // entity's code runs on every tick its entity is in the world.
+    if let ([_], None) = (words.as_slice(), h.interval())
+        && event_name == "tick"
+        && prelude.event("tick").is_none()
+        && sig.events.iter().all(|e| e.name != "tick")
+    {
+        if let Some(p) = h.predicted() {
+            diags.push(predicted_on_wrong_event(p.range, &event_name));
+        }
+        if sig.is_block() {
+            diags.push(
+                Diagnostic::error(
+                    "P0475",
+                    range,
+                    "a block's timers are counted in seconds in this compiler: how long a tick lasts is the world's",
+                )
+                .help("write how often it runs: `on every 0.05s`"),
+            );
+            return None;
+        }
+        if sig.client.is_some() {
+            diags.push(Diagnostic::error(
+                "P0853",
+                range,
+                "client code hears only `on frame` in this compiler, not `on tick`",
+            ));
+            return None;
+        }
+        if let Some(p) = h.params().next() {
+            diags.push(
+                Diagnostic::error("P0506", p.range(), "`on tick` is given nothing")
+                    .help("write `on tick { … }`"),
+            );
+        }
+        return Some(HandlerSig {
+            event: event_name,
+            event_id: BindingId(0),
+            script: None,
+            event_range: range,
+            params: Vec::new(),
+            qualified: format!("{component}.tick"),
+            member_index,
+            predicted: None,
+            action: None,
+            source: None,
+            every: Some("tick".to_string()),
+            block_timer: None,
+            request: None,
+        });
+    }
     // A timer: `on every 0.5s` [T5]. How often is checked with its code.
     if let ([_], Some(how_often)) = (words.as_slice(), h.interval())
         && event_name == "every"

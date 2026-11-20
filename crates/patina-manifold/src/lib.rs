@@ -634,6 +634,18 @@ impl Backend {
         glue.case_sums = input.prelude.case_sums.clone();
         glue.amount_owners = input.amount_owners.to_vec();
         // The mod's events that carry a value whose case sums [rung 13, E4].
+        // The events marked `sync` [C9].
+        glue.synced = input
+            .components
+            .iter()
+            .filter(|c| !c.is_block())
+            .flat_map(|c| {
+                c.events
+                    .iter()
+                    .filter(|e| e.synced.is_some())
+                    .map(move |e| (c.name.clone(), e.name.clone()))
+            })
+            .collect();
         glue.summed_keys = input
             .components
             .iter()
@@ -679,7 +691,8 @@ impl Backend {
         for (ci, c) in input.components.iter().enumerate() {
             // A block's handlers are heard by the block system (below); a brush's
             // stroke is its extender's call, never the engine's event [rung 16].
-            if c.is_block() || c.is_editor() {
+            // Client code's handlers are heard on players' machines (below) [C9].
+            if c.is_block() || c.is_editor() || c.client.is_some() {
                 continue;
             }
             for (hi, h) in c.handlers.iter().enumerate() {
@@ -709,6 +722,11 @@ impl Backend {
                     }
                     None if self.resolved.killed_event.map(|g| g.0) == Some(h.event_id) => {
                         DispatchEvent::Killed
+                    }
+                    None if self.resolved.settings_changed_event.map(|g| g.0)
+                        == Some(h.event_id) =>
+                    {
+                        DispatchEvent::SettingsChanged
                     }
                     // A press without `predicted` is server code: its handler
                     // hears the event its relay raises (below).
@@ -1147,6 +1165,10 @@ impl Backend {
             let f = glue.emit_summed(&mut m)?;
             m.functions.push(f);
         }
+        if calling::calls(&m, glue_ext::EMIT_SYNC) {
+            let f = glue.emit_sync(&mut m)?;
+            m.functions.push(f);
+        }
         // A block's events are raised on its cell [E8].
         if calling::calls(&m, blocks::EMIT_BLOCK) {
             let f = glue.emit_block_fn(&mut m)?;
@@ -1535,6 +1557,21 @@ impl Backend {
             for f in glue.task_runtime(&mut m, state)? {
                 glue::add_once(&mut m, f);
             }
+            // A race of several calls counts, keeps and rewinds its calls' frames
+            // [O4]: only in a mod that has one.
+            let races = [
+                patina_ir::lower::task_rt::PUSHED,
+                patina_ir::lower::task_rt::KEEP_NEXT,
+                patina_ir::lower::task_rt::REWIND,
+            ];
+            if m.functions
+                .iter()
+                .any(|f| races.iter().any(|r| calls(&f.body, r)))
+            {
+                for f in glue.race_runtime(state) {
+                    glue::add_once(&mut m, f);
+                }
+            }
         }
         if spawns {
             // A block's code that starts a task starts it on its cell [E6].
@@ -1867,6 +1904,10 @@ impl Backend {
                         None => 0,
                     },
                     DispatchEvent::Killed => match self.resolved.killed_event {
+                        Some(g) => 1 << g.1,
+                        None => 0,
+                    },
+                    DispatchEvent::SettingsChanged => match self.resolved.settings_changed_event {
                         Some(g) => 1 << g.1,
                         None => 0,
                     },
@@ -2547,6 +2588,76 @@ impl Backend {
             .collect();
         let mut client_systems = Vec::new();
         let mut client_fns: Vec<String> = Vec::new();
+        // Client code's handlers of `sync` events, on the machines the events
+        // reach [C9].
+        let sync_runs: Vec<client::SyncRun<'_>> = input
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.client.is_some() && c.foreign.is_none() && c.is_component())
+            .flat_map(|(ci, c)| c.handlers.iter().map(move |h| (ci, h)))
+            .filter_map(|(ci, h)| {
+                let (comp, ev) = h.script.as_ref()?;
+                let synced = input
+                    .components
+                    .iter()
+                    .find(|x| x.name == *comp)
+                    .and_then(|x| x.event(ev))
+                    .is_some_and(|(_, e)| e.synced.is_some());
+                synced.then(|| client::SyncRun {
+                    component: ci,
+                    handler: h,
+                    reach: reach(input.components, ci),
+                    key: format!("{}:{}.{ev}", input.mod_id, decls::snake(comp)),
+                })
+            })
+            .collect();
+        if !sync_runs.is_empty() {
+            let bit = self
+                .resolved
+                .synced_event
+                .ok_or("this engine delivers no synced events to players' machines")?;
+            let sys = glue.synced_system(&mut m, &sync_runs, &frames, bit.1)?;
+            client_fns.push(sys.name.clone());
+            m.functions.push(sys);
+            let mut read: Vec<u64> = Vec::new();
+            for r in &sync_runs {
+                for &c in &r.reach {
+                    for p in &frames[c].parts {
+                        if decls::part_replicates(&input.components[c], p, &replicated)
+                            || decls::client_vars_part(&input.components[c], p)
+                        {
+                            read.push(type_id(&p.key(input.mod_id)));
+                        }
+                    }
+                }
+            }
+            read.sort_unstable();
+            read.dedup();
+            client_systems.push(SystemDecl {
+                name: client::SYSTEM_SYNCED.into(),
+                read_set: vec![],
+                write_set: vec![],
+                components: read,
+                writes: sync_runs
+                    .iter()
+                    .flat_map(|r| {
+                        let c = &input.components[r.component];
+                        frames[r.component]
+                            .parts
+                            .iter()
+                            .filter(move |p| decls::client_vars_part(c, p))
+                            .map(|p| type_id(&p.key(input.mod_id)))
+                    })
+                    .collect(),
+            });
+            handlers.push(HandlerDecl {
+                system: client::SYSTEM_SYNCED.into(),
+                entity_kinds: 0,
+                host_kinds: 1 << bit.0,
+                scope: None,
+            });
+        }
         if !frame_runs.is_empty() {
             if !self
                 .bundle
@@ -2706,6 +2817,20 @@ impl Backend {
                 predicted: &pred_decls,
                 replicated_settings: &replicated,
                 motion_kinds: &motion_kinds,
+                synced_events: &input
+                    .components
+                    .iter()
+                    .filter(|c| !c.is_block())
+                    .flat_map(|c| {
+                        c.events.iter().filter_map(move |e| {
+                            let audience = match e.synced? {
+                                patina_sema::Audience::Owner => 1,
+                                _ => 0,
+                            };
+                            Some((format!("{}.{}", decls::snake(&c.name), e.name), audience))
+                        })
+                    })
+                    .collect::<Vec<_>>(),
                 requests: &requests
                     .iter()
                     .map(|r| decls::RequestDecl {

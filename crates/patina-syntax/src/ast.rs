@@ -512,6 +512,20 @@ impl<'a> EventMember<'a> {
     pub fn is_pub(self) -> bool {
         self.0.tokens().next().is_some_and(|t| t.text == "pub")
     }
+    /// `sync event`, `sync(owner) event`: its raises reach players' machines too
+    /// [C9].
+    pub fn sync(self) -> Option<SyncSpec> {
+        let node = self.0.node(K::SyncModifier)?;
+        let audience = node
+            .tokens()
+            .filter(|t| t.kind == K::Ident && t.text != "sync")
+            .map(|t| t.text.clone())
+            .next();
+        Some(SyncSpec {
+            range: node.range,
+            audience,
+        })
+    }
 }
 
 impl<'a> FnMember<'a> {

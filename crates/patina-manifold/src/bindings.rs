@@ -338,6 +338,12 @@ pub struct Resolved {
     /// The prelude's `killed` event, heard on the killer's side (E3) [rung 13, spec
     /// 1.9], with its entity-channel bit and its `EntityEvent::Killed` variant.
     pub killed_event: Option<(BindingId, u32, u32)>,
+    /// `on settings_changed`: its binding, its entity-channel bit and its
+    /// `EntityEvent::SettingsChanged` variant [dec:71-76].
+    pub settings_changed_event: Option<(BindingId, u32, u32)>,
+    /// A `sync` event a player's machine heard (`HostEvent::SyncedEvent`, client
+    /// side): its host-channel bit and its variant [C9].
+    pub synced_event: Option<(u32, u32)>,
     /// `HostEvent::ScriptEvent`'s variant index and its kind bit: how a declared
     /// handler hears the mod's own events.
     pub script_event: Option<u32>,
@@ -942,6 +948,36 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         }
         None => None,
     };
+    // The entity's settings changed: tuned, reset, a new default or a cleared
+    // reference [dec:71-76].
+    let settings_changed_event = match prelude.event("settings_changed") {
+        Some(g) => {
+            let target = g.target.as_deref().unwrap_or_default();
+            let (kind, name) = target.split_once('.').ok_or_else(|| {
+                format!("the `settings_changed` event names `{target}`, not a host event")
+            })?;
+            let ev = d.event(kind, name)?;
+            let variant = ev.payload.rsplit("::").next().unwrap_or(&ev.payload);
+            Some((
+                g.id,
+                ev.bit,
+                bundle.schemas.variant("EntityEvent", variant)?.index,
+            ))
+        }
+        None => None,
+    };
+    // A `sync` event heard on a player's machine [C9].
+    let synced_event = match d.event("Entity", "synced") {
+        Ok(ev) => {
+            let variant = ev.payload.rsplit("::").next().unwrap_or(&ev.payload);
+            bundle
+                .schemas
+                .variant("HostEvent", variant)
+                .ok()
+                .map(|v| (ev.bit, v.index))
+        }
+        Err(_) => None,
+    };
     // A drop was picked up, heard on the picker [rung 13, spec 1.9].
     let picked_up_event = match prelude.event("picked_up") {
         Some(g) => {
@@ -1036,6 +1072,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         given_event,
         picked_up_event,
         killed_event,
+        settings_changed_event,
+        synced_event,
         script_event,
         script_event_summed,
         request_event,

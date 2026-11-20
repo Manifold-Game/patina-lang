@@ -255,6 +255,7 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
         diagnostics.push(d);
     }
     patina_sema::items::mark_waits(&mut components);
+    patina_sema::items::waiting_timers(&mut components);
 
     let mut bodies: Vec<(usize, TypedBody, bool)> = Vec::new();
     let sf = ast::SourceFile::cast(&parse.tree).expect("a source file");
@@ -305,6 +306,11 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
                 // A timer's code [T5] is a function its timer runs.
                 Some(fi) if comp.fns[fi].timer.is_some() => {
                     todo.push((BodySyntax::HandlerFn(fi, hs), false));
+                    // Code that waits is a task the run starts [T5].
+                    let body = patina_sema::items::timer_body_name(&h.qualified);
+                    if let Some(bi) = comp.fns.iter().position(|f| f.qualified == body) {
+                        todo.push((BodySyntax::HandlerFn(bi, hs), true));
+                    }
                 }
                 Some(fi) => {
                     todo.push((BodySyntax::HandlerFn(fi, hs), true));

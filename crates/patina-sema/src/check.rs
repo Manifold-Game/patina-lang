@@ -230,10 +230,25 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         params.push(id);
         c.withs.push((id, p.with.clone(), p.with_at));
     }
-    let stmts = match (block, arrow) {
-        (Some(b), _) => c.block(b),
-        (None, Some(v)) => c.arrow(v),
-        (None, None) => Vec::new(),
+    // A timer whose code waits [T5]: its code is the task its run starts
+    // (`<timer>#body`, checked as a function of its own), so the run only starts it.
+    let waiting_timer = match &body {
+        BodySyntax::HandlerFn(i, _) => comp.fns[*i].timer.and_then(|hi| {
+            let timer = &comp.handlers[hi].qualified;
+            let body = crate::items::timer_body_name(timer);
+            let var = crate::items::timer_task_var(timer);
+            Some((
+                comp.fns.iter().position(|f| f.qualified == body)?,
+                comp.vars.iter().position(|v| v.name == var)?,
+            ))
+        }),
+        _ => None,
+    };
+    let stmts = match (waiting_timer, block, arrow) {
+        (Some((f, var)), _, _) => c.timer_start(f, var, syntax_range),
+        (None, Some(b), _) => c.block(b),
+        (None, None, Some(v)) => c.arrow(v),
+        (None, None, None) => Vec::new(),
     };
     let stmts = match timer {
         Some(h) => c.timer_run(h, stmts),
@@ -11020,7 +11035,7 @@ impl Cx<'_> {
             return body;
         }
         let Some(written) = h.interval() else {
-            return body;
+            return self.tick_run(h, body);
         };
         let range = written.range();
         let text = crate::items::site_words(written.0);
@@ -11104,6 +11119,85 @@ impl Cx<'_> {
         }]
     }
 
+    /// `on tick`'s run [T5; dec:803]: a timer whose interval is the shortest the
+    /// engine keeps, one tick (any time above zero shorter than a tick comes to one).
+    fn tick_run(&mut self, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<Stmt> {
+        let range = h.event_range();
+        let Some(runs) = self.cx.prelude.member(Ty::Entity, "timer_runs") else {
+            return body;
+        };
+        let missing = runs
+            .target
+            .is_none()
+            .then(|| "this host has no timers".to_string());
+        vec![Stmt::If {
+            cond: Expr {
+                kind: ExprKind::HostCall {
+                    binding: runs.id,
+                    receiver: Box::new(Expr {
+                        kind: ExprKind::SelfEntity,
+                        ty: Ty::Entity,
+                        range,
+                    }),
+                    args: vec![Expr {
+                        kind: ExprKind::Float(1e-9f64.to_bits()),
+                        ty: Ty::Time,
+                        range,
+                    }],
+                    missing,
+                },
+                ty: Ty::Bool,
+                range,
+            },
+            then: body,
+            otherwise: Vec::new(),
+            range,
+        }]
+    }
+
+    /// A waiting timer's run [T5; dec:806-808]: when the task its code is
+    /// (`func`) is not still running, start it and keep it in the hidden var `var`;
+    /// otherwise this run skips. The task system lets the var go when the task ends.
+    fn timer_start(&mut self, func: usize, var: usize, range: TextRange) -> Vec<Stmt> {
+        let task = self.declare("task#", Ty::Task, false, range, None);
+        let kept = Ty::opt(Ty::Task);
+        let component = self
+            .cx
+            .components
+            .iter()
+            .position(|c| std::ptr::eq(c, self.component))
+            .unwrap_or(0) as u16;
+        let started = Expr {
+            kind: ExprKind::Start {
+                component,
+                func,
+                qualified: self.component.fns[func].qualified.clone(),
+                args: Vec::new(),
+                params: Vec::new(),
+            },
+            ty: Ty::Task,
+            range,
+        };
+        let value = self.coerce(started, kept);
+        vec![Stmt::IfLet {
+            local: task,
+            value: Expr {
+                kind: ExprKind::Var(var),
+                ty: kept,
+                range,
+            },
+            with: Vec::new(),
+            then: Vec::new(),
+            otherwise: vec![Stmt::Assign {
+                place: Place::Var(var),
+                op: None,
+                value,
+                range,
+            }],
+            range,
+        }]
+    }
+
     /// A wait site's source text, spaces collapsed and comments left out: what
     /// names it [M4].
     fn site_text(node: &patina_syntax::SyntaxNode) -> String {
@@ -11126,12 +11220,19 @@ impl Cx<'_> {
         let at = w.keyword().map_or(range, |k| k.range);
         self.may_wait(at, "`wait` pauses here");
         if let Some(limit) = w.at_most() {
+            // `wait until c, at_most: 2min`: `true` if the condition came true, `false`
+            // if time ran out first [T6; dec:509-510]: the race of the two, the
+            // condition first, so a tie is the condition's.
+            if let ast::WaitKind::Until(c) = w.kind() {
+                return self.until_at_most(c, limit, w, range);
+            }
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0908",
                     limit.range(),
-                    "`at_most:` isn't supported by this compiler yet",
+                    "`at_most:` limits a `wait until`: this wait has no time limit of its own",
                 )
+                .help("race it against a time instead: `wait first { … ; 2min => … }`")
             }));
         }
         let (kind, ty, site) = match w.kind() {
@@ -11166,6 +11267,62 @@ impl Cx<'_> {
         Expr {
             kind: ExprKind::Wait(Box::new(Wait { kind, site })),
             ty,
+            range,
+        }
+    }
+
+    /// `wait until c, at_most: t` [T6; dec:509-510]: a race of `until c => true`
+    /// and `t => false`, named by what it says.
+    fn until_at_most(
+        &mut self,
+        c: Option<ast::Expr<'_>>,
+        limit: ast::Expr<'_>,
+        w: ast::WaitExpr<'_>,
+        range: TextRange,
+    ) -> Expr {
+        let cond = match c {
+            Some(c) => self.expr(c, Some(Ty::Bool)),
+            None => error_expr(range),
+        };
+        self.expect(&cond, Ty::Bool, "the condition");
+        let time = self.expr(limit, Some(Ty::Time));
+        if !time.ty.is_error() && time.ty != Ty::Time {
+            let what = self.a(time.ty);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0808",
+                    time.range,
+                    format!("`at_most:` takes a time, but this is {what}"),
+                )
+                .help("say how long to wait at most: `at_most: 2min`")
+            }));
+        }
+        let gives = |b: bool, at: TextRange| {
+            Some(Expr {
+                kind: ExprKind::Bool(b),
+                ty: Ty::Bool,
+                range: at,
+            })
+        };
+        let (cond_at, time_at) = (cond.range, time.range);
+        let arms = vec![
+            RaceArm {
+                trigger: Trigger::Until(cond),
+                stmts: Vec::new(),
+                value: gives(true, cond_at),
+            },
+            RaceArm {
+                trigger: Trigger::Time(time),
+                stmts: Vec::new(),
+                value: gives(false, time_at),
+            },
+        ];
+        Expr {
+            kind: ExprKind::Wait(Box::new(Wait {
+                kind: WaitKind::First(arms),
+                site: Self::site_text(w.syntax()),
+            })),
+            ty: Ty::Bool,
             range,
         }
     }

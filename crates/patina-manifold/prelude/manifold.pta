@@ -677,3 +677,14 @@ host let Clock.now: TimeOfDay = "guest:clock.now"
 // on the world, as `player_joined` is.
 host event dawn() = "World.dawn"
 host event dusk() = "World.dusk"
+
+// ---- Settings tuned while the game runs [dec:71-76; lang-core-3] ------------------
+
+// Why a component's settings changed: tuned in the studio or the console (`edited`),
+// put back to their defaults (`reset`), a new default from a release or a live code
+// edit reaching a placed thing nobody tuned (`new_default`), or a setting cleared
+// because the placed thing it pointed at was destroyed (`cleared`).
+enum SettingsChange { edited, reset, new_default, cleared }
+// The component's settings changed while the game runs, the tick after: its code
+// reads the new values from now on.
+host event settings_changed(why: SettingsChange) = "Entity.settings_changed"

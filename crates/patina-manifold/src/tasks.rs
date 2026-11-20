@@ -625,6 +625,26 @@ impl Glue<'_> {
                         rs.extend(res.results.iter().copied());
                         let r = b.call_fn(&res.qualified, args, &rs);
                         b.assign(status, Expr::Op(l(r[0])));
+                        // A waiting timer's task that ended, however it ended,
+                        // lets its timer run again: its hidden var is let go [T5].
+                        if let Some(slot) = timer_task_slot(&frames[res.component], &res.qualified)
+                        {
+                            let ended = b.bin32(BinOp::Ne, l(r[0]), i32c(1));
+                            b.if_(l(ended), |b| {
+                                let frame = b.load(
+                                    MemTy::I32,
+                                    l(ctx),
+                                    patina_ir::lower::ctx_offset(res.component as u16),
+                                );
+                                b.store(MemTy::I64, l(frame), slot.offset, i64c(0));
+                                if let Some(dirty) = frames[res.component].layout.dirty {
+                                    let word = b.load(MemTy::I64, l(frame), dirty);
+                                    let bit = patina_ir::frame::FrameLayout::dirty_bit(slot.var);
+                                    let word = b.bin64(BinOp::Or, l(word), i64c(bit as i64));
+                                    b.store(MemTy::I64, l(frame), dirty, l(word));
+                                }
+                            });
+                        }
                         Self::flush_frames(b, ctx);
                         b.emit(Inst::Call {
                             callee: io.leave.clone(),
@@ -1056,6 +1076,13 @@ impl Glue<'_> {
             .ok()
             .map(|v| v.index)
             .filter(|e| variants.contains(e));
+        // The sun came up or went down (`Dawn { space }`, `Dusk { space }`): heard
+        // on that space's world carrier [A8; lang-core-3].
+        let suns: Vec<u32> = ["Dawn", "Dusk"]
+            .iter()
+            .filter_map(|n| schemas.variant("HostEvent", n).ok().map(|v| v.index))
+            .filter(|v| variants.contains(v))
+            .collect();
         // A player joined or left a team: heard on the carrier of the realm the
         // player is in [Q4; rung 13].
         let teams: Vec<u32> = variants
@@ -1077,9 +1104,12 @@ impl Glue<'_> {
                     .contains(&crate::decls::snake(&frames[d.component].component.name))
         };
         let realm_joined = dispatches.iter().any(in_realm);
-        let on_world = dispatches
-            .iter()
-            .any(|d| Some(d.variant) != entered && !teams.contains(&d.variant) && !in_realm(d));
+        let on_world = dispatches.iter().any(|d| {
+            Some(d.variant) != entered
+                && !teams.contains(&d.variant)
+                && !suns.contains(&d.variant)
+                && !in_realm(d)
+        });
         if !teams.is_empty() || realm_joined {
             out.push(self.realm_carrier_fn(m)?);
         }
@@ -1241,6 +1271,71 @@ impl Glue<'_> {
                             b.un(UnOp::Eqz, ValTy::I32, l(is_team))
                         });
                         let joined_guard = match (joined_guard, team_guard) {
+                            (Some(a), Some(t)) => Some(b.bin32(BinOp::And, l(a), l(t))),
+                            (a, t) => a.or(t),
+                        };
+                        // Dawn and dusk: built only where a handler hears one.
+                        let sun_guard = (!suns.is_empty()).then(|| {
+                            let is_sun = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                            for &sv in &suns {
+                                let is = b.bin32(BinOp::Eq, l(tag), i32c(sv as i32));
+                                b.assign(
+                                    is_sun,
+                                    Expr::Bin(BinOp::Or, ValTy::I32, l(is_sun), l(is)),
+                                );
+                            }
+                            b.if_(l(is_sun), |b| {
+                                let space = read_varint(b, p);
+                                let high = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                                let rt = b.bin64(BinOp::Ne, l(space), i64c(0));
+                                b.if_(l(rt), |b| b.assign(high, Expr::Op(i64c(1))));
+                                let cr = Self::alloc(b, self.types.size(&carrier_ret).max(16), 8);
+                                let mut args = fill(
+                                    vec![i32c(world_case as i32), l(high), l(space)],
+                                    &scope_flat,
+                                );
+                                args.push(l(cr));
+                                if let Err(e) = self.checked_read(&carrier_sig, &args, b) {
+                                    inner = Err(e);
+                                }
+                                b.emit(Inst::Call {
+                                    callee: carrier.clone(),
+                                    args,
+                                    results: vec![],
+                                });
+                                let has = b.load(MemTy::U8, l(cr), 0);
+                                b.if_(l(has), |b| {
+                                    let target = b.load(MemTy::I64, l(cr), cpo);
+                                    let tid = b.call_fn(
+                                        crate::world::CARRIER_ID,
+                                        vec![l(target)],
+                                        &[ValTy::I64],
+                                    )[0];
+                                    for d in dispatches.iter().filter(|d| suns.contains(&d.variant))
+                                    {
+                                        let is = b.bin32(BinOp::Eq, l(tag), i32c(d.variant as i32));
+                                        b.if_(l(is), |b| {
+                                            b.call_fn(
+                                                &world_dispatch_name(&frames[d.component], d),
+                                                vec![
+                                                    l(handle),
+                                                    l(target),
+                                                    l(tid),
+                                                    i64c(0),
+                                                    i64c(0),
+                                                    i64c(0),
+                                                    i64c(0),
+                                                    i64c(0),
+                                                ],
+                                                &[],
+                                            );
+                                        });
+                                    }
+                                });
+                            });
+                            b.un(UnOp::Eqz, ValTy::I32, l(is_sun))
+                        });
+                        let joined_guard = match (joined_guard, sun_guard) {
                             (Some(a), Some(t)) => Some(b.bin32(BinOp::And, l(a), l(t))),
                             (a, t) => a.or(t),
                         };
@@ -2032,4 +2127,132 @@ pub fn resumable_params(f: &patina_sema::FnSig) -> Vec<ValTy> {
         out.extend(flat(p.ty));
     }
     out
+}
+
+/// The slot of the hidden var a waiting timer keeps its task in, when `qualified`
+/// is that task's function (`<timer>#body`) [T5].
+pub(crate) fn timer_task_slot(
+    frame: &Frame<'_>,
+    qualified: &str,
+) -> Option<patina_ir::frame::Slot> {
+    let timer = qualified.strip_suffix("#body")?;
+    let c = frame.component;
+    c.handlers
+        .iter()
+        .find(|h| h.qualified == timer && h.every.is_some())?;
+    let name = patina_sema::items::timer_task_var(timer);
+    let var = c.vars.iter().position(|v| v.name == name)?;
+    Some(frame.layout.var(var))
+}
+
+impl Glue<'_> {
+    /// What a race of several calls asks of the task runtime [O4]: how many frames
+    /// were pushed, keeping the next `n` frames to resume, and rewinding the last
+    /// `n` pushed to be resumed next (before the rest).
+    pub fn race_runtime(&self, state: GlobalId) -> Vec<Function> {
+        let mut out = Vec::new();
+
+        // pushed() -> i32
+        let mut b = FnBuilder::new(task_rt::PUSHED, vec![], vec![ValTy::I32]);
+        let s = st(&mut b, state);
+        let n = b.load(MemTy::I32, l(s), 16);
+        b.ret(vec![l(n)]);
+        out.push(b.finish());
+
+        // keep_next(n): the next n frames to resume, pushed again innermost first.
+        let mut b = FnBuilder::new(task_rt::KEEP_NEXT, vec![ValTy::I32], vec![]);
+        let s = st(&mut b, state);
+        let depth = b.load(MemTy::I32, l(s), 8);
+        let count = b.load(MemTy::I32, l(s), 4);
+        let base = b.load(MemTy::I32, l(s), 0);
+        let end = b.bin32(BinOp::Add, l(depth), l(b.param(0)));
+        let end = b.set(ValTy::I32, Expr::Op(l(end)));
+        let over = b.bin32(BinOp::GtS, l(end), l(count));
+        b.if_(l(over), |b| b.assign(end, Expr::Op(l(count))));
+        let i = b.set(ValTy::I32, Expr::Op(l(end)));
+        b.loop_(|b| {
+            b.assign(i, Expr::Bin(BinOp::Sub, ValTy::I32, l(i), i32c(1)));
+            let done = b.bin32(BinOp::LtS, l(i), l(depth));
+            b.emit(Inst::BrIf(l(done), 1));
+            let off = b.bin32(BinOp::Mul, l(i), i32c(FRAME));
+            let e = b.bin32(BinOp::Add, l(base), l(off));
+            let f = b.load(MemTy::I32, l(e), 0);
+            let site = b.load(MemTy::I32, l(e), 4);
+            let lay = b.load(MemTy::I64, l(e), 8);
+            let p = b.load(MemTy::I32, l(e), 16);
+            let n = b.load(MemTy::I32, l(e), 20);
+            b.call_fn(
+                task_rt::PUSH_FRAME,
+                vec![l(f), l(site), l(lay), l(p), l(n)],
+                &[],
+            );
+            b.emit(Inst::Br(0));
+        });
+        b.store(MemTy::I32, l(s), 8, l(end));
+        b.ret(vec![]);
+        out.push(b.finish());
+
+        // rewind(n): the last n frames pushed (innermost first) are the next to
+        // resume (outermost first), before the frames still to resume.
+        let mut b = FnBuilder::new(task_rt::REWIND, vec![ValTy::I32], vec![]);
+        let s = st(&mut b, state);
+        let pushed = b.load(MemTy::I32, l(s), 16);
+        let n = b.set(ValTy::I32, Expr::Op(l(b.param(0))));
+        let over = b.bin32(BinOp::GtS, l(n), l(pushed));
+        b.if_(l(over), |b| b.assign(n, Expr::Op(l(pushed))));
+        let depth = b.load(MemTy::I32, l(s), 8);
+        let count = b.load(MemTy::I32, l(s), 4);
+        let rest = b.bin32(BinOp::Sub, l(count), l(depth));
+        let rest = b.set(ValTy::I32, Expr::Op(l(rest)));
+        let neg = b.bin32(BinOp::LtS, l(rest), i32c(0));
+        b.if_(l(neg), |b| b.assign(rest, Expr::Op(i32c(0))));
+        let total = b.bin32(BinOp::Add, l(n), l(rest));
+        let bytes = b.bin32(BinOp::Mul, l(total), i32c(FRAME));
+        let bytes = b.bin32(BinOp::Add, l(bytes), i32c(8));
+        let fresh = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(bytes), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let pbase = b.load(MemTy::I32, l(s), 12);
+        let base = b.load(MemTy::I32, l(s), 0);
+        // The rewound frames, outermost (the last pushed) first.
+        let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(k), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let from = b.bin32(BinOp::Sub, l(pushed), i32c(1));
+            let from = b.bin32(BinOp::Sub, l(from), l(k));
+            let off = b.bin32(BinOp::Mul, l(from), i32c(FRAME));
+            let src = b.bin32(BinOp::Add, l(pbase), l(off));
+            let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
+            let dst = b.bin32(BinOp::Add, l(fresh), l(off));
+            b.emit(Inst::Copy {
+                dst: l(dst),
+                src: l(src),
+                len: i32c(FRAME),
+            });
+            b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        // Then the frames still to resume, as they were.
+        let off = b.bin32(BinOp::Mul, l(depth), i32c(FRAME));
+        let src = b.bin32(BinOp::Add, l(base), l(off));
+        let off = b.bin32(BinOp::Mul, l(n), i32c(FRAME));
+        let dst = b.bin32(BinOp::Add, l(fresh), l(off));
+        let len = b.bin32(BinOp::Mul, l(rest), i32c(FRAME));
+        b.emit(Inst::Copy {
+            dst: l(dst),
+            src: l(src),
+            len: l(len),
+        });
+        b.store(MemTy::I32, l(s), 0, l(fresh));
+        b.store(MemTy::I32, l(s), 4, l(total));
+        b.store(MemTy::I32, l(s), 8, i32c(0));
+        let left = b.bin32(BinOp::Sub, l(pushed), l(n));
+        b.store(MemTy::I32, l(s), 16, l(left));
+        b.ret(vec![]);
+        out.push(b.finish());
+        out
+    }
 }

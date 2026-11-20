@@ -71,6 +71,14 @@ pub enum Hidden {
     /// and whether it waits every tick.
     RaceAt(u32),
     RaceEvery(u32),
+    /// A `wait first` racing two calls or more [O4]: for its call arm `a`, the
+    /// tick the call's wait is due (-1 for none), whether it waits on anything
+    /// else (every tick, a watch, an event), where its frames are among the race's
+    /// paused calls on the task's stack (-1: not paused), and how many they are.
+    RaceCallAt(u32, u32),
+    RaceCallEvery(u32, u32),
+    RaceCallPos(u32, u32),
+    RaceCallFrames(u32, u32),
 }
 
 /// The compiler-made values every body has, waiting or not.
@@ -716,6 +724,10 @@ impl Walk<'_> {
                 WaitKind::First(arms) => {
                     let k = e.range.start;
                     let mut extra = Vec::new();
+                    let calls = arms
+                        .iter()
+                        .filter(|a| matches!(a.trigger, Trigger::Call(_)))
+                        .count();
                     for (a, arm) in arms.iter().enumerate() {
                         match &arm.trigger {
                             Trigger::Time(x) => {
@@ -728,8 +740,16 @@ impl Walk<'_> {
                                         self.expr(x);
                                     }
                                 }
-                                extra.push(Live::Hidden(Hidden::RaceAt(k)));
-                                extra.push(Live::Hidden(Hidden::RaceEvery(k)));
+                                if calls > 1 {
+                                    let a = a as u32;
+                                    extra.push(Live::Hidden(Hidden::RaceCallAt(k, a)));
+                                    extra.push(Live::Hidden(Hidden::RaceCallEvery(k, a)));
+                                    extra.push(Live::Hidden(Hidden::RaceCallPos(k, a)));
+                                    extra.push(Live::Hidden(Hidden::RaceCallFrames(k, a)));
+                                } else {
+                                    extra.push(Live::Hidden(Hidden::RaceAt(k)));
+                                    extra.push(Live::Hidden(Hidden::RaceEvery(k)));
+                                }
                             }
                             Trigger::Until(_) => {}
                         }
@@ -942,6 +962,10 @@ pub fn analyze(body: &TypedBody, names: &Names) -> Analysis {
                 Live::Hidden(Hidden::RaceDue(_, a)) => format!("race arm {a}:due;"),
                 Live::Hidden(Hidden::RaceAt(_)) => "race call:due;".to_string(),
                 Live::Hidden(Hidden::RaceEvery(_)) => "race call:every tick;".to_string(),
+                Live::Hidden(Hidden::RaceCallAt(_, a)) => format!("race call {a}:due;"),
+                Live::Hidden(Hidden::RaceCallEvery(_, a)) => format!("race call {a}:every tick;"),
+                Live::Hidden(Hidden::RaceCallPos(_, a)) => format!("race call {a}:place;"),
+                Live::Hidden(Hidden::RaceCallFrames(_, a)) => format!("race call {a}:frames;"),
             };
             h = fnv1a(text.as_bytes(), h);
         }

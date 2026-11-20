@@ -884,8 +884,21 @@ impl Parser {
         self.finish();
     }
 
+    /// `sync event` or `sync(owner) event` ahead: an event its raises send to
+    /// players' machines too [C9].
+    fn sync_event_ahead(&mut self) -> bool {
+        if !self.at("sync") {
+            return false;
+        }
+        match self.peek_nth(1).map(|t| t.text.clone()).as_deref() {
+            Some("event") => true,
+            Some("(") => self.peek_nth(4).is_some_and(|t| t.text == "event"),
+            _ => false,
+        }
+    }
+
     fn member(&mut self) {
-        if self.at("sync") || self.at("var") {
+        if (self.at("sync") || self.at("var")) && !self.sync_event_ahead() {
             self.var_member();
         } else if self.at("let") {
             self.setting();
@@ -905,11 +918,18 @@ impl Parser {
             self.end_of_statement();
             self.finish();
         } else if self.at("event")
-            || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "event"))
+            || self.sync_event_ahead()
+            || (self.at("pub")
+                && self
+                    .peek_nth(1)
+                    .is_some_and(|t| t.text == "event" || t.text == "sync"))
         {
             self.start(K::EventMember);
             self.eat("pub");
-            self.bump();
+            if self.at("sync") {
+                self.sync_modifier();
+            }
+            self.expect("event");
             self.declared_name();
             if self.at("(") {
                 self.param_list();
@@ -1081,23 +1101,28 @@ impl Parser {
         self.finish();
     }
 
+    /// `sync`, `sync(owner)`: who a var's value, or an event, reaches [C4, C9].
+    fn sync_modifier(&mut self) {
+        self.start(K::SyncModifier);
+        self.bump();
+        if self.eat("(") {
+            if self.at_kind(K::Ident) {
+                self.bump();
+            } else {
+                let found = self.found();
+                self.error_here(format!(
+                    "expected who sees it inside `sync(…)` (`owner`, `viewers` or a component), found {found}"
+                ));
+            }
+            self.expect(")");
+        }
+        self.finish();
+    }
+
     fn var_member(&mut self) {
         self.start(K::VarMember);
         if self.at("sync") {
-            self.start(K::SyncModifier);
-            self.bump();
-            if self.eat("(") {
-                if self.at_kind(K::Ident) {
-                    self.bump();
-                } else {
-                    let found = self.found();
-                    self.error_here(format!(
-                        "expected who sees it inside `sync(…)` (`owner`, `viewers` or a component), found {found}"
-                    ));
-                }
-                self.expect(")");
-            }
-            self.finish();
+            self.sync_modifier();
         }
         self.expect("var");
         self.declared_name();
