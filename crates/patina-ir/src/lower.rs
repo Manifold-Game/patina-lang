@@ -6976,6 +6976,18 @@ impl Lw<'_> {
         self.emit(Inst::Set(p, Expr::Op(Operand::Local(next))));
     }
 
+    /// A plain (not zigzag) varint at `p`, advancing `p`: a length.
+    fn varint_in_plain(&mut self, p: Local) -> Operand {
+        let (v, next) = (self.temp(ValTy::I64), self.temp(ValTy::I32));
+        self.emit(Inst::Call {
+            callee: Callee::Func(VARINT_READ.into()),
+            args: vec![Operand::Local(p)],
+            results: vec![v, next],
+        });
+        self.emit(Inst::Set(p, Expr::Op(Operand::Local(next))));
+        Operand::Local(v)
+    }
+
     fn varint_in(&mut self, p: Local) -> Operand {
         let (v, next) = (self.temp(ValTy::I64), self.temp(ValTy::I32));
         self.emit(Inst::Call {
@@ -7181,8 +7193,15 @@ impl Lw<'_> {
                     ));
                     k += 1;
                 }
+                Piece::List(item) => {
+                    self.decode_list(item, ls[k], ls[k + 1], p);
+                    k += 2;
+                }
                 Piece::Str => {
-                    let n = self.varint_in(p);
+                    // Its length as the encoder wrote it: a plain varint, as
+                    // postcard writes one (lang-core-2 found it read unzigzagged,
+                    // which halved every string kept across a wait).
+                    let n = self.varint_in_plain(p);
                     let n32 = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, n));
                     self.emit(Inst::Set(ls[k], Expr::Op(Operand::Local(p))));
                     self.emit(Inst::Set(ls[k + 1], Expr::Op(n32.clone())));
