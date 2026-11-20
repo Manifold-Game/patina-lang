@@ -805,3 +805,208 @@ fn a_gizmo_is_offered_its_settings_not_its_state() {
     }
     assert_eq!(c.stop(), 0);
 }
+
+/// blocks-1's names as built [B1, B3, B6, B7]: a block hears its placement, its break
+/// and its neighbours by their short names, and nothing an entity hears; a block read
+/// `as:` a type completes and hovers its definition's properties; `world.block_at`
+/// shows both its forms and `as: @` offers block types; the new world calls show
+/// their defaults, and the binding `block_as` is never offered by that name.
+#[test]
+fn a_blocks_events_and_a_block_read_as_a_type_complete_and_hover() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("blocks-1-names");
+    let m = dir.join("patina-crops");
+    copy_test_mod("patina-crops", &m);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let w = c.open(&m.join("scripts/watcher.pta"));
+    c.drain();
+    let d = c.diagnostics(&w);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let original = c.text(&w).to_string();
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+
+    // Hover: a property of a block read as a type, the read, and a drop.
+    let h = md(&c.hover(&w, c.pos(&w, "bloom.stage", 0, 8)));
+    assert!(h.contains("let @patina-crops:nightbloom.stage: int"), "{h}");
+    assert!(h.contains("from 0 to 4"), "{h}");
+    let h = md(&c.hover(&w, c.pos(&w, "world.block_at(at, as:", 0, 8)));
+    assert!(
+        h.contains("fn World.block_at(at: BlockPos, as: Block)"),
+        "{h}"
+    );
+    let h = md(&c.hover(&w, c.pos(&w, "world.drop", 0, 8)));
+    assert!(
+        h.contains("fn World.drop(stack: ItemStack, at: BlockPos)"),
+        "{h}"
+    );
+
+    // Events after `on`: a block's, by their short names.
+    edit(&mut c, &w, "    on broken {", "    on \n\n    on broken {");
+    let got = labels(&c.completion(&w, after(&c, &w, "    on ")));
+    for want in ["placed", "broken", "neighbour_changed", "use", "catch_up"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    for refused in ["touch", "given", "Block.placed", "brain.activity_changed"] {
+        assert!(
+            !got.contains(&refused.to_string()),
+            "`{refused}` among {got:?}"
+        );
+    }
+
+    // A block read as a type: its definition's properties.
+    c.change(&w, &original);
+    edit(
+        &mut c,
+        &w,
+        "            if bloom.stage == 0",
+        "            bloom.\n            if bloom.stage == 0",
+    );
+    let items = c.completion(&w, after(&c, &w, "            bloom."));
+    let stage = items.iter().find(|i| i["label"] == "stage");
+    let stage = stage.unwrap_or_else(|| panic!("{items:#?}"));
+    assert_eq!(
+        stage["detail"], "let @patina-crops:nightbloom.stage: int",
+        "{stage:#}"
+    );
+
+    // The world's calls: the new ones with their defaults, `block_as` not by that name.
+    edit(&mut c, &w, "            bloom.\n", "            world.\n");
+    let items = c.completion(&w, after(&c, &w, "            world."));
+    let got = labels(&items);
+    for want in ["can_edit", "break_block", "drop", "block_at"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    assert!(!got.contains(&"block_as".to_string()), "{got:?}");
+    let detail = |name: &str| {
+        items
+            .iter()
+            .find(|i| i["label"] == name)
+            .map(|i| i["detail"].clone())
+    };
+    assert_eq!(
+        detail("can_edit").unwrap(),
+        "fn World.can_edit(at: BlockPos, by: Player? = none) -> bool"
+    );
+    assert_eq!(
+        detail("break_block").unwrap(),
+        "fn World.break_block(at: BlockPos, drops: bool = true) fails EditError"
+    );
+
+    // `world.block_at`'s two forms: `as:` picks the second, whose `@` is a block type.
+    edit(
+        &mut c,
+        &w,
+        "            world.\n",
+        "            let x = world.block_at(at, as: @patina-crops:)\n",
+    );
+    let s = c.signature(&w, after(&c, &w, "world.block_at(at, as: "));
+    assert_eq!(
+        s["signatures"][0]["label"], "fn World.block_at(at: BlockPos) -> Block?",
+        "{s:#}"
+    );
+    assert_eq!(
+        s["signatures"][1]["label"], "fn World.block_at(at: BlockPos, as: Block) -> Block?",
+        "{s:#}"
+    );
+    assert_eq!(s["activeSignature"], 1, "{s:#}");
+    assert_eq!(s["activeParameter"], 1, "{s:#}");
+    let got = labels(&c.completion(&w, after(&c, &w, "as: @patina-crops:")));
+    assert!(
+        got.contains(&"patina-crops:nightbloom".to_string()),
+        "{got:?}"
+    );
+    assert!(
+        !got.contains(&"patina-crops:night_petal".to_string()),
+        "an item is no block: {got:?}"
+    );
+    assert_eq!(c.stop(), 0);
+}
+
+/// creatures-1's names as built [H6, H7]: a brain's members (`keep_awake` is set,
+/// never read: `host set`), and its events heard through the component's
+/// `needs brain: Brain`, never by the prelude's `Brain.` name.
+#[test]
+fn a_brains_members_and_events_complete_and_hover() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("creatures-1-names");
+    let m = dir.join("patina-magpie");
+    copy_test_mod("patina-magpie", &m);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let p = c.open(&m.join("scripts/magpie.pta"));
+    c.drain();
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+    edit(
+        &mut c,
+        &p,
+        "    event hid(kind: Item)",
+        "    on brain.activity_changed(from: Activity?, to: Activity?) {\n        if brain.activity == @patina-magpie:steal {\n            brain.keep_awake = true\n        }\n    }\n\n    event hid(kind: Item)",
+    );
+    let d = c.diagnostics(&p);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let original = c.text(&p).to_string();
+
+    // Hover: the member set and never read, a member read, the event.
+    let h = md(&c.hover(&p, c.pos(&p, "brain.keep_awake", 0, 8)));
+    assert!(h.contains("set Brain.keep_awake: bool"), "{h}");
+    let h = md(&c.hover(&p, c.pos(&p, "brain.activity ==", 0, 8)));
+    assert!(h.contains("let Brain.activity: Activity?"), "{h}");
+    let h = md(&c.hover(&p, c.pos(&p, "brain.activity_changed", 0, 8)));
+    assert!(
+        h.contains("event Brain.activity_changed(from: Activity?, to: Activity?)"),
+        "{h}"
+    );
+
+    // Events after `on`: the brain's through the need, the entity's, no block's.
+    edit(
+        &mut c,
+        &p,
+        "    event hid(kind: Item)",
+        "    on \n\n    event hid(kind: Item)",
+    );
+    let got = labels(&c.completion(&p, after(&c, &p, "    on ")));
+    for want in [
+        "brain.activity_changed",
+        "brain.target_changed",
+        "given",
+        "use",
+    ] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    for refused in [
+        "Brain.activity_changed",
+        "PathFollower.arrived",
+        "placed",
+        "Block.placed",
+    ] {
+        assert!(
+            !got.contains(&refused.to_string()),
+            "`{refused}` among {got:?}"
+        );
+    }
+
+    // A brain's members: read, set, and the memories.
+    c.change(&p, &original);
+    edit(
+        &mut c,
+        &p,
+        "        nest.put_or_drop(stack)",
+        "        brain.\n        nest.put_or_drop(stack)",
+    );
+    let items = c.completion(&p, after(&c, &p, "        brain."));
+    let got = labels(&items);
+    for want in [
+        "activity",
+        "target",
+        "keep_awake",
+        "remember",
+        "recall",
+        "forget",
+    ] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    let keep = items.iter().find(|i| i["label"] == "keep_awake").unwrap();
+    assert_eq!(keep["detail"], "set Brain.keep_awake: bool", "{keep:#}");
+    let target = items.iter().find(|i| i["label"] == "target").unwrap();
+    assert_eq!(target["detail"], "let Brain.target: Entity?", "{target:#}");
+    assert_eq!(c.stop(), 0);
+}

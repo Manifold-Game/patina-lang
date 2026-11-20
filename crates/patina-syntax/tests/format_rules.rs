@@ -752,3 +752,28 @@ fn a_gizmos_handle_and_directions_format() {
     );
     assert_eq!(format(&got).unwrap(), got);
 }
+
+/// blocks-1's names [B1, B3, B6, B7]: a block's events and their values, a block read
+/// `as:` a type and its property, and the new world calls, spaced as any handler,
+/// call and member are.
+#[test]
+fn a_blocks_events_and_world_calls_format() {
+    fmt(
+        "block Watcher{\n    on placed( by:Player? ) {\n        block.seen = 1\n    }\n\n    on neighbour_changed(at:BlockPos,was:Block ,now:Block, by: Player?) {\n        if let bloom = world.block_at( at,as:@m:bloom ) {\n            if bloom.stage==0 { block.seen = 3 }\n        }\n        if world.can_edit(at , by:by) {\n            world.break_block( at, drops:false ) ?? return\n        }\n    }\n\n    on broken {\n        world.drop( ItemStack.mint(@m:petal, count: 1, reason: \"broken\"),at:block.position )\n    }\n}\n",
+        "block Watcher {\n    on placed(by: Player?) {\n        block.seen = 1\n    }\n\n    on neighbour_changed(at: BlockPos, was: Block, now: Block, by: Player?) {\n        if let bloom = world.block_at(at, as: @m:bloom) {\n            if bloom.stage == 0 { block.seen = 3 }\n        }\n        if world.can_edit(at, by: by) {\n            world.break_block(at, drops: false) ?? return\n        }\n    }\n\n    on broken {\n        world.drop(ItemStack.mint(@m:petal, count: 1, reason: \"broken\"), at: block.position)\n    }\n}\n",
+    );
+}
+
+/// creatures-1's names [H6, H7]: a brain's events heard through the need, a member
+/// set (`host set`, as the prelude declares one), memories of a list and a tick.
+#[test]
+fn a_brains_events_members_and_host_set_format() {
+    fmt(
+        "component Magpie {\n    needs brain:Brain\n\n    on brain.activity_changed(from:Activity? ,to: Activity?) {\n        if to==@game:steal { brain.keep_awake=true }\n    }\n\n    on brain.target_changed( from: Entity?, to: Entity? ) {\n        brain.remember(@game:flock , value:[ entity ])\n        brain.remember( @game:seen, value: 2s )\n    }\n}\n",
+        "component Magpie {\n    needs brain: Brain\n\n    on brain.activity_changed(from: Activity?, to: Activity?) {\n        if to == @game:steal { brain.keep_awake = true }\n    }\n\n    on brain.target_changed(from: Entity?, to: Entity?) {\n        brain.remember(@game:flock, value: [entity])\n        brain.remember(@game:seen, value: 2s)\n    }\n}\n",
+    );
+    fmt(
+        "host  set Brain.keep_awake : bool=\"Brain.keep_awake\"\nhost type Activity: asset( activity )\n",
+        "host set Brain.keep_awake: bool = \"Brain.keep_awake\"\nhost type Activity: asset(activity)\n",
+    );
+}

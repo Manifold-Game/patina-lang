@@ -536,10 +536,20 @@ fn expr_sig(
                 .chain(&a.prelude.globals)
                 .find(|m| m.id == *binding);
             match m {
+                // `world.block_at(p, as: @kind)` is written as `block_at`, its answer
+                // typed by the kind [B6; blocks-1].
+                Some(m) if m.name == BLOCK_AS => {
+                    let mut written = m.clone();
+                    written.name = "block_at".into();
+                    written.result = e.ty;
+                    (Some(host_sig(&written, &cx)), Some(m.doc.clone()))
+                }
                 Some(m) => (Some(host_sig(m, &cx)), Some(m.doc.clone())),
                 None => (None, None),
             }
         }
+        // `soil.moisture`: a property of a block read as a type [B6; blocks-1].
+        ExprKind::BlockOf { key, name, .. } => block_of_sig(a, key, name, e.ty),
         ExprKind::TraitCall {
             trait_id, method, ..
         } => {
@@ -945,7 +955,82 @@ pub(crate) fn fn_sig(c: &ComponentSig, f: &FnSig, cx: &dyn Names) -> String {
     s
 }
 
-pub(crate) fn host_sig(m: &patina_sema::prelude::HostMember, cx: &dyn Names) -> String {
+/// The binding `world.block_at(p, as: @kind)` reaches: it is written `block_at`, so
+/// completion offers that name alone and hover and signature help say it so [B6;
+/// blocks-1].
+pub(crate) const BLOCK_AS: &str = "block_as";
+
+/// What a property of a block read as a type is (`soil.moisture`): its type and range
+/// from the kind's definition, the mod's own or a dependency's [B6; blocks-1].
+pub(crate) fn block_of_sig(
+    a: &Analysis,
+    key: &str,
+    name: &str,
+    ty: Ty,
+) -> (Option<String>, Option<String>) {
+    let cx = a.names();
+    let sig = format!("let @{key}.{name}: {}", ty.name(&cx));
+    let Some(def) = a.assets.block_def(key) else {
+        return (Some(sig), None);
+    };
+    let range = match def
+        .properties
+        .iter()
+        .find(|p| p.name == name)
+        .map(|p| &p.kind)
+    {
+        Some(patina_sema::blocks::PropKind::Int { min, max }) => format!(", from {min} to {max}"),
+        _ => String::new(),
+    };
+    (
+        Some(sig),
+        Some(format!(
+            "A property of `@{key}`{range}, as its definition gives it ({}). It reads as the cell held it when `world.block_at(p, as:)` read it: a read value, not the block.",
+            def.file_name()
+        )),
+    )
+}
+
+/// A host parameter's default as the prelude writes it (`none`, `true`, `.chat`), when
+/// it has one: a call may leave the parameter out [blocks-1: `by: Player? = none`,
+/// `drops: bool = true`].
+pub(crate) fn default_text(
+    prelude: &patina_sema::HostPrelude,
+    p: &patina_sema::prelude::ParamSig,
+) -> Option<String> {
+    use patina_sema::items::Const;
+    Some(match p.default.as_ref()? {
+        Const::None => "none".into(),
+        Const::Bool(b) => b.to_string(),
+        Const::Int(i) => i.to_string(),
+        Const::Enum(e, c) => format!(
+            ".{}",
+            prelude.enums.get(*e as usize)?.cases.get(*c as usize)?
+        ),
+        Const::Case(c) => match p.ty {
+            Ty::Payload(pl) => format!(".{}", pl.cases.get(*c as usize)?.0),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// A host parameter as a signature writes it: `by: Player? = none`.
+pub(crate) fn host_param(
+    prelude: &patina_sema::HostPrelude,
+    p: &patina_sema::prelude::ParamSig,
+    cx: &dyn Names,
+) -> String {
+    match default_text(prelude, p) {
+        Some(d) => format!("{}: {} = {d}", p.name, p.ty.name(cx)),
+        None => format!("{}: {}", p.name, p.ty.name(cx)),
+    }
+}
+
+pub(crate) fn host_sig(
+    m: &patina_sema::prelude::HostMember,
+    cx: &patina_sema::CheckCx<'_>,
+) -> String {
     let on = match m.receiver {
         Ty::Unit => String::new(),
         r => format!("{}.", r.name(cx)),
@@ -962,7 +1047,7 @@ pub(crate) fn host_sig(m: &patina_sema::prelude::HostMember, cx: &dyn Names) -> 
             let params: Vec<String> = m
                 .params
                 .iter()
-                .map(|p| format!("{}: {}", p.name, p.ty.name(cx)))
+                .map(|p| host_param(cx.prelude, p, cx))
                 .collect();
             let mut s = format!("fn {on}{}({})", m.name, params.join(", "));
             if m.result != Ty::Unit {

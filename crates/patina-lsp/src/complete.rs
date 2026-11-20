@@ -282,6 +282,24 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
             let ops = nav::map_ops(&ty.name(&cx), &kv.0.name(&cx), &kv.1.name(&cx));
             out.extend(ops.into_iter().map(op_item));
         }
+        // A block read as a type (`world.block_at(p, as: @base:farmland)`): the
+        // properties its definition gives it, as the checker types them (a property
+        // that names its values isn't built, P0463) [B6; blocks-1].
+        Ty::BlockState(key) => {
+            if let Some(def) = a.assets.block_def(&key) {
+                for p in &def.properties {
+                    let pty = match p.kind {
+                        patina_sema::blocks::PropKind::Int { .. } => Ty::Int,
+                        patina_sema::blocks::PropKind::Bool => Ty::Bool,
+                        patina_sema::blocks::PropKind::Enum(_) => continue,
+                    };
+                    let (sig, doc) = nav::block_of_sig(a, &key, &p.name, pty);
+                    out.push(
+                        Item::new(p.name.clone(), kind::PROPERTY, sig.unwrap_or_default()).doc(doc),
+                    );
+                }
+            }
+        }
         // The standard library's string operations (C02), as hover shows them.
         Ty::Str => {
             for op in StrOp::ALL {
@@ -302,7 +320,7 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
         .prelude
         .members
         .iter()
-        .filter(|m| host(m.receiver) && may_call(holder, m))
+        .filter(|m| host(m.receiver) && may_call(holder, m) && m.name != nav::BLOCK_AS)
     {
         let k = match m.kind {
             patina_sema::prelude::MemberKind::Fn => kind::METHOD,
@@ -492,25 +510,53 @@ pub fn events(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
         Some(own) => name == own,
         None => !editors.contains(&Some(name)),
     };
-    let mut out: Vec<Item> = a
-        .prelude
-        .events
-        .iter()
-        .filter(|e| hears(&e.name))
-        .map(|e| {
-            let params: Vec<String> = e
-                .params
-                .iter()
-                .map(|p| format!("{}: {}", p.name, p.ty.name(&cx)))
-                .collect();
-            Item::new(
-                e.name.clone(),
-                kind::EVENT,
-                format!("event {}({})", e.name, params.join(", ")),
-            )
-            .doc(Some(e.doc.clone()))
-        })
-        .collect();
+    let block = comp.is_some_and(|c| c.is_block());
+    // The name a handler writes for a host event, as the checker finds it
+    // (`patina_sema::items`, handler_sig): a block hears `Block.placed` as `placed`, and
+    // nothing an entity hears [B1, B3]; a component hears an event of something of the
+    // host's it needs through that need (`brain.activity_changed` with `needs brain:
+    // Brain`, `mover.arrived`) [H6; creatures-1], and never a block's.
+    let written = |name: &str| -> Vec<String> {
+        if block {
+            return name
+                .strip_prefix("Block.")
+                .map(|short| vec![short.to_string()])
+                .unwrap_or_default();
+        }
+        match name.split_once('.') {
+            Some((of, ev)) if a.prelude.host_ty(of).is_some() => comp
+                .map(|c| {
+                    c.needs
+                        .iter()
+                        .filter(|n| {
+                            n.component == of
+                                && patina_sema::items::host_part(&a.prelude, &n.component)
+                        })
+                        .map(|n| format!("{}.{ev}", n.name))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => vec![name.to_string()],
+        }
+    };
+    let mut out: Vec<Item> = Vec::new();
+    for e in a.prelude.events.iter().filter(|e| hears(&e.name)) {
+        let params: Vec<String> = e
+            .params
+            .iter()
+            .map(|p| format!("{}: {}", p.name, p.ty.name(&cx)))
+            .collect();
+        for label in written(&e.name) {
+            out.push(
+                Item::new(
+                    label,
+                    kind::EVENT,
+                    format!("event {}({})", e.name, params.join(", ")),
+                )
+                .doc(Some(e.doc.clone())),
+            );
+        }
+    }
     if let Some(c) = comp {
         for n in &c.needs {
             let Some(needed) = a.components.iter().find(|x| x.name == n.component) else {
@@ -784,6 +830,9 @@ pub struct Sig {
     pub label: String,
     pub params: Vec<(String, Ty, String)>,
     pub doc: Option<String>,
+    /// The call's other forms, shown beside it: `world.block_at(p)` and
+    /// `world.block_at(p, as: @kind)` [B6; blocks-1].
+    pub more: Vec<Sig>,
 }
 
 fn sig_of(
@@ -805,7 +854,33 @@ fn sig_of(
             .map(|((n, t), text)| (n, t, text))
             .collect(),
         doc: doc.filter(|d| !d.is_empty()),
+        more: Vec::new(),
     }
+}
+
+/// A host member's call: its parameters with their defaults (`by: Player? = none`).
+fn host_call_sig(a: &Analysis, head: String, m: &HostMember) -> Sig {
+    let cx = a.names();
+    let mut sig = sig_of(
+        &cx,
+        head,
+        m.params.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+        ret_tail(&cx, m.result, m.fails),
+        Some(m.doc.clone()),
+    );
+    let texts: Vec<String> = m
+        .params
+        .iter()
+        .map(|p| nav::host_param(&a.prelude, p, &cx))
+        .collect();
+    if let Some(open) = sig.label.find('(') {
+        let tail = ret_tail(&cx, m.result, m.fails);
+        sig.label = format!("{}({}){tail}", &sig.label[..open], texts.join(", "));
+    }
+    for (p, text) in sig.params.iter_mut().zip(texts) {
+        p.2 = text;
+    }
+    sig
 }
 
 fn ret_tail(cx: &dyn Names, ret: Ty, fails: Option<Ty>) -> String {
@@ -858,13 +933,19 @@ pub fn sig_on(a: &Analysis, ty: Ty, name: &str) -> Option<Sig> {
         .members
         .iter()
         .find(|m| m.name == name && host(m.receiver))?;
-    Some(sig_of(
-        &cx,
-        format!("fn {}.{}", m.receiver.name(&cx), m.name),
-        m.params.iter().map(|p| (p.name.clone(), p.ty)).collect(),
-        ret_tail(&cx, m.result, m.fails),
-        Some(m.doc.clone()),
-    ))
+    let head = format!("fn {}.{}", m.receiver.name(&cx), m.name);
+    let mut sig = host_call_sig(a, head.clone(), m);
+    // `world.block_at(p, as: @kind)`: the cell read as that type, through the binding
+    // `block_as`, a form of `block_at` [B6; blocks-1].
+    if let Some(read_as) = a
+        .prelude
+        .members
+        .iter()
+        .find(|b| b.name == nav::BLOCK_AS && b.receiver == m.receiver && name == "block_at")
+    {
+        sig.more.push(host_call_sig(a, head, read_as));
+    }
+    Some(sig)
 }
 
 /// A string operation's call (C02): its one argument, `by:` for `split`, a count for
@@ -881,6 +962,7 @@ fn str_sig(cx: &dyn Names, op: StrOp) -> Sig {
         label: op.signature().to_string(),
         params: vec![(name.to_string(), ty, text)],
         doc: Some(op.doc().to_string()),
+        more: Vec::new(),
     }
 }
 
@@ -905,13 +987,7 @@ pub fn sig_named(a: &Analysis, rel: &str, offset: u32, name: &str) -> Option<Sig
         return Some(fn_sig(a, c, f));
     }
     if let Some(m) = a.prelude.globals.iter().find(|m| m.name == name) {
-        return Some(sig_of(
-            &cx,
-            format!("fn {}", m.name),
-            m.params.iter().map(|p| (p.name.clone(), p.ty)).collect(),
-            ret_tail(&cx, m.result, m.fails),
-            Some(m.doc.clone()),
-        ));
+        return Some(host_call_sig(a, format!("fn {}", m.name), m));
     }
     if let Some(s) = a.prelude.structs.iter().find(|s| s.name == name)
         && let Ty::Struct(shape) = s.ty
@@ -927,31 +1003,52 @@ pub fn sig_named(a: &Analysis, rel: &str, offset: u32, name: &str) -> Option<Sig
     None
 }
 
+/// Which of a call's forms the cursor's argument is in: the first that has its label,
+/// or as many arguments; else the first.
+fn form<'s>(sig: &'s Sig, call: &Call) -> (usize, &'s Sig) {
+    std::iter::once(sig)
+        .chain(&sig.more)
+        .enumerate()
+        .find(|(_, f)| match &call.label {
+            Some(l) => f.params.iter().any(|(n, ..)| n == l),
+            None => call.arg < f.params.len(),
+        })
+        .unwrap_or((0, sig))
+}
+
 /// The protocol's `SignatureHelp` for `sig` with the cursor in `call`'s argument.
 pub fn signature_json(sig: &Sig, call: &Call) -> Value {
+    let (which, active_sig) = form(sig, call);
     let active = call
         .label
         .as_ref()
-        .and_then(|l| sig.params.iter().position(|(n, ..)| n == l))
+        .and_then(|l| active_sig.params.iter().position(|(n, ..)| n == l))
         .unwrap_or(call.arg);
-    let params: Vec<Value> = sig
-        .params
-        .iter()
-        .map(|(.., text)| json!({ "label": text }))
+    let forms: Vec<Value> = std::iter::once(sig)
+        .chain(&sig.more)
+        .map(|f| {
+            let params: Vec<Value> = f
+                .params
+                .iter()
+                .map(|(.., text)| json!({ "label": text }))
+                .collect();
+            let mut s = json!({ "label": f.label, "parameters": params });
+            if let Some(d) = &f.doc {
+                s["documentation"] = json!({ "kind": "markdown", "value": d });
+            }
+            s
+        })
         .collect();
-    let mut s = json!({ "label": sig.label, "parameters": params });
-    if let Some(d) = &sig.doc {
-        s["documentation"] = json!({ "kind": "markdown", "value": d });
-    }
     json!({
-        "signatures": [s],
-        "activeSignature": 0,
-        "activeParameter": active.min(sig.params.len().saturating_sub(1)),
+        "signatures": forms,
+        "activeSignature": which,
+        "activeParameter": active.min(active_sig.params.len().saturating_sub(1)),
     })
 }
 
 /// The type the argument the cursor is in takes, when the call's signature is known.
 pub fn arg_type(sig: &Sig, call: &Call) -> Option<Ty> {
+    let (_, sig) = form(sig, call);
     match &call.label {
         Some(l) => sig.params.iter().find(|(n, ..)| n == l).map(|(_, t, _)| *t),
         None => sig.params.get(call.arg).map(|(_, t, _)| *t),
