@@ -184,19 +184,138 @@ language rules are in [decisions](decisions.md); these are the compiler's side o
   game module by default; any other mod needs them granted by the operator and listed in
   its `uses`.
 
-## Left out on purpose
+## Every host name, reached or not
 
-Members of `host.json` that no Patina name reaches, each with why. The rest of what isn't
-reached is listed in [the 1.0 checklist](patina-1.0.md), criterion 2.
+Patina 1.0's criterion 2: every member, event and resource of `host.json` is reachable
+from Patina or left out on purpose. Each is in exactly one of three places:
 
-| Member | Why |
+- **bound**: the prelude (`crates/patina-manifold/prelude/manifold.pta`) names it
+  (`host fn … = "Player.tell"`, `host event … = "Entity.interacted"`);
+- **reached by the compiled code**: the backend calls or hears it for a construct a
+  script writes, though no prelude item names it (below);
+- **not reached** (below): `left out` on purpose, or `waits` for what builds it (an
+  item of criterion 1, the base library of criterion 3, or an engine ask).
+
+`crates/patina-db/tests/host_reach.rs` holds this: it fails on a `host.json` name in
+none of the three or in two, on a name below that `host.json` doesn't have, on a prelude
+target that isn't a `host.json` name (what the backend makes is a `guest:` name), and on
+a "reached" row the backend's source no longer bears out. It prints the counts per kind.
+Names are `Kind.name`; a bare name takes the kind before it.
+
+## Reached by the compiled code
+
+### Members
+
+| Member | What reaches it |
 |---|---|
-| `Entity.all`, `count`, `nearby` | Finding is one `entity.offering` question: `world.all`, `entity.nearby(Component)`. |
-| `Entity.spawn` | A spawned entity is made `SpawnAs` with reserved ids, so a script can keep it. |
-| `Events.log` | `print` goes to `Diagnostics.log`. |
-| `Reaction.cooldown_ready`, `start_cooldown` | The `_of` forms, which name the entity. |
-| `Brain.hold_look` | `entity.look_at` turns a creature's head; a task's look is let go when the task ends (dec:1120-1122). A look held past every task is the brain's data, not a script's (PROVISIONAL, creatures-1). |
-| `Brain.pause_path` | A script follows a path through `mover`. A brain's own path is the brain's: a script changes what it wants (a memory, a style), never pauses it (dec:1147-1148; PROVISIONAL, creatures-1). |
+| `Amount.burn`, `merge`, `split`, `mint`, `held_value` | An amount held in a run: `x.burn(reason:)`, `held.merge(other)`, `held.split(n)`, `Coins.mint(n, reason:)`, `.value` [O7]. |
+| `Amount.put`, `take`, `value_of` | An amount kept in a var, or a map entry holding one: `self.coins.merge(x)`, `.split(n)`, `.value` [O7]. |
+| `Amount.held_kind`, `lift` | `inventory.take(slot)`, `carrier.take()`, a `given` stack [A6, H6]. |
+| `Amount.mint_stack` | `ItemStack.mint(kind, count:, reason:)`. |
+| `Amount.place` | `inventory.give(stack)`, `container.put`, `put_or_drop`, `world.drop`. |
+| `Block.default_value` | `world.set_block(at, to: @…)` [B6]. |
+| `Block.prop`, `prop_slot`, `with_prop` | Reading and writing a block's properties: `block.lit`, `block.lit = true` [B1]. |
+| `Block.raise` | `emit` inside a block's code [B3]. |
+| `Block.settings` | A block type's settings [B1]. |
+| `Block.type_of` | `world.block_at(p)`, `block_as`, a block event's value [B6]. |
+| `Brain.carried`, `take_carried`, `put_down` | `entity.Carrier.held`, `carrier.take()`, `carrier.drop_here()` [H6]. |
+| `Brain.follow_path`, `path_progress` | `entity.PathFollower.follow(path)`, `.progress` [H6]. |
+| `Brain.raise_event` | `emit` of an event a creature's brain names (`Event([Script("spooked")])`) [H6; creatures-1]. |
+| `Client.draw_frame` | A client component's `on frame` drawing [P6]. |
+| `Data.entries`, `revision` | `data.all(Chapter)`, and knowing when a kind changed [Q1]. |
+| `Diagnostics.enter`, `leave`, `failing`, `print`, `report` | Every run's frame, its failure, `print`, and a fault in client code [D11]. |
+| `Entity.asset_id`, `asset_key` | An asset named or read as a setting: `@base:stone`, `world.set_block(at, to:)`, `block.near`. |
+| `Entity.call_on` | A call on a thing found by `world.all(Trait, within:, of:)`, or on a cell [X3]. |
+| `Entity.check_ops` | Every entity op, checked at the call before it is submitted [A2]. |
+| `Entity.emit` | `emit` of a `sync` event [C9]. |
+| `Entity.face` | `entity.look_at(at)` [H6]. |
+| `Entity.frame_of` | `entity.socket(@…)` in client code [P6]. |
+| `Entity.offering`, `offering_near` | `world.all(Component)`, `world.all(Trait, within:, of:)` [dec:1459-1461]. |
+| `Entity.play` | `entity.play_animation(@…)` [H6]. |
+| `Entity.raise`, `raise_summed` | `emit` of an event, summed when its value says so [T7; rung 13]. |
+| `Entity.read` | `entity.position`, `owner`, `player.online`. |
+| `Entity.read_drop` | `drop.kind`, `drop.count`, `drop.dropped_by` [H6]. |
+| `Entity.ref_of` | `world.carrier`, `player.realm`. |
+| `Entity.reserve_ids`, `spawn_as` | `world.spawn(prefab, at:)`, which keeps the entity it will be [dec:369-372]. |
+| `Entity.resolve` | An entity kept across a `wait`, found again [T6]. |
+| `Entity.start_motion_until_released` | `entity.motion.start(m, until: .released(@action))` [P4]. |
+| `Events.take`, `handled`, `handled_parts` | Every declared handler's events; a block's timer and catch-up cells, each run alone [D06]. |
+| `Inventory.of`, `layout`, `room_for` | `inventory.has`, `count`, `take(slot)`, `has_room_for` [A6]. |
+| `Player.realm` | `player.realm` [O8; rung 13]. |
+| `Player.receive` | `player.receive(stack)`. |
+| `Reaction.server_begin`, `server_end` | `server { }` in predicted code [P2]. |
+| `Team.members` | `entity.players` on a team's entity [M6]. |
+| `World.block_at`, `set_block`, `break_block`, `can_edit`, `count_near` | `world.block_at`, `is_empty`, `set_block`, `break_block`, `can_edit`, `block.near` [B6]. |
+| `World.now`, `tick`, `tick_rate`, `sun`, `random` | `now()`, `wait`, `on every`, `world.clock`, `random` [A8, T5]. |
+| `World.player_by_id`, `player_by_peer`, `player_of` | A player kept across a `wait`, or handed by an event (feature `player_lookup`). |
+| `World.players`, `scope_carrier` | `world.players.count`, `zone.only_team`, `world.carrier`. |
+
+### Events
+
+| Event | What reaches it |
+|---|---|
+| `Block.event`, `timer_runs`, `catch_ups`, `script_event` | A block's `on use`, `placed`, `broken`, `neighbour_changed`, `on every`, `on catch_up` and its own events, in their whole-id shapes [B3, B4, B5]. |
+| `Entity.motion_ended` | `predicted on entity.motion.ended(why:)`, a predicted handler's trigger [P4]. |
+| `Entity.request`, `Screen.request` | A component's `request` handler, from client code or a screen [A7]. |
+| `Entity.script_event`, `script_event_summed` | `on <event>` for an event a component emits [T7]. |
+| `Entity.synced` | A client component's handler of a `sync` event [C9]. |
+
+### Resources
+
+| Resource | What reaches it |
+|---|---|
+| `frame_clock` | `dt` and `on frame(dt:)` in client code [P6]. |
+| `local_player` | `me` in client code [P6]. |
+| `camera_view` | `camera` in client code: its `position`, `forward`, `up` and `fov` [P6; reach-1]. |
+
+## Not reached
+
+### Members
+
+| Member | Status | Why |
+|---|---|---|
+| `Entity.all`, `count`, `nearby` | left out | Finding is one `entity.offering` question: `world.all`, `entity.nearby(Component)`. |
+| `Entity.spawn` | left out | A spawned entity is made `SpawnAs` with reserved ids, so a script can keep it. |
+| `Events.log` | left out | `print` goes to `Diagnostics.log`. |
+| `Reaction.cooldown_ready`, `start_cooldown` | left out | The `_of` forms, which name the entity. |
+| `Brain.hold_look` | left out | `entity.look_at` turns a creature's head; a task's look is let go when the task ends (dec:1120-1122). A look held past every task is the brain's data, not a script's (PROVISIONAL, creatures-1). |
+| `Brain.pause_path` | left out | A script follows a path through `mover`. A brain's own path is the brain's: a script changes what it wants (a memory, a style), never pauses it (dec:1147-1148; PROVISIONAL, creatures-1). |
+| `Amount.read` | left out | An amount is read where it is kept (a var's `.value`, a held one's); an amount in a block's cell isn't decided. PROVISIONAL, reach-1. |
+| `Block.pause_timer`, `resume_timer` | left out | A block's timers run while its chunk is loaded and are the engine's (B4, dec:962-963, 893-896); no decision pauses one from a script. PROVISIONAL, reach-1. |
+| `Block.sim_clock` | left out | Time away reaches block code as `on catch_up(missed:, away:)` (B5). PROVISIONAL, reach-1. |
+| `Client.add_shake`, `play_fx`, `request`, `stop_cue` | waits | Client code beyond drawing (P6, dec:1292-1295): the items-and-screens batch. |
+| `Data.entry` | left out | Code reads a kind's files with `data.all(Chapter)` (dec:1795-1796); no decision reads one by key. PROVISIONAL, reach-1. |
+| `Entity.motion` | left out | No decision reads which motion runs: `on entity.motion.ended(why:)` says when one ends, and the engine answers a kind's key, which no Patina value is. PROVISIONAL, reach-1. |
+| `Entity.play_effect`, `stop_effect` | left out | No decision plays a particle cue from server code: client code plays local effects (P6, dec:1292-1293), and `host.json`'s assets have no particle kind, so a script couldn't name one checked. PROVISIONAL, reach-1. |
+| `Player.allied` | left out | Which teams are allied is the team kinds' data; no decision asks it of a script. PROVISIONAL, reach-1. |
+| `Player.teams` | waits | `player.teams(Party)` (M6): engine ask reach-1 E2, a player's teams of one kind. |
+| `Reaction.has_tag`, `set_tag` | waits | Predicted code may change tags on its own body (P3, dec:1261-1262), but no decision spells setting a tag; `entity.has_tag` reads one through `Entity.has_tag`. |
+| `Screen.open`, `open_for`, `open_local`, `close`, `close_local`, `is_open` | waits | Screens from scripts (C5, dec:412-422): the items-and-screens batch. |
+| `Team.create`, `join`, `leave`, `disband` | waits | Changing teams from a team kind's code (M6, dec:384-394): engine ask reach-1 E1, a run reading its own team changes back. |
+| `World.info`, `send_entity`, `send_player`, `open`, `reopen`, `close`, `of_kind` | waits | Worlds opened at runtime and reached through `experience.worlds(kind)` (O8, dec:109-113): experience components aren't built. |
+| `World.downtime` | left out | How long the server was off is `now()` against a kept `Moment` (dec:477-485); code that was away is handed `away:` in `on catch_up`. PROVISIONAL, reach-1. |
+| `World.seed` | left out | Randomness is `random`, seeded by the engine (dec:962-963); predicted code never sees the terrain seed (dec:1359-1360). |
+| `World.set_time_of_day` | left out | The time of day is read (`world.clock.now`, `on dawn`; A8, dec:841-843); no decision sets it from a script, and `/time` is the admin's. PROVISIONAL, reach-1. |
+| `World.surface_at` | left out | In a brush, `world.surface_at` reads the stroke's own area (rung 16), never the live world; no decision reads the surface from server code. PROVISIONAL, reach-1. |
+
+### Events
+
+| Event | Status | Why |
+|---|---|---|
+| `Block.timer` | left out | A block's `on every` hears `timer_runs`, its whole-id shape. |
+| `Entity.ability_started`, `ability_ended` | left out | Abilities are the engine's verbs, declared in data; no decision hears one from a script. PROVISIONAL, reach-1. |
+| `Entity.block_hit` | left out | No decision hears a hit stopping on a block. PROVISIONAL, reach-1. |
+| `Entity.damaged`, `healed`, `died`, `hit_region` | waits | The base library's `Health` (criterion 3): a death is heard through it, `on health.died(by:)` (dec:146-150), and the plain `on died` is rejected (T7). |
+| `Entity.despawned` | left out | A despawned entity drops out of every list and var on its own (dec:701-702); no decision has a component hear its own end. PROVISIONAL, reach-1. |
+| `Entity.equipped`, `unequipped` | waits | Item behaviour (O6, dec:1990-1993). |
+| `Entity.lod_changed` | waits | A creature's components get `on catch_up` on waking (H7, dec:1203-1205; B5). |
+| `Entity.screen_closed`, `Screen.closed` | waits | Screens from scripts (C5): the items-and-screens batch. |
+| `Entity.spawned` | left out | No decided form hears it: the examples that wrote `on spawned` are rejected (T5, T7), and a component starts from its vars' values. PROVISIONAL, reach-1. |
+| `Team.created`, `disbanded` | left out | A team is made and ended by its own kind's code (M6, dec:387), which knows; no decision hears it elsewhere. PROVISIONAL, reach-1. |
+| `World.opened`, `closing`, `closed`, `player_changed_space` | waits | Worlds opened at runtime (O8, dec:109-113). |
+| `World.player_changed_realm` | left out | `on player_entered_realm` is the same move, with the player's lasting id. |
+| `World.edit_refused` | left out | An edit is checked in its run (`set_block` fails `EditError`, `can_edit`); this event says the engine let one through that it then refused, an engine defect (its own words). |
+| `World.overflow` | left out | Records dropped past a handler inbox's limit: the engine's to report, not a script's to hear. PROVISIONAL, reach-1. |
 
 ## Checking the corpus against the host
 

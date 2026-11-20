@@ -13,7 +13,7 @@
 //! - a client component's `var` is each machine's own, so it can't be `sync`: P0857;
 //! - a server component can't need a client component: P0858;
 //! - outside client code, drawing and a model's drawn sockets are refused (P0860),
-//!   and so is `me` (P0859).
+//!   and so are `me` and `camera` (P0859).
 //!
 //! Reading a need's var is checked where it is resolved (`check.rs`): a server-only
 //! var is P0856, a `sync(owner)` or `sync(viewers)` one P0855. A write to a need's var
@@ -122,6 +122,25 @@ pub fn check(
                             "`me`, the player at this machine, is client code's",
                         )
                         .help("server code is handed the player it is about (`by: Player`)")
+                        .in_file(b.file),
+                    );
+                    return false;
+                }
+                // So is the camera [P6; reach-1].
+                if let Node::Expr(e) = node
+                    && let ExprKind::HostCall { binding, .. } = &e.kind
+                    && let Some(m) = prelude.binding(*binding)
+                    && m.target
+                        .as_deref()
+                        .is_some_and(|t| t == "guest:camera" || t.starts_with("guest:camera."))
+                {
+                    out.push(
+                        Diagnostic::error(
+                            "P0859",
+                            e.range,
+                            "`camera`, this machine's view, is client code's",
+                        )
+                        .help("the server has no camera: a player's view is `entity.aim`")
                         .in_file(b.file),
                     );
                     return false;
