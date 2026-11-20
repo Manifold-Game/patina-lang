@@ -1,0 +1,121 @@
+# Mods and dependencies
+
+A **mod** is a folder with a `mod.toml`, scripts under `scripts/`, data under `data/` and
+assets under `assets/`. Its id (`base`, `beltworks`) is the namespace of its keys
+(`@base:door_creak`). It builds into one component the engine loads.
+
+## One namespace
+
+A mod's scripts make one namespace: what one file declares, every other file uses by its
+bare name. Inside a mod, `pub` matters only for what other mods see; a component's vars are
+changed only by its own code, through its functions.
+
+## Dependencies
+
+A mod lists the mods it builds on under `[deps]` in its `mod.toml`. It is built against
+the `pub` surface of each, and nothing else of them: a mod it doesn't list is unknown
+("frostcraft doesn't depend on beltworks").
+
+- A dependency's `pub` names are visible bare. The mod's own names win, so adding a
+  dependency never changes code that worked.
+- A name two dependencies share is an error where it is used; qualify it with the mod's
+  id (`beltworks.Conveyor`).
+- A script names its own mod's assets and its dependencies'. An asset that only a mod it
+  doesn't list declares is an error where it is named.
+- A `match` on another mod's enum always needs `else`, so adding a case to a `pub enum` is
+  a compatible change.
+
+## What crosses between mods
+
+Across mods only `pub` things exist: components, functions, events, traits, enums,
+structs and amounts. A public signature must be public all the way down: a `pub fn`
+can't take a type that isn't `pub`.
+
+- **Calls.** `by.Purse.add(1)` calls another mod's `pub fn` on a `pub` component. The call
+  runs as that mod, under its permissions, inside the caller's run and on its fuel. A
+  failure it reports undoes only that call; a crash undoes the caller's whole run and
+  counts against the callee. Calls nest at most 32 deep, and a chain may come back into a
+  mod already in it at most twice. Unique values (amounts, stacks) pass across such calls,
+  and using one after passing it is an error.
+- **Events.** A `pub event` reaches handlers in mods that depend on its raiser.
+- **Traits.** A `pub trait` in one mod can be offered by components, blocks and structs of
+  any mod that depends on it, and `world.all(Trait)` finds things of every loaded mod
+  that offers it. Values cross as plain values and quantities, `bool`, `string`, places,
+  `Entity`, and `pub` enums and structs of those.
+- **Data.** Data files may build a dependency's `pub` structs by name; its keys stay
+  addressable.
+
+Contracts between mods live in a mod both sides depend on: the base library for common
+words (`Freezable`, `Burnable`), or a contract mod (`kind = "contract"` in `mod.toml`)
+holding only traits, events, enums and structs.
+
+In the examples below, the first group is the mod `base` and the second a mod that lists
+it under `[deps]`:
+
+```patina mod=base id=base file=scripts/base.pta
+pub trait Freezable {
+    fn freeze(length: time)
+}
+
+pub enum Element { fire, frost, storm }
+
+pub component Purse {
+    var coins = 0
+
+    pub fn add(count: int) {
+        coins += count
+    }
+}
+```
+
+```patina mod=frost deps=base file=scripts/frost.pta
+component Pond: Freezable {
+    var frozen_for = 0s
+
+    fn freeze(length: time) {
+        frozen_for = length
+    }
+}
+
+component FrostStaff {
+    let element = Element.frost
+    var hits = 0
+
+    on use(by: Player with Purse) {
+        for f in world.all(Freezable, within: 10m, of: entity.position) {
+            f.freeze(5s)
+            hits += 1
+        }
+        match element {
+            .frost => by.Purse.add(hits)
+            else => {}
+        }
+    }
+}
+```
+
+## Extending another mod's type
+
+A glue mod that depends on two others can add a function to a type, `extend Type { … }`,
+using only their `pub` surfaces ([Items](items.md#extending-a-type)).
+
+## Permissions
+
+What a mod may do beyond its own entities is the engine's to grant: a mod lists the
+permissions its own operations use under `[permissions] uses` in `mod.toml`
+(`build.state` to change block properties, `item.give`, `world.manage`, `team.manage`,
+`message.send`). An experience's own game mods hold the common ones by default; any other
+mod needs the server operator to grant them. Safety is the engine's to enforce, never the
+compiler's.
+
+## Versions
+
+Each build writes the mod's interface: everything `pub` with its types, trait contracts
+and event values. A trait's identity comes from its source (its mod, its name and the
+shape of its functions), never a position, so mods built separately agree on it, and a mod
+built against another shape of a trait is never called with values it can't read.
+
+**Not built yet:** `import`, to rename a dependency's name; optional dependencies and
+`if mod name { … }`; `deprecated("…")`; grading a release's changes against the last one
+as breaking, compatible or internal; reading another mod's `pub var`; hearing a trait's
+events from another mod.
