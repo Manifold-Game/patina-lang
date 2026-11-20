@@ -10,8 +10,9 @@
 //!   `.patina/shapes.txt` its build is given); `uses=` lists the mod's
 //!   permissions; `id=` is its mod id (`game` when not given); `deps=` names other
 //!   groups of the page whose `pub` surfaces it is built against.
-//!   ```` ```ron ```` and ```` ```text ```` blocks are checked only as files of a group
-//!   (`mod=`).
+//!   ```` ```ron ````, ```` ```text ```` and ```` ```toml ```` blocks are checked only as
+//!   files of a group (`mod=`); a group's `mod.toml` gives its permissions, which its
+//!   calls are held against (P0445).
 //! - **Every error code is in the catalogue.** The codes the compiler's sources raise
 //!   and the codes `docs/reference/errors/` explains are the same set, and the
 //!   catalogue's index (`docs/reference/errors/README.md`) is generated from both:
@@ -96,7 +97,7 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
     let mut groups: Vec<Example> = Vec::new();
     for (n, f) in fences(page).into_iter().enumerate() {
         let in_group = f.attrs.contains_key("mod");
-        if f.lang != "patina" && !(matches!(f.lang.as_str(), "ron" | "text") && in_group) {
+        if f.lang != "patina" && !(matches!(f.lang.as_str(), "ron" | "text" | "toml") && in_group) {
             continue;
         }
         let group = f
@@ -177,6 +178,10 @@ fn build(backend: &Arc<Backend>, ex: &Example, deps: Vec<Interface>) -> Db {
             let def = block_defs::read(path, text)
                 .unwrap_or_else(|| panic!("`{path}` is not a block's definition"));
             known.add_block(def);
+        } else if path == "mod.toml" {
+            // The mod's own: its permissions, held against its calls (P0445).
+            db.set_uses(patina_manifold::package::uses_of_mod_toml(text));
+            db.set_manifest(Some(text.clone()));
         } else if path == ".patina/shapes.txt" {
             // Given to the build ([`ledger_of`]).
         } else if path == "assets.txt" {

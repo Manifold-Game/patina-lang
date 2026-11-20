@@ -521,9 +521,15 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   gizmo's names as rung 18 checks them (batch D); a block's events by their short names,
   a block read `as:` a type, `world.block_at`'s two forms, the brain's members and events
   through its need, and host calls' defaults (batch F).
-- [ ] Completion in data files (Q2, dec:1579-1580): it needs an error-tolerant read of a
+- [x] Completion in data files (Q2, dec:1579-1580): it needs an error-tolerant read of a
   file being typed. Hover and definition in data and screen files are built (tools-lsp-2
-  `e522f16`).
+  `e522f16`). tools/criterion-5: specified in docs/compiler-architecture.md
+  ("Completion in data files") and built in the language server alone: the text before
+  the cursor is read as typed into what stands open, walked with the kind's structs, and
+  completes a record's unwritten fields, the structs a trait-typed value takes, an
+  enum's cases, an asset's keys (inside its quotes too), `true`/`false`, and
+  `None`/`Some` (`lsp_protocol`'s `a_data_file_being_typed_…`). Screens are not
+  completed.
 - [x] Quick fixes as code actions (milestone 1), covering the decided ones: missing match
   arms (dec:261), a bare value into `return` (dec:264-265), wrap in `server { }`
   (dec:1229-1230), add `sync` to a bound var (dec:437), add a block property (dec:857-858),
@@ -531,7 +537,12 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   value (dec:694-695). Code actions built (tools-lsp `fd67c79`, batch A): each fix the
   checker attaches is one. The last two, the missing arms (O1, P0712) and `sync` (C5,
   P0603), in milestone 2 (tools-lsp-2 `e522f16`).
-- [ ] Interpolations as nodes of the syntax tree, for hover and rename inside text (FL C33).
+- [x] Interpolations as nodes of the syntax tree, for hover and rename inside text (FL C33).
+  tools/criterion-5: a `{…}` of text where a value stands is an `Interp` node of a `Text`
+  node, its code parsed in place; the checker types it from the tree, and the language
+  server hovers, goes to definition and completes inside text (`lsp_protocol`'s
+  `the_code_in_text_…`). The server has no rename yet, anywhere: inside text it will
+  need nothing more than the tree now holds.
 - [x] The formatter: `patina fmt [--check]` and `patina_syntax::format::format`,
   `tools/fmt` `02973f7` (3.3 ms per 1,000 lines, idempotent over 155 files), with
   lang-core-1's syntax, in batch A. The owner's review of rules R1 and R2 is pending.
@@ -542,8 +553,24 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   Manifold Studio session; FL K06), the inspector's list control (K01) and placed-thing
   picker (K02), renames that follow into screens and brain files (T03), costs per handler,
   hook, timer and stroke (dec:1788-1789), and the problems view's filter (K05).
-- [ ] The build checks a mod's `[permissions] uses` against the calls it makes (FL C09):
-  today a forgotten permission fails in the game.
+  Left to the Studio (tools/criterion-5). What it would need of the compiler: the
+  language server as its connection (a browser studio implements `patina_lsp::Mods`
+  over its own files, a native one runs `patina lsp`); rename, which the server has
+  none of yet, over the typed bodies (the tree now holds code in text, C33) and then
+  into screens' bound paths and brain files' `Script(…)` names (T03); costs read back
+  to their source through the debug section's labels, once the engine measures wall
+  time; and the settings' parts the build already declares (`<mod>:<component>--settings`)
+  for the inspector's list control and picker (K01, K02). The problems view's filter
+  (K05) is the studio's alone.
+- [x] The build checks a mod's `[permissions] uses` against the calls it makes (FL C09):
+  today a forgotten permission fails in the game. tools/criterion-5: P0445 at the call,
+  naming the node, with a quick fix that adds it to `mod.toml`. The host's prelude marks
+  what always needs a node (`needs "item.give"`; `when owner` for `world.spawn`'s
+  `entity.others`), and a block's property write needs `build.state`. Left to the
+  engine: nodes a call needs in some runs only (`build.act-as-player`, `look_at`'s
+  `entity.others`, `container.access`, a gift's lift) and the script host's nodes a
+  game module holds without asking. The engine's host description names no node per
+  function yet: once it does, the prelude's marks can be checked against it.
 
 ## 6. Outside creators have built real things without compiler changes
 

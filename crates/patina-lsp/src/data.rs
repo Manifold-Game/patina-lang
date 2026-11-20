@@ -14,6 +14,7 @@ use patina_sema::Ty;
 use patina_sema::data::{Node, Value};
 use patina_syntax::TextRange;
 
+use crate::complete::{Item, kind};
 use crate::nav::{self, Decl, Hover, Place, holds};
 
 /// What the cursor is on in a data or screen file.
@@ -243,6 +244,264 @@ pub fn definition(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<Pl
     }
 }
 
+/// What stands open before the cursor in a data file being typed.
+#[derive(Debug, PartialEq)]
+enum Open {
+    /// A record: the struct it names (`Collect(`), none for `(`; the fields it has
+    /// written; the label whose value is being typed (`count:`), none where a field's
+    /// name goes. `Some(` is a record named `Some`, whose inside is a value.
+    Record {
+        name: Option<String>,
+        written: Vec<String>,
+        label: Option<String>,
+    },
+    List,
+}
+
+/// The text before the cursor, read without needing it to be whole: what is open,
+/// and whether the cursor is in a string (where its content starts).
+#[derive(Debug, PartialEq)]
+struct Before {
+    open: Vec<Open>,
+    in_string: Option<usize>,
+}
+
+/// Read `text[..at]` for completion: strings, comments and brackets kept apart, nothing
+/// required to close. `None` in a comment.
+fn before(text: &str, at: usize) -> Option<Before> {
+    let b = text.as_bytes();
+    let at = at.min(b.len());
+    let mut open: Vec<Open> = Vec::new();
+    // The word just read, which a `(` names or a `:` labels.
+    let mut word: Option<String> = None;
+    let mut i = 0;
+    while i < at {
+        let c = b[i];
+        match c {
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                let end = text[i..].find('\n').map_or(b.len(), |n| i + n);
+                if end >= at {
+                    return None;
+                }
+                i = end;
+                continue;
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                let end = text[i + 2..].find("*/").map(|n| i + 2 + n + 2);
+                match end {
+                    Some(e) if e <= at => i = e,
+                    _ => return None,
+                }
+                continue;
+            }
+            b'"' => {
+                let mut j = i + 1;
+                while j < at && b[j] != b'"' {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                if j >= at {
+                    return Some(Before {
+                        open,
+                        in_string: Some(i + 1),
+                    });
+                }
+                word = None;
+                i = j + 1;
+                continue;
+            }
+            b'(' => open.push(Open::Record {
+                name: word.take(),
+                written: Vec::new(),
+                label: None,
+            }),
+            b'[' => {
+                word = None;
+                open.push(Open::List);
+            }
+            b':' => {
+                if let (Some(w), Some(Open::Record { written, label, .. })) =
+                    (word.take(), open.last_mut())
+                {
+                    written.push(w.clone());
+                    *label = Some(w);
+                }
+            }
+            b',' => {
+                word = None;
+                if let Some(Open::Record { label, .. }) = open.last_mut() {
+                    *label = None;
+                }
+            }
+            b')' | b']' => {
+                word = None;
+                open.pop();
+            }
+            c if c.is_ascii_alphabetic() || c == b'_' => {
+                let start = i;
+                while i < at && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                    i += 1;
+                }
+                word = Some(text[start..i].to_string());
+                continue;
+            }
+            c if c.is_ascii_whitespace() => {}
+            _ => word = None,
+        }
+        i += 1;
+    }
+    Some(Before {
+        open,
+        in_string: None,
+    })
+}
+
+/// What a value wanted at the cursor is, from the kind's root through what is open.
+enum Wanted {
+    /// A field's name, in the record of this struct; the fields written.
+    Field(Ty, Vec<String>),
+    /// A value of this type.
+    Value(Ty),
+}
+
+fn wanted(a: &Analysis, root: Ty, open: &[Open]) -> Option<Wanted> {
+    let unopt = |t: Ty| match t {
+        Ty::Opt(inner) => *inner,
+        t => t,
+    };
+    let mut ty = root;
+    for (k, frame) in open.iter().enumerate() {
+        let last = k + 1 == open.len();
+        match frame {
+            Open::List => ty = unopt(ty).item()?,
+            Open::Record {
+                name,
+                written,
+                label,
+            } => {
+                let inner = unopt(ty);
+                // `Some(…)`: its inside is the optional's value.
+                if name.as_deref() == Some("Some") {
+                    ty = inner;
+                    continue;
+                }
+                let record = match name {
+                    Some(n) => a.prelude.structs.iter().find(|s| s.name == *n)?.ty,
+                    None => inner,
+                };
+                let Ty::Struct(shape) = record else {
+                    return None;
+                };
+                match label {
+                    None if last => return Some(Wanted::Field(record, written.clone())),
+                    None => return None,
+                    Some(l) => ty = shape.field(l)?.1,
+                }
+            }
+        }
+    }
+    Some(Wanted::Value(ty))
+}
+
+/// Completion in a data file of a kind the mod declares [Q2; criterion 5]: where the
+/// cursor's word starts, and what goes there (docs/compiler-architecture.md,
+/// "Completion in data files"). Screens are not completed.
+pub fn completion(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<(u32, Vec<Item>)> {
+    if is_screen(rel) {
+        return None;
+    }
+    let under = rel.strip_prefix("data/")?;
+    let data_kind = a
+        .prelude
+        .data_kinds
+        .iter()
+        .find(|k| patina_sema::data::is_entry_file(&k.dir, under))?;
+    let root = a.prelude.structs.get(data_kind.root as usize)?.ty;
+    let at = offset as usize;
+    let seen = before(text, at)?;
+    let cx = a.names();
+    let b = text.as_bytes();
+    // The word being typed: from its first letter to the cursor.
+    let mut from = at.min(b.len());
+    while from > 0 && (b[from - 1].is_ascii_alphanumeric() || b[from - 1] == b'_') {
+        from -= 1;
+    }
+    let items = match wanted(a, root, &seen.open)? {
+        Wanted::Field(Ty::Struct(shape), written) => shape
+            .fields
+            .iter()
+            .filter(|(n, _)| !written.contains(n))
+            .map(|(n, t)| Item::new(n.clone(), kind::FIELD, format!("{n}: {}", t.name(&cx))))
+            .collect(),
+        Wanted::Field(..) => return None,
+        Wanted::Value(ty) => {
+            if let Some(start) = seen.in_string {
+                // Inside a string: an asset's key, of the kind the value takes.
+                let k = crate::complete::asset_kind(a, ty)?;
+                return Some((start as u32, crate::complete::assets(a, Some(k.as_str()))));
+            }
+            let mut items = Vec::new();
+            let inner = match ty {
+                Ty::Opt(inner) => {
+                    items.push(Item::new("None", kind::VALUE, ty.name(&cx)));
+                    items.push(Item::new("Some", kind::VALUE, ty.name(&cx)));
+                    *inner
+                }
+                t => t,
+            };
+            match inner {
+                Ty::Struct(shape) => {
+                    items.push(Item::new(
+                        shape.name.clone(),
+                        kind::STRUCT,
+                        format!("struct {}", shape.name),
+                    ));
+                }
+                Ty::Trait(t) => {
+                    let tname = a
+                        .prelude
+                        .traits
+                        .get(t as usize)
+                        .map(|x| x.name.clone())
+                        .unwrap_or_default();
+                    items.extend(
+                        a.prelude
+                            .structs
+                            .iter()
+                            .filter(|s| !s.file.is_empty() && s.traits.contains(&t))
+                            .map(|s| {
+                                Item::new(
+                                    s.name.clone(),
+                                    kind::STRUCT,
+                                    format!("struct {}: {tname}", s.name),
+                                )
+                            }),
+                    );
+                }
+                Ty::Bool => {
+                    items.push(Item::new("true", kind::VALUE, "bool"));
+                    items.push(Item::new("false", kind::VALUE, "bool"));
+                }
+                t if nav::cases_of(a, t).is_some() => items.extend(crate::complete::cases(a, t)),
+                t => {
+                    // An asset outside its quotes: the key, quoted.
+                    if let Some(k) = crate::complete::asset_kind(a, t) {
+                        items.extend(
+                            crate::complete::assets(a, Some(k.as_str()))
+                                .into_iter()
+                                .map(|mut i| {
+                                    i.label = format!("\"{}\"", i.label);
+                                    i
+                                }),
+                        );
+                    }
+                }
+            }
+            items
+        }
+    };
+    Some((from as u32, items))
+}
+
 /// A declaration of no data file: the mod's own script (an enum's case), a
 /// dependency's, or the host's.
 fn outside(a: &Analysis, owner: &str, decl: Decl) -> Option<Place> {
@@ -256,5 +515,51 @@ fn outside(a: &Analysis, owner: &str, decl: Decl) -> Option<Place> {
     match a.prelude.origins.get(owner) {
         Some(m) => Some(Place::Dep(m.clone(), decl)),
         None => Some(Place::Prelude(decl)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Before, Open, before};
+
+    fn read(s: &str) -> Option<Before> {
+        let at = s.find('|').unwrap();
+        before(&s.replace('|', ""), at)
+    }
+
+    fn record(name: Option<&str>, written: &[&str], label: Option<&str>) -> Open {
+        Open::Record {
+            name: name.map(str::to_string),
+            written: written.iter().map(|w| w.to_string()).collect(),
+            label: label.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn what_is_open_before_the_cursor() {
+        // A field's name in the root record, after one written.
+        let b = read("Chapter(\n    id: \"game:x\",\n    ti|").unwrap();
+        assert_eq!(b.open, [record(Some("Chapter"), &["id"], None)]);
+        assert_eq!(b.in_string, None);
+        // A value in a list in a nameless record in a list.
+        let b = read("Chapter(quests: [(id: \"a\", tasks: [(kind: |").unwrap();
+        assert_eq!(
+            b.open,
+            [
+                record(Some("Chapter"), &["quests"], Some("quests")),
+                Open::List,
+                record(None, &["id", "tasks"], Some("tasks")),
+                Open::List,
+                record(None, &["kind"], Some("kind")),
+            ]
+        );
+        // Inside a string, with `(` and `"` escaped in it.
+        let b = read("Chapter(icon: \"a(\\\"|").unwrap();
+        assert_eq!(b.in_string, Some(15));
+        // Closed brackets are gone; a comment says nothing, and is no place for it.
+        let b = read("A(x: B(y: 1), // c(\n z: [1, 2], |").unwrap();
+        assert_eq!(b.open, [record(Some("A"), &["x", "z"], None)]);
+        assert_eq!(read("A( // what |"), None);
+        assert_eq!(read("A( /* what |"), None);
     }
 }

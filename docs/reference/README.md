@@ -46,8 +46,8 @@ examples, among them 305 mistakes that each give their code first and 4 that giv
 warning.
 
 Error codes with no example (a mistake no single build can show, or a compiler bug): P0100,
-P0490, P0606, P0801, P0802, P0803, P0905, P0974, P0975, P0990 and P0991; each entry says
-why.
+P0490, P0606, P0801, P0802, P0803, P0823, P0905, P0974, P0975, P0990 and P0991; each entry
+says why.
 
 To check the reference after a change:
 

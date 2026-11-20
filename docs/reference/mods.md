@@ -120,7 +120,9 @@ permissions its own operations use under `[permissions] uses` in `mod.toml`
 (`build.state` to change block properties, `item.give`, `world.manage`, `team.manage`,
 `message.send`). An experience's own game mods hold the common ones by default; any other
 mod needs the server operator to grant them. Safety is the engine's to enforce, never the
-compiler's.
+compiler's; but where a call always needs a node (`ItemStack.mint` needs `item.give`,
+changing a block's properties `build.state`), the build of a mod folder holds the call
+against `uses` and says what is missing, with the fix that adds it (P0445).
 
 ## Versions
 

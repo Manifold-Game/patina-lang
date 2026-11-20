@@ -28,6 +28,11 @@ use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
 use crate::glue::{Glue, fill};
 use crate::glue_ext::{CallWords, FAIL_HERE, Gives};
 
+/// The platform node a mod lists under `[permissions] uses` to change a block's
+/// properties: a block whose properties aren't its type's defaults needs it, and the
+/// engine refuses the write without it. The build says so first (P0445, FL C09).
+pub const BUILD_STATE: &str = "build.state";
+
 pub const CELL_SPACE_HIGH: u32 = 0;
 pub const CELL_SPACE_LOW: u32 = 8;
 pub const CELL_X: u32 = 16;

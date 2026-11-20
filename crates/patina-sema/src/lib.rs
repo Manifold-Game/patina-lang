@@ -13,6 +13,7 @@ pub mod editor;
 pub mod hooks;
 pub mod interface;
 pub mod items;
+pub mod permissions;
 pub mod predict;
 pub mod prelude;
 pub mod ranges;

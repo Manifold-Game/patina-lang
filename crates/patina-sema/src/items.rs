@@ -3967,6 +3967,11 @@ pub(crate) fn written(
         ExprKind::Paren(Some(inner)) => written(inner, want, prelude, diags),
         ExprKind::Literal(t) if t.kind == SyntaxKind::Asset => Written::Not,
         ExprKind::Literal(t) if !fixed_text(t, diags) => Written::Reported,
+        // Text with `{…}` written here: nothing fills them in (P0479).
+        ExprKind::Text(lit) => {
+            fixed_text(&lit.token(), diags);
+            Written::Reported
+        }
         ExprKind::Literal(t) => {
             let before = diags.len();
             match literal(t, diags) {
@@ -4719,6 +4724,13 @@ fn setting_value(
             let part_member = model_member.and_then(|m| cx.prelude.member(m.result, &part.text));
             let arg = args.first().and_then(|a| a.value());
             match (is_entity, part_member, arg.map(|a| a.kind())) {
+                // A part named by text with `{…}`: nothing fills them in (P0479).
+                (true, Some(pm), Some(ExprKind::Text(lit)))
+                    if pm.target.as_deref() == Some("guest:part") && args.len() == 1 =>
+                {
+                    fixed_text(&lit.token(), diags);
+                    None
+                }
                 (true, Some(pm), Some(ExprKind::Literal(t)))
                     if t.kind == SyntaxKind::Str
                         && pm.target.as_deref() == Some("guest:part")

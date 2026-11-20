@@ -3131,6 +3131,7 @@ impl Cx<'_> {
         // function of their own, so this one's frame stays small (call K).
         let mut out = match e.kind() {
             AK::Literal(t) => self.literal_expr(t, expected, range),
+            AK::Text(lit) => self.text_node(lit, expected, range),
             AK::Name(t) => {
                 self.name_wants = expected;
                 self.name(t, range)
@@ -13185,56 +13186,45 @@ impl Cx<'_> {
         self.diags.push(d);
     }
 
-    /// A text literal: its pieces as the lexer reads them (`ast::string_parts`), so
-    /// the checker cannot disagree with it about an escape or about where a `{…}`
-    /// ends (call L). With no `{…}` it is the text itself [C11].
-    ///
-    /// Only each `{…}` is checked from here, a level deeper; what the pieces make is
-    /// built in functions of their own (call K).
+    /// A text literal with no `{…}`: the text itself, read as the lexer reads it
+    /// (`ast::string_parts`), so the checker cannot disagree with it about an escape
+    /// (call L) [C11]. Text with `{…}` where a value stands is a [`ast::TextLit`]
+    /// ([`Self::text_node`]); one here is in code nested too deep to read, which the
+    /// parser reported.
     fn text_lit(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
         // Where a `text?` or a `string?` is wanted, the literal is the one inside
         // (lang-core-1: an optional var may hold text).
-        let expected = expected.map(|t| match t.inner() {
-            Some(inner @ (Ty::Text | Ty::Str)) => inner,
-            _ => t,
-        });
+        let expected = text_wanted(expected);
         let pieces = ast::string_parts(t);
-        if !pieces
+        if pieces
             .iter()
             .any(|p| matches!(p, ast::StrPart::Interp { .. }))
         {
-            return plain_text(pieces, expected, range);
+            return error_expr(range);
         }
-        let mut parts = Vec::with_capacity(pieces.len());
+        plain_text(pieces, expected, range)
+    }
+
+    /// Text with `{…}` in it [C11; FL C33]: its pieces as the lexer reads them, and
+    /// each `{…}`'s code from the tree, checked as any expression a level deeper. What
+    /// the pieces make is built in functions of their own (call K).
+    fn text_node(&mut self, lit: ast::TextLit<'_>, expected: Option<Ty>, range: TextRange) -> Expr {
+        let expected = text_wanted(expected);
         let string = expected == Some(Ty::Str);
+        let pieces = lit.parts();
+        let mut parts = Vec::with_capacity(pieces.len());
         for p in pieces {
             match p {
-                ast::StrPart::Text(s) => parts.push(InterpPart::Lit(s)),
-                ast::StrPart::Interp { range, src } => self.piece(src, range, string, &mut parts),
+                ast::TextPart::Lit(s) => parts.push(InterpPart::Lit(s)),
+                ast::TextPart::Interp { value: Some(e), .. } => {
+                    let x = Box::new(self.expr(e, None));
+                    parts.push(InterpPart::Value(self.shown(x, string)));
+                }
+                // `{}` or code that doesn't read: the parser said so.
+                ast::TextPart::Interp { value: None, .. } => {}
             }
         }
         text_of(parts, expected, range)
-    }
-
-    /// One `{…}` of a text: parsed where it stands (its ranges are the file's, and
-    /// it nests on from the text it is in) and checked as any expression.
-    fn piece(&mut self, src: &str, at: TextRange, string: bool, parts: &mut Vec<InterpPart>) {
-        let parse = Box::new(patina_syntax::parse_expr_at(src, at.start, self.depth));
-        self.syntax_errors(&parse.errors);
-        let Some(e) = parse.tree.nodes().find_map(ast::Expr::cast) else {
-            return;
-        };
-        let x = Box::new(self.expr(e, None));
-        let x = self.shown(x, string);
-        parts.push(InterpPart::Value(x));
-    }
-
-    /// What the parser says of a `{…}`.
-    fn syntax_errors(&mut self, errors: &[patina_syntax::TreeSyntaxError]) {
-        for e in errors {
-            self.diags
-                .push(Diagnostic::error("P0101", e.range, e.message.clone()));
-        }
     }
 
     /// A value as it stands in text: an int or text as it is, an enum's case by
@@ -13778,6 +13768,15 @@ fn task_way_out(name: &str, at: TextRange) -> Diagnostic {
         format!("`{name}` is a task: every way out says how it went."),
     )
     .help("Return `.done` or `.failed`, so the brain knows whether to carry on or choose again.")
+}
+
+/// What a text literal is checked as: where a `text?` or a `string?` is wanted, the
+/// one inside (lang-core-1: an optional var may hold text).
+fn text_wanted(expected: Option<Ty>) -> Option<Ty> {
+    expected.map(|t| match t.inner() {
+        Some(inner @ (Ty::Text | Ty::Str)) => inner,
+        _ => t,
+    })
 }
 
 /// Text with no `{…}` in it: the text itself.

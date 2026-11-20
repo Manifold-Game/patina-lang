@@ -859,8 +859,14 @@ impl Server {
 
     fn completion(&mut self, uri: &str, offset: u32, out: &mut Vec<Value>) -> Option<Value> {
         let (root, path, rel, text) = self.doc_in_mod(uri)?;
+        // A data file of a kind the mod declares: read up to the cursor, as typed [Q2].
         if rel.ends_with(".ron") {
-            return None;
+            self.refresh(&root, out);
+            let a = self.roots.get(&root)?.analysis.clone()?;
+            let (from, items) = data::completion(&a, &rel, &text, offset)?;
+            let range =
+                Lines::new(&text).range_json(patina_syntax::TextRange::new(from, offset), self.enc);
+            return Some(complete::items_json(&items, range));
         }
         let ctx = complete::context(&text, offset)?;
         self.refresh(&root, out);
