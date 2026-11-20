@@ -280,6 +280,14 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
             for c in a.components.iter().filter(|c| c.name == s.name) {
                 fns_of(a, c, &mut out);
             }
+            // A `unique struct`'s value is spent with `destroy()`, unless its own type
+            // has a function of that name [A6; lang-core-4].
+            if s.unique && !out.iter().any(|i| i.label == "destroy") {
+                out.push(
+                    Item::new("destroy", kind::METHOD, format!("fn {}.destroy()", s.name))
+                        .doc(Some(nav::DESTROY_DOC.into())),
+                );
+            }
         }
         Ty::Trait(t) | Ty::Thing(t) => {
             if let Some(t) = a.prelude.traits.get(t as usize) {
