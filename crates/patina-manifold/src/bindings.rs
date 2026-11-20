@@ -442,6 +442,10 @@ pub struct Resolved {
     /// `task_watch_same_tick`, lang-core-3's E2): a `wait until` over its
     /// component's state is then rechecked only when that state changes [I5].
     pub task_watch_same_tick: bool,
+    /// The host wakes a task on an event about an entity (`tasks.pause-on`,
+    /// feature `task_event_waits`, lang-core-3's E1): `wait mover.arrived` and an
+    /// event arm of `wait first` [I4c].
+    pub task_event_waits: bool,
 }
 
 /// The functions behind a mod's kinds of data ([`Resolved::data_kinds`]).
@@ -1132,6 +1136,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         data_kinds,
         player_lookup: d.features.get("player_lookup") == Some(&true),
         task_watch_same_tick: d.features.get("task_watch_same_tick") == Some(&true),
+        task_event_waits: d.features.get("task_event_waits") == Some(&true),
         version,
         spawned,
         arrived,

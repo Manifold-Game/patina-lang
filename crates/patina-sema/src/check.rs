@@ -26,9 +26,9 @@ use crate::items::{
 };
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
-    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId,
-    MapAll, MapHome, MapOp, Node, Pat, Place, QueryOf, RaceArm, RangeKind, RoundMode, Stmt, StrOp,
-    Trigger, TypedBody, UnOp, VecOp, Wait, WaitKind,
+    AmountOp, Arm, BinOp, BodyKind, EventWait, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local,
+    LocalId, MapAll, MapHome, MapOp, Node, Pat, Place, QueryOf, RaceArm, RangeKind, RoundMode,
+    Stmt, StrOp, Trigger, TypedBody, UnOp, VecOp, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
 
@@ -12125,6 +12125,12 @@ impl Cx<'_> {
     ) -> Expr {
         let at = w.keyword().map_or(range, |k| k.range);
         self.may_wait(at, "`wait` pauses here");
+        // `wait mover.arrived`: an event, its values given back [T6; I4c].
+        if let ast::WaitKind::For(Some(e)) = w.kind()
+            && let Some(found) = self.event_ref(e)
+        {
+            return self.event_wait(found, w, range);
+        }
         if let Some(limit) = w.at_most() {
             // `wait until c, at_most: 2min`: `true` if the condition came true, `false`
             // if time ran out first [T6; dec:509-510]: the race of the two, the
@@ -12280,13 +12286,205 @@ impl Cx<'_> {
         )
     }
 
-    /// What an arm of `wait first` waits for: a time, `until` a condition, or a call
-    /// to a function that waits.
+    /// The event `e` names, if it names one [T6; lang-core-3 I4c]:
+    /// - the component's own (`opened`), on its own entity;
+    /// - a needed component's (`hinge.opened`), on the same entity;
+    /// - `arrived` of a `PathFollower` need (`mover.arrived`);
+    /// - a component's on an entity value (`foe.Health.died`).
+    ///
+    /// With the event, what it gives when it comes (its value, a struct of its
+    /// values, or nothing). `Err` when it names an event this compiler can't wait
+    /// on, said here. `None` when it names no event: `e` is some other value.
+    #[allow(clippy::type_complexity)]
+    fn event_ref(&mut self, e: ast::Expr<'_>) -> Option<Result<(EventWait, Ty), ()>> {
+        let range = e.range();
+        let script = |c: &ComponentSig, ev: &crate::items::EventDecl, module: &str| {
+            let name = format!("{module}:{}.{}", crate::predict::snake(&c.name), ev.name);
+            let values: Vec<Ty> = ev.params.iter().map(|(_, t)| t).copied().collect();
+            let gives = match values.as_slice() {
+                [] => Ty::Unit,
+                [one] => *one,
+                _ => Ty::strukt(crate::ty::StructTy {
+                    name: format!("{}.{}", c.name, ev.name),
+                    fields: ev.params.clone(),
+                }),
+            };
+            (
+                EventWait {
+                    on: None,
+                    name: name.clone(),
+                    decoder: name,
+                    values,
+                    limit: None,
+                },
+                gives,
+            )
+        };
+        let module = self.cx.prelude.module.clone();
+        let (me, comps) = (self.component, self.cx.components);
+        let found: Option<(EventWait, Ty, Option<&ComponentSig>)> = match e.kind() {
+            AK::Name(t) if self.lookup(&t.text).is_none() && me.var(&t.text).is_none() => {
+                let c = me;
+                let ev = c.events.iter().find(|ev| ev.name == t.text)?;
+                let (w, g) = script(c, ev, &module);
+                Some((w, g, Some(c)))
+            }
+            AK::Field {
+                base: Some(b),
+                name: Some(n),
+            } => {
+                let need = match b.kind() {
+                    AK::Name(t) if self.lookup(&t.text).is_none() => {
+                        me.needs.iter().find(|x| x.name == t.text)
+                    }
+                    _ => None,
+                };
+                match need {
+                    // A host part's event (`mover.arrived`): only `arrived` is
+                    // waited on in this compiler.
+                    Some(need) if crate::items::host_part(self.cx.prelude, &need.component) => {
+                        let full = format!("{}.{}", need.component, n.text);
+                        self.cx.prelude.event(&full)?;
+                        if full != "PathFollower.arrived" {
+                            self.report(diag(|| {
+                                Diagnostic::error(
+                                    "P0811",
+                                    range,
+                                    format!("waiting for `{full}` isn't built in this compiler: of the host's events, only `PathFollower.arrived` is waited on"),
+                                )
+                                .help("hear it with a handler instead: `on …`")
+                            }));
+                            return Some(Err(()));
+                        }
+                        Some((
+                            EventWait {
+                                on: None,
+                                name: "Entity.path_done".into(),
+                                decoder: full,
+                                values: Vec::new(),
+                                limit: None,
+                            },
+                            Ty::Unit,
+                            None,
+                        ))
+                    }
+                    Some(need) => {
+                        let c = comps.iter().find(|c| c.name == need.component)?;
+                        let ev = c.events.iter().find(|ev| ev.name == n.text)?;
+                        let (w, g) = script(c, ev, &module);
+                        Some((w, g, Some(c)))
+                    }
+                    // `foe.Health.died`: the component's event on an entity value.
+                    None => {
+                        let AK::Field { name: Some(cn), .. } = b.kind() else {
+                            return None;
+                        };
+                        let c = comps.iter().find(|c| c.name == cn.text)?;
+                        let ev = c.events.iter().find(|ev| ev.name == n.text)?;
+                        let (mut w, g) = script(c, ev, &module);
+                        let x = self.receiver(b);
+                        if x.ty.is_error() {
+                            return Some(Err(()));
+                        }
+                        if !matches!(x.ty, Ty::Remote(_)) {
+                            return None;
+                        }
+                        w.on = Some(*x);
+                        Some((w, g, Some(c)))
+                    }
+                }
+            }
+            _ => None,
+        };
+        let (w, gives, owner) = found?;
+        // Another mod's event is raised under its own key, which a wait doesn't
+        // name yet; a block's code has no entity to wait on (PROVISIONAL).
+        if let Some(c) = owner
+            && c.foreign.is_some()
+        {
+            let name = c.name.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0811",
+                    range,
+                    format!("waiting for an event of `{name}`, another mod's component, isn't built in this compiler"),
+                )
+                .help("hear it with a handler instead: `on …`")
+            }));
+            return Some(Err(()));
+        }
+        if me.is_block() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0811",
+                    range,
+                    "a block's code can't wait for an event: a block is no entity the event is about",
+                )
+                .help("hear it with a handler instead: `on …`")
+            }));
+            return Some(Err(()));
+        }
+        Some(Ok((w, gives)))
+    }
+
+    /// `wait e`, perhaps `at_most: t`: what the event gives, optional when it may not
+    /// come (an entity value that can go away, or a time limit), `bool` for an event
+    /// with no values [T6; I4c].
+    fn event_wait(
+        &mut self,
+        found: Result<(EventWait, Ty), ()>,
+        w: ast::WaitExpr<'_>,
+        range: TextRange,
+    ) -> Expr {
+        let Ok((mut ev, gives)) = found else {
+            return error_expr(range);
+        };
+        if let Some(limit) = w.at_most() {
+            let time = self.expr(limit, Some(Ty::Time));
+            if !time.ty.is_error() && time.ty != Ty::Time {
+                let what = self.a(time.ty);
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0808",
+                        time.range,
+                        format!("`at_most:` takes a time, but this is {what}"),
+                    )
+                    .help("say how long to wait at most: `at_most: 2min`")
+                }));
+            }
+            ev.limit = Some(time);
+        }
+        let may_not_come = ev.on.is_some() || ev.limit.is_some();
+        let ty = match (may_not_come, gives) {
+            (false, t) => t,
+            (true, Ty::Unit) => Ty::Bool,
+            (true, t) => Ty::opt(t),
+        };
+        Expr {
+            kind: ExprKind::Wait(Box::new(Wait {
+                kind: WaitKind::Event(Box::new(ev)),
+                site: Self::site_text(w.syntax()),
+            })),
+            ty,
+            range,
+        }
+    }
+
+    /// What an arm of `wait first` waits for: a time, `until` a condition, a call
+    /// to a function that waits, or an event.
     fn race_trigger(&mut self, t: ast::Expr<'_>, until: bool) -> Trigger {
         if until {
             let x = self.expr(t, Some(Ty::Bool));
             self.expect(&x, Ty::Bool, "the condition");
             return Trigger::Until(x);
+        }
+        // `foe.died =>`: it wins when the event comes; its values are not given
+        // to the arm (PROVISIONAL: no syntax is decided for it) [I4c].
+        if let Some(found) = self.event_ref(t) {
+            return match found {
+                Ok((ev, _)) => Trigger::Event(Box::new(ev)),
+                Err(()) => Trigger::Time(error_expr(t.range())),
+            };
         }
         let x = self.expr(t, Some(Ty::Time));
         match (&x.kind, x.ty) {
@@ -12297,7 +12495,7 @@ impl Cx<'_> {
                 self.report(diag(|| Diagnostic::error(
                     "P0809",
                     x.range,
-                    "an arm of `wait first` is a time, `until` a condition, or a call to a function that waits",
+                    "an arm of `wait first` is a time, `until` a condition, a call to a function that waits, or an event",
                 )));
                 Trigger::Time(error_expr(x.range))
             }

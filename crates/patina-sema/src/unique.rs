@@ -1543,12 +1543,25 @@ impl Pass<'_> {
                         self.read(&v, None);
                         self.wait_check(e.range);
                     }
+                    WaitKind::Event(ev) => {
+                        for x in ev.on.iter().chain(&ev.limit) {
+                            let v = self.value(x);
+                            self.read(&v, None);
+                        }
+                        self.wait_check(e.range);
+                    }
                     WaitKind::First(arms) => {
                         for arm in arms {
                             match &arm.trigger {
                                 Trigger::Time(x) | Trigger::Until(x) => {
                                     let v = self.value(x);
                                     self.read(&v, None);
+                                }
+                                Trigger::Event(ev) => {
+                                    if let Some(x) = &ev.on {
+                                        let v = self.value(x);
+                                        self.read(&v, None);
+                                    }
                                 }
                                 Trigger::Call(c) => {
                                     if let ExprKind::Call { args, .. } = &c.kind {

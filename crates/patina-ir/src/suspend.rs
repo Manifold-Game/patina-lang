@@ -79,6 +79,12 @@ pub enum Hidden {
     RaceCallEvery(u32, u32),
     RaceCallPos(u32, u32),
     RaceCallFrames(u32, u32),
+    /// An event wait [I4c]: the lasting id of the entity it is about (an entity
+    /// value), and the tick its `at_most:` runs out.
+    EventOn(u32),
+    EventDue(u32),
+    /// A `wait first`'s event arm `a` about an entity value: its lasting id.
+    RaceEventOn(u32, u32),
 }
 
 /// The compiler-made values every body has, waiting or not.
@@ -347,9 +353,11 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
         match &e.kind {
             ExprKind::Wait(w) => match &w.kind {
                 WaitKind::Time(x) | WaitKind::Until(x) => first_site(x),
+                WaitKind::Event(ev) => ev.on.iter().chain(&ev.limit).find_map(first_site),
                 WaitKind::First(arms) => arms.iter().find_map(|a| {
                     let t = match &a.trigger {
                         Trigger::Time(x) | Trigger::Until(x) => first_site(x),
+                        Trigger::Event(ev) => ev.on.as_ref().and_then(first_site),
                         Trigger::Call(c) => match &c.kind {
                             ExprKind::Call { args, .. } => args.iter().find_map(first_site),
                             _ => first_site(c),
@@ -749,6 +757,21 @@ impl Walk<'_> {
                     self.expr(x);
                     self.site(w.site.clone(), e.range, Vec::new());
                 }
+                WaitKind::Event(ev) => {
+                    // Worked out when the wait starts and kept: the entity's lasting
+                    // id and when the limit runs out.
+                    let k = e.range.start;
+                    let mut extra = Vec::new();
+                    if let Some(x) = &ev.on {
+                        self.expr(x);
+                        extra.push(Live::Hidden(Hidden::EventOn(k)));
+                    }
+                    if let Some(x) = &ev.limit {
+                        self.expr(x);
+                        extra.push(Live::Hidden(Hidden::EventDue(k)));
+                    }
+                    self.site(w.site.clone(), e.range, extra);
+                }
                 WaitKind::Until(x) => {
                     // Checked before pausing and at each resume: a loop round it.
                     self.loop_start();
@@ -787,6 +810,12 @@ impl Walk<'_> {
                                 }
                             }
                             Trigger::Until(_) => {}
+                            Trigger::Event(ev) => {
+                                if let Some(x) = &ev.on {
+                                    self.expr(x);
+                                    extra.push(Live::Hidden(Hidden::RaceEventOn(k, a as u32)));
+                                }
+                            }
                         }
                     }
                     self.loop_start();
@@ -1001,6 +1030,9 @@ pub fn analyze(body: &TypedBody, names: &Names) -> Analysis {
                 Live::Hidden(Hidden::RaceCallEvery(_, a)) => format!("race call {a}:every tick;"),
                 Live::Hidden(Hidden::RaceCallPos(_, a)) => format!("race call {a}:place;"),
                 Live::Hidden(Hidden::RaceCallFrames(_, a)) => format!("race call {a}:frames;"),
+                Live::Hidden(Hidden::EventOn(_)) => "event:on;".to_string(),
+                Live::Hidden(Hidden::EventDue(_)) => "event:due;".to_string(),
+                Live::Hidden(Hidden::RaceEventOn(_, a)) => format!("race event {a}:on;"),
             };
             h = fnv1a(text.as_bytes(), h);
         }

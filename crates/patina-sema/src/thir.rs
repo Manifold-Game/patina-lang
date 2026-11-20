@@ -1249,6 +1249,28 @@ pub enum WaitKind {
     /// `wait first { … }`: the first arm that happens wins; the others are cancelled
     /// [O4].
     First(Vec<RaceArm>),
+    /// `wait mover.arrived`, `wait foe.Health.died`: an event about an entity, its
+    /// values given back [T6; lang-core-3 I4c].
+    Event(Box<EventWait>),
+}
+
+/// An event a call waits on (`wait e`, or an arm `e => …` of `wait first`) [T6;
+/// lang-core-3 I4c].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EventWait {
+    /// The entity it is about, worked out when the wait starts: `None` for the
+    /// body's own.
+    pub on: Option<Expr>,
+    /// Its name to the engine, whose key it waits on: a raise's full key
+    /// (`game:hinge.opened`) or an entity event's binding (`Entity.path_done`).
+    pub name: String,
+    /// What it is to the mod, which names the code that reads it:
+    /// `game:hinge.opened`, `PathFollower.arrived`.
+    pub decoder: String,
+    /// Its values, in order (none for `arrived`).
+    pub values: Vec<Ty>,
+    /// `at_most:`: how long it waits at most.
+    pub limit: Option<Expr>,
 }
 
 /// An arm of `wait first`.
@@ -1267,6 +1289,8 @@ pub enum Trigger {
     Until(Expr),
     /// `run() =>`: a call to a function that waits; it wins when it returns.
     Call(Expr),
+    /// `foe.died =>`: an event; it wins when it comes [I4c].
+    Event(Box<EventWait>),
 }
 
 /// What a conserved amount does (decisions: things that can't be copied, O7).
@@ -1921,10 +1945,14 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         }
         ExprKind::Wait(w) => match &w.kind {
             WaitKind::Time(x) | WaitKind::Until(x) => ex(x),
+            WaitKind::Event(ev) => {
+                ev.on.iter().chain(&ev.limit).for_each(&mut *ex);
+            }
             WaitKind::First(arms) => {
                 for a in arms {
                     match &a.trigger {
                         Trigger::Time(x) | Trigger::Until(x) | Trigger::Call(x) => ex(x),
+                        Trigger::Event(ev) => ev.on.iter().for_each(&mut *ex),
                     }
                     st(&a.stmts);
                     if let Some(v) = &a.value {
@@ -2292,10 +2320,20 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         }
         ExprKind::Wait(w) => match &mut w.kind {
             WaitKind::Time(x) | WaitKind::Until(x) => map_expr(x, f),
+            WaitKind::Event(ev) => {
+                for x in ev.on.iter_mut().chain(&mut ev.limit) {
+                    map_expr(x, f);
+                }
+            }
             WaitKind::First(arms) => {
                 for a in arms {
                     match &mut a.trigger {
                         Trigger::Time(x) | Trigger::Until(x) | Trigger::Call(x) => map_expr(x, f),
+                        Trigger::Event(ev) => {
+                            for x in ev.on.iter_mut() {
+                                map_expr(x, f);
+                            }
+                        }
                     }
                     map_stmts(&mut a.stmts, f);
                     if let Some(v) = &mut a.value {

@@ -38,7 +38,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | open | no reference; the draft grammar stops at rung 7; no change policy | write the reference from decisions.md |
 
-The checklist below holds 149 items: 44 done, 105 not (50 of them under criterion 1).
+The checklist below holds 149 items: 45 done, 104 not (49 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -110,9 +110,10 @@ delegation") aren't in the 91.
 - [x] `on tick` (T5, dec:776, 803-804). lang-core-3 (I2): a timer of one tick.
 - [x] A timer's code that waits (T5, dec:779-780). lang-core-3 (I3): a task its run starts;
   runs skip while it waits.
-- [ ] `wait first` with `at_most:`, event arms and several call arms (O4, dec:496-504).
-  lang-core-3 (I4): `wait until …, at_most:` and several call arms built; event waits and
-  event arms wait on engine E1 (`lang-core-3-engine-asks.md`).
+- [x] `wait first` with `at_most:`, event arms and several call arms (O4, dec:496-504).
+  lang-core-3 (I4): `wait until …, at_most:`, several call arms, event waits and event
+  arms (I4c, on engine E1 `task_event_waits`); another mod's events and a placed
+  thing's are not waited for.
 - [x] `wait until` rechecked only when what it reads changes (T6, dec:490-493).
   lang-core-3 (I5): over its component's own vars and settings, on engine E2
   (`task_watch_same_tick`); any other read, or a race, checked each tick.

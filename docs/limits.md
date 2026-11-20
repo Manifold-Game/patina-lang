@@ -501,16 +501,29 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - `wait until` inside a race (an `until` arm, `at_most:`, or a raced call that waits
   on one) is checked once a tick.
 - `wait until c, at_most: 2min` gives `true` if `c` came true and `false` if the time
-  ran out first; a tie is `c`'s. `at_most:` on any other wait is refused: race a time
-  arm instead (`wait first { …; 2min => … }`).
+  ran out first; a tie is `c`'s. `wait <event>, at_most: 2min` gives `none` (`false`
+  for an event with no values) when the time runs out. `at_most:` on any other wait is
+  refused: race a time arm instead (`wait first { …; 2min => … }`).
 - `wait first` races any number of calls that wait, with times and `until`
   conditions. The calls start in written order; one that returns at once wins, and the
   later ones don't start. A call that loses is cancelled where it waits, so its
   `defer`s run. Two calls that return on one tick: the first written wins, and the
   other has run to its end. While a race waits on a call that waits on something
   other than a time, the race is looked at every tick.
-- Not built: waiting for an event (`wait mover.arrived`, an event arm of
-  `wait first`, `at_most:` on one), which waits on the engine (E1).
+- `wait <event>` waits for one of the component's own events (`wait opened`), a needed
+  component's (`wait hinge.opened`), a component's on an entity value
+  (`wait foe.Health.died`, with `foe: Entity with Health`), or a `PathFollower`
+  need's `arrived`. It gives the event's value (one as itself, several as a struct of
+  named fields); on an entity value it is optional and gives `none` (`false` for an
+  event with no values) when the entity goes away first. An event that came before the
+  wait began is not seen.
+- An event arm of `wait first` (`door.opened => …`) wins when the event comes; its
+  values are not given to the arm: `let x = wait door.opened` reads them.
+- Not built: waiting for another mod's component's events, for a placed thing's
+  (`wait listing.bought`), or for a host event other than `PathFollower.arrived`. A
+  block's code and a brain's task can't wait for an event. A race over a call that
+  waits for an event is looked at every tick. An engine without `task_event_waits`
+  doesn't build code that waits for one.
 
 ## Events
 

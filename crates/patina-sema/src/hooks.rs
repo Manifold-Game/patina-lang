@@ -58,6 +58,9 @@ enum Act {
     Random,
     /// A wait; `until` when it waits until something is true.
     Wait { until: bool },
+    /// `wait mover.arrived`, or a race with an event arm: a hook's task carries
+    /// only a time in its answer [I4c].
+    WaitEvent,
     /// `start`.
     Start,
     /// `fail`: a hook's answer can't be one; a struct's function's may [rung 13].
@@ -82,7 +85,7 @@ impl Rule {
     fn refuses(self, act: &Act) -> bool {
         match self {
             Rule::Computes => !matches!(act, Act::Call(..)),
-            Rule::Task => matches!(act, Act::Wait { until: true } | Act::Start),
+            Rule::Task => matches!(act, Act::Wait { until: true } | Act::WaitEvent | Act::Start),
             Rule::Struct => matches!(act, Act::Change(_) | Act::Random | Act::Start),
         }
     }
@@ -106,6 +109,7 @@ impl Act {
             Act::Random => "asks `random`".into(),
             Act::Wait { until: true } => "waits until something is true".into(),
             Act::Wait { until: false } => "waits".into(),
+            Act::WaitEvent => "waits for an event".into(),
             Act::Start => "starts a task".into(),
             Act::Fails => "fails".into(),
             Act::Call(..) => String::new(),
@@ -221,13 +225,21 @@ fn events(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) ->
                         Some(Act::Change("moves an amount".into()))
                     }
                     ExprKind::Random { .. } => Some(Act::Random),
-                    ExprKind::Wait(w) => Some(Act::Wait {
-                        until: match &w.kind {
-                            WaitKind::Until(_) => true,
-                            WaitKind::Time(_) => false,
-                            WaitKind::First(arms) => {
-                                arms.iter().any(|a| matches!(a.trigger, Trigger::Until(_)))
-                            }
+                    ExprKind::Wait(w) => Some(match &w.kind {
+                        WaitKind::Event(_) => Act::WaitEvent,
+                        WaitKind::First(arms)
+                            if arms.iter().any(|a| matches!(a.trigger, Trigger::Event(_))) =>
+                        {
+                            Act::WaitEvent
+                        }
+                        kind => Act::Wait {
+                            until: match kind {
+                                WaitKind::Until(_) => true,
+                                WaitKind::First(arms) => {
+                                    arms.iter().any(|a| matches!(a.trigger, Trigger::Until(_)))
+                                }
+                                _ => false,
+                            },
                         },
                     }),
                     ExprKind::Start { .. } => Some(Act::Start),
