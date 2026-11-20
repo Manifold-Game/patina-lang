@@ -1138,6 +1138,7 @@ impl Db {
         // the mod's signatures changed.
         // Which functions wait: theirs and their callers' [M3].
         patina_sema::items::mark_waits(&mut components);
+        patina_sema::items::waiting_timers(&mut components);
         // Which settings point at a placed thing carrying one of the mod's
         // components [M1].
         patina_sema::items::placed_things(&mut components);
@@ -1345,8 +1346,20 @@ impl Db {
                         text.as_str(),
                     ));
                     // A timer's code [T5] is run by the engine's timer for it:
-                    // nothing starts it.
+                    // nothing starts it. Code that waits is a task the run starts,
+                    // checked as a function of its own.
                     if comp.fns[fi].timer.is_some() {
+                        let body = patina_sema::items::timer_body_name(&h.qualified);
+                        if let Some(bi) = comp.fns.iter().position(|f| f.qualified == body) {
+                            todo.push((
+                                BodyRef::Fn(bi),
+                                BodySyntax::HandlerFn(bi, hs),
+                                hs.range(),
+                                body,
+                                comp.file.as_str(),
+                                text.as_str(),
+                            ));
+                        }
                         continue;
                     }
                     bodies.push((

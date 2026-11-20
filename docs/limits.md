@@ -27,7 +27,20 @@ by the compiler.)
 
 A timer is the engine's: the engine keeps when each runs next, with the entity.
 
-- A timer's code cannot `wait`.
+- **`on tick`** is a timer of one tick: an entity's code runs on each tick its entity
+  is in the world, from the tick after the entity (or the timer) is new. It is given
+  nothing, and it counts with the mod's other timers against the 4,096 a tick. A
+  block's `on tick` is refused: a block's timers are in seconds.
+- **A timer's code that waits** runs as a task its run starts, owned by the
+  component, as a handler's does: its first lines run when the task system next
+  runs (that tick or the next), not inside the timer's run. While that task waits,
+  the timer's runs skip: each is answered its interval and runs no code. The task
+  ends however it ends (it returns, it is cancelled, or its run fails and its
+  clean-up runs) and the timer's next run starts it again. Its code meets the tick's
+  limits as a handler's code does: the run fails, with words. A timer's task kept by
+  a hidden var (`task#…`) in the component's state can stay kept, and its timer skip,
+  only if the engine drops the task after a failed clean-up at the moment the server
+  stops.
 - **The first run** of a new entity's timer is at a point inside its first interval
   that is the entity's own, so things made on one tick do not all run on one tick.
 - **The interval is read once a run, before the timer's code**, so a setting changed
@@ -207,9 +220,20 @@ Limits are for each mod, each tick:
 
 ## Settings
 
+- **`on settings_changed`** runs on the component whose settings changed, the tick
+  after: tuned in the studio or with the console (`why` is `.edited`), reset
+  (`.reset`), a new default from a release or a live code edit reaching a thing nobody
+  tuned, or a restored value settled to its rules (`.new_default`), or a setting
+  cleared because the placed thing it pointed at was destroyed (`.cleared`). It is
+  not told which settings changed: its code reads them. A component with no settings
+  can't hear it.
+
 - A setting that points at a placed thing (`let lever: Button`) is that thing's lasting
   id; the editor's own picker for it is not used yet.
-- Rates are per second only (`2/s`).
+- A rate is a number over a time unit glued to it (`2/s`, `30/min`, `5/h`, `1/d`,
+  `10/ms`), and a speed a distance over one (`5m/min`); both are kept per second. A
+  rate or a time in ticks (`2/t`, `20t`) is refused: how long a tick lasts is the
+  world's. A rate's unit glued to a call (`2/min(a, b)`) is a division by the call.
 - A `let` list setting (`let liked: [Item] = [...]`) is written in data item by item and
   checked when an edit is saved, but the editor has no control for editing a list in
   place yet (the engine's list).
@@ -464,6 +488,31 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   in when the mod's data lists it for a realm's scope
   (`data/scope_components/`); `player_left` stays the world's.
 
+## Waiting (`wait until`, `wait first`)
+
+- `wait until c` is checked once a tick, at the tick's recheck point, whatever it
+  reads: rechecking only when what it reads changes waits on the engine (E2).
+- `wait until c, at_most: 2min` gives `true` if `c` came true and `false` if the time
+  ran out first; a tie is `c`'s. `at_most:` on any other wait is refused: race a time
+  arm instead (`wait first { …; 2min => … }`).
+- `wait first` races any number of calls that wait, with times and `until`
+  conditions. The calls start in written order; one that returns at once wins, and the
+  later ones don't start. A call that loses is cancelled where it waits, so its
+  `defer`s run. Two calls that return on one tick: the first written wins, and the
+  other has run to its end. While a race waits on a call that waits on something
+  other than a time, the race is looked at every tick.
+- Not built: waiting for an event (`wait mover.arrived`, an event arm of
+  `wait first`, `at_most:` on one), which waits on the engine (E1).
+
+## Events
+
+- An event stays on the server unless it is `sync` (everyone who can see the entity)
+  or `sync(owner)` (its owner): `sync(viewers)` and a team's are refused. A raise of a
+  `sync` event is heard by the server's handlers as any raise is, and sent to those
+  players' machines, where client code hears it. It carries numbers, text, enum cases
+  and places, at most 4 KiB of them: an entity or a player is refused, since another
+  machine knows neither. A failed run sends none. A block's events can't be `sync`.
+
 ## Requests
 
 - `on request name(player: Player, …)`: who sent it first, then the values it carries,
@@ -493,7 +542,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 ## Client code (rung 14)
 
 - A `client component` runs on every native client that sees its entity, never on the
-  server. It hears only `on frame` (with `dt` or without): no `on start` or `on stop`,
+  server. It hears `on frame` (with `dt` or without) and the `sync` events of what it
+  needs (below), and nothing else: no `on start` or `on stop`,
   no Local actions, no `requests.send`, no screens opened from client code. A mod's
   client components run in one frame system, in source order.
 - It reads its settings, the `sync` vars of what it `needs`, its `entity`, `dt` and
@@ -501,6 +551,12 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `sync(viewers)` one (P0855): most machines don't have it, and reading one only its
   owner has waits for a test like `entity == me`. Server code, other entities' code,
   `emit`, `start`, `wait`, amounts and adding a component are refused (P0854).
+- It hears a `sync` event of a component it needs (`on hero.leveled_up(level: int)`)
+  on each machine the event reaches, the frame after it arrives, with the entity's
+  frames as `on frame` has them. Such a handler can't draw (an event comes once):
+  it sets a var that `on frame` draws. Every mod's synced events reach a machine's
+  handler system and its key picks its own: a mod with many pays a little for each
+  other mod's.
 - It draws `draw.rope`, `draw.line` and `draw.ring`, with one fixed style (a rope
   colour, 2 px, hidden behind the world): no colour or width yet, and no text, markers
   or boxes. At most 2,048 shapes a frame for a mod; the ones past it are left out, and
@@ -549,8 +605,26 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 ## Real time and players kept
 
 - `now()` is the real time, the same for the whole tick; a `Moment` plus or minus a
-  time that would pass the largest or the smallest moment is held there. Not built: a
-  `Moment` in text, a `Moment` setting, `world.clock` beyond `is_night` (rung 11).
+  time that would pass the largest or the smallest moment is held there.
+- A `Moment` in text is its date and time in UTC, `2026-11-20 14:05 UTC`, the same for
+  every reader: text is not yet formatted for each reader. A year before 1000 is
+  written with its zeros (`0110-05-09`).
+- A `Moment` setting may be `none` and is written so (`let opens: Moment? = none`):
+  the editor sets it, as a date and time. One that can't be `none` is refused, since
+  no default can be written for it.
+
+## Time of day
+
+- `world.clock.now` is the time of day where the code runs, a `TimeOfDay`, written
+  `20:00` (`00:00` to `23:59`). Times of day compare (`world.clock.now > 20:00`) and
+  stand in text as `20:30`; they don't add or subtract, so a span across midnight is
+  two comparisons (`now >= 22:00 || now < 06:00`). In a world with no day it is always
+  `12:00`, as `is_night` is false there. A var or a setting may hold one.
+- `on dawn` and `on dusk` are the world's events, heard as `player_joined` is: by the
+  components on the world. They come for the world's own space, not a world a realm
+  opened, at most one a clock update, and none while the clock is frozen or in a polar
+  day or night. A component on any other entity doesn't hear them.
+- The world's day length is not something code can read.
 - A player kept in a map is their id. Comparing two never looks them up; telling
   them, or reaching their components or their bag, finds them first. One who is away
   is still who they are: `online` is false, and their bag and purse can't be reached.

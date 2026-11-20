@@ -151,6 +151,34 @@ pub fn check(
             });
             continue;
         }
+        // A `sync` event's handler runs once, not each frame: what it would draw
+        // lasts no frame [C9]. It sets a var `on frame` draws.
+        if b.body.kind == crate::thir::BodyKind::Handler && b.body.event != "frame" {
+            crate::thir::walk(&b.body.stmts, &mut |node| {
+                if let Node::Expr(e) = node
+                    && let ExprKind::HostCall { binding, .. } = &e.kind
+                    && let Some(m) = prelude.binding(*binding)
+                    && m.target
+                        .as_deref()
+                        .is_some_and(|t| t.starts_with("guest:draw"))
+                {
+                    out.push(
+                        Diagnostic::error(
+                            "P0860",
+                            e.range,
+                            format!(
+                                "`{}` draws in `on frame`: an event's handler runs once",
+                                m.name
+                            ),
+                        )
+                        .help("set a var here, and draw from it in `on frame`")
+                        .in_file(b.file),
+                    );
+                    return false;
+                }
+                true
+            });
+        }
         crate::thir::walk(&b.body.stmts, &mut |node| {
             let refused = match node {
                 Node::Expr(e) => match &e.kind {

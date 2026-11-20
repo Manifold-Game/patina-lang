@@ -300,7 +300,7 @@ impl Names {
 pub fn flat(ty: Ty) -> Vec<ValTy> {
     match ty {
         // A moment is milliseconds since 1970, UTC [A8].
-        Ty::Int | Ty::Moment => vec![ValTy::I64],
+        Ty::Int | Ty::Moment | Ty::TimeOfDay => vec![ValTy::I64],
         Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         // A struct is its fields in order [A4].
@@ -4659,6 +4659,16 @@ impl Lw<'_> {
                 args.extend([Operand::I32(from), Operand::I32(to), Operand::I32(add)]);
                 call(self, rt::CASE, args, &pair)
             }
+            // A moment or a time of day as it stands in text [A8].
+            (StrOp::MomentText | StrOp::ClockText, _) => {
+                let args = self.expr(s);
+                let f = if op == StrOp::MomentText {
+                    rt::MOMENT_TEXT
+                } else {
+                    rt::CLOCK_TEXT
+                };
+                call(self, f, args, &pair)
+            }
             // The checker gives every function its argument.
             (_, None) => unreachable!("`{}` without its argument", op.name()),
         }
@@ -6884,6 +6894,16 @@ pub mod task_rt {
     pub const WAKE_SET: &str = "patina.task.wake_set";
     /// `()`: push the frames below this call again, as they were.
     pub const KEEP_INNER: &str = "patina.task.keep_inner";
+    /// `() -> i32`: how many frames this resume has pushed so far [O4: a race of
+    /// several calls counts each call's].
+    pub const PUSHED: &str = "patina.task.pushed";
+    /// `(n)`: push the next `n` frames to resume again, as they were, and move past
+    /// them: a racing call that is not due keeps its frames [O4].
+    pub const KEEP_NEXT: &str = "patina.task.keep_next";
+    /// `(n)`: the last `n` frames pushed are the next to resume, before the rest: a
+    /// racing call that paused this resume, then lost, is resumed to be cancelled
+    /// [O4].
+    pub const REWIND: &str = "patina.task.rewind";
     /// `(lasting id i64) -> handle i64`: the entity a paused call kept, found again
     /// for this run. No id (0) is no entity (0); one that is gone is [`GONE`].
     pub const AGAIN: &str = "patina.task.again";
@@ -7153,7 +7173,7 @@ impl Lw<'_> {
                     && !matches!(h, Hidden::ForItem(..))
                 {
                     let t = match h {
-                        Hidden::RaceEvery(_) => ValTy::I32,
+                        Hidden::RaceEvery(_) | Hidden::RaceCallEvery(..) => ValTy::I32,
                         _ => ValTy::I64,
                     };
                     let x = self.temp(t);
@@ -7279,7 +7299,7 @@ impl Lw<'_> {
             Live::Hidden(h) => {
                 let slot = self.res.as_ref().and_then(|r| r.hidden.get(&h).copied());
                 let ty = match h {
-                    Hidden::Defer(_) | Hidden::RaceEvery(_) => Ty::Bool,
+                    Hidden::Defer(_) | Hidden::RaceEvery(_) | Hidden::RaceCallEvery(..) => Ty::Bool,
                     _ => Ty::Int,
                 };
                 (ty, slot.into_iter().collect())
@@ -7478,7 +7498,7 @@ impl Lw<'_> {
     /// How a type's flat values cross a frame: varints, floats, strings.
     fn shape(ty: Ty) -> Vec<Piece> {
         match ty {
-            Ty::Int | Ty::Task | Ty::Moment => vec![Piece::Long],
+            Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay => vec![Piece::Long],
             Ty::Opt(t) if t.has_niche() => Self::shape(*t),
             Ty::Opt(t) => {
                 let mut v = vec![Piece::Int];
@@ -8855,9 +8875,528 @@ impl Lw<'_> {
         self.race_arms(arms, win, outs)
     }
 
+    /// A race of two calls or more [O4], up to a winner (`win`) and the race's
+    /// value. The calls start in written order; one that returns at once has
+    /// happened, and the later ones don't start. Paused, each call's frames sit
+    /// on the task's stack after the race's own, in the reverse of the order they
+    /// paused in: a pass handles the calls in the order their frames sit (kept
+    /// in `RaceCallPos`, counted in `RaceCallFrames`), resuming a call that is
+    /// due, keeping the frames of one that is not (`keep_next`), and resuming one
+    /// that lost to be cancelled, so its `defer`s run. One that paused again in a
+    /// pass and then lost is rewound (`rewind`) to be cancelled. Among calls that
+    /// returned in one pass, the first written wins.
+    fn race_wait_calls(
+        &mut self,
+        e: &TE,
+        arms: &[patina_sema::thir::RaceArm],
+        calls: &[usize],
+    ) -> (Local, Vec<Local>) {
+        struct Slot {
+            arm: usize,
+            qualified: String,
+            at: Local,
+            every: Local,
+            pos: Local,
+            frames: Local,
+            order: Local,
+            results: Vec<Local>,
+            zeros: Vec<Operand>,
+        }
+        let k = self.site_at(e);
+        let key = e.range.start;
+        let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        let win = self.temp(ValTy::I32);
+        self.emit(Inst::Set(win, Expr::Op(Operand::I32(-1))));
+        let arm_sites: Vec<(u32, u32)> = arms
+            .iter()
+            .map(|a| self.sites_in_block(&a.stmts, a.value.as_ref()))
+            .collect();
+        let bodies_sites =
+            arm_sites
+                .iter()
+                .filter(|(a, b)| a != b)
+                .fold((0, 0), |all: (u32, u32), (a, b)| {
+                    if all.0 == all.1 {
+                        (*a, *b)
+                    } else {
+                        (all.0.min(*a), all.1.max(*b))
+                    }
+                });
+        let hidden = |s: &Self, h: Hidden| {
+            s.res
+                .as_ref()
+                .and_then(|r| r.hidden.get(&h).copied())
+                .expect("a racing call's slots")
+        };
+        let mut slots: Vec<Slot> = Vec::new();
+        for &a in calls {
+            let Trigger::Call(c) = &arms[a].trigger else {
+                continue;
+            };
+            let TK::Call {
+                qualified, args, ..
+            } = &c.kind
+            else {
+                continue;
+            };
+            let mut results = vec![self.temp(ValTy::I32)];
+            for t in flat(c.ty) {
+                results.push(self.temp(t));
+            }
+            let a32 = a as u32;
+            slots.push(Slot {
+                arm: a,
+                qualified: qualified.clone(),
+                at: hidden(self, Hidden::RaceCallAt(key, a32)),
+                every: hidden(self, Hidden::RaceCallEvery(key, a32)),
+                pos: hidden(self, Hidden::RaceCallPos(key, a32)),
+                frames: hidden(self, Hidden::RaceCallFrames(key, a32)),
+                order: self.temp(ValTy::I32),
+                results,
+                zeros: args.iter().flat_map(|x| flat(x.ty)).map(zero_of).collect(),
+            });
+        }
+        let n = slots.len() as i64;
+        let pcount = self.temp(ValTy::I32);
+        // Call racing call `j`: mode 0 with its arguments, or 1 to resume it.
+        let call = |s: &mut Self, slot: &Slot, mode: i32, args: Vec<Operand>| {
+            let mut a = vec![
+                Operand::Local(CTX),
+                Operand::Local(SELF_HANDLE),
+                Operand::Local(SELF_ID),
+            ];
+            a.extend(args);
+            a.push(Operand::I32(mode));
+            s.emit(Inst::Call {
+                callee: Callee::Func(slot.qualified.clone()),
+                args: a,
+                results: slot.results.clone(),
+            });
+        };
+        let rt = |s: &mut Self, name: &str, args: Vec<Operand>, results: Vec<Local>| {
+            s.emit(Inst::Call {
+                callee: Callee::Func(name.into()),
+                args,
+                results,
+            });
+        };
+        // Resume call `j` to be cancelled: it unwinds where it waits.
+        let cancel = |s: &mut Self, slot: &Slot| {
+            rt(s, task_rt::SET_CANCELLING, vec![Operand::I32(1)], vec![]);
+            call(s, slot, 1, slot.zeros.clone());
+            rt(s, task_rt::SET_CANCELLING, vec![Operand::I32(0)], vec![]);
+        };
+        // After calling `j` (frames pushed from `mark`): it returned, and won if
+        // nothing has; or it paused, and is counted in this pass's order.
+        let after = |s: &mut Self, slot: &Slot, mark: Local| {
+            let returned = s.set(
+                ValTy::I32,
+                Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(slot.results[0])),
+            );
+            let mut won = Vec::new();
+            if arms[slot.arm].value.is_none() {
+                for (o, r) in outs.iter().zip(&slot.results[1..]) {
+                    won.push(Inst::Set(*o, Expr::Op(Operand::Local(*r))));
+                }
+            }
+            won.push(Inst::Set(win, Expr::Op(Operand::I32(slot.arm as i32))));
+            s.out.push(Vec::new());
+            let now_pushed = s.temp(ValTy::I32);
+            rt(s, task_rt::PUSHED, vec![], vec![now_pushed]);
+            let diff = s.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Sub,
+                    ValTy::I32,
+                    Operand::Local(now_pushed),
+                    Operand::Local(mark),
+                ),
+            );
+            s.emit(Inst::Set(
+                slot.frames,
+                Expr::Un(UnOp::ExtendS, ValTy::I32, diff),
+            ));
+            s.emit(Inst::Set(slot.order, Expr::Op(Operand::Local(pcount))));
+            s.emit(Inst::Set(
+                pcount,
+                Expr::Bin(
+                    BinOp::Add,
+                    ValTy::I32,
+                    Operand::Local(pcount),
+                    Operand::I32(1),
+                ),
+            ));
+            let (a, ev) = (s.temp(ValTy::I64), s.temp(ValTy::I32));
+            rt(s, task_rt::WAKE_GET, vec![], vec![a, ev]);
+            s.emit(Inst::Set(slot.at, Expr::Op(Operand::Local(a))));
+            s.emit(Inst::Set(slot.every, Expr::Op(Operand::Local(ev))));
+            let paused = s.out.pop().expect("the pause");
+            // A call that returned after another arm won this pass ran to its end:
+            // the first written stays the winner.
+            let free = s.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+            );
+            let first = s.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::And, ValTy::I32, returned.clone(), free),
+            );
+            s.emit_if(first, won, vec![]);
+            let again = s.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, returned));
+            s.emit_if(again, paused, vec![]);
+        };
+        // The calls that paused (or were kept) in this pass and then lost: last
+        // first, each rewound and cancelled.
+        let unwind = |s: &mut Self, slots: &[Slot]| {
+            for o in (0..n).rev() {
+                for slot in slots {
+                    let is = s.set(
+                        ValTy::I32,
+                        Expr::Bin(
+                            BinOp::Eq,
+                            ValTy::I32,
+                            Operand::Local(slot.order),
+                            Operand::I32(o as i32),
+                        ),
+                    );
+                    s.out.push(Vec::new());
+                    let frames = s.set(
+                        ValTy::I32,
+                        Expr::Un(UnOp::Wrap, ValTy::I64, Operand::Local(slot.frames)),
+                    );
+                    rt(s, task_rt::REWIND, vec![frames], vec![]);
+                    cancel(s, slot);
+                    let then = s.out.pop().expect("the unwind");
+                    s.emit_if(is, then, vec![]);
+                }
+            }
+        };
+        // No winner: each paused call's place for the next pass, and the wake.
+        let wait_again = |s: &mut Self, slots: &[Slot]| {
+            for slot in slots {
+                let kept = s.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::GeS,
+                        ValTy::I32,
+                        Operand::Local(slot.order),
+                        Operand::I32(0),
+                    ),
+                );
+                let last = s.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::Sub,
+                        ValTy::I32,
+                        Operand::Local(pcount),
+                        Operand::I32(1),
+                    ),
+                );
+                let place = s.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Sub, ValTy::I32, last, Operand::Local(slot.order)),
+                );
+                s.emit(Inst::Set(slot.pos, Expr::Op(Operand::I64(-1))));
+                s.emit_if(
+                    kept,
+                    vec![Inst::Set(
+                        slot.pos,
+                        Expr::Un(UnOp::ExtendS, ValTy::I32, place),
+                    )],
+                    vec![],
+                );
+            }
+            let w = s.temp(ValTy::I64);
+            s.emit(Inst::Set(w, Expr::Op(Operand::I64(-1))));
+            let ev = s.temp(ValTy::I32);
+            let untils = arms.iter().any(|a| matches!(a.trigger, Trigger::Until(_)));
+            s.emit(Inst::Set(ev, Expr::Op(Operand::I32(i32::from(untils)))));
+            let mut candidates: Vec<(Local, Option<Local>)> = Vec::new();
+            for (i, a) in arms.iter().enumerate() {
+                if let Trigger::Time(_) = a.trigger
+                    && let Some(d) = s
+                        .res
+                        .as_ref()
+                        .and_then(|r| r.hidden.get(&Hidden::RaceDue(key, i as u32)).copied())
+                {
+                    candidates.push((d, None));
+                }
+            }
+            for slot in slots {
+                candidates.push((slot.at, Some(slot.order)));
+                // A paused call that waits on anything but time: every tick.
+                let kept = s.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::GeS,
+                        ValTy::I32,
+                        Operand::Local(slot.order),
+                        Operand::I32(0),
+                    ),
+                );
+                let both = s.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::And, ValTy::I32, kept, Operand::Local(slot.every)),
+                );
+                s.emit(Inst::Set(
+                    ev,
+                    Expr::Bin(BinOp::Or, ValTy::I32, Operand::Local(ev), both),
+                ));
+            }
+            for (c, gate) in candidates {
+                let set = s.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I64, Operand::Local(c), Operand::I64(0)),
+                );
+                let set = match gate {
+                    Some(order) => {
+                        let kept = s.set(
+                            ValTy::I32,
+                            Expr::Bin(
+                                BinOp::GeS,
+                                ValTy::I32,
+                                Operand::Local(order),
+                                Operand::I32(0),
+                            ),
+                        );
+                        s.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, set, kept))
+                    }
+                    None => set,
+                };
+                let none = s.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::LtS, ValTy::I64, Operand::Local(w), Operand::I64(0)),
+                );
+                let less = s.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::LtS, ValTy::I64, Operand::Local(c), Operand::Local(w)),
+                );
+                let better = s.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, none, less));
+                let take = s.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, set, better));
+                s.emit_if(
+                    take,
+                    vec![Inst::Set(w, Expr::Op(Operand::Local(c)))],
+                    vec![],
+                );
+            }
+            s.wake_set(Operand::Local(w), Operand::Local(ev));
+            s.suspend_at(k);
+        };
+
+        let in_body = self.resuming_in(bodies_sites.0, bodies_sites.1);
+        // Resuming inside an arm's body: that arm won earlier.
+        self.out.push(Vec::new());
+        for (i, (a, b)) in arm_sites.iter().enumerate() {
+            let into = self.resuming_in(*a, *b);
+            self.emit_if(
+                into,
+                vec![Inst::Set(win, Expr::Op(Operand::I32(i as i32)))],
+                vec![],
+            );
+        }
+        let pick = self.out.pop().expect("the pick");
+
+        // The race itself.
+        self.out.push(Vec::new());
+        let is = self.rs_is(k);
+        // -- resumed at the race --
+        self.out.push(Vec::new());
+        self.clear_rs();
+        {
+            // Cancelled: every paused call unwinds, in the order its frames sit,
+            // then this call's defers.
+            let c = self.temp(ValTy::I32);
+            rt(self, task_rt::CANCELLING, vec![], vec![c]);
+            self.out.push(Vec::new());
+            for p in 0..n {
+                for slot in &slots {
+                    let here = self.set(
+                        ValTy::I32,
+                        Expr::Bin(
+                            BinOp::Eq,
+                            ValTy::I64,
+                            Operand::Local(slot.pos),
+                            Operand::I64(p),
+                        ),
+                    );
+                    self.out.push(Vec::new());
+                    call(self, slot, 1, slot.zeros.clone());
+                    let then = self.out.pop().expect("the unwind");
+                    self.emit_if(here, then, vec![]);
+                }
+            }
+            self.run_all_defers();
+            self.leave(2);
+            let then = self.out.pop().expect("the cancel");
+            self.emit_if(Operand::Local(c), then, vec![]);
+        }
+        let now = self.now();
+        self.race_check(arms, key, win, now.clone());
+        self.emit(Inst::Set(pcount, Expr::Op(Operand::I32(0))));
+        for slot in &slots {
+            self.emit(Inst::Set(slot.order, Expr::Op(Operand::I32(-1))));
+        }
+        for p in 0..n {
+            for slot in &slots {
+                let here = self.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::Eq,
+                        ValTy::I64,
+                        Operand::Local(slot.pos),
+                        Operand::I64(p),
+                    ),
+                );
+                self.out.push(Vec::new());
+                {
+                    let lost = self.set(
+                        ValTy::I32,
+                        Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+                    );
+                    self.out.push(Vec::new());
+                    cancel(self, slot);
+                    let lose = self.out.pop().expect("the loss");
+                    // Due: its time has come, or it waits on more than time.
+                    self.out.push(Vec::new());
+                    let set = self.set(
+                        ValTy::I32,
+                        Expr::Bin(
+                            BinOp::GeS,
+                            ValTy::I64,
+                            Operand::Local(slot.at),
+                            Operand::I64(0),
+                        ),
+                    );
+                    let come = self.set(
+                        ValTy::I32,
+                        Expr::Bin(BinOp::GeS, ValTy::I64, now.clone(), Operand::Local(slot.at)),
+                    );
+                    let timed = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, set, come));
+                    let due = self.set(
+                        ValTy::I32,
+                        Expr::Bin(BinOp::Or, ValTy::I32, timed, Operand::Local(slot.every)),
+                    );
+                    self.out.push(Vec::new());
+                    let mark = self.temp(ValTy::I32);
+                    rt(self, task_rt::PUSHED, vec![], vec![mark]);
+                    call(self, slot, 1, slot.zeros.clone());
+                    after(self, slot, mark);
+                    let resume = self.out.pop().expect("the resume");
+                    self.out.push(Vec::new());
+                    let frames = self.set(
+                        ValTy::I32,
+                        Expr::Un(UnOp::Wrap, ValTy::I64, Operand::Local(slot.frames)),
+                    );
+                    rt(self, task_rt::KEEP_NEXT, vec![frames], vec![]);
+                    self.emit(Inst::Set(slot.order, Expr::Op(Operand::Local(pcount))));
+                    self.emit(Inst::Set(
+                        pcount,
+                        Expr::Bin(
+                            BinOp::Add,
+                            ValTy::I32,
+                            Operand::Local(pcount),
+                            Operand::I32(1),
+                        ),
+                    ));
+                    let keep = self.out.pop().expect("the keep");
+                    self.emit_if(due, resume, keep);
+                    let go_on = self.out.pop().expect("the pass");
+                    self.emit_if(lost, lose, go_on);
+                }
+                let then = self.out.pop().expect("the place");
+                self.emit_if(here, then, vec![]);
+            }
+        }
+        let won = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+        );
+        self.out.push(Vec::new());
+        unwind(self, &slots);
+        let then = self.out.pop().expect("the unwind");
+        self.out.push(Vec::new());
+        wait_again(self, &slots);
+        let otherwise = self.out.pop().expect("the wait");
+        self.emit_if(won, then, otherwise);
+        let resumed = self.out.pop().expect("the resumed race");
+
+        // -- a fresh race --
+        self.out.push(Vec::new());
+        self.plain += 1;
+        for (i, a) in arms.iter().enumerate() {
+            if let Trigger::Time(x) = &a.trigger
+                && let Some(d) = self
+                    .res
+                    .as_ref()
+                    .and_then(|r| r.hidden.get(&Hidden::RaceDue(key, i as u32)).copied())
+            {
+                let secs = self.expr(x);
+                let due = self.due_in(secs[0].clone());
+                self.emit(Inst::Set(d, Expr::Op(due)));
+            }
+        }
+        self.plain -= 1;
+        // An arm that holds already wins now; no call is started.
+        let now = self.now();
+        self.race_check(arms, key, win, now);
+        self.emit(Inst::Set(pcount, Expr::Op(Operand::I32(0))));
+        for slot in &slots {
+            self.emit(Inst::Set(slot.order, Expr::Op(Operand::I32(-1))));
+            self.emit(Inst::Set(slot.pos, Expr::Op(Operand::I64(-1))));
+        }
+        for slot in &slots {
+            let free = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+            );
+            self.out.push(Vec::new());
+            self.plain += 1;
+            let mut args = Vec::new();
+            if let Trigger::Call(c) = &arms[slot.arm].trigger
+                && let TK::Call { args: xs, .. } = &c.kind
+            {
+                for x in xs {
+                    args.extend(self.expr(x));
+                }
+            }
+            self.plain -= 1;
+            let mark = self.temp(ValTy::I32);
+            rt(self, task_rt::PUSHED, vec![], vec![mark]);
+            call(self, slot, 0, args);
+            after(self, slot, mark);
+            let started = self.out.pop().expect("the start");
+            self.emit_if(free, started, vec![]);
+        }
+        let won = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+        );
+        self.out.push(Vec::new());
+        unwind(self, &slots);
+        let then = self.out.pop().expect("the unwind");
+        self.out.push(Vec::new());
+        wait_again(self, &slots);
+        let otherwise = self.out.pop().expect("the wait");
+        self.emit_if(won, then, otherwise);
+        let fresh = self.out.pop().expect("the fresh race");
+        self.emit_if(is, resumed, fresh);
+        let race = self.out.pop().expect("the race");
+        self.emit_if(in_body, pick, race);
+        (win, outs)
+    }
+
     /// The race itself, up to a winner: which arm won (`win`), and the slots of the
     /// race's value.
     fn race_wait(&mut self, e: &TE, arms: &[patina_sema::thir::RaceArm]) -> (Local, Vec<Local>) {
+        let calls: Vec<usize> = arms
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| matches!(a.trigger, Trigger::Call(_)))
+            .map(|(i, _)| i)
+            .collect();
+        if calls.len() > 1 {
+            return self.race_wait_calls(e, arms, &calls);
+        }
         let k = self.site_at(e);
         // The race's own values are named by the race, as the analysis names them.
         let key = e.range.start;

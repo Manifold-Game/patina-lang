@@ -129,10 +129,11 @@ fn every_takes_a_time() {
     assert_eq!(e[1].fix, "Use 1 / (fire_rate + fire_rate)");
 }
 
-/// A timer's code runs and is done: it cannot `wait`, itself or through what it
-/// calls. And it is server code: `predicted` is not for it.
+/// A timer's code may `wait`, itself or through what it calls: it runs as a task
+/// its run starts, and the timer's runs skip while it waits (lang-core-3, I3;
+/// dec:134-137, 806-808). It is server code: `predicted` is not for it.
 #[test]
-fn a_timers_code_cannot_wait() {
+fn a_timers_code_that_waits_is_a_task() {
     let Some(o) = probe(
         "component Tower {
     needs lib: Lib
@@ -152,18 +153,7 @@ fn a_timers_code_cannot_wait() {
     ) else {
         return;
     };
-    assert_eq!(
-        seen(&o),
-        [
-            ("P0806", 5, "wait".to_string()),
-            ("P0806", 9, "lib.slow()".to_string()),
-            ("P0830", 11, "predicted".to_string()),
-        ]
-    );
-    assert_eq!(
-        o.errors()[0].message,
-        "`wait` pauses here, and a timer's code can't wait in this compiler yet"
-    );
+    assert_eq!(seen(&o), [("P0830", 11, "predicted".to_string())]);
 }
 
 /// `for i in a..b` counts every whole number from `a` to `b`, `b` included. The ends

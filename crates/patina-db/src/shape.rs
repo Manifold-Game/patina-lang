@@ -164,8 +164,12 @@ fn event(e: &EventDecl, s: &mut Sides) {
         name_range,
         public,
         params,
+        synced,
     } = e;
     s.what(&(name, public, params));
+    if let Some(a) = synced {
+        s.what(&format!("sync {a:?}"));
+    }
     s.place(name_range);
 }
 

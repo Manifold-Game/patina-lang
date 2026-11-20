@@ -95,6 +95,21 @@ pub struct FrameRun<'a> {
     pub reach: Vec<usize>,
 }
 
+/// One client handler of a `sync` event [C9]: the client component, its handler
+/// (`on hero.leveled_up`), what it reaches, and the event's full key
+/// (`<mod>:<component>.<event>`), as the machine is told it.
+pub struct SyncRun<'a> {
+    pub component: usize,
+    pub handler: &'a HandlerSig,
+    pub reach: Vec<usize>,
+    pub key: String,
+}
+
+/// The client system that runs client code's handlers of `sync` events.
+pub const SYSTEM_SYNCED: &str = "patina_synced";
+/// Its function.
+pub const SYNCED_FN: &str = "patina.sys.synced";
+
 /// The encoder of a drawing call whose ends are all places: `{base}.aa`.
 pub(crate) fn plain(base: &str) -> String {
     match base {
@@ -930,6 +945,155 @@ impl Glue<'_> {
                 });
             }
         });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`SYNCED_FN`]: the `sync` events this machine heard this frame
+    /// (`HostEvent::SyncedEvent`, the host's bit `bit`: the entity by this machine's
+    /// handle, the event's key, its values' bytes), each run by the client handlers
+    /// of its key on that entity, if it carries their components. The values are
+    /// read as a raise wrote them. A handler that faults is said in this machine's
+    /// log and leaves its vars as they were; one that ends writes back what it
+    /// changed. Every mod's synced events reach this system: the key says whose
+    /// (E3 would hand a mod its own) [C9].
+    pub(crate) fn synced_system(
+        &self,
+        m: &mut Module,
+        runs: &[SyncRun<'_>],
+        frames: &[Frame<'_>],
+        variant: u32,
+    ) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let v = &self.resolved.version;
+        let host_events = format!("manifold:core/host-events@{v}");
+        let (take, take_sig) = self.import(m, &host_events, "take-events")?;
+        let keys: Vec<(Operand, i32)> = runs
+            .iter()
+            .map(|r| {
+                (
+                    Operand::Data(m.data(r.key.as_bytes().to_vec())),
+                    r.key.len() as i32,
+                )
+            })
+            .collect();
+        let mut b = FnBuilder::new(SYNCED_FN, vec![ValTy::I32], vec![]);
+        let bundle = b.param(0);
+        b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        let te = Self::answer_area(m, 8);
+        let args = vec![te.clone()];
+        self.checked(&take_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: take,
+            args,
+            results: vec![],
+        });
+        let ptr = b.load(MemTy::I32, te.clone(), 0);
+        let len = b.load(MemTy::I32, te, 4);
+        let empty = b.un(UnOp::Eqz, ValTy::I32, l(len));
+        b.if_(l(empty), |b| b.ret(vec![]));
+        let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
+        let count = crate::codec::read_varint32(&mut b, p);
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let mut failure: Result<(), String> = Ok(());
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(count));
+            b.emit(Inst::BrIf(l(done), 1));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            // `HostEventRecord { tick, event }`: only synced events come here.
+            let _tick = crate::codec::read_varint(b, p);
+            let which = crate::codec::read_varint32(b, p);
+            let other = b.bin32(BinOp::Ne, l(which), i32c(variant as i32));
+            b.if_(l(other), |b| b.ret(vec![]));
+            let entity = crate::codec::read_varint(b, p);
+            let klen = crate::codec::read_varint32(b, p);
+            let kat = b.set(ValTy::I32, Expr::Op(l(p)));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(klen)));
+            let alen = crate::codec::read_varint32(b, p);
+            let aat = b.set(ValTy::I32, Expr::Op(l(p)));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(alen)));
+            for (run, (data, n)) in runs.iter().zip(&keys) {
+                let same = b.call_fn(
+                    patina_ir::runtime::STR_EQ,
+                    vec![l(kat), l(klen), data.clone(), i32c(*n)],
+                    &[ValTy::I32],
+                )[0];
+                let fr = &frames[run.component];
+                let has_vars = fr
+                    .parts
+                    .iter()
+                    .any(|p| crate::decls::client_vars_part(fr.component, p));
+                if has_vars {
+                    match self.client_flush_fn(m, frames, run.component) {
+                        Ok(f) => crate::glue::add_once(m, f),
+                        Err(e) => failure = Err(e),
+                    }
+                }
+                b.if_(l(same), |b| {
+                    b.block_(|b| {
+                        // The client component, and what it needs as this machine
+                        // has it, are on the entity.
+                        let mut parts = vec![fr.parts[0].key(self.mod_id)];
+                        for &c in run.reach.iter().skip(1) {
+                            if let Some(p) = frames[c].parts.iter().find(|p| {
+                                !p.settings && p.audience == patina_sema::Audience::Public
+                            }) {
+                                parts.push(p.key(self.mod_id));
+                            }
+                        }
+                        for key in parts {
+                            match self.read_type(
+                                b,
+                                m,
+                                l(bundle),
+                                l(entity),
+                                crate::decls::type_id(&key),
+                            ) {
+                                Ok((has, _, _)) => {
+                                    let absent = b.un(UnOp::Eqz, ValTy::I32, l(has));
+                                    b.emit(Inst::BrIf(l(absent), 0));
+                                }
+                                Err(e) => failure = Err(e),
+                            }
+                        }
+                        let touch = crate::frames::Touch::client(frames, &run.reach);
+                        let ctx = self.open_frames_touching(
+                            b,
+                            frames,
+                            &run.reach,
+                            &touch,
+                            l(bundle),
+                            l(entity),
+                        );
+                        b.emit(Inst::SetGlobal(st.faulted, i32c(0)));
+                        let mut args = vec![l(ctx), l(entity), l(entity)];
+                        let q = b.set(ValTy::I32, Expr::Op(l(aat)));
+                        for param in &run.handler.params {
+                            let outs: Vec<patina_ir::Local> = patina_ir::lower::flat(param.ty)
+                                .into_iter()
+                                .map(|t| b.local(t))
+                                .collect();
+                            crate::wire::decode(b, param.ty, &outs, &mut 0, q);
+                            args.extend(outs.into_iter().map(l));
+                        }
+                        b.call_fn(&run.handler.qualified, args, &[]);
+                        let faulted = b.set(ValTy::I32, g(st.faulted));
+                        let ended = b.un(UnOp::Eqz, ValTy::I32, l(faulted));
+                        if has_vars {
+                            b.if_(l(ended), |b| {
+                                b.call_fn(
+                                    &crate::frames::client_flush_name(run.component),
+                                    vec![l(ctx)],
+                                    &[],
+                                );
+                            });
+                        }
+                    });
+                });
+            }
+            b.emit(Inst::Br(0));
+        });
+        failure?;
         b.ret(vec![]);
         Ok(b.finish())
     }

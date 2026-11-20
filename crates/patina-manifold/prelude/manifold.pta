@@ -666,3 +666,25 @@ host let Vec3.north: Vec3 = "guest:vec.north"
 host let Vec3.south: Vec3 = "guest:vec.south"
 host let Vec3.east: Vec3 = "guest:vec.east"
 host let Vec3.west: Vec3 = "guest:vec.west"
+
+// ---- Time of day [A8; lang-core-3] ------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The time of day where the code runs, `20:00`: compare it with a time of day
+// (`world.clock.now > 20:00`). In a world with no day it is always `12:00`.
+host let Clock.now: TimeOfDay = "guest:clock.now"
+// The sun came up, or went down, in the world's own space: heard by the components
+// on the world, as `player_joined` is.
+host event dawn() = "World.dawn"
+host event dusk() = "World.dusk"
+
+// ---- Settings tuned while the game runs [dec:71-76; lang-core-3] ------------------
+
+// Why a component's settings changed: tuned in the studio or the console (`edited`),
+// put back to their defaults (`reset`), a new default from a release or a live code
+// edit reaching a placed thing nobody tuned (`new_default`), or a setting cleared
+// because the placed thing it pointed at was destroyed (`cleared`).
+enum SettingsChange { edited, reset, new_default, cleared }
+// The component's settings changed while the game runs, the tick after: its code
+// reads the new values from now on.
+host event settings_changed(why: SettingsChange) = "Entity.settings_changed"

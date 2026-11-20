@@ -294,6 +294,29 @@ impl Host for Stub {
                 }
                 vals(vec![])
             }
+            task_rt::PUSHED => vals(vec![Val::I32(self.frames_out.len() as i32)]),
+            task_rt::KEEP_NEXT => {
+                let n = args[0].i32().max(0) as usize;
+                let end = (self.cursor + n).min(self.frames_in.len());
+                for i in (self.cursor..end).rev() {
+                    let f = self.frames_in[i].clone();
+                    self.frames_out.push(f);
+                }
+                self.cursor = end;
+                vals(vec![])
+            }
+            task_rt::REWIND => {
+                let n = (args[0].i32().max(0) as usize).min(self.frames_out.len());
+                let mut top = self.frames_out.split_off(self.frames_out.len() - n);
+                top.reverse();
+                top.extend(
+                    self.frames_in
+                        .drain(self.cursor.min(self.frames_in.len())..),
+                );
+                self.frames_in = top;
+                self.cursor = 0;
+                vals(vec![])
+            }
             lower::SPAWN => {
                 let bytes = mem
                     .read(args[5].i32() as u32, args[6].i32() as u32)?

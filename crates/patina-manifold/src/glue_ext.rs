@@ -124,6 +124,9 @@ pub const EMIT: &str = "patina.host.emit";
 /// `emit_with(subject, key, len, public, values, len)`: [`EMIT`] for an event that
 /// carries values, as their bytes.
 pub const EMIT_WITH: &str = "patina.host.emit_with";
+/// `emit_sync(subject, key, len, values, len)`: `messages.emit`, a `sync` event's
+/// raise sent to the players' machines that see the entity (or its owner's) [C9].
+pub const EMIT_SYNC: &str = "patina.host.emit_sync";
 /// `emit_summed(subject, key, len, public, args, args_len, sum)`:
 /// `messages.raise-summed` on the entity [rung 13, E4].
 pub const EMIT_SUMMED: &str = "patina.host.emit_summed";
@@ -685,6 +688,44 @@ impl Glue<'_> {
             results: vec![],
         });
         self.refuse_unless_ok(&mut b, m, &ret, rp, "the event was not raised")?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`EMIT_SYNC`]: `messages.emit` of a `sync` event on the entity, by its lasting
+    /// id, with the values its raise carries. A refusal (more than 4 KiB of values,
+    /// an undeclared event) fails the run, with the engine's words [C9].
+    pub fn emit_sync(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:entity/messages@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &iface, "emit")?;
+        let ret = self.types.result_of(&iface, "emit")?;
+        let mut b = FnBuilder::new(
+            EMIT_SYNC,
+            vec![ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![],
+        );
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![
+            l(b.param(0)),
+            l(b.param(1)),
+            l(b.param(2)),
+            l(b.param(3)),
+            l(b.param(4)),
+            l(rp),
+        ];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the event was not sent to players' machines",
+        )?;
         b.ret(vec![]);
         Ok(b.finish())
     }

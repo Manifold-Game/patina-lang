@@ -278,6 +278,9 @@ pub enum Ty {
     Rate,
     /// A point in real-world time (`now()`), in milliseconds since 1970 UTC [A8].
     Moment,
+    /// A time of the world's day (`world.clock.now`, `20:00`), in whole seconds from
+    /// midnight, 0 to 86,399 [A8; dec:186-187].
+    TimeOfDay,
     /// A struct value [A4].
     Struct(Interned<StructTy>),
     /// A value of an enum whose cases carry values [A3].
@@ -341,6 +344,7 @@ impl Ty {
             "speed" => Ty::Speed,
             "rate" => Ty::Rate,
             "Moment" => Ty::Moment,
+            "TimeOfDay" => Ty::TimeOfDay,
             "Entity" => Ty::Entity,
             "Player" => Ty::Player,
             "Task" => Ty::Task,
@@ -632,6 +636,7 @@ impl fmt::Display for Ty {
             Ty::Speed => "speed",
             Ty::Rate => "rate",
             Ty::Moment => "Moment",
+            Ty::TimeOfDay => "TimeOfDay",
             Ty::Struct(s) => return f.write_str(&s.name),
             Ty::Payload(p) => return f.write_str(&p.name),
             Ty::Trait(_) | Ty::Thing(_) => "{trait}",

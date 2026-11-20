@@ -1469,8 +1469,9 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             }
         }
         // A moment is milliseconds, an `I64` [A8].
-        // A team (a placed thing) is its lasting id, an int [lang-core-2].
-        t if matches!(t, Ty::Int | Ty::Moment)
+        // A team (a placed thing) is its lasting id, an int [lang-core-2]; a time of
+        // day is coded as an int too [lang-core-3].
+        t if matches!(t, Ty::Int | Ty::Moment | Ty::TimeOfDay)
             || matches!(t, Ty::Host(h) if h.repr == patina_sema::Repr::Placed) =>
         {
             let u = read_varint(b, p);
@@ -1752,8 +1753,9 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             b.assign(p, patina_ir::Expr::Op(l(next)));
             *k += 2;
         }
-        // A team (a placed thing) is its lasting id, an int [lang-core-2].
-        t if matches!(t, Ty::Int | Ty::Moment)
+        // A team (a placed thing) is its lasting id, an int [lang-core-2]; a time of
+        // day is coded as an int too [lang-core-3].
+        t if matches!(t, Ty::Int | Ty::Moment | Ty::TimeOfDay)
             || matches!(t, Ty::Host(h) if h.repr == patina_sema::Repr::Placed) =>
         {
             let v = b.load(MemTy::I64, l(f), at(*k));

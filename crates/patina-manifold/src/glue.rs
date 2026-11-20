@@ -66,6 +66,9 @@ pub struct Glue<'a> {
     /// The events with values that code emits: the component and the event. Each
     /// gets a function that writes its values out and raises it ([`emit_name`]).
     pub emits: std::cell::RefCell<std::collections::BTreeSet<(String, String)>>,
+    /// The events marked `sync`: the component and the event. Each raise of one
+    /// is sent to players' machines too ([`crate::glue_ext::EMIT_SYNC`]) [C9].
+    pub synced: std::collections::BTreeSet<(String, String)>,
     /// In a mod with timers (`on every`): what its timer system and its timers'
     /// code share ([`crate::timers`]). A mod with none has no code for any.
     pub timers: Option<crate::timers::TimerState>,
@@ -137,6 +140,8 @@ pub enum DispatchEvent {
     /// The entity's hit killed something (`on killed`), heard on the killer's
     /// side (E3) [rung 13, spec 1.9].
     Killed,
+    /// The component's settings changed (`on settings_changed`) [dec:71-76].
+    SettingsChanged,
 }
 
 impl DispatchEvent {
@@ -252,6 +257,7 @@ impl<'a> Glue<'a> {
             part_states: false,
             some_loads: Default::default(),
             emits: Default::default(),
+            synced: Default::default(),
             timers: None,
             draws: Default::default(),
             client: Default::default(),
@@ -837,6 +843,7 @@ impl<'a> Glue<'a> {
                     self.set_block_fn(m)?
                 }
                 Lowering::IsNight => self.is_night_fn(m)?,
+                Lowering::ClockNow => self.clock_now_fn(m)?,
                 _ => continue,
             };
             add(m, f);
@@ -1352,13 +1359,15 @@ impl<'a> Glue<'a> {
                         | Lowering::BlockAt
                         | Lowering::IsEmpty
                         | Lowering::SetBlock
-                        | Lowering::IsNight => {
+                        | Lowering::IsNight
+                        | Lowering::ClockNow => {
                             needed.insert(binding);
                             let name = match lowering {
                                 Lowering::BlockPosition => crate::blocks::POSITION,
                                 Lowering::BlockAt => crate::blocks::BLOCK_AT,
                                 Lowering::IsEmpty => crate::blocks::IS_EMPTY,
                                 Lowering::SetBlock => crate::blocks::SET_BLOCK,
+                                Lowering::ClockNow => crate::blocks::CLOCK_NOW,
                                 _ => crate::blocks::IS_NIGHT,
                             };
                             out.push(call(name, args, results));
@@ -1483,8 +1492,10 @@ impl<'a> Glue<'a> {
                     subject,
                     args,
                 } => {
-                    // An event with values: a function of its own writes them out.
-                    if !args.is_empty() {
+                    // An event with values, or one players' machines hear: a
+                    // function of its own writes them out.
+                    if !args.is_empty() || self.synced.contains(&(component.clone(), event.clone()))
+                    {
                         self.emits
                             .borrow_mut()
                             .insert((component.clone(), event.clone()));
@@ -1930,6 +1941,16 @@ impl<'a> Glue<'a> {
             }
             _ => None,
         };
+        let settings = match self.resolved.settings_changed_event {
+            Some(_)
+                if dispatches
+                    .iter()
+                    .any(|d| d.event == DispatchEvent::SettingsChanged) =>
+            {
+                Some(entity_fields("SettingsChanged")?)
+            }
+            _ => None,
+        };
         let script_fields = match self.resolved.script_event {
             Some(_) => {
                 let v = schemas.variant("HostEvent", "ScriptEvent")?.clone();
@@ -1997,6 +2018,21 @@ impl<'a> Glue<'a> {
                     m.data(r.name().as_bytes().to_vec()),
                     frames[r.component].parts[0].key(self.mod_id),
                 )
+            })
+            .collect();
+        // Each component that hears `settings_changed`: its settings part's key,
+        // which the event names [dec:71-76].
+        let settings_keys: Vec<(usize, Operand, i32)> = dispatches
+            .iter()
+            .filter(|d| d.event == DispatchEvent::SettingsChanged)
+            .filter_map(|d| {
+                let part = frames[d.component].parts.iter().find(|p| p.settings)?;
+                let key = part.key(self.mod_id);
+                Some((
+                    d.component,
+                    Operand::Data(m.data(key.as_bytes().to_vec())),
+                    key.len() as i32,
+                ))
             })
             .collect();
         let mut skips = Skips::new(schemas);
@@ -2095,6 +2131,23 @@ impl<'a> Glue<'a> {
                             if let Err(e) = self
                                 .killed_event(b, fields, p, handle, dispatches, frames, &mut skips)
                             {
+                                failure = Err(e);
+                            }
+                        });
+                    }
+                    if let Some((index, fields)) = &settings {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*index as i32));
+                        b.if_(l(is), |b| {
+                            if let Err(e) = self.settings_changed_event(
+                                b,
+                                fields,
+                                p,
+                                handle,
+                                dispatches,
+                                frames,
+                                &settings_keys,
+                                &mut skips,
+                            ) {
                                 failure = Err(e);
                             }
                         });
@@ -2479,6 +2532,95 @@ impl<'a> Glue<'a> {
                 ],
                 &[],
             );
+        }
+        Ok(())
+    }
+
+    /// `EntityEvent::SettingsChanged`: the entity, the settings part whose fields
+    /// changed (`<mod>:<component>--settings`), which fields, and why. Heard by
+    /// the component whose settings they are, with `why` as a `SettingsChange`:
+    /// an edit is `edited`, a reset `reset`, a changed definition's base values or
+    /// a restored value settled to its rules `new_default`, a reference cleared
+    /// with its target `cleared` [dec:71-76].
+    #[allow(clippy::too_many_arguments)]
+    fn settings_changed_event(
+        &self,
+        b: &mut FnBuilder,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        handle: Local,
+        dispatches: &[UseDispatch<'_>],
+        frames: &[Frame<'_>],
+        keys: &[(usize, Operand, i32)],
+        skips: &mut Skips<'_>,
+    ) -> Result<(), String> {
+        let (mut entity, mut key, mut why) = (None, None, None);
+        for f in fields {
+            match (f.name.as_str(), &f.ty) {
+                ("entity", STy::Ref(r)) => {
+                    let mut pair = (None, None);
+                    for rf in self.bundle.schemas.fields(r)? {
+                        match (rf.name.as_str(), &rf.ty) {
+                            ("entity", STy::Prim(Prim::U64)) => pair.0 = Some(read_varint(b, p)),
+                            ("id", STy::Prim(Prim::U64)) => pair.1 = Some(read_varint(b, p)),
+                            _ => skips.skip(b, &rf.ty, p),
+                        }
+                    }
+                    entity = Some((
+                        pair.0.ok_or("an entity reference without its handle")?,
+                        pair.1.ok_or("an entity reference without its id")?,
+                    ));
+                }
+                ("component", STy::Prim(Prim::String)) => {
+                    let len = read_varint32(b, p);
+                    let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)));
+                    key = Some((at, len));
+                }
+                ("cause", _) => {
+                    let cause = read_varint32(b, p);
+                    // Edit 0, Reset 1, BaseChanged 2, ReferenceCleared 3, Settled 4.
+                    let w = b.set(ValTy::I32, Expr::Op(l(cause)));
+                    let cleared = b.bin32(BinOp::Eq, l(cause), i32c(3));
+                    let settled = b.bin32(BinOp::GeS, l(cause), i32c(4));
+                    b.if_(l(settled), |b| b.assign(w, Expr::Op(i32c(2))));
+                    b.if_(l(cleared), |b| b.assign(w, Expr::Op(i32c(3))));
+                    why = Some(w);
+                }
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let (Some(entity), Some(key), Some(why)) = (entity, key, why) else {
+            return Err("a settings change lacks its entity, its component or its cause".into());
+        };
+        for d in dispatches
+            .iter()
+            .filter(|d| d.event == DispatchEvent::SettingsChanged)
+        {
+            let Some((_, data, len)) = keys.iter().find(|k| k.0 == d.component) else {
+                continue;
+            };
+            let same = b.call_fn(
+                patina_ir::runtime::STR_EQ,
+                vec![l(key.0), l(key.1), data.clone(), i32c(*len)],
+                &[ValTy::I32],
+            )[0];
+            b.if_(l(same), |b| {
+                b.call_fn(
+                    &dispatch_name(&frames[d.component], &d.event),
+                    vec![
+                        l(handle),
+                        l(entity.0),
+                        l(entity.1),
+                        i64c(0),
+                        i64c(0),
+                        l(why),
+                        i32c(0),
+                        i32c(0),
+                    ],
+                    &[],
+                );
+            });
         }
         Ok(())
     }
@@ -2905,6 +3047,20 @@ impl<'a> Glue<'a> {
             l(buf),
             l(len),
         ];
+        // A `sync` event goes to players' machines too, with the same values [C9].
+        if event.synced.is_some() {
+            b.call_fn(
+                crate::glue_ext::EMIT_SYNC,
+                vec![
+                    l(b.param(0)),
+                    Operand::Data(d),
+                    i32c(key.len() as i32),
+                    l(buf),
+                    l(len),
+                ],
+                &[],
+            );
+        }
         match summed {
             Some((is, sum)) => {
                 let plain = args.clone();
@@ -2980,7 +3136,10 @@ impl<'a> Glue<'a> {
             m.functions.push(f);
         }
         let name = dispatch_name(&frames[d.component], &d.event);
-        let picked = matches!(d.event, DispatchEvent::PickedUp | DispatchEvent::Killed);
+        let picked = matches!(
+            d.event,
+            DispatchEvent::PickedUp | DispatchEvent::Killed | DispatchEvent::SettingsChanged
+        );
         let mut b = if given {
             // The gift: its giver, then its items' key and count and where they
             // are (the section's name and the slot).
@@ -3101,6 +3260,9 @@ impl<'a> Glue<'a> {
                 }
                 // The victim's kind: an `Archetype?`, its tag then its key.
                 DispatchEvent::Killed => vec![l(b.param(5)), l(b.param(6)), l(b.param(7))],
+                // Why, when the handler names it: a case of `SettingsChange`.
+                DispatchEvent::SettingsChanged if h.params.is_empty() => vec![],
+                DispatchEvent::SettingsChanged => vec![l(b.param(5))],
                 // A script event's values: read from their bytes (`user` is where
                 // they are), each into its flat values, in the handler's order. The
                 // raiser of a placed thing's event goes first.
@@ -3379,6 +3541,7 @@ pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
         DispatchEvent::Given => format!("patina.dispatch.{c}.given"),
         DispatchEvent::PickedUp => format!("patina.dispatch.{c}.picked_up"),
         DispatchEvent::Killed => format!("patina.dispatch.{c}.killed"),
+        DispatchEvent::SettingsChanged => format!("patina.dispatch.{c}.settings_changed"),
     }
 }
 
