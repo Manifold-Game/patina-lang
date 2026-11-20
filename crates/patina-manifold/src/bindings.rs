@@ -386,6 +386,11 @@ pub struct Resolved {
     /// `HostEvent::Request`'s variant index and its kind bit: how a declared
     /// handler hears a client's request [A7].
     pub request_event: Option<u32>,
+    /// The host-channel bits a block system declares, by what its blocks hear:
+    /// `Block.event` (a use, a placing, a breaking, a neighbour's change),
+    /// `timer_runs`, `catch_ups` and `script_event`, from the bundle; `None` from
+    /// an engine with no block events [B3, B4, B5; reach-1].
+    pub block_bits: Option<BlockBits>,
     /// Each asset type's registry (`sound` → `manifold-audio:sound-event`).
     pub asset_registries: BTreeMap<String, String>,
     /// The asset kinds only the server can resolve: predicted code outside
@@ -439,6 +444,20 @@ pub struct Resolved {
     /// `task_watch_same_tick`, lang-core-3's E2): a `wait until` over its
     /// component's state is then rechecked only when that state changes [I5].
     pub task_watch_same_tick: bool,
+}
+
+/// The host-channel bits of the block events a block system hears
+/// ([`Resolved::block_bits`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockBits {
+    /// `Block.event`: placed, broken, a neighbour changed or used, in one record.
+    pub event: u32,
+    /// `Block.timer_runs`: a timer's due cells, by their whole ids.
+    pub timer_runs: u32,
+    /// `Block.catch_ups`: a catch-up's cells, by their whole ids.
+    pub catch_ups: u32,
+    /// `Block.script_event`: an event a mod raised on a cell.
+    pub script_event: u32,
 }
 
 /// The functions behind a mod's kinds of data ([`Resolved::data_kinds`]).
@@ -1081,6 +1100,21 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             team_events.insert(index);
         }
     }
+    let block_bit = |name: &str| d.event("Block", name).map(|e| e.bit);
+    let block_bits = match (
+        block_bit("event"),
+        block_bit("timer_runs"),
+        block_bit("catch_ups"),
+        block_bit("script_event"),
+    ) {
+        (Ok(event), Ok(timer_runs), Ok(catch_ups), Ok(script_event)) => Some(BlockBits {
+            event,
+            timer_runs,
+            catch_ups,
+            script_event,
+        }),
+        _ => None,
+    };
     let script_event = bundle
         .schemas
         .variant("HostEvent", "ScriptEvent")
@@ -1141,6 +1175,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         script_event,
         script_event_summed,
         request_event,
+        block_bits,
         asset_registries: d.assets.clone(),
         server_assets: d
             .assets

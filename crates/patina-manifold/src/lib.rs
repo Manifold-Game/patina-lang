@@ -1873,21 +1873,26 @@ impl Backend {
                 components: all_parts.clone(),
                 writes: all_writes.clone(),
             });
+            // What its blocks hear, by the host's bits [B3, B4, B5].
+            let bb = self
+                .resolved
+                .block_bits
+                .ok_or("this engine delivers no block events to handlers")?;
             let mut bits = 0u32;
             if block_runs
                 .iter()
                 .any(|r| r.on_use.is_some() || r.hears_changes())
             {
-                bits |= 1 << 27;
+                bits |= 1 << bb.event;
             }
             if block_runs.iter().any(|r| !r.timers.is_empty()) {
-                bits |= 1 << 28;
+                bits |= 1 << bb.timer_runs;
             }
             if block_runs.iter().any(|r| r.catch_up.is_some()) {
-                bits |= 1 << 29;
+                bits |= 1 << bb.catch_ups;
             }
             if block_runs.iter().any(|r| !r.events.is_empty()) {
-                bits |= 1 << 26;
+                bits |= 1 << bb.script_event;
             }
             handlers.push(HandlerDecl {
                 system: blocks::SYSTEM_BLOCKS.into(),
