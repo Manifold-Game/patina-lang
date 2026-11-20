@@ -876,3 +876,21 @@ fn a_team_and_an_optional_cross_between_mods() {
     let judge = run.host().parts[&(2, part("judge"))].clone();
     assert_eq!(judge, vec![1, 0], "led, and not crowned");
 }
+
+/// A `pub` function that computes from one value other than an entity is no brain
+/// hook: a brain hands a hook only the entity it is about (base-lib-2; before, a
+/// `pub fn of(team: Team) -> int` of a `pub` component was made a hook that called it
+/// with an entity's two values, and the build failed with P0990).
+#[test]
+fn a_pub_fn_of_a_team_is_no_hook() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/board.pta",
+        "pub component Board {\n    sync var points: [Team: int] = [:]\n    pub fn of(team: Team) -> int { return points[team] ?? 0 }\n    pub fn near(e: Entity) -> int { return 1 }\n}\n"
+            .to_string(),
+    );
+    let b = db.build("scores", &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+}
