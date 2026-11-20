@@ -208,10 +208,14 @@ Limits are for each mod, each tick:
   older copy's plain vars only: an optional var's is not kept for it ("no earlier
   version of `Keep` saved a var `best`").
 - A thing found through a trait may be kept in a `var` (`var kept: Hot? = none`),
-  synced or not, and a list of things too: the engine's `Option` of an enum, an
+  synced or not, and a list of things, a map of things and a struct holding one as
+  optional (`t: Hot?`) too: the engine's `Option` of an enum, an
   entity's offer and reference or a block's offer and cell, so it is the same thing
   after a save and a load. One whose entity is gone reads `none` (and drops out of a
-  list). A block's cell that no longer holds the block is found at the call, which
+  list, and its entry out of a map). A struct with a thing field that isn't optional is
+  made and passed in code, not kept in a var (P0407). A struct's field of a trait that a
+  struct offers (the mod's or a dependency's) holds any struct offering it, as a data
+  record's does; a field of any other trait is a thing. A block's cell that no longer holds the block is found at the call, which
   fails the run at the line. Not built: one whose offering mod is no longer loaded
   still reads as kept, and a call on it fails at the call ("the thing is gone, or no
   longer offers it").

@@ -1068,6 +1068,22 @@ pub fn declare_types_from(
         Payload(&'a str, ast::EnumItem<'a>),
     }
     let mut pending: Vec<Pending<'_>> = Vec::new();
+    // The traits some struct offers, the mod's or its dependencies': a field of one is
+    // any struct offering it (a data record's); a field of any other trait is a thing
+    // found in the world, which components and blocks offer [X3; lang-core-4, PROVISIONAL].
+    let mut struct_offered: std::collections::BTreeSet<String> = prelude
+        .structs
+        .iter()
+        .flat_map(|s| s.traits.iter())
+        .filter_map(|t| prelude.traits.get(*t as usize).map(|t| t.name.clone()))
+        .collect();
+    for (_, tree) in files {
+        if let Some(sf) = ast::SourceFile::cast(tree) {
+            for s in sf.structs() {
+                struct_offered.extend(s.traits().iter().map(|t| t.text.clone()));
+            }
+        }
+    }
     for (file, tree) in files {
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
@@ -1087,14 +1103,18 @@ pub fn declare_types_from(
     }
     // A struct's field may also be a list, a trait (any struct offering it, from
     // data) or a `ref` (a record's id); a field naming a type not yet known waits.
-    fn resolve_field(p: &HostPrelude, t: Option<ast::TypeRef<'_>>) -> Option<(Ty, Option<String>)> {
+    fn resolve_field(
+        p: &HostPrelude,
+        offered: &std::collections::BTreeSet<String>,
+        t: Option<ast::TypeRef<'_>>,
+    ) -> Option<(Ty, Option<String>)> {
         let t = t?;
         let wrap = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
         // A map whose keys a map takes and whose values hold nothing unique
         // [A5; lang-core-2].
         if t.is_map() {
-            let (key, _) = resolve_field(p, t.item())?;
-            let (value, r) = resolve_field(p, t.map_value())?;
+            let (key, _) = resolve_field(p, offered, t.item())?;
+            let (value, r) = resolve_field(p, offered, t.map_value())?;
             let key_ok = matches!(key, Ty::Int | Ty::Str | Ty::Player | Ty::Enum(_))
                 || matches!(key, Ty::Host(h) if h.repr == crate::ty::Repr::Placed);
             if !key_ok || value.is_unique() {
@@ -1103,7 +1123,7 @@ pub fn declare_types_from(
             return Some((wrap(Ty::map(key, value)), r));
         }
         if t.is_list() {
-            let (inner, r) = resolve_field(p, t.item())?;
+            let (inner, r) = resolve_field(p, offered, t.item())?;
             if matches!(inner, Ty::List(_) | Ty::Opt(_)) {
                 return None;
             }
@@ -1114,6 +1134,8 @@ pub fn declare_types_from(
             return Some((wrap(Ty::Str), Some(n.text.clone())));
         }
         match p.ty(&n.text)? {
+            // A thing found in the world, kept by its lasting form [lang-core-4].
+            Ty::Trait(i) if !offered.contains(&n.text) => Some((wrap(Ty::Thing(i)), None)),
             Ty::Trait(i) if !t.optional() => Some((Ty::Trait(i), None)),
             Ty::Trait(_) => None,
             ty => Some((wrap(ty), None)),
@@ -1227,7 +1249,7 @@ pub fn declare_types_from(
                             found.push(twice(fname, &owner));
                             continue;
                         }
-                        match resolve_field(prelude, f.ty()) {
+                        match resolve_field(prelude, &struct_offered, f.ty()) {
                             Some((ty, r)) => {
                                 let default = f.default().and_then(|d| {
                                     field_default(d, &fname.text, ty, prelude, &mut found)

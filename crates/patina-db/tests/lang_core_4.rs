@@ -132,3 +132,143 @@ component Booth {
     // Not in a plain var: nothing would take it out, so reading it would copy it.
     assert_eq!(errs, ["P0407"], "{:#?}", b.diagnostics);
 }
+
+// ---- I3: a thing as a map's value or a struct's field ---------------------------------
+
+const HOT: &str = "trait Hot {
+    fn heat() -> int
+}
+
+component Stove: Hot {
+    fn heat() -> int {
+        return 3
+    }
+}
+";
+
+/// The errors building `HOT` and `src` gives, by code.
+fn errors_with_hot(src: &str) -> Vec<&'static str> {
+    let backend = backend().expect("an engine");
+    let b = build(&backend, &[("hot.pta", HOT), ("k.pta", src)]);
+    b.diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| d.code)
+        .collect()
+}
+
+#[test]
+fn a_thing_is_a_map_s_value_and_a_struct_s_field() {
+    let Some(_) = backend() else { return };
+    // A map of things kept in a var.
+    let kept = "component Keeper {
+    var kept: [int: Hot] = [:]
+
+    pub fn f() {
+        for t in world.all(Hot) {
+            kept[kept.count] = t
+        }
+    }
+}
+";
+    assert_eq!(errors_with_hot(kept), Vec::<&str>::new());
+    // A struct with a thing field, made and read in code.
+    let pair = "struct Pair {
+    t: Hot
+    n: int
+}
+
+component Keeper {
+    var heat = 0
+
+    pub fn f() {
+        for t in world.all(Hot) {
+            let p = Pair(t: t, n: 2)
+            heat += p.t.heat() * p.n
+        }
+    }
+}
+";
+    assert_eq!(errors_with_hot(pair), Vec::<&str>::new());
+    // Kept in a var, a struct's thing may be missing: it reads `none` once gone.
+    let maybe = "struct Pair {
+    t: Hot?
+    n: int
+}
+
+component Keeper {
+    var last: Pair? = none
+}
+";
+    assert_eq!(errors_with_hot(maybe), Vec::<&str>::new());
+    let must = "struct Pair {
+    t: Hot
+    n: int
+}
+
+component Keeper {
+    var last: Pair? = none
+}
+";
+    assert_eq!(errors_with_hot(must), ["P0407"]);
+}
+
+const KEEPER: &str = "component Keeper {
+    var kept: [int: Hot] = [:]
+    var seen = 0
+
+    on use(by) {
+        seen = kept.count
+    }
+}
+";
+
+/// A map entry whose thing's entity is gone drops out as the run reads the map
+/// (lang-core-4, PROVISIONAL), as a gone entity key does.
+#[test]
+fn a_gone_thing_drops_out_of_a_kept_map() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("hot.pta", HOT), ("keeper.pta", KEEPER)]));
+    let mut h = Scripted::new();
+    h.server = true;
+    // Three things: an entity's (case 0), offer 77, lasting ids 1001, 1002 (gone)
+    // and 1003, by stale handles.
+    let mut start = Bytes::default().uint(3);
+    for (key, handle, id) in [(1i64, 11u64, 1001u64), (2, 12, 1002), (3, 13, 1003)] {
+        start = start.int(key).uint(0).uint(77).uint(handle).uint(id);
+    }
+    h.parts.insert((4, part("keeper")), start.int(0).done());
+    h.on("manifold:entity/entity#resolve-id", |cx, args| {
+        let found = match args[0].i64() {
+            1001 => Some(111u64),
+            1003 => Some(113),
+            _ => None,
+        };
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, u8::from(found.is_some()));
+        cx.u64(rp + 16, found.unwrap_or(0));
+        Ok(vec![])
+    });
+    h.on("manifold:world/world-time#tick", |_, _| {
+        Ok(vec![patina_interp::Val::I64(100)])
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Keeper", "use", (4, 40), (5, 50)).unwrap();
+    let after = run.host().parts[&(4, part("keeper"))].clone();
+    let want = Bytes::default()
+        .uint(2)
+        .int(1)
+        .uint(0)
+        .uint(77)
+        .uint(11)
+        .uint(1001)
+        .int(3)
+        .uint(0)
+        .uint(77)
+        .uint(113)
+        .uint(1003)
+        .int(2)
+        .done();
+    assert_eq!(after, want, "the gone thing's entry left out");
+}

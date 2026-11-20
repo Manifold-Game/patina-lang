@@ -831,10 +831,11 @@ pub fn decode_nested_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local) ->
             let mut k = 0;
             decode_cells(b, key, p, row, 0, &mut k);
             decode_cells(b, value, p, row, 0, &mut k);
-            // An entity key whose entity is gone drops out [A5; lang-core-4].
-            if matches!(key, Ty::Entity) {
-                let handle = b.load(MemTy::I64, l(row), 0);
-                let gone = b.bin64(BinOp::Eq, l(handle), i64c(patina_ir::lower::task_rt::GONE));
+            // An entry whose entity key or thing value is gone drops out [A5;
+            // lang-core-4].
+            let drops = gone_cells((key, value));
+            if !drops.is_empty() {
+                let gone = row_gone(b, row, &drops);
                 b.if_(l(gone), |b| {
                     b.assign(
                         row,
@@ -1025,6 +1026,34 @@ pub fn decode_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local, f: Local,
     );
 }
 
+/// Where in a map's row an entity is that drops the entry out when it is gone: an
+/// entity key's cell, and a thing value's first cell [A5; lang-core-4]. None for any
+/// other map: its rows are read as they are.
+fn gone_cells((key, value): (Ty, Ty)) -> Vec<u32> {
+    let mut at = Vec::new();
+    if matches!(key, Ty::Entity) {
+        at.push(0);
+    }
+    if matches!(value, Ty::Thing(_)) {
+        at.push(patina_ir::lower::key_width(key));
+    }
+    at
+}
+
+/// Whether the row at `row` names an entity that is gone, at any of `at`.
+fn row_gone(b: &mut FnBuilder, row: Local, at: &[u32]) -> Local {
+    let gone = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    for off in at {
+        let handle = b.load(MemTy::I64, l(row), *off);
+        let is = b.bin64(BinOp::Eq, l(handle), i64c(patina_ir::lower::task_rt::GONE));
+        b.assign(
+            gone,
+            patina_ir::Expr::Bin(BinOp::Or, ValTy::I32, l(gone), l(is)),
+        );
+    }
+    gone
+}
+
 /// [`decode_map`]'s `n` rows, `n` more than none.
 fn decode_rows(
     b: &mut FnBuilder,
@@ -1056,9 +1085,10 @@ fn decode_rows(
     let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
     let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
     let mark = b.set(ValTy::I32, patina_ir::Expr::Op(l(table)));
-    // An entity key whose entity is gone drops out [A5; lang-core-4]: the rows from
-    // the first one dropped are written back anew.
-    let kept = matches!(key, Ty::Entity).then(|| b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0))));
+    // An entry whose entity key or thing value is gone drops out [A5; lang-core-4]:
+    // the rows from the first one dropped are written back anew.
+    let drops = gone_cells((key, value));
+    let kept = (!drops.is_empty()).then(|| b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0))));
     b.loop_(|b| {
         b.store(MemTy::I32, l(mark), 0, l(p));
         b.assign(
@@ -1077,8 +1107,7 @@ fn decode_rows(
         decode_cells(b, value, p, row, 0, &mut k);
         match kept {
             Some(kept) => {
-                let handle = b.load(MemTy::I64, l(row), 0);
-                let gone = b.bin64(BinOp::Eq, l(handle), i64c(patina_ir::lower::task_rt::GONE));
+                let gone = row_gone(b, row, &drops);
                 b.if_else(
                     l(gone),
                     |b| {

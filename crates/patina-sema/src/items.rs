@@ -3525,6 +3525,9 @@ fn map_value_ok(ty: Ty) -> bool {
         Ty::Host(h) if h.repr == crate::ty::Repr::Stack => true,
         // A list or a map, of what a kept list holds [lang-core-2].
         Ty::List(_) | Ty::Map(_) => list_item_ok(t),
+        // A thing found through a trait: an entry whose thing is gone drops out
+        // [lang-core-4].
+        Ty::Thing(_) => true,
         other => record_field_ok(other),
     };
     match ty {
@@ -3619,6 +3622,9 @@ fn record_field_ok(ty: Ty) -> bool {
         | Ty::TimeOfDay => true,
         Ty::Host(h) => h.repr == crate::ty::Repr::Point,
         Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
+        // A thing a kept record holds may be missing: it reads `none` once its entity
+        // is gone [lang-core-4, PROVISIONAL].
+        Ty::Opt(t) => matches!(*t, Ty::Thing(_)),
         _ => false,
     }
 }
