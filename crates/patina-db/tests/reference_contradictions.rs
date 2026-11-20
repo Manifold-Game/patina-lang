@@ -432,6 +432,103 @@ fn p0946s_fix_of_a_break_is_a_clear() {
 }
 
 #[test]
+fn p0471_comes_first_for_a_timer_set_from_a_function() {
+    // P0475 ("could not work out how often") came first at the same place.
+    let Some(o) = with_block(
+        "block Sprout {
+    fn pace() -> time {
+        return 8s
+    }
+
+    on every pace() {
+        block.stage = 1
+    }
+}
+",
+        SPROUT,
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.line, e.token.as_str()),
+        ("P0471", 6, "pace"),
+        "{e:#?}"
+    );
+}
+
+#[test]
+fn p0470_comes_first_for_a_chance_out_of_range() {
+    // P0475 came first for a literal chance past 1, and for a setting's.
+    let Some(o) = with_block(
+        "block Sprout {
+    let odds = 2.0
+
+    on every 1s, chance: 1.5 {
+        block.stage = 1
+    }
+
+    on every 2s, chance: odds {
+        block.stage = 2
+    }
+}
+",
+        SPROUT,
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.token.as_str()))
+        .collect();
+    assert_eq!(got, [("P0470", 4, "1.5"), ("P0470", 8, "odds")], "{e:#?}");
+}
+
+#[test]
+fn p0470_for_an_int_chance_is_still_said_once() {
+    let Some(o) = with_block(
+        "block Sprout {
+    let odds = 1
+
+    on every 1s, chance: odds {
+        block.stage = 1
+    }
+}
+",
+        SPROUT,
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!((e.code, e.token.as_str()), ("P0470", "odds"));
+}
+
+#[test]
+fn p0812_comes_first_for_a_started_function_that_can_fail() {
+    // P0703 (the failure isn't handled) came first at the same place.
+    let Some(o) = probe(
+        "component Lift {
+    var rising: Task? = none
+
+    fn rise() fails Oops {
+        fail .bad
+    }
+
+    on use(by: Player) {
+        rising = start rise()
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    assert_eq!((e[0].code, e[0].line), ("P0812", 9), "{e:#?}");
+    assert!(e.iter().all(|e| e.code != "P0703"), "{e:#?}");
+}
+
+#[test]
 fn a_waiting_call_in_a_started_calls_arguments_is_refused_in_a_function_too() {
     // A function's code may wait, but not inside an argument (P0811): the started
     // call's arguments are no place for a wait anywhere, so nothing builds that would

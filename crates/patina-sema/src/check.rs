@@ -8982,7 +8982,9 @@ impl Cx<'_> {
             ty: t.ret,
             range,
         };
-        if !how.handled {
+        // A started call's failure is `start`'s to refuse (P0812): it has nowhere
+        // to go, so no handling would help.
+        if !how.handled && !how.started {
             self.unhandled(&e, &t.fname);
         }
         e
@@ -11075,16 +11077,15 @@ impl Cx<'_> {
                     .help("say how long between runs: `on every ~8min`")
                 }));
             }
-            self.settings_only(x, "how often it runs");
         }
+        // A name that is no setting (P0471) and a chance outside 0 to 1 (P0470) leave
+        // the timer with no form, and are said where the item is read
+        // ([`crate::blocks::timer_refused`]). Said here: a chance whose value is in
+        // range but isn't a float.
+        let formed = crate::blocks::timer_form(h, self.component).is_some();
         if let Some(c) = h.chance() {
             let e = self.expr(c, Some(Ty::Float));
-            let wrong = match e.kind {
-                _ if e.ty.is_error() => false,
-                ExprKind::Float(bits) => !(0.0..=1.0).contains(&f64::from_bits(bits)),
-                _ => e.ty != Ty::Float,
-            };
-            if wrong {
+            if formed && !e.ty.is_error() && e.ty != Ty::Float {
                 let at = c.range();
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -11094,7 +11095,6 @@ impl Cx<'_> {
                     )
                 }));
             }
-            self.settings_only(c, "its chance");
         }
     }
 
@@ -11118,26 +11118,6 @@ impl Cx<'_> {
         self.report(diag(|| {
             Diagnostic::error("P0476", at, said).help("as in `block.near(@base:water, within: 4)`")
         }));
-    }
-
-    /// What a block's timer is set from may use only the block's settings and
-    /// numbers [B4]: the engine reads it once, when the mod loads.
-    fn settings_only(&mut self, x: ast::Expr<'_>, what: &str) {
-        let bad =
-            x.0.descendant_tokens()
-                .iter()
-                .find(|t| t.kind == SyntaxKind::Ident && self.component.setting(&t.text).is_none())
-                .map(|t| t.range);
-        if let Some(at) = bad {
-            let what = what.to_string();
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0471",
-                    at,
-                    format!("a block's timer is set when the mod loads: {what} may use only the block's settings and numbers"),
-                )
-            }));
-        }
     }
 
     /// Whether `e` is `old.<name>` in an upgrade.

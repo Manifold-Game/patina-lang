@@ -430,6 +430,70 @@ pub fn timer_form(h: ast::Handler<'_>, sig: &ComponentSig) -> Option<crate::item
     Some(BlockTimer::Exact(every))
 }
 
+/// Why [`timer_form`] could not work out a block's timer, said where the item is read
+/// [B4], each at its part: a name that is no setting of the block (P0471), an interval
+/// that isn't worked out from numbers and settings (P0475, at `at`), a chance that is
+/// no number from 0 to 1 (P0470). Else P0475.
+pub fn timer_refused(h: ast::Handler<'_>, sig: &ComponentSig, at: TextRange) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    if let Some(x) = h.interval() {
+        let ranged = match x.kind() {
+            ExprKind::Binary {
+                lhs: Some(a),
+                op,
+                rhs: Some(b),
+            } if op.text == ".." && h.every_random().is_none() && h.chance().is_none() => {
+                number(a, sig).is_some() && number(b, sig).is_some()
+            }
+            _ => number(x, sig).is_some(),
+        };
+        if let Some(d) = not_setting(x, sig, "how often it runs") {
+            out.push(d);
+        } else if !ranged {
+            out.push(how_often_unknown(at));
+        }
+    }
+    if let Some(c) = h.chance() {
+        if let Some(d) = not_setting(c, sig, "its chance") {
+            out.push(d);
+        } else if number(c, sig).is_none_or(|x| !(0.0..=1.0).contains(&x)) {
+            out.push(Diagnostic::error(
+                "P0470",
+                c.range(),
+                "a chance is a number from 0 to 1: `chance: 0.05` is one roll in twenty",
+            ));
+        }
+    }
+    if out.is_empty() {
+        out.push(how_often_unknown(at));
+    }
+    out
+}
+
+/// P0471: the first name in `x` that is no setting of the block.
+fn not_setting(x: ast::Expr<'_>, sig: &ComponentSig, what: &str) -> Option<Diagnostic> {
+    let bad =
+        x.0.descendant_tokens()
+            .iter()
+            .find(|t| t.kind == SyntaxKind::Ident && sig.setting(&t.text).is_none())
+            .map(|t| t.range)?;
+    Some(Diagnostic::error(
+        "P0471",
+        bad,
+        format!(
+            "a block's timer is set when the mod loads: {what} may use only the block's settings and numbers"
+        ),
+    ))
+}
+
+fn how_often_unknown(at: TextRange) -> Diagnostic {
+    Diagnostic::error(
+        "P0475",
+        at,
+        "this compiler could not work out how often this block's timer runs: write it in seconds or minutes, with numbers and the block's settings (how long a tick is, is the world's to say)",
+    )
+}
+
 /// A number, a quantity in seconds, a setting's value (its definition's, else its
 /// default) or arithmetic of them.
 pub(crate) fn number(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<f64> {

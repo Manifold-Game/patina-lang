@@ -5560,11 +5560,7 @@ fn handler_sig(
             block_timer: if sig.is_block() {
                 let form = crate::blocks::timer_form(h, sig);
                 if form.is_none() {
-                    diags.push(Diagnostic::error(
-                        "P0475",
-                        how_often.range(),
-                        "this compiler could not work out how often this block's timer runs: write it in seconds or minutes, with numbers and the block's settings (how long a tick is, is the world's to say)",
-                    ));
+                    diags.extend(crate::blocks::timer_refused(h, sig, how_often.range()));
                 }
                 form
             } else {
