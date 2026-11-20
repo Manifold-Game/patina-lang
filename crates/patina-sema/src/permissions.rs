@@ -75,7 +75,7 @@ pub fn check(prelude: &HostPrelude, bodies: &[BodyIn<'_>], asked: &Asked<'_>) ->
             true
         });
         for (node, range, what) in found {
-            if asked.uses.iter().any(|u| *u == node) {
+            if asked.uses.contains(&node) {
                 continue;
             }
             match first
