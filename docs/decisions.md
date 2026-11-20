@@ -867,8 +867,32 @@ owner to confirm]:
   recheck and never missing a change (the alternative watches each var, which the engine's
   watches don't name). A condition over nothing that can change is checked every tick (the
   alternative refuses it at the build).
-- **Not built yet:** waiting on an entity's event (`wait mover.arrived`, and event arms of
-  `wait first`) needs a task woken by an entity's event, an engine ask.
+- **`wait e` waits for** the component's own event (`wait opened`), a needed component's
+  (`wait hinge.opened`), a component's on an entity value (`wait foe.Health.died`, with
+  `foe: Entity with Health`), or a needed `PathFollower`'s `arrived` [built 2026-11-20
+  (lang-core-3c, I4c), on the engine's `task_event_waits`]. One value comes as itself,
+  several as a struct of the event's named values. An engine without the feature doesn't
+  link a mod that waits for an event, and the error names the feature.
+- **The wait is optional only where the event may not come**: on an entity value, or with
+  `at_most:`. For an event with no values that is a `bool`, `true` if it came. A wait on
+  the component's own or a needed component's event is not optional, since the task stops
+  with its entity. The alternative: every event wait optional, as "the wait ends with
+  `none`" above reads.
+- **An event arm of `wait first`** (`door.opened => …`) wins when the event comes and binds
+  none of its values: `let m = wait door.moved` reads them. The alternative: the arm names
+  the event's values (`door.moved(by, to) => …`), as `wait first` above decides.
+- **Refused with words (P0820)**: waiting for another mod's component's event, for a host
+  event other than `PathFollower.arrived`, and from a block's code, which has no entity the
+  event is about. A placed thing's event (`wait listing.bought`) isn't waited for either,
+  and a brain's task is refused by its hook rule (P0492). The alternatives: another mod's
+  `pub event` waited for by its key; every host event the engine can wake a task on; a
+  block waiting for an event raised on its own cell.
+- **An event raised before the wait began is not seen**, and a wait matches its event by
+  the event's key, two arms on one event told apart by the raise's entity. The
+  alternative: the last such event kept, so a wait that comes after it ends at once.
+- **A race over a call that waits for an event looks at that call every tick**, as a race
+  over a watched `wait until` does. The alternative: the race's pause keeps the call's
+  events, a race checked only when one comes.
 
 ## Timers
 
@@ -1088,7 +1112,7 @@ confirm]:
   is undone, so nothing is lost. The alternative: `fails .full`, giving the stack back.
 - **`world.block_at(p, as: @kind)`** reads the cell as that type: none where it isn't loaded
   or holds another type. Its properties are typed by the kind's definition, the mod's own
-  or a dependency's (P0499 when neither has one, P0490 when `as:` isn't written out). The
+  or a dependency's (P0499 when neither has one, P0450 when `as:` isn't written out). The
   value has no type a script writes, no edit goes through it, and `?.stage` isn't taken:
   it is read through `if let` or `?? return`. The alternative: `world.block_at(p)?.stage`,
   with `?.` reading a property of any optional.
@@ -2043,3 +2067,65 @@ except where marked]:
 - Countdowns on screen ("ends in 3 h"); a `Moment` shows as a date and time for now.
 - Letting a `pub fn` limit which mods may call it (the engine already passes the caller).
 - Conveyors, as an engine-backed base behaviour.
+
+Where this record and the compiler disagree, found writing the language reference
+(reference-1, 2026-11-20, against `a66a36c`; rechecked at batch G). Recorded for the owner,
+not decided: each is either a rule to build or a line here to change. limits.md and the
+reference say what the compiler does today.
+- **Decided here, refused by the compiler, with no "not built" beside the decision:**
+  - `pub var` opting out [C3, X4]: the parser refuses it (P0101).
+  - `player.CoinPurse?.add(1)` and `x?.Component?.f()` [C2; the optional rule above]: there
+    is no `.Name?` postfix; `by.Counter?.bump()` gives P0212 and P0327.
+  - Reading another component's var [C3]: P0909.
+  - Any value in text, numbers formatted for the reader [C11, M7]: a float, a time or a
+    distance is refused (P0328).
+  - `import`, type aliases, `unique struct`, `item Name { … }`, `deprecated("…")`, `if mod`,
+    and functions or constants outside a component [X1, F6, F12, A6, O6, X6, X5]: none
+    parses (P0101).
+  - A trait function that `fails`, offered by components and blocks [X3]: a component's is
+    refused (P0439), and the Mods working together section says it isn't built.
+  - A mod's type taking an engine type's name (Files and names): an engine enum whose cases
+    carry values (`Step`) can't be one (P0404).
+  - `player.open_screen`, `close_screen` and `has_screen_open` [C5]: not in the host's
+    prelude (P0206). (`world.break_block` [B6] is, since blocks-1.)
+  - A typed loop binding, `for foe: Entity with Effects in …` [M8]: the parser takes no
+    type there.
+  - Naming which dependency a clashing name is from (`beltworks.Conveyor`, `mod.Type`)
+    [X1]: not built; the name is in scope from neither (P0609).
+  - A handler's type filtering a mod's own events (Events and functions: "an optional type
+    filters"): a narrower type is P0503; only the engine's events narrow.
+  - Another mod's or another entity's waiting function called and waited for [M3]: P0215
+    and P0804.
+  - A default on a function's parameter: the parser reads one and the checker refuses it
+    (P0911).
+- **Decided here, and stale or short against the compiler:**
+  - Map keys [A5]: "numbers, text, enums, players, teams or entities" against the Maps
+    section's own later line and the compiler (ints, strings, players, enum cases, teams;
+    P0920).
+  - Time units: Types and values lists `ms s min t`; the compiler and Time and waiting also
+    take `h` and `d`.
+  - "One error (P0329) for every kind of optional": P0329 is a member of an optional only;
+    `int? + 1` is P0311, an `Entity?` passed as an `Entity` P0301.
+  - A var starts at a literal (P0409): no decision says so.
+  - A mint's fixed-text reason holds for `ItemStack.mint` only (P0467); an amount's `mint`
+    takes any string. The line here reads so; it may not be meant.
+- **The compiler's words or fixes against what it does:**
+  - P0806 says a handler's or a timer's code "can't wait in this compiler yet", though both
+    wait as tasks; it fires only for a waiting call inside `start`'s arguments (and before
+    P0951 on a gizmo's `on draw`).
+  - P0853 says client code hears only `on frame`; it hears the `sync` events of what it
+    needs too.
+  - P0508's words for `on press("game:cast")` say `press` takes a name for each value.
+  - P0328's words ("ints and text") understate what text takes.
+  - P0324's help suggests `20t` where a time in ticks is refused (P0902).
+  - P0306 is a compound assignment's wrong type on an `int` only; on a float or a quantity
+    the same mistake is P0301, P0324 or P0311.
+  - P0405's quick fix lowercases a name (`maxheight`), not snake case (`max_height`) [C8].
+  - P0946's quick fix "Use edit.set" keeps `to:`, which then gives P0316.
+  - P0471 and P0470 never come first (P0475 does), nor P0812 (P0703 does).
+- **A compiler defect:** `fn f() -> Entity fails E`, its success bound by `if let`, gives
+  P0990 (an invalid module: i64 against i32); an `int` success builds (found at
+  `a66a36c`, not rechecked).
+- **Batch G's own:** lang-core-3c's event waits narrow two lines of Time and waiting (an
+  event arm of `wait first` names no values; only a wait that may not come is optional);
+  both are among its calls above, PROVISIONAL.
