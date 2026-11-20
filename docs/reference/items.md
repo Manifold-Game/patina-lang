@@ -1,0 +1,309 @@
+# Items
+
+A script is a list of **items**: declarations at the top level of a file. Each item's
+name is Capitalized, and the mod's items make one namespace across its files.
+
+| Item | Declares |
+|---|---|
+| `component Name { … }` | behaviour and state on an entity ([Components and data](components-and-data.md)) |
+| `client component Name { … }` | behaviour on every player's machine that sees the entity |
+| `block Name { … }` | behaviour for a type of block |
+| `struct Name { … }` | plain data |
+| `enum Name { … }` | one of a fixed set of cases |
+| `trait Name { … }` | functions and events that others offer |
+| `amount Name` | a conserved amount, such as a currency |
+| `data Name in "folder/"` | a kind of data file |
+| `extend Type { … }` | functions added to a type |
+| `brush Name { … }`, `gizmo for Name { … }` | editor code ([Editor code](editor.md)) |
+
+`pub` before an item puts it on the mod's public surface, for mods that depend on it
+([Mods and dependencies](mods.md)).
+
+**Not built yet:** `import`, type aliases (`type Critter = Entity with Health`),
+`unique struct`, `item Name { … }` (an item kind's behaviour), `deprecated("…")`,
+functions and constants outside a component, and `if mod name { … }`. They are decided
+and parse in no file today.
+
+## Components and blocks
+
+A component holds **members**: settings, vars, needs, events, functions and handlers.
+
+```patina
+component Lamp {
+    let brightness = 0.8          // a setting: tuned per placed thing, read-only to code
+    sync var lit = false          // a var: state, saved, here sent to players too
+    var switched = 0
+    event toggled                 // raised with `emit`, heard with `on`
+
+    on use(by: Player) {          // a handler
+        flip()
+    }
+
+    pub fn flip() {               // a function other scripts may call
+        lit = !lit
+        switched += 1
+        emit toggled
+    }
+}
+```
+
+A `block` has the same members, with `block` for the block a run is about; its state is
+the block's properties. See [Components and data](components-and-data.md#blocks).
+
+### Settings: `let`
+
+`let name = value` declares a setting: a value tuned for each placed thing in the
+inspector (or for each block type in its definition), which code reads and never
+changes. Its type comes from its value or is written (`let hill: Zone`); a setting with
+no value points at a placed thing chosen in the world. A comment at the end of its line
+is its tooltip. See [settings](components-and-data.md#settings).
+
+### State: `var`
+
+`var name = value` declares state: it changes while the game runs and is saved with the
+entity. `sync var` sends it to the players who can see the entity, `sync(owner)` to the
+owning player only, and `sync(viewers)` to players with a screen open on it. A var's
+starting value is a literal: a number, a quantity, a bool, text, an enum case, `none`,
+`[]` or `[:]`.
+
+A var is read anywhere in its mod, and changed only by its own component's code.
+
+`var load = 0.0 was items_on_belt` renames a var while keeping its saved values
+([saved state](components-and-data.md#saved-state-across-versions)).
+
+### Needs
+
+`needs hinge: Hinge` declares that the component works with a sibling component on the
+same entity, reached by the name given. The studio adds the needed component when this
+one is added.
+
+```patina
+component Hinge {
+    var open = false
+
+    pub fn toggle() {
+        open = !open
+    }
+}
+
+component LockedDoor {
+    needs hinge: Hinge
+    let unlocked = false
+
+    on use(by: Player) {
+        if unlocked {
+            hinge.toggle()
+        } else {
+            by.tell("It's locked.")
+        }
+    }
+}
+```
+
+### Events
+
+`event name` or `event name(values)` declares an event the component raises with
+`emit`. `pub event` reaches other mods. `sync event` and `sync(owner) event` also reach
+players' machines. See [Events](events.md).
+
+## Functions
+
+```text
+pub? fn name(parameters) -> Result fails Error acts? { body }
+pub? fn name(parameters) -> Result => expression
+```
+
+- **Parameters** are `name: Type`. A call gives its first argument bare and labels the
+  rest with their parameters' names ([Expressions](expressions.md#calls)).
+- A parameter whose name is a word of the language takes a second name, the one its
+  body reads: `fn hold(for length: time)` is called `hold(for: 2s)`, and its body reads
+  `length`.
+- `name: ..T` takes any number of `T`s, given bare, as a list: `fn min(values: ..int)`.
+- `-> T` gives a value: every way out of the body is a `return` of one, or a `fail`.
+- `fails E` says the function can fail with a case of the enum `E`
+  ([Statements](statements.md#fail)).
+- `=> expression` is a one-line body whose value is the result.
+- `pub fn` can be called by other components, other mods and the wiring panel; a plain
+  `fn` only from its own component.
+
+```patina
+enum BuyError { too_poor, sold_out }
+
+component Stall {
+    let price = 5
+    var stock = 3
+
+    pub fn in_stock() -> bool => stock > 0
+
+    fn total(each: int, count: int) -> int {
+        return each * count
+    }
+
+    fn sell(count: int) -> int fails BuyError {
+        if stock < count { fail .sold_out }
+        stock -= count
+        return total(price, count: count)
+    }
+
+    fn hold(for length: time) -> time => length * 2
+
+    on use(by: Player) {
+        let paid = sell(1) ?? 0
+        let wait_for = hold(for: 2s)
+        if paid > 0 && in_stock() {
+            by.tell("Sold for {paid}.")
+        }
+    }
+}
+```
+
+A function that waits makes its caller wait ([Waits and tasks](waits-and-tasks.md)); a
+function that can fail can't wait.
+
+## Structs
+
+A struct is plain data: named fields, one per line, each with a type and, optionally, a
+default. It is built by labelling every field (`Listing(seller: by, price: 5)`), and a
+local with a field's name is written once (`Listing(seller, price)`). A struct is a
+value, compared field by field with `==`.
+
+A struct may have functions. They compute from its fields, which they read by their bare
+names (`self` is the whole value), and change nothing. A struct offers traits after a
+`:`, with each function the trait promises.
+
+```patina
+struct Listing {
+    seller: Player
+    price: int
+    fee: float = 0.05
+
+    fn takings() -> float => price * (1.0 - fee)
+}
+
+component Board {
+    var sales = 0
+
+    on use(by: Player) {
+        let price = 40
+        let l = Listing(seller: by, price)
+        if l.takings() > 30.0 {
+            sales += 1
+        }
+    }
+}
+```
+
+## Enums
+
+An enum is one of a fixed set of lowercase cases, separated by commas or newlines. A case
+may carry named values, which may have defaults. `.case` is enough where the type is
+known; `Enum.case` elsewhere. A case's values are given like a call's arguments, the
+first bare and the rest labelled.
+
+```patina
+enum Phase { waiting, countdown, playing }
+
+enum Reward {
+    coins(count: int)
+    item(kind: Item, count: int = 1)
+    nothing
+}
+
+component Chest {
+    sync var phase = Phase.waiting
+    var given = 0
+
+    on use(by: Player) {
+        let r = Reward.item(@base:bread, count: 3)
+        match r {
+            .coins(n) => { given += n }
+            .item(_, count) => { given += count }
+            .nothing => {}
+        }
+        phase = .playing
+    }
+}
+```
+
+A `match` on an enum names every case, or has `else` ([Statements](statements.md#match)).
+
+## Traits
+
+A trait lists functions (each a signature, or with a default body) and events, and no
+state. Components, blocks and structs offer it with `: Trait`, and must have each
+function it promises with exactly its parameters and result, unless the trait gives a
+default. A default uses only the trait's own functions. Trait functions can't wait.
+
+A trait function that may change the world is marked `acts`; every other one computes
+only. The documentation comment of a trait's function is its rule's words: when code
+that computes only breaks it, the first sentence is the error's reason.
+
+```patina
+pub trait Scored {
+    fn points() -> int
+    fn bonus() -> int => points() * 2
+}
+
+struct Kill: Scored {
+    weight: int
+
+    fn points() -> int => weight
+}
+
+component Tracker {
+    var total = 0
+
+    on use(by: Player) {
+        let k = Kill(weight: 3)
+        total += k.bonus()
+    }
+}
+```
+
+## Amounts
+
+`amount Coins` declares a conserved amount: a unique value that only `Coins.mint(n,
+reason:)` makes and only `burn(reason)` ends, which keeps its total through `split` and
+`merge`. See [things that can't be copied](components-and-data.md#things-that-cant-be-copied).
+
+```patina
+pub amount Coins
+
+component Purse {
+    sync(owner) var balance: Coins = Coins.zero
+
+    pub fn earn(count: int, from: string) {
+        balance.merge(Coins.mint(count, reason: from))
+    }
+}
+```
+
+## Data kinds
+
+`pub data Chapter in "quests/"` declares that every file under the mod's `data/quests/`
+is a `Chapter`, a struct the mod declares. Code reads them with `data.all(Chapter)`. See
+[data files](components-and-data.md#data-files).
+
+## Extending a type
+
+`extend Type { … }` adds functions to a type of the host's or a struct. Inside, the value
+is `self` and the type's own functions are called bare; outside, they are called on a
+value like the type's own.
+
+```patina
+struct Score {
+    points: int
+}
+
+extend Score {
+    fn doubled() -> int => self.points * 2
+}
+
+component Board {
+    var best = 0
+
+    on use(by: Player) {
+        best = Score(points: 4).doubled()
+    }
+}
+```
