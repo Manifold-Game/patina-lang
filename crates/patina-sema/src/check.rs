@@ -122,6 +122,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         list_loops: Vec::new(),
         waiting_loops: Vec::new(),
         timer: false,
+        broken: false,
         pending: Vec::new(),
         closure: None,
         unwrapping: Vec::new(),
@@ -164,6 +165,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         BodySyntax::Handler(i, h) => {
             let sig = &comp.handlers[i];
             c.predicted = sig.predicted.is_some();
+            c.broken = comp.is_block() && sig.event == "broken";
             (
                 &sig.params,
                 h.body(),
@@ -483,6 +485,10 @@ struct Cx<'a> {
     waiting_loops: Vec<TextRange>,
     /// The body is an `on every` timer's code [T5]: it can't wait.
     timer: bool,
+    /// The body is a block's `on broken`: its cell holds what replaced it, so the
+    /// block's properties are read as they were and can't be written [B3;
+    /// blocks-1].
+    broken: bool,
     /// Statements the one being checked needs before it (a range's ends, worked out
     /// once before its loop): the block puts them first.
     pending: Vec<Stmt>,
@@ -802,6 +808,8 @@ enum MemberOf {
     Nearby,
     /// `world.count(…)` [T1].
     WorldCount,
+    /// A property of a block read as a type (`soil.moisture`) [B6; blocks-1].
+    BlockOf,
     /// Nothing (reported, or the receiver is already a mistake).
     Unknown,
     /// Nothing (reported), and what it was called with is not to be checked.
@@ -2733,6 +2741,20 @@ impl Cx<'_> {
                 let ExprKind::BlockProp(i) = x.kind else {
                     return None;
                 };
+                if self.broken {
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0498",
+                            field.range,
+                            format!(
+                                "the block is broken: `block.{}` reads as it was, and its cell holds what replaced it",
+                                field.text
+                            ),
+                        )
+                        .help("to put a block back, set it: `world.set_block(block.position, to: …)`")
+                    }));
+                    return None;
+                }
                 Some((Place::BlockProp(i), x.ty, format!("block.{}", field.text)))
             }
             _ => {
@@ -5307,7 +5329,7 @@ impl Cx<'_> {
             MemberOf::ListAdd => self.list_add(receiver, call.unwrap_or(&[]), range),
             MemberOf::ListEdit(edit) => self.list_edit(receiver, edit, call.unwrap_or(&[]), range),
             // One call site for both (call K: each arm's call grows this frame).
-            m @ (MemberOf::AddComponent | MemberOf::Str(..)) => {
+            m @ (MemberOf::AddComponent | MemberOf::Str(..) | MemberOf::BlockOf) => {
                 self.rung13_member(m, n, receiver, call, range)
             }
             // Each in a function of its own (call K).
@@ -5365,6 +5387,10 @@ impl Cx<'_> {
     ) -> Option<Box<HostFn>> {
         self.host_precheck(&member, args);
         let Some(member) = self.memory_member(member, args) else {
+            self.args_alone(Some(args));
+            return None;
+        };
+        let Some(member) = self.block_as_member(member, args) else {
             self.args_alone(Some(args));
             return None;
         };
@@ -5523,6 +5549,8 @@ impl Cx<'_> {
     ) -> Expr {
         match m {
             MemberOf::Str(op) => self.str_op(op, n, receiver, call, range),
+            // A property of a block read as a type [B6; blocks-1].
+            MemberOf::BlockOf => self.block_of(receiver, n, call, range),
             _ => self.add_component(receiver, call.unwrap_or(&[]), range),
         }
     }
@@ -7060,6 +7088,10 @@ impl Cx<'_> {
         if let Ty::Component(ci) = receiver.ty {
             return MemberOf::Component(ci);
         }
+        // A property of a block read as a type [B6; blocks-1].
+        if let Ty::BlockState(_) = receiver.ty {
+            return MemberOf::BlockOf;
+        }
         // What a string is asked (`key.after(p)`, `key.length`) [rung 13; C02], and a
         // name it doesn't have, unless the host or an `extend` gives it one. Text is
         // sent there too when it is asked one, to say it isn't a string.
@@ -7305,6 +7337,171 @@ impl Cx<'_> {
                 .help(format!("{promises} `.entity` and `.position` work too."))
         }));
         MemberOf::Unknown
+    }
+
+    /// `world.block_at(p, as: @kind)`: the cell read as that type, typed by the
+    /// kind's definition (the binding `World.block_as`, its answer a
+    /// [`Ty::BlockState`]) [B6; blocks-1]. Any other member as it is. None,
+    /// reported, when the kind is not written out (P0490) or no definition of it
+    /// is known (P0499).
+    #[inline(never)]
+    fn block_as_member(
+        &mut self,
+        member: Box<crate::prelude::HostMember>,
+        args: &[ast::Arg<'_>],
+    ) -> Option<Box<crate::prelude::HostMember>> {
+        let world = self.cx.prelude.global("world").map(|w| w.result);
+        if world != Some(member.receiver) {
+            return Some(member);
+        }
+        let as_arg = args
+            .iter()
+            .find(|a| a.label().is_some_and(|t| t.text == "as"));
+        let name = member.name.clone();
+        let member = match (name.as_str(), as_arg.is_some()) {
+            ("block_at", true) => match self.cx.prelude.member(member.receiver, "block_as") {
+                Some(m) => Box::new(m.clone()),
+                None => return Some(member),
+            },
+            ("block_as", true) => member,
+            _ => return Some(member),
+        };
+        if member.name != "block_as" {
+            return Some(member);
+        }
+        let value = as_arg.and_then(|a| a.value())?;
+        let AK::Literal(t) = value.kind() else {
+            let at = value.range();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0490",
+                    at,
+                    "the type a block is read as is written out here, so its properties are known: `as: @base:farmland`",
+                )
+            }));
+            return None;
+        };
+        if t.kind != SyntaxKind::Asset {
+            // Not a type of block at all: the argument's own check says so.
+            return Some(member);
+        }
+        let key = t.text.trim_start_matches('@').to_string();
+        if self.cx.assets.block_def(&key).is_none() {
+            if !self.cx.assets.has(&key, "block") {
+                // No such block: the argument's own check says so.
+                return Some(member);
+            }
+            let at = t.range;
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0499",
+                    at,
+                    format!(
+                        "no definition of `{key}` is known, so its properties can't be read: it is neither this mod's nor a dependency's"
+                    ),
+                )
+                .help(format!(
+                    "a block's properties are read from its definition, listed in {}",
+                    crate::blocks::DECLARED
+                ))
+            }));
+            return None;
+        }
+        let mut member = member;
+        member.result = Ty::opt(Ty::block_state(&key));
+        Some(member)
+    }
+
+    /// `soil.moisture`: a property of a block read as a type, typed from that
+    /// type's definition as `block.stage` is from the run's [B6; blocks-1].
+    #[inline(never)]
+    fn block_of(
+        &mut self,
+        receiver: Box<Expr>,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+    ) -> Expr {
+        let Ty::BlockState(key) = receiver.ty else {
+            return error_expr(range);
+        };
+        let key: String = (*key).clone();
+        let Some(def) = self.cx.assets.block_def(&key) else {
+            return error_expr(range);
+        };
+        let file = def.file_name().to_string();
+        let found = def
+            .properties
+            .iter()
+            .find(|p| p.name == n.text)
+            .map(|p| p.kind.clone());
+        let names: Vec<String> = def.properties.iter().map(|p| p.name.clone()).collect();
+        if call.is_some() {
+            self.args_alone(call);
+            let at = n.range;
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0464",
+                    at,
+                    format!("`{key}`'s `{}` is a property, read without `()`", n.text),
+                )
+            }));
+            return error_expr(range);
+        }
+        let ty = match found {
+            Some(crate::blocks::PropKind::Int { .. }) => Ty::Int,
+            Some(crate::blocks::PropKind::Bool) => Ty::Bool,
+            Some(crate::blocks::PropKind::Enum(cases)) => {
+                let cases = cases.join(", ");
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0463",
+                        n.range,
+                        format!(
+                            "a property that names its values (`{}`: {cases}) isn't built in this compiler yet",
+                            n.text
+                        ),
+                    )
+                }));
+                return error_expr(range);
+            }
+            None => {
+                let close = closest(&n.text, names.iter().map(String::as_str)).map(str::to_string);
+                let listed = if names.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", names.join(", "))
+                };
+                self.report(diag(|| {
+                    let d = Diagnostic::error(
+                        "P0464",
+                        n.range,
+                        format!(
+                            "`{key}` has no `{}`: its properties are those of {file}{listed}",
+                            n.text
+                        ),
+                    );
+                    match close {
+                        Some(c) => d.help(format!("did you mean `{c}`?")).fix(
+                            format!("change it to `{c}`"),
+                            n.range,
+                            c,
+                        ),
+                        None => d,
+                    }
+                }));
+                return error_expr(range);
+            }
+        };
+        Expr {
+            kind: ExprKind::BlockOf {
+                value: receiver,
+                key,
+                name: n.text.clone(),
+            },
+            ty,
+            range,
+        }
     }
 
     /// `brain.recall(@k)`, `brain.remember(@k, value: v, for: t)` and

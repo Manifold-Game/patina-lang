@@ -122,6 +122,9 @@ pub struct Used {
     /// A block's properties read and set: the name, whether it is a bool, and
     /// whether it is set [B2].
     pub props: BTreeSet<(String, bool, bool)>,
+    /// Properties of blocks read as a type: the type's key, the name, whether it
+    /// is a bool [B6; blocks-1].
+    pub props_of: BTreeSet<(String, String, bool)>,
 }
 
 /// Which event a dispatch handles.
@@ -847,6 +850,19 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.set_block_fn(m)?
                 }
+                Lowering::CanEdit => self.can_edit_fn(m)?,
+                Lowering::BreakBlock => {
+                    used.fail = true;
+                    self.break_block_fn(m)?
+                }
+                Lowering::WorldDrop => {
+                    used.fail = true;
+                    self.world_drop_fn(m)?
+                }
+                Lowering::BlockAs => {
+                    used.fail = true;
+                    self.block_as_fn(m)?
+                }
                 Lowering::IsNight => self.is_night_fn(m)?,
                 Lowering::ClockNow => self.clock_now_fn(m)?,
                 _ => continue,
@@ -872,6 +888,17 @@ impl<'a> Glue<'a> {
                 self.prop_get_fn(m, name, *boolean)?
             };
             add(m, f);
+        }
+        // A block read as a type: each of its properties read, through the type's
+        // slot, found once [B6; blocks-1].
+        let props_of = std::mem::take(&mut used.props_of);
+        if !props_of.is_empty() {
+            used.fail = true;
+        }
+        for (key, name, boolean) in &props_of {
+            for f in self.prop_of_fns(m, key, name, *boolean)? {
+                add(m, f);
+            }
         }
         if used.amounts {
             used.fail = true;
@@ -1357,6 +1384,11 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::blocks::RECEIVE, args, results));
                         }
+                        // The stack's four, then the place (`world` carries none).
+                        Lowering::WorldDrop => {
+                            needed.insert(binding);
+                            out.push(call(crate::blocks::WORLD_DROP, args, results));
+                        }
                         // The run's block, and the world it is in: `block` and
                         // `world` carry no values, so the arguments are the place
                         // (and the type), each to its glue [B6, A8].
@@ -1364,6 +1396,9 @@ impl<'a> Glue<'a> {
                         | Lowering::BlockAt
                         | Lowering::IsEmpty
                         | Lowering::SetBlock
+                        | Lowering::CanEdit
+                        | Lowering::BreakBlock
+                        | Lowering::BlockAs
                         | Lowering::IsNight
                         | Lowering::ClockNow => {
                             needed.insert(binding);
@@ -1372,6 +1407,9 @@ impl<'a> Glue<'a> {
                                 Lowering::BlockAt => crate::blocks::BLOCK_AT,
                                 Lowering::IsEmpty => crate::blocks::IS_EMPTY,
                                 Lowering::SetBlock => crate::blocks::SET_BLOCK,
+                                Lowering::CanEdit => crate::blocks::CAN_EDIT,
+                                Lowering::BreakBlock => crate::blocks::BREAK_BLOCK,
+                                Lowering::BlockAs => crate::blocks::BLOCK_AS,
                                 Lowering::ClockNow => crate::blocks::CLOCK_NOW,
                                 _ => crate::blocks::IS_NIGHT,
                             };
@@ -1469,6 +1507,23 @@ impl<'a> Glue<'a> {
                     out.push(crate::glue_ext::call(
                         &crate::blocks::prop_fn(&name, boolean, false),
                         vec![],
+                        results,
+                    ));
+                }
+                // A property of a block read as a type, through that type's slot
+                // [B6; blocks-1].
+                Inst::World {
+                    op: patina_ir::WorldInst::PropOf { key, name },
+                    args,
+                    results,
+                } => {
+                    let boolean = results
+                        .first()
+                        .is_some_and(|r| locals.get(r.0 as usize) == Some(&ValTy::I32));
+                    used.props_of.insert((key.clone(), name.clone(), boolean));
+                    out.push(crate::glue_ext::call(
+                        &crate::blocks::prop_of_fn(&key, &name, boolean),
+                        args,
                         results,
                     ));
                 }

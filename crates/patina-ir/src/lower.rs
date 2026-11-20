@@ -321,6 +321,8 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         Ty::Int | Ty::Moment | Ty::TimeOfDay => vec![ValTy::I64],
         Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
+        // A block read as a type: the cell's value [B6; blocks-1].
+        Ty::BlockState(_) => vec![ValTy::I32],
         // A struct is its fields in order [A4].
         Ty::Struct(s) => s.fields.iter().flat_map(|(_, t)| flat(*t)).collect(),
         // An enum whose cases carry values: its case, then every case's values.
@@ -2183,6 +2185,28 @@ impl Lw<'_> {
         ty
     }
 
+    /// `soil.moisture`: a property of a block read as a type, from the host [B6;
+    /// blocks-1]. Out of line, as every arm of `expr` that holds values of its own
+    /// (call K).
+    #[inline(never)]
+    fn expr_block_of(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::BlockOf { value, key, name } = &e.kind else {
+            return vec![];
+        };
+        let ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
+        let v = self.expr(value);
+        let out = self.temp(ty);
+        self.emit(Inst::World {
+            op: WorldInst::PropOf {
+                key: key.clone(),
+                name: name.clone(),
+            },
+            args: v,
+            results: vec![out],
+        });
+        vec![Operand::Local(out)]
+    }
+
     /// `block.stage`: the property's value, read from the host [B2].
     fn get_prop(&mut self, i: u16, ty: ValTy) -> Vec<Operand> {
         let out = self.temp(ty);
@@ -2674,6 +2698,7 @@ impl Lw<'_> {
                 let ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
                 self.get_prop(*i, ty)
             }
+            TK::BlockOf { .. } => self.expr_block_of(e),
             TK::Random { .. } => self.expr_random(e),
             TK::HostCall { missing: None, .. } => self.expr_host_call(e),
             TK::Call {
@@ -7528,7 +7553,7 @@ impl Lw<'_> {
                 v.extend(Self::shape(*t));
                 v
             }
-            Ty::Bool | Ty::Enum(_) | Ty::Amount(_) => vec![Piece::Int],
+            Ty::Bool | Ty::Enum(_) | Ty::Amount(_) | Ty::BlockState(_) => vec![Piece::Int],
             Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
                 vec![Piece::Float]
             }

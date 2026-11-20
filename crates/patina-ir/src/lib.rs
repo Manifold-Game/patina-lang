@@ -256,6 +256,7 @@ pub enum Inst {
     /// |---|---|---|
     /// | `GetProp` | | value (`i64`, or `i32` for a bool) |
     /// | `SetProp` | value | |
+    /// | `PropOf` | a block's value (`i32`) | value (`i64`, or `i32` for a bool) |
     /// | `Random` | low `i64`, high `i64`, the run's subject (`i64`) | value `i64` |
     World {
         op: WorldInst,
@@ -414,6 +415,9 @@ pub enum WorldInst {
     GetProp { name: String },
     /// Set it to the value in `args`, as the mod [B2].
     SetProp { name: String },
+    /// Property `name` of a block read as type `key`, its value in `args`
+    /// (`world.block_at(p, as: @base:farmland)?.moisture`) [B6; blocks-1].
+    PropOf { key: String, name: String },
     /// A whole number from the first arg to the second, both in, drawn from the
     /// world's seed for the run's subject and `site`, the call's place in the
     /// mod's code [T4].

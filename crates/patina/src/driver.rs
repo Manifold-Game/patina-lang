@@ -598,7 +598,9 @@ impl Session {
                                     known.insert(entry);
                                 }
                             }
-                            assets.add("block", def.key);
+                            // Its properties, for a block read as its type [B6;
+                            // blocks-1].
+                            assets.add_other_block(def);
                         }
                         Ok(Text::Missing) if k == 0 => notes.push(format!(
                             "patina: warning: {} lists {file}, which is not there: its block's script has no definition",

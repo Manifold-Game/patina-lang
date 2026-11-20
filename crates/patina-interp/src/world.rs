@@ -462,6 +462,13 @@ impl Stub {
                     _ => vec![Val::I64(v)],
                 }
             }
+            W::PropOf { name, .. } => {
+                let v = self.cell.props.get(name).copied().unwrap_or(0);
+                match results.first() {
+                    Some(ValTy::I32) => vec![Val::I32(v as i32)],
+                    _ => vec![Val::I64(v)],
+                }
+            }
             W::SetProp { name } => {
                 let v = match args.first() {
                     Some(Val::I32(b)) => i64::from(*b),

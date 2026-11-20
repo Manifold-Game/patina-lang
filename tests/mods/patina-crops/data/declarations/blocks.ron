@@ -4,4 +4,6 @@
     "blocks/water.ron",
     "blocks/grass.ron",
     "blocks/ticker.ron",
+    "blocks/watcher.ron",
+    "blocks/breaker.ron",
 ]

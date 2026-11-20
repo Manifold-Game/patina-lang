@@ -12,9 +12,9 @@
 //!   anything else is unbounded.
 //! - A comparison with a number narrows in its branches, and after an `if` whose
 //!   branch always leaves, the other side's values hold.
-//! - A call that can edit blocks (the body's own functions, `world.set_block`)
-//!   puts every property back to its whole range: the run's own block may be one
-//!   it changed. So does a loop that writes one, and a `wait`.
+//! - A call that can edit blocks (the body's own functions, `world.set_block`,
+//!   `world.break_block`) puts every property back to its whole range: the run's
+//!   own block may be one it changed. So does a loop that writes one, and a `wait`.
 //! - A comparison of a property with a number its range can't hold is said at the
 //!   number (`b1`); a write that a later line could take out of range is folded
 //!   into it ("… and `block.stage += 1` below could go past 4."), one error a
@@ -223,8 +223,9 @@ struct Pass<'a> {
     /// The whole range of each whole-number property.
     whole: Vec<Option<Iv>>,
     code: Option<&'a SyntaxNode>,
-    /// `world.set_block`'s binding: a call that can change the run's own block.
-    edits: Option<patina_host::BindingId>,
+    /// `world.set_block`'s and `world.break_block`'s bindings: calls that can
+    /// change the run's own block.
+    edits: Vec<patina_host::BindingId>,
     never: Vec<Never>,
     diags: Vec<Diagnostic>,
 }
@@ -262,7 +263,13 @@ pub fn check(b: &BodyIn<'_>) -> Vec<Diagnostic> {
     let edits = b
         .prelude
         .global("world")
-        .and_then(|w| b.prelude.member(w.result, "set_block").map(|m| m.id));
+        .map(|w| {
+            ["set_block", "break_block"]
+                .iter()
+                .filter_map(|n| b.prelude.member(w.result, n).map(|m| m.id))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut p = Pass {
         def,
         whole: whole.clone(),
@@ -539,7 +546,7 @@ impl Pass<'_> {
     fn resets(&self, e: &Expr) -> bool {
         let here = match &e.kind {
             ExprKind::Call { .. } | ExprKind::Wait(_) => true,
-            ExprKind::HostCall { binding, .. } => Some(*binding) == self.edits,
+            ExprKind::HostCall { binding, .. } => self.edits.contains(binding),
             _ => false,
         };
         if here {
