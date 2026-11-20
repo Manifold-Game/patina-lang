@@ -6,35 +6,33 @@ a running game the moment you save. It is built for
 [Manifold](https://github.com/Manifold-Game/manifold) and designed so other engines
 could host it.
 
-> **Status: sixth slice running.** The compiler goes end to end for a click counter,
-> the locked door and its hinge (example 1), the coin and the coin purse (example 2),
-> the round-based minigame (example 3) and the predicted frost staff (example 12): source to a component that Manifold loads,
-> reloads live on save with its state kept, keeps the old code on a compile error, and
-> reports a runtime fault at its source line; settings, components that need each
-> other, units, conserved amounts, calls that can fail, events between components,
-> host calls, world components and `wait` (paused calls that survive a live reload,
-> `wait first`, `defer` on a cancel) work in the game; edits that change a component's
-> fields apply live and across a restart (new vars, `was` renames, `upgrade(old)`), a
-> paused call such an edit loses is restarted by `on load`, and an edit the game can't
-> take live is reported at its line; a `predicted on press` handler runs at once on the
-> player's machine and on the server from one source, its `server { }` only on the
-> server, checked for what only the server may do at the line, undone cleanly when the
-> server disagrees (with the line it disagreed at), and reloaded on both machines when
-> it is edited; and each example's deliberate mistakes give their designed diagnostics
-> ([architecture](docs/compiler-architecture.md), slice reports
-> [1](docs/slice-1-report.md), [2](docs/slice-2-report.md),
-> [3](docs/slice-3-report.md), [4](docs/slice-4-report.md),
-> [5](docs/slice-5-report.md) and [6](docs/slice-6-report.md),
-> [conformance ladder](docs/ladder.md)). Most of the language is still ahead. The draft
-> recogniser (`crates/patina-syntax`) checks the full grammar against the design, and
-> `cargo run -p patina-corpus` writes the [gap report](docs/gap-report.md). [The host API page](docs/host-api.md) says how much of
-> the design Manifold's host description covers, and how Patina compiles onto it. The language was designed one example
-> script at a time: [decisions](docs/decisions.md) records what is settled,
-> [the grammar](docs/grammar.md) is a first draft of the syntax, the
-> [example corpus](examples/README.md) holds every script and expected error from the
-> design, [performance goals](docs/performance-goals.md) records what we expected it to
-> achieve, and [performance](docs/performance.md) measures it (`bench/`). The design
-> sketchbook itself is `design/sketchbook.html`.
+> **Status: on the way to 1.0.** Every script of the design's twelve example games
+> (a door, a coin purse, a round-based minigame, a tower defense, an auction house,
+> crops, a creature's hooks, a grapple, a freeze spell across mods, editor brushes and
+> gizmos, a questbook and a predicted frost staff) compiles to a component Manifold
+> loads, and each deliberate mistake gives its designed first error
+> ([conformance ladder](docs/ladder.md): 27 of 27 scripts, 36 of 36 mistakes). Code
+> reloads live on save with its state kept; paused calls (`wait`, `wait first`, tasks)
+> survive reloads, saves and releases; predicted code runs on the player's machine and the
+> server from one source, natively and in the browser; blocks, creatures' brain hooks,
+> traits across mods, lists, maps, conserved amounts and items, data files and screens
+> are checked against the scripts. The tools are `patina build`, `check`, `watch`,
+> `publish`, `fmt` and `lsp` (a language server). What is left before 1.0 is the
+> [1.0 checklist](docs/patina-1.0.md).
+>
+> **The language** is described as it is in the [reference](docs/reference/README.md),
+> whose every example is compiled by the test suite, with every error code explained in
+> its [catalogue](docs/reference/errors/README.md); the syntax is [the grammar](docs/grammar.md),
+> and what a script meets at the compiler's and the engine's limits is
+> [limits](docs/limits.md). The design record, with the reasons, is
+> [decisions](docs/decisions.md); the [example corpus](examples/README.md) holds every
+> script and expected error from the design, generated from the sketchbook
+> (`design/sketchbook.html`). How the compiler works is its
+> [architecture](docs/compiler-architecture.md), and how it was built the slice reports
+> ([1](docs/slice-1-report.md) to [17](docs/slice-17-report.md)).
+> [The host API page](docs/host-api.md) says how Patina compiles onto Manifold's host;
+> [performance](docs/performance.md) measures it against its
+> [goals](docs/performance-goals.md) (`bench/`).
 >
 > **Patina is a working name.** It has not been cleared as a trademark, so keep this
 > repository private and don't announce the name before legal review. Use `patina-lang`

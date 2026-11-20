@@ -1,0 +1,412 @@
+# Components and data
+
+A **component** is behaviour and state on an entity; a **block** is behaviour for a type of
+block; **data files** hold what the game's designers write by hand. This page covers what
+each holds and how they meet the engine. The members' syntax is in [Items](items.md).
+
+## Components
+
+A component is one thing on an entity. An entity has at most one of each component.
+Code reaches its own entity as `entity` (`entity.position`, `entity.despawn()`), and a
+sibling component it `needs` by the name it gave it.
+
+A component goes on the thing whose state it holds. A player's data goes on the player's
+body: the experience's player archetype lists the components every player carries, and a
+component every player carries needs no `with` on a `Player`. Logic for a whole world is a
+**world component**, one per world, listed in the experience's data
+(`data/scope_components/<name>.ron`); it hears `player_joined`, `player_left`, `dawn` and
+`dusk`. A **realm** component is one per realm (a named group of worlds), and an
+**experience** component one overall.
+
+`entity.add(C)` adds one of the mod's own components to an entity at run time: it does
+nothing if the entity already has one, it can't add another mod's component, and a failed
+run undoes it. Nothing is ever created by reaching it.
+
+## Settings
+
+A setting (`let`) is tuned for each placed thing in the inspector, and code reads it but
+never changes it. Its type picks the inspector's control:
+
+| Setting | Control |
+|---|---|
+| `let count = 3`, `let reach = 20m`, `let on = true` | a number, a quantity, a switch |
+| `let density: 0.0..0.2 = 0.02` | a slider between those ends |
+| `let size: 0..100 step 5 = 20` | a slider with notches; the value is on one |
+| `let axis = Axis.yaw` | a dropdown of the enum's cases |
+| `let sound = @base:door_creak` | a picker of that kind of asset |
+| `let hill: Zone`, `let spawn: Marker` | a thing placed in the world, chosen in the viewport |
+| `let ids: [int] = [1, 2]` | a list of written-out values |
+
+A setting with no value points at a placed thing. The studio flags it until it is set,
+and the engine won't let code despawn a thing a setting points at. Its type stays `Zone`,
+never `Zone?`: reading one that is unset, or whose thing is gone, fails the run with a
+message naming the setting. `let goblin: Prefab with Enemy` holds a prefab to what its
+things must carry. A setting may be a list of numbers, asset keys, bools or enum cases;
+a list of placed things, entities or text is refused.
+
+A setting tuned while the game runs takes effect at once: code reads the new value next
+time, and timers re-read their intervals. The component then hears `on settings_changed`
+([Events](events.md#settings-changing)). The comment at the end of a setting's line is its
+tooltip.
+
+```patina
+component Spawner {
+    let spawn_point: Marker      // where they appear
+    let every: 1s..30s = 5s      // how often
+    let batch: 1..8 = 2
+    let rare: 0.0..1.0 step 0.25 = 0.25
+    var made = 0
+
+    on every every {
+        made += batch
+    }
+}
+```
+
+## Vars and who sees them
+
+A `var` stays on the server. `sync var` is sent to every player who can see the entity,
+`sync(owner)` only to the player who owns it, and `sync(viewers)` only to players with a
+screen open on it. A synced value notifies players' machines when it changes; screens bind
+to synced vars only.
+
+A var's starting value is a literal. A var of an entity, player or thing type is kept by
+lasting id and reads `none` once the thing is gone. A var may be optional (`var anchor:
+Vec3? = none`), a list, a map, or a struct of plain values that may be missing.
+
+## Traits
+
+A component, block or struct offers a trait with `: Trait` after its name, and must have
+each function the trait promises with exactly its parameters and result (a default from
+the trait counts). A struct's offered functions are called directly, with no table; a
+component's are reached through **things**.
+
+A value whose type is a trait is a thing: one component of one entity, or one block,
+that offers it. A thing can be asked what the trait promises, plus `.entity` and
+`.position`. `world.all(Trait)` finds every thing that offers it in loaded mods, nearest
+first with `within:` and `of:`; a thing may be kept in a `var`, a list or across a wait,
+and reads `none` once its entity is gone.
+
+```patina
+pub trait Warm {
+    fn heat() -> int
+}
+
+component Stove: Warm {
+    let power = 3
+
+    fn heat() -> int => power
+}
+
+component Thermometer {
+    var reading = 0
+
+    on every 2s {
+        reading = 0
+        for w in world.all(Warm, within: 8m, of: entity.position) {
+            reading += w.heat()
+        }
+    }
+}
+```
+
+## Blocks
+
+`block Name { … }` is behaviour for one type of block. One script serves every block of
+the type and costs nothing until something happens to one. Inside, `block` is the block
+the run is about (`block.position`).
+
+- **State** is the block's **properties**, declared in its definition (the `.block.ron`
+  file), where its models, collision and light switch on them. Code reads and changes a
+  property as `block.stage`, typed from the definition (`0..4`), and the compiler keeps
+  every write in range. A `var` in a block is an error, whose quick fix adds the property
+  to the definition. Changing a property needs `build.state` in the mod's `uses`.
+- **Settings** belong to the type: their values live in the definition's `settings: { … }`
+  and fall back to the script's defaults.
+- **Timers** take four forms: `on every 2s` exactly; `on every ~8min`, a chance each tick
+  averaging that; `on every 20t, chance: 0.05`; and `on every 6min..10min`, a random wait.
+  A timer's interval is fixed when the mod loads.
+- `on catch_up(missed: int, away: time)` runs once per block when its chunk loads, with
+  how many timer runs it missed and how long it was away.
+- `on use(player: Player)` runs for a block whose definition marks it `manifold:usable`.
+- Reading the world: `world.block_at(pos)`, `world.is_empty(pos)`, `block.near(@kind,
+  within: n)`. Editing it: `world.set_block(pos, to: @kind)`, which can `fail EditError`
+  (`.unloaded`, `.protected(reason)`, `.busy`). A run's edits
+  are drafts that every later run this tick sees, and apply together when it succeeds.
+- A block can start tasks and wait; the task belongs to its cell and is cancelled when
+  the cell stops being that type.
+
+Blocks are not entities.
+
+```ron mod=bloom file=assets/blocks/glowcap.block.ron
+Block(
+    name: "game:glowcap",
+    properties: [(name: "stage", kind: Int(min: 0, max: 3), default: 0)],
+    settings: { "grow_time": 300.0 },
+    traits: { "manifold:usable": true },
+)
+```
+
+```patina mod=bloom file=scripts/glowcap.pta uses=build.state,item.give
+block Glowcap {
+    let grow_time = 5min
+    let spore = @game:night_petal
+
+    on every ~grow_time {
+        if block.stage < 3 {
+            block.stage += 1
+        }
+    }
+
+    on catch_up(missed: int, away: time) {
+        block.stage = min(block.stage + missed, 3)
+    }
+
+    on use(player: Player) {
+        if block.stage < 3 { return }
+        player.receive(ItemStack.mint(spore, count: 2, reason: "glowcap picked"))
+        block.stage = 0
+    }
+}
+```
+
+## Things that can't be copied
+
+An `ItemStack` and a conserved amount are **unique**: they can't be copied, only handed
+over, and using one after handing it over is an error. A struct holding one is unique
+too. A unique value can't vanish either: it must be given, stored, merged, mailed or
+burned, and leaving one unspent is an error at the first line after its last use, with a
+quick fix that inserts the hand-over. A value given away in only one branch "might be
+gone" after it. A unique value the run holds can't be held across a `wait`.
+
+`amount Coins` declares a conserved amount. Each one has `Coins.mint(n, reason:)`,
+`burn(reason)`, `split(n)`, `merge(other)`, `value` and `Coins.zero`. Amounts are whole
+numbers, compare with plain numbers, and never do arithmetic. `split` of a value the run
+holds gives the new value, and asking for more than it holds fails the run; `split` of a
+`var` can fail with `AmountError` (`.not_enough`, or `.busy` while another run holds the
+amount). A run's amount and item moves are drafted and apply together when it succeeds.
+
+Items: `ItemStack.mint(kind, count:, reason:)` makes a stack under a fixed reason,
+`player.receive(stack)` puts it in the player's bag (the rest at their feet, or kept for
+them if the ground refuses), `inventory.give(stack)` fails `BagFull` when it doesn't fit,
+and `stack.burn(reason)` ends one.
+
+```patina
+pub amount Coins
+
+component Purse {
+    sync(owner) var balance: Coins = Coins.zero
+
+    pub fn deposit(coins: Coins) {
+        balance.merge(coins)
+    }
+
+    pub fn withdraw(count: int) -> Coins fails AmountError {
+        let taken = try balance.split(count)
+        return taken
+    }
+}
+
+component Fountain {
+    on use(by: Player with Purse) {
+        by.Purse.deposit(Coins.mint(1, reason: "fountain wish"))
+    }
+}
+```
+
+## Data files
+
+A mod's data files are RON, read by the compiler as the engine reads them: a comment or
+the inside of a string is never data. `pub data Chapter in "quests/"` declares that every
+file under `data/quests/` is a `Chapter`, a `pub struct` of the mod. The compiler checks
+each file against it, with errors at line and column; code reads them with
+`data.all(Chapter)`.
+
+- A record is the struct's fields in brackets: `(id: "a", count: 3)`. A field with a
+  default may be left out.
+- Where a field's type is a trait, the data names the struct it builds:
+  `kind: Collect(item: "base:wheat_seeds", count: 16)`.
+- An asset is its key as a string (`icon: "game:wheat"`), an enum case its name.
+- A `ref T` field names a record of the same kind by its `id`; a reference to nothing, a
+  duplicate id, or a circle of references is an error at the reference.
+
+```patina mod=book file=scripts/book.pta
+pub data Chapter in "quests/"
+
+pub struct Chapter {
+    id: string
+    title: string
+    icon: Item
+    stages: [Stage]
+}
+
+pub struct Stage {
+    id: string
+    after: [ref Stage] = []
+    count: int = 1
+}
+
+component Book {
+    var chapters = 0
+
+    on use(by: Player) {
+        chapters = data.all(Chapter).count
+    }
+}
+```
+
+```ron mod=book file=data/quests/harvest.ron
+Chapter(
+    id: "game:harvest",
+    title: "The First Harvest",
+    icon: "game:wheat",
+    stages: [
+        (id: "sow", count: 16),
+        (id: "reap", after: ["sow"]),
+    ],
+)
+```
+
+Brain files name script code with `Script("name")` ([Creatures](#creatures)).
+
+## Screens
+
+A screen is data: a `.ui.ron` file, named like an asset. It binds to synced state by a
+path that says whose state it is (`me/game:quest_progress.open`, an entity in a list) and
+can list the entities with a component (`all(game:counter, first: 4)`). The compiler
+checks each binding against the scripts: a wrong component or var is an error in the
+screen file, and binding a var that isn't synced is an error whose quick fix adds `sync`
+to the var. Scripts never push to a screen; the screen follows the state. A player's screen reaches
+the server only through [requests](events.md#requests). Opening a screen from a script
+(`player.open_screen(@game:board, on: thing)`) is not built yet, and a screen whose
+subject is a block (a chest's own block component) is still open.
+
+```patina mod=hud file=scripts/counter.pta
+component Counter {
+    sync var clicks = 0
+
+    on use(by: Player) {
+        clicks += 1
+    }
+}
+```
+
+```ron mod=hud file=assets/ui/hud/counter.ui.ron
+UiDocument(
+    format_version: 1,
+    root: HudLayer(
+        root: ForEach(
+            binding: "all(game:counter, first: 4)",
+            item_var: "e",
+            direction: Vertical,
+            spacing: 4.0,
+            template: Label(text: Bind("e/game:counter.clicks")),
+        ),
+    ),
+)
+```
+
+## Saved state across versions
+
+Component vars are saved by name. When a release changes a component, added vars start
+at their starting values, removed vars are dropped, and a safe widening (`int` to
+`float`, `T` to `T?`) converts by itself. Changing who sees a var (`var` to `sync var`)
+starts it again, since each audience is saved separately. A var that holds items or coins
+can't be removed: empty it in one release, remove it in the next.
+
+- `var load = 0.0 was items_on_belt` renames a var and keeps its values.
+- `upgrade(old) { … }` runs once per saved component from an older release. It reads the
+  old fields as optionals (`if let t = old.time_left { … }`, `old.x ?? 0`), sets only this
+  component's vars, and can't call functions, wait, emit or reach the world.
+
+A save that a running game can't take live (a new component, a first synced var or
+setting, a var that changes audience) still compiles, with a warning at the line. The
+mod's `.patina/shapes.txt` records each released shape, and `patina publish` adds to it.
+
+The example below is built against a ledger whose one release saved `items_on_belt` and
+`speed`, both then `int`s:
+
+```text mod=belt file=.patina/shapes.txt
+belt 1 items_on_belt:int,speed:int
+```
+
+```patina mod=belt file=scripts/belt.pta
+component Belt {
+    var load = 0.0 was items_on_belt
+    var speed = 1.0
+
+    upgrade(old) {
+        if let s = old.speed {
+            speed = s * 2.0
+        }
+    }
+
+    on use(by: Player) {
+        load += 1.0
+    }
+}
+```
+
+## Creatures
+
+A creature's brain is data: the engine's brain files declare its senses, memories,
+activities and how it chooses. A script fills in only what data can't say, named from
+the brain file with `Script("name")`:
+
+| Place in the brain file | Script code | Shape |
+|---|---|---|
+| a consideration's `input` | a function that computes only | `fn score(target) -> float` |
+| a step in a state tree | a function that may wait | `fn step(target) -> Outcome` |
+| a target | a setting, a var, or a function that computes only | an entity or a place |
+| a condition | a function that computes only | `-> bool` |
+| an impulse | an `event` | |
+
+Code that **computes only** may read anything (settings, vars, the target, memories,
+world queries) and change nothing: no `wait`, var changes, `emit`, edits, items, `tell`,
+`start` or `random`. The compiler follows this through every function called. A step
+returns `.done` or `.failed(reason)`, and is stopped at its current wait like a cancelled
+task when the brain switches activity. Scripts talk to a brain through memories:
+`brain.remember(kind, value:, for:)`, `brain.recall(kind)` and `brain.forget(kind)`.
+
+```patina mod=bird file=scripts/bird.pta
+component Bird {
+    needs brain: Brain
+    let home: Marker
+
+    fn appeal(drop: ItemDrop) -> float {
+        if drop.kind == @base:gold_nugget { return 1.0 }
+        return 0.2
+    }
+
+    fn calm() -> float {
+        return 0.1
+    }
+
+    fn snatch(drop: Entity) -> Outcome {
+        wait 0.5s
+        return .done
+    }
+}
+```
+
+```ron mod=bird file=data/brains/bird.ron
+Brain(
+    id: "game:bird",
+    senses: [Items(radius: 8.0, interval_ticks: 20, write: "game:seen", filter: Unreserved)],
+    memories: ["game:seen"],
+    kind: Some(Full(activities: [
+        (id: "game:take", tree: "game:take_tree", rank: Fixed(2), targets: Memory("game:seen"),
+         considerations: [(input: Script("appeal"), max: 1.0)]),
+        (id: "game:rest", tree: "game:rest_tree", rank: Fixed(1), targets: None,
+         considerations: [(input: Script("calm"), max: 1.0)]),
+    ])),
+)
+StateTree(id: "game:take_tree", root: State(name: "go",
+    tasks: [MoveTo(target: Script("home"), stop_within: 1.0), Script("snatch")]))
+```
+
+```ron mod=bird file=data/memories/bird.ron
+[
+    MemoryKind(id: "game:seen", value: Entity, ttl: Some(2.0)),
+]
+```
