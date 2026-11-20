@@ -42,13 +42,13 @@ The reference describes patina-lang batch H (2026-11-20: `main` at `deb748a`, wi
 reference's fixes, creatures-1b's styles, tag memories and calls from a score, reach-1's
 damage and camera, items-screens-1's screens, requests and client looks, and base-lib-1's
 namespaces and needs across mods), against Manifold's host as the engine's slice
-(`03da7ea01d`) gives it. Every example on these pages builds as its fence says: 703
-examples, among them 305 mistakes that each give their code first and 4 that give their
+(`03da7ea01d`) gives it. Every example on these pages builds as its fence says: 705
+examples, among them 306 mistakes that each give their code first and 4 that give their
 warning.
 
 Error codes with no example (a mistake no single build can show, or a compiler bug): P0100,
-P0490, P0606, P0801, P0802, P0803, P0905, P0974, P0975, P0990 and P0991; each entry says
-why.
+P0490, P0606, P0801, P0802, P0803, P0823, P0905, P0974, P0975, P0990 and P0991; each entry
+says why.
 
 To check the reference after a change:
 

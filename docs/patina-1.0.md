@@ -523,8 +523,15 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   Manifold Studio session; FL K06), the inspector's list control (K01) and placed-thing
   picker (K02), renames that follow into screens and brain files (T03), costs per handler,
   hook, timer and stroke (dec:1788-1789), and the problems view's filter (K05).
-- [ ] The build checks a mod's `[permissions] uses` against the calls it makes (FL C09):
-  today a forgotten permission fails in the game.
+- [x] The build checks a mod's `[permissions] uses` against the calls it makes (FL C09):
+  today a forgotten permission fails in the game. tools/criterion-5: P0445 at the call,
+  naming the node, with a quick fix that adds it to `mod.toml`. The host's prelude marks
+  what always needs a node (`needs "item.give"`; `when owner` for `world.spawn`'s
+  `entity.others`), and a block's property write needs `build.state`. Left to the
+  engine: nodes a call needs in some runs only (`build.act-as-player`, `look_at`'s
+  `entity.others`, `container.access`, a gift's lift) and the script host's nodes a
+  game module holds without asking. The engine's host description names no node per
+  function yet: once it does, the prelude's marks can be checked against it.
 
 ## 6. Outside creators have built real things without compiler changes
 

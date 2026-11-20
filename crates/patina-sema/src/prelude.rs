@@ -101,6 +101,19 @@ pub struct HostMember {
     /// Said by the backend; false until then, so a member no host describes is the
     /// server's [P6; rung 14].
     pub client: bool,
+    /// The permission node a mod lists in its `[permissions] uses` for this call:
+    /// `needs "item.give"` in the prelude [FL C09].
+    pub needs: Option<HostNeeds>,
+}
+
+/// What a host function needs of the mod that calls it [FL C09].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostNeeds {
+    /// The permission node: `item.give`.
+    pub node: String,
+    /// The parameter whose argument, when given, is what needs the node (`when
+    /// owner` of `World.spawn`): a call that leaves it out needs nothing.
+    pub when: Option<usize>,
 }
 
 /// A `host event`: what a component's `on` handler hears.
@@ -795,6 +808,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
                 reads: false,
                 pending: false,
                 client: false,
+                needs: None,
             });
             continue;
         }
@@ -829,6 +843,26 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             result = Ty::Unit;
         }
         let fails = item.fails().map(|t| ty_of(Some(t), &mut diags));
+        let needs = item.needs().and_then(|(node, when)| {
+            let when = match when {
+                None => None,
+                Some(w) => match params.iter().position(|p| p.name == w.text) {
+                    Some(i) => Some(i),
+                    None => {
+                        diags.push(Diagnostic::error(
+                            "P0823",
+                            w.range,
+                            format!(
+                                "`needs … when {}` names no parameter of this host function",
+                                w.text
+                            ),
+                        ));
+                        return None;
+                    }
+                },
+            };
+            Some(HostNeeds { node, when })
+        });
         p.members.push(HostMember {
             receiver: receiver_ty,
             name: name.text.clone(),
@@ -847,6 +881,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             reads: false,
             pending: false,
             client: false,
+            needs,
         });
     }
     // Everything declared so far is the host's own: a mod's types come after.

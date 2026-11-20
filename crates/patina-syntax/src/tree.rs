@@ -162,6 +162,10 @@ pub enum SyntaxKind {
     WithClause,
     /// `fails AmountError` after a function's result [A1].
     FailsClause,
+    /// `needs "item.give"` or `needs "entity.others" when owner` on a host function:
+    /// the permission node a mod lists in its `[permissions] uses` for the call, and
+    /// the parameter whose argument, when given, is what needs it [FL C09].
+    NeedsClause,
     /// `try expr`: pass a failure up unchanged [A1].
     TryExpr,
     /// `match x { … }` [O1].

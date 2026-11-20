@@ -515,6 +515,9 @@ pub struct Db {
     assets: Assets,
     /// The platform nodes the mod's own operations use (`[permissions] uses`).
     uses: Vec<String>,
+    /// The mod's `mod.toml` as written, for the fix that adds a permission to it
+    /// (P0445); none when the build has no such file.
+    manifest: Option<String>,
     /// Scripts by path relative to the mod root (`scripts/counter.pta`).
     files: BTreeMap<String, String>,
     /// Screen and HUD files by path (`assets/ui/hud/counter.ui.ron`).
@@ -581,6 +584,7 @@ impl Db {
             prelude,
             assets: Assets::default(),
             uses: Vec::new(),
+            manifest: None,
             backend,
             files: BTreeMap::new(),
             screens: BTreeMap::new(),
@@ -730,6 +734,13 @@ impl Db {
     /// uses`), declared with the mod.
     pub fn set_uses(&mut self, uses: Vec<String>) {
         self.uses = uses;
+    }
+
+    /// The mod's `mod.toml` as written. A build that has it holds the mod's calls
+    /// against its `[permissions] uses` (P0445), and the quick fix edits it; give its
+    /// `uses` with [`Db::set_uses`] too.
+    pub fn set_manifest(&mut self, manifest: Option<String>) {
+        self.manifest = manifest;
     }
 
     pub fn set_screen(&mut self, path: &str, text: String) {
@@ -1693,6 +1704,24 @@ impl Db {
             ));
         }
 
+        // What the mod's calls need of the platform, against what its `mod.toml`
+        // asks for in `uses` [FL C09]: in a build that read one (a mod folder's, the
+        // language server's). With none there is nothing to hold the calls against.
+        if let Some(manifest) = self.manifest.as_deref() {
+            let ins: Vec<patina_sema::permissions::BodyIn<'_>> = bodies
+                .iter()
+                .map(|(_, _, body, file)| patina_sema::permissions::BodyIn { body, file })
+                .collect();
+            diagnostics.extend(patina_sema::permissions::check(
+                &prelude,
+                &ins,
+                &patina_sema::permissions::Asked {
+                    uses: &self.uses,
+                    manifest: Some(manifest),
+                    block_state: patina_manifold::blocks::BUILD_STATE,
+                },
+            ));
+        }
         // Minting a dependency's amount takes its owner's grant, which the mod asks
         // for in its `uses` [E7; rung 13]. The grant itself is the owner's data,
         // which the engine checks at load and at the mint.

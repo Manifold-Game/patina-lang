@@ -181,7 +181,7 @@ Limits are for each mod, each tick:
 - `world.spawn(kind, at: place, owner: player)` makes the new entity that player's
   own; without `owner:` it is the mod's. Spawning for a player needs `entity.others`
   under `[permissions] uses` in the mod's `mod.toml`; without it the run fails at the
-  spawn and says so.
+  spawn and says so, and the build says so first (P0445).
 
 ## Damage, healing and effects
 
@@ -404,7 +404,8 @@ Limits are for each mod, each tick:
 - The auction house's item calls reach only a bag whose layout lets a mod in: an entry
   `(principal: Node("container.access"), allow: [View, Deposit, Withdraw])`, and
   `container.access` in the mod's `[permissions] uses`; taking from a slot needs
-  `item.edit` too.
+  `item.edit` too, which the build checks (P0445; `container.access` depends on the
+  bag, and is the engine's alone).
 - **Saves.** A var that holds items or coins can't be removed ("`listings` holds
   items: removing it would lose them. Empty it in one release, remove it in the
   next."), and neither can its component: the build is refused (the engine would send
@@ -771,8 +772,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 
 - A mod that changes a block's properties (`block.stage = 2`) needs `build.state` in
   `[permissions] uses` in its `mod.toml`: a block whose properties aren't its type's
-  defaults needs it. Without it the run fails at the line, in the engine's words. The
-  compiler does not check a mod's `uses` when it builds.
+  defaults needs it. Without it the run fails at the line, in the engine's words, and
+  the build of a mod folder says so first (P0445).
 - **`world.set_block` in a run a player caused** (a block's `on use`, or an
   `on placed`, `on broken` or `on neighbour_changed` whose `by` is a player) acts as
   that player: the mod needs `build.act-as-player`, and the player's own rights and
@@ -859,7 +860,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   without it).
 - **A creature's `take`, and a gift's lift in `on given`, need `item.edit`** in the
   mod's `[permissions] uses`; without it the run fails ("the mod may not take what the
-  creature was given: item.edit"). `put` and `put_or_drop` need the container's layout to
+  creature was given: item.edit"). The build checks a carrier's `take` (P0445); a
+  gift's lift in `on given` is the engine's alone to check. `put` and `put_or_drop`
+  need the container's layout to
   let the mod in (`container.access`).
 - **A memory of a tag is the tag's key** (`brain.remember(@game:mark, value:
   @game:tag/shiny)`, `recall` a `Tag?`): the engine keeps the tag's id in this world, and

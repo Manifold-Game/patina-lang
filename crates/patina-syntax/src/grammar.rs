@@ -1150,6 +1150,26 @@ impl Parser {
                     self.type_ref();
                     self.finish();
                 }
+                // `needs "item.give"`, `needs "entity.others" when owner`: the
+                // permission node the call needs [FL C09].
+                if self.at("needs") {
+                    self.start(K::NeedsClause);
+                    self.bump();
+                    if self.at_kind(K::Str) {
+                        self.start(K::Literal);
+                        self.bump();
+                        self.finish();
+                    } else {
+                        let found = self.found();
+                        self.error_here(format!(
+                            "expected the permission node as a string, found {found}"
+                        ));
+                    }
+                    if self.eat("when") {
+                        self.name();
+                    }
+                    self.finish();
+                }
             }
         }
         if self.eat("=") {
