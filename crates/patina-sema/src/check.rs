@@ -2433,7 +2433,7 @@ impl Cx<'_> {
                 let (w, h) = (self.a(declared), self.a(inner));
                 self.report(diag(|| {
                     Diagnostic::error(
-                        "P0328",
+                        "P0331",
                         t.range(),
                         format!("this value is {h} when it's there, so it can't be {w}"),
                     )
@@ -12678,7 +12678,9 @@ impl Cx<'_> {
                 gives,
             )
         };
-        let module = self.cx.prelude.module.clone();
+        // Keyed in the namespace the mod keys its events in, as its `emit` raises
+        // them [K1].
+        let module = self.cx.prelude.key_ns(&self.cx.prelude.module).to_string();
         let (me, comps) = (self.component, self.cx.components);
         let found: Option<(EventWait, Ty, Option<&ComponentSig>)> = match e.kind() {
             AK::Name(t) if self.lookup(&t.text).is_none() && me.var(&t.text).is_none() => {

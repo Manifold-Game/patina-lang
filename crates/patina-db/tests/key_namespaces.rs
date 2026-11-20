@@ -274,3 +274,62 @@ fn a_dependent_names_a_namespaced_dependencys_things_by_its_namespace() {
         )]
     );
 }
+
+/// A base pack's code waiting for its own event (I4c) pauses on the event as its
+/// `emit` raises it, keyed in the namespace (`base:door.opened`), and reads it with
+/// that key's decoder: keyed by the mod's id (`base-logic:…`) the wait would never
+/// wake.
+#[test]
+fn a_wait_for_the_mods_own_event_is_keyed_in_its_namespace() {
+    let Some(backend) = backend() else { return };
+    const DOOR: &str = "component Door {
+    event opened
+    event ticked(n: int)
+    on use(other) {
+        emit opened
+        emit ticked(n: 1)
+    }
+}
+
+component Watcher {
+    needs door: Door
+    sync var seen = 0
+
+    fn of_need() {
+        wait door.opened
+        seen += 1
+    }
+}
+
+component Bell {
+    needs door: Door
+    sync var rang = 0
+    on door.opened { rang += 1 }
+}
+";
+    let based = link(
+        &mut a_mod(&backend, Some("base"), &[("door.pta", DOOR)], &[]),
+        "base-logic",
+    );
+    let key = |name: &str| patina_host::fnv1a(name.as_bytes(), patina_host::FNV_OFFSET) as i64;
+    let body = format!(
+        "{:?}",
+        based
+            .pir
+            .functions
+            .iter()
+            .find(|f| f.name == "Watcher.of_need")
+            .expect("the waiting function")
+            .body
+    );
+    assert!(
+        body.contains(&format!("I64({})", key("base:door.opened"))),
+        "pauses on the namespace's key"
+    );
+    assert!(!body.contains(&format!("I64({})", key("base-logic:door.opened"))));
+    let has = |n: &str| based.pir.functions.iter().any(|f| f.name == n);
+    assert!(has("patina.event.take.base:door.opened"));
+    // What a handler hears of the door is keyed the same way.
+    let decls = format!("{:?}", declared(&backend, &based));
+    assert!(decls.contains("base:door.opened"), "{decls}");
+}

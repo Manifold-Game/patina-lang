@@ -48,7 +48,7 @@ under.
 | [P0220](p02.md#p0220-add-is-given-something-it-cant-add) | error | `add` is given something it can't add | `patina-sema/check.rs` |
 | [P0221](p02.md#p0221-print-is-given-something-other-than-one-text) | error | `print` is given something other than one text | `patina-sema/check.rs` |
 | [P0222](p02.md#p0222-a-strings-function-is-called-without-what-it-takes) | error | A string's function is called without what it takes | `patina-sema/check.rs` |
-| [P0223](p02.md#p0223-a-component-needs-a-dependencys-component) | error | A component needs a dependency's component | `patina-sema/items.rs` |
+| [P0223](p02.md#p0223-client-code-or-a-block-needs-a-dependencys-component) | error | Client code or a block needs a dependency's component | `patina-sema/items.rs` |
 | [P0224](p02.md#p0224-a-function-is-named-without-a-call-or-a-string-is-used-wrongly) | error | A function is named without a call, or a string is used wrongly | `patina-sema/check.rs` |
 | [P0225](p02.md#p0225-a-parameters-keyword-label-has-no-name-for-the-body) | error | A parameter's keyword label has no name for the body | `patina-sema/items.rs` |
 | [P0226](p02.md#p0226-a-value-the-engine-is-only-told-is-read) | error | A value the engine is only told is read | `patina-sema/check.rs` |
@@ -80,9 +80,10 @@ under.
 | [P0325](p03.md#p0325-a-setting-with-decimals-is-passed-where-an-int-is-wanted) | error | A setting with decimals is passed where an int is wanted | `patina-sema/check.rs` |
 | [P0326](p03.md#p0326-if-let-is-given-a-value-that-is-always-there) | error | `if let` is given a value that is always there | `patina-sema/check.rs` |
 | [P0327](p03.md#p0327--is-used-on-a-value-that-is-always-there) | error | `?.` is used on a value that is always there | `patina-sema/check.rs` |
-| [P0328](p03.md#p0328-a-value-cant-be-put-in-text-or-if-let-names-the-wrong-type) | error | A value can't be put in text, or `if let` names the wrong type | `patina-sema/check.rs` |
+| [P0328](p03.md#p0328-a-value-cant-be-put-in-text) | error | A value can't be put in text | `patina-sema/check.rs` |
 | [P0329](p03.md#p0329-a-value-that-might-be-none-is-used-as-if-it-were-there) | error | A value that might be `none` is used as if it were there | `patina-sema/check.rs` |
 | [P0330](p03.md#p0330-a-count-with-decimals-is-given-to-an-amount) | error | A count with decimals is given to an amount | `patina-sema/check.rs` |
+| [P0331](p03.md#p0331-if-let-names-a-type-the-value-isnt) | error | `if let` names a type the value isn't | `patina-sema/check.rs` |
 | [P0401](p04.md#p0401-a-types-name-starts-with-a-small-letter) | error | A type's name starts with a small letter | `patina-sema/items.rs` |
 | [P0402](p04.md#p0402-a-name-is-declared-twice-in-one-component-struct-or-enum) | error | A name is declared twice in one component, struct or enum | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0403](p04.md#p0403-a-component-handles-the-same-event-twice) | error | A component handles the same event twice | `patina-sema/items.rs` |
@@ -278,9 +279,18 @@ under.
 | [P0856](p08.md#p0856-client-code-reads-a-var-only-the-server-has) | error | Client code reads a var only the server has | `patina-sema/check.rs` |
 | [P0857](p08.md#p0857-a-client-components-var-is-sync) | error | A client component's var is `sync` | `patina-sema/client.rs` |
 | [P0858](p08.md#p0858-a-server-component-needs-a-client-component) | error | A server component needs a client component | `patina-sema/client.rs` |
-| [P0859](p08.md#p0859-me-outside-client-code) | error | `me` outside client code | `patina-sema/client.rs` |
-| [P0860](p08.md#p0860-drawing-outside-a-client-components-on-frame) | error | Drawing outside a client component's `on frame` | `patina-sema/client.rs` |
+| [P0859](p08.md#p0859-me-or-camera-outside-client-code) | error | `me` or `camera` outside client code | `patina-sema/client.rs` |
+| [P0860](p08.md#p0860-drawing-or-a-machines-own-effect-outside-client-code) | error | Drawing or a machine's own effect outside client code | `patina-sema/client.rs` |
 | [P0861](p08.md#p0861-a-call-is-scheduled-for-later) | error | A call is scheduled for later | `patina-sema/check.rs` |
+| [P0862](p08.md#p0862-a-request-sent-isnt-named-written-out) | error | A request sent isn't named written out | `patina-sema/check.rs` |
+| [P0863](p08.md#p0863-a-request-is-sent-to-something-that-isnt-the-mods-component) | error | A request is sent to something that isn't the mod's component | `patina-sema/check.rs` |
+| [P0864](p08.md#p0864-a-component-has-no-request-of-that-name) | error | A component has no request of that name | `patina-sema/check.rs` |
+| [P0865](p08.md#p0865-a-requests-value-is-a-record-client-code-cant-send) | error | A request's value is a record client code can't send | `patina-sema/check.rs` |
+| [P0866](p08.md#p0866-a-screen-about-an-entity-is-opened-without-the-entity) | error | A screen about an entity is opened without the entity | `patina-sema/check.rs` |
+| [P0867](p08.md#p0867-a-screen-not-about-an-entity-is-given-one) | error | A screen not about an entity is given one | `patina-sema/check.rs` |
+| [P0868](p08.md#p0868-a-screen-about-a-team-is-opened-for-one-player) | error | A screen about a team is opened for one player | `patina-sema/check.rs` |
+| [P0869](p08.md#p0869-a-screen-about-a-block-is-opened-from-a-script) | error | A screen about a block is opened from a script | `patina-sema/check.rs` |
+| [P0870](p08.md#p0870-the-screen-opened-isnt-written-out) | error | The screen opened isn't written out | `patina-sema/check.rs` |
 | [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs` |
 | [P0903](p09.md#p0903-values-of-this-kind-cant-be-compared-or-matched) | error | Values of this kind can't be compared or matched | `patina-sema/check.rs` |
 | [P0904](p09.md#p0904-only-a-function-named-by-its-name-can-be-called) | error | Only a function named by its name can be called | `patina-sema/check.rs` |

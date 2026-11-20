@@ -233,13 +233,14 @@ impl Glue<'_> {
         Ok(out)
     }
 
-    /// The values of the mod's event `<mod>:<component>.<event>`, in order.
+    /// The values of the mod's event `<namespace>:<component>.<event>` (the namespace
+    /// it keys what it declares in [K1]), in order.
     fn raise_values(
         &self,
         decoder: &str,
         components: &[ComponentSig],
     ) -> Result<Vec<patina_sema::Ty>, String> {
-        let own = format!("{}:", self.mod_id);
+        let own = format!("{}:", self.key_ns);
         let rest = decoder
             .strip_prefix(&own)
             .ok_or_else(|| format!("an event of another mod is waited for: `{decoder}`"))?;

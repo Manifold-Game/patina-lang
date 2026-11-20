@@ -213,8 +213,11 @@ fn still_reached(d: &HostDescription, src: &str, sort: Sort, name: &str) -> Resu
         Sort::Member => {
             let (kind, member) = name.split_once('.').expect("Kind.member");
             let m = d.member(kind, member)?;
-            // Found by its host names (`member_fn("Inventory", "of")`).
-            if src.contains(&format!("\"{kind}\", \"{member}\"")) {
+            // Found by its host names (`member_fn("Inventory", "of")`), or by its kind
+            // and its member's name apart (`host_fn("Screen", member)` of `"open"`).
+            if src.contains(&format!("\"{kind}\", \"{member}\""))
+                || (src.contains(&format!("host_fn(\"{kind}\"")) && quoted(member))
+            {
                 return Ok(());
             }
             if !m.record.is_empty() {

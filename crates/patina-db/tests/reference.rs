@@ -148,7 +148,8 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
 }
 
 /// `ex` built against the surfaces of `deps`. Its files are read as the driver
-/// reads a mod folder's: a script under `scripts/`; a screen (`*.ui.ron`); a block's
+/// reads a mod folder's: a script under `scripts/`; a screen (`*.ui.ron`, one scripts
+/// open when it is under `ui/screens/`); a block's
 /// definition (`*.block.ron`, as `data/declarations/blocks.ron` would list it); an
 /// `assets.txt` of keys listed by hand; any other file under `data/`, which declares
 /// what it declares (actions, items, a brain's hooks…) and is checked when it is a
@@ -161,6 +162,16 @@ fn build(backend: &Arc<Backend>, ex: &Example, deps: Vec<Interface>) -> Db {
     db.set_interfaces(deps);
     for (path, text) in &ex.files {
         if path.ends_with(".ui.ron") {
+            // A screen under `ui/screens/` is one scripts open, `@<mod>:<stem>`, about
+            // what its document says, as the driver reads it [C5; items-screens-1].
+            if let Some(stem) = path
+                .strip_prefix("assets/")
+                .unwrap_or(path)
+                .strip_prefix("ui/screens/")
+                .and_then(|p| p.strip_suffix(".ui.ron"))
+            {
+                host_assets::add_screen_file(&mut known, &ex.id, stem, text);
+            }
             db.set_screen(path, text.clone());
         } else if path.ends_with(".block.ron") {
             let def = block_defs::read(path, text)
