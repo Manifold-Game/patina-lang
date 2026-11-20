@@ -17,7 +17,8 @@ against engine `cabf7f86c3` and Enki `fc8cd2b`) did the same. Batch D
 to the host, against engine bulk-5 `49143d361c`) did the same. Batch F
 (`batch/2026-11-20f`: lang-core-3b's `wait until` rechecked on change, blocks-1 and
 creatures-1, against the slice `7dca445032`) did the same, and ticked what earlier batches
-built but left unticked.
+built but left unticked. Batch G (`batch/2026-11-20g`: I4c's event waits, the draft-nested
+tests and the language reference, against engine bulk-10 `07b8001e8b`) did the same.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -36,9 +37,9 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F) | completion in data files; the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
-| 7 | A written reference and a promise about change | open | no reference; the draft grammar stops at rung 7; no change policy | write the reference from decisions.md |
+| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (321 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
 
-The checklist below holds 149 items: 45 done, 104 not (49 of them under criterion 1).
+The checklist below holds 149 items: 50 done, 99 not (49 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -233,9 +234,10 @@ delegation") aren't in the 91.
 - [x] Persist versions per release: one ledger row per published release, live state
   carried by field name in a development session, `upgrade(old)` typed against released
   shapes (dec:1656-1661). FL D09: defects-c `2293082`, engine E1 (batch C). A world
-  component's draft carried into the next draft (batch D's gap) is fixed on the engine's
-  `patina/draft-nested-migration`, not merged yet. D10, a renamed or new component
-  keeping its values, is the engine's and open.
+  component's draft carried into the next draft (batch D's gap): engine
+  `patina/draft-nested-migration` (`ee1fdfee23`, in bulk-9), lang_core_2's two-drafts
+  tests run (`bf52f9b`, batch G). D10, a renamed or new component keeping its values, is
+  the engine's and open.
 - [ ] `upgrade(old)` across parts and for enums; an enum case renamed keeps its values
   (O5, dec:1662-1672). FL C21 (`variants_were` is always empty, `decls.rs:873`).
 - [ ] `patina publish --strip-debug` (dec:1758-1759).
@@ -503,23 +505,35 @@ how long.
 
 ## 7. The language is written down as a reference, with a promise about change
 
-What exists is a design record, not a reference: [decisions.md](decisions.md) (1,770
-lines, by topic, with history), [grammar.md](grammar.md) (a draft), [limits.md](limits.md),
-[host-api.md](host-api.md), [compiler-architecture.md](compiler-architecture.md) and 15
-slice reports.
+The [reference](reference/README.md) says what the language is, without history, and its
+[error catalogue](reference/errors/README.md) every code; [decisions.md](decisions.md) is
+the design record, by topic, with history; [grammar.md](grammar.md) the syntax;
+[limits.md](limits.md) what a script meets today. A promise about change is drafted for
+the owner ([reference/change.md](reference/change.md)).
 
-- [ ] A language reference: every construct, type and rule as it is, without history,
-  each with an example that compiles.
-- [ ] grammar.md complete: it stops at rung 7 (no traits as values, lists, closures,
-  ranges or timers; FL C38).
-- [ ] limits.md current: its header still says rung 12 and the engine at `97dc000041`
-  (FL C39).
-- [ ] Every error code (P0xxx) explained in one place, with its fix.
-- [ ] The language notes still owed (FL C40).
-- [ ] The README's status current: it says "sixth slice running".
+- [x] A language reference: every construct, type and rule as it is, without history,
+  each with an example that compiles. reference-1 (`f9f7b36`): `docs/reference/`, its
+  examples compiled by `patina-db`'s `reference` test; batch G added blocks-1's,
+  creatures-1's, I5's and I4c's rules.
+- [x] grammar.md complete: it stops at rung 7 (no traits as values, lists, closures,
+  ranges or timers; FL C38). reference-1 (`891d8f7`), from the tree parser.
+- [x] limits.md current: its header still says rung 12 and the engine at `97dc000041`
+  (FL C39). reference-1 (`f6ef04b`) and batch G: header, and a "Decided, not built yet"
+  section with each code. C39's `@key == victim` line and a test's stale P0407 comment
+  are left.
+- [x] Every error code (P0xxx) explained in one place, with its fix. reference-1
+  (`b73fcf0` and the pages before it): `docs/reference/errors/`, one entry per code with
+  a failing example and the fix, held to the compiler's codes by the same test.
+- [ ] The language notes still owed (FL C40). Written: block screens and `pub fn` callers
+  (still open), `settings_changed`'s value, `wait 0s` against a `0s` race arm, the
+  trait-call figure (performance-goals.md). Not yet: late wakes, an out-of-fuel task
+  cancelled, a divergence's effect order.
+- [x] The README's status current: it says "sixth slice running". reference-1
+  (`f9f7b36`).
 - [ ] A promise about change: what a new compiler may and may not break (source, built
   mods, saves, paused calls), how long a deprecation lasts, and how mods built by an older
-  compiler keep loading. Today only parts exist: wait ids and layouts survive a newer
+  compiler keep loading. Drafted for the owner: [reference/change.md](reference/change.md)
+  (reference-1 `f51a881`), with its questions. Today only parts exist: wait ids and layouts survive a newer
   compiler (dec:509-524), saved state follows O5 (dec:1632-1650), and a mod's own interface
   versioning is decided and unbuilt (X6).
 - [ ] The provisional calls of criterion 1 confirmed and marked final in decisions.md.
