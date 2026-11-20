@@ -263,9 +263,7 @@ pub fn may_call(holder: Holder, m: &crate::prelude::HostMember) -> bool {
     }
     match holder {
         Holder::Brush => brush_may_call(target),
-        Holder::Gizmo => {
-            m.reads || GIZMO_DRAWS.contains(&target) || GIZMO_TARGETS.contains(&target)
-        }
+        Holder::Gizmo => m.reads || GIZMO_DRAWS.contains(&target),
         _ => true,
     }
 }
