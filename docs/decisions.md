@@ -1596,8 +1596,10 @@ except where marked]:
 - **Cost.** The extender's fuel hint is a call's measured base plus a tenth, and per row
   the share of the most a call is granted: (8,000,000 − base) / 4,096. A brush whose
   measured cost per target passes the share is a defect in its code, never a reason to
-  raise the hint. The lane gate is a full batch's time on a lane, at 1, 2 and 4 lanes. A
-  brush mod's heap stays one page until the engine's reset of a metered instance is
+  raise the hint. The lane gate is a full batch's time on a lane, at 1 and 2 lanes and at
+  one fewer lane than the gate's CPUs (3 on the four pinned), so the test's own thread
+  keeps a CPU and the gate measures lanes, not oversubscription; more lanes are timed
+  but not gated. A brush mod's heap stays one page until the engine's reset of a metered instance is
   cheaper than making a new one.
 - **Brush code.** `random(from: list)` gives `T` and fails the run on an empty list; a
   failed stroke is refused with its line. List indexing is built in brush code first, and
