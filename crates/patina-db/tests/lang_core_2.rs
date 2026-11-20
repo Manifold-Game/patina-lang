@@ -381,3 +381,28 @@ fn what_a_list_var_costs_a_run() {
     eprintln!("a list var of 1,000 ints: {each} steps an item, read and written back");
     assert!(each <= 100, "{each} steps an item");
 }
+
+const ONLY_ADD: &str = "component Queue {
+    var queue: [int] = []
+
+    on use(by) {
+        queue.add(5)
+        queue.insert(4, at: 0)
+    }
+}
+";
+
+/// A run whose only changes to a list var are `add` and `insert` writes the var
+/// back.
+#[test]
+fn a_list_changed_only_by_add_is_written_back() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("queue.pta", ONLY_ADD)]));
+    let mut h = Scripted::new();
+    h.parts
+        .insert((4, part("queue")), Bytes::default().uint(0).done());
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Queue", "use", (4, 40), (5, 50)).unwrap();
+    let after = run.host().parts[&(4, part("queue"))].clone();
+    assert_eq!(after, Bytes::default().uint(2).int(4).int(5).done());
+}

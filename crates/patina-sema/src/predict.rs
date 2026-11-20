@@ -458,6 +458,18 @@ impl Pass<'_> {
                     (w.found)(op, at, w.in_server, w.stmt);
                 }
             }
+            // A change to a list in a component var: a write of its var
+            // [lang-core-2].
+            ExprKind::ListEdit {
+                place: Place::Var(i),
+                ..
+            } => {
+                let op = match self.var_audience(w, *i) {
+                    Audience::Server => Op::WritePlain(*i),
+                    _ => Op::WriteSynced(*i),
+                };
+                (w.found)(op, at, w.in_server, w.stmt);
+            }
             ExprKind::Setting(i) => {
                 let ty = CURRENT.with(|c| self.components[c.get()].settings[*i].ty);
                 if let Some(kind) = self.prelude.server_asset(ty) {
