@@ -446,8 +446,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   so is a shape with a value that isn't finite.
 - `entity.socket(@base:hand_r)` written as a `draw.` call's end is the socket the
   engine finds when it draws; used as a value it is the pose drawn this frame. A model
-  without the socket gives its root. The key's name part is the model's socket name,
-  checked against the catalog's `socket` entries.
+  without the socket gives its root; a model not posed yet (the first frames after
+  a join) draws nothing there until it is. The key's name part is the model's socket
+  name, checked against the catalog's `socket` entries.
 - `me` is the player at this machine. Before its body spawns there is none, and
   reading `me` ends that entity's frame. On a client an entity's id is this machine's
   handle (its lasting id isn't sent), so ids compare only on one machine.
@@ -559,19 +560,13 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   nearest each player at Full and the rest of a crowd Reduced, which choose less often:
   1,000 idle magpies around one player score 19 times a tick, where 1,000 at Full would
   score 25.
-- **A hook whose calls fail three times in a row is turned off for every creature of the
-  mod:** three magpies with their `nest` left unset strike the `nest` target for all of
-  them, so set a required setting when the creature is placed. A creature whose archetype
-  lacks the hook's component fails each call in words ("the magpie's brain names
-  `shininess`, but this creature has no `Magpie`"; engine ask E14: such a slot doesn't
-  link).
-- **A remembered entity whose body is not loaded when a saved creature comes back is
-  forgotten:** a magpie restored while its friend is offline forgets the friend (engine
-  ask E19).
+- **A hook whose calls fail three times in a row for one creature is off for that
+  creature** until its component changes on it (set the missing `nest`) or the mod's
+  code reloads; every other creature keeps calling it, and the mod is told which
+  creature. A creature whose archetype lacks the hook's component never links it: the
+  slot takes its default and the problem names the component.
 - **A task's frames are at most 16 KiB.** A task that waits holding more is stopped at
   once and fails `other`, and the problem says so.
-- **A `look_at` a task makes in the tick it ends outlives the task** (the engine applies
-  it after the task let its look go); one made earlier is let go when the task ends.
 - **`look_at` from a brain hook turns its own creature's head with no extra
   permission**; from a handler, or on another entity, a creature the world owns needs
   `entity.others` in the mod's `uses` (the run fails at the line in the engine's words
@@ -592,6 +587,6 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   the task's slot. A world saved mid-task comes back with the creature choosing
   afresh; what the task changed before its wait is saved as any state is.
 - **Code reloaded under a waiting task** carries on from its wait when that wait, and
-  what the task keeps across it, is as it was. When it isn't, the task fails
-  (`other`), the problem says why, and the old code's `defer`s don't run (engine ask
-  E17: a reload that stops old tasks first, so they do).
+  what the task keeps across it, is as it was. When it isn't, the task is stopped on
+  the old code first, so its `defer`s run, and the creature chooses afresh on the new
+  code.

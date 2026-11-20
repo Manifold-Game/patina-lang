@@ -24,13 +24,20 @@
 //!   the host's fail code, E10). Its frames are the task runtime's paused stack in
 //!   the engine's task encoding, after the wake tick: the engine keeps them in the
 //!   task's slot and hands them back (E2). A resume before the wake answers the
-//!   same and runs nothing. A resume or stop whose frames are not at a wait this
-//!   code has, keeping what it keeps there (function, site, layout), runs nothing:
-//!   the task fails `other` and the problem says why (a code reload under a
-//!   waiting task, E17). A stop resumes the frames as cancelled, so the `defer`s
+//!   same and runs nothing. A task hook declares every wait its frames may be at
+//!   (`BrainHookDecl.sites`, the ones `fit` accepts): when the mod's code reloads
+//!   under a waiting task, the engine keeps it on the new code only when its
+//!   frames are at the new code's waits, and otherwise stops it on the old code
+//!   first, so its `defer`s run (engine final list D13). A resume or stop whose
+//!   frames are not at a wait this code has, keeping what it keeps there
+//!   (function, site, layout), still runs nothing: the task fails `other` and the
+//!   problem says why. A stop resumes the frames as cancelled, so the `defer`s
 //!   run, innermost first, and answers `Stopped`.
-//! - **An agent without the component** a hook belongs to fails the call in
-//!   words: the engine links a hook by name, not by archetype (E14).
+//! - **A hook belongs to its component** (`BrainHookDecl.component`, the base
+//!   part's type id): the engine links it only for an archetype that has that
+//!   component (engine final list D15). An agent that lost the component at run
+//!   time still fails the call in words, and that failure counts against that
+//!   creature alone (D14).
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::{
