@@ -60,3 +60,324 @@ fn lists_in_a_run_compiled() {
     let want = 296 * 1_000_000 + 413 * 1000 + 321 + 7 * 10_000_000_000 + 3 * 100_000_000_000;
     assert_eq!(used(IN_A_RUN, "Lists", "lists", seen(0)), seen(want));
 }
+
+// ---- stage 2: lists kept in component vars (C01) ----------------------------------
+
+use patina_host::Value;
+
+fn kind(v: &Value) -> String {
+    match v {
+        Value::Variant(n, None) => n.clone(),
+        Value::Variant(n, Some(inner)) if n == "Record" => {
+            let fields: Vec<String> = items(inner)
+                .iter()
+                .map(|f| format!("{}: {}", text(at(f, "name")), kind(at(f, "kind"))))
+                .collect();
+            format!("{{{}}}", fields.join(", "))
+        }
+        Value::Variant(n, Some(inner)) => format!("{n}({})", kind(inner)),
+        other => format!("{other:?}"),
+    }
+}
+
+/// The element defaults part `local` declares: each var's path and its records'
+/// starting bytes.
+fn element_defaults(decls: &Value, local: &str) -> Vec<(String, Vec<u8>)> {
+    for manifest in items(at(decls, "server")) {
+        for c in items(at(manifest, "components")) {
+            if text(at(c, "local_id")) == local {
+                return items(at(c, "element_defaults"))
+                    .iter()
+                    .map(|e| {
+                        let bytes = match at(e, "value") {
+                            Value::Bytes(b) => b.clone(),
+                            Value::List(l) => l.iter().map(|x| uint(x) as u8).collect(),
+                            other => panic!("bytes wanted: {other:?}"),
+                        };
+                        (text(at(e, "path")).to_string(), bytes)
+                    })
+                    .collect();
+            }
+        }
+    }
+    panic!("no part `{local}` declared");
+}
+
+const KEPT: &str = "struct Spot {
+    x: int
+    tag: string
+    tries: int = 3
+}
+
+component Kept {
+    var nums: [int] = [1, 2]
+    var spots: [Spot] = []
+    var grid: [[int]] = []
+    var names: [string] = []
+    var other: [int] = []
+    var queue: [Player] = []
+
+    on use(by) {
+        nums.add(nums.count + 10)
+        nums[0] += 5
+        // Two vars that share rows: each grows its own, `nums` where its rows
+        // end the heap, `other` by a copy.
+        other = nums
+        nums.add(7)
+        other.add(8)
+        spots.add(Spot(x: nums.count, tag: \"t\"))
+        grid.add(nums)
+        names.insert(\"n\", at: 0)
+    }
+}
+";
+
+/// A list var is the engine's `List` of its items' kind, with a player's role at
+/// the list's own path and a struct's defaults as its element default.
+#[test]
+fn a_list_var_is_declared_as_the_engines_list() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("kept.pta", KEPT)]));
+    let decls = declared(&backend, &linked);
+    let schema: Vec<(String, String)> = schema_of(&decls, "kept")
+        .iter()
+        .map(|(n, k)| (n.clone(), kind(k)))
+        .collect();
+    let want = [
+        ("nums", "List(I64)"),
+        ("spots", "List({x: I64, tag: String, tries: I64})"),
+        ("grid", "List(List(I64))"),
+        ("names", "List(String)"),
+        ("other", "List(I64)"),
+        ("queue", "List({hi: U64, lo: U64})"),
+    ];
+    for (name, k) in want {
+        assert!(
+            schema.contains(&(name.to_string(), k.to_string())),
+            "{name}: {k} in {schema:?}"
+        );
+    }
+    let mut roles = Vec::new();
+    for r in items(at(&decls, "script.field_roles")) {
+        let role = match at(r, "role") {
+            Value::Variant(n, _) => n.clone(),
+            other => format!("{other:?}"),
+        };
+        roles.push((text(at(r, "field")).to_string(), role));
+    }
+    assert!(
+        roles.contains(&("queue".into(), "Player".into())),
+        "{roles:?}"
+    );
+    // `Spot { x: 0, tag: \"\", tries: 3 }`.
+    let spot = Bytes::default().int(0).text("").int(3).done();
+    assert_eq!(
+        element_defaults(&decls, "kept"),
+        [("spots".to_string(), spot)]
+    );
+    // `nums` starts as `[1, 2]`; the rest empty.
+    let start = Bytes::default()
+        .uint(2)
+        .int(1)
+        .int(2)
+        .uint(0)
+        .uint(0)
+        .uint(0)
+        .uint(0)
+        .uint(0)
+        .done();
+    assert_eq!(default_of(&decls, "kept"), start);
+}
+
+/// What `Kept`'s part holds, read back.
+#[derive(Debug, PartialEq)]
+struct Lists {
+    nums: Vec<i64>,
+    spots: Vec<(i64, String, i64)>,
+    grid: Vec<Vec<i64>>,
+    names: Vec<String>,
+    other: Vec<i64>,
+    queue: usize,
+}
+
+fn read_lists(b: &[u8]) -> Lists {
+    let mut at = 0usize;
+    let var = |b: &[u8], at: &mut usize| -> u64 {
+        let (mut v, mut shift) = (0u64, 0);
+        loop {
+            let x = b[*at];
+            *at += 1;
+            v |= u64::from(x & 0x7f) << shift;
+            shift += 7;
+            if x & 0x80 == 0 {
+                return v;
+            }
+        }
+    };
+    let int = |b: &[u8], at: &mut usize| -> i64 {
+        let u = var(b, at);
+        ((u >> 1) as i64) ^ -((u & 1) as i64)
+    };
+    let text = |b: &[u8], at: &mut usize| -> String {
+        let n = var(b, at) as usize;
+        let s = String::from_utf8(b[*at..*at + n].to_vec()).unwrap();
+        *at += n;
+        s
+    };
+    let ints = |b: &[u8], at: &mut usize| -> Vec<i64> {
+        let n = var(b, at);
+        (0..n).map(|_| int(b, at)).collect()
+    };
+    let nums = ints(b, &mut at);
+    let n = var(b, &mut at);
+    let spots = (0..n)
+        .map(|_| (int(b, &mut at), text(b, &mut at), int(b, &mut at)))
+        .collect();
+    let n = var(b, &mut at);
+    let grid = (0..n).map(|_| ints(b, &mut at)).collect();
+    let n = var(b, &mut at);
+    let names = (0..n).map(|_| text(b, &mut at)).collect();
+    let other = ints(b, &mut at);
+    let queue = var(b, &mut at) as usize;
+    assert_eq!(at, b.len(), "the whole part read: {b:?}");
+    Lists {
+        nums,
+        spots,
+        grid,
+        names,
+        other,
+        queue,
+    }
+}
+
+/// A list var through two runs: each run reads it from its part, changes it and
+/// writes it back; two vars that shared rows each kept their own.
+#[test]
+fn a_list_var_is_kept_from_run_to_run() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("kept.pta", KEPT)]));
+    let decls = declared(&backend, &linked);
+    let mut h = Scripted::new();
+    h.parts
+        .insert((4, part("kept")), default_of(&decls, "kept"));
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Kept", "use", (4, 40), (5, 50)).unwrap();
+    let first = read_lists(&run.host().parts[&(4, part("kept"))].clone());
+    assert_eq!(
+        first,
+        Lists {
+            nums: vec![6, 2, 12, 7],
+            spots: vec![(4, "t".into(), 3)],
+            grid: vec![vec![6, 2, 12, 7]],
+            names: vec!["n".into()],
+            other: vec![6, 2, 12, 8],
+            queue: 0,
+        }
+    );
+    run.dispatch("Kept", "use", (4, 40), (5, 50)).unwrap();
+    let second = read_lists(&run.host().parts[&(4, part("kept"))].clone());
+    assert_eq!(
+        second,
+        Lists {
+            nums: vec![11, 2, 12, 7, 14, 7],
+            spots: vec![(4, "t".into(), 3), (6, "t".into(), 3)],
+            grid: vec![vec![6, 2, 12, 7], vec![11, 2, 12, 7, 14, 7]],
+            names: vec!["n".into(), "n".into()],
+            other: vec![11, 2, 12, 7, 14, 8],
+            queue: 0,
+        }
+    );
+}
+
+const FOES: &str = "component Watch {
+    var foes: [Entity] = []
+    var seen = 0
+
+    on use(by) {
+        seen = foes.count
+    }
+}
+";
+
+/// An entity that is gone drops out of a list kept in a var as the run reads it
+/// (dec:682); the rest are found again by their lasting ids, and the list written
+/// back holds them alone.
+#[test]
+fn a_gone_entity_drops_out_of_a_kept_list() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("watch.pta", FOES)]));
+    let mut h = Scripted::new();
+    h.server = true;
+    // Three kept: lasting ids 1001, 1002 (gone) and 1003, by stale handles.
+    let mut start = Bytes::default().uint(3);
+    for (handle, id) in [(11u64, 1001u64), (12, 1002), (13, 1003)] {
+        start = start.uint(handle).uint(id);
+    }
+    h.parts.insert((4, part("watch")), start.int(0).done());
+    h.on("manifold:entity/entity#resolve-id", |cx, args| {
+        let found = match args[0].i64() {
+            1001 => Some(111u64),
+            1003 => Some(113),
+            _ => None,
+        };
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, u8::from(found.is_some()));
+        cx.u64(rp + 16, found.unwrap_or(0));
+        Ok(vec![])
+    });
+    h.on("manifold:world/world-time#tick", |_, _| {
+        Ok(vec![patina_interp::Val::I64(100)])
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Watch", "use", (4, 40), (5, 50)).unwrap();
+    let after = run.host().parts[&(4, part("watch"))].clone();
+    let want = Bytes::default()
+        .uint(2)
+        .uint(111)
+        .uint(1001)
+        .uint(113)
+        .uint(1003)
+        .int(2)
+        .done();
+    assert_eq!(after, want, "two found again, the gone one left out");
+}
+
+const COUNTS: &str = "component Counts {
+    var nums: [int] = []
+    var seen = 0
+
+    on use(by) {
+        seen = nums.count
+    }
+
+    pub fn grow() {
+        nums.add(nums.count)
+    }
+}
+";
+
+/// What a list var costs a run, in the machine's steps (the interpreter's, which
+/// count the module's instructions, not the engine's fuel): read whole as the run
+/// starts and, the run having changed its part, written whole as it ends. Under a
+/// hundred steps an item at 1,000 items (docs/limits.md).
+#[test]
+fn what_a_list_var_costs_a_run() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("counts.pta", COUNTS)]));
+    let steps = |n: u64| -> u64 {
+        let mut h = Scripted::new();
+        let mut b = Bytes::default().uint(n);
+        for i in 0..n {
+            b = b.int(i as i64);
+        }
+        h.parts.insert((4, part("counts")), b.int(-1).done());
+        let mut run = Run::new(&linked, h);
+        let before = run.m.fuel;
+        run.dispatch("Counts", "use", (4, 40), (5, 50)).unwrap();
+        before - run.m.fuel
+    };
+    let each = (steps(1000) - steps(0)) / 1000;
+    eprintln!("a list var of 1,000 ints: {each} steps an item, read and written back");
+    assert!(each <= 100, "{each} steps an item");
+}

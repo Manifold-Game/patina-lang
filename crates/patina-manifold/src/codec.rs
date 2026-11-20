@@ -510,7 +510,15 @@ pub fn part_decoder(
 }
 
 /// `encode.<part>(frame) -> (bytes, len)`.
-pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayout) -> Function {
+/// `too_many`: for each list var of the part, the words that fail a run whose list
+/// is longer than the engine keeps [lang-core-2].
+pub fn part_encoder(
+    name: &str,
+    c: &ComponentSig,
+    part: &Part,
+    frame: &FrameLayout,
+    too_many: &[(usize, (Operand, Operand))],
+) -> Function {
     let mut b = FnBuilder::new(name, vec![ValTy::I32], vec![ValTy::I32, ValTy::I32]);
     let f = b.param(0);
     // The most the fields can take: ten bytes an int, eight a float, five an enum
@@ -523,6 +531,13 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
             _ if matches!(ty, Ty::Map(_)) => {
                 let Ty::Map(kv) = ty else { unreachable!() };
                 l(map_size(&mut b, *kv, f, slot.offset))
+            }
+            // A list kept in a var: its count, then each item [lang-core-2].
+            _ if matches!(ty, Ty::List(_)) => {
+                let Ty::List(item) = ty else { unreachable!() };
+                let rows = b.load(MemTy::I32, l(f), slot.offset);
+                let n = b.load(MemTy::I32, l(f), slot.offset + 4);
+                l(rows_size(&mut b, *item, rows, n))
             }
             // Text that may be missing: its tag, its length and its bytes, its
             // length in its third cell (lang-core-1).
@@ -560,6 +575,16 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
         }
         if let Ty::Map(kv) = ty {
             encode_map(&mut b, *kv, p, f, slot.offset);
+            continue;
+        }
+        if let Ty::List(item) = ty {
+            let rows = b.load(MemTy::I32, l(f), slot.offset);
+            let n = b.load(MemTy::I32, l(f), slot.offset + 4);
+            let words = too_many
+                .iter()
+                .find(|(v, _)| *v == i)
+                .map(|(_, w)| w.clone());
+            encode_rows(&mut b, *item, p, rows, n, words);
             continue;
         }
         if crate::start::in_cells(ty) {
@@ -645,6 +670,12 @@ pub fn decode_list(
     f: Local,
     offset: u32,
 ) {
+    if glue.is_none() {
+        let (rows, n) = decode_rows_of(b, item, p);
+        b.store(MemTy::I32, l(f), offset, l(rows));
+        b.store(MemTy::I32, l(f), offset + 4, l(n));
+        return;
+    }
     let stride = patina_ir::lower::list_stride(item) as i32;
     let n = read_varint32(b, p);
     let bytes = b.bin32(BinOp::Mul, l(n), i32c(stride));
@@ -654,17 +685,11 @@ pub fn decode_list(
     b.loop_(|b| {
         let done = b.bin32(BinOp::GeS, l(i), l(n));
         b.emit(Inst::BrIf(l(done), 1));
-        match &glue {
-            Some(glue) => {
-                let id = read_varint32(b, p);
-                let key = b.call_fn(glue, vec![l(id)], &[ValTy::I32, ValTy::I32]);
-                b.store(MemTy::I32, l(row), 0, l(key[0]));
-                b.store(MemTy::I32, l(row), patina_ir::frame::SLOT, l(key[1]));
-            }
-            None => {
-                let mut k = 0;
-                decode_cells(b, item, p, row, 0, &mut k);
-            }
+        if let Some(glue) = &glue {
+            let id = read_varint32(b, p);
+            let key = b.call_fn(glue, vec![l(id)], &[ValTy::I32, ValTy::I32]);
+            b.store(MemTy::I32, l(row), 0, l(key[0]));
+            b.store(MemTy::I32, l(row), patina_ir::frame::SLOT, l(key[1]));
         }
         b.assign(
             row,
@@ -678,6 +703,164 @@ pub fn decode_list(
     });
     b.store(MemTy::I32, l(f), offset, l(rows));
     b.store(MemTy::I32, l(f), offset + 4, l(n));
+}
+
+/// A list's rows from the engine's `List`: its count, then each item into a row
+/// of its own, as a list keeps its items (eight bytes a flat value, an entity's
+/// row as wide as a thing's). An entity that is gone drops out of the list: its
+/// row is not kept, and the list is one shorter [T3, dec:682; lang-core-2]. Gives
+/// where the rows are and how many.
+pub fn decode_rows_of(b: &mut FnBuilder, item: Ty, p: Local) -> (Local, Local) {
+    let stride = patina_ir::lower::list_stride(item) as i32;
+    let n = read_varint32(b, p);
+    let bytes = b.bin32(BinOp::Mul, l(n), i32c(stride));
+    let rows = b.call_fn(runtime::ALLOC, vec![l(bytes), i32c(8)], &[ValTy::I32])[0];
+    let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
+    let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    let kept = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let mut k = 0;
+        decode_cells(b, item, p, row, 0, &mut k);
+        let keep = if item == Ty::Entity {
+            let handle = b.load(MemTy::I64, l(row), 0);
+            b.bin64(BinOp::Ne, l(handle), i64c(patina_ir::lower::task_rt::GONE))
+        } else {
+            b.set(ValTy::I32, patina_ir::Expr::Op(i32c(1)))
+        };
+        b.if_(l(keep), |b| {
+            b.assign(
+                row,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+            );
+            b.assign(
+                kept,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(kept), i32c(1)),
+            );
+        });
+        b.assign(
+            i,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+        );
+        b.emit(Inst::Br(0));
+    });
+    (rows, kept)
+}
+
+/// A list's items written as the engine's `List`: its count, then each item
+/// [lang-core-2]. More than the engine keeps (`MAX_LIST_LEN`, 65,536) fails the
+/// run, naming the var.
+pub fn encode_rows(
+    b: &mut FnBuilder,
+    item: Ty,
+    p: Local,
+    rows: Local,
+    n: Local,
+    too_many: Option<(Operand, Operand)>,
+) {
+    if let Some((ptr, len)) = too_many {
+        let over = b.bin32(BinOp::GtS, l(n), i32c(MOST_ITEMS));
+        b.if_(l(over), |b| {
+            b.call_fn(crate::glue_ext::FAIL_HERE, vec![ptr, len], &[]);
+            b.emit(Inst::Trap);
+        });
+    }
+    let stride = patina_ir::lower::list_stride(item) as i32;
+    let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+    let next = b.call_fn(VARINT_WRITE, vec![l(p), l(n64)], &[ValTy::I32])[0];
+    b.assign(p, patina_ir::Expr::Op(l(next)));
+    let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
+    let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let mut k = 0;
+        encode_cells(b, item, p, row, 0, &mut k);
+        b.assign(
+            row,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+        );
+        b.assign(
+            i,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+        );
+        b.emit(Inst::Br(0));
+    });
+}
+
+/// The most items a kept list or map holds: the engine's `MAX_LIST_LEN`.
+pub const MOST_ITEMS: i32 = 65_536;
+
+/// The most bytes `n` rows of `item`s take as the engine's `List`: five for the
+/// count, then each item's ([`cells_size`]) [lang-core-2].
+pub fn rows_size(b: &mut FnBuilder, item: Ty, rows: Local, n: Local) -> Local {
+    let size = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(5)));
+    let stride = patina_ir::lower::list_stride(item) as i32;
+    let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
+    let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let mut k = 0;
+        let one = cells_size(b, item, row, 0, &mut k);
+        b.assign(
+            size,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(one)),
+        );
+        b.assign(
+            row,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+        );
+        b.assign(
+            i,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+        );
+        b.emit(Inst::Br(0));
+    });
+    size
+}
+
+/// The most bytes the value of type `ty` in the cells of `f` from cell `*k` of the
+/// slot at `offset` takes in [`encode_cells`]' format, advancing `k`: eleven a cell,
+/// a string's bytes and five, a list's items [lang-core-2].
+pub fn cells_size(b: &mut FnBuilder, ty: Ty, f: Local, offset: u32, k: &mut u32) -> Local {
+    use patina_ir::frame::SLOT;
+    let at = |k: u32| offset + SLOT * k;
+    match ty {
+        t if patina_ir::frame::text_like(t) => {
+            let len = b.load(MemTy::I32, l(f), at(*k + 1));
+            *k += 2;
+            b.bin32(BinOp::Add, l(len), i32c(5))
+        }
+        Ty::List(item) => {
+            let rows = b.load(MemTy::I32, l(f), at(*k));
+            let n = b.load(MemTy::I32, l(f), at(*k + 1));
+            *k += 2;
+            rows_size(b, *item, rows, n)
+        }
+        Ty::Struct(s) => {
+            let size = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+            for (_, t) in &s.fields {
+                let one = cells_size(b, *t, f, offset, k);
+                b.assign(
+                    size,
+                    patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(one)),
+                );
+            }
+            size
+        }
+        Ty::Opt(t) if !t.has_niche() && *t != Ty::Entity => {
+            *k += 1;
+            let inner = cells_size(b, *t, f, offset, k);
+            b.bin32(BinOp::Add, l(inner), i32c(1))
+        }
+        other => {
+            let cells = patina_ir::lower::flat(other).len() as u32;
+            *k += cells;
+            b.set(ValTy::I32, patina_ir::Expr::Op(i32c(11 * cells as i32 + 2)))
+        }
+    }
 }
 
 /// A map's rows from the engine's `List` of `{ key, value }` records, in the order
@@ -1120,28 +1303,29 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             *k += 4;
         }
         // A list a data record holds: its items in memory, each as a list keeps
-        // its items (eight bytes a flat value), and how many [Q2; rung 13].
+        // its items (eight bytes a flat value), and how many [Q2; rung 13]; a
+        // gone entity's row dropped [lang-core-2].
         Ty::List(item) => {
-            let n = read_varint32(b, p);
-            let stride = patina_ir::lower::list_stride(*item);
-            let size = b.bin32(BinOp::Mul, l(n), i32c(stride as i32));
-            let base = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
-            let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
-            b.loop_(|b| {
-                let done = b.bin32(BinOp::GeS, l(i), l(n));
-                b.emit(Inst::BrIf(l(done), 1));
-                let at_i = b.bin32(BinOp::Mul, l(i), i32c(stride as i32));
-                let item_base = b.bin32(BinOp::Add, l(base), l(at_i));
-                let mut kk = 0;
-                decode_cells(b, *item, p, item_base, 0, &mut kk);
-                b.assign(
-                    i,
-                    patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
-                );
-                b.emit(Inst::Br(0));
-            });
+            let (base, n) = decode_rows_of(b, *item, p);
             b.store(MemTy::I32, l(f), at(*k), l(base));
             b.store(MemTy::I32, l(f), at(*k + 1), l(n));
+            *k += 2;
+        }
+        // An entity a list holds (the engine's `EntityRef`: a handle and a lasting
+        // id): found again as an entity var's is, [`GONE`] when it is gone, which
+        // [`decode_rows_of`] drops [lang-core-2].
+        //
+        // [`GONE`]: patina_ir::lower::task_rt::GONE
+        Ty::Entity => {
+            let stored = read_varint(b, p);
+            let id = read_varint(b, p);
+            let handle = b.call_fn(
+                patina_ir::lower::task_rt::VAR_FOUND,
+                vec![l(stored), l(id)],
+                &[ValTy::I64],
+            )[0];
+            b.store(MemTy::I64, l(f), at(*k), l(handle));
+            b.store(MemTy::I64, l(f), at(*k + 1), l(id));
             *k += 2;
         }
         // Any struct offering a trait: its name, then where its fields' bytes are
@@ -1263,6 +1447,13 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
                 });
                 *k = start + width;
             }
+        }
+        // A list a record or a list holds: its count, then each item [lang-core-2].
+        Ty::List(item) => {
+            let rows = b.load(MemTy::I32, l(f), at(*k));
+            let n = b.load(MemTy::I32, l(f), at(*k + 1));
+            encode_rows(b, *item, p, rows, n, None);
+            *k += 2;
         }
         // An `EntityRef`: the handle (for an entity spawned in this run, the mark
         // that says so) and the lasting id, plain varints.

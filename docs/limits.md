@@ -77,11 +77,32 @@ Limits are for each mod, each tick:
   each (the rows), and at 1,100 towers with a hundred (the searches).
 - One search gives at most 4,096 things, the nearest first; the rest are left out with
   no error.
-- A list cannot be kept: not in a `var`, not across a `wait`, not handed to a task.
-  Find again after the wait.
-- A list is asked `count`, `first`, `last`, `max_by`, `min_by`, `any` and `filter`, and
-  looped over. Not built: `sort_by`, `map`, an item by its place, a list written out or
-  changed.
+- A list is written out anywhere (`[5, 8, 12]`; `[]` where its type is written) and
+  asked `count`, `first`, `last`, `max_by`, `min_by`, `any`, `filter`, `contains`,
+  `sort_by` and `map`, and looped over. `xs[i]` is the item at place `i`, counted from
+  0, or `none` outside the list. `sort_by` puts the items in the order of a key (a
+  number, a quantity, a moment, or a string by its bytes), least first, and items with
+  equal keys keep their order; a float that is not a number goes last.
+- A list in a `var` (a local or a component's) changes: `xs[i] = v` and `xs[i] += v`
+  (a place outside the list fails the run at the line: "the list has no item at that
+  place"), `insert(v, at: i)` (`i` from 0 to the count), `remove(at: i)` (the item, or
+  `none`) and `add(v)`. Every change but `add` makes the list again, so setting each
+  item of a list of n in a loop copies n² items: `map` makes the new list in one pass.
+  `add` to a component var's list puts the item in place when nothing was made since
+  the list's items; `add` to a local list copies it, as before.
+- A component `var` may be a list (`var queue: [Player] = []`, or written out:
+  `var steps: [int] = [1, 2]`) of numbers, quantities, moments, bools, enum cases,
+  strings, text, players, entities, places, and structs, optionals and lists of those:
+  the engine's `List`, saved and synced. A synced list is sent whole when it changes.
+  A list var is read whole when a run reads its component, and written whole when the
+  run changed it: about 80 of the interpreter's steps an item for a list of 1,000 ints.
+  An entity that is gone drops out of a list as a run reads it (so `foes[2]` may name
+  another entity after a despawn); the saved list keeps its id until a run writes the
+  list. A kept list holds at most 65,536 items: a run that leaves more fails, naming
+  the var. A struct's field added with a default starts at it in each item of a list
+  saved before. `upgrade(old)` can't read an older list var.
+- A list cannot be kept across a `wait` or handed to a task. Find again after the
+  wait.
 - A closure goes where one of those takes it, written there, kept in a `let` (`let
   weak = foe => …`, then `foes.filter(weak)`), or as a function of the component that
   takes one value, by its name (`foes.filter(is_weak)`). It computes a value and

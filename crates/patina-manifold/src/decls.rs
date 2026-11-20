@@ -379,6 +379,9 @@ pub fn element_defaults(
                 fields: vec![("key".into(), kv.0), ("value".into(), kv.1)],
             }),
             Ty::Opt(inner) if matches!(*inner, Ty::Struct(_)) => *inner,
+            // A list's items: the engine starts an added field of each there
+            // [lang-core-2].
+            Ty::List(item) if matches!(*item, Ty::Struct(_)) => *item,
             _ => continue,
         };
         if !has_default(record, prelude) {
@@ -1549,6 +1552,9 @@ fn role_paths(ty: Ty, path: String, out: &mut Vec<(String, &'static str)>) {
             }
         }
         Ty::Map(kv) => role_paths(kv.1, format!("{path}.value"), out),
+        // A list's items are at the list's own path: the engine walks into each
+        // [lang-core-2].
+        Ty::List(t) => role_paths(*t, path, out),
         _ => {}
     }
 }

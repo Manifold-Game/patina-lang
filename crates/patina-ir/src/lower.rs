@@ -20,9 +20,8 @@ use std::collections::BTreeMap;
 
 use patina_sema::thir::{
     AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, ListEdit, ListFn,
-    LocalId,
-    MapAll, MapOp, Pat, Place, QueryOf, RangeKind, RoundMode, Stmt, StrOp, Trigger, UnOp as TU,
-    WaitKind,
+    LocalId, MapAll, MapOp, Pat, Place, QueryOf, RangeKind, RoundMode, Stmt, StrOp, Trigger,
+    UnOp as TU, WaitKind,
 };
 use patina_sema::{Repr, Ty, TypedBody};
 use patina_syntax::{LineIndex, TextRange};
@@ -153,6 +152,7 @@ fn holds_player(ty: Ty) -> bool {
         Ty::Opt(t) => holds_player(*t),
         Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_player(*t)),
         Ty::Map(kv) => holds_player(kv.0) || holds_player(kv.1),
+        Ty::List(t) => holds_player(*t),
         _ => false,
     }
 }
@@ -3146,7 +3146,12 @@ impl Lw<'_> {
                 let out_stride = list_stride(out_item);
                 let bytes = self.set(
                     ValTy::I32,
-                    Expr::Bin(BinOp::Mul, ValTy::I32, v[1].clone(), Operand::I32(out_stride as i32)),
+                    Expr::Bin(
+                        BinOp::Mul,
+                        ValTy::I32,
+                        v[1].clone(),
+                        Operand::I32(out_stride as i32),
+                    ),
                 );
                 let made = self.temp(ValTy::I32);
                 self.emit(Inst::Call {
@@ -3263,7 +3268,12 @@ impl Lw<'_> {
                 });
                 self.emit(Inst::Set(
                     at,
-                    Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(at), Operand::I32(stride)),
+                    Expr::Bin(
+                        BinOp::Add,
+                        ValTy::I32,
+                        Operand::Local(at),
+                        Operand::I32(stride),
+                    ),
                 ));
                 self.emit(Inst::Set(
                     i,
@@ -4487,7 +4497,10 @@ impl Lw<'_> {
     /// an `i32`: one unsigned compare, so a place below 0 is outside too.
     fn list_place(&mut self, index: Operand, n: Operand) -> (Operand, Operand) {
         let n64 = self.set(ValTy::I64, Expr::Un(UnOp::ExtendU, ValTy::I32, n));
-        let inside = self.set(ValTy::I32, Expr::Bin(BinOp::LtU, ValTy::I64, index.clone(), n64));
+        let inside = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtU, ValTy::I64, index.clone(), n64),
+        );
         let at = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, index));
         (inside, at)
     }
@@ -4566,7 +4579,12 @@ impl Lw<'_> {
         };
         let bytes = self.set(
             ValTy::I32,
-            Expr::Bin(BinOp::Mul, ValTy::I32, n.clone(), Operand::I32(stride as i32)),
+            Expr::Bin(
+                BinOp::Mul,
+                ValTy::I32,
+                n.clone(),
+                Operand::I32(stride as i32),
+            ),
         );
         let new = self.temp(ValTy::I32);
         self.emit(Inst::Call {
@@ -4627,7 +4645,9 @@ impl Lw<'_> {
                 vec![]
             }
             ListEdit::Insert => {
-                let i = i.and_then(|i| i.first().cloned()).unwrap_or(Operand::I64(0));
+                let i = i
+                    .and_then(|i| i.first().cloned())
+                    .unwrap_or(Operand::I64(0));
                 // `0..=n`: one past the last is the end.
                 let (inside, at) = self.list_place(i, more.clone());
                 let outside = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, inside));
@@ -4638,7 +4658,12 @@ impl Lw<'_> {
                 );
                 let bytes = self.set(
                     ValTy::I32,
-                    Expr::Bin(BinOp::Mul, ValTy::I32, more.clone(), Operand::I32(stride as i32)),
+                    Expr::Bin(
+                        BinOp::Mul,
+                        ValTy::I32,
+                        more.clone(),
+                        Operand::I32(stride as i32),
+                    ),
                 );
                 let new = self.temp(ValTy::I32);
                 self.emit(Inst::Call {
@@ -4646,7 +4671,12 @@ impl Lw<'_> {
                     args: vec![bytes, Operand::I32(8)],
                     results: vec![new],
                 });
-                self.copy_rows(Operand::Local(new), Operand::Local(rows), at.clone(), stride);
+                self.copy_rows(
+                    Operand::Local(new),
+                    Operand::Local(rows),
+                    at.clone(),
+                    stride,
+                );
                 let to = self.row_at(Operand::Local(new), at.clone(), stride);
                 self.store_row(item, to.clone(), 0, x.unwrap_or_default());
                 let after = self.set(
@@ -4663,7 +4693,9 @@ impl Lw<'_> {
                 vec![]
             }
             ListEdit::RemoveAt => {
-                let i = i.and_then(|i| i.first().cloned()).unwrap_or(Operand::I64(-1));
+                let i = i
+                    .and_then(|i| i.first().cloned())
+                    .unwrap_or(Operand::I64(-1));
                 let out = self.opt_temps(item);
                 let (inside, at) = self.list_place(i, Operand::Local(n));
                 self.out.push(Vec::new());
@@ -4676,7 +4708,12 @@ impl Lw<'_> {
                 );
                 let bytes = self.set(
                     ValTy::I32,
-                    Expr::Bin(BinOp::Mul, ValTy::I32, less.clone(), Operand::I32(stride as i32)),
+                    Expr::Bin(
+                        BinOp::Mul,
+                        ValTy::I32,
+                        less.clone(),
+                        Operand::I32(stride as i32),
+                    ),
                 );
                 let new = self.temp(ValTy::I32);
                 self.emit(Inst::Call {
@@ -4684,7 +4721,12 @@ impl Lw<'_> {
                     args: vec![bytes, Operand::I32(8)],
                     results: vec![new],
                 });
-                self.copy_rows(Operand::Local(new), Operand::Local(rows), at.clone(), stride);
+                self.copy_rows(
+                    Operand::Local(new),
+                    Operand::Local(rows),
+                    at.clone(),
+                    stride,
+                );
                 let to = self.row_at(Operand::Local(new), at.clone(), stride);
                 let after = self.set(
                     ValTy::I32,

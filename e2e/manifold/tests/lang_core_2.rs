@@ -207,5 +207,234 @@ fn a_synced_entity_var_names_its_entity_on_a_players_machine() {
     set_part(&mut r.server, presser_body, MARKER_PUBLIC, vec![0u8]);
     r.step(5);
     r.viewer.frame(DT);
-    assert!(lines(&r.viewer.shapes(MOD)).is_empty(), "no target, no line");
+    assert!(
+        lines(&r.viewer.shapes(MOD)).is_empty(),
+        "no target, no line"
+    );
+}
+
+// ---- stage 2: lists kept in component vars, through a save and a load -------------
+
+const KEEP_MOD: &str = "patina-core2";
+const KEEP_PACK: &str = "patina-core2-pack";
+const KEEP: &str = "patina-core2:keep";
+const KEEP_PUBLIC: &str = "patina-core2:keep--public";
+
+const KEEP_TOML: &str = r#"[package]
+id = "patina-core2"
+name = "patina-core2"
+display_name = "Patina lang-core-2"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_core2.component.wasm"
+data_format = 1
+
+[runtime]
+memory = "scratch"
+"#;
+
+const KEEP_WORLD: &str = r#"ScopeComponents(
+    id: "patina-core2:world",
+    scope: World,
+    components: ["patina-core2:keep"],
+)
+"#;
+
+/// The first release: lists filled when the first player joins.
+const KEEP_V1: &str = "struct Spot {
+    x: int
+    tag: string
+}
+
+component Keep {
+    var nums: [int] = [1, 2]
+    var queue: [Player] = []
+    var spots: [Spot] = []
+    var grid: [[int]] = []
+    sync var shown: [int] = []
+    sync var joins = 0
+
+    on player_joined(player: Player) {
+        joins += 1
+        if joins == 1 {
+            nums.add(3)
+            nums[0] += 10
+            queue.add(player)
+            spots.add(Spot(x: 1, tag: \"a\"))
+            spots.insert(Spot(x: 2, tag: \"b\"), at: 0)
+            grid.add([4, 5])
+            grid.add([])
+            shown = [7, 8, 9]
+        }
+    }
+}
+";
+
+/// The second: `Spot` has a field more, with a default.
+fn keep_v2() -> String {
+    KEEP_V1.replace(
+        "    tag: string\n}",
+        "    tag: string\n    tries: int = 3\n}",
+    )
+}
+
+fn keep_serve(tmp: &std::path::Path) -> (Server, manifold_mod_test::Client) {
+    let booted = ModTest::at(tmp.join(KEEP_MOD))
+        .with_dev_mod(tmp.join(KEEP_PACK))
+        .boot()
+        .expect("the mods boot");
+    let mut server = booted
+        .serve_with(
+            ServeOptions::default()
+                .development()
+                .saves_in(tmp.join("saves"))
+                .fill_block(format!("{KEEP_PACK}:floor")),
+        )
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    for _ in 0..400 {
+        if ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p))
+            .is_some()
+        {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    server.step_with(&mut [&mut ada], 40).unwrap();
+    (server, ada)
+}
+
+/// The entity carrying `Keep`.
+fn keep_carrier(server: &mut Server) -> u64 {
+    server
+        .with_world(|world| {
+            let id = patina_manifold::decls::type_id(KEEP);
+            let mut found = None;
+            for (e, c) in world
+                .hecs_ref()
+                .query::<&manifold_engine::DynComponents>()
+                .iter()
+            {
+                if c.get_bytes(id).is_some() {
+                    found = Some(manifold_ecs::Entity(e).to_bits());
+                }
+            }
+            found
+        })
+        .unwrap()
+        .expect("the world's carrier")
+}
+
+/// `Keep`'s server part, read: the lists, a player's id for each in `queue`, and
+/// each spot's fields as ints and text.
+#[derive(Debug, PartialEq)]
+struct Kept {
+    nums: Vec<i64>,
+    queue: usize,
+    spots: Vec<(i64, String, Option<i64>)>,
+    grid: Vec<Vec<i64>>,
+}
+
+fn kept(server: &mut Server, tries: bool) -> Kept {
+    let carrier = keep_carrier(server);
+    let b = support::part(server, carrier, KEEP);
+    let at = &mut 0;
+    let ints = |b: &[u8], at: &mut usize| -> Vec<i64> {
+        let n = support::varint(b, at);
+        (0..n).map(|_| support::int_at(b, at)).collect()
+    };
+    let nums = ints(&b, at);
+    let queue = support::varint(&b, at) as usize;
+    for _ in 0..queue {
+        support::varint(&b, at);
+        support::varint(&b, at);
+    }
+    let n = support::varint(&b, at);
+    let mut spots = Vec::new();
+    for _ in 0..n {
+        let x = support::int_at(&b, at);
+        let len = support::varint(&b, at) as usize;
+        let tag = String::from_utf8(b[*at..*at + len].to_vec()).unwrap();
+        *at += len;
+        let t = tries.then(|| support::int_at(&b, at));
+        spots.push((x, tag, t));
+    }
+    let n = support::varint(&b, at);
+    let grid = (0..n).map(|_| ints(&b, at)).collect();
+    assert_eq!(*at, b.len(), "the whole part read: {b:?}");
+    Kept {
+        nums,
+        queue,
+        spots,
+        grid,
+    }
+}
+
+#[test]
+fn list_vars_through_a_save_a_load_and_an_edit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(KEEP_MOD);
+    support::write(&dir, "mod.toml", KEEP_TOML);
+    support::write(&dir, "data/scope_components/world.ron", KEEP_WORLD);
+    support::write(&dir, "scripts/keep.pta", KEEP_V1);
+    let mut session = Session::open(&dir, &[]);
+    session
+        .build()
+        .unwrap_or_else(|e| panic!("the first release compiles: {e:#?}"));
+    player_pack(&tmp.path().join(KEEP_PACK), KEEP_PACK, &[], true);
+
+    let (mut server, ada) = keep_serve(tmp.path());
+    let first = kept(&mut server, false);
+    let want = Kept {
+        nums: vec![11, 2, 3],
+        queue: 1,
+        spots: vec![(2, "b".into(), None), (1, "a".into(), None)],
+        grid: vec![vec![4, 5], vec![]],
+    };
+    assert_eq!(first, want, "what the join put in them");
+    // The synced list, as a player's machine was sent it: `[7, 8, 9]` and one join.
+    let sent = support::sent(&mut server, &ada, KEEP_PUBLIC);
+    let shown: Vec<Vec<i64>> = sent
+        .iter()
+        .map(|(_, b)| {
+            let at = &mut 0;
+            let n = support::varint(b, at);
+            (0..n).map(|_| support::int_at(b, at)).collect()
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [vec![7, 8, 9]],
+        "the synced list reached ada's machine"
+    );
+    assert!(
+        support::problems(&mut server).is_empty(),
+        "{:#?}",
+        support::notices(&mut server)
+    );
+    drop(ada);
+    server.shutdown().unwrap();
+
+    // The second release, built over the first's shape ledger, then loaded from the
+    // first's save: the lists as saved, each spot's new field at its default.
+    session
+        .save("keep.pta", &keep_v2())
+        .unwrap_or_else(|e| panic!("the second release compiles: {e:#?}"));
+    let (mut server, _ada) = keep_serve(tmp.path());
+    let second = kept(&mut server, true);
+    let notices = support::notices(&mut server);
+    assert!(notices.is_empty(), "{notices:#?}");
+    assert_eq!(
+        second,
+        Kept {
+            spots: vec![(2, "b".into(), Some(3)), (1, "a".into(), Some(3))],
+            ..want
+        },
+        "the lists as saved; each spot's new field at its default"
+    );
+    server.shutdown().unwrap();
 }

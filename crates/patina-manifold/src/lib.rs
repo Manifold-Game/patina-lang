@@ -851,11 +851,33 @@ impl Backend {
                 }
                 m.functions.push(decoder);
                 if !part.settings {
+                    // A list var's words for a list longer than the engine keeps
+                    // [lang-core-2]: in a module only when it has one.
+                    let too_many: Vec<(usize, (patina_ir::Operand, patina_ir::Operand))> = part
+                        .vars
+                        .iter()
+                        .filter(|&&i| matches!(fr.component.vars[i].ty, Ty::List(_)))
+                        .map(|&i| {
+                            let words = format!(
+                                "`{}` holds more than 65,536 items, the most a list kept in a var holds",
+                                fr.component.vars[i].name
+                            );
+                            let len = words.len() as i32;
+                            (
+                                i,
+                                (
+                                    patina_ir::Operand::Data(m.data(words.into_bytes())),
+                                    patina_ir::Operand::I32(len),
+                                ),
+                            )
+                        })
+                        .collect();
                     m.functions.push(codec::part_encoder(
                         &glue::encode_name(input.mod_id, part),
                         fr.component,
                         part,
                         &fr.layout,
+                        &too_many,
                     ));
                 }
             }

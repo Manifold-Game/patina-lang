@@ -17,7 +17,9 @@
 use std::collections::BTreeSet;
 
 use crate::build::{FnBuilder, i32c, l};
-use crate::{BinOp, Callee, Expr, Function, HEAP, Inst, Local, MemTy, Operand, UnOp, ValTy, runtime};
+use crate::{
+    BinOp, Callee, Expr, Function, HEAP, Inst, Local, MemTy, Operand, UnOp, ValTy, runtime,
+};
 
 /// `push(rows, n, stride) -> rows`: where a list one row longer has its rows (the
 /// new row, at `rows + n * stride`, is the caller's to write).
@@ -135,7 +137,10 @@ fn less(b: &mut FnBuilder, key: Key, a: Local, at_b: Local) -> Local {
         }
         Key::Text => {
             let (pa, la) = (b.load(MemTy::I32, l(a), 0), b.load(MemTy::I32, l(a), 4));
-            let (pb, lb) = (b.load(MemTy::I32, l(at_b), 0), b.load(MemTy::I32, l(at_b), 4));
+            let (pb, lb) = (
+                b.load(MemTy::I32, l(at_b), 0),
+                b.load(MemTy::I32, l(at_b), 4),
+            );
             b.call_fn(TEXT_LESS, vec![l(pa), l(la), l(pb), l(lb)], &[ValTy::I32])[0]
         }
     }

@@ -233,14 +233,17 @@ fn a_list_setting_says_what_it_holds() {
     );
 }
 
+/// A `var` list is kept since lang-core-2 (stage 2); one of something unique is
+/// still refused.
 #[test]
-fn a_var_list_stays_refused() {
-    let e = errors_of(&hoard("var lucky: [int] = [3, 7]"));
+fn a_var_list_is_kept() {
+    assert!(errors_of(&hoard("var lucky: [int] = [3, 7]")).is_empty());
+    let e = errors_of(&hoard("var lucky: [Item] = []"));
     assert_eq!(
         e,
         [(
             "P0407",
-            "a component var can't be a [int] in this compiler yet".to_string()
+            "a component var can't be a [Item] in this compiler yet".to_string()
         )]
     );
 }

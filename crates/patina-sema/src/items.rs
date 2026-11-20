@@ -2988,6 +2988,8 @@ fn var_type_ok(ty: Ty) -> bool {
         // A map of ints, strings or players to what a map's value may be [A5;
         // rung 13].
         Ty::Map(kv) if map_key_ok(kv.0) => map_value_ok(kv.1),
+        // A list of what a kept list may hold [T3; lang-core-2].
+        Ty::List(t) => list_item_ok(*t),
         // A place, or a struct of plain values, that may be missing: saved and
         // synced as an optional record [A4, F1].
         Ty::Opt(t) => match *t {
@@ -3045,6 +3047,24 @@ fn map_key_ok(ty: Ty) -> bool {
     matches!(ty, Ty::Int | Ty::Str | Ty::Player)
 }
 
+/// What a list kept in a var may hold [T3; lang-core-2]: what a saved record's
+/// field may be, a string or text, a player, an entity (one that is gone drops out
+/// of the list), a struct of those, one that may be missing, or a list of those.
+/// Nothing unique: a list's items are copied.
+fn list_item_ok(ty: Ty) -> bool {
+    match ty {
+        Ty::Str | Ty::Text | Ty::Player | Ty::Entity => true,
+        Ty::List(t) => list_item_ok(*t),
+        Ty::Struct(s) => s.fields.iter().all(|(_, f)| match f {
+            Ty::Str | Ty::Text | Ty::Player => true,
+            Ty::List(t) => list_item_ok(**t),
+            other => record_field_ok(*other),
+        }),
+        Ty::Opt(t) => !matches!(*t, Ty::Opt(_)) && list_item_ok(*t),
+        other => record_field_ok(other),
+    }
+}
+
 /// A type a saved record's field may have: plain numbers, bools, enum cases and
 /// places.
 fn record_field_ok(ty: Ty) -> bool {
@@ -3074,6 +3094,57 @@ fn var_init(
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<(Const, Ty, TextRange)> {
+    // A list kept in a var starts as a list written out of values [T3; lang-core-2].
+    if let ExprKind::List(items) = e.kind() {
+        let mut item = want.and_then(Ty::item);
+        let mut out = Vec::new();
+        for x in items {
+            match written(x, item, cx.prelude, diags) {
+                Written::Value(c, ty, range) => {
+                    let to = *item.get_or_insert(ty);
+                    match fit(c, ty, to) {
+                        Some((c, _)) => out.push(c),
+                        None => {
+                            diags.push(Diagnostic::error(
+                                "P0301",
+                                range,
+                                format!(
+                                    "`{var}` holds {}, and this is {}",
+                                    a_type(cx.prelude, to),
+                                    a_type(cx.prelude, ty)
+                                ),
+                            ));
+                            return None;
+                        }
+                    }
+                }
+                Written::Reported => return None,
+                _ => {
+                    diags.push(
+                        Diagnostic::error(
+                            "P0409",
+                            x.range(),
+                            "a list's starting items are values written out in this compiler",
+                        )
+                        .help("numbers, strings, bools or enum cases; add the rest in code"),
+                    );
+                    return None;
+                }
+            }
+        }
+        let Some(item) = item else {
+            diags.push(
+                Diagnostic::error(
+                    "P0412",
+                    e.range(),
+                    format!("`{var}` starts empty, so say what it holds"),
+                )
+                .help("give it a type: `var queue: [Player] = []`"),
+            );
+            return None;
+        };
+        return Some((Const::List(out), Ty::list(item), e.range()));
+    }
     match written(e, want, cx.prelude, diags) {
         Written::Value(c, ty, range) => Some((c, ty, range)),
         Written::Reported => None,
@@ -3325,6 +3396,7 @@ fn default_of(ty: Ty) -> Const {
     match ty {
         Ty::Opt(_) => Const::None,
         Ty::Map(_) => Const::Empty,
+        Ty::List(_) => Const::List(Vec::new()),
         Ty::Bool => Const::Bool(false),
         Ty::Str | Ty::Text => Const::Str(String::new()),
         t if t.is_floating() => Const::float(0.0),

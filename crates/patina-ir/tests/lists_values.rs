@@ -270,7 +270,12 @@ fn a_copy_keeps_its_own_items() {
 /// A place outside the list fails the run when it is set, and at `insert`.
 #[test]
 fn a_set_outside_the_list_fails_the_run() {
-    for line in ["xs[3] = 1", "xs[-1] = 1", "xs.insert(1, at: 4)", "xs[5] += 2"] {
+    for line in [
+        "xs[3] = 1",
+        "xs[-1] = 1",
+        "xs.insert(1, at: 4)",
+        "xs[5] += 2",
+    ] {
         let src = format!(
             "component L {{
     var n = 0
@@ -299,13 +304,31 @@ fn said(src: &str) -> String {
 #[test]
 fn what_list_changes_refuse() {
     let cases = [
-        ("let xs = []", "an empty list says what it holds where it is kept"),
-        ("let xs = [1, 2]\n        xs[0] = 3", "`xs` can't change: only a `var` can"),
-        ("var xs = [1, 2]\n        xs.insert(3)", "`insert` takes as in `queue.insert(player, at: 0)`"),
-        ("var xs = [1, 2]\n        xs.remove(1)", "`remove` takes as in `queue.remove(at: 0)`"),
-        ("let xs = [true, false]\n        let s = xs.sort_by(x => x)", "`sort_by` needs something it can put in order"),
+        (
+            "let xs = []",
+            "an empty list says what it holds where it is kept",
+        ),
+        (
+            "let xs = [1, 2]\n        xs[0] = 3",
+            "`xs` can't change: only a `var` can",
+        ),
+        (
+            "var xs = [1, 2]\n        xs.insert(3)",
+            "`insert` takes as in `queue.insert(player, at: 0)`",
+        ),
+        (
+            "var xs = [1, 2]\n        xs.remove(1)",
+            "`remove` takes as in `queue.remove(at: 0)`",
+        ),
+        (
+            "let xs = [true, false]\n        let s = xs.sort_by(x => x)",
+            "`sort_by` needs something it can put in order",
+        ),
         ("var xs = [true]\n        xs[0] += 1", "works on numbers"),
-        ("let xs = [1, 2]\n        let y = xs[0, 1]", "a list takes one index"),
+        (
+            "let xs = [1, 2]\n        let y = xs[0, 1]",
+            "a list takes one index",
+        ),
     ];
     for (body, words) in cases {
         let src = format!(

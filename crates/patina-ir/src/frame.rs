@@ -5,7 +5,7 @@
 //! or enum case an `i32`, a string, asset key or part name its pointer and length as
 //! two `i32`s. Vars come first, then settings.
 //!
-//! A component with a map var has one more slot at the end: which vars the run has
+//! A component with a map or list var has one more slot at the end: which vars the run has
 //! written ([`FrameLayout::dirty`]), a bit a var (`1 << (var % 64)`). Writing a part
 //! back re-encodes it to see whether it changed, which for a map is the whole map; a
 //! part none of whose vars was written is left as it is instead. A bit is never
@@ -27,7 +27,8 @@ pub struct FrameLayout {
     /// How many of the slots are vars; the settings follow.
     pub vars: usize,
     pub size: u32,
-    /// Where the vars the run wrote are marked, in a component with a map var.
+    /// Where the vars the run wrote are marked, in a component with a map or list
+    /// var.
     pub dirty: Option<u32>,
 }
 
@@ -122,7 +123,7 @@ pub fn layout(component: &ComponentSig) -> FrameLayout {
     let dirty = component
         .vars
         .iter()
-        .any(|v| matches!(v.ty, Ty::Map(_)))
+        .any(|v| matches!(v.ty, Ty::Map(_) | Ty::List(_)))
         .then_some(at);
     FrameLayout {
         size: at + dirty.map_or(0, |_| SLOT),

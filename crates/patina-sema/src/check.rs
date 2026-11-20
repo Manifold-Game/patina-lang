@@ -26,8 +26,8 @@ use crate::items::{
 };
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
-    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId, MapAll,
-    MapOp, Node, Pat, Place, QueryOf, RaceArm, RangeKind, RoundMode, Stmt, StrOp, Trigger,
+    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId,
+    MapAll, MapOp, Node, Pat, Place, QueryOf, RaceArm, RangeKind, RoundMode, Stmt, StrOp, Trigger,
     TypedBody, UnOp, VecOp, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
@@ -6582,7 +6582,9 @@ impl Cx<'_> {
                         Diagnostic::error(
                             "P0917",
                             at,
-                            format!("`sort_by` needs something it can put in order, but this is {what}."),
+                            format!(
+                                "`sort_by` needs something it can put in order, but this is {what}."
+                            ),
                         )
                         .help("a number, a quantity, a moment or a string")
                     }));

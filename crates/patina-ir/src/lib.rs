@@ -14,8 +14,8 @@
 
 pub mod build;
 pub mod frame;
-pub mod lower;
 pub mod lists;
+pub mod lower;
 pub mod maps;
 pub mod opt;
 pub mod print;
