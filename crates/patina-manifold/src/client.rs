@@ -815,7 +815,7 @@ impl Glue<'_> {
                 let f = self.client_flush_fn(m, frames, run.component)?;
                 crate::glue::add_once(m, f);
             }
-            let part = fr.parts[0].key(self.mod_id);
+            let part = fr.parts[0].key(self.key_ns);
             let args = vec![
                 l(bundle),
                 i64c(crate::decls::type_id(&part) as i64),
@@ -853,7 +853,7 @@ impl Glue<'_> {
                             m,
                             l(bundle),
                             l(entity),
-                            crate::decls::type_id(&p.key(self.mod_id)),
+                            crate::decls::type_id(&p.key(self.key_ns)),
                         ) {
                             Ok((has, _, _)) => {
                                 let absent = b.un(UnOp::Eqz, ValTy::I32, l(has));
@@ -1033,12 +1033,12 @@ impl Glue<'_> {
                     b.block_(|b| {
                         // The client component, and what it needs as this machine
                         // has it, are on the entity.
-                        let mut parts = vec![fr.parts[0].key(self.mod_id)];
+                        let mut parts = vec![fr.parts[0].key(self.key_ns)];
                         for &c in run.reach.iter().skip(1) {
                             if let Some(p) = frames[c].parts.iter().find(|p| {
                                 !p.settings && p.audience == patina_sema::Audience::Public
                             }) {
-                                parts.push(p.key(self.mod_id));
+                                parts.push(p.key(self.key_ns));
                             }
                         }
                         for key in parts {

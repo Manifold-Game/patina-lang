@@ -306,7 +306,7 @@ impl Glue<'_> {
             .iter()
             .filter(|p| !p.settings && !p.vars.is_empty())
         {
-            let key = part.key(self.mod_id);
+            let key = part.key(self.key_ns);
             let kd = m.data(key.as_bytes().to_vec());
             let is = b.call_fn(
                 runtime::STR_EQ,

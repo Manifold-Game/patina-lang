@@ -28,6 +28,9 @@ pub struct Interface {
     pub module: String,
     /// Its `pub` declarations, as Patina source.
     pub text: String,
+    /// The namespace it keys what it declares in, when its `mod.toml` names one
+    /// that is not its id (`base` for `base-items`) [K1].
+    pub namespace: Option<String>,
 }
 
 impl Interface {
@@ -36,6 +39,7 @@ impl Interface {
         Interface {
             module: module.to_string(),
             text: String::new(),
+            namespace: None,
         }
     }
 
@@ -134,6 +138,16 @@ impl Interface {
         Interface {
             module: module.to_string(),
             text,
+            namespace: None,
         }
+    }
+
+    /// This surface, of a mod that keys what it declares in `namespace` (its
+    /// `mod.toml`'s), when that is not its id [K1].
+    pub fn in_namespace(mut self, namespace: Option<&str>) -> Interface {
+        self.namespace = namespace
+            .filter(|ns| *ns != self.module)
+            .map(str::to_string);
+        self
     }
 }

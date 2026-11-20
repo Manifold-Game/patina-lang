@@ -699,7 +699,7 @@ pub fn check(
                         Some(format!("changes `{}`, a plain var", comp.vars[*i].name))
                     }
                     Op::WriteSynced(i) => {
-                        let (key, field) = var_field(mod_id, comp, *i);
+                        let (key, field) = var_field(prelude.key_ns(mod_id), comp, *i);
                         s.effects.push((0, key, field));
                         if s.synced.is_none() {
                             s.synced = Some(Unsafe {
@@ -1054,7 +1054,7 @@ pub fn check(
                         );
                     }
                     Op::WriteSynced(i) => {
-                        let (key, field) = var_field(mod_id, comp, i);
+                        let (key, field) = var_field(prelude.key_ns(mod_id), comp, i);
                         sites.push(EffectSite {
                             kind: 0,
                             key,

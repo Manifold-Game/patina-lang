@@ -32,9 +32,12 @@ use crate::decls::type_id;
 use crate::glue::{Frame, Glue};
 use crate::wire;
 
-/// The mod a trait belongs to: a dependency's id, or the mod being built.
+/// The name a trait's key and its functions' ids give its mod: the namespace that
+/// mod keys things in (a dependency's or the mod being built's), so a trait keeps
+/// its key whichever pack of a namespace declares it (`base::Freezable` from
+/// `base-logic`) [K1].
 pub fn owner(prelude: &HostPrelude, t: u16) -> &str {
-    prelude.mod_of(&prelude.traits[t as usize].name)
+    prelude.key_ns(prelude.mod_of(&prelude.traits[t as usize].name))
 }
 
 /// Whether trait `t` is one other mods can name: `pub` in the mod being built, or
@@ -86,7 +89,8 @@ pub fn signature(prelude: &HostPrelude, f: &patina_sema::prelude::TraitFn) -> u6
 }
 
 /// A trait's key in the mods' declarations: `<trait's mod>::<Trait>`, as
-/// `base::Freezable`.
+/// `base::Freezable`, its mod named by the namespace it keys what it declares in
+/// (`base` for `base-logic`) [K1].
 pub fn trait_key(prelude: &HostPrelude, t: u16) -> String {
     format!("{}::{}", owner(prelude, t), prelude.traits[t as usize].name)
 }

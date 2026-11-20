@@ -677,7 +677,7 @@ impl Db {
             .iter()
             .map(|(path, text, parse)| (path.as_str(), text.as_str(), &parse.tree))
             .collect();
-        Interface::of(mod_id, &files, &computes)
+        Interface::of(mod_id, &files, &computes).in_namespace(self.namespace.as_deref())
     }
 
     /// Check the database's own reuse: every result a build takes from a cache is
@@ -912,6 +912,17 @@ impl Db {
         let mut prelude = self.prelude.clone();
         prelude.module = mod_id.to_string();
         prelude.deps = self.interfaces.keys().cloned().collect();
+        // Where the mod and each dependency key what they declare [K1].
+        prelude.key_namespaces = self
+            .interfaces
+            .values()
+            .filter_map(|i| Some((i.module.clone(), i.namespace.clone()?)))
+            .collect();
+        if let Some(ns) = self.namespace.as_ref().filter(|ns| *ns != mod_id) {
+            prelude
+                .key_namespaces
+                .insert(mod_id.to_string(), ns.clone());
+        }
         for path in &paths {
             let text = self.files[path].clone();
             let parse = self.parse(&text, &mut stats);
@@ -986,7 +997,11 @@ impl Db {
             if let Some(sf) = patina_syntax::ast::SourceFile::cast(&parse.tree) {
                 for c in sf.components() {
                     if let Some(n) = c.name() {
-                        let key = format!("{module}:{}", patina_sema::predict::snake(&n.text));
+                        let key = format!(
+                            "{}:{}",
+                            prelude.key_ns(module),
+                            patina_sema::predict::snake(&n.text)
+                        );
                         prelude.component_keys.insert(n.text.clone(), key);
                     }
                 }
@@ -1655,7 +1670,13 @@ impl Db {
         // Screens bind only real, synced state.
         for (path, text) in &self.screens {
             let scripts = |file: &str| self.files.get(file).map(String::as_str);
-            diagnostics.extend(screens::check(path, text, mod_id, &components, &scripts));
+            diagnostics.extend(screens::check(
+                path,
+                text,
+                prelude.key_ns(mod_id),
+                &components,
+                &scripts,
+            ));
         }
 
         // Minting a dependency's amount takes its owner's grant, which the mod asks
@@ -1787,7 +1808,8 @@ impl Db {
         // on a change to a part: a `wait until` that reads only that state is
         // rechecked only when it changes [I5]. Without it, every tick, as before.
         if self.backend.resolved.task_watch_same_tick {
-            names.watch_parts = patina_manifold::decls::watch_parts(mod_id, &components);
+            names.watch_parts =
+                patina_manifold::decls::watch_parts(prelude.key_ns(mod_id), &components);
         }
         // Each file's line starts, found once.
         let line_starts: Vec<Vec<u32>> = parsed
@@ -1913,6 +1935,7 @@ impl Db {
         }
         let input = LinkInput {
             mod_id,
+            key_ns: prelude.key_ns(mod_id),
             files,
             components: &components,
             bodies: lowered

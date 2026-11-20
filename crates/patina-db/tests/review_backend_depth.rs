@@ -79,6 +79,7 @@ fn linked_pir(backend: &Backend, c: &Compiled) -> patina_ir::Module {
     let persist = |_: &str| 1u16;
     let input = LinkInput {
         mod_id: "game",
+        key_ns: "game",
         files: c.module.files.clone(),
         components: &c.components,
         bodies: c
@@ -113,6 +114,7 @@ fn link(backend: &Backend, c: &Compiled) {
     let persist = |_: &str| 1u16;
     let input = LinkInput {
         mod_id: "game",
+        key_ns: "game",
         files: c.module.files.clone(),
         components: &c.components,
         bodies: c

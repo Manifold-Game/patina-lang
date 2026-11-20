@@ -172,14 +172,21 @@ fn mods_without_creatures_are_what_main_builds() {
 /// the crops took two test-only blocks for the e2e (`watcher.pta`, `breaker.pta`),
 /// 9,859 more (9,096 shipped). Every other mod is byte for byte as it was (37,071 /
 /// 29,189 before). Batch F took the growth and gates the crops (`GATED`).
+/// base-lib-1 (2026-11-20, K1): a trait's key names the namespace its mod keys
+/// things in, so `base-standins` (`namespace = "base"`)'s trait is
+/// `base::Freezable`, not `base-standins::Freezable`: 9 bytes fewer for each copy
+/// of the key a mod's component holds (a section's length may lose a byte too). The
+/// nova 17 fewer, the belt 18, the beltworks 9
+/// (37,626 / 28,439, 27,855 / 20,501, 35,004 / 26,544 before); every other mod is
+/// byte for byte as it was.
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (37_626, 28_439)),
-    ("patina-belt", (27_855, 20_501)),
+    ("patina-nova", (37_609, 28_422)),
+    ("patina-belt", (27_837, 20_483)),
     ("patina-grapple", (28_778, 21_833)),
     ("patina-towers", (74_248, 60_777)),
     ("patina-coin", (33_365, 24_862)),
     ("patina-auction", (54_654, 44_023)),
-    ("patina-beltworks", (35_004, 26_544)),
+    ("patina-beltworks", (34_995, 26_535)),
 ];
 
 /// The mods gated rather than pinned: at most these bytes (component, shipped). Batch
