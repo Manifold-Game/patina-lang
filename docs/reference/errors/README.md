@@ -51,6 +51,8 @@ under.
 | [P0223](p02.md#p0223-a-component-needs-a-dependencys-component) | error | A component needs a dependency's component | `patina-sema/items.rs` |
 | [P0224](p02.md#p0224-a-function-is-named-without-a-call-or-a-string-is-used-wrongly) | error | A function is named without a call, or a string is used wrongly | `patina-sema/check.rs` |
 | [P0225](p02.md#p0225-a-parameters-keyword-label-has-no-name-for-the-body) | error | A parameter's keyword label has no name for the body | `patina-sema/items.rs` |
+| [P0226](p02.md#p0226-a-value-the-engine-is-only-told-is-read) | error | A value the engine is only told is read | `patina-sema/check.rs` |
+| [P0227](p02.md#p0227-a-value-the-engine-is-only-told-is-changed-with-) | error | A value the engine is only told is changed with `+=` | `patina-sema/check.rs` |
 | [P0301](p03.md#p0301-the-value-is-not-the-type-wanted) | error | The value is not the type wanted | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0302](p03.md#p0302-a-number-or-time-of-day-is-out-of-range) | error | A number or time of day is out of range | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0303](p03.md#p0303-a-let-keeps-a-call-that-gives-nothing) | error | A `let` keeps a call that gives nothing | `patina-sema/check.rs` |
@@ -119,6 +121,7 @@ under.
 | [P0441](p04.md#p0441-code-that-computes-only-reads-entity) | error | Code that computes only reads `entity` | `patina-sema/check.rs` |
 | [P0443](p04.md#p0443-a-pub-traits-function-takes-or-gives-what-cant-cross-between-mods) | error | A `pub` trait's function takes or gives what can't cross between mods | `patina-sema/prelude.rs` |
 | [P0444](p04.md#p0444-acts-on-a-function-that-offers-no-acting-trait-function) | error | `acts` on a function that offers no acting trait function | `patina-sema/items.rs` |
+| [P0450](p04.md#p0450-the-type-a-block-is-read-as-is-not-written-out) | error | The type a block is read as is not written out | `patina-sema/check.rs` |
 | [P0451](p04.md#p0451-a-components-timer-has--or-chance) | error | A component's timer has `~` or `chance:` | `patina-sema/items.rs` |
 | [P0452](p04.md#p0452-a-word-stands-before-block) | error | A word stands before `block` | `patina-sema/blocks.rs` |
 | [P0453](p04.md#p0453-a-block-has-no-definition) | error | A block has no definition | `patina-sema/blocks.rs` |
@@ -166,6 +169,8 @@ under.
 | [P0495](p04.md#p0495-a-case-sums-two-values) | error | A case sums two values | `patina-sema/prelude.rs` |
 | [P0496](p04.md#p0496-sum-is-not-on-an-enum-cases-value) | error | `sum` is not on an enum case's value | `patina-sema/items.rs` |
 | [P0497](p04.md#p0497-an-event-carries-two-values-whose-cases-sum) | error | An event carries two values whose cases sum | `patina-sema/items.rs` |
+| [P0498](p04.md#p0498-code-changes-a-broken-block) | error | Code changes a broken block | `patina-sema/check.rs` |
+| [P0499](p04.md#p0499-a-block-is-read-as-a-type-with-no-definition-known) | error | A block is read as a type with no definition known | `patina-sema/check.rs` |
 | [P0501](p05.md#p0501-the-event-a-handler-names-doesnt-exist) | error | The event a handler names doesn't exist | `patina-sema/items.rs` |
 | [P0502](p05.md#p0502-a-handler-names-more-values-than-its-event-gives) | error | A handler names more values than its event gives | `patina-sema/items.rs` |
 | [P0503](p05.md#p0503-a-handlers-value-is-given-a-type-the-event-doesnt-give) | error | A handler's value is given a type the event doesn't give | `patina-sema/items.rs` |
@@ -241,6 +246,7 @@ under.
 | [P0817](p08.md#p0817-two-waiting-functions-or-two-waits-got-one-id) | error | Two waiting functions, or two waits, got one id | `patina-db/lib.rs` |
 | [P0818](p08.md#p0818-a-traits-function-waits) | error | A trait's function waits | `patina-sema/items.rs` |
 | [P0819](p08.md#p0819-a-loop-over-entities-or-a-map-waits-inside-it) | error | A loop over entities or a map waits inside it | `patina-sema/check.rs` |
+| [P0820](p08.md#p0820-a-wait-for-an-event-this-compiler-doesnt-wait-for) | error | A wait for an event this compiler doesn't wait for | `patina-sema/check.rs` |
 | [P0821](p08.md#p0821-a-loop-never-waits-and-never-ends) | error | A loop never waits and never ends | `patina-sema/check.rs` |
 | [P0822](p08.md#p0822-a-closure-waits) | error | A closure waits | `patina-sema/check.rs` |
 | [P0830](p08.md#p0830-only-a-press-a-release-or-a-motions-end-can-be-predicted) | error | Only a press, a release or a motion's end can be predicted | `patina-sema/items.rs` |

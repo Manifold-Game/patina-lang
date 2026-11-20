@@ -7377,7 +7377,7 @@ impl Cx<'_> {
             let at = value.range();
             self.report(diag(|| {
                 Diagnostic::error(
-                    "P0490",
+                    "P0450",
                     at,
                     "the type a block is read as is written out here, so its properties are known: `as: @base:farmland`",
                 )
@@ -12348,7 +12348,7 @@ impl Cx<'_> {
                         if full != "PathFollower.arrived" {
                             self.report(diag(|| {
                                 Diagnostic::error(
-                                    "P0811",
+                                    "P0820",
                                     range,
                                     format!("waiting for `{full}` isn't built in this compiler: of the host's events, only `PathFollower.arrived` is waited on"),
                                 )
@@ -12405,7 +12405,7 @@ impl Cx<'_> {
             let name = c.name.clone();
             self.report(diag(|| {
                 Diagnostic::error(
-                    "P0811",
+                    "P0820",
                     range,
                     format!("waiting for an event of `{name}`, another mod's component, isn't built in this compiler"),
                 )
@@ -12416,7 +12416,7 @@ impl Cx<'_> {
         if me.is_block() {
             self.report(diag(|| {
                 Diagnostic::error(
-                    "P0811",
+                    "P0820",
                     range,
                     "a block's code can't wait for an event: a block is no entity the event is about",
                 )

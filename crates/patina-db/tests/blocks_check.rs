@@ -661,7 +661,7 @@ fn what_a_block_read_as_a_type_refuses() {
         ),
         (
             "let k = @m:pot\n        let p = world.block_at(block.position.below, as: k) ?? return",
-            "P0490",
+            "P0450",
             "the type a block is read as is written out here",
         ),
     ] {

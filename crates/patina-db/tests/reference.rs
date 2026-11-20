@@ -393,7 +393,11 @@ fn raised() -> BTreeMap<String, (&'static str, BTreeSet<String>)> {
                     continue;
                 }
                 let name = lit[..5].to_string();
-                let before = &code[at.saturating_sub(300)..at];
+                let mut from = at.saturating_sub(300);
+                while !code.is_char_boundary(from) {
+                    from += 1;
+                }
+                let before = &code[from..at];
                 let statement = &before[before.rfind([';', '{', '}']).map_or(0, |i| i + 1)..];
                 let warning = statement.contains("Diagnostic::warning");
                 let entry = out.entry(name).or_insert(("error", BTreeSet::new()));
