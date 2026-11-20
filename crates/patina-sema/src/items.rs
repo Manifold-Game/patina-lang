@@ -302,6 +302,42 @@ pub struct SettingSig {
     /// placed thing carrying it, whose events a handler may hear
     /// (`on lever.pressed`) [T7]. Set by [`placed_things`].
     pub carries: bool,
+    /// A range as its type (`0.0..0.2`, `0..100 step 5`): a slider's ends and its
+    /// notches, in canonical units [E6].
+    pub range: Option<SettingRange>,
+}
+
+/// A setting's range [E6]: inclusive ends and the notches values snap to, counted
+/// from the low end. Each is a constant of the setting's type (an int for a
+/// whole-number range, a float in canonical units otherwise).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SettingRange {
+    pub low: Const,
+    pub high: Const,
+    pub step: Option<Const>,
+    /// Where it is written, and as written: `0..100 step 5`.
+    pub at: TextRange,
+    pub text: String,
+}
+
+impl SettingRange {
+    /// The ends and the step as numbers, in canonical units.
+    pub fn bounds(&self) -> (f64, f64, Option<f64>) {
+        (
+            const_number(&self.low).unwrap_or(0.0),
+            const_number(&self.high).unwrap_or(0.0),
+            self.step.as_ref().and_then(const_number),
+        )
+    }
+}
+
+/// An int or a float constant as a number.
+pub fn const_number(c: &Const) -> Option<f64> {
+    match c {
+        Const::Int(n) => Some(*n as f64),
+        Const::Float(b) => Some(f64::from_bits(*b)),
+        _ => None,
+    }
 }
 
 /// `needs hinge: Hinge`.
@@ -542,13 +578,20 @@ pub enum Holder {
     /// which its code names `block`. It has no state of its own: its properties
     /// are its definition's [B2].
     Block,
+    /// A brush [E1]: editor code that paints the world. Its settings are the
+    /// stroke's options; it keeps no state and runs on no entity.
+    Brush,
+    /// A gizmo for a component [E1, E5]: editor code that draws handles on every
+    /// entity with the component. Its code reads the component's settings and vars
+    /// and its entity; it changes nothing but a setting, by a handle's drag.
+    Gizmo,
 }
 
 impl Holder {
     /// The type of `self` in the holder's functions, if they have one.
     pub fn self_ty(self) -> Option<Ty> {
         match self {
-            Holder::Component | Holder::Block => None,
+            Holder::Component | Holder::Block | Holder::Brush | Holder::Gizmo => None,
             Holder::Struct(t) | Holder::Extend(t) => Some(t),
         }
     }
@@ -599,6 +642,10 @@ pub struct ComponentSig {
     /// its `pub` functions' signatures, which the mod's code calls on another
     /// entity through the host (X4). None for the mod's own.
     pub foreign: Option<String>,
+    /// A gizmo's component, as written (`Hinge` of `gizmo for Hinge`) [E5]. Its
+    /// settings and vars are the gizmo's to read, copied in for the whole mod by
+    /// [`crate::editor::gizmo_targets`]. None for anything else.
+    pub gizmo_for: Option<(String, TextRange)>,
 }
 
 impl ComponentSig {
@@ -609,6 +656,18 @@ impl ComponentSig {
     /// A block type's behaviour [B1].
     pub fn is_block(&self) -> bool {
         self.holder == Holder::Block
+    }
+    /// A brush [E1].
+    pub fn is_brush(&self) -> bool {
+        self.holder == Holder::Brush
+    }
+    /// A gizmo for a component [E5].
+    pub fn is_gizmo(&self) -> bool {
+        self.holder == Holder::Gizmo
+    }
+    /// Editor code: a brush or a gizmo [E1]. It runs in the editor only.
+    pub fn is_editor(&self) -> bool {
+        self.is_brush() || self.is_gizmo()
     }
     /// What the engine runs: a component or a block, each with handlers and an
     /// offer table of its own.
@@ -1364,15 +1423,46 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             public: a.is_pub(),
         });
     }
-    // Components, and blocks [B1]: a block is read as a component is, and what a
-    // block may not have is said where it is written.
+    // Components, blocks [B1], brushes and gizmos [E1, E5]: each is read as a
+    // component is, and what one may not have is said where it is written.
     struct Runs<'t> {
         name: Option<&'t SyntaxToken>,
         traits: Vec<&'t SyntaxToken>,
         members: Vec<Member<'t>>,
         client: Option<TextRange>,
         block: Option<ast::BlockItem<'t>>,
+        holder: Holder,
+        /// A gizmo's component, as written, and where.
+        gizmo_for: Option<(String, TextRange)>,
+        /// The `brush` or `gizmo` word, where what is said of the item points.
+        keyword: Option<TextRange>,
         public: bool,
+    }
+    let editor_word = |modifier: Option<&SyntaxToken>, word: &str, diags: &mut Vec<Diagnostic>| {
+        if let Some(m) = modifier {
+            diags.push(
+                Diagnostic::error(
+                    "P0930",
+                    m.range,
+                    format!("a `{word}` is editor code: it takes no `{}`", m.text),
+                )
+                .help("editor code runs in the editor only, for players with the editor permission")
+                .fix(format!("Remove {}", m.text), m.range, String::new()),
+            );
+        }
+    };
+    for b in sf.brushes() {
+        editor_word(b.modifier(), "brush", &mut out.diagnostics);
+        if let Some(t) = b.traits().first() {
+            out.diagnostics.push(Diagnostic::error(
+                "P0931",
+                t.range,
+                "a brush offers no traits: its code runs in the editor, on no entity",
+            ));
+        }
+    }
+    for g in sf.gizmos() {
+        editor_word(g.modifier(), "gizmo", &mut out.diagnostics);
     }
     let runs = sf
         .components()
@@ -1382,6 +1472,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             members: c.members().collect(),
             client: c.client().map(|t| t.range),
             block: None,
+            holder: Holder::Component,
+            gizmo_for: None,
+            keyword: None,
             public: c.syntax().tokens().next().is_some_and(|t| t.text == "pub"),
         })
         .chain(sf.blocks().map(|b| Runs {
@@ -1390,27 +1483,69 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             members: b.members().collect(),
             client: None,
             block: Some(b),
+            holder: Holder::Block,
+            gizmo_for: None,
+            keyword: None,
             public: false,
+        }))
+        .chain(sf.brushes().map(|b| Runs {
+            name: b.name(),
+            traits: Vec::new(),
+            members: b.members().collect(),
+            client: None,
+            block: None,
+            holder: Holder::Brush,
+            gizmo_for: None,
+            keyword: b.keyword().map(|t| t.range),
+            public: false,
+        }))
+        .chain(sf.gizmos().filter_map(|g| {
+            // `gizmo for Hinge`: a type the parser read, else nothing to check.
+            let target = g.target()?;
+            if let Some(q) = target.qualifier() {
+                out.diagnostics.push(Diagnostic::error(
+                    "P0945",
+                    q.range,
+                    "a gizmo for another mod's component isn't built in this compiler yet",
+                ));
+                return None;
+            }
+            let t = target.name()?;
+            Some(Runs {
+                name: Some(t),
+                traits: Vec::new(),
+                members: g.members().collect(),
+                client: None,
+                block: None,
+                holder: Holder::Gizmo,
+                gizmo_for: Some((t.text.clone(), t.range)),
+                keyword: g.keyword().map(|k| k.range),
+                public: false,
+            })
         }))
         .collect::<Vec<_>>();
     for comp in runs {
         let Some(name) = comp.name else { continue };
-        let holder = if comp.block.is_some() {
-            Holder::Block
-        } else {
-            Holder::Component
+        let holder = comp.holder;
+        // A gizmo is named for its component: `gizmo for Hinge`, a name no type
+        // or value can have.
+        let sig_name = match &comp.gizmo_for {
+            Some((target, _)) => format!("gizmo for {target}"),
+            None => {
+                type_name_check(
+                    match holder {
+                        Holder::Block => "block",
+                        Holder::Brush => "brush",
+                        _ => "component",
+                    },
+                    name,
+                    &mut out.diagnostics,
+                );
+                name.text.clone()
+            }
         };
-        type_name_check(
-            if comp.block.is_some() {
-                "block"
-            } else {
-                "component"
-            },
-            name,
-            &mut out.diagnostics,
-        );
         let mut sig = ComponentSig {
-            name: name.text.clone(),
+            name: sig_name,
             name_range: name.range,
             file: file.to_string(),
             vars: Vec::new(),
@@ -1430,6 +1565,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             hooks: Vec::new(),
             public: comp.public,
             foreign: None,
+            gizmo_for: comp.gizmo_for.clone(),
         };
         // What it says it offers [X3]. A trait's events are the offerer's own.
         for t in comp.traits.iter().copied() {
@@ -1491,6 +1627,20 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 continue;
             }
             match *member {
+                // Editor code keeps nothing and runs on no entity of its own: a
+                // brush has settings (its stroke's options), `on stroke`, `fn cell`
+                // and functions; a gizmo `on draw` and functions, and reads its
+                // component's settings and vars [E1 to E6].
+                Member::Var(_) | Member::Needs(_) | Member::Event(_) | Member::Upgrade(_)
+                    if sig.is_editor() =>
+                {
+                    out.diagnostics
+                        .push(editor_member(&sig, *member, comp.keyword));
+                }
+                Member::Setting(_) if sig.is_gizmo() => {
+                    out.diagnostics
+                        .push(editor_member(&sig, *member, comp.keyword));
+                }
                 // A block's state is its definition's [B2]; a block component (B3)
                 // is not built.
                 Member::Var(v) if sig.is_block() => {
@@ -1531,6 +1681,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         with: Vec::new(),
                         named: None,
                         carries: false,
+                        range: None,
                     })),
                 },
                 Member::Needs(n) => {
@@ -1707,7 +1858,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         // A handler whose code waits runs as a task its event starts:
                         // its body is a function of its own, which waits like any
                         // other [M2; decided under the owner's delegation, 2026-11-11].
+                        // Editor code never waits (P0951): its handlers run at once.
                         if hs.predicted.is_none()
+                            && !sig.is_editor()
                             && let Some(body) = h.body()
                         {
                             let (waits_itself, calls) = body_calls(body.syntax());
@@ -1957,6 +2110,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             hooks: Vec::new(),
             public: false,
             foreign: None,
+            gizmo_for: None,
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
         let mut named: Vec<(String, TextRange)> = members
@@ -2057,8 +2211,12 @@ pub fn check_mod(
     out.extend(carried_fields(prelude));
     out.extend(needs_and_events(prelude, components));
     // A type's functions have one name each, whichever block or file adds them: a
-    // struct's own and those each `extend` of it adds.
-    let holders: Vec<&ComponentSig> = components.iter().filter(|c| !c.runs()).collect();
+    // struct's own and those each `extend` of it adds. A brush's and a gizmo's are
+    // their own, as a component's are: each brush has its `cell` [rung 16].
+    let holders: Vec<&ComponentSig> = components
+        .iter()
+        .filter(|c| !c.runs() && c.holder.self_ty().is_some())
+        .collect();
     for (i, later) in holders.iter().enumerate() {
         for f in &later.fns {
             let first = holders[..i].iter().find_map(|h| {
@@ -3601,7 +3759,15 @@ fn setting_sig(
     let name = s.name()?;
     lower_name_check(name, diags);
     let mut named: Option<(String, TextRange)> = None;
+    let mut range: Option<SettingRange> = None;
     let declared = s.ty().and_then(|t| {
+        // `let density: 0.0..0.2 = 0.02`: a slider's ends, `0..100 step 5` its
+        // notches [E6].
+        if let Some(r) = t.range_type() {
+            let (read, ty) = range_type(r, cx, diags)?;
+            range = Some(read);
+            return Some(ty);
+        }
         // `let liked: [Item] = […]`: a list of written-out values [T3].
         if t.is_list() {
             return list_setting_type(t, cx, diags);
@@ -3687,6 +3853,7 @@ fn setting_sig(
             with,
             named,
             carries: false,
+            range: None,
         });
     }
     let Some(e) = s.init() else {
@@ -3700,6 +3867,11 @@ fn setting_sig(
         );
         return None;
     };
+    // A range type that could not be read is said once: its default is not read
+    // against it.
+    if declared.is_none() && s.ty().is_some_and(|t| t.range_type().is_some()) {
+        return None;
+    }
     let (init, ty, plain) = setting_value(e, declared, cx, diags)?;
     let (init, ty) = match declared {
         None => (init, ty),
@@ -3720,22 +3892,270 @@ fn setting_sig(
             }
         },
     };
+    let init_text = cx
+        .src
+        .get(e.range().start as usize..e.range().end as usize)
+        .unwrap_or_default()
+        .to_string();
+    if let Some(r) = &range {
+        default_in_range(r, &init, &init_text, e.range(), &name.text, diags);
+    }
     Some(SettingSig {
         name: name.text.clone(),
         name_range: name.range,
         ty,
         init,
         init_range: e.range(),
-        init_text: cx
-            .src
-            .get(e.range().start as usize..e.range().end as usize)
-            .unwrap_or_default()
-            .to_string(),
-        plain_number: plain,
+        init_text,
+        // The range says the unit: a plain range is plain numbers on purpose.
+        plain_number: plain && range.is_none(),
         tooltip: tooltip(cx.src, s.syntax()),
         with,
         named: None,
         carries: false,
+        range,
+    })
+}
+
+/// The kinds of number a range may be of: what the inspector's number control
+/// takes [E6].
+fn range_kind(ty: Ty) -> bool {
+    matches!(
+        ty,
+        Ty::Int | Ty::Float | Ty::Angle | Ty::Distance | Ty::Time
+    )
+}
+
+/// A setting's range type, read: its ends and step as constants of one kind of
+/// number, the low end first and the step above zero [E6]. `None` when it is
+/// refused (reported).
+fn range_type(
+    r: ast::RangeType<'_>,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<(SettingRange, Ty)> {
+    let text = cx
+        .src
+        .get(r.range().start as usize..r.range().end as usize)
+        .unwrap_or_default()
+        .to_string();
+    // A missing end is the parser's error already.
+    let (low_e, high_e) = (r.low()?, r.high()?);
+    let end = |e: ast::Expr<'_>, diags: &mut Vec<Diagnostic>| -> Option<(Const, Ty)> {
+        match written(e, None, cx.prelude, diags) {
+            Written::Value(c, ty, _) if range_kind(ty) => Some((c, ty)),
+            Written::Reported => None,
+            _ => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0934",
+                        e.range(),
+                        "a range's ends are numbers written out: plain, or a distance, an angle or a time",
+                    )
+                    .help("`1..8`, `0.0..0.2`, `1m..30m`, `0deg..360deg`"),
+                );
+                None
+            }
+        }
+    };
+    let low = end(low_e, diags);
+    let high = end(high_e, diags);
+    let ((low, low_ty), (high, high_ty)) = (low?, high?);
+    let ty = if low_ty == high_ty {
+        low_ty
+    } else if matches!(
+        (low_ty, high_ty),
+        (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)
+    ) {
+        // `0..0.2`: one end whole, the other not. A whole-number range holds whole
+        // numbers only, so say which this is.
+        let (whole, at) = if low_ty == Ty::Int {
+            (low_e, low_e.range())
+        } else {
+            (high_e, high_e.range())
+        };
+        let written = whole.0.text();
+        diags.push(
+            Diagnostic::error(
+                "P0935",
+                at,
+                format!("`{text}` mixes a whole number and a decimal: a whole-number range holds whole numbers only"),
+            )
+            .help(format!("for decimals write both ends as decimals: `{written}.0`"))
+            .fix(format!("Write {written}.0"), at, format!("{written}.0")),
+        );
+        return None;
+    } else {
+        diags.push(Diagnostic::error(
+            "P0935",
+            r.range(),
+            format!(
+                "`{text}` goes from {} to {}: write both ends as the same kind of number",
+                a_type(cx.prelude, low_ty),
+                a_type(cx.prelude, high_ty)
+            ),
+        ));
+        return None;
+    };
+    let (lo, hi) = (const_number(&low)?, const_number(&high)?);
+    if lo >= hi {
+        let (lt, ht) = (low_e.0.text(), high_e.0.text());
+        let mut d = Diagnostic::error(
+            "P0936",
+            r.range(),
+            format!("a range runs from its low end up to its high end, and `{text}` doesn't"),
+        );
+        if lo > hi {
+            d = d.fix(
+                format!("Write {ht}..{lt}"),
+                TextRange::new(low_e.range().start, high_e.range().end),
+                format!("{ht}..{lt}"),
+            );
+        }
+        diags.push(d);
+        return None;
+    }
+    let step = match r.step() {
+        None => None,
+        Some(step_e) => {
+            let (c, sty) = end(step_e, diags)?;
+            let Some((c, _)) = fit(c, sty, ty) else {
+                diags.push(Diagnostic::error(
+                    "P0935",
+                    step_e.range(),
+                    format!(
+                        "the range is {}, so its step is too, and this is {}",
+                        a_type(cx.prelude, ty),
+                        a_type(cx.prelude, sty)
+                    ),
+                ));
+                return None;
+            };
+            if const_number(&c).is_none_or(|v| v <= 0.0) {
+                diags.push(Diagnostic::error(
+                    "P0937",
+                    step_e.range(),
+                    "a step is more than zero: the notches go up from the low end",
+                ));
+                return None;
+            }
+            Some(c)
+        }
+    };
+    Some((
+        SettingRange {
+            low,
+            high,
+            step,
+            at: r.range(),
+            text,
+        },
+        ty,
+    ))
+}
+
+/// The default sits inside its range and, with a step, on a notch [E6]: `let size:
+/// 0..100 step 5 = 22` is an error, with the notches either side as fixes.
+fn default_in_range(
+    r: &SettingRange,
+    init: &Const,
+    init_text: &str,
+    at: TextRange,
+    name: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let Some(v) = const_number(init) else { return };
+    let (lo, hi, step) = r.bounds();
+    let range = &r.text;
+    if v < lo || v > hi {
+        diags.push(
+            Diagnostic::error(
+                "P0938",
+                at,
+                format!("`{name}` starts at `{init_text}`, outside its range `{range}`"),
+            )
+            .help("a setting stays inside its range: the inspector's slider goes from one end to the other"),
+        );
+        return;
+    }
+    let Some(step) = step else { return };
+    let k = (v - lo) / step;
+    if (k - k.round()).abs() <= 1e-9 * k.abs().max(1.0) {
+        return;
+    }
+    let below = lo + k.floor() * step;
+    // The notch above, unless the range ends before it.
+    let above = Some(lo + k.ceil() * step).filter(|a| *a <= hi + 1e-9 * hi.abs().max(1.0));
+    let mut d = Diagnostic::error(
+        "P0939",
+        at,
+        format!("`{init_text}` isn't a step of `{range}`"),
+    );
+    match written_as(init_text, v) {
+        Some(show) => {
+            let b = show(below);
+            match above.map(&show) {
+                Some(a) => {
+                    d = d
+                        .help(format!(
+                            "values snap to the steps, and the default starts on one: the nearest are `{b}` and `{a}`"
+                        ))
+                        .fix(format!("Use {b}"), at, b.clone())
+                        .fix(format!("Use {a}"), at, a);
+                }
+                None => {
+                    d = d
+                        .help(format!(
+                            "values snap to the steps, and the default starts on one: the nearest is `{b}`"
+                        ))
+                        .fix(format!("Use {b}"), at, b.clone());
+                }
+            }
+        }
+        None => {
+            d = d.help("values snap to the steps, and the default starts on one");
+        }
+    }
+    diags.push(d);
+}
+
+/// How to write a canonical value in the unit `text` (a default as written) uses:
+/// `22` gives `20`, `0.3` gives `0.25`, `20deg` gives `15deg`. `None` when the unit's
+/// scale can't be told from `text` (a `0` with a unit).
+fn written_as(text: &str, canonical: f64) -> Option<impl Fn(f64) -> String> {
+    let t = text.trim();
+    let digits = t
+        .char_indices()
+        .take_while(|(_, c)| c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))
+        .last()
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let (number, unit) = t.split_at(digits);
+    let n: f64 = number.replace('_', "").parse().ok()?;
+    let decimal = number.contains('.');
+    let scale = if unit.is_empty() {
+        1.0
+    } else if n != 0.0 {
+        canonical / n
+    } else {
+        return None;
+    };
+    let unit = unit.to_string();
+    Some(move |v: f64| {
+        let x = v / scale;
+        let rounded = (x * 1e6).round() / 1e6;
+        let mut s = if rounded.fract() == 0.0 && !decimal {
+            format!("{}", rounded as i64)
+        } else {
+            let s = format!("{rounded:.6}");
+            let s = s.trim_end_matches('0');
+            if s.ends_with('.') {
+                format!("{s}0")
+            } else {
+                s.to_string()
+            }
+        };
+        s.push_str(&unit);
+        s
     })
 }
 
@@ -4151,6 +4571,19 @@ pub fn written_type(
     if !mod_known(prelude, t, diags) {
         return Some(Ty::Error);
     }
+    // `0..100 step 5` is what a setting may hold: a slider's ends [E6]. Anywhere
+    // else a value of it is a number.
+    if let Some(r) = t.range_type() {
+        diags.push(
+            Diagnostic::error(
+                "P0933",
+                r.range(),
+                "a range is a setting's type: it gives the inspector a slider",
+            )
+            .help("here, write the type its values have: `int`, `float`, `distance` or `angle`"),
+        );
+        return Some(Ty::Error);
+    }
     let tn = t.name()?;
     let found = prelude.ty(&tn.text).or_else(|| {
         amounts
@@ -4515,6 +4948,51 @@ fn handler_sig(
 ) -> Option<HandlerSig> {
     let component = &sig.name;
     let prelude = cx.prelude;
+    // Editor code hears its own event, and only that; no other code hears either
+    // [E2, E5].
+    let own = match sig.holder {
+        Holder::Brush => Some("stroke"),
+        Holder::Gizmo => Some("draw"),
+        _ => None,
+    };
+    let heard: Vec<&str> = h.event().iter().map(|t| t.text.as_str()).collect();
+    let heard = heard.join(".");
+    if let Some(own) = own
+        && (h.request().is_some() || heard != own)
+    {
+        let what = if sig.is_brush() { "a brush" } else { "a gizmo" };
+        let mut d = Diagnostic::error(
+            "P0941",
+            h.event_range(),
+            format!("{what} hears only `on {own}`"),
+        );
+        d = if sig.is_brush() {
+            d.help("`on stroke(area: BrushArea)` runs while you hover, for the preview, and once more when you let go")
+        } else {
+            d.help("`on draw(selected: bool)` runs each editor frame for every entity with the component")
+        };
+        diags.push(d);
+        return None;
+    }
+    if own.is_none() && (heard == "stroke" || heard == "draw") && h.request().is_none() {
+        diags.push(
+            Diagnostic::error(
+                "P0942",
+                h.event_range(),
+                if heard == "stroke" {
+                    "`stroke` is a brush's: a component's code runs in the game"
+                } else {
+                    "`draw` is a gizmo's: a component's code runs in the game"
+                },
+            )
+            .help(if heard == "stroke" {
+                "write it in a `brush`, which paints the world in the editor"
+            } else {
+                "write it in a `gizmo for` the component, which draws handles in the editor"
+            }),
+        );
+        return None;
+    }
     if let Some(name) = h.request() {
         if sig.is_block() {
             diags.push(Diagnostic::error(
@@ -5211,4 +5689,37 @@ fn distance(a: &str, b: &str) -> usize {
         }
     }
     row[b.len()]
+}
+
+/// A member editor code can't have [E1 to E6]: said at its first word.
+fn editor_member(sig: &ComponentSig, member: Member<'_>, keyword: Option<TextRange>) -> Diagnostic {
+    let (word, at) = match member {
+        Member::Var(v) => ("var", v.syntax().tokens().next().map(|t| t.range)),
+        Member::Setting(x) => ("let", x.syntax().tokens().next().map(|t| t.range)),
+        Member::Needs(n) => ("needs", n.syntax().token_text("needs").map(|t| t.range)),
+        Member::Event(e) => ("event", e.syntax().token_text("event").map(|t| t.range)),
+        Member::Upgrade(u) => ("upgrade", u.keyword().map(|t| t.range)),
+        Member::Fn(f) => ("fn", f.syntax().token_text("fn").map(|t| t.range)),
+        Member::Handler(h) => ("on", h.keyword().map(|t| t.range)),
+    };
+    let at = at.or(keyword).unwrap_or(sig.name_range);
+    let d = Diagnostic::error(
+        "P0940",
+        at,
+        if sig.is_brush() {
+            format!(
+                "a brush has no `{word}`: it keeps nothing between strokes and runs on no entity"
+            )
+        } else {
+            format!(
+                "`{}` has no `{word}` of its own: it reads its component's",
+                sig.name
+            )
+        },
+    );
+    if sig.is_brush() {
+        d.help("a brush has settings (its options in Tool Options), `on stroke`, `fn cell` and functions")
+    } else {
+        d.help("a gizmo has `on draw` and functions; its handles set the component's settings")
+    }
 }

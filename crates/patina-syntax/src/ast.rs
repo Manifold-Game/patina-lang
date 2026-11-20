@@ -27,6 +27,9 @@ macro_rules! view {
 view!(SourceFile, SourceFile);
 view!(Component, Component);
 view!(BlockItem, BlockItem);
+view!(BrushItem, BrushItem);
+view!(GizmoItem, GizmoItem);
+view!(RangeType, RangeType);
 view!(VarMember, VarMember);
 view!(UpgradeMember, UpgradeMember);
 view!(SettingMember, SettingMember);
@@ -78,6 +81,14 @@ impl<'a> SourceFile<'a> {
     /// `block Nightbloom { … }` [B1].
     pub fn blocks(self) -> impl Iterator<Item = BlockItem<'a>> {
         self.0.nodes().filter_map(BlockItem::cast)
+    }
+    /// `brush ScatterTrees { … }` [E1].
+    pub fn brushes(self) -> impl Iterator<Item = BrushItem<'a>> {
+        self.0.nodes().filter_map(BrushItem::cast)
+    }
+    /// `gizmo for Hinge { … }` [E5].
+    pub fn gizmos(self) -> impl Iterator<Item = GizmoItem<'a>> {
+        self.0.nodes().filter_map(GizmoItem::cast)
     }
     pub fn enums(self) -> impl Iterator<Item = EnumItem<'a>> {
         self.0.nodes().filter_map(EnumItem::cast)
@@ -659,6 +670,74 @@ impl<'a> BlockItem<'a> {
     }
 }
 
+impl<'a> BrushItem<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    /// The `brush` word, where what is said of the item as a whole points.
+    pub fn keyword(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("brush")
+    }
+    /// A word written before `brush` (`pub`, `client`), which a brush can't take.
+    pub fn modifier(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .tokens()
+            .take_while(|t| t.text != "brush")
+            .find(|t| t.kind == K::Ident)
+    }
+    /// Traits after its name, which a brush can't offer.
+    pub fn traits(self) -> Vec<&'a SyntaxToken> {
+        trait_names(self.0)
+    }
+    /// Its members, read as a component's are: the checker says which a brush may
+    /// have (settings, `on stroke`, `fn cell`, `fn mask` and its own functions) [E2, E3].
+    pub fn members(self) -> impl Iterator<Item = Member<'a>> {
+        members_of(self.0)
+    }
+}
+
+impl<'a> GizmoItem<'a> {
+    /// The component it is for: `Hinge` of `gizmo for Hinge`.
+    pub fn target(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast)
+    }
+    /// The `gizmo` word, where what is said of the item as a whole points.
+    pub fn keyword(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("gizmo")
+    }
+    /// A word written before `gizmo` (`pub`, `client`), which a gizmo can't take.
+    pub fn modifier(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .tokens()
+            .take_while(|t| t.text != "gizmo")
+            .find(|t| t.kind == K::Ident)
+    }
+    /// Its members, read as a component's are: the checker says which a gizmo may
+    /// have (`on draw` and its own functions) [E5].
+    pub fn members(self) -> impl Iterator<Item = Member<'a>> {
+        members_of(self.0)
+    }
+}
+
+impl<'a> RangeType<'a> {
+    /// The low end: `0.0` of `0.0..0.2`.
+    pub fn low(self) -> Option<Expr<'a>> {
+        self.0.nodes().filter_map(Expr::cast).next()
+    }
+    /// The high end: `0.2` of `0.0..0.2`.
+    pub fn high(self) -> Option<Expr<'a>> {
+        self.0.nodes().filter_map(Expr::cast).nth(1)
+    }
+    /// The notches: `5` of `0..100 step 5` [E6].
+    pub fn step(self) -> Option<Expr<'a>> {
+        self.0.node(K::StepClause)?.nodes().find_map(Expr::cast)
+    }
+    /// The `step` word.
+    pub fn step_keyword(self) -> Option<&'a SyntaxToken> {
+        self.0.node(K::StepClause)?.token_text("step")
+    }
+}
+
 /// `sync`, `sync(owner)`: who sees a var [C4].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyncSpec {
@@ -855,6 +934,10 @@ impl<'a> TypeRef<'a> {
     }
     pub fn optional(self) -> bool {
         self.0.token_text("?").is_some()
+    }
+    /// A range as the type: `0.0..0.2`, `0..100 step 5` [E6].
+    pub fn range_type(self) -> Option<RangeType<'a>> {
+        self.0.nodes().find_map(RangeType::cast)
     }
     /// Whether this is `ref T`: the id of a `T` record in the same data [Q6].
     pub fn is_ref(self) -> bool {

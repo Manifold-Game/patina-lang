@@ -47,6 +47,68 @@ pub struct ModFolder {
     pub wasm: String,
 }
 
+/// The first line of the block of `mod.toml` the driver keeps: the extension points
+/// the mod's code extends [E1; rung 16].
+pub const EXTENDS_BEGIN: &str =
+    "# patina: the points this mod's code extends (`patina build` writes this block)";
+/// The block's last line.
+pub const EXTENDS_END: &str = "# patina: end of the points this mod's code extends";
+
+/// `mod.toml`'s text with the driver's block of `[[extends]]` as `extends` (each a
+/// point and the versions it implements) says: the block a build wrote before is
+/// dropped, and one is written at the end for each point the author's own
+/// `[[extends]]` doesn't name. A point the author names is theirs, as written.
+pub fn with_extends(text: &str, extends: &[patina_manifold::brushes::Extends]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut inside = false;
+    for line in text.split_inclusive('\n') {
+        let bare = line.trim_end();
+        if bare == EXTENDS_BEGIN {
+            inside = true;
+        } else if inside {
+            inside = bare != EXTENDS_END;
+        } else {
+            out.push_str(line);
+        }
+    }
+    let authored = |point: &str| {
+        out.lines().any(|l| {
+            l.split_once('=').is_some_and(|(k, v)| {
+                k.trim() == "point"
+                    && v.split('#').next().unwrap_or("").trim().trim_matches('"') == point
+            })
+        })
+    };
+    let ours: Vec<&patina_manifold::brushes::Extends> =
+        extends.iter().filter(|e| !authored(&e.point)).collect();
+    if ours.is_empty() {
+        return out;
+    }
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if !out.is_empty() && !out.ends_with("\n\n") {
+        out.push('\n');
+    }
+    out.push_str(EXTENDS_BEGIN);
+    out.push('\n');
+    for e in ours {
+        out.push_str(&format!(
+            "[[extends]]\npoint = \"{}\"\nversion = \"{}\"\n",
+            e.point, e.version
+        ));
+        if let Some(f) = e.fuel {
+            out.push_str(&format!(
+                "fuel = {{ base = {}, per_row = {} }}\n",
+                f.base, f.per_row
+            ));
+        }
+    }
+    out.push_str(EXTENDS_END);
+    out.push('\n');
+    out
+}
+
 /// `[package]`'s `id` and `wasm` from a `mod.toml`'s text.
 pub fn package_of_mod_toml(text: &str) -> (Option<String>, Option<String>) {
     let mut section = String::new();
@@ -164,7 +226,7 @@ pub trait Host {
     fn backend(&self) -> Result<Arc<Backend>, String>;
 }
 
-/// A Manifold checkout: the bundle is its contract's files
+/// A Manifold checkout: the bundle is its contract's files and its content list
 /// (`HostBundle::read_manifold_checkout`).
 pub struct EngineCheckout(pub PathBuf);
 
@@ -191,6 +253,7 @@ impl Host for EngineCheckout {
     fn stamp(&self) -> u64 {
         let mut h = DefaultHasher::new();
         Self::stamp_into(&self.0.join("crates/manifold-wasm-abi/wit"), &mut h);
+        Self::stamp_into(&self.0.join(patina_host::ENGINE_CONTENT_DIR), &mut h);
         let signatures = self.0.join("crates/manifold-contract/signatures.txt");
         if let Ok(meta) = std::fs::metadata(&signatures) {
             meta.len().hash(&mut h);
@@ -507,29 +570,45 @@ impl Session {
                 }
                 assets.extend(&file);
             }
-            // The mod's own block definitions [B2]: the files its
-            // `data/declarations/blocks.ron` lists under `assets/`, as the engine
-            // reads them. Its `block` scripts are typed from them.
-            if k == 0
-                && let Ok(Text::Utf8(list)) =
-                    reads.text(&dir.join("data").join("declarations").join("blocks.ron"))
+            // Its block definitions [B2]: the files its `data/declarations/blocks.ron`
+            // lists under `assets/`, as the engine reads them. The mod's own type its
+            // `block` scripts; another mod's are blocks its scripts name, as any
+            // other asset its data declares (a brush's `@base:stone`) [rung 16].
+            if let Ok(Text::Utf8(list)) =
+                reads.text(&dir.join("data").join("declarations").join("blocks.ron"))
             {
                 for file in patina_manifold::block_defs::declared(&list) {
                     let p = dir.join(&file);
                     match reads.text(&p) {
                         Ok(Text::Utf8(text)) => {
-                            if let Some(def) = patina_manifold::block_defs::read(&file, &text) {
+                            let Some(def) = patina_manifold::block_defs::read(&file, &text)
+                            else {
+                                continue;
+                            };
+                            if k == 0 {
                                 assets.add_block(def);
+                                continue;
                             }
+                            let entry = (def.key.clone(), "block".to_string());
+                            match &stranger {
+                                Some(id) => {
+                                    theirs.entry(entry).or_insert_with(|| id.clone());
+                                }
+                                None => {
+                                    known.insert(entry);
+                                }
+                            }
+                            assets.add("block", def.key);
                         }
-                        Ok(Text::Missing) => notes.push(format!(
+                        Ok(Text::Missing) if k == 0 => notes.push(format!(
                             "patina: warning: {} lists {file}, which is not there: its block's script has no definition",
                             shown(&dir.join("data/declarations/blocks.ron"))
                         )),
-                        Ok(Text::NotUtf8 { .. }) | Err(_) => notes.push(format!(
+                        Ok(Text::NotUtf8 { .. }) | Err(_) if k == 0 => notes.push(format!(
                             "patina: warning: {} could not be read: its block's script has no definition",
                             shown(&p)
                         )),
+                        _ => {}
                     }
                 }
             }
@@ -545,6 +624,16 @@ impl Session {
                 assets.extend(&listed);
             }
         }
+        // What the engine ships that a mod may name with no data of its own: its
+        // blocks, from its content list [rung 16].
+        let mut engine = patina_sema::Assets::default();
+        patina_manifold::assets::add_engine(&mut engine, &self.db.backend.bundle.engine_content);
+        known.extend(
+            engine
+                .iter()
+                .map(|(k, kind)| (k.to_string(), kind.to_string())),
+        );
+        assets.extend(&engine);
         for ((key, kind), id) in &theirs {
             if !known.contains(&(key.clone(), kind.clone())) {
                 assets.set_stranger(kind, key, id);
@@ -721,7 +810,11 @@ impl Session {
             if write {
                 // The ledger and the component as this build wrote them are what
                 // the next one would read of them.
-                for written in [self.ledger_path(), self.component_path()] {
+                for written in [
+                    self.ledger_path(),
+                    self.component_path(),
+                    self.m.dir.join("mod.toml"),
+                ] {
                     if self.record.contains_key(&written) {
                         let now = Mark::File(disk.stamp(&written));
                         self.record.insert(written, now);
@@ -754,9 +847,10 @@ impl Session {
     }
 
     /// Write the package of a build that compiled: the data the scripts declare,
-    /// the contract summary, then the component. In that order the engine's watch
-    /// (which follows the component) never reads a component whose summary is not
-    /// there yet. The shape ledger is a publish's to write (D09).
+    /// the contract summary, the points `mod.toml` says the code extends
+    /// ([`with_extends`]), then the component. In that order the engine's watch
+    /// (which follows the component) never reads a component whose summary or
+    /// manifest is not there yet. The shape ledger is a publish's to write (D09).
     fn write_package(&self, linked: &patina_manifold::Linked) -> Result<(), String> {
         // Data the scripts declare (`pub amount Coins` is an amount kind).
         for (rel, text) in &linked.data_files {
@@ -766,6 +860,14 @@ impl Session {
             &self.m.dir.join("contract.toml"),
             linked.contract_toml.as_bytes(),
         )?;
+        let manifest = self.m.dir.join("mod.toml");
+        let text = self
+            .disk
+            .read(&manifest)
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+            .ok_or_else(|| format!("{}: could not be read again", manifest.display()))?;
+        self.write(&manifest, with_extends(&text, &linked.extends).as_bytes())?;
         self.write(&self.component_path(), &self.packaged(linked)?)
     }
 

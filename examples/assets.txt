@@ -38,16 +38,18 @@ block base:grass
 block base:stone
 block base:sandstone
 block base:red_sandstone
-block base:liquid
-block base:air
 block base:oak_log
 block base:glass
 block game:nightbloom
+# A trait a block type has [B2]: a brush asks a block whether it has one [rung 16].
+trait base:liquid
+
+# Saved block structures a brush places, shipped with their mod [E4; rung 16, q5].
+blueprint game:oak_tall
+blueprint game:oak_small
+blueprint game:birch
 
 # Prefabs and creatures
-prefab game:oak_tall
-prefab game:oak_small
-prefab game:birch
 prefab game:goblin
 prefab game:brute
 # Another mod's creature a chapter names [rung 13]: an archetype is a prefab's kind.

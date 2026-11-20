@@ -269,6 +269,19 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
                 Some(b) => b.members().collect(),
                 None => continue,
             },
+            patina_sema::Holder::Brush => match sf.brushes().find(|b| named(b.name())) {
+                Some(b) => b.members().collect(),
+                None => continue,
+            },
+            // A gizmo is named for its component [E5].
+            patina_sema::Holder::Gizmo => match sf.gizmos().find(|g| {
+                g.target()
+                    .and_then(|t| t.name())
+                    .is_some_and(|n| comp.gizmo_for.as_ref().is_some_and(|(c, _)| *c == n.text))
+            }) {
+                Some(g) => g.members().collect(),
+                None => continue,
+            },
             patina_sema::Holder::Struct(_) => match sf.structs().find(|s| named(s.name())) {
                 Some(s) => s.members().collect(),
                 None => continue,

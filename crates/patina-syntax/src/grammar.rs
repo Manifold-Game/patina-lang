@@ -650,6 +650,18 @@ impl Parser {
                 // `block Nightbloom { … }` [B1], read as a component is. `block` is
                 // no keyword: inside a block's code it is the block a run is about.
                 self.component(K::BlockItem);
+            } else if modified(self, "brush") && {
+                let name = usize::from(!self.at("brush")) + 1;
+                self.peek_nth(name).is_some_and(|t| t.kind == K::Ident)
+            } {
+                // `brush ScatterTrees { … }` [E1], read as a component is. `brush` is
+                // no keyword: anywhere else it is a name.
+                self.component(K::BrushItem);
+            } else if modified(self, "gizmo") && {
+                let word = usize::from(!self.at("gizmo")) + 1;
+                self.peek_nth(word).is_some_and(|t| t.text == "for")
+            } {
+                self.gizmo_item();
             } else if modified(self, "struct") {
                 self.struct_item();
             } else if modified(self, "trait") {
@@ -717,6 +729,28 @@ impl Parser {
         self.bump();
         self.declared_name();
         self.trait_list();
+        if self.expect("{") {
+            loop {
+                self.skip_newlines();
+                if self.at("}") || self.at_eof() {
+                    break;
+                }
+                self.member();
+            }
+            self.expect("}");
+        }
+        self.finish();
+    }
+
+    /// `gizmo for Hinge { … }` [E1, E5]: the component it is for, then a component's
+    /// members (the checker says which a gizmo may have).
+    fn gizmo_item(&mut self) {
+        self.start(K::GizmoItem);
+        self.eat("pub");
+        self.eat("client");
+        self.bump();
+        self.bump();
+        self.type_ref();
         if self.expect("{") {
             loop {
                 self.skip_newlines();
@@ -1275,7 +1309,26 @@ impl Parser {
             self.bump();
             self.finish();
         }
-        if self.at("[") {
+        let number = |t: &SyntaxToken| matches!(t.kind, K::Int | K::Float | K::Quantity);
+        let range = self.peek().is_some_and(number)
+            || (self.at("-") && self.peek_nth(1).is_some_and(number));
+        if range {
+            // `0.0..0.2`, `1..8`, `0..100 step 5`, `0deg..360deg step 15deg`: a range
+            // as a setting's type, its ends and its notches [E6]. Each end binds
+            // tighter than `..`, so `1..n + 2` ends at `n + 2`.
+            self.start(K::RangeType);
+            self.expr_bp(5);
+            if self.expect("..") {
+                self.expr_bp(5);
+            }
+            if self.at("step") {
+                self.start(K::StepClause);
+                self.bump();
+                self.expr_bp(5);
+                self.finish();
+            }
+            self.finish();
+        } else if self.at("[") {
             if lists >= MAX_LIST_TYPE_DEPTH {
                 self.error_here(format!(
                     "a list type can nest {MAX_LIST_TYPE_DEPTH} lists deep, and this is one more"

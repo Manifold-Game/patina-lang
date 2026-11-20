@@ -2,7 +2,8 @@
 //!
 //! A **host bundle** is four generated files from the engine: the host description
 //! (`host.json`), the WIT packages, the payload schemas (`contract.json`'s `payloads`)
-//! and the signature list (`signatures.txt`). [`HostBundle`] holds them as typed tables.
+//! and the signature list (`signatures.txt`). [`HostBundle`] holds them as typed tables,
+//! with the engine's content list (`docs/engine-content`: the keys it ships).
 //! The bundle is read from text, never from a file system path, so the compiler runs
 //! the same in a browser worker; [`HostBundle::read_dir`] is the native convenience.
 
@@ -54,6 +55,11 @@ pub struct HostBundle {
     pub wit: WitSources,
     /// `manifold:core/logging.log` to `sig1:…`.
     pub signatures: BTreeMap<String, String>,
+    /// The engine's content list (`docs/engine-content/<crate>.ron`, each file's name
+    /// and text, by name): every key the engine ships with no packs loaded. The
+    /// backend reads from it the keys a mod names with no data of its own, as the
+    /// engine's blocks (`@manifold:air`) [rung 16].
+    pub engine_content: Vec<(String, String)>,
     /// A hash of everything above: what the database keys the bundle by.
     pub digest: u64,
 }
@@ -107,8 +113,20 @@ impl HostBundle {
             schemas,
             wit,
             signatures,
+            engine_content: Vec::new(),
             digest,
         })
+    }
+
+    /// The bundle with the engine's content list: each file's name and text, in name
+    /// order. The digest covers it.
+    pub fn with_engine_content(mut self, files: Vec<(String, String)>) -> Self {
+        for (name, text) in &files {
+            self.digest = fnv1a(name.as_bytes(), self.digest);
+            self.digest = fnv1a(text.as_bytes(), self.digest);
+        }
+        self.engine_content = files;
+        self
     }
 
     /// Read a bundle from a WIT directory holding `host.json`, `contract.json`, `ORDER`
@@ -148,12 +166,14 @@ impl HostBundle {
         )
     }
 
-    /// Manifold's bundle, from an engine checkout.
+    /// Manifold's bundle, from an engine checkout: its contract's files and its
+    /// content list.
     pub fn read_manifold_checkout(engine: &Path) -> Result<Self, String> {
-        HostBundle::read_dir(
+        let bundle = HostBundle::read_dir(
             &engine.join("crates/manifold-wasm-abi/wit"),
             &engine.join("crates/manifold-contract/signatures.txt"),
-        )
+        )?;
+        Ok(bundle.with_engine_content(read_engine_content(engine)?))
     }
 
     /// `manifold:entity/messages` + `tell` to its signature hash.
@@ -162,4 +182,31 @@ impl HostBundle {
             .get(&format!("{interface}.{function}"))
             .map(String::as_str)
     }
+}
+
+/// Where an engine checkout keeps its content list.
+pub const ENGINE_CONTENT_DIR: &str = "docs/engine-content";
+
+/// The `.ron` files of an engine checkout's content list, by name.
+pub fn read_engine_content(engine: &Path) -> Result<Vec<(String, String)>, String> {
+    let dir = engine.join(ENGINE_CONTENT_DIR);
+    let entries = std::fs::read_dir(&dir).map_err(|e| {
+        format!(
+            "{}: {e}: the engine's content list, which says which keys the engine ships",
+            dir.display()
+        )
+    })?;
+    let mut paths: Vec<_> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "ron"))
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|p| {
+            let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            Ok((p.file_name().unwrap().to_string_lossy().into_owned(), text))
+        })
+        .collect()
 }

@@ -527,6 +527,18 @@ pub const PRINT: &str = "patina.print.";
 /// entity with its starting values when the entity has none (the backend makes one
 /// for each component code adds) [rung 13].
 pub const ADD_COMPONENT: &str = "patina.add.";
+
+/// `patina.brush.named(key, len) -> (value, type)`: a block a brush's code names.
+/// The lowering calls it; the backend turns each call into a read of the stroke's
+/// table of the brush's named blocks, which the editor resolves when the stroke
+/// starts (Enki K10) [rung 16, stage 4 decision A].
+pub const BRUSH_NAMED: &str = "patina.brush.named";
+/// The type of a block whose value the editor gave no type: it is the same block
+/// only as itself [rung 16].
+pub const BRUSH_NO_TYPE: i32 = -1;
+/// `patina.brush.random(low, high) -> i64`: a draw in a brush's code, from the
+/// stroke's seed and the position [E2, E3].
+pub const BRUSH_RANDOM: &str = "patina.brush.random";
 /// A thing in a list: its entity's handle and lasting id, and the type id of the
 /// component on it that offers the trait, eight bytes each.
 pub const THING_BYTES: u32 = 24;

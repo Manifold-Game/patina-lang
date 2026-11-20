@@ -538,11 +538,26 @@ fn setting_meta(c: &ComponentSig, i: usize, input: &DeclInput<'_>) -> Value {
                 Ty::Distance => ("Distance", Some("m")),
                 _ => ("Plain", None),
             };
+            // A range type's ends and notches, in canonical units [E6]: the engine
+            // keeps every value inside them, and the inspector draws the slider.
+            let (range, step) = match &s.range {
+                Some(r) => {
+                    let (lo, hi, step) = r.bounds();
+                    (
+                        Some(Box::new(Value::record([
+                            ("lo", Value::F64(lo)),
+                            ("hi", Value::F64(hi)),
+                        ]))),
+                        step.map(|v| Box::new(Value::F64(v))),
+                    )
+                }
+                None => (None, None),
+            };
             Value::variant(
                 "Number",
                 Value::record([
-                    ("range", Value::Option(None)),
-                    ("step", Value::Option(None)),
+                    ("range", Value::Option(range)),
+                    ("step", Value::Option(step)),
                     ("quantity", Value::unit(quantity)),
                     (
                         "display",

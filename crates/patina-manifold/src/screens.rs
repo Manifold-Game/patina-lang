@@ -174,6 +174,7 @@ mod tests {
             hooks: vec![],
             public: false,
             foreign: None,
+            gizmo_for: None,
         }
     }
 

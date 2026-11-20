@@ -130,8 +130,10 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         with,
         named,
         carries,
+        range,
     } = x;
     s.what(&(name, ty, init, init_text, plain_number, tooltip));
+    s.what(&range.as_ref().map(|r| (&r.low, &r.high, &r.step, &r.text)));
     s.what(&(
         with.iter().map(|w| &w.0).collect::<Vec<_>>(),
         named.as_ref().map(|n| &n.0),
@@ -142,6 +144,7 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         with.iter().map(|w| w.1).collect::<Vec<_>>(),
         named.as_ref().map(|n| n.1),
     ));
+    s.place(&range.as_ref().map(|r| r.at));
 }
 
 fn need(n: &NeedSig, s: &mut Sides) {
@@ -267,8 +270,15 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         hooks,
         public,
         foreign,
+        gizmo_for,
     } = c;
     s.what(&(name, file, holder, client.is_some(), up.is_some(), foreign));
+    // A gizmo's component [E5]: said only for a gizmo, so every other shape is what
+    // it was.
+    if let Some((target, at)) = gizmo_for {
+        s.what(target);
+        s.place(at);
+    }
     // What brain files name of it: which brains are its, and each hook's place
     // and shape [H2].
     s.what(&(brains, hooks, public));

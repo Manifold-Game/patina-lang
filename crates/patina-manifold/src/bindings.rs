@@ -70,11 +70,59 @@ impl ClientMember {
     }
 }
 
+/// What a brush's code reads and writes [E2 to E4; rung 16]: the stroke's area, the
+/// world before the stroke, a block's traits and the stroke's edits. A brush runs in
+/// the editor's sandbox, so each is a function of the brush's own, over the call's
+/// data ([`crate::brushes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorMember {
+    /// `area.scatter(density:, spacing:)`.
+    Scatter,
+    /// `area.cells`.
+    Cells,
+    /// `area.contains(at)`.
+    Contains,
+    /// `world.surface_at(at)`.
+    SurfaceAt,
+    /// `world.block_at(at)`, in a brush's code.
+    BlockAt,
+    /// `block.has_trait(@t)`.
+    HasTrait,
+    /// `edit.set(at, block)`.
+    Set,
+    /// `edit.clear(at)`.
+    Clear,
+    /// `edit.place(blueprint, at:, turns:)`.
+    Place,
+    /// `edit.get(at)`.
+    Get,
+}
+
+impl EditorMember {
+    pub fn of_target(target: &str) -> Option<Self> {
+        Some(match target {
+            "guest:area.scatter" => Self::Scatter,
+            "guest:area.cells" => Self::Cells,
+            "guest:area.contains" => Self::Contains,
+            "guest:world.surface_at" => Self::SurfaceAt,
+            "guest:block.has_trait" => Self::HasTrait,
+            "guest:edit.set" => Self::Set,
+            "guest:edit.clear" => Self::Clear,
+            "guest:edit.place" => Self::Place,
+            "guest:edit.get" => Self::Get,
+            _ => return None,
+        })
+    }
+}
+
 /// How one binding becomes host calls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lowering {
     /// Client code's own members [P6; rung 14].
     Client(ClientMember),
+    /// A brush's own members [rung 16]: lowered in its code only, before the host's
+    /// ([`crate::brushes::lower_members`]).
+    Editor(EditorMember),
     /// `messages.tell` to one player, the text as a `LocalizedText`.
     Tell {
         iface: String,
@@ -374,6 +422,54 @@ const CREATURE_CALLS: &[(&str, &str)] = &[
     ("guest:play", "manifold:entity/model-pose#play"),
 ];
 
+/// Editor code's targets [E1 to E5; rung 16]: what a brush or a gizmo reads. The
+/// rest of [`EDITOR_TARGETS`] change something (the stroke, a setting, the frame).
+const EDITOR_READS: &[&str] = &[
+    "guest:block.has_trait",
+    "guest:area.scatter",
+    "guest:area.cells",
+    "guest:area.contains",
+    "guest:world.surface_at",
+    "guest:edit",
+    "guest:edit.get",
+    "guest:part.position",
+    "guest:handle",
+    "guest:handle.arc",
+    "guest:vec.up",
+    "guest:vec.down",
+    "guest:vec.north",
+    "guest:vec.south",
+    "guest:vec.east",
+    "guest:vec.west",
+];
+
+/// Every target of the prelude's editor code [E1 to E5; rung 16]. A brush's members
+/// lower in its own code ([`EditorMember`]); a gizmo's lower as missing, and a gizmo
+/// is left out before it is lowered.
+pub const EDITOR_TARGETS: &[&str] = &[
+    "guest:block.has_trait",
+    "guest:area.scatter",
+    "guest:area.cells",
+    "guest:area.contains",
+    "guest:world.surface_at",
+    "guest:edit",
+    "guest:edit.set",
+    "guest:edit.place",
+    "guest:edit.clear",
+    "guest:edit.get",
+    "guest:part.position",
+    "guest:draw.label",
+    "guest:handle",
+    "guest:handle.arc",
+    "guest:handle.drag",
+    "guest:vec.up",
+    "guest:vec.down",
+    "guest:vec.north",
+    "guest:vec.south",
+    "guest:vec.east",
+    "guest:vec.west",
+];
+
 /// Whether code that computes only may call what the compiled code makes for a
 /// `guest:` target [H3]: it counts as the host functions it calls, and `read_mode`
 /// says whether the host admits one in `read` mode. A target this table doesn't
@@ -421,6 +517,10 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
                 && read_mode("manifold:item/containers#count")
         }
         "guest:path.progress" => read_mode("manifold:entity/brain#path-progress"),
+        // Editor code's [E1 to E5; rung 16]: what a stroke covered and the world
+        // before it, and what a gizmo reads, are worked out from the call's own
+        // input; the stroke's edits, a handle's drag and a label are changes.
+        t if EDITOR_READS.contains(&t) => true,
         "guest:item.name"
         | "guest:inventory.room_for"
         | "guest:timer.runs"
@@ -518,7 +618,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
     let mut lowerings = BTreeMap::new();
     let mut reads = BTreeMap::new();
     let mut client = BTreeMap::new();
-    let pending = Vec::new();
+    let mut pending = Vec::new();
     // Whether the host admits a function in `read` mode [H3].
     let read_mode = |function: &str| {
         d.kinds
@@ -612,9 +712,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             }
             // A creature's brain and carry are the entity that has them.
             Some("guest:brain" | "guest:carrier") => Lowering::Model,
-            Some("guest:world" | "guest:world.players" | "guest:side" | "guest:data") => {
-                Lowering::Unit
-            }
+            Some(
+                "guest:world" | "guest:world.players" | "guest:side" | "guest:data" | "guest:edit",
+            ) => Lowering::Unit,
             Some("guest:players.count") => Lowering::PlayersCount {
                 func: split_function("manifold:entity/entity#players-in", &version)?,
             },
@@ -763,6 +863,14 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             }
             Some(t) if ClientMember::of_target(t).is_some() => {
                 Lowering::Client(ClientMember::of_target(t).expect("a member"))
+            }
+            Some(t) if EditorMember::of_target(t).is_some() => {
+                Lowering::Editor(EditorMember::of_target(t).expect("a member"))
+            }
+            // Named, not built yet: a warning where it is used (a gizmo's).
+            Some(t) if EDITOR_TARGETS.contains(&t) => {
+                pending.push(m.id);
+                Lowering::Missing
             }
             Some(other) => {
                 return Err(format!(

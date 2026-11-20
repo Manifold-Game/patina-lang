@@ -107,7 +107,7 @@ A level builder who wants studio tools of their own: a brush that paints trees o
 - `scripts/10-scatter-brush/strata.pta` (strata.pta)
   - mistake `s2`: line 9, `edit`: `cell` only works things out: return the new block instead.
 - `scripts/10-scatter-brush/hinge_gizmo.pta` (hinge_gizmo.pta)
-  - mistake `s3`: line 8, `swing`: Handles set settings (`let`), and `swing` is state (`var`).
+  - mistake `s3`: line 8, `open`: Handles set settings (`let`), and `open` is state (`var`).
 
 ## 11. Questbook (`scripts/11-questbook`)
 

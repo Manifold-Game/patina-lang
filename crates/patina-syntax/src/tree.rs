@@ -75,6 +75,17 @@ pub enum SyntaxKind {
     BlockItem,
     /// `, chance: 0.05` after an `on every` interval: a roll each time [B4].
     ChanceClause,
+    /// `brush ScatterTrees { … }`: editor code that paints the world [E1]. Its members
+    /// are read as a component's; the checker says which a brush may have.
+    BrushItem,
+    /// `gizmo for Hinge { … }`: handles for a component in the editor [E1, E5]. Its
+    /// members are read as a component's.
+    GizmoItem,
+    /// `0.0..0.2`, `1..8`, `0..100 step 5` as a setting's type: a slider's ends, and
+    /// its notches [E6].
+    RangeType,
+    /// `step 5` after a range type: the notches values snap to [E6].
+    StepClause,
     /// `sync var clicks = 0` (state) or `var` alone.
     VarMember,
     /// `sync`, `sync(owner)`.

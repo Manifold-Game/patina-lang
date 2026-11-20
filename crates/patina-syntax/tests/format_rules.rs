@@ -550,7 +550,8 @@ fn malformed_input_is_left_with_its_error() {
         FormatError::Syntax { line, col, .. } => assert_eq!((line, col), (3, 13)),
         other => panic!("{other:?}"),
     }
-    assert!(format("brush Scatter {\n}\n").is_err());
+    // An item no parser reads (a brush was one before rung 16).
+    assert!(format("widget Scatter {\n}\n").is_err());
 }
 
 #[test]

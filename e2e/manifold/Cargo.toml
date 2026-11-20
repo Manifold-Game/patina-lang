@@ -73,6 +73,19 @@ patina-bench-kernels = { path = "../../bench/kernels" }
 # and features, so nothing builds twice) and its meter.
 wasmtime = { version = "=48.0.6", default-features = false, features = ["component-model", "cranelift", "runtime", "cache", "parallel-compilation", "call-hook"] }
 manifold-wasm-meter = { path = "../../engine/crates/manifold-wasm-meter" }
+# Rung 16: Enki, the world editor, from the `enki` link beside `engine` (Enki's
+# integration worktree): its protocol, to stroke as its client half does; its brush
+# run and brush API, to preview as its client half does; the guest side's types its
+# brush host trait names. Its engine dependencies are this engine's (the patch below).
+enki = { path = "../../enki/enki" }
+enki-brush-api = { path = "../../enki/enki-brush-api" }
+enki-script = { path = "../../enki/enki-script" }
+# Enki's blueprint files, which a pack ships (stage 7), and its masks' block tables.
+enki-core = { path = "../../enki/enki-core" }
+# The most fuel a kernel call is granted (stage 6's share).
+manifold-hook-abi = { path = "../../engine/crates/manifold-hook-abi" }
+manifold-mod-substrate = { path = "../../engine/crates/manifold-mod-substrate" }
+manifold-block-model = { path = "../../engine/crates/manifold-block-model" }
 
 # Debug info for this workspace's builds (the tests, and the engine built for them):
 # line tables only. A failing test's panic and backtrace still name file and line;
@@ -108,3 +121,18 @@ debug = false
 [patch.crates-io]
 parry3d = { path = "../../engine/tools/patches/parry3d/generated" }
 hecs = { path = "../../engine/tools/patches/hecs/generated" }
+
+# Enki names the engine's crates by git; here they are the linked engine's, as Enki's
+# own `scripts/engine-local-patch.py` points them, so one engine is built.
+[patch."https://github.com/Manifold-Game/manifold"]
+manifold-block-model = { path = "../../engine/crates/manifold-block-model" }
+manifold-client-api = { path = "../../engine/crates/manifold-client-api" }
+manifold-det = { path = "../../engine/crates/manifold-det" }
+manifold-l10n-types = { path = "../../engine/crates/manifold-l10n-types" }
+manifold-mod-substrate = { path = "../../engine/crates/manifold-mod-substrate" }
+manifold-mod-types = { path = "../../engine/crates/manifold-mod-types" }
+manifold-server-api = { path = "../../engine/crates/manifold-server-api" }
+manifold-test-support = { path = "../../engine/crates/manifold-test-support" }
+manifold-ui-runtime = { path = "../../engine/crates/manifold-ui-runtime" }
+manifold-ui-validate = { path = "../../engine/crates/manifold-ui-validate" }
+manifold-wasm-abi = { path = "../../engine/crates/manifold-wasm-abi" }

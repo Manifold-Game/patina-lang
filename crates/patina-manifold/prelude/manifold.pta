@@ -588,3 +588,81 @@ host event picked_up(item: Item, count: int) = "Entity.picked_up"
 // thing of no archetype). Heard on the killer's side, by the components of the
 // killing hit's owner (a player's body) [rung 13, spec 1.9].
 host event killed(kind: Archetype?) = "Entity.killed"
+
+// ---- Editor code [E1 to E7; rung 16] ----------------------------------------------------
+// (Last, so every binding above keeps its place.) A `brush` paints the world and a
+// `gizmo for` a component draws handles on its entities. Both run in the editor only,
+// for players with the editor permission, never in a player's game.
+
+// A saved block structure, shipped with its mod: `@game:oak_small` [E4; rung 16, q5].
+host type Blueprint: asset(blueprint)
+// A trait a type of block has: `@base:liquid` [B2].
+host type BlockTrait: asset(trait)
+// Whether a block of that type has the trait [B2].
+host fn Block.has_trait(trait: BlockTrait) -> bool = "guest:block.has_trait"
+
+// What a stroke covered [E2]. The same stroke gives the same answers on every machine.
+host type BrushArea: unit
+// Points spread over the area about `density` to a square metre, none closer than
+// `spacing` to another: drawn from the stroke's seed, so the preview is the result.
+host fn BrushArea.scatter(density: float, spacing: distance) -> [Vec3] = "guest:area.scatter"
+// Every cell the stroke covered.
+host let BrushArea.cells: [BlockPos] = "guest:area.cells"
+// Whether the stroke covered a place.
+host fn BrushArea.contains(at: BlockPos) -> bool = "guest:area.contains"
+
+// The ground at a place, as the world was before the stroke [E2, E4]: the top block
+// of its column with air above it, water included, and how steep the solid ground
+// under it is.
+struct Surface {
+    position: BlockPos
+    block: Block
+    slope: angle
+}
+// The ground in a column of the stroke: none outside the stroke, where the column has
+// no block under air or no solid ground, or where it isn't loaded.
+host fn World.surface_at(at: Vec3) -> Surface? = "guest:world.surface_at"
+
+// The stroke: its own changes, which preview as you hover and commit on release as
+// one change and one undo step [E4]. Reads through `world` see the world before it.
+host type Stroke: unit
+host let edit: Stroke = "guest:edit"
+// Make a place that type of block.
+host fn Stroke.set(at: BlockPos, block: Block) = "guest:edit.set"
+// Place a blueprint with its corner at a place, turned a quarter `turns` times.
+host fn Stroke.place(blueprint: Blueprint, at: BlockPos, turns: int = 0) = "guest:edit.place"
+// Make a place air.
+host fn Stroke.clear(at: BlockPos) = "guest:edit.clear"
+// The type of block at a place in the stroke so far: what the stroke set, or the
+// world's.
+host fn Stroke.get(at: BlockPos) -> Block? = "guest:edit.get"
+
+// A brush's stroke: everything it covered. It runs while you hover, for the preview,
+// and once more when you let go [E2].
+host event stroke(area: BrushArea) = "guest:editor.stroke"
+
+// Each editor frame, for every entity with the gizmo's component: `selected` when the
+// entity is the one selected [E5].
+host event draw(selected: bool) = "guest:editor.draw"
+// Where a part of the entity's model is, as the editor draws it [E5].
+host let Part.position: Vec3 = "guest:part.position"
+// A label in the world, this frame [E5].
+host fn Draw.label(text: string, at: Vec3) = "guest:draw.label"
+// The handles a gizmo draws: dragging one is typing in the inspector [E5].
+host type Handles: unit
+host let handle: Handles = "guest:handle"
+host type Handle: unit
+// An arc around a place, about an axis, from one angle to another: its end is
+// dragged.
+host fn Handles.arc(around: Vec3, axis: Vec3, from: angle, to: angle, radius: distance) -> Handle = "guest:handle.arc"
+// Tie the handle to a setting of the gizmo's component: dragging sets it, snapping
+// to `snap`. Undoable and saved, as typing it in the inspector is.
+host fn Handle.drag(sets: angle, snap: angle = 0deg) = "guest:handle.drag"
+// Directions, one metre long: `.up` where a place is wanted, or alone in a sum
+// (`pivot + 1.2m * .up`) [E5].
+host let Vec3.up: Vec3 = "guest:vec.up"
+host let Vec3.down: Vec3 = "guest:vec.down"
+host let Vec3.north: Vec3 = "guest:vec.north"
+host let Vec3.south: Vec3 = "guest:vec.south"
+host let Vec3.east: Vec3 = "guest:vec.east"
+host let Vec3.west: Vec3 = "guest:vec.west"

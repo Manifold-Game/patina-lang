@@ -4,8 +4,8 @@
 //! [`compare`] (`--ladder --check`, and the crate's test) is what holds it to that.
 //!
 //! Each example folder is one mod: its scripts are compiled together, against the
-//! host prelude and the assets the corpus assumes (`examples/assets.txt`), through the
-//! same database a build uses. A folder whose `mod.toml` names more than one mod
+//! host prelude and the assets the corpus assumes (`examples/assets.txt`, and the
+//! engine's own blocks from its content list), through the same database a build uses. A folder whose `mod.toml` names more than one mod
 //! (the sketchbook writes them one after another, each a `[mod]` with its `id` and
 //! its `[dependencies]`) is that many mods: a script named `<mod>__<name>.pta`
 //! belongs to `<mod>`, the others to the first, and each mod is built on its own,
@@ -154,7 +154,8 @@ pub fn mistake_matches(want: &Expected, got: &Expected) -> Result<Option<String>
     Ok((!differs.is_empty()).then(|| format!("{} differs", differs.join(" and "))))
 }
 
-/// The component names a script declares.
+/// The component names a script declares: its components and blocks, and its brushes
+/// and gizmos (`gizmo for Hinge`) [rung 16].
 fn components_of(src: &str) -> Vec<String> {
     let parse = parse_file(src);
     ast::SourceFile::cast(&parse.tree)
@@ -162,6 +163,15 @@ fn components_of(src: &str) -> Vec<String> {
             sf.components()
                 .filter_map(|c| c.name().map(|n| n.text.clone()))
                 .chain(sf.blocks().filter_map(|b| b.name().map(|n| n.text.clone())))
+                .chain(
+                    sf.brushes()
+                        .filter_map(|b| b.name().map(|n| n.text.clone())),
+                )
+                .chain(sf.gizmos().filter_map(|g| {
+                    g.target()
+                        .and_then(|t| t.name())
+                        .map(|n| format!("gizmo for {}", n.text))
+                }))
                 .collect()
         })
         .unwrap_or_default()
@@ -305,6 +315,9 @@ struct Standins {
     /// The experience's currency and the purse it goes into, which a quest's
     /// `Coins` reward mints into [rung 13].
     gold: Option<String>,
+    /// The base library's Hinge, whose handles a gizmo draws [E5; rung 16]: script
+    /// 1's, which says it is `base:hinge`.
+    hinge: Option<String>,
 }
 
 const MAIL: &str = "tests/mods/patina-auction/scripts/mail.pta";
@@ -312,6 +325,7 @@ const HAPPENINGS: &str = "tests/mods/patina-quests/scripts/happenings.pta";
 const PARTY: &str = "tests/mods/patina-quests/scripts/party.pta";
 const PURSE: &str = "tests/mods/patina-coin/scripts/coin_purse.pta";
 const GOLD: &str = "tests/mods/patina-quests-gold/scripts/gold.pta";
+const HINGE: &str = "examples/scripts/01-door/hinge.pta";
 
 const SCOREBOARD: &str = "tests/mods/patina-koth/scripts/scoreboard.pta";
 const PULL: &str = "tests/mods/patina-grapple/scripts/pull.pta";
@@ -346,6 +360,7 @@ impl Standins {
             happenings: read(HAPPENINGS),
             party: read(PARTY),
             gold: read(GOLD),
+            hinge: read(HINGE),
             towers: TOWERS
                 .iter()
                 .filter_map(|(component, file)| {
@@ -460,6 +475,16 @@ fn build_mod(
     {
         db.set_file("scripts/base__gold.pta", text.clone());
         used.insert(GOLD.to_string());
+    }
+    // The base library's Hinge: when a script draws handles for it, and none
+    // declares it [E5; rung 16].
+    let wants_hinge = scripts.iter().any(|(_, t)| t.contains("gizmo for Hinge"));
+    if wants_hinge
+        && !declares("Hinge")
+        && let Some(text) = &standins.hinge
+    {
+        db.set_file("scripts/base__hinge.pta", text.clone());
+        used.insert(HINGE.to_string());
     }
     // The questbook's stream: when a script hears it, and none declares it.
     let wants_happenings = scripts
@@ -594,9 +619,13 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
         engine: backend.is_some(),
         ..Default::default()
     };
-    let assets = Assets::parse(
+    let mut assets = Assets::parse(
         &std::fs::read_to_string(root.join("examples/assets.txt")).unwrap_or_default(),
     );
+    // And the engine's blocks, from its content list, as the driver adds them [rung 16].
+    if let Some(b) = backend {
+        patina_manifold::assets::add_engine(&mut assets, &b.bundle.engine_content);
+    }
     let standins = Standins::read(root);
 
     // Example folders: their scripts, their mistakes and their comparisons.
@@ -816,7 +845,18 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
                 if !parsed_all {
                     continue;
                 }
-                if built.linked.is_some() {
+                // A script whose code the build left out (a gizmo) doesn't compile,
+                // though its mod links.
+                let left_out = built
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.file == *mod_path && d.code == patina_sema::editor::GIZMO_LEFT_OUT);
+                if let Some(d) = left_out {
+                    ladder
+                        .compiles
+                        .fail
+                        .push((name, format!("{}: {}", d.file, d.message)));
+                } else if built.linked.is_some() {
                     ladder.compiles.pass.push((name, None));
                 } else {
                     ladder.compiles.fail.push((

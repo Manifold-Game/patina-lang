@@ -83,6 +83,22 @@ posed hand to the anchor on the presser's page and an observer's, and none after
 Both are release gates; they need what `e2e/browser/build-bundle.sh` builds from the
 linked engine (the no-game web bundle, the harness host and the host game's mods).
 
+`tests/brushes.rs` is rung 16, stage 5: compiled Patina brushes through Enki, the world
+editor (`tests/enki_support`): `strata.pta` from the examples and three brushes of the
+test's own, built by the driver, which writes the mod's `[[extends]]`. Enki is the
+checkout linked at `enki/` beside `engine/` (Enki's integration worktree, its
+`.cargo/config.toml` pointing its engine dependencies at the same engine); its component
+is built once a run by the linked engine's own cargo-mod, into `target/rung16`. A stroke
+is sent as Enki's client half sends one and Enki's replies are read as the player's
+client gets them (the engine's E4): a stroke commits once and undoes once, the preview
+(Enki's own brush run over the client's kernel) is the stroke at its seed, a fault
+refuses with its line, and an over-grant refuses (the engine's E1) while the brush's next
+stroke runs. Enki names the engine by git, so the first build resolves that git source
+once: fetch it from a local engine checkout that has the revision with
+`CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_CONFIG_COUNT=1
+GIT_CONFIG_KEY_0=url.<checkout>.insteadOf
+GIT_CONFIG_VALUE_0=https://github.com/Manifold-Game/manifold` on that one build.
+
 `tests/support` is shared by all of them: a test mod's sources copied to a temp folder
 and built there by the real driver (`patina::driver`, with verify mode on), readers of
 engine state (a part's bytes on the server, what a client was sent, the script

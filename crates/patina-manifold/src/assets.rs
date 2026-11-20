@@ -25,6 +25,9 @@ pub fn kind_of_folder(folder: &str) -> Option<&'static str> {
         "damage_types" => "damage_type",
         "amount_kinds" => "amount",
         "tags" => "tag",
+        // A block trait a pack declares (`Trait(id: "base:liquid", …)`): what a
+        // brush asks a block [rung 16].
+        "block_traits" => "trait",
         _ => return None,
     })
 }
@@ -137,7 +140,150 @@ pub fn finish(assets: &mut Assets) {
     }
 }
 
+/// The kinds of the engine's content list a mod names with `@key`, and the asset kind
+/// each is. The engine's blocks are the one kind yet: `@manifold:air` in a brush
+/// [rung 16; decided under the owner's delegation, 2026-11-19].
+const ENGINE_KINDS: &[(&str, &str)] = &[("block", "block")];
+
+/// The keys the engine ships with no packs loaded that a mod may name, from its
+/// content list (`docs/engine-content/<crate>.ron`): each `entries` group of a kind
+/// in [`ENGINE_KINDS`], as `(asset kind, key)`. A `debt` group is content the
+/// engine is giving up, and is never one of them.
+pub fn engine_keys(text: &str) -> Vec<(&'static str, String)> {
+    let toks = ron::tokens(text);
+    let mut out = Vec::new();
+    // Brackets open where each token stands, counted here: 1 inside the file's
+    // record, 2 inside `entries`, 3 inside a group, 4 inside its `keys`.
+    let mut depth = 0usize;
+    let mut in_entries = false;
+    let (mut kind, mut keys): (Option<&'static str>, Vec<String>) = (None, Vec::new());
+    let mut field: Option<&str> = None;
+    for (i, t) in toks.iter().enumerate() {
+        match &t.tok {
+            ron::Tok::Punct('(' | '[' | '{') => depth += 1,
+            ron::Tok::Punct(')' | ']' | '}') => {
+                depth = depth.saturating_sub(1);
+                if in_entries && depth == 2 && t.punct(')') {
+                    if let Some(kind) = kind.take() {
+                        out.extend(keys.drain(..).map(|k| (kind, k)));
+                    }
+                    keys.clear();
+                }
+                if depth == 1 {
+                    in_entries = false;
+                }
+            }
+            ron::Tok::Ident(name)
+                if depth == 1 && toks.get(i + 1).is_some_and(|n| n.punct(':')) =>
+            {
+                in_entries = name == "entries";
+            }
+            ron::Tok::Ident(name) if in_entries && depth == 3 => {
+                field = Some(match name.as_str() {
+                    "kind" => "kind",
+                    "keys" => "keys",
+                    _ => "",
+                });
+            }
+            ron::Tok::Str(text) if in_entries && depth == 3 && field == Some("kind") => {
+                kind = ENGINE_KINDS
+                    .iter()
+                    .find(|(k, _)| k == text)
+                    .map(|(_, asset)| *asset);
+            }
+            ron::Tok::Str(text) if in_entries && depth == 4 && field == Some("keys") => {
+                keys.push(text.clone());
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Add the keys the engine ships that a mod may name ([`engine_keys`]), from its
+/// content list's files (a bundle's `engine_content`).
+pub fn add_engine(assets: &mut Assets, content: &[(String, String)]) {
+    for (_, text) in content {
+        for (kind, key) in engine_keys(text) {
+            assets.add(kind, key);
+        }
+    }
+}
+
 /// Add a mod's `assets.txt`.
 pub fn add_listed(assets: &mut Assets, text: &str) {
     assets.extend(&Assets::parse(text));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{add_data_file, engine_keys};
+
+    /// A pack's block traits are the traits a brush names: the declarations', never
+    /// a patch's target.
+    #[test]
+    fn a_packs_block_traits_are_traits() {
+        let mut assets = patina_sema::Assets::default();
+        add_data_file(
+            &mut assets,
+            "data/block_traits/liquid.ron",
+            "[Trait(id: \"base:liquid\", kind: Membership), Trait(id: \"base:hot\", kind: Bool)]",
+        );
+        add_data_file(
+            &mut assets,
+            "data/block_traits/more.update.ron",
+            "[Patch(target: \"base:liquid\", ops: [Append(path: [\"members\"], value: [\"base:oil\"])])]",
+        );
+        let got: Vec<(String, String)> = assets
+            .iter()
+            .map(|(k, kind)| (k.to_string(), kind.to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("base:hot".to_string(), "trait".to_string()),
+                ("base:liquid".to_string(), "trait".to_string()),
+            ]
+        );
+    }
+
+    /// The content list's form (docs/engine-content/README.md): `entries` of a kind a
+    /// mod names are its keys; other kinds, `debt`, a `why` and comments are not.
+    #[test]
+    fn the_engine_s_blocks_are_read_from_its_content_list() {
+        let text = r#"// "manifold:commented"
+(
+    entries: [
+        (
+            kind: "block",
+            why: "The null block (keys: [\"manifold:not_a_key\"]).",
+            keys: [
+                "manifold:air",
+                "manifold:unknown",
+            ],
+        ),
+        (
+            kind: "manifold:tag",
+            why: "Not a block.",
+            keys: ["manifold:some_tag"],
+        ),
+    ],
+    debt: [
+        (
+            kind: "block",
+            category: "W",
+            rows: ["W1"],
+            keys: ["manifold:leaving"],
+        ),
+    ],
+)
+"#;
+        assert_eq!(
+            engine_keys(text),
+            [
+                ("block", "manifold:air".to_string()),
+                ("block", "manifold:unknown".to_string()),
+            ]
+        );
+    }
 }

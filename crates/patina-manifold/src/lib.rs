@@ -12,6 +12,7 @@ pub mod bindings;
 pub mod block_defs;
 pub mod blocks;
 pub mod brain_defs;
+pub mod brushes;
 pub mod calling;
 pub mod client;
 pub mod codec;
@@ -65,6 +66,10 @@ pub struct Backend {
     /// The same three worlds for a mod that declares no system on either side: without
     /// `plugin-systems`, which the engine never calls for it [rung 15].
     pub without_systems: Worlds,
+    /// The six worlds above with `plugin-extensions` too: a mod with brushes, which
+    /// extend the editor's `enki:brush` [E1; rung 16].
+    pub brushes: Worlds,
+    pub brushes_without_systems: Worlds,
     pub prelude: HostPrelude,
     pub resolved: Resolved,
     /// Where a brain file may name script code, and each place's shape: the
@@ -79,6 +84,15 @@ pub struct Backend {
 fn guest_world(version: &str) -> String {
     format!(
         "package patina:guest;\n\nworld guest {{\n    include manifold:worlds/imports@{version};\n    export manifold:core/plugin-lifecycle@{version};\n    export manifold:ecs/plugin-systems@{version};\n}}\n\nworld guest-calls {{\n    include guest;\n    export manifold:ecs/plugin-calls@{version};\n}}\n"
+    )
+}
+
+/// The worlds of a mod with brushes [E1; rung 16]: each world above with
+/// `plugin-extensions`, with `plugin-systems` and without it (rung 15's), in a
+/// package of its own, so that a mod without a brush is byte for byte what it was.
+fn brush_worlds(version: &str) -> String {
+    format!(
+        "package patina:guest-brushes;\n\nworld guest-brushes-no-systems {{\n    include manifold:worlds/imports@{version};\n    export manifold:core/plugin-lifecycle@{version};\n    export manifold:interop/plugin-extensions@{version};\n}}\n\nworld guest-calls-brushes-no-systems {{\n    include guest-brushes-no-systems;\n    export manifold:ecs/plugin-calls@{version};\n}}\n\nworld guest-block-calls-brushes-no-systems {{\n    include guest-calls-brushes-no-systems;\n    export manifold:ecs/plugin-block-calls@{version};\n}}\n\nworld guest-brushes {{\n    include guest-brushes-no-systems;\n    export manifold:ecs/plugin-systems@{version};\n}}\n\nworld guest-calls-brushes {{\n    include guest-brushes;\n    export manifold:ecs/plugin-calls@{version};\n}}\n\nworld guest-block-calls-brushes {{\n    include guest-calls-brushes;\n    export manifold:ecs/plugin-block-calls@{version};\n}}\n"
     )
 }
 
@@ -179,6 +193,10 @@ pub struct Linked {
     /// The parts declared as sent to players' machines, by local id
     /// ([`decls::part_replicates`]).
     pub replicated_parts: Vec<String>,
+    /// The extension points the mod's code extends, for the mod's `[[extends]]`:
+    /// `enki:brush` at `^1.1`, with its fuel hint, for a mod with brushes [E1; rung
+    /// 16].
+    pub extends: Vec<brushes::Extends>,
 }
 
 /// Each struct's decoder, each trait's skip function, each kind's reads and each
@@ -532,6 +550,24 @@ impl Backend {
             calls: quiet("guest-calls")?,
             block_calls: quiet("guest-block-calls")?,
         };
+        let brushes_pkg = resolve
+            .push_source("patina-guest-brushes.wit", &brush_worlds(&resolved.version))
+            .map_err(|e| format!("the guest worlds for brushes: {e:#}"))?;
+        let brush = |name: &str| {
+            resolve
+                .select_world(&[brushes_pkg], Some(name))
+                .map_err(|e| format!("the guest worlds for brushes: {e:#}"))
+        };
+        let brushes = Worlds {
+            plain: brush("guest-brushes")?,
+            calls: brush("guest-calls-brushes")?,
+            block_calls: brush("guest-block-calls-brushes")?,
+        };
+        let brushes_without_systems = Worlds {
+            plain: brush("guest-brushes-no-systems")?,
+            calls: brush("guest-calls-brushes-no-systems")?,
+            block_calls: brush("guest-block-calls-brushes-no-systems")?,
+        };
         Ok(Backend {
             bundle,
             resolve,
@@ -539,6 +575,8 @@ impl Backend {
             world_calls,
             world_block_calls,
             without_systems,
+            brushes,
+            brushes_without_systems,
             prelude,
             resolved,
             slots: brain_defs::Slots::of(&hooks),
@@ -639,8 +677,9 @@ impl Backend {
         // for anything.
         let mut dispatches: Vec<UseDispatch<'_>> = Vec::new();
         for (ci, c) in input.components.iter().enumerate() {
-            // A block's handlers are heard by the block system (below).
-            if c.is_block() {
+            // A block's handlers are heard by the block system (below); a brush's
+            // stroke is its extender's call, never the engine's event [rung 16].
+            if c.is_block() || c.is_editor() {
                 continue;
             }
             for (hi, h) in c.handlers.iter().enumerate() {
@@ -963,6 +1002,16 @@ impl Backend {
             .filter_map(|k| k.strip_prefix(&own))
             .map(str::to_string)
             .collect();
+        // A brush's code calls its own members, over the stroke's data [rung 16].
+        let brush_names: Vec<String> = input
+            .components
+            .iter()
+            .filter(|c| c.is_brush() && c.foreign.is_none())
+            .map(|c| c.name.clone())
+            .collect();
+        if !brush_names.is_empty() {
+            brushes::lower_members(&mut m, &brush_names, &self.resolved.lowerings)?;
+        }
         glue.lower_host(&mut m)?;
         // Client code [P6; rung 14]: the shapes' encoders and the sockets its code
         // calls, each only when it does, and its faults returning instead of trapping.
@@ -1030,6 +1079,49 @@ impl Backend {
                 m.functions.push(f);
                 client::drop_unused_fault(&mut m);
             }
+        }
+        // Brushes [E1 to E7; rung 16]: each an extender of the editor's `enki:brush`,
+        // a `cell` brush per target and an `on stroke` brush over the stroke's area,
+        // its code returning at a fault.
+        let brushes: Vec<brushes::Brush<'_>> = input
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.is_brush() && c.foreign.is_none())
+            .filter_map(|(ci, c)| {
+                let kind = match c.fns.iter().find(|f| f.name == "cell") {
+                    Some(cell) => {
+                        m.function(&cell.qualified)?;
+                        brushes::Kind::Cell(cell.qualified.clone())
+                    }
+                    None => {
+                        let h = c.handlers.iter().find(|h| h.event == "stroke")?;
+                        m.function(&h.qualified)?;
+                        brushes::Kind::Stroke(h.qualified.clone())
+                    }
+                };
+                let seeded = m.functions.iter().any(|f| {
+                    f.name.split_once('.').is_some_and(|(n, _)| n == c.name)
+                        && (calls(&f.body, patina_ir::BRUSH_RANDOM)
+                            || calls(&f.body, brushes::SCATTER))
+                });
+                Some(brushes::Brush {
+                    index: ci,
+                    sig: c,
+                    id: format!("{}:{}", input.mod_id, decls::snake(&c.name)),
+                    kind,
+                    layout: patina_ir::frame::layout(c),
+                    options: c
+                        .settings
+                        .iter()
+                        .map(|s| brushes::option_of(s, input.prelude))
+                        .collect(),
+                    seeded,
+                })
+            })
+            .collect();
+        if !brushes.is_empty() {
+            brushes::export(&glue, &mut m, &brushes, input.prelude)?;
         }
         // An event that carries values is raised by a function of its own.
         let emitted: Vec<(String, String)> = glue.emits.borrow().iter().cloned().collect();
@@ -2671,18 +2763,25 @@ impl Backend {
         m.functions.extend(maps);
 
         let core = patina_wasm::assemble(&m, PRODUCER)?;
-        // A mod that declares no system exports no `plugin-systems` [rung 15].
-        let world = match (
+        // A mod that declares no system exports no `plugin-systems` [rung 15]; a mod
+        // with brushes exports `plugin-extensions` [rung 16].
+        let worlds = match (
             systems.is_empty() && client_systems.is_empty(),
-            block_calls,
-            engine_calls,
+            !brushes.is_empty(),
         ) {
-            (false, true, _) => self.world_block_calls,
-            (false, false, true) => self.world_calls,
-            (false, false, false) => self.world,
-            (true, true, _) => self.without_systems.block_calls,
-            (true, false, true) => self.without_systems.calls,
-            (true, false, false) => self.without_systems.plain,
+            (false, false) => Worlds {
+                plain: self.world,
+                calls: self.world_calls,
+                block_calls: self.world_block_calls,
+            },
+            (true, false) => self.without_systems,
+            (false, true) => self.brushes,
+            (true, true) => self.brushes_without_systems,
+        };
+        let world = match (block_calls, engine_calls) {
+            (true, _) => worlds.block_calls,
+            (false, true) => worlds.calls,
+            (false, false) => worlds.plain,
         };
         let component = patina_wasm::component::componentize(&core.bytes, &self.resolve, world)?;
         let contract_toml = package::contract_toml(&self.bundle, &component)?;
@@ -2697,8 +2796,18 @@ impl Backend {
                     .map(|p| p.local_id)
             })
             .collect();
+        let extends = if brushes.is_empty() {
+            Vec::new()
+        } else {
+            vec![brushes::Extends {
+                point: brushes::POINT.to_string(),
+                version: brushes::EXTENDS_VERSION.to_string(),
+                fuel: Some(brushes::FUEL),
+            }]
+        };
         Ok(Linked {
             replicated_parts,
+            extends,
             data_files: decls::amount_kind_files(
                 input.mod_id,
                 &input

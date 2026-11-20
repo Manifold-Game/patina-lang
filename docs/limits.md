@@ -173,6 +173,11 @@ Limits are for each mod, each tick:
 - Every item setting a component has is turned from its id into its key whenever a run
   reads its settings, whichever it reads: a creature's score that reads one pays for all
   of them, every call (about 250 fuel an item setting).
+- A range as a setting's type (`0..100 step 5`) is a plain number, a distance, an angle
+  or a time; the engine keeps every value inside it [E6]. A brush's option shows its
+  step, its unit (`m`, `s`, `°`: an angle's option is in degrees in the editor) and its
+  tooltip in Enki's Tool Options (`OPTION_INFO`); a value typed off the slider is read
+  inside the range, on the nearest step that is inside.
 
 ## Maps
 
@@ -590,3 +595,68 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   what the task keeps across it, is as it was. When it isn't, the task is stopped on
   the old code first, so its `defer`s run, and the creature chooses afresh on the new
   code.
+
+## Editor code (rung 16)
+
+- **Gizmos check, and aren't compiled yet.** A `gizmo for` is left out of the component,
+  with a warning (P0956): its handles set settings through the editor, which can't edit
+  settings from a mod yet (engine E5, E6; Enki K9, a rung of its own).
+- **Brushes are built** as extenders of the editor's `enki:brush`, in Enki's brush API 1.1:
+  a `cell` brush one target at a time, an `on stroke` brush once over the stroke's area.
+  Each reaches only its own cells.
+- **A brush names at most 256 blocks** in its code and its constants, and asks at most 16
+  traits of a block. The editor resolves them when a stroke starts, and refuses a stroke
+  when a block isn't registered.
+- **A brush takes blueprints as a list** (`[Blueprint]`), an option the editor resolves when
+  a stroke starts; one blueprint alone, or a blueprint named in its code, isn't built
+  (P0958). A blueprint another mod ships (its `enki:blueprints` files) is named in the
+  brush mod's `assets.txt` (`blueprint game:oak_small`): the compiler doesn't read a
+  provider's file list. A dependency's blocks (its `data/declarations/blocks.ron`) and
+  block traits (its `data/block_traits/`) are known from its data.
+- **`area.scatter`** puts a point on the top of a column only where the column has one, and
+  keeps it `spacing` from the points before it in (x, z) order. Its draws come from the
+  stroke's seed and the column, so the hover's preview places what the stroke does where
+  their columns are the same.
+- **`world.surface_at`** reads the stroke's columns only: it is none outside the stroke, and
+  where a column has no block under air, no solid ground under its top, or isn't loaded.
+  `world.block_at` reads the stroke's snapshot only.
+- **`edit.get`** reads what the brush's own stroke set or cleared in a cell, else the world
+  before the stroke: not the cells a placed blueprint will give.
+- **A long area stroke** past the editor's footprint (4,096 columns, or a snapshot past 2^18
+  cells) is refused (`AreaTooLarge`); a stroke places at most 256 blueprints.
+- **A mod with brushes extends `enki:brush` at version `^1.1`**: `patina build` writes the
+  `[[extends]]` in a block of `mod.toml` it keeps, unless the author's own `[[extends]]`
+  names the point, with a fuel hint: a call's measured base and a tenth (8,032), and per
+  target the share of the most a call is granted ((8,000,000 − base) / 4,096 = 1,951).
+  Enki sizes each call from the hint ((grant − base) / per row: 4,096 targets). A brush
+  whose target costs more than the share runs out of a call's fuel on a full batch
+  (`over-grant`, which fails the stroke): that is its code's defect, never a hint to
+  raise.
+- **A stroke's batches run on the server's job lanes** where it has them (engine E3, Enki
+  K6), up to eight out at once and folded in order: a call costs the same fuel on any
+  lane and writes what it writes in the tick. The hover's preview runs in the client's
+  tick.
+- **A brush mod's heap is one page** (64 KiB): a full batch grows its memory, so each
+  later call's kernel instance is remade (about 20 µs a call, 35 on four busy lanes)
+  rather than put back. Sizing the heap for a full batch waits for the engine's reset to
+  cost less than remaking.
+- **The engine's own keys a mod names** without data of its own are its blocks
+  (`@manifold:air`, `@manifold:unknown`), read from the engine's content list
+  (`docs/engine-content`). Its other kinds (an item, a tag) still need an `assets.txt` line.
+- **A stroke a brush's code fails** (a fault, `random(from:)` on an empty list) refuses the
+  whole batch with `patina.fault` and its file, line and reason: nothing is written.
+- **Brush code may not `print`**, or call anything of the world's but its edits (P0958): a
+  kernel can only log.
+- **A brush's `fn mask`** isn't built (P0953): Enki's mask scripts are Lua for now.
+- **`cell` reads `at` and `now`** only: reading the world around a position isn't built
+  (P0954). A brush that reads around hears `on stroke`.
+- **Indexing a list** (`bands[i]`, a `T?`) is built in a brush's code only; elsewhere it
+  stays refused (P0918).
+- **`random(from: list)`** gives an item itself, not a `T?`: a run whose list is empty
+  fails. It takes a list by its name (a setting or a local).
+- **`.up` and the other directions** and a gizmo's members (handles, a part's `position`,
+  `draw.label`) check, and say they aren't available on this host yet where they are used:
+  calling one fails the run. `world.is_empty` isn't built in a brush (P0958).
+- **In a browser** the editor has no kernels, so Enki lists brush mods as unavailable
+  there, a Patina brush with them; a stroke from a browser player still runs on the
+  server (the engine's own track).

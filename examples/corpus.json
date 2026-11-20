@@ -3094,7 +3094,7 @@
         "token": "set_block",
         "message": "In a brush, edits go to the stroke: `edit.`",
         "help": "Then the whole stroke previews before you let go, commits as one change, and undoes in one step.",
-        "fix": "Use edit.place"
+        "fix": "Use edit.set"
       }
     },
     {
@@ -3131,8 +3131,8 @@
       "lang": "pta",
       "expect": {
         "line": 8,
-        "token": "swing",
-        "message": "Handles set settings (`let`), and `swing` is state (`var`).",
+        "token": "open",
+        "message": "Handles set settings (`let`), and `open` is state (`var`).",
         "help": "State belongs to the running game. Handles change what a designer would type in the inspector.",
         "fix": "Set open_angle"
       }

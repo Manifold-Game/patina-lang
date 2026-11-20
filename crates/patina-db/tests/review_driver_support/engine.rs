@@ -38,6 +38,14 @@ pub fn engine() -> Option<PathBuf> {
     );
 }
 
+/// The engine's content list (`docs/engine-content`), as the bundle reads it: none
+/// without an engine.
+pub fn engine_content() -> Vec<(String, String)> {
+    engine()
+        .map(|e| patina_host::read_engine_content(&e).expect("the engine's content list"))
+        .unwrap_or_default()
+}
+
 pub fn backend() -> Option<Arc<Backend>> {
     let engine = engine()?;
     let bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");

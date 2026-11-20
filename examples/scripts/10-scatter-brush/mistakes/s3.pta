@@ -3,11 +3,11 @@
 
 gizmo for Hinge {
     on draw(selected: bool) {
-        let pivot = entity.model.part("hinge").position
-        handle.arc(around: pivot, axis: .up, from: 0deg, to: open_angle, radius: 1m)
-            .drag(sets: swing, snap: 15deg)
+        let at = pivot.position
+        handle.arc(around: at, axis: .up, from: 0deg, to: open_angle, radius: 1m)
+            .drag(sets: open, snap: 15deg)
         if selected {
-            draw.label("{open_angle}", at: pivot + 1.2m * .up)
+            draw.label("{open_angle}", at: at + 1.2m * .up)
         }
     }
 }
