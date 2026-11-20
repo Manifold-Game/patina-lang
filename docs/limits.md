@@ -1,13 +1,53 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of rung 12 (creatures), against
-the engine at `97dc000041` (with its brain hooks: staged reads, a task's frames on the
-wire, stops to their own hook, the carry and a steal that keeps what it picked up, drop
-reads, plays, a task's own look and face, the host's tables of fail codes and script
-places). Each line says what happens, so that
-nothing here is a surprise found in play. The slice reports say why;
-`docs/slice-12-report.md` is the latest.
+to, and what a script meets at the engine's limits. As of patina-lang `main` at
+`a66a36c` (2026-11-20: lang-core-3's time and events, rung 18's gizmos, the language
+server's second milestone), against the engine's `claude/patina-slice` at `7dca445032`.
+Each line says what happens, so that nothing here is a surprise found in play. The
+[language reference](reference/README.md) says what the language is, and its
+[error catalogue](reference/errors/README.md) every error a limit below gives; the slice
+reports say why, and `docs/slice-17-report.md` is the latest.
+
+## Decided, not built yet
+
+Syntax and features [decisions.md](decisions.md) settles that this compiler does not take.
+Each is an error today, with the code it gives.
+
+- **Declarations:** `import` (renaming a dependency's name), type aliases
+  (`type Critter = Entity with Health`), `unique struct`, an item kind's behaviour
+  (`item Name { … }`), `deprecated("…")`, optional dependencies with `if mod name { … }`,
+  and functions or constants outside a component. None of them parses (P0101).
+- **`pub var`** doesn't parse (P0101). A var is changed through its component's `pub fn`s
+  only, as it would be anyway, and is read from elsewhere through a function.
+- **Reading another component's var** (`c.Counter.count`, or a needed component's) is
+  refused (P0909): call a function of it that gives the value.
+- **A component that may be missing** (`player.CoinPurse?.add(1)`) isn't built. A
+  handler's filter (`on use(by: Player with CoinPurse)`) or `if let p: Player with
+  CoinPurse = who` says the entity carries it, and then `p.CoinPurse.add(1)` is a call.
+- **A type on a loop's name** (`for foe: Entity with Health in found`, skipping the rest)
+  doesn't parse: narrow inside the loop with `if let`.
+- **A narrower type on a mod's own event** (`on health.died(by: Player)` where the event
+  gives an `Entity`) is refused (P0503). A type filters the engine's events only.
+- **A default on a function's parameter** is refused (P0911). An enum case's values may
+  have defaults.
+- **A var starts at a literal**: a number, a quantity, a bool, text, an enum case, `none`,
+  `[]` or `[:]`. A struct or a worked-out value is refused (P0409): start it at `none`.
+- **Text takes in `{…}`** an int, a string, text, an angle (whole degrees), a moment, a
+  time of day or an enum case. A float, a time, a distance or another quantity is refused
+  (P0328): `round` it, or divide a quantity by its unit first. A setting's text is fixed:
+  `{…}` in a setting's value isn't filled in (P0479).
+- **A name two dependencies share** is in scope from neither (P0609); naming which one
+  (`beltworks.Conveyor`) isn't built.
+- **A trait function that `fails`** is offered by a struct only; a component offering one
+  is refused (P0439).
+- **A block's `needs`** (an engine block component on its cell) is refused (P0456).
+- **A function that waits, of another entity's component** (P0804) or of a dependency
+  (P0215), can't be called: call it on the entity's own code, or `emit` an event its
+  component hears.
+- **Not in the host's prelude yet** (each "has no function" where it is used, P0206):
+  `world.break_block`, `player.open_screen`, `close_screen` and `has_screen_open`, and a
+  player's name.
 
 ## Who owns an entity
 
@@ -383,8 +423,7 @@ Limits are for each mod, each tick:
   from another mod yet: "`withdraw` is `cash`'s, and another mod can't call it in this
   compiler: it can fail, and a failure doesn't cross between mods yet". Nor can one
   that takes or gives a list, a map, a text, a `T?` or a trait's value.
-- A dependency's component is named on another entity only: not in `needs`, and its
-  `pub var`s aren't read from another mod yet.
+- A dependency's component is named on another entity only: not in `needs`.
 - A dependency's `pub amount` is minted only where its owner grants it (its
   `data/declarations/mint_grants.ron`) and the mod lists `item.mint-granted` under
   `[permissions] uses`; without the node the build is refused (P0472).
