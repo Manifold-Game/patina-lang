@@ -847,6 +847,9 @@ struct HostFn {
     defaults: Vec<Option<Const>>,
 }
 
+/// The target of `requests.send` in the prelude [A7, P6; items-screens-1].
+pub const REQUEST_SEND: &str = "guest:client.request";
+
 /// What is said of one call by what it is written in (see [`Cx::expr`]).
 #[derive(Clone, Copy, Default)]
 struct How {
@@ -5370,6 +5373,11 @@ impl Cx<'_> {
         let Some(args) = call.filter(|_| member.kind == MemberKind::Fn) else {
             return self.host_value(receiver, member, n, call, range);
         };
+        // `requests.send(AuctionHouse.buy, …)`: its values are the request's
+        // [A7, P6; items-screens-1].
+        if member.target.as_deref() == Some(REQUEST_SEND) {
+            return self.request_send(receiver, member, n, args, range, how);
+        }
         // A level of every nested call of a host function: across its arguments it
         // holds one box and their list; before and after them is out of line.
         let Some(f) = self.host_fn_head(member, args) else {
@@ -7413,6 +7421,154 @@ impl Cx<'_> {
         let mut member = member;
         member.result = Ty::opt(Ty::block_state(&key));
         Some(member)
+    }
+
+    /// `requests.send(AuctionHouse.buy, listing: 3, on: house)` in client code
+    /// [A7, P6; items-screens-1]: the first argument names a request of one of the
+    /// mod's components, written out (P0862 otherwise, P0863 for no such component,
+    /// P0864 for no such request); the rest are its handler's values after the
+    /// sender, by their names and with their defaults, and `on:`, the entity it is
+    /// about, this component's own when it is left out. A record is not sent from
+    /// client code (P0865). The call carries the request as `Component.name`.
+    #[inline(never)]
+    fn request_send(
+        &mut self,
+        receiver: Box<Expr>,
+        member: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let first = args
+            .first()
+            .filter(|a| a.label().is_none())
+            .and_then(|a| a.value());
+        let named = first.as_ref().and_then(|v| match v.kind() {
+            AK::Field {
+                base: Some(b),
+                name: Some(r),
+            } => match b.kind() {
+                AK::Name(c) => Some((c.text.clone(), r.text.clone(), v.range())),
+                _ => None,
+            },
+            _ => None,
+        });
+        let Some((comp, req, at)) = named else {
+            let at = first.as_ref().map_or(range, |v| v.range());
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0862",
+                    at,
+                    "`requests.send` names the request first, written out: `requests.send(AuctionHouse.buy, …)`",
+                )
+            }));
+            self.args_alone(Some(args.get(1..).unwrap_or(&[])));
+            return error_expr(range);
+        };
+        let Some(ci) = self
+            .component_named(&comp)
+            .filter(|ci| self.cx.components[*ci].foreign.is_none())
+        else {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0863",
+                    at,
+                    format!("`{comp}` is not one of this mod's components: client code sends only to its own mod's requests"),
+                )
+            }));
+            self.args_alone(Some(&args[1..]));
+            return error_expr(range);
+        };
+        let Some(h) = self.cx.components[ci]
+            .handlers
+            .iter()
+            .find(|h| h.request.as_deref() == Some(req.as_str()))
+            .cloned()
+        else {
+            let have: Vec<String> = self.cx.components[ci]
+                .handlers
+                .iter()
+                .filter_map(|h| h.request.clone())
+                .collect();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0864",
+                    at,
+                    format!("`{comp}` has no request `{req}`"),
+                )
+                .help(match have.is_empty() {
+                    true => format!("`{comp}` handles no request: give it `on request {req}(player: Player, …)`"),
+                    false => format!("its requests: {}", have.join(", ")),
+                })
+            }));
+            self.args_alone(Some(&args[1..]));
+            return error_expr(range);
+        };
+        // Its values, after the sender.
+        let mut params: Vec<(String, Ty)> = Vec::new();
+        let mut defaults: Vec<Option<Const>> = Vec::new();
+        for p in h.params.iter().skip(1) {
+            let inner = match p.ty {
+                Ty::Opt(t) => *t,
+                t => t,
+            };
+            if matches!(inner, Ty::Struct(_)) {
+                let pn = p.name.clone();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0865",
+                        at,
+                        format!("`{req}`'s `{pn}` is a record, which client code does not send yet"),
+                    )
+                    .help("a screen's button sends a record by its id; from client code send its id as a `string`")
+                }));
+                self.args_alone(Some(&args[1..]));
+                return error_expr(range);
+            }
+            params.push((p.label.clone().unwrap_or_else(|| p.name.clone()), p.ty));
+            defaults.push(p.default.clone());
+        }
+        // `on:` is apart from the values: this component's entity when left out.
+        let on_arg = args[1..]
+            .iter()
+            .copied()
+            .find(|a| a.label().is_some_and(|t| t.text == "on"));
+        let values: Vec<ast::Arg<'_>> = args[1..]
+            .iter()
+            .copied()
+            .filter(|a| a.label().is_none_or(|t| t.text != "on"))
+            .collect();
+        let mut checked = vec![Expr {
+            kind: ExprKind::Str(format!("{comp}.{req}")),
+            ty: Ty::Str,
+            range: at,
+        }];
+        checked.extend(self.args_with(&req, &params, &defaults, &values, range));
+        let on = match on_arg {
+            Some(a) => self
+                .args_with(
+                    "send",
+                    &[("on".to_string(), Ty::Entity)],
+                    &[None],
+                    &[a],
+                    range,
+                )
+                .pop()
+                .unwrap_or_else(|| error_expr(range)),
+            None => Expr {
+                kind: ExprKind::SelfEntity,
+                ty: Ty::Entity,
+                range,
+            },
+        };
+        checked.push(on);
+        let f = Box::new(HostFn {
+            member,
+            params: Vec::new(),
+            defaults: Vec::new(),
+        });
+        self.host_fn_end(receiver, f, checked, n, range, how)
     }
 
     /// `soil.moisture`: a property of a block read as a type, typed from that

@@ -614,6 +614,28 @@ impl Session {
                     }
                 }
             }
+            // Its particle effects under `assets/particles/`, by the keys their files
+            // give them: what client code plays (an effect elsewhere is listed in
+            // `assets.txt`) [items-screens-1].
+            for p in reads.walk(&dir.join("assets").join("particles"), ".spawner.ron") {
+                let Ok(Text::Utf8(text)) = reads.text(&p) else {
+                    continue;
+                };
+                let mut file = patina_sema::Assets::default();
+                patina_manifold::assets::add_particles_file(&mut file, &text);
+                for (key, kind) in file.iter() {
+                    let entry = (key.to_string(), kind.to_string());
+                    match &stranger {
+                        Some(id) => {
+                            theirs.entry(entry).or_insert_with(|| id.clone());
+                        }
+                        None => {
+                            known.insert(entry);
+                        }
+                    }
+                }
+                assets.extend(&file);
+            }
             // What is listed by hand has no declaring mod, and is not checked.
             if let Ok(Text::Utf8(text)) = reads.text(&dir.join("assets.txt")) {
                 let mut listed = patina_sema::Assets::default();

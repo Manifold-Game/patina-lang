@@ -129,18 +129,26 @@ pub fn check(
                 if let Node::Expr(e) = node
                     && let ExprKind::HostCall { binding, .. } = &e.kind
                     && let Some(m) = prelude.binding(*binding)
-                    && m.target
-                        .as_deref()
-                        .is_some_and(|t| t.starts_with("guest:draw") || t == "guest:socket")
+                    && m.target.as_deref().is_some_and(|t| {
+                        t.starts_with("guest:draw")
+                            || t == "guest:socket"
+                            || t.starts_with("guest:client.")
+                    })
                 {
                     out.push(
                         Diagnostic::error(
                             "P0860",
                             e.range,
-                            format!(
-                                "`{}` is client code's: it draws on players' machines",
-                                m.name
-                            ),
+                            match m.target.as_deref() {
+                                Some(t) if t.starts_with("guest:client.") => format!(
+                                    "`{}` is client code's: it plays on players' machines",
+                                    m.name
+                                ),
+                                _ => format!(
+                                    "`{}` is client code's: it draws on players' machines",
+                                    m.name
+                                ),
+                            },
                         )
                         .help("put it in a `client component`'s `on frame`")
                         .in_file(b.file),

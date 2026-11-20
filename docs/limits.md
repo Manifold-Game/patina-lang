@@ -534,7 +534,10 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   a screen's list does. Every value after one with a default has one. A record has
   none.
 - A request whose values are not the handler's (a wrong kind, too few, too many), or
-  whose record is not found, is dropped, and nothing says so yet.
+  whose record is not found, is dropped, and the mod's log says so in a warning at the
+  handler: "A request to this handler was dropped: its values are not the handler's
+  (the client is out of date, broken or altered)." Every mod with a request carries the
+  warning (about 180 bytes).
 - A request with a `string` whose bytes aren't UTF-8 is refused before its handler
   runs, and the mod's log says so in a warning at the handler: "A `rename` request to
   `Namer` was refused: a string in it is not UTF-8 (the client is broken or altered)."
@@ -545,14 +548,21 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   check.
 - A player may send each request 5 times a second; one sent from too far from the
   entity is refused by the engine.
-- Not built: requests sent by client code, and screens opened from it.
+- Client code sends a request with `requests.send(AuctionHouse.buy, listing: 3, on:
+  house)`: the request written out (one of the mod's own components'; P0862 to P0864),
+  its values by the handler's names, and `on:` the entity it is about, the client
+  component's own when left out. A record is not sent from client code (P0865); a
+  string past 256 bytes sends nothing. The engine refuses one sent more than 16 times a
+  frame, or about an entity this machine doesn't have, and the server drops one from
+  out of its use range or past 5 a second; a refused request is silent (requests give
+  nothing back). Server code calling `requests.send` is P0860.
 
 ## Client code (rung 14)
 
 - A `client component` runs on every native client that sees its entity, never on the
   server. It hears `on frame` (with `dt` or without) and the `sync` events of what it
   needs (below), and nothing else: no `on start` or `on stop`,
-  no Local actions, no `requests.send`, no screens opened from client code. A mod's
+  no Local actions (engine E2). A mod's
   client components run in one frame system, in source order.
 - It reads its settings, the `sync` vars of what it `needs`, its `entity`, `dt` and
   `me`. A need's server-only var is refused (P0856), and so is a `sync(owner)` or
@@ -565,10 +575,15 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   it sets a var that `on frame` draws. Every mod's synced events reach a machine's
   handler system and its key picks its own: a mod with many pays a little for each
   other mod's.
-- It draws `draw.rope`, `draw.line` and `draw.ring`, with one fixed style (a rope
-  colour, 2 px, hidden behind the world): no colour or width yet, and no text, markers
-  or boxes. At most 2,048 shapes a frame for a mod; the ones past it are left out, and
-  so is a shape with a value that isn't finite.
+- It draws `draw.rope`, `draw.line` and `draw.ring`, each in `colour:` (a `Colour`:
+  `.brass`, the rope's and the default, a named one or `.rgb(r, g: …, b: …, alpha:
+  …)`, each part held to 0..255), `width:` screen pixels (2 when none, held to
+  0.5..64) and hidden behind the world unless `on_top: true`; and `draw.text(words,
+  at:, colour:, size:, on_top:)`, one label of `text` (white, `.body` by default).
+  Named colours are fixed sRGB, not the player's theme. No markers or boxes. At most
+  2,048 shapes a frame for a mod, of them 128 labels; the ones past it are left out,
+  and so is a shape with a value that isn't finite and words past 256 bytes. A frame
+  that draws words takes a buffer of about 600 KB the first time.
 - `entity.socket(@base:hand_r)` written as a `draw.` call's end is the socket the
   engine finds when it draws; used as a value it is the pose drawn this frame. A model
   without the socket gives its root; a model not posed yet (the first frames after
@@ -582,8 +597,15 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - A fault in one entity's `on frame` is a problem in that machine's script log with
   its line; that entity's shapes and var changes for the frame are dropped, and the
   others draw.
-- Not built: camera shake, local effects. `play_cue` and `random` check in client
-  code but are not tested there. In a browser, see below.
+- `entity.play_cue(@sound, at:)` in client code plays on this machine only (volume
+  and pitch 1); `entity.play_particles(@fx, at:, facing:, scale:)` plays a particle
+  effect from the mod's `assets/particles/*.spawner.ron` (by its `id:`; one elsewhere is
+  listed in `assets.txt`); `camera.shake(strength:, for:, rate:, at:, within:)` shakes
+  this player's camera (up to 10deg and 10 s; 15 Hz and 16 m when none), scaled by
+  their own setting. At most 32 cues a frame for a mod; a refused cue or shake is
+  silent. A `play_cue` in a plain function client code calls is the server's sound:
+  only a client component's own functions play here. Each is P0860 in server code.
+  `random` checks in client code but is not tested there. In a browser, see below.
 
 ## In the browser (rung 15)
 
@@ -647,6 +669,12 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - `aim` is the presser's own, read as `entity.aim` (P0842 on anything else), in a
   predicted handler or a function only predicted handlers call. A function that
   reads it, called from any other handler, is P0842 at the call.
+- `world.trace(from:, to:, hits:)` is the nearest thing on the segment in the code's
+  world (a block's cell's in block code, else the default world), at most 512 m, never
+  rewound. Code that computes only may call it. In predicted code it goes in
+  `server { }`: the engine rewinds a predicted run's trace.
+- A server `on release(@a, held: time)` is given how long the key was held, as a
+  predicted one is (its relay raises it). A press is given nothing (P0502).
 
 ## Blocks
 

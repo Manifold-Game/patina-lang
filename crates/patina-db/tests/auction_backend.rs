@@ -250,6 +250,13 @@ fn a_request_is_declared_and_its_values_decoded_in_either_form() {
         .insert((4, part("stall")), default_of(&decls, "stall"));
     // Nobody is connected: the sender has no body, and needs none.
     players_mocks(&mut h, &backend, Vec::new);
+    // A dropped request is said in the mod's log [items-screens-1].
+    let said: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+    let into = std::rc::Rc::clone(&said);
+    h.on("manifold:core/diagnostics#log", move |cx, args| {
+        into.borrow_mut().push(cx.text(args[1], args[2]));
+        Ok(vec![])
+    });
     let mut run = Run::new(&linked, h);
     // Client code: postcard in order, 5, `.ask`, true.
     add(
@@ -310,4 +317,9 @@ fn a_request_is_declared_and_its_values_decoded_in_either_form() {
             "dropped: {bytes:?}"
         );
     }
+    // Each said once, in words, and the two that ran said nothing.
+    assert_eq!(
+        *said.borrow(),
+        vec![patina_manifold::requests::DROPPED_WORDS.to_string(); 5]
+    );
 }

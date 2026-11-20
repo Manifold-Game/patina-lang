@@ -82,6 +82,14 @@ pub struct Glue<'a> {
     /// What the client frame system and client code share ([`crate::client`]), made
     /// when the mod has client code [P6; rung 14].
     pub client: std::cell::RefCell<Option<crate::client::ClientState>>,
+    /// The frame's labels so far, made when client code draws words: the engine
+    /// takes at most [`crate::client::MOST_LABELS`] a frame [items-screens-1].
+    pub labels: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// Whether the function being lowered is client code's: its `play_cue` plays on
+    /// this machine only [items-screens-1].
+    pub in_client: std::cell::Cell<bool>,
+    /// The mod's client components, by name.
+    pub client_components: std::cell::RefCell<Vec<String>>,
     /// The creature members' glue the mod calls, each with its memory's shape
     /// ([`crate::creature`]).
     pub creature_fns: std::cell::RefCell<BTreeSet<(crate::creature::Member, String)>>,
@@ -281,6 +289,9 @@ impl<'a> Glue<'a> {
             timers: None,
             draws: Default::default(),
             client: Default::default(),
+            labels: Default::default(),
+            in_client: Default::default(),
+            client_components: Default::default(),
             creature_fns: Default::default(),
             cell: Default::default(),
             blocks: BTreeSet::new(),
@@ -687,10 +698,18 @@ impl<'a> Glue<'a> {
         let mut needed: BTreeSet<patina_host::BindingId> = BTreeSet::new();
         let mut used = Used::default();
         let mut functions = std::mem::take(&mut m.functions);
+        let client = self.client_components.borrow().clone();
         for f in &mut functions {
+            // Client code is a client component's own: its handlers and functions.
+            self.in_client.set(client.iter().any(|c| {
+                f.name
+                    .strip_prefix(c.as_str())
+                    .is_some_and(|rest| rest.starts_with('.'))
+            }));
             let body = std::mem::take(&mut f.body);
             f.body = self.rewrite(body, m, &mut needed, &mut used, &f.locals)?;
         }
+        self.in_client.set(false);
         m.functions = functions;
         let add = |m: &mut Module, f: Function| {
             if m.function(&f.name).is_none() {
@@ -791,6 +810,7 @@ impl<'a> Glue<'a> {
                 // Whether an entity's handle is still to come: answered in place.
                 Lowering::Pending => continue,
                 Lowering::EntityWithin { func } => self.entity_within_fn(m, func)?,
+                Lowering::WorldTrace { func } => self.world_trace_fn(m, func)?,
                 Lowering::Trace { func } => {
                     for f in
                         self.predicted_host_fns(m, self.pred_global, Some(func), None, None, None)?
@@ -1281,6 +1301,11 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::predicted::TRACE, args, results));
                         }
+                        // The two ends, then what it may hit [P5; items-screens-1].
+                        Lowering::WorldTrace { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::predicted::WORLD_TRACE, args, results));
+                        }
                         // A hit is its point, its distance and its `Entity?`.
                         Lowering::NowMs { .. } => {
                             needed.insert(binding);
@@ -1318,6 +1343,11 @@ impl<'a> Glue<'a> {
                         Lowering::HitPoint => copy(out, &args[0..3], &results),
                         Lowering::HitDistance => copy(out, &args[3..4], &results),
                         Lowering::HitEntity => copy(out, &args[4..7], &results),
+                        // In client code, a sound on this machine only
+                        // [items-screens-1].
+                        Lowering::PlayCue { .. } if self.in_client.get() => {
+                            out.push(call(crate::client::CUE, args, results));
+                        }
                         Lowering::PlayCue { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::predicted::PLAY_CUE, args, results));
@@ -1363,12 +1393,33 @@ impl<'a> Glue<'a> {
                             use crate::bindings::ClientMember as C;
                             needed.insert(binding);
                             match member {
-                                C::Draw => {}
-                                C::Rope | C::Line | C::Ring => {
+                                C::Draw | C::Camera | C::Requests => {}
+                                // The request, `Component.name`, then its values and
+                                // the entity's handle and id.
+                                C::Request => {
+                                    let Some(Operand::Data(d)) = args.first() else {
+                                        return Err("`requests.send` names no request".into());
+                                    };
+                                    let named = m
+                                        .data
+                                        .get(d.0 as usize)
+                                        .and_then(|b| String::from_utf8(b.clone()).ok())
+                                        .ok_or("`requests.send`'s request is not text")?;
+                                    out.push(call(
+                                        &format!("{}{named}", crate::requests::SEND),
+                                        args[2..].to_vec(),
+                                        results,
+                                    ));
+                                }
+                                C::Rope | C::Line | C::Ring | C::Text => {
                                     let (name, args) = self.draw_call(m, *member, args)?;
                                     out.push(call(&name, args, results));
                                 }
                                 C::Me => out.push(call(crate::client::ME, args, results)),
+                                C::Shake => out.push(call(crate::client::SHAKE, args, results)),
+                                C::Particles => {
+                                    out.push(call(crate::client::PARTICLES, args, results))
+                                }
                                 C::Socket => {
                                     let a: Vec<Operand> = args
                                         .iter()

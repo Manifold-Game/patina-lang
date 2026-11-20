@@ -42,6 +42,16 @@ use crate::glue::{Frame, Glue, fill};
 type HostFnPair<'a> = (&'a (String, String), &'a (String, String));
 
 pub const TRACE: &str = "patina.host.trace";
+/// `world_trace(from x y z, to x y z, hits) -> Hit?` [items-screens-1].
+pub const WORLD_TRACE: &str = "patina.host.world_trace";
+
+/// What a trace gives: whether it hit, the point and distance, and the entity.
+fn trace_results() -> Vec<ValTy> {
+    let mut results = vec![ValTy::I32];
+    results.extend([ValTy::F64; 4]);
+    results.extend([ValTy::I32, ValTy::I64, ValTy::I64]);
+    results
+}
 pub const PLAY_CUE: &str = "patina.host.play_cue";
 pub const COOLDOWN_READY: &str = "patina.host.cooldown_ready";
 pub const START_COOLDOWN: &str = "patina.host.start_cooldown";
@@ -291,28 +301,10 @@ impl Glue<'_> {
         pred: GlobalId,
         func: &(String, String),
     ) -> Result<Function, String> {
-        let (callee, sig) = self.import(m, &func.0, &func.1)?;
-        let space = self.types.param_of(&func.0, &func.1, "space")?;
-        let space_flat = self.types.flat(&space)?;
-        let ret = self.types.result_of(&func.0, &func.1)?;
-        let (po, ok, _) = self.types.result_payload(&ret)?;
-        let ok = ok.ok_or("entity.trace gives nothing on success")?;
-        let (opo, _) = self.types.option_payload(&ok)?;
-        let mut results = vec![ValTy::I32];
-        results.extend([ValTy::F64; 4]);
-        results.extend([ValTy::I32, ValTy::I64, ValTy::I64]);
-        let mut b = FnBuilder::new(TRACE, vec![ValTy::F64, ValTy::I32], results.clone());
+        // The call's import first, as before the world's trace shared its tail.
+        self.import(m, &func.0, &func.1)?;
+        let mut b = FnBuilder::new(TRACE, vec![ValTy::F64, ValTy::I32], trace_results());
         let (within, hits) = (b.param(0), b.param(1));
-        let none: Vec<Operand> = vec![
-            i32c(0),
-            Operand::F64(0),
-            Operand::F64(0),
-            Operand::F64(0),
-            Operand::F64(0),
-            i32c(0),
-            i64c(0),
-            i64c(0),
-        ];
         // The checker keeps `aim` to predicted handlers (P0842); a run that reaches
         // it outside one fails, rather than tracing nothing.
         let (outside_words, outside_len) = Self::text(
@@ -341,9 +333,72 @@ impl Glue<'_> {
             eye.push(l(e));
             to.push(l(t));
         }
+        self.trace_tail(m, &mut b, func, hits, None, eye, to)?;
+        Ok(b.finish())
+    }
+
+    /// `world_trace(from x y z, to x y z, hits) -> Hit?`: [`TRACE`]'s call along a
+    /// segment the code gives, in the run's world (a block's cell's in block code,
+    /// else the default world), in any code: never rewound [P5; items-screens-1].
+    pub(crate) fn world_trace_fn(
+        &self,
+        m: &mut Module,
+        func: &(String, String),
+    ) -> Result<Function, String> {
+        let mut b = FnBuilder::new(
+            WORLD_TRACE,
+            vec![
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::I32,
+            ],
+            trace_results(),
+        );
+        let from: Vec<Operand> = (0..3).map(|k| l(b.param(k))).collect();
+        let to: Vec<Operand> = (3..6).map(|k| l(b.param(k))).collect();
+        let hits = b.param(6);
+        let (hi, lo) = self.run_space(m, &mut b);
+        self.trace_tail(m, &mut b, func, hits, Some((hi, lo)), from, to)?;
+        Ok(b.finish())
+    }
+
+    /// What [`TRACE`] and [`WORLD_TRACE`] share: the spec, the call from `from` to
+    /// `to` in `space` (the default world when none), and the nearest hit, returned.
+    #[allow(clippy::too_many_arguments)]
+    fn trace_tail(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        func: &(String, String),
+        hits: patina_ir::Local,
+        space: Option<(patina_ir::Local, patina_ir::Local)>,
+        from: Vec<Operand>,
+        to: Vec<Operand>,
+    ) -> Result<(), String> {
+        let (callee, sig) = self.import(m, &func.0, &func.1)?;
+        let space_ty = self.types.param_of(&func.0, &func.1, "space")?;
+        let space_flat = self.types.flat(&space_ty)?;
+        let ret = self.types.result_of(&func.0, &func.1)?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let ok = ok.ok_or("entity.trace gives nothing on success")?;
+        let (opo, _) = self.types.option_payload(&ok)?;
+        let none: Vec<Operand> = vec![
+            i32c(0),
+            Operand::F64(0),
+            Operand::F64(0),
+            Operand::F64(0),
+            Operand::F64(0),
+            i32c(0),
+            i64c(0),
+            i64c(0),
+        ];
         // TraceSpecWire { hits: u8 (0 anything, 1 blocks, 2 entities), radius: f32,
         // max_hits: u8 }; the prelude's `Hits` is blocks, entities, anything.
-        let spec = Self::alloc(&mut b, 8, 4);
+        let spec = Self::alloc(b, 8, 4);
         let wire = b.set(ValTy::I32, Expr::Op(i32c(0)));
         let is_blocks = b.bin32(BinOp::Eq, l(hits), i32c(0));
         b.if_(l(is_blocks), |b| b.assign(wire, Expr::Op(i32c(1))));
@@ -354,24 +409,27 @@ impl Glue<'_> {
             b.store(MemTy::U8, l(spec), k, i32c(0));
         }
         b.store(MemTy::U8, l(spec), 5, i32c(1));
-        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
-        let mut args = fill(vec![], &space_flat);
-        args.extend(eye);
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let mut args = match space {
+            Some((hi, lo)) => fill(vec![l(hi), l(lo)], &space_flat),
+            None => fill(vec![], &space_flat),
+        };
+        args.extend(from);
         args.extend(to);
         args.extend([l(spec), i32c(6), l(rp)]);
-        self.checked_read(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, b)?;
         b.emit(Inst::Call {
             callee,
             args,
             results: vec![],
         });
-        self.refuse_read(&mut b, m, &ret, rp, "the trace was refused")?;
+        self.refuse_read(b, m, &ret, rp, "the trace was refused")?;
         let some = b.load(MemTy::U8, l(rp), po);
         let absent = b.un(UnOp::Eqz, ValTy::I32, l(some));
         b.if_(l(absent), |b| b.ret(none.clone()));
         let ptr = b.load(MemTy::I32, l(rp), po + opo);
         let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
-        let count = read_varint32(&mut b, p);
+        let count = read_varint32(b, p);
         let empty = b.un(UnOp::Eqz, ValTy::I32, l(count));
         b.if_(l(empty), |b| b.ret(none.clone()));
         // TraceHitWire: point [f64; 3], normal [f32; 3], distance f32, block
@@ -411,7 +469,7 @@ impl Glue<'_> {
             l(eh),
             l(eid),
         ]);
-        Ok(b.finish())
+        Ok(())
     }
 
     /// `play_cue(handle, id, key, len, x, y, z)`: in a predicted run outside

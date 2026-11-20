@@ -87,6 +87,15 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
     }
 }
 
+/// A particle file's effect (`assets/**/particles/<name>.spawner.ron`, `id:
+/// "game:sparks"`): what client code's `play_particles` names [items-screens-1].
+pub fn add_particles_file(assets: &mut Assets, text: &str) {
+    let toks = ron::tokens(text);
+    if let Some(id) = first_field(&toks, "id") {
+        assets.add("particles", id);
+    }
+}
+
 /// The first string that is the value of field `name`.
 fn first_field(toks: &[ron::Token], name: &str) -> Option<String> {
     ron::field_strings(toks, name)

@@ -54,6 +54,18 @@ pub enum ClientMember {
     Socket,
     /// `me`: the player at this machine.
     Me,
+    /// `draw.text(words, at:, …)`: a label [items-screens-1].
+    Text,
+    /// `camera`: this machine's camera [items-screens-1].
+    Camera,
+    /// `camera.shake(…)`: `camera.add-shake` [items-screens-1].
+    Shake,
+    /// `entity.play_particles(…)`: `local-cues.play-fx` [items-screens-1].
+    Particles,
+    /// `requests`: what client code asks the server for [items-screens-1].
+    Requests,
+    /// `requests.send(Component.name, …)`: `requests.send` [A7; items-screens-1].
+    Request,
 }
 
 impl ClientMember {
@@ -65,6 +77,12 @@ impl ClientMember {
             "guest:draw.ring" => Self::Ring,
             "guest:socket" => Self::Socket,
             "guest:me" => Self::Me,
+            "guest:draw.text" => Self::Text,
+            "guest:client.camera" => Self::Camera,
+            "guest:client.shake" => Self::Shake,
+            "guest:client.particles" => Self::Particles,
+            "guest:client.requests" => Self::Requests,
+            "guest:client.request" => Self::Request,
             _ => return None,
         })
     }
@@ -169,6 +187,10 @@ pub enum Lowering {
     BreakBlock,
     /// Items put on the ground at a place [B7; blocks-1].
     WorldDrop,
+    /// `world.trace(from:, to:)`: `entity.trace` along a segment [P5; items-screens-1].
+    WorldTrace {
+        func: (String, String),
+    },
     /// A block read as a type: `world.block_at(p, as: @kind)` [B6; blocks-1].
     BlockAs,
     /// Whether the sun is down where the run is [A8].
@@ -580,6 +602,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:world.block_as"
         | "guest:world.is_empty" => true,
         "guest:world.can_edit" => read_mode("manifold:world/world-edit#may-edit"),
+        "guest:world.trace" => read_mode("manifold:entity/entity#trace"),
         t => CREATURE_CALLS
             .iter()
             .find(|(p, _)| *p == t)
@@ -859,6 +882,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:world.can_edit") => Lowering::CanEdit,
             Some("guest:world.break_block") => Lowering::BreakBlock,
             Some("guest:world.drop") => Lowering::WorldDrop,
+            Some("guest:world.trace") => Lowering::WorldTrace {
+                func: member_fn("World", "trace")?,
+            },
             Some("guest:world.block_as") => Lowering::BlockAs,
             Some("guest:clock.is_night") => Lowering::IsNight,
             Some("guest:clock.now") => Lowering::ClockNow,

@@ -45,6 +45,12 @@ impl RequestDispatch<'_> {
 /// The most bytes a string a request carries may take.
 pub const STRING_BYTES: u32 = 256;
 
+/// `patina.client.request.<Component>.<name>(values…, handle, id)`: client code's
+/// request, its values encoded as [`values_fn`] decodes client code's bytes, sent
+/// with `requests.send` about the entity by this machine's handle [A7, P6;
+/// items-screens-1].
+pub const SEND: &str = "patina.client.request.";
+
 /// `patina.request.<Component>.<name>(bundle, target, target_id, peer, high, low,
 /// values, len, from_screen)`.
 pub fn request_name(frame: &Frame<'_>, name: &str) -> String {
@@ -113,6 +119,13 @@ pub fn not_utf8_words(component: &str, request: &str) -> String {
          (the client is broken or altered)."
     )
 }
+
+/// The words in a mod's log for a request dropped because its values are not its
+/// handler's (a wrong kind, too few, too many, a record not found), at the handler,
+/// which names the request: one text for every request of the mod
+/// [items-screens-1, dec:451-457].
+pub const DROPPED_WORDS: &str = "A request to this handler was dropped: its values are not the \
+     handler's (the client is out of date, broken or altered).";
 
 /// A value's kind in a handler's table.
 pub const INT: u32 = 0;
@@ -523,6 +536,18 @@ impl Glue<'_> {
             true => Some(self.refused_words(m, r, &b)?),
             false => None,
         };
+        // A request whose values are not the handler's is dropped, and the mod's
+        // log says so at the handler [items-screens-1, dec:451-457].
+        let (dropped_log, dropped) = self.warn_at_handler(m, r, &b, DROPPED_WORDS.to_string())?;
+        let (dropped_log, dropped) = (&dropped_log, &dropped);
+        let drop_here = move |b: &mut FnBuilder| {
+            b.emit(Inst::Call {
+                callee: dropped_log.clone(),
+                args: dropped.clone(),
+                results: vec![],
+            });
+            b.ret(vec![]);
+        };
         match words {
             Some((log, args)) => {
                 let good = b.bin32(BinOp::Eq, l(ok), i32c(1));
@@ -534,14 +559,15 @@ impl Glue<'_> {
                             callee: log,
                             args,
                             results: vec![],
-                        })
+                        });
+                        b.ret(vec![]);
                     });
-                    b.ret(vec![]);
+                    drop_here(b);
                 });
             }
             None => {
                 let bad = b.un(UnOp::Eqz, ValTy::I32, l(ok));
-                b.if_(l(bad), |b| b.ret(vec![]));
+                b.if_(l(bad), drop_here);
             }
         }
         // Each value from its sixteen bytes.
@@ -562,7 +588,7 @@ impl Glue<'_> {
                         &[ValTy::I32; 2],
                     );
                     let missing = b.un(UnOp::Eqz, ValTy::I32, l(found[0]));
-                    b.if_(l(missing), |b| b.ret(vec![]));
+                    b.if_(l(missing), drop_here);
                     for (c, vt) in patina_ir::lower::flat(*ty).into_iter().enumerate() {
                         let mem = match vt {
                             ValTy::I32 => MemTy::I32,
@@ -650,6 +676,150 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`SEND`] for request `h` of component `comp`: each value as client code sends
+    /// it (an int zigzag LEB128, a float's eight bytes, a bool's byte, a string's
+    /// length and bytes, a case's index; an optional's tag byte first), then
+    /// `requests.send` with the component's key and the request's name. A string past
+    /// [`STRING_BYTES`] sends nothing (the server would drop it), and a refusal (too
+    /// many, too far, not declared) is dropped: requests give nothing back.
+    pub(crate) fn send_fn(
+        &self,
+        m: &mut Module,
+        comp: &patina_sema::ComponentSig,
+        h: &HandlerSig,
+    ) -> Result<Function, String> {
+        let request = h.request.clone().unwrap_or_default();
+        let (iface, func) = self.host_fn("Client", "request")?;
+        let (send, sig) = self.import(m, &iface, &func)?;
+        let ret = self.types.result_of(&iface, &func)?;
+        let tys: Vec<Ty> = h.params.iter().skip(1).map(|p| p.ty).collect();
+        let mut params: Vec<ValTy> = Vec::new();
+        for t in &tys {
+            params.extend(patina_ir::lower::flat(*t));
+        }
+        params.extend([ValTy::I64, ValTy::I64]);
+        let mut b = FnBuilder::new(
+            format!("{SEND}{}.{request}", comp.name),
+            params.clone(),
+            vec![],
+        );
+        let vals: Vec<Local> = (0..params.len()).map(|i| b.param(i)).collect();
+        let handle = vals[vals.len() - 2];
+        // The most bytes: fixed for numbers, a string's own length besides.
+        let size = b.set(ValTy::I32, Expr::Op(i32c(1)));
+        let mut k = 0;
+        for t in &tys {
+            let (inner, tagged) = match t {
+                Ty::Opt(i) => (**i, !i.has_niche()),
+                t => (*t, false),
+            };
+            let fixed = 1 + match inner {
+                Ty::Str | Ty::Text => 5,
+                Ty::Float => 8,
+                _ => 10,
+            };
+            b.assign(
+                size,
+                Expr::Bin(BinOp::Add, ValTy::I32, l(size), i32c(fixed)),
+            );
+            if matches!(inner, Ty::Str | Ty::Text) {
+                let len = vals[k + usize::from(tagged) + 1];
+                let long = b.bin32(BinOp::LtU, i32c(STRING_BYTES as i32), l(len));
+                b.if_(l(long), |b| b.ret(vec![]));
+                b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(len)));
+            }
+            k += patina_ir::lower::flat(*t).len();
+        }
+        let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+        let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+        let mut k = 0;
+        for t in &tys {
+            let width = patina_ir::lower::flat(*t).len();
+            let v = &vals[k..k + width];
+            k += width;
+            match t {
+                Ty::Opt(inner) if inner.has_niche() => {
+                    // Its none is its niche: the tag byte, then the value.
+                    let none = patina_ir::lower::none_of(*t);
+                    let is_none = b.set(
+                        ValTy::I32,
+                        Expr::Bin(BinOp::Eq, ValTy::I32, l(v[0]), none[0].clone()),
+                    );
+                    let some = b.un(UnOp::Eqz, ValTy::I32, l(is_none));
+                    b.store(MemTy::U8, l(q), 0, l(some));
+                    b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                    let inner: Ty = **inner;
+                    b.if_(l(some), |b| Self::send_value(b, q, inner, v));
+                }
+                Ty::Opt(inner) => {
+                    b.store(MemTy::U8, l(q), 0, l(v[0]));
+                    b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                    let inner: Ty = **inner;
+                    b.if_(l(v[0]), |b| Self::send_value(b, q, inner, &v[1..]));
+                }
+                t => Self::send_value(&mut b, q, *t, v),
+            }
+        }
+        let len = b.bin32(BinOp::Sub, l(q), l(buf));
+        let key = format!("{}:{}", self.mod_id, crate::decls::snake(&comp.name));
+        let key_d = m.data(key.as_bytes().to_vec());
+        let req_d = m.data(request.as_bytes().to_vec());
+        let rp = Self::answer_area(m, self.types.size(&ret).max(16));
+        let args = vec![
+            l(handle),
+            Operand::Data(key_d),
+            i32c(key.len() as i32),
+            Operand::Data(req_d),
+            i32c(request.len() as i32),
+            l(buf),
+            l(len),
+            rp,
+        ];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: send,
+            args,
+            results: vec![],
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// One value of a request at `q`, which ends past it.
+    fn send_value(b: &mut FnBuilder, q: Local, ty: Ty, v: &[Local]) {
+        match ty {
+            Ty::Int => {
+                let twice = b.bin64(BinOp::Shl, l(v[0]), i64c(1));
+                let sign = b.bin64(BinOp::ShrS, l(v[0]), i64c(63));
+                let z = b.bin64(BinOp::Xor, l(twice), l(sign));
+                crate::client::leb_u64(b, q, z);
+            }
+            Ty::Float => {
+                b.store(MemTy::F64, l(q), 0, l(v[0]));
+                b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(8)));
+            }
+            Ty::Bool => {
+                b.store(MemTy::U8, l(q), 0, l(v[0]));
+                b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+            }
+            Ty::Str | Ty::Text => {
+                let n = b.un(UnOp::ExtendU, ValTy::I32, l(v[1]));
+                crate::client::leb_u64(b, q, n);
+                b.emit(Inst::Copy {
+                    dst: l(q),
+                    src: l(v[0]),
+                    len: l(v[1]),
+                });
+                b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), l(v[1])));
+            }
+            // A case, by its index.
+            _ => {
+                let n = b.un(UnOp::ExtendU, ValTy::I32, l(v[0]));
+                crate::client::leb_u64(b, q, n);
+            }
+        }
+    }
+
     /// `diagnostics.log` and its arguments for [`not_utf8_words`]: a warning, at the
     /// request's handler [N08].
     fn refused_words(
@@ -658,14 +828,26 @@ impl Glue<'_> {
         r: &RequestDispatch<'_>,
         b: &FnBuilder,
     ) -> Result<(patina_ir::Callee, Vec<Operand>), String> {
+        let component = r.handler.qualified.split('.').next().unwrap_or_default();
+        let text = not_utf8_words(component, r.name());
+        self.warn_at_handler(m, r, b, text)
+    }
+
+    /// `diagnostics.log` and its arguments for `text`: a warning, at the request's
+    /// handler [N08; items-screens-1].
+    fn warn_at_handler(
+        &self,
+        m: &mut Module,
+        r: &RequestDispatch<'_>,
+        b: &FnBuilder,
+        text: String,
+    ) -> Result<(patina_ir::Callee, Vec<Operand>), String> {
         let diag = format!("manifold:core/diagnostics@{}", self.resolved.version);
         let (log, sig) = self.import(m, &diag, "log")?;
         let level = self.types.param_of(&diag, "log", "level")?;
         let warn = self.types.case(&level, "warn")?;
         let at = self.types.param_of(&diag, "log", "at")?;
         let mapped = self.types.case(&at, "mapped")?;
-        let component = r.handler.qualified.split('.').next().unwrap_or_default();
-        let text = not_utf8_words(component, r.name());
         let len = text.len() as i32;
         let data = m.data(text.into_bytes());
         let pos = m.labels[r.label as usize].pos;
