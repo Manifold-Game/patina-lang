@@ -3273,12 +3273,48 @@ pub(crate) fn lower_name_check(name: &SyntaxToken, diags: &mut Vec<Diagnostic>) 
                 ),
             )
             .fix(
-                format!("rename it `{}`", name.text.to_ascii_lowercase()),
+                format!("rename it `{}`", snake_name(&name.text)),
                 name.range,
-                name.text.to_ascii_lowercase(),
+                snake_name(&name.text),
             ),
         );
     }
+}
+
+/// A capitalized value's name in snake case, as a value's name is written [C8]:
+/// `MaxHeight` is `max_height`, `HTTPPort` is `http_port`, `X` is `x`.
+fn snake_name(name: &str) -> String {
+    let cs: Vec<char> = name.chars().collect();
+    let mut out = String::new();
+    for (i, &c) in cs.iter().enumerate() {
+        if c.is_uppercase() {
+            let word = match i.checked_sub(1).map(|j| cs[j]) {
+                None | Some('_') => false,
+                Some(p) if p.is_uppercase() => cs.get(i + 1).is_some_and(|n| n.is_lowercase()),
+                Some(_) => true,
+            };
+            if word {
+                out.push('_');
+            }
+            out.extend(c.to_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Client code hears `on frame` and the `sync` events of what it needs, and nothing
+/// else [P6; rung 14; dec: `sync` events].
+fn client_hears(range: TextRange, event: &str) -> Diagnostic {
+    Diagnostic::error(
+        "P0853",
+        range,
+        format!(
+            "client code hears `on frame` and the `sync` events of what it needs, not `on {event}`"
+        ),
+    )
+    .help("draw each frame in `on frame(dt: time)`; the server's code hears the rest")
 }
 
 fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig> {
@@ -5455,11 +5491,7 @@ fn handler_sig(
             return None;
         }
         if sig.client.is_some() {
-            diags.push(Diagnostic::error(
-                "P0853",
-                range,
-                "client code hears only `on frame` in this compiler, not `on tick`",
-            ));
+            diags.push(client_hears(range, "tick"));
             return None;
         }
         if let Some(p) = h.params().next() {
@@ -5528,11 +5560,7 @@ fn handler_sig(
             block_timer: if sig.is_block() {
                 let form = crate::blocks::timer_form(h, sig);
                 if form.is_none() {
-                    diags.push(Diagnostic::error(
-                        "P0475",
-                        how_often.range(),
-                        "this compiler could not work out how often this block's timer runs: write it in seconds or minutes, with numbers and the block's settings (how long a tick is, is the world's to say)",
-                    ));
+                    diags.extend(crate::blocks::timer_refused(h, sig, how_often.range()));
                 }
                 form
             } else {
@@ -5703,6 +5731,27 @@ fn handler_sig(
                     }
                 }
             }
+            // `press` and `release` hear the action written first, as its key
+            // (`on press(@game:cast)`) [P1]; every other value is named.
+            (true, None) => {
+                let mut d = Diagnostic::error(
+                    "P0508",
+                    arg.range(),
+                    format!(
+                        "`{event_name}` hears the input action written here as its key, `@game:cast`, not a value"
+                    ),
+                );
+                if let Some(key) = arg.value().and_then(|v| match v.kind() {
+                    ExprKind::Literal(t) if t.kind == SyntaxKind::Str => {
+                        let key = ast::string_value(t);
+                        key.contains(':').then(|| format!("@{key}"))
+                    }
+                    _ => None,
+                }) {
+                    d = d.fix(format!("Use {key}"), arg.range(), key);
+                }
+                diags.push(d);
+            }
             _ => diags.push(Diagnostic::error(
                 "P0508",
                 arg.range(),
@@ -5856,11 +5905,7 @@ fn handler_sig(
             .help("put it in a `client component`, which only changes how things look"),
         ),
         (true, "frame") => {}
-        (true, _) => diags.push(Diagnostic::error(
-            "P0853",
-            range,
-            format!("client code hears only `on frame` in this compiler, not `on {event_name}`"),
-        )),
+        (true, _) => diags.push(client_hears(range, &event_name)),
         _ => {}
     }
     let qualified = match &action {
@@ -5982,11 +6027,7 @@ fn request_sig(
         diags.push(predicted_on_wrong_event(p.range, &event));
     }
     if sig.client.is_some() {
-        diags.push(Diagnostic::error(
-            "P0853",
-            range,
-            format!("client code hears only `on frame` in this compiler, not `on {event}`"),
-        ));
+        diags.push(client_hears(range, &event));
     }
     let mut params = Vec::new();
     for (i, p) in h.params().enumerate() {

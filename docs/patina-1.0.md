@@ -63,166 +63,166 @@ delegation") aren't in the 91.
 
 **Values and types**
 - [x] Lists as values: kept in a `var`, across a `wait` or in a task; `queue[2]`;
-  `sort_by`, `map`; lists written out or changed (T3, dec:677-706). FL C01. lang-core-2
+  `sort_by`, `map`; lists written out or changed (T3, dec:702-731). FL C01. lang-core-2
   `dad0ea7`, `3902bd3`, `2322a51` (batch D); `==` on lists isn't built, and a `for` over
   a list of entities or things can't `wait` inside it.
 - [ ] Maps in full: keys of enums, teams and entities; any value type; `m[k, or: d]` and
-  `+=` through a key; a map as a value (A5, dec:710-749). FL C03. Built in lang-core-2
+  `+=` through a key; a map as a value (A5, dec:735-774). FL C03. Built in lang-core-2
   `aaf52bc`, `269bd1f` (batch D): keys of ints, strings, players, enum cases and teams,
   maps as values, holding maps and lists, `m[k, or: d]`, kept across a `wait`. Not
   built: entity keys, a map written out with entries (only `[:]`), `==` on maps.
-- [ ] A synced map sent entry by entry (A5, dec:720-722). Engine E4; FL C04.
+- [ ] A synced map sent entry by entry (A5, dec:745-747). Engine E4; FL C04.
 - [x] Ranges: `until`, `down_to`, `step`, a range as a value (`wave in 15..20`,
-  `random(in: 1s..3s)`) (T4, dec:753-757). lang-core-1 `17ef43b` (batch A); a range
+  `random(in: 1s..3s)`) (T4, dec:778-782). lang-core-1 `17ef43b` (batch A); a range
   lives in locals, `in`, `for` and `random(in:)`, with no written type (decided 2026-11-20).
-- [x] Closures anywhere a function value fits, not only in a list call (dec:691-694,
+- [x] Closures anywhere a function value fits, not only in a list call (dec:716-719,
   696-698). lang-core-1 `17ef43b` (batch A): with no function type decided, "anywhere"
   is a closure kept in a `let` and a component function named where one fits; a closure
   is no value to pass, return or keep (decided 2026-11-20).
 - [x] `match`: `where` on an arm, patterns inside a case's values, literal patterns,
-  `Entity with X` arms (dec:249, 261-263). lang-core-1 `22fbb4b`, and `none =>` over a
+  `Entity with X` arms (dec:270, 261-263). lang-core-1 `22fbb4b`, and `none =>` over a
   `T?` `bb90280` (batch A).
-- [x] Struct fields with defaults (A4, dec:579-580): they reach the engine as element
+- [x] Struct fields with defaults (A4, dec:604-605): they reach the engine as element
   defaults. lang-core-1 `faafc1d` (batch A); a default is a value written out.
-- [ ] `unique struct` and `destroy()` (A6, dec:613-619). Only the draft parser knows
+- [ ] `unique struct` and `destroy()` (A6, dec:638-644). Only the draft parser knows
   `unique` (`patina-syntax/src/parser.rs:277`); the checker has neither.
-- [ ] An amount as a struct's field, and more than one stack in a struct (A6, dec:671-673).
+- [ ] An amount as a struct's field, and more than one stack in a struct (A6, dec:696-698).
   FL C25, lim:215-216.
-- [x] `fn min(values: ..int)`: a parameter taking any number of values (C12, dec:152),
+- [x] `fn min(values: ..int)`: a parameter taking any number of values (C12, dec:160),
   and `min`/`max` of two or more. lang-core-1 `5bc37ee` (batch A); on the mod's own
   components' and structs' functions.
 - [ ] A mod's own generic functions, and a trait as a `var`'s, field's or list's type
-  (dec:1350-1355). FL C17, C19. A thing in a `var` and a list of things are built
+  (dec:1378-1383). FL C17, C19. A thing in a `var` and a list of things are built
   (lang-core-2 `09b0812`, batch D); a thing as a struct's field or a map's value, and the
   mod's own generic functions, are not.
 - [ ] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
-  dec:214-215, 1726-1728). lim:220-221.
-- [x] A `Moment` in text and as a setting (A8, dec:476-479). lang-core-3 (I9): UTC date
+  dec:230-231, 1726-1728). lim:220-221.
+- [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9): UTC date
   and time for every reader until text is formatted per reader (C11); a setting is `Moment?`.
-- [x] Optional component vars of any type, not only tasks and enums (dec:227-235).
+- [x] Optional component vars of any type, not only tasks and enums (dec:245-256).
   lang-core-1 `2ae3772` (batch A); `upgrade(old)` can't read an optional var's older
   copy yet.
-- [x] `sync` events (C9, dec:401-402). lang-core-3 (I7): `sync` and `sync(owner)`; heard by
+- [x] `sync` events (C9, dec:423-424). lang-core-3 (I7): `sync` and `sync(owner)`; heard by
   client code that needs the component; plain values only.
-- [x] Rates over units other than seconds (dec:181-185). lang-core-3 (I1); ticks refused.
+- [x] Rates over units other than seconds (dec:191-195). lang-core-3 (I1); ticks refused.
 
 **Time and waiting**
-- [x] Time of day: `world.clock.now`, `on dawn` (A8, dec:183, 471-475). lang-core-3 (I6):
+- [x] Time of day: `world.clock.now`, `on dawn` (A8, dec:193, 471-475). lang-core-3 (I6):
   `TimeOfDay` (`20:00`), `on dawn`/`on dusk` on the world's components; an entity's
   `on dawn` and `day_length` are not built.
-- [x] `on tick` (T5, dec:785, 811). lang-core-3 (I2): a timer of one tick.
-- [x] A timer's code that waits (T5, dec:788-789). lang-core-3 (I3): a task its run starts;
+- [x] `on tick` (T5, dec:811, 811). lang-core-3 (I2): a timer of one tick.
+- [x] A timer's code that waits (T5, dec:814-815). lang-core-3 (I3): a task its run starts;
   runs skip while it waits.
-- [x] `wait first` with `at_most:`, event arms and several call arms (O4, dec:503-511).
+- [x] `wait first` with `at_most:`, event arms and several call arms (O4, dec:527-535).
   lang-core-3 (I4): `wait until …, at_most:`, several call arms, event waits and event
   arms (I4c, on engine E1 `task_event_waits`); another mod's events and a placed
   thing's are not waited for.
-- [x] `wait until` rechecked only when what it reads changes (T6, dec:497-500).
+- [x] `wait until` rechecked only when what it reads changes (T6, dec:521-524).
   lang-core-3 (I5): over its component's own vars and settings, on engine E2
   (`task_watch_same_tick`); any other read, or a race, checked each tick.
-- [ ] A call on another entity's function that waits (M3, dec:486-496). FL C13.
+- [ ] A call on another entity's function that waits (M3, dec:510-520). FL C13.
 - [ ] Held calls on a just-spawned entity outside the function that spawned it
-  (dec:369-374). s9 §11.
-- [ ] A paused call on a player's body survives a rejoin (dec:543-545). Engine; the
+  (dec:391-396). s9 §11.
+- [ ] A paused call on a player's body survives a rejoin (dec:568-570). Engine; the
   owner's call is owed (FL O08, D80).
 
 **Components, scopes and things kept**
 - [ ] Experience components, `experience.worlds(kind)`, `realm.open_world(…)` (O8,
-  dec:92-103). None is bound in the prelude.
-- [x] `on settings_changed` (dec:64-69). lang-core-3 (I8): hands `why: SettingsChange`
+  dec:96-110). None is bound in the prelude.
+- [x] `on settings_changed` (dec:68-73). lang-core-3 (I8): hands `why: SettingsChange`
   (decided 2026-11-20).
-- [ ] A component's `on catch_up` when its entity reloads (B5, dec:901-903). Only
+- [ ] A component's `on catch_up` when its entity reloads (B5, dec:928-930). Only
   `Block.catch_up` is bound (prelude:474).
-- [x] A thing found through a trait kept in a `var`; a `sync` entity var (dec:1431-1437).
+- [x] A thing found through a trait kept in a `var`; a `sync` entity var (dec:1459-1465).
   FL C19. lang-core-2 `09b0812` and engine E1 (bulk-5 `a79940f1ae`), batch D: a player's
   machine reads a synced entity var as its own entity. Not built: "nothing loaded offers
   it" for another mod's offer (a call on such a thing fails at the call).
 
 **Screens, input and client code**
 - [ ] Screens from scripts: `open_screen`, `close_screen`, `has_screen_open`,
-  `on screen_closed` (C5, dec:419-429). s10 §11. The screen files' bindings are checked
+  `on screen_closed` (C5, dec:441-451). s10 §11. The screen files' bindings are checked
   already (`patina-manifold/src/screens.rs`).
 - [ ] Client code beyond drawing: `requests.send`, `me.open_screen`, Local actions,
   sounds, local effects, camera shake, HUD values, `draw.text`, colours and widths (P6,
-  dec:1120-1127, 1185-1188). FL C22, lim:316-346.
+  dec:1148-1155, 1185-1188). FL C22, lim:316-346.
 - [ ] `entity.input.held(…)` and `entity.input.value(…)`, and a server `on release`'s
-  `held` (P1, dec:1075-1081, 1248-1249). Not bound.
-- [ ] `world.trace(from:, to:)` (P5, dec:1117-1118). Only `Aim.trace` is bound
+  `held` (P1, dec:1103-1109, 1248-1249). Not bound.
+- [ ] `world.trace(from:, to:)` (P5, dec:1145-1146). Only `Aim.trace` is bound
   (prelude:162).
 - [ ] Item behaviour: `item Name { }`, per-stack vars, `on equipped`, `Carried`,
-  predicted handlers on items (O6, dec:1701-1719). FL C24; the engine side is unbuilt too.
-- [ ] A shared value for the entity a predicted trace hit (dec:1231-1235). The owner's
+  predicted handlers on items (O6, dec:1735-1753). FL C24; the engine side is unbuilt too.
+- [ ] A shared value for the entity a predicted trace hit (dec:1259-1263). The owner's
   call is owed (FL O08).
-- [ ] A warning when a request's values don't decode (dec:447-451). Engine; FL D06 builds
+- [ ] A warning when a request's values don't decode (dec:470-474). Engine; FL D06 builds
   "report without failing" (in progress, defects-d). A string that isn't UTF-8 is refused
   with a warning the mod's own glue writes (N08, batch B `a48a41c`).
 
 **Blocks**
 - [ ] A block's states look different: per-state models, light and drops (B2,
-  dec:828-836). Engine E14 (blocks-1 ask E6; no compiler work).
+  dec:854-863). Engine E14 (blocks-1 ask E6; no compiler work).
 - [ ] Block timers counted in ticks (`20t`); an interval felt when its setting changes
-  (B4, dec:878-884). Engine E10 (blocks-1 asks E4, E5).
-- [x] A failed block run undone alone and said once with a count (dec:885-889). blocks-1
+  (B4, dec:905-911). Engine E10 (blocks-1 asks E4, E5).
+- [x] A failed block run undone alone and said once with a count (dec:912-916). blocks-1
   `70c1b1b` (batch F), on the engine's D06 `handled-parts`: each cell of a timer's or
   catch-up's record runs alone, and the feed says a repeat once with a count.
-- [x] Reading another block's properties (B6, dec:907-909). FL C23. blocks-1 `70c1b1b`
+- [x] Reading another block's properties (B6, dec:934-936). FL C23. blocks-1 `70c1b1b`
   (batch F): `world.block_at(p, as: @kind)`, typed by the kind's definition, the mod's own
   or a dependency's (decided 2026-11-20).
-- [ ] `world.can_edit`, `world.break_block`, `wait world.fill` (B6, dec:918-924).
+- [ ] `world.can_edit`, `world.break_block`, `wait world.fill` (B6, dec:945-951).
   blocks-1 `0c9319b` (batch F): `world.can_edit` and `world.break_block`. `wait
   world.fill` waits on the engine (blocks-1 ask E1).
-- [ ] `Loot.roll` and `world.drop` (B7, dec:945-952). blocks-1 `0c9319b` (batch F):
+- [ ] `Loot.roll` and `world.drop` (B7, dec:972-979). blocks-1 `0c9319b` (batch F):
   `world.drop`. `Loot.roll` waits on the engine (blocks-1 ask E2).
 - [ ] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
-  dec:856-862). FL C23. blocks-1 `70c1b1b` (batch F): the three events, by `by:` the
+  dec:883-889). FL C23. blocks-1 `70c1b1b` (batch F): the three events, by `by:` the
   player who did it (decided 2026-11-20). `needs` on a block waits on the engine (blocks-1 ask
   E3).
 
 **Creatures**
 - [ ] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
-  dec:1059-1063). creatures-1 `c025b22`: `brain.activity`, `brain.target`,
+  dec:1086-1090). creatures-1 `c025b22`: `brain.activity`, `brain.target`,
   `on brain.activity_changed` and `on brain.target_changed` (decided 2026-11-20). `brain.style`
   waits for the engine's member (creatures-1 ask E1).
-- [x] `brain.keep_awake` (H7, dec:1068-1069). creatures-1 `c025b22`: `host set`, set and
+- [x] `brain.keep_awake` (H7, dec:1095-1096). creatures-1 `c025b22`: `host set`, set and
   never read (decided 2026-11-20).
 - [ ] Memories of a tick, a tag or a list of entities (H6). FL C26 (P0488), lim:458-459.
   creatures-1 `c025b22`: a tick (how long ago, a `time`; decided 2026-11-20) and a list of
   entities. A tag waits for the engine to say what its number names (ask E2).
 - [ ] A score calling another entity's or a trait's read-only function (H3,
-  dec:1005-1009). FL C16; engine E16. creatures-1 ask E3: `call_on` in read mode.
-- [x] A reload runs a stopped brain task's old `defer`s (dec:1021-1025): the engine stops a
+  dec:1032-1036). FL C16; engine E16. creatures-1 ask E3: `call_on` in read mode.
+- [x] A reload runs a stopped brain task's old `defer`s (dec:1048-1052): the engine stops a
   task whose frames aren't at the new code's waits on the old code first (engine
   `cabf7f86c3`, defects-b), and each task hook declares its waits and a hook its
   component (D13, D15; batch C `de98448`).
 
 **Mods working together**
-- [ ] Contract mods, `kind = "contract"` (X2, dec:1322-1326). No compiler support found.
+- [ ] Contract mods, `kind = "contract"` (X2, dec:1350-1354). No compiler support found.
 - [ ] Traits: events heard through a trait from another mod; trait functions that
-  `fail`; `entity.Freezable?` and `with Freezable` (X3, dec:1327-1333, 1484-1488). FL C15.
-- [ ] Glue mods: `extend beltworks.Conveyor: Freezable { … }` (X3, dec:1334-1336). FL C15.
-- [ ] Optional dependencies and `if mod beltworks { … }` (X5, dec:1383-1388). FL C15, s8 §10.
+  `fail`; `entity.Freezable?` and `with Freezable` (X3, dec:1355-1361, 1484-1488). FL C15.
+- [ ] Glue mods: `extend beltworks.Conveyor: Freezable { … }` (X3, dec:1362-1364). FL C15.
+- [ ] Optional dependencies and `if mod beltworks { … }` (X5, dec:1411-1416). FL C15, s8 §10.
 - [ ] Cross-mod calls that fail or wait, or carry lists, maps, text, optionals or traits;
   a dependency's component in `needs`; reading its `pub var`s (X4). FL C14, lim:249-254.
 - [ ] Each release's interface graded against the last (breaking, compatible, internal),
   a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,
-  dec:1389-1395). Only the draft parser knows `deprecated`.
+  dec:1417-1423). Only the draft parser knows `deprecated`.
 - [ ] Building against a published package instead of the dependency's source; a joint
-  swap of a provider and its dependents at reload (X6, dec:1396-1404, 1489-1493). FL C15.
-- [ ] A handler of another mod's `pub event` checked against `[deps]` (dec:47-50):
+  swap of a provider and its dependents at reload (X6, dec:1424-1432, 1489-1493). FL C15.
+- [ ] A handler of another mod's `pub event` checked against `[deps]` (dec:49-54):
   recorded, not built.
-- [x] A mod plays only its own sounds or a dependency's (dec:1423-1424). FL D40: engine
+- [x] A mod plays only its own sounds or a dependency's (dec:1451-1452). FL D40: engine
   defects-b `d8715aeaec`; another mod's sound is refused at the call
   (`other("not-a-dependency")`).
 - [ ] One call for a list of things (`call-each`) and a bulk read of one value from many
-  entities (dec:1471-1480): decided to build after the ladder.
+  entities (dec:1499-1508): decided to build after the ladder.
 
 **Editor code**
-- [x] Brushes (E1-E4, E6, E7; dec:1504-1535): rung 16, batch C `8eefada` (engine E1-E4,
+- [x] Brushes (E1-E4, E6, E7; dec:1532-1564): rung 16, batch C `8eefada` (engine E1-E4,
   E8; Enki K1-K7, K10). A brush ships in its mod's one component and never runs in a
   player's game (q7); a stroke's cost is in Enki's commit answer, and showing it is the
   studio's (criterion 5).
-- [ ] A brush's own `fn mask` (E3, dec:1511-1514). FL C32 (P0953).
-- [x] Gizmos (E5, dec:1519-1523), up to the host. Rung 18 compiles a gizmo to the
+- [ ] A brush's own `fn mask` (E3, dec:1539-1542). FL C32 (P0953).
+- [x] Gizmos (E5, dec:1547-1551), up to the host. Rung 18 compiles a gizmo to the
   editor's kernel (`9552963`, batch D) and the engine's half is built (E5, E6, E9 in
   bulk-5). No host calls the kernel yet: the owner put gizmos with the Manifold Studio
   (2026-11-19), so the compiler stops at that boundary and the host is the studio's
@@ -230,21 +230,21 @@ delegation") aren't in the 91.
 
 **Quests, saved state and debugging**
 - [ ] A trait-typed data field takes its structs from dependencies too (Q2,
-  dec:1592-1594). Waits on the engine (s13 §10, E-later-1).
+  dec:1624-1626). Waits on the engine (s13 §10, E-later-1).
 - [ ] `was` for struct names and for quest tasks; an alias for a renamed id (Q7,
-  dec:1577-1583). FL C21, lim:276-284.
+  dec:1607-1613). FL C21, lim:276-284.
 - [x] Persist versions per release: one ledger row per published release, live state
   carried by field name in a development session, `upgrade(old)` typed against released
-  shapes (dec:1654-1659). FL D09: defects-c `2293082`, engine E1 (batch C). A world
+  shapes (dec:1686-1691). FL D09: defects-c `2293082`, engine E1 (batch C). A world
   component's draft carried into the next draft (batch D's gap): engine
   `patina/draft-nested-migration` (`ee1fdfee23`, in bulk-9), lang_core_2's two-drafts
   tests run (`bf52f9b`, batch G). D10, a renamed or new component keeping its values, is
   the engine's and open.
 - [ ] `upgrade(old)` across parts and for enums; an enum case renamed keeps its values
-  (O5, dec:1660-1670). FL C21 (`variants_were` is always empty, `decls.rs:873`).
-- [ ] `patina publish --strip-debug` (dec:1756-1757).
+  (O5, dec:1692-1702). FL C21 (`variants_were` is always empty, `decls.rs:873`).
+- [ ] `patina publish --strip-debug` (dec:1790-1791).
 
-**Still open in decisions.md: decide or cut** (dec:1759-1768)
+**Still open in decisions.md: decide or cut** (dec:1793-1802)
 - [ ] Senses from scripts, once the engine opens sensor hooks.
 - [ ] Gizmos for brushes and blocks, not only components.
 - [ ] Screens whose subject is a block.
@@ -323,7 +323,7 @@ and 2 of the 3 client resources are read (`camera_view` is not). Two counting no
 
 **Left out on purpose** (a written reason exists)
 - [x] `Entity.all`, `count`, `nearby`: finding is one `entity.offering` question
-  (dec:1458-1460); `calling.rs:7`'s comment naming `query-in` is out of date.
+  (dec:1486-1488); `calling.rs:7`'s comment naming `query-in` is out of date.
 - [x] `Entity.spawn`: `SpawnAs` with reserved ids instead (host-api.md:56).
 - [x] `Events.log`: `print` goes to `Diagnostics.log` (host-api.md:171).
 - [x] `Reaction.cooldown_ready`, `start_cooldown`: the `_of` forms instead (s7 §1).
@@ -340,7 +340,7 @@ and 2 of the 3 client resources are read (`camera_view` is not). Two counting no
   `World.dawn` (A8). `can_edit` and `break_block` are reached (blocks-1 `0c9319b`, batch
   F) and `dawn` handled (lang-core-3, batch E); O8's are not.
 - [x] `Block.placed`, `broken`, `neighbour_changed` (B3). blocks-1 `70c1b1b` (batch F).
-- [ ] `Entity.settings_changed`, `equipped`, `unequipped` (dec:64-69; O6).
+- [ ] `Entity.settings_changed`, `equipped`, `unequipped` (dec:68-73; O6).
   `settings_changed` is handled (lang-core-3, batch E); `equipped` and `unequipped` wait
   for item behaviour (O6).
 
@@ -366,42 +366,42 @@ and 2 of the 3 client resources are read (`camera_view` is not). Two counting no
 ## 3. The base library is written in Patina, with no stand-ins
 
 Decided: reusable behaviour lives in base library components written in Patina
-(dec:116-117), and the stand-ins go when the base library comes (dec:351-365). Today no
+(dec:123-124), and the stand-ins go when the base library comes (dec:372-387). Today no
 base pack has a Patina file: the engine's slice has no `game/base` (the base library moved
 to the owner's `manifold-base` repository, which is not on this laptop: FL B01-B05 are
 unverified), and the root checkout's 14 base packs are data only. The ladder builds 7 of
 its 12 example folders on stand-ins ([ladder.md](ladder.md), "stand-ins").
 
 **Behaviour to write in Patina**
-- [ ] `Cooldown` (`per`, `group`, `ready_for`, `start_for`; dec:1732-1734). Stand-in:
+- [ ] `Cooldown` (`per`, `group`, `ready_for`, `start_for`; dec:1766-1768). Stand-in:
   `tests/mods/patina-frost/scripts/cooldown.pta` (copies in `patina-grapple` and
   `patina-nova`).
-- [ ] `Effects` (dec:359-365). Stand-in: `tests/mods/patina-frost/scripts/effects.pta`.
+- [ ] `Effects` (dec:381-387). Stand-in: `tests/mods/patina-frost/scripts/effects.pta`.
 - [ ] `Coins` and `CoinPurse` on conserved amounts (A9, O7). Stand-ins:
   `patina-coin/scripts/coin_purse.pta`, `patina-towers/scripts/coin_purse.pta`,
   `patina-quests-gold/scripts/gold.pta`.
-- [ ] `Scoreboard` and `Sides` (dec:351-358). Stand-in: `patina-koth/scripts/scoreboard.pta`.
-- [ ] Team kinds `Party`, `Guild` and `Side` (M6, dec:380-385). Stand-ins:
+- [ ] `Scoreboard` and `Sides` (dec:372-379). Stand-in: `patina-koth/scripts/scoreboard.pta`.
+- [ ] Team kinds `Party`, `Guild` and `Side` (M6, dec:402-407). Stand-ins:
   `patina-quests/scripts/party.pta`; `MatchSide`, `Side` and `Zone.only_team` in the
   prelude (prelude:285-380). FL B03, C31 (king of the hill on the engine's real teams).
 - [ ] Motions `Pull`, `Tether`, `Dash`, `Leap`, `Launch` with their shortcuts (P4,
-  dec:1109-1111). Stand-in: `patina-grapple/scripts/pull.pta`.
+  dec:1137-1139). Stand-in: `patina-grapple/scripts/pull.pta`.
 - [ ] `Health`, `Button` and mail. Stand-ins: `patina-towers/scripts/health.pta`,
   `patina-towers/scripts/button.pta`, `patina-auction/scripts/mail.pta`.
-- [ ] The happenings stream, `realm.happened` and `realm.report` (Q3, dec:1553-1558).
+- [ ] The happenings stream, `realm.happened` and `realm.report` (Q3, dec:1582-1587).
   Stand-in: `patina-quests/scripts/happenings.pta`. FL B02.
 - [ ] The questbook (O8, Q1): `examples/scripts/11-questbook` moved into the base library.
 - [ ] `Freezable` and the base vocabulary of traits (X2). Today
   `tests/mods/base-standins/scripts/freezable.pta` and the example's `base__freezable.pta`.
-- [ ] `Hinge` and `Zone` (dec:116).
+- [ ] `Hinge` and `Zone` (dec:123).
 
 **Data the examples borrow** (FL B01, B03-B05; unverified)
 - [ ] The magpie's `patina-magpie:` stand-ins for `base:follow`, `base:flee`, an LOD and an
   awareness profile, `Carrier` and four item kinds (B01).
-- [ ] Message styles `base:title`, `subtitle`, `hint` (dec:466-468; B03).
+- [ ] Message styles `base:title`, `subtitle`, `hint` (dec:489-491; B03).
 - [ ] A placeable `base:logic/path` (B04); `base:hand_r` on the humanoid model (B05).
 
-**What the language must give first:** lists of players and teams (dec:351; FL C01),
+**What the language must give first:** lists of players and teams (dec:372; FL C01),
 maps with team and entity keys (FL C03), screens from scripts (criterion 1).
 
 ## 4. The speed targets are measured and met
@@ -449,22 +449,22 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
 - [x] Errors as you type: the language server's diagnostics (`patina lsp`, the front end
   per edit and `patina check`'s full build once edits stop). tools-lsp `fd67c79`
   (batch A).
-- [x] Hover with types and docs, and each name's mod and version (X1, dec:42). tools-lsp
+- [x] Hover with types and docs, and each name's mod and version (X1, dec:44). tools-lsp
   `fd67c79`; lang-core-1's syntax (nested cases, ranges, `..T`) in batch A.
-- [x] Completion and signature help in scripts (Q2, dec:1550-1551): members by the
+- [x] Completion and signature help in scripts (Q2, dec:1579-1580): members by the
   receiver's type, cases, asset keys by kind, events after `on`, names; the string
   operations too (batch B). tools-lsp-2 `e522f16`; lists' and maps' operations, and a
   gizmo's names as rung 18 checks them (batch D); a block's events by their short names,
   a block read `as:` a type, `world.block_at`'s two forms, the brain's members and events
   through its need, and host calls' defaults (batch F).
-- [ ] Completion in data files (Q2, dec:1550-1551): it needs an error-tolerant read of a
+- [ ] Completion in data files (Q2, dec:1579-1580): it needs an error-tolerant read of a
   file being typed. Hover and definition in data and screen files are built (tools-lsp-2
   `e522f16`).
 - [x] Quick fixes as code actions (milestone 1), covering the decided ones: missing match
-  arms (dec:240), a bare value into `return` (dec:243-244), wrap in `server { }`
-  (dec:1201-1202), add `sync` to a bound var (dec:415), add a block property (dec:831-832),
-  move a chance into the timer's header (dec:874-875), insert the hand-over of a unique
-  value (dec:669-670). Code actions built (tools-lsp `fd67c79`, batch A): each fix the
+  arms (dec:261), a bare value into `return` (dec:264-265), wrap in `server { }`
+  (dec:1229-1230), add `sync` to a bound var (dec:437), add a block property (dec:857-858),
+  move a chance into the timer's header (dec:901-902), insert the hand-over of a unique
+  value (dec:694-695). Code actions built (tools-lsp `fd67c79`, batch A): each fix the
   checker attaches is one. The last two, the missing arms (O1, P0712) and `sync` (C5,
   P0603), in milestone 2 (tools-lsp-2 `e522f16`).
 - [ ] Interpolations as nodes of the syntax tree, for hover and rename inside text (FL C33).
@@ -477,7 +477,7 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   brushes through Enki (rung 16, batch C). Not built: the studio itself (the owner's
   Manifold Studio session; FL K06), the inspector's list control (K01) and placed-thing
   picker (K02), renames that follow into screens and brain files (T03), costs per handler,
-  hook, timer and stroke (dec:1754-1755), and the problems view's filter (K05).
+  hook, timer and stroke (dec:1788-1789), and the problems view's filter (K05).
 - [ ] The build checks a mod's `[permissions] uses` against the calls it makes (FL C09):
   today a forgotten permission fails in the game.
 
@@ -525,6 +525,11 @@ the owner ([reference/change.md](reference/change.md)).
 - [x] Every error code (P0xxx) explained in one place, with its fix. reference-1
   (`b73fcf0` and the pages before it): `docs/reference/errors/`, one entry per code with
   a failing example and the fix, held to the compiler's codes by the same test.
+  fix/reference-contradictions (2026-11-20) mended the words and quick fixes the
+  reference found wrong (P0306, P0324, P0328, P0405, P0508, P0806, P0853, P0946), made
+  P0470, P0471 and P0812 come first (P0471 and P0812 now have examples), and fixed P0990
+  on a failing call's `Entity` success; decisions.md's stale lines are corrected and each
+  decided rule the compiler refuses says "not built yet" beside it.
 - [ ] The language notes still owed (FL C40). Written: block screens and `pub fn` callers
   (still open), `settings_changed`'s value, `wait 0s` against a `0s` race arm, the
   trait-call figure (performance-goals.md). Not yet: late wakes, an out-of-fuel task
@@ -535,7 +540,7 @@ the owner ([reference/change.md](reference/change.md)).
   mods, saves, paused calls), how long a deprecation lasts, and how mods built by an older
   compiler keep loading. Drafted for the owner: [reference/change.md](reference/change.md)
   (reference-1 `f51a881`), with its questions. Today only parts exist: wait ids and layouts survive a newer
-  compiler (dec:516-533), saved state follows O5 (dec:1631-1648), and a mod's own interface
+  compiler (dec:541-558), saved state follows O5 (dec:1663-1680), and a mod's own interface
   versioning is decided and unbuilt (X6).
 - [x] The provisional calls of criterion 1 confirmed and marked final in decisions.md.
   The owner accepted every one as final on 2026-11-20; each now reads "decided by the

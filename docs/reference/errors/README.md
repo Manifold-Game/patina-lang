@@ -141,12 +141,12 @@ under.
 | [P0467](p04.md#p0467-a-mints-reason-is-not-fixed-text) | error | A mint's reason is not fixed text | `patina-sema/check.rs` |
 | [P0468](p04.md#p0468-random-is-not-given-a-range) | error | `random` is not given a range | `patina-sema/check.rs` |
 | [P0469](p04.md#p0469-randomin-is-not-given-a-range-it-can-draw-from) | error | `random(in:)` is not given a range it can draw from | `patina-sema/check.rs` |
-| [P0470](p04.md#p0470-a-block-timers-chance-is-not-a-float-from-0-to-1) | error | A block timer's chance is not a float from 0 to 1 | `patina-sema/check.rs` |
-| [P0471](p04.md#p0471-a-blocks-timer-is-set-from-something-other-than-settings-and-numbers) | error | A block's timer is set from something other than settings and numbers | `patina-sema/check.rs` |
+| [P0470](p04.md#p0470-a-block-timers-chance-is-not-a-float-from-0-to-1) | error | A block timer's chance is not a float from 0 to 1 | `patina-sema/blocks.rs`, `patina-sema/check.rs` |
+| [P0471](p04.md#p0471-a-blocks-timer-is-set-from-something-other-than-settings-and-numbers) | error | A block's timer is set from something other than settings and numbers | `patina-sema/blocks.rs` |
 | [P0472](p04.md#p0472-a-mod-mints-a-dependencys-amount-without-the-grant) | error | A mod mints a dependency's amount without the grant | `patina-db/lib.rs` |
 | [P0473](p04.md#p0473-a-comparison-with-a-property-can-never-hold) | error | A comparison with a property can never hold | `patina-sema/ranges.rs` |
 | [P0474](p04.md#p0474-a-write-could-take-a-property-out-of-its-range) | error | A write could take a property out of its range | `patina-sema/ranges.rs` |
-| [P0475](p04.md#p0475-a-blocks-timer-is-not-counted-in-seconds) | error | A block's timer is not counted in seconds | `patina-sema/items.rs` |
+| [P0475](p04.md#p0475-a-blocks-timer-is-not-counted-in-seconds) | error | A block's timer is not counted in seconds | `patina-sema/blocks.rs`, `patina-sema/items.rs` |
 | [P0476](p04.md#p0476-blocknear-looks-too-far-or-not-a-fixed-distance) | error | `block.near` looks too far, or not a fixed distance | `patina-sema/check.rs` |
 | [P0477](p04.md#p0477-a-property-takes-a-name-the-engine-keeps) | error | A property takes a name the engine keeps | `patina-sema/blocks.rs` |
 | [P0478](p04.md#p0478-a-block-hears-another-holders-event) | error | A block hears another holder's event | `patina-sema/items.rs` |

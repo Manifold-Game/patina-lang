@@ -9,7 +9,7 @@ studio marks it.
 
 | Form | Pauses until | Gives |
 |---|---|---|
-| `wait 7s`, `wait 20t` | that much play time has passed | nothing |
+| `wait 7s`, `wait 500ms` | that much play time has passed | nothing |
 | `wait until condition` | the condition holds | nothing |
 | `wait until condition, at_most: 2min` | the condition holds, or the time is up | `true` if it held |
 | `wait opened`, `wait door.moved` | the event is raised | its values |
@@ -148,7 +148,9 @@ These can't wait at all:
 - a function that can fail (`fails E`), so its half-done state is never seen;
 - a `defer` block;
 - a closure, a struct's function, a trait's function, or code that computes only;
-- predicted and client code;
+- a started call's arguments (`start ring(count_ropes())`), worked out before its task
+  starts;
+- predicted, client and editor code, and a block's timer (not built yet);
 - code holding a unique value: a wait ends the run, so a coin or stack the run holds
   must be put somewhere first.
 

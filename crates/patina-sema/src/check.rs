@@ -135,6 +135,8 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         cell_at: None,
         quiet: None,
         drag_refused: false,
+        start_args: false,
+        brush_fix: None,
     };
     // An `on every` timer's code [T5]: checked as the function it is, then given
     // its end (how long the interval is now).
@@ -521,6 +523,13 @@ struct Cx<'a> {
     quiet: Option<TextRange>,
     /// The handle's drag being checked was refused before its arguments were.
     drag_refused: bool,
+    /// Checking a started call's arguments, which the run works out before the
+    /// task starts (`start ring(count_ropes())`).
+    start_args: bool,
+    /// The quick fix of a brush's world edit (P0946), worked out from the written
+    /// call before its arguments are checked: the host function it is for, what
+    /// replaces the callee, and the edits to its arguments ([`brush_edit_fix`]).
+    brush_fix: Option<(String, &'static str, Vec<crate::diag::Edit>)>,
 }
 
 /// A diagnostic, built out of line: the steps of building one are temporaries, and in
@@ -1288,19 +1297,17 @@ impl Cx<'_> {
                     if let ExprKind::Int(n) = value.kind
                         && place_ty == Ty::Time
                     {
-                        let what = if place_ty == Ty::Time {
-                            "a time"
-                        } else {
-                            "an angle"
-                        };
+                        // A time is written in `ms`, `s`, `min`, `h` or `d`: a count
+                        // of ticks is refused (P0902), since how long one lasts is
+                        // the world's.
                         self.report(diag(|| {
                             Diagnostic::error(
                                 "P0324",
                                 value.range,
-                                format!("`{place_name}` is {what}, but `{n}` has no unit."),
+                                format!("`{place_name}` is a time, but `{n}` has no unit."),
                             )
                             .help(format!(
-                                "Write `{n}s`, `{n}min` or `20t`. Only `0` works without a unit."
+                                "Write `{n}s`, `{n}min` or `{n}ms`. Only `0` works without a unit."
                             ))
                             .fix(
                                 format!("Change to {n}s"),
@@ -1308,8 +1315,23 @@ impl Cx<'_> {
                                 format!("{n}s"),
                             )
                         }));
-                    } else {
+                    } else if self.plain_number_given(&value, place_ty) {
+                        // A number written without its unit: P0324, with the unit.
                         self.expect(&value, place_ty, &format!("`{place_name}`"));
+                    } else if !value.ty.is_error() && !place_ty.is_error() {
+                        // One mistake, one code, whatever the var holds [P0306].
+                        let (want, what) = (self.a(place_ty), self.a(value.ty));
+                        self.report(diag(|| {
+                            Diagnostic::error(
+                                "P0306",
+                                value.range,
+                                format!(
+                                    "`{place_name}` is {want}, so `{}` needs {want}, but this is {what}",
+                                    op_tok.text,
+                                ),
+                            )
+                            .label(place_expr.range(), format!("`{place_name}` is {want}"))
+                        }));
                     }
                 }
                 return Some(Stmt::Assign {
@@ -2888,6 +2910,18 @@ impl Cx<'_> {
         }
     }
 
+    /// Whether `e` is a number written without its unit where a quantity `want` is
+    /// wanted: a literal, or a setting whose default is one. [`Self::expect`] says so
+    /// with P0324 and offers the unit [D18].
+    fn plain_number_given(&self, e: &Expr, want: Ty) -> bool {
+        want.is_quantity()
+            && matches!(e.ty, Ty::Int | Ty::Float)
+            && (matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_))
+                || self
+                    .blame_setting(e)
+                    .is_some_and(|i| self.component.settings[i].plain_number))
+    }
+
     /// A count with decimals given to an amount [a2]: "`sold.price * fee` can have
     /// decimals (5% of 50 is 2.5), but coins split into whole numbers.", said at
     /// the operand that brings the decimals.
@@ -3622,7 +3656,9 @@ impl Cx<'_> {
             return error_expr(range);
         };
         self.starting = true;
+        let outer = std::mem::replace(&mut self.start_args, true);
         let x = self.expr(inner, None);
+        self.start_args = outer;
         self.starting = false;
         match x.kind {
             ExprKind::Call {
@@ -8946,7 +8982,9 @@ impl Cx<'_> {
             ty: t.ret,
             range,
         };
-        if !how.handled {
+        // A started call's failure is `start`'s to refuse (P0812): it has nowhere
+        // to go, so no handling would help.
+        if !how.handled && !how.started {
             self.unhandled(&e, &t.fname);
         }
         e
@@ -10747,11 +10785,26 @@ impl Cx<'_> {
             .is_some_and(|f| Some(f) == self.cx.prelude.ty("EditError"));
         let whole = TextRange::new(receiver.range.start.min(at.start), at.end);
         let name = member.name.clone();
+        // The stroke's own form of the call: its callee, then its arguments' labels.
+        let (callee, mut edits) = match self.brush_fix.take() {
+            Some((target, callee, edits)) if member.target.as_deref() == Some(target.as_str()) => {
+                (callee, edits)
+            }
+            _ => ("edit.set", Vec::new()),
+        };
+        edits.insert(
+            0,
+            crate::diag::Edit {
+                range: whole,
+                insert: callee.to_string(),
+                file: None,
+            },
+        );
         self.report(diag(|| {
             if block_edit {
                 Diagnostic::error("P0946", at, "In a brush, edits go to the stroke: `edit.`")
                     .help("Then the whole stroke previews before you let go, commits as one change, and undoes in one step.")
-                    .fix("Use edit.set", whole, "edit.set".to_string())
+                    .fix_edits(format!("Use {callee}"), edits)
             } else {
                 Diagnostic::error(
                     "P0946",
@@ -10822,6 +10875,12 @@ impl Cx<'_> {
     fn host_precheck(&mut self, member: &crate::prelude::HostMember, args: &[ast::Arg<'_>]) {
         match member.target.as_deref() {
             Some("guest:block.near") => self.near_within(args),
+            Some(t @ ("guest:world.set_block" | "guest:world.break_block"))
+                if self.component.is_brush() =>
+            {
+                let (callee, edits) = brush_edit_fix(t, args);
+                self.brush_fix = Some((t.to_string(), callee, edits));
+            }
             Some(crate::editor::DRAG) if self.component.is_gizmo() => {
                 let sets = args
                     .iter()
@@ -11018,16 +11077,15 @@ impl Cx<'_> {
                     .help("say how long between runs: `on every ~8min`")
                 }));
             }
-            self.settings_only(x, "how often it runs");
         }
+        // A name that is no setting (P0471) and a chance outside 0 to 1 (P0470) leave
+        // the timer with no form, and are said where the item is read
+        // ([`crate::blocks::timer_refused`]). Said here: a chance whose value is in
+        // range but isn't a float.
+        let formed = crate::blocks::timer_form(h, self.component).is_some();
         if let Some(c) = h.chance() {
             let e = self.expr(c, Some(Ty::Float));
-            let wrong = match e.kind {
-                _ if e.ty.is_error() => false,
-                ExprKind::Float(bits) => !(0.0..=1.0).contains(&f64::from_bits(bits)),
-                _ => e.ty != Ty::Float,
-            };
-            if wrong {
+            if formed && !e.ty.is_error() && e.ty != Ty::Float {
                 let at = c.range();
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -11037,7 +11095,6 @@ impl Cx<'_> {
                     )
                 }));
             }
-            self.settings_only(c, "its chance");
         }
     }
 
@@ -11061,26 +11118,6 @@ impl Cx<'_> {
         self.report(diag(|| {
             Diagnostic::error("P0476", at, said).help("as in `block.near(@base:water, within: 4)`")
         }));
-    }
-
-    /// What a block's timer is set from may use only the block's settings and
-    /// numbers [B4]: the engine reads it once, when the mod loads.
-    fn settings_only(&mut self, x: ast::Expr<'_>, what: &str) {
-        let bad =
-            x.0.descendant_tokens()
-                .iter()
-                .find(|t| t.kind == SyntaxKind::Ident && self.component.setting(&t.text).is_none())
-                .map(|t| t.range);
-        if let Some(at) = bad {
-            let what = what.to_string();
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0471",
-                    at,
-                    format!("a block's timer is set when the mod loads: {what} may use only the block's settings and numbers"),
-                )
-            }));
-        }
     }
 
     /// Whether `e` is `old.<name>` in an upgrade.
@@ -11814,9 +11851,10 @@ impl Cx<'_> {
         binary_of(op, a, b, ty, range)
     }
 
-    /// Whether a wait may stand here: in a component's function (not a handler, a
-    /// struct's or an extended type's), one that can't fail, outside `defer` [M2, A2,
-    /// A4, H5].
+    /// Whether a wait may stand here: in a component's function (not a struct's or an
+    /// extended type's), one that can't fail, or a handler's or a timer's own code,
+    /// which runs as a task; never among a started call's arguments or inside `defer`
+    /// [M2, A2, A4, H5, T5].
     fn may_wait(&mut self, at: TextRange, what: &str) {
         // A closure computes a value and nothing else [T3]: said alone, since the
         // closure is the one thing wrong.
@@ -11895,21 +11933,40 @@ impl Cx<'_> {
             self.report(diag(|| Diagnostic::error("P0838", at, "`predicted` code can't `wait`.")
                     .help("If the server disagrees, the player's machine must undo it at once. For something over time, use an engine motion or a timer.")
                     .fix("Remove the wait", self.stmt_node, String::new())));
-        } else if self.timer {
+        } else if (self.timer || self.kind == BodyKind::Handler) && self.component.is_editor() {
+            // Editor code never waits [E4, E5]: the editor's check says so at the
+            // wait itself (P0951), as it does in an editor's function.
+        } else if (self.timer || self.kind == BodyKind::Handler) && self.start_args {
+            // A handler or a timer whose own code waits runs as a task [M2, T5]. A
+            // started call's arguments are worked out by the run that starts it,
+            // before the task exists: nothing there can pause.
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0806",
                     at,
-                    format!("{what}, and a timer's code can't wait in this compiler yet"),
+                    format!(
+                        "{what}, and a started call's arguments are worked out before its task starts: they can't wait"
+                    ),
                 )
-                .help("put the waiting part in a function and `start` it, so it runs alongside")
+                .help("make the waiting call inside the started function")
             }));
-        } else if self.kind == BodyKind::Handler {
+        } else if self.timer && self.component.is_block() {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0806",
                     at,
-                    format!("{what}, and a handler can't wait in this compiler yet"),
+                    format!("{what}, and a block's timer can't wait in this compiler yet"),
+                )
+                .help("put the waiting part in a function and `start` it: the task is owned by the block's cell")
+            }));
+        } else if self.timer || self.kind == BodyKind::Handler {
+            // Every other handler or timer whose code waits runs it as a task: one
+            // that reaches here waits where its run can't tell it does.
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0806",
+                    at,
+                    format!("{what}, and this run can't pause here"),
                 )
                 .help("put the waiting part in a function and `start` it, so it runs alongside")
             }));
@@ -12706,12 +12763,29 @@ impl Cx<'_> {
             }
             other => {
                 let what = self.a(other);
+                // A number, a quantity or a bool waits on text formatted for each
+                // reader [C11, M7]: an int it can show; a quantity as plain
+                // numbers of its unit; a bool by choosing the words.
+                let help = match other {
+                    Ty::Float => "make it an int first: `{round(x)}`",
+                    Ty::Time => "make it a whole number of seconds first: `{round(x / 1s)}`",
+                    Ty::Distance => "make it a whole number of metres first: `{round(x / 1m)}`",
+                    Ty::Speed => {
+                        "make it a whole number of metres a second first: `{round(x / 1m/s)}`"
+                    }
+                    Ty::Rate => "make it a whole number a second first: `{round(x * 1s)}`",
+                    Ty::Bool => "choose the words with the value: `if x { … } else { … }`",
+                    _ => "show the parts of it that text takes",
+                };
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0328",
                         x.range,
-                        format!("this compiler puts ints and text in text, but this is {what}"),
+                        format!(
+                            "text shows ints, strings, enum cases, angles, moments and times of day in this compiler, but this is {what}"
+                        ),
                     )
+                    .help(help)
                 }));
                 *x
             }
@@ -12878,6 +12952,42 @@ fn seconds(s: f64) -> String {
 }
 
 /// The unit a plain number is offered where a quantity of type `want` is wanted.
+/// The quick fix of a brush's world edit (P0946), from the call as written: the
+/// stroke's function that replaces it and the edits to its arguments.
+/// `world.set_block(p, to: b)` is `edit.set(p, block: b)`; `world.break_block(p)` is
+/// `edit.clear(p)`, which has no `drops:` (a stroke's clear leaves nothing behind).
+fn brush_edit_fix(target: &str, args: &[ast::Arg<'_>]) -> (&'static str, Vec<crate::diag::Edit>) {
+    let mut edits = Vec::new();
+    if target == "guest:world.set_block" {
+        for l in args
+            .iter()
+            .filter_map(|a| a.label())
+            .filter(|l| l.text == "to")
+        {
+            edits.push(crate::diag::Edit {
+                range: l.range,
+                insert: "block".to_string(),
+                file: None,
+            });
+        }
+        return ("edit.set", edits);
+    }
+    for (i, a) in args.iter().enumerate().skip(1) {
+        let drops = match a.label() {
+            Some(l) => l.text == "drops",
+            None => i == 1,
+        };
+        if drops {
+            edits.push(crate::diag::Edit {
+                range: TextRange::new(args[i - 1].range().end, a.range().end),
+                insert: String::new(),
+                file: None,
+            });
+        }
+    }
+    ("edit.clear", edits)
+}
+
 fn unit_of(want: Ty) -> &'static str {
     match want {
         Ty::Angle => "deg",

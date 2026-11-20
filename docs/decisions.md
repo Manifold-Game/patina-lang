@@ -18,7 +18,8 @@ not listed here is still open.
   says "the engine's `Aim`". The language's own words stay reserved. This replaces the
   rule of 2026-11-13 (a mod's type could not take an engine type's name), under which
   any name the engine gains could break a mod that was fine the day before
-  [decided under the owner's delegation, 2026-11-14].
+  [decided under the owner's delegation, 2026-11-14]. (Not built yet: the name of an
+  engine enum whose cases carry values, such as `Step`, P0404.)
 - A function cannot be named like an event its component handles
   [decided under the owner's delegation, 2026-11-13].
 - A name that code reads bare (a local, a setting, a var, a function, a `needs` name, an
@@ -38,13 +39,16 @@ not listed here is still open.
   [decided by the owner, 2026-11-11].
 - The compiler reads a mod's data files as RON: a comment or the inside of a string is
   never data [decided under the owner's delegation, 2026-11-13].
-- Imports use `import`. Rust's `use` would clash with the engine's `use` event.
+- Imports use `import`. Rust's `use` would clash with the engine's `use` event. (Not built
+  yet: `import` doesn't parse, P0101.)
 - A mod is one namespace across its files. Its dependencies' `pub` names are visible bare
   too (`mod.toml` already lists them); the mod's own names win, so adding a dependency
   never changes existing code. A clash between two dependencies is an error where used,
   fixed by qualifying (`beltworks.Conveyor`) or renaming (`import beltworks.Conveyor as
   Belt`). A mod you don't depend on is unknown to the compiler. Engine built-ins are
   always visible; mod names are reserved; hover shows each name's mod and version [X1].
+  (Not built yet: qualifying or renaming a clashing name; it is in scope from neither,
+  P0609.)
 - A script names its own mod's assets and its dependencies'. An asset that only a mod
   it does not list under `[deps]` declares is an error where it is named, by which
   mod's data declared it, never by the key's namespace. What `assets.txt` lists by hand
@@ -91,9 +95,12 @@ not listed here is still open.
 - The entity a component sits on is reached through `entity.`: `entity.despawn()`,
   `entity.position`, `entity.model.part("hinge")` [C7].
 - Another entity's component is `thing.ComponentName`: `player.CoinPurse.add(1)`, or
-  `player.CoinPurse?.add(1)` when it might be missing [C2].
+  `player.CoinPurse?.add(1)` when it might be missing [C2]. (Not built yet: `.Name?`,
+  P0212 and P0327; a `with` filter or `if let x: T with C` reaches a component a value may
+  not carry.)
 - `var`s can be read anywhere, but only their own component changes them, through
-  `pub fn`. `pub var` opts out [C3].
+  `pub fn`. `pub var` opts out [C3]. (Not built yet: reading another component's var,
+  P0909, and `pub var`, which doesn't parse, P0101.)
 - A component goes on the thing whose state it holds. Player data goes on the player
   archetype (Studio › Experience › Player components) [C1]. Logic that belongs to a whole
   world is a world component, reached as `world.KingOfTheHill` [M1].
@@ -148,7 +155,8 @@ not listed here is still open.
   connected in the wiring panel, which also lists connections made in code [T7].
 - Event parameters are matched by position. The name is the creator's; an optional type
   filters (`on use(player: Player)` runs only for players). The most specific handler runs,
-  and none runs if nothing fits.
+  and none runs if nothing fits. (Not built yet: a narrower type on a value of the mod's
+  own events, P0503; the engine's events narrow.)
 - Handlers filter by type only; there is no `where` on handlers. A value condition is the
   handler's first line (`if !… { return }`), which keeps "the most specific handler runs"
   well defined and leaves room for the "not allowed" case. The compiler may still use an
@@ -160,7 +168,9 @@ not listed here is still open.
   function that takes a list of the same thing (`fn min(values: ..int)`) takes its
   arguments bare [C12]. A labelled argument binds by its label, so a call or a struct
   may leave out any parameter or field that has a default [D61.5, under C12; decided by
-  the owner, 2026-11-20, accepting the provisional call].
+  the owner, 2026-11-20, accepting the provisional call]. (Not built yet: a default on a
+  mod's function parameter, which the parser reads and the checker refuses, P0911; the
+  host's functions, struct fields and enum cases' values take defaults.)
 - Once a call has three or more labelled arguments, the formatter puts one per line, and
   labels are dimmed.
 - Calls default sensibly (`play_sound` plays from the entity).
@@ -185,10 +195,16 @@ not listed here is still open.
 
 - Types are inferred from starting values but always enforced. Numbers are `int` and
   `float`.
+- A `var`'s starting value, a setting's default and a struct field's default are values
+  written out (P0409): a number with its unit, a string, a bool, `none` or an enum case (a
+  setting may also name an asset or `entity.model.part("name")`). Anything worked out is
+  set in code [recorded to match the compiler, 2026-11-20].
 - Operators are symbols: `!`, `&&`, `||`.
-- Units are part of numbers: time `ms s min t`, angle `deg rad turn`, distance `m cm`,
-  and rates by division (`m/s`). A bare `0` works for any unit. Game time is an API,
-  not a unit (`on dawn`, `world.clock.now > 20:00`).
+- Units are part of numbers: time `ms s min h d` and `t` (ticks), angle `deg rad turn`,
+  distance `m cm`, and rates by division (`m/s`). A bare `0` works for any unit. Game time
+  is an API, not a unit (`on dawn`, `world.clock.now > 20:00`) [`h` and `d` listed to
+  match the compiler, 2026-11-20]. (Not built yet: a time or a rate counted in ticks,
+  `20t` or `2/t`, P0902: how long a tick lasts is the world's.)
 - `2/s` is a rate: a number over a time is a rate, a number over a rate is a time, and a
   rate times a time is a number [decided under the owner's delegation, 2026-11-14].
 - `+=`, `-=`, `*=` and `/=` exist; `++` and `--` don't [C6].
@@ -220,18 +236,23 @@ not listed here is still open.
   2026-11-10].
 - Assets are literals: `@base:door_creak`.
 - `text` is for player-facing words: it is collected for translation automatically, and
-  `{count}` becomes a variable. `string` is internal and never translated [C11].
+  `{count}` becomes a variable. `string` is internal and never translated [C11]. (Not
+  built yet: a float, a quantity or a bool in text, P0328; text shows ints, strings,
+  enum cases, angles, moments and times of day.)
 - Text knows the escapes `\n`, `\t`, `\"`, `\\`, `\{`, `\}` and `\u{hex}`; any other is
   an error at the escape. A backslash never continues text onto the next line, and text
   that never closes on its line is one error. A `}` with nothing to close is text. Text
   inside `{…}` is a literal of its own with the same rules
   [decided under the owner's delegation, 2026-11-11; the last two, 2026-11-12].
 - "Maybe nothing" is `Type?` with `none`, `if let`, `?.` and `??`.
-- An optional used as if it were there is one error (P0329) for every kind of optional,
-  and each `T?` knows why it might be none, so the message can say it ("`target` might be
-  none: there may be no enemy in range"). `x?.Component?.f()` calls through an entity
-  that may be missing and a component it may not carry
-  [decided under the owner's delegation, 2026-11-14].
+- A member of an optional used as if it were there is one error (P0329) for every kind of
+  optional, and each `T?` knows why it might be none, so the message can say it
+  ("`target` might be none: there may be no enemy in range"). An optional in arithmetic is
+  P0311, and one given where a plain value is wanted P0301, as any value of the wrong
+  type is. `x?.Component?.f()` calls through an entity that may be missing and a
+  component it may not carry [decided under the owner's delegation, 2026-11-14; the
+  codes corrected to the compiler, 2026-11-20]. (Not built yet: `.Component?`, P0212 and
+  P0327.)
 - Every type has an optional, plain values included (`int?`, `time?`, `Entity?`): a
   value where a `T?` is wanted is there, `if let`, `??` (with a value, `return` or
   `fail`) and `?.` read one, and an upgrade's `old.x` is an ordinary `T?`. Underneath, a
@@ -355,7 +376,8 @@ not listed here is still open.
   `Realm` and `Experience` (O8). Everything else is described by components:
   `Entity with Effects`. Creators name combinations with type aliases
   (`pub type StoneCritter = Critter with Stone`). Blocks are not entities [F6; the scopes
-  added with the script-host-access engine spec, 2026-11-10].
+  added with the script-host-access engine spec, 2026-11-10]. (Not built yet: type
+  aliases don't parse, P0101.)
 - A `Player` where an `Entity` is wanted means the player's body, wherever a value
   flows: a call argument, a `let`, an assignment, a `return`, an `if` or `match` value,
   `??` [decided under the owner's delegation, 2026-11-11].
@@ -433,7 +455,8 @@ not listed here is still open.
   `player.has_screen_open(@…)` complete the set. Like `tell`, `open_screen` works on
   anything that has players: a team, the world, a zone. Opening waits for the run to
   succeed and is dropped if it fails (A2). A mod opens its own screens and its
-  dependencies' `pub` ones.
+  dependencies' `pub` ones. (Not built yet: `open_screen`, `close_screen` and
+  `has_screen_open` aren't in the host's prelude, P0206.)
 - `on screen_closed(player: Player, screen: Screen)` runs on the subject's components (the
   entity's; the world's or realm's components for their screens; the team's; the player's
   for `me` screens) whenever a screen the server opened closes, for any reason. Closing is
@@ -472,7 +495,8 @@ not listed here is still open.
   the message in their own language: variables are translated too, and numbers are
   formatted for the reader. A message is sent as whole text, so `{@game:grapple}` inside
   it shows each reader's own binding. Messages leave when the run succeeds; a failed run
-  sends none [M7].
+  sends none [M7]. (Not built yet: formatting for each reader, so a moment and a time of
+  day read the same for everyone; and a float or a quantity in text, P0328.)
 
 ## Time and waiting
 
@@ -493,11 +517,11 @@ not listed here is still open.
 
 - `wait 7s` pauses only that code. Nothing else runs between two of your lines, so there
   are no races. No `async` is needed: the studio marks functions that wait. Waits use game
-  time, `t` counts ticks, and pausing the game pauses them. A world held for debugging
-  (`/scripts hold`, in a development session) pauses waits exactly as a paused game
-  does [M2]. Code that schedules a later call instead (`after(7s, then: f)`) is refused
-  with an explanation of M2: code waits where it stands (P0861) [built 2026-11-19, rung 17;
-  decided by the owner, 2026-11-20, accepting the provisional call].
+  time, `t` counts ticks (not built yet, P0902), and pausing the game pauses them. A world
+  held for debugging (`/scripts hold`, in a development session) pauses waits exactly as a
+  paused game does [M2]. Code that schedules a later call instead (`after(7s, then: f)`)
+  is refused with an explanation of M2: code waits where it stands (P0861) [built
+  2026-11-19, rung 17; decided by the owner, 2026-11-20, accepting the provisional call].
 - Calling a function that waits makes the caller wait. `start f()` runs it alongside
   instead and returns a `Task` you can keep and `cancel()`. A component's tasks stop when
   it, or its entity, goes away [M3].
@@ -508,7 +532,8 @@ not listed here is still open.
   it as one task. Cancelling the task, or removing the component it belongs to, stops
   every part of it; so does removing the component a waiting call is running in, since
   the call can't finish without it. Each mod's `defer`s run, innermost first [M3; agreed
-  with the mod-calls engine spec, 2026-11-09].
+  with the mod-calls engine spec, 2026-11-09]. (Not built yet: calling another mod's
+  `pub fn` that waits, P0215, or a waiting function of another entity's component, P0804.)
 - `wait until condition` pauses until the condition is true. It is rechecked only when
   something it reads changes. Anything the engine can't track is checked once a tick, and
   the studio shows the cost per handler (from the engine's cost ledger, not per entity).
@@ -638,7 +663,7 @@ not listed here is still open.
 
 - `ItemStack` is unique: it can't be copied, only handed over, and using it afterwards is an
   error. Creators can mark their own types with `unique struct`. A struct that holds a unique
-  value is unique too [A6].
+  value is unique too [A6]. (Not built yet: `unique struct` doesn't parse, P0101.)
 - A unique value can't vanish either. It must be given, stored, mailed, or destroyed with
   `destroy()`, so it is conserved unless code says otherwise. Leaving one unspent at the
   end of a run is a compile error; as a backstop, the engine fails and undoes a run that
@@ -772,8 +797,9 @@ not listed here is still open.
   `for key, value in map` loops over both.
 - Maps keep the order things were added, so loops, saves and replays match. Maps are values.
   Unique values follow A6, and loops run over a snapshot.
-- Keys can be numbers, text, enums, players, teams or entities. An entity key drops out when
-  the entity despawns; players persist while offline.
+- Keys are ints, strings, enum cases, players or teams (P0920); a player key persists
+  while the player is offline [corrected to the compiler and the line below, 2026-11-20].
+  (Not built yet: entity keys, which would drop out when the entity despawns.)
 - A synced map sends only the entries that changed. A map setting is an editable table in
   the inspector. (Not built yet: until the engine can send a map entry by entry (E4), a
   synced map is sent whole, and `docs/limits.md` says so [2026-11-15].)
@@ -831,7 +857,8 @@ not listed here is still open.
 - There are two loops: `for … in` and `while`, plus `break` and `continue`. There is no
   `loop`, no C-style `for` and no `repeat` [M8].
 - The `name: Type` filter works in `for`: `for foe: Entity with Effects in hill.entities`
-  skips anything that doesn't match.
+  skips anything that doesn't match. (Not built yet: the parser takes no type after a
+  loop's name.)
 - A loop goes over the list as it was when the loop started, so despawning things while
   looping over them is safe.
 - `for x in [a, b]` works every item out once, in order, before the first pass. In a
@@ -1071,7 +1098,8 @@ owner, 2026-11-20, accepting the provisional call]:
 - Making items rides on the engine's items system (named sources and sinks, balanced
   transactions, the ledger, drop policies) [B7]:
   - `ItemStack.mint(kind, count:, reason:)` is the rule source, keyed by the experience
-    and the reason. The reason must be fixed text (a literal or a setting).
+    and the reason. Its reason must be fixed text, a literal or a setting (P0467); an
+    amount's `mint` takes any `string` reason [corrected to the compiler, 2026-11-20].
   - `Loot.roll(table)` gives stacks from a data loot table, logged under that table.
   - `player.receive(stack)` follows the experience's delivery rule for script rewards
     (default: inventory, overflow at the feet). `inventory.give(stack) fails .full` and
@@ -1522,7 +1550,8 @@ How creatures-1 built these [built 2026-11-20; each call below decided by the ow
 - A `trait` lists functions and events, no state. Defaults may use only the trait's own
   functions. Trait functions can't `wait` (use `start`) and may `fail` if the trait says
   so. Components and blocks offer traits with `: Freezable, Burnable` and must have every
-  function with exactly its types; the studio stubs missing ones [X3].
+  function with exactly its types; the studio stubs missing ones [X3]. (Not built yet: a
+  component or a block offering a trait function that `fails`, P0439; a struct may.)
 - A trait is used wherever a component works: queries, `with`, `entity.Freezable?`, as a
   type, and its events. Only what it promises can be called, plus `.position` and
   `.entity` / `.block` [X3].
@@ -1558,6 +1587,7 @@ How creatures-1 built these [built 2026-11-20; each call below decided by the ow
   Other mods read a `pub var` but never write it, calling a `pub fn` instead; `pub var`'s
   C3 meaning applies only inside its own mod. Public signatures must be public all the
   way down. Data keys stay addressable. The studio lists a mod's public surface [X4].
+  (Not built yet: `pub var`, P0101.)
   Built for a dependency's components in rung 13: its `pub` components, their `pub fn`
   signatures (each marked when it computes only) and its `pub amount` kinds are on its
   published surface. `with C` and `p.C.f(…)` call them through the engine's mod calls, and
@@ -1582,13 +1612,15 @@ How creatures-1 built these [built 2026-11-20; each call below decided by the ow
   installed at an incompatible version (reported in the log and studio), the block and
   anything needing it are skipped. Optional data patches apply only when it is present;
   an installed optional dependency loads first. Glue mods suit deep integration [X5].
+  (Not built yet: optional dependencies and `if mod`, P0101.)
 - Each release publishes its interface (everything `pub` with its types, trait contracts,
   event parameters and public data keys), written by the compiler. The studio grades
   changes against the last release as breaking, compatible or internal, and publishing
   refuses a version number that understates them. Servers check dependents at load and
   refuse with a clear message (an optional dependency counts as absent), never failing
   mid-game. `deprecated("…")` keeps old items working with a warning until the next
-  major version; renamed data keys can carry an alias [X6].
+  major version; renamed data keys can carry an alias [X6]. (Not built yet: grading a
+  release's changes, and `deprecated("…")`, P0101.)
 - The interface also says what each `pub fn` does: what it reads and changes, whether it
   waits or fails, whether it computes only, and whether it is safe in predicted code (P3).
   A dependent's package lists what it uses from each provider, so the check at load is
@@ -1687,17 +1719,19 @@ How creatures-1 built these [built 2026-11-20; each call below decided by the ow
 - A trait's default function is compiled into each offerer that leaves it out, as that
   component's own function, and is checked once, in the trait, against the trait alone.
   A trait's events are the offerer's own, heard inside the offerer's mod; hearing one
-  through the trait from another mod is not built. A trait's function that `fails` is
-  not built [decided under the owner's delegation, 2026-11-14].
-- A mod is built against the `pub` surface of each mod it lists under `[deps]` and
-  nothing else of it. The surface is one value (the mod's `pub` enums, structs' fields
-  and traits, defaults included), made today from the dependency's scripts and meant to
-  be read from a built package later. `[deps]` decides what exists: a mod not listed
-  gives nothing, and naming its type is "frostcraft doesn't depend on beltworks."
-  `mod.Type` names a dependency's type. A mod's own names win over a dependency's; a
-  name two dependencies share is an error where it is used. A match on another mod's
-  enum needs `else`, since its mod may add a case. A data pack may hold a script that
-  only declares (a trait), read for its surface [decided under the owner's delegation, 2026-11-14].
+  through the trait from another mod is not built. A component or a block offering a
+  trait function that `fails` is not built (P0439); a struct may [decided under the
+  owner's delegation, 2026-11-14; what is built corrected to the compiler, 2026-11-20].
+- A mod is built against the `pub` surface of each mod it lists under `[deps]` and nothing
+  else of it. The surface is one value (the mod's `pub` enums, structs' fields and traits,
+  defaults included), made today from the dependency's scripts and meant to be read from a
+  built package later. `[deps]` decides what exists: a mod not listed gives nothing, and
+  naming its type is "frostcraft doesn't depend on beltworks." `mod.Type` names a
+  dependency's type (not built yet, P0609). A mod's own names win over a dependency's; a
+  name two dependencies share is an error where it is used. A match on another mod's enum
+  needs `else`, since its mod may add a case. A data pack may hold a script that only
+  declares (a trait), read for its surface [decided under the owner's delegation,
+  2026-11-14].
 - Predicted code may not ask the world (`world.all` goes in `server { }`) or call
   through a trait, a call the mod's own switch would settle included, in this compiler
   [decided under the owner's delegation, 2026-11-14].
@@ -2001,7 +2035,8 @@ except where marked]:
   `holder` whoever holds it. Settings are per kind, with their values in the item kind's
   definition (`settings: { … }`) as for blocks (B1); `var`s are per stack, compiled into
   one of the engine's item components, so they save with the stack, travel through chests
-  and trades, decide whether stacks merge, and follow the save rules (O5) [O6].
+  and trades, decide whether stacks merge, and follow the save rules (O5) [O6]. (Not
+  built yet: `item` doesn't parse, P0101.)
 - An item's handlers run only while it is active: in an equipment slot its definition
   lists (both hands by default, as the engine's grants; armour, rings, trinkets in slots
   the experience or library declares in data), or anywhere in the holder's inventory if
@@ -2064,61 +2099,17 @@ except where marked]:
 - Letting a `pub fn` limit which mods may call it (the engine already passes the caller).
 - Conveyors, as an engine-backed base behaviour.
 
-Where this record and the compiler disagree, found writing the language reference
-(reference-1, 2026-11-20, against `a66a36c`; rechecked at batch G). Recorded for the owner,
-not decided: each is either a rule to build or a line here to change. limits.md and the
-reference say what the compiler does today.
-- **Decided here, refused by the compiler, with no "not built" beside the decision:**
-  - `pub var` opting out [C3, X4]: the parser refuses it (P0101).
-  - `player.CoinPurse?.add(1)` and `x?.Component?.f()` [C2; the optional rule above]: there
-    is no `.Name?` postfix; `by.Counter?.bump()` gives P0212 and P0327.
-  - Reading another component's var [C3]: P0909.
-  - Any value in text, numbers formatted for the reader [C11, M7]: a float, a time or a
-    distance is refused (P0328).
-  - `import`, type aliases, `unique struct`, `item Name { … }`, `deprecated("…")`, `if mod`,
-    and functions or constants outside a component [X1, F6, F12, A6, O6, X6, X5]: none
-    parses (P0101).
-  - A trait function that `fails`, offered by components and blocks [X3]: a component's is
-    refused (P0439), and the Mods working together section says it isn't built.
-  - A mod's type taking an engine type's name (Files and names): an engine enum whose cases
-    carry values (`Step`) can't be one (P0404).
-  - `player.open_screen`, `close_screen` and `has_screen_open` [C5]: not in the host's
-    prelude (P0206). (`world.break_block` [B6] is, since blocks-1.)
-  - A typed loop binding, `for foe: Entity with Effects in …` [M8]: the parser takes no
-    type there.
-  - Naming which dependency a clashing name is from (`beltworks.Conveyor`, `mod.Type`)
-    [X1]: not built; the name is in scope from neither (P0609).
-  - A handler's type filtering a mod's own events (Events and functions: "an optional type
-    filters"): a narrower type is P0503; only the engine's events narrow.
-  - Another mod's or another entity's waiting function called and waited for [M3]: P0215
-    and P0804.
-  - A default on a function's parameter: the parser reads one and the checker refuses it
-    (P0911).
-- **Decided here, and stale or short against the compiler:**
-  - Map keys [A5]: "numbers, text, enums, players, teams or entities" against the Maps
-    section's own later line and the compiler (ints, strings, players, enum cases, teams;
-    P0920).
-  - Time units: Types and values lists `ms s min t`; the compiler and Time and waiting also
-    take `h` and `d`.
-  - "One error (P0329) for every kind of optional": P0329 is a member of an optional only;
-    `int? + 1` is P0311, an `Entity?` passed as an `Entity` P0301.
-  - A var starts at a literal (P0409): no decision says so.
-  - A mint's fixed-text reason holds for `ItemStack.mint` only (P0467); an amount's `mint`
-    takes any string. The line here reads so; it may not be meant.
-- **The compiler's words or fixes against what it does:**
-  - P0806 says a handler's or a timer's code "can't wait in this compiler yet", though both
-    wait as tasks; it fires only for a waiting call inside `start`'s arguments (and before
-    P0951 on a gizmo's `on draw`).
-  - P0853 says client code hears only `on frame`; it hears the `sync` events of what it
-    needs too.
-  - P0508's words for `on press("game:cast")` say `press` takes a name for each value.
-  - P0328's words ("ints and text") understate what text takes.
-  - P0324's help suggests `20t` where a time in ticks is refused (P0902).
-  - P0306 is a compound assignment's wrong type on an `int` only; on a float or a quantity
-    the same mistake is P0301, P0324 or P0311.
-  - P0405's quick fix lowercases a name (`maxheight`), not snake case (`max_height`) [C8].
-  - P0946's quick fix "Use edit.set" keeps `to:`, which then gives P0316.
-  - P0471 and P0470 never come first (P0475 does), nor P0812 (P0703 does).
-- **A compiler defect:** `fn f() -> Entity fails E`, its success bound by `if let`, gives
-  P0990 (an invalid module: i64 against i32); an `int` success builds (found at
-  `a66a36c`, not rechecked).
+Where this record and the compiler disagreed, found writing the language reference
+(reference-1, 2026-11-20, against `a66a36c`; rechecked at batch G): the stale lines here
+are corrected to the compiler; the compiler's wrong words and quick fixes, the codes that
+never came first (P0470, P0471, P0812) and its defect (P0990 on an `Entity` success
+matched or bound by `if let`) are fixed (fix/reference-contradictions, 2026-11-20). What
+is decided here and refused by the compiler is a rule still to build, marked "not built
+yet" beside its decision: `pub var`; `.Component?`; reading another component's var; any
+value in text, and formatting for each reader; `import`, type aliases, `unique struct`,
+`item`, `deprecated`, optional dependencies and `if mod`; a component's or a block's
+trait function that `fails`; a mod's type named like an engine enum whose cases carry
+values; the screen calls; a typed loop binding; qualifying a clashing name; a narrower
+type on a mod's own event; another mod's or another entity's waiting function; a
+parameter's default; times in ticks. Functions and constants outside a component are open
+questions (grammar.md), not decisions.

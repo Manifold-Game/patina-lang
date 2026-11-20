@@ -41,12 +41,12 @@ is [limits.md](../limits.md).
 The reference describes patina-lang batch G (2026-11-20: `main` at `2c11c00`, with batch
 F's blocks, creatures and `wait until` rechecked on change, then waiting for an event),
 against Manifold's host as the engine's bulk-10 (`07b8001e8b`) gives it. Every example on
-these pages builds as its fence says: 677 examples, among them 293 mistakes that each give
+these pages builds as its fence says: 681 examples, among them 295 mistakes that each give
 their code first and 4 that give their warning.
 
 Error codes with no example (a mistake no single build can show, or a compiler bug): P0100,
-P0471, P0490, P0606, P0801, P0802, P0803, P0812, P0905, P0974, P0975, P0990 and P0991;
-each entry says why.
+P0490, P0606, P0801, P0802, P0803, P0905, P0974, P0975, P0990 and P0991; each entry says
+why.
 
 To check the reference after a change:
 
