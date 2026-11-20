@@ -1,0 +1,12 @@
+// The book's looks on the player's own machine: a green line and the count of opens
+// in yellow words, on top of the world.
+client component BookHud {
+    needs book: Book
+
+    on frame {
+        if entity != me { return }
+        let hand = entity.socket(@base:hand_r)
+        draw.line(from: hand, to: hand + 1m * .up, colour: .green, width: 3.0)
+        draw.text("opened {book.opens}", at: hand, colour: .yellow, on_top: true)
+    }
+}
