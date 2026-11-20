@@ -304,3 +304,38 @@ fn a_tag_this_world_lacks_fails_the_run_at_remember() {
         "nothing is remembered"
     );
 }
+
+// ---- Item 9: a score calling another entity's function (engine E3) -------------------
+
+#[test]
+fn another_entity_s_function_that_computes_only_writes_nothing_back() {
+    let Some(backend) = backend() else { return };
+    let linked = bird(
+        &backend,
+        "component Bird {
+    needs brain: Brain
+    var seen = 0
+    pub fn count() -> int {
+        return seen
+    }
+    fn peers(p: Entity with Bird) -> int {
+        return p.Bird.count()
+    }
+}
+",
+    );
+    let entry = patina_ir::remote_entry("Bird.count");
+    let f = linked
+        .pir
+        .function(&entry)
+        .unwrap_or_else(|| panic!("no `{entry}`"));
+    let text = patina_ir::print::function(f);
+    assert!(
+        !text.contains("patina.frames.flush."),
+        "a function that changes nothing writes nothing back: {text}"
+    );
+    assert!(
+        backend.resolved.calls_in_read,
+        "the engine runs a call's callee in `read` mode (E3)"
+    );
+}

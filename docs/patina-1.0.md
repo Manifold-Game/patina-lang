@@ -185,7 +185,9 @@ delegation") aren't in the 91.
   creatures-1 `c025b22`: a tick (how long ago, a `time`; PROVISIONAL) and a list of
   entities. creatures-1b (item 8, engine E2): a tag, by its key.
 - [ ] A score calling another entity's or a trait's read-only function (H3,
-  dec:998-1002). FL C16; engine E16. creatures-1 ask E3: `call_on` in read mode.
+  dec:998-1002). FL C16; engine E16. creatures-1b (item 9, engine E3): another entity's
+  function that computes only, the mod's own by its body and another mod's by its
+  surface. A trait's waits for C16 (which of its functions compute only).
 - [x] A reload runs a stopped brain task's old `defer`s (dec:1014-1018): the engine stops a
   task whose frames aren't at the new code's waits on the old code first (engine
   `cabf7f86c3`, defects-b), and each task hook declares its waits and a hook its

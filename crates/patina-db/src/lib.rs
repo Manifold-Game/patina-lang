@@ -1634,7 +1634,14 @@ impl Db {
                     _ => None,
                 })
                 .collect();
-            patina_sema::hooks::check(&components, &prelude, &ins, &texts)
+            // A call on another entity is what its callee does: the mod's own by
+            // its body, another mod's by its surface, when the engine runs it in
+            // `read` mode [creatures-1 item 9, E3].
+            let remote = patina_sema::hooks::Remote {
+                deps: &dep_fns,
+                in_read: self.backend.resolved.calls_in_read,
+            };
+            patina_sema::hooks::check(&components, &prelude, &ins, &texts, remote)
         };
         diagnostics.extend(hooks.diagnostics);
         self.computes_only = hooks
