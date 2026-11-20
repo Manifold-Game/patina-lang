@@ -3573,17 +3573,7 @@ impl Cx<'_> {
                         .help("call it, or `start` a function that waits")
                     }));
                 }
-                if let Some(a) = args.iter().find(|a| a.ty.holds_a_map()) {
-                    let at = a.range;
-                    self.report(diag(|| {
-                        Diagnostic::error(
-                            "P0819",
-                            at,
-                            "a map can't be handed to a task in this compiler yet: the task would keep it across its waits.",
-                        )
-                        .help("Hand the task what it needs to find them again.")
-                    }));
-                }
+
                 let params = f.params.iter().map(|p| p.ty).collect();
                 Expr {
                     kind: ExprKind::Start {
@@ -10961,26 +10951,10 @@ impl Cx<'_> {
             }));
             return;
         }
-        // A map lives inside one run, and a wait ends the run. (An entity, a thing
-        // or a list is kept: it is found again when the call goes on.)
-        let kept = self
-            .scopes
-            .iter()
-            .flatten()
-            .map(|(name, id)| (name, &self.locals[id.0 as usize]))
-            .find(|(_, l)| l.ty.holds_a_map())
-            .map(|(name, l)| (name.clone(), l.range));
-        if let Some((name, found)) = kept {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0819",
-                    at,
-                    format!("`{name}` can't be kept across a `wait` in this compiler yet."),
-                )
-                .label(found, "it is in reach from here")
-                .help("Find them again after the wait.")
-            }));
-        } else {
+        // Every value is kept across a wait (an entity, a thing, a list or a map is
+        // found again when the call goes on); a loop that waits keeps what it loops
+        // over only as below [lang-core-2].
+        {
             // A loop over a list that waits keeps its list and its place, as a
             // `while` over them [lang-core-2]; over a map, or over a list whose
             // items name entities (one gone while it waits would move the ones
@@ -10990,7 +10964,7 @@ impl Cx<'_> {
                 if map || entities {
                     let what = if map { "a map" } else { "a list of entities" };
                     let why = if map {
-                        "the map isn't kept across the wait"
+                        "loop over its keys, `for k in m.keys { … m[k] … }`, which waits"
                     } else {
                         "an entity gone while it waits would move the items after it"
                     };

@@ -108,7 +108,9 @@ Limits are for each mod, each tick:
   A `for` over a list may `wait` inside it, and goes on over the list as it was when
   it began; over a list of entities or things it may not ("a loop over a list of
   entities can't `wait` inside it": one gone while it waits would move the items
-  after it). A map is still not kept across a `wait`.
+  after it). A map is kept across a `wait` and handed to a task as its entries; a
+  `for` over a map may not `wait` inside it ("loop over its keys, `for k in m.keys
+  { … m[k] … }`").
 - A closure goes where one of those takes it, written there, kept in a `let` (`let
   weak = foe => …`, then `foes.filter(weak)`), or as a function of the component that
   takes one value, by its name (`foes.filter(is_weak)`). It computes a value and
@@ -197,9 +199,13 @@ Limits are for each mod, each tick:
   list's item or another map's value, and copying one copies it: two names never
   share one map. A copy costs one store; the first change through either name after
   it makes new rows once. A map that holds items or coins is not a value: it stays in
-  its var. A component `var`'s map holds a `string`, or a struct with `string`
-  fields (`counts: [string: Tally]`, `struct Tally { count: int, kind: string }`); a
-  struct nested in that struct may not hold one.
+  its var. A component `var`'s map holds a `string`, a struct with `string`
+  fields (`counts: [string: Tally]`, `struct Tally { count: int, kind: string }`; a
+  struct nested in that struct may not hold one), a list or a map of what a kept
+  list holds (`var by_day: [int: [string: Tally]] = [:]`): saved, synced and read
+  whole as the map is, a struct's field added with a default starting at it inside
+  them. The engine keeps composites at most 8 deep (a list, an optional and a
+  struct count one each, a map two): a var deeper is refused, naming how deep.
 - A map is written out empty, `[:]`, where its type is known (a var's type, a
   parameter's, a field's); entries are put in with `m[key] = value`. `==` on maps is
   not built (PROVISIONAL).

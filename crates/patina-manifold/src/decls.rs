@@ -374,24 +374,70 @@ pub fn element_defaults(
     for &i in &part.vars {
         let (name, ty, _) = part.member(c, i);
         let record = match ty {
-            Ty::Map(kv) => Ty::strukt(patina_sema::ty::StructTy {
-                name: String::new(),
-                fields: vec![("key".into(), kv.0), ("value".into(), kv.1)],
-            }),
-            Ty::Opt(inner) if matches!(*inner, Ty::Struct(_)) => *inner,
+            Ty::Map(kv) => Some(map_record(kv)),
+            Ty::Opt(inner) if matches!(*inner, Ty::Struct(_)) => Some(*inner),
             // A list's items: the engine starts an added field of each there
             // [lang-core-2].
-            Ty::List(item) if matches!(*item, Ty::Struct(_)) => *item,
-            _ => continue,
+            Ty::List(item) if matches!(*item, Ty::Struct(_)) => Some(*item),
+            _ => None,
         };
-        if !has_default(record, prelude) {
-            continue;
+        if let Some(record) = record.filter(|r| has_default(*r, prelude)) {
+            let mut bytes = Vec::new();
+            record_bytes(record, prelude, &mut bytes).map_err(|e| format!("`{name}`: {e}"))?;
+            out.push((name.to_string(), bytes));
         }
-        let mut bytes = Vec::new();
-        record_bytes(record, prelude, &mut bytes).map_err(|e| format!("`{name}`: {e}"))?;
-        out.push((name.to_string(), bytes));
+        // The records of a list or a map deeper inside the var, each at its own
+        // path (a list's items at the list's path, a map's at its `value`)
+        // [lang-core-2].
+        let mut deeper = Vec::new();
+        nested_records(ty, name.to_string(), true, &mut deeper);
+        for (path, record) in deeper {
+            if !has_default(record, prelude) {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            record_bytes(record, prelude, &mut bytes).map_err(|e| format!("`{path}`: {e}"))?;
+            out.push((path, bytes));
+        }
     }
     Ok(out)
+}
+
+/// A map's row as the engine keeps it: the record `{ key, value }`.
+fn map_record(kv: patina_sema::ty::Interned<(Ty, Ty)>) -> Ty {
+    Ty::strukt(patina_sema::ty::StructTy {
+        name: String::new(),
+        fields: vec![("key".into(), kv.0), ("value".into(), kv.1)],
+    })
+}
+
+/// The records of the lists and maps inside a value of type `ty` at `path`, below
+/// the var's own (`top`): a list's struct items at the list's path, a map's
+/// `{ key, value }` at its path, what is inside a map's value at `path.value`, a
+/// struct's fields at `path.field` [lang-core-2].
+fn nested_records(ty: Ty, path: String, top: bool, out: &mut Vec<(String, Ty)>) {
+    match ty {
+        Ty::List(item) => {
+            if !top && matches!(*item, Ty::Struct(_)) {
+                out.push((path.clone(), *item));
+            }
+            nested_records(*item, path, false, out);
+        }
+        Ty::Map(kv) => {
+            if !top {
+                out.push((path.clone(), map_record(kv)));
+            }
+            nested_records(kv.1, format!("{path}.value"), false, out);
+        }
+        Ty::Struct(s) => {
+            for (n, t) in &s.fields {
+                if matches!(t, Ty::List(_) | Ty::Map(_) | Ty::Struct(_)) {
+                    nested_records(*t, format!("{path}.{n}"), false, out);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The mod's struct of type `ty`, when it is one.

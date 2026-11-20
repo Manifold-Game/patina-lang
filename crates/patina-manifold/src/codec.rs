@@ -789,6 +789,125 @@ pub fn encode_rows(
     });
 }
 
+/// Whether a value of type `ty` holds a list or a map: its size is its rows'.
+fn holds_rows(ty: Ty) -> bool {
+    match ty {
+        Ty::List(_) | Ty::Map(_) => true,
+        Ty::Opt(t) => holds_rows(*t),
+        Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_rows(*t)),
+        _ => false,
+    }
+}
+
+/// A map's rows, as a record, a list or a map holds one: its count, then each
+/// entry's key and value, into rows of their own after a header that says they were
+/// not decoded from a part (the map is written whole) [A5; lang-core-2]. An empty
+/// map is no rows.
+pub fn decode_nested_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local) -> (Local, Local) {
+    use patina_ir::maps::{CAP_AT, HEADER, INDEX_AT, LOW_AT, READ_AT, TABLE_AT};
+    let stride = patina_ir::lower::map_stride(key, value) as i32;
+    let n = read_varint32(b, p);
+    let rows = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    let some = b.bin32(BinOp::Ne, l(n), i32c(0));
+    b.if_(l(some), |b| {
+        let bytes = b.bin32(BinOp::Mul, l(n), i32c(stride));
+        let size = b.bin32(BinOp::Add, l(bytes), i32c(HEADER));
+        let base = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+        b.store(MemTy::I32, l(base), CAP_AT, l(n));
+        b.store(MemTy::I32, l(base), READ_AT, i32c(0));
+        b.store(MemTy::I32, l(base), LOW_AT, i32c(0));
+        b.store(MemTy::I32, l(base), TABLE_AT, i32c(0));
+        b.store(MemTy::I64, l(base), INDEX_AT, i64c(0));
+        let first = b.bin32(BinOp::Add, l(base), i32c(HEADER));
+        b.assign(rows, patina_ir::Expr::Op(l(first)));
+        let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(first)));
+        let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            if matches!(key, Ty::Enum(_)) {
+                b.store(MemTy::I64, l(row), 0, i64c(0));
+            }
+            let mut k = 0;
+            decode_cells(b, key, p, row, 0, &mut k);
+            decode_cells(b, value, p, row, 0, &mut k);
+            b.assign(
+                row,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+            );
+            b.assign(
+                i,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+            );
+            b.emit(Inst::Br(0));
+        });
+    });
+    (rows, n)
+}
+
+/// [`decode_nested_map`]'s other half: the count, then each entry.
+pub fn encode_nested_map(
+    b: &mut FnBuilder,
+    (key, value): (Ty, Ty),
+    p: Local,
+    rows: Local,
+    n: Local,
+) {
+    let stride = patina_ir::lower::map_stride(key, value) as i32;
+    let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+    let next = b.call_fn(VARINT_WRITE, vec![l(p), l(n64)], &[ValTy::I32])[0];
+    b.assign(p, patina_ir::Expr::Op(l(next)));
+    let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
+    let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let mut k = 0;
+        encode_cells(b, key, p, row, 0, &mut k);
+        encode_cells(b, value, p, row, 0, &mut k);
+        b.assign(
+            row,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+        );
+        b.assign(
+            i,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+        );
+        b.emit(Inst::Br(0));
+    });
+}
+
+/// The most bytes a map's `n` rows take as the engine's list: five for the count,
+/// then each entry's key and value ([`cells_size`]) [lang-core-2].
+pub fn map_rows_size(b: &mut FnBuilder, (key, value): (Ty, Ty), rows: Local, n: Local) -> Local {
+    let size = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(5)));
+    let stride = patina_ir::lower::map_stride(key, value) as i32;
+    let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
+    let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let mut k = 0;
+        let a = cells_size(b, key, row, 0, &mut k);
+        let c = cells_size(b, value, row, 0, &mut k);
+        let both = b.bin32(BinOp::Add, l(a), l(c));
+        b.assign(
+            size,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(both)),
+        );
+        b.assign(
+            row,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+        );
+        b.assign(
+            i,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+        );
+        b.emit(Inst::Br(0));
+    });
+    size
+}
+
 /// The most items a kept list or map holds: the engine's `MAX_LIST_LEN`.
 pub const MOST_ITEMS: i32 = 65_536;
 
@@ -838,6 +957,12 @@ pub fn cells_size(b: &mut FnBuilder, ty: Ty, f: Local, offset: u32, k: &mut u32)
             let n = b.load(MemTy::I32, l(f), at(*k + 1));
             *k += 2;
             rows_size(b, *item, rows, n)
+        }
+        Ty::Map(kv) => {
+            let rows = b.load(MemTy::I32, l(f), at(*k));
+            let n = b.load(MemTy::I32, l(f), at(*k + 1));
+            *k += 2;
+            map_rows_size(b, *kv, rows, n)
         }
         Ty::Struct(s) => {
             let size = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
@@ -945,6 +1070,12 @@ fn decode_rows(
 /// The most bytes a map's rows take as the engine's list: ten an int key, eleven
 /// a cell, and the bytes of a string key and of a stack's kind.
 fn map_size(b: &mut FnBuilder, (key, value): (Ty, Ty), f: Local, offset: u32) -> Local {
+    // A value that holds a list or a map: each row's own size [lang-core-2].
+    if holds_rows(value) {
+        let rows = b.load(MemTy::I32, l(f), offset);
+        let n = b.load(MemTy::I32, l(f), offset + 4);
+        return map_rows_size(b, (key, value), rows, n);
+    }
     let n = b.load(MemTy::I32, l(f), offset + 4);
     let flat = patina_ir::lower::flat;
     let key_bytes = match key {
@@ -1319,6 +1450,14 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             b.store(MemTy::I32, l(f), at(*k + 1), l(n));
             *k += 2;
         }
+        // A map a record, a list or a map holds: its rows, read whole [A5;
+        // lang-core-2].
+        Ty::Map(kv) => {
+            let (rows, n) = decode_nested_map(b, *kv, p);
+            b.store(MemTy::I32, l(f), at(*k), l(rows));
+            b.store(MemTy::I32, l(f), at(*k + 1), l(n));
+            *k += 2;
+        }
         // An entity a list holds (the engine's `EntityRef`: a handle and a lasting
         // id): found again as an entity var's is, [`GONE`] when it is gone, which
         // [`decode_rows_of`] drops [lang-core-2].
@@ -1461,6 +1600,14 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             let rows = b.load(MemTy::I32, l(f), at(*k));
             let n = b.load(MemTy::I32, l(f), at(*k + 1));
             encode_rows(b, *item, p, rows, n, None);
+            *k += 2;
+        }
+        // A map a record, a list or a map holds: its count, then each entry's key
+        // and value, written whole [A5; lang-core-2].
+        Ty::Map(kv) => {
+            let rows = b.load(MemTy::I32, l(f), at(*k));
+            let n = b.load(MemTy::I32, l(f), at(*k + 1));
+            encode_nested_map(b, *kv, p, rows, n);
             *k += 2;
         }
         // An `EntityRef`: the handle (for an entity spawned in this run, the mark

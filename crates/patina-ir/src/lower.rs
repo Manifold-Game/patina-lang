@@ -6039,6 +6039,10 @@ impl Lw<'_> {
                         lists.push((item, ls[j], ls[j + 1]));
                         j += 2;
                     }
+                    Piece::Map(k, v) => {
+                        lists.push((map_row_ty(k, v), ls[j], ls[j + 1]));
+                        j += 2;
+                    }
                     _ => {
                         size += 10;
                         j += 1;
@@ -7428,6 +7432,9 @@ impl Lw<'_> {
             // A list: its count, then each item as its own value crosses
             // [lang-core-2].
             Ty::List(item) => vec![Piece::List(*item)],
+            // A map: its rows as a list of `{ key, value }` records, which is what
+            // they are side by side [A5; lang-core-2].
+            Ty::Map(kv) => vec![Piece::Map(kv.0, kv.1)],
             _ => vec![],
         }
     }
@@ -7462,6 +7469,11 @@ impl Lw<'_> {
                 Piece::List(of) => {
                     fixed += 10;
                     inner.push((of, j));
+                    j += 2;
+                }
+                Piece::Map(k, v) => {
+                    fixed += 10;
+                    inner.push((map_row_ty(k, v), j));
                     j += 2;
                 }
             }
@@ -7588,6 +7600,10 @@ impl Lw<'_> {
                 }
                 Piece::List(item) => {
                     self.encode_list(item, ls[k], ls[k + 1], p);
+                    k += 2;
+                }
+                Piece::Map(key, value) => {
+                    self.encode_list(map_row_ty(key, value), ls[k], ls[k + 1], p);
                     k += 2;
                 }
                 Piece::Str => {
@@ -7732,6 +7748,83 @@ impl Lw<'_> {
         self.loop_end();
     }
 
+    /// A map crossing a frame, read: its entries as [`Self::decode_list`] reads a
+    /// list of `{ key, value }` records, into new rows after a fresh header (no
+    /// loop reads them, none decoded from a part, no index) [A5; lang-core-2].
+    fn decode_map_frame(&mut self, key: Ty, value: Ty, rows: Local, n: Local, p: Local) {
+        use crate::maps::{CAP_AT, HEADER, INDEX_AT, LOW_AT, READ_AT, TABLE_AT};
+        let row_ty = map_row_ty(key, value);
+        let (plain, count) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        self.decode_list(row_ty, plain, count, p);
+        let stride = list_stride(row_ty);
+        self.emit(Inst::Set(n, Expr::Op(Operand::Local(count))));
+        self.emit(Inst::Set(rows, Expr::Op(Operand::I32(0))));
+        let some = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::Ne,
+                ValTy::I32,
+                Operand::Local(count),
+                Operand::I32(0),
+            ),
+        );
+        self.out.push(Vec::new());
+        let bytes = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::Mul,
+                ValTy::I32,
+                Operand::Local(count),
+                Operand::I32(stride as i32),
+            ),
+        );
+        let size = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Add, ValTy::I32, bytes.clone(), Operand::I32(HEADER)),
+        );
+        let base = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![size, Operand::I32(8)],
+            results: vec![base],
+        });
+        for (at, v) in [
+            (CAP_AT, Operand::Local(count)),
+            (READ_AT, Operand::I32(0)),
+            (LOW_AT, Operand::I32(0)),
+            (TABLE_AT, Operand::I32(0)),
+        ] {
+            self.emit(Inst::Store {
+                ty: MemTy::I32,
+                addr: Operand::Local(base),
+                offset: at,
+                value: v,
+            });
+        }
+        self.emit(Inst::Store {
+            ty: MemTy::I64,
+            addr: Operand::Local(base),
+            offset: INDEX_AT,
+            value: Operand::I64(0),
+        });
+        self.emit(Inst::Set(
+            rows,
+            Expr::Bin(
+                BinOp::Add,
+                ValTy::I32,
+                Operand::Local(base),
+                Operand::I32(HEADER),
+            ),
+        ));
+        self.emit(Inst::Copy {
+            dst: Operand::Local(rows),
+            src: Operand::Local(plain),
+            len: bytes,
+        });
+        let then = self.out.pop().expect("the branch");
+        self.emit_if(some, then, vec![]);
+    }
+
     fn decode(&mut self, ty: Ty, ls: &[Local], p: Local) {
         let mut k = 0;
         // The handle the next lasting id finds.
@@ -7790,6 +7883,10 @@ impl Lw<'_> {
                     self.decode_list(item, ls[k], ls[k + 1], p);
                     k += 2;
                 }
+                Piece::Map(key, value) => {
+                    self.decode_map_frame(key, value, ls[k], ls[k + 1], p);
+                    k += 2;
+                }
                 Piece::Str => {
                     // Its length as the encoder wrote it: a plain varint, as
                     // postcard writes one (lang-core-2 found it read unzigzagged,
@@ -7832,6 +7929,10 @@ impl Lw<'_> {
                     }
                     Piece::List(item) => {
                         lists.push((item, ls[j], ls[j + 1]));
+                        j += 2;
+                    }
+                    Piece::Map(k, v) => {
+                        lists.push((map_row_ty(k, v), ls[j], ls[j + 1]));
                         j += 2;
                     }
                     Piece::Long | Piece::Int => {
@@ -9110,6 +9211,22 @@ enum Piece {
     Str,
     /// A list: its count, then each item [lang-core-2].
     List(Ty),
+    /// A map: its count, then each entry [A5; lang-core-2].
+    Map(Ty, Ty),
+}
+
+/// A map's row as the record it is: its key (an enum's case as a whole int, as the
+/// row keeps it) and its value, eight bytes a flat value, `map_stride` apart
+/// [A5; lang-core-2].
+fn map_row_ty(key: Ty, value: Ty) -> Ty {
+    let key = match key {
+        Ty::Enum(_) => Ty::Int,
+        other => other,
+    };
+    Ty::strukt(patina_sema::ty::StructTy {
+        name: String::new(),
+        fields: vec![("key".into(), key), ("value".into(), value)],
+    })
 }
 
 const VARINT_WRITE: &str = "patina.pc.varint_write";

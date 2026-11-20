@@ -476,3 +476,88 @@ fn maps_as_values_compiled() {
         .done();
     assert_eq!(after, want);
 }
+
+// ---- stage 5: maps holding maps and lists, kept (C03) -----------------------------
+
+const NESTED: &str = "struct Tally {
+    count: int
+    kind: string
+    tries: int = 3
+}
+
+component Nested {
+    var nested: [int: [string: Tally]] = [:]
+    var lists: [string: [int]] = [:]
+
+    on use(by) {
+        var inner = nested[1] ?? [:]
+        inner[\"a\"] = Tally(count: inner.count + 1, kind: \"k\")
+        nested[1] = inner
+        var xs = lists[\"x\"] ?? []
+        xs.add(xs.count)
+        lists[\"x\"] = xs
+    }
+}
+";
+
+/// Maps that hold maps and lists, kept in vars: declared as the engine's lists of
+/// records nested, a struct's defaults at the nested map's path, and read and
+/// written whole from run to run.
+#[test]
+fn nested_maps_are_kept_from_run_to_run() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("nested.pta", NESTED)]));
+    let decls = declared(&backend, &linked);
+    let schema: Vec<(String, String)> = schema_of(&decls, "nested")
+        .iter()
+        .map(|(n, k)| (n.clone(), kind(k)))
+        .collect();
+    assert!(
+        schema.contains(&(
+            "nested".into(),
+            "List({key: I64, value: List({key: String, value: {count: I64, kind: String, tries: I64}})})"
+                .into()
+        )),
+        "{schema:?}"
+    );
+    assert!(
+        schema.contains(&(
+            "lists".into(),
+            "List({key: String, value: List(I64)})".into()
+        )),
+        "{schema:?}"
+    );
+    // `{ key: \"\", value: Tally { count: 0, kind: \"\", tries: 3 } }` at the nested
+    // map's path.
+    let record = Bytes::default().text("").int(0).text("").int(3).done();
+    assert_eq!(
+        element_defaults(&decls, "nested"),
+        [("nested.value".to_string(), record)]
+    );
+    let mut h = Scripted::new();
+    h.parts
+        .insert((4, part("nested")), default_of(&decls, "nested"));
+    let mut run = Run::new(&linked, h);
+    for _ in 0..2 {
+        run.dispatch("Nested", "use", (4, 40), (5, 50)).unwrap();
+    }
+    let after = run.host().parts[&(4, part("nested"))].clone();
+    let want = Bytes::default()
+        // nested: 1 -> { a: Tally { count 2 (the second run's: one entry and one),
+        // k, 3 } }
+        .uint(1)
+        .int(1)
+        .uint(1)
+        .text("a")
+        .int(2)
+        .text("k")
+        .int(3)
+        // lists: x -> [0, 1]
+        .uint(1)
+        .text("x")
+        .uint(2)
+        .int(0)
+        .int(1)
+        .done();
+    assert_eq!(after, want);
+}

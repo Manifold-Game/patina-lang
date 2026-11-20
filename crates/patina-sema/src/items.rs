@@ -2838,6 +2838,19 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
         // A list has no name of its own: the whole of it is where it is written.
         let at = t.name().map_or(t.range(), |n| n.range);
         match cx.type_ref(t, diags) {
+            // The engine keeps composites at most 8 deep [lang-core-2].
+            Some(ty) if var_type_ok(ty) && composite_depth(ty) > 8 => {
+                diags.push(Diagnostic::error(
+                    "P0407",
+                    at,
+                    format!(
+                        "`{}` nests {} deep, and the engine keeps at most 8: lists, maps (two each), structs and optionals count",
+                        name.text,
+                        composite_depth(ty)
+                    ),
+                ));
+                None
+            }
             Some(ty) if var_type_ok(ty) => Some((ty, at)),
             Some(ty) => {
                 // What was found in the world is named by what it offers.
@@ -3028,6 +3041,8 @@ fn map_value_ok(ty: Ty) -> bool {
         // A string, in a map's value or a record kept in one [rung 13, after stage 6].
         Ty::Player | Ty::Amount(_) | Ty::Str => true,
         Ty::Host(h) if h.repr == crate::ty::Repr::Stack => true,
+        // A list or a map, of what a kept list holds [lang-core-2].
+        Ty::List(_) | Ty::Map(_) => list_item_ok(t),
         other => record_field_ok(other),
     };
     match ty {
@@ -3057,13 +3072,47 @@ fn list_item_ok(ty: Ty) -> bool {
     match ty {
         Ty::Str | Ty::Text | Ty::Player | Ty::Entity => true,
         Ty::List(t) => list_item_ok(*t),
+        // A map of what a kept list may hold [A5; lang-core-2].
+        Ty::Map(kv) => map_key_ok(kv.0) && !kv.1.is_unique() && list_item_ok(kv.1),
         Ty::Struct(s) => s.fields.iter().all(|(_, f)| match f {
             Ty::Str | Ty::Text | Ty::Player => true,
             Ty::List(t) => list_item_ok(**t),
+            Ty::Map(_) => list_item_ok(*f),
             other => record_field_ok(*other),
         }),
         Ty::Opt(t) => !matches!(*t, Ty::Opt(_)) && list_item_ok(*t),
         other => record_field_ok(other),
+    }
+}
+
+/// How deep a var of type `ty` nests the engine's composites (lists, options,
+/// records and enums; a map is a list of records): the engine keeps at most 8
+/// (`MAX_COMPOSITE_DEPTH`) [lang-core-2].
+pub fn composite_depth(ty: Ty) -> usize {
+    match ty {
+        Ty::List(t) => 1 + composite_depth(*t),
+        Ty::Map(kv) => 2 + composite_depth(kv.0).max(composite_depth(kv.1)),
+        Ty::Struct(s) => {
+            1 + s
+                .fields
+                .iter()
+                .map(|(_, f)| composite_depth(*f))
+                .max()
+                .unwrap_or(0)
+        }
+        Ty::Payload(p) => {
+            1 + p
+                .cases
+                .iter()
+                .flat_map(|(_, fs)| fs.iter().map(|(_, f)| composite_depth(*f)))
+                .max()
+                .unwrap_or(0)
+        }
+        Ty::Opt(t) if t.has_niche() && !matches!(*t, Ty::Enum(_)) => composite_depth(*t),
+        Ty::Opt(t) => 1 + composite_depth(*t),
+        Ty::Player | Ty::Enum(_) => 1,
+        Ty::Host(h) if matches!(h.repr, crate::ty::Repr::Point | crate::ty::Repr::Stack) => 1,
+        _ => 0,
     }
 }
 

@@ -507,3 +507,138 @@ fn a_task_keeps_its_lists_through_a_save_and_a_load() {
     assert_eq!(done(&mut server), 112 + 5000 + 100000);
     server.shutdown().unwrap();
 }
+
+// ---- stage 5: maps that hold maps, kept; a map handed to a task --------------------
+
+const NESTED_V1: &str = "struct Tally {
+    count: int
+    kind: string
+}
+
+component Keep {
+    var nested: [int: [string: Tally]] = [:]
+    var running: Task? = none
+    sync var done = 0
+    sync var joins = 0
+
+    on player_joined(player: Player) {
+        joins += 1
+        if joins == 1 {
+            var inner: [string: Tally] = [:]
+            inner[\"a\"] = Tally(count: 1, kind: \"k\")
+            inner[\"b\"] = Tally(count: 2, kind: \"j\")
+            nested[7] = inner
+            var m: [string: int] = [:]
+            m[\"x\"] = 4
+            running = start later(m)
+        }
+    }
+
+    fn later(m: [string: int]) {
+        var mine = m
+        wait 3s
+        mine[\"x\", or: 0] += 10
+        done = mine[\"x\", or: 0] + mine.count * 100
+    }
+}
+";
+
+/// The second release: `Tally` has a field more, with a default.
+fn nested_v2() -> String {
+    NESTED_V1.replace(
+        "    kind: string\n}",
+        "    kind: string\n    tries: int = 3\n}",
+    )
+}
+
+/// `nested`'s entries, read from `Keep`'s server part: (key, [(inner key, count,
+/// kind, tries)]).
+type Nested = Vec<(i64, Vec<(String, i64, String, Option<i64>)>)>;
+
+fn nested(server: &mut Server, tries: bool) -> Nested {
+    let carrier = keep_carrier(server);
+    let b = support::part(server, carrier, KEEP);
+    let at = &mut 0;
+    let text = |b: &[u8], at: &mut usize| {
+        let n = support::varint(b, at) as usize;
+        let s = String::from_utf8(b[*at..*at + n].to_vec()).unwrap();
+        *at += n;
+        s
+    };
+    let n = support::varint(&b, at);
+    let mut out = Vec::new();
+    for _ in 0..n {
+        let key = support::int_at(&b, at);
+        let m = support::varint(&b, at);
+        let mut inner = Vec::new();
+        for _ in 0..m {
+            let k = text(&b, at);
+            let count = support::int_at(&b, at);
+            let kind = text(&b, at);
+            let t = tries.then(|| support::int_at(&b, at));
+            inner.push((k, count, kind, t));
+        }
+        out.push((key, inner));
+    }
+    out
+}
+
+#[test]
+fn nested_maps_and_a_tasks_map_through_a_save_a_load_and_an_edit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(KEEP_MOD);
+    support::write(&dir, "mod.toml", KEEP_TOML);
+    support::write(&dir, "data/scope_components/world.ron", KEEP_WORLD);
+    support::write(&dir, "scripts/keep.pta", NESTED_V1);
+    let mut session = Session::open(&dir, &[]);
+    session
+        .build()
+        .unwrap_or_else(|e| panic!("the first release compiles: {e:#?}"));
+    player_pack(&tmp.path().join(KEEP_PACK), KEEP_PACK, &[], true);
+
+    let (mut server, ada) = keep_serve(tmp.path());
+    let first = nested(&mut server, false);
+    assert_eq!(
+        first,
+        [(
+            7,
+            vec![
+                ("a".to_string(), 1, "k".to_string(), None),
+                ("b".to_string(), 2, "j".to_string(), None)
+            ]
+        )],
+        "what the join put in"
+    );
+    assert_eq!(done(&mut server), 0, "the task waits");
+    assert!(
+        support::problems(&mut server).is_empty(),
+        "{:#?}",
+        support::notices(&mut server)
+    );
+    drop(ada);
+    server.shutdown().unwrap();
+
+    // The second release over the first's shape ledger, loaded from the save while
+    // the task still waits: each inner entry's new field at its default, and the
+    // task's map as it was.
+    session
+        .save("keep.pta", &nested_v2())
+        .unwrap_or_else(|e| panic!("the second release compiles: {e:#?}"));
+    let (mut server, mut ada) = keep_serve(tmp.path());
+    let second = nested(&mut server, true);
+    assert_eq!(
+        second,
+        [(
+            7,
+            vec![
+                ("a".to_string(), 1, "k".to_string(), Some(3)),
+                ("b".to_string(), 2, "j".to_string(), Some(3))
+            ]
+        )],
+    );
+    server.step_with(&mut [&mut ada], 240).unwrap();
+    let notices = support::notices(&mut server);
+    assert!(notices.is_empty(), "{notices:#?}");
+    assert_eq!(done(&mut server), 14 + 100, "4 + 10, one entry");
+    server.shutdown().unwrap();
+}
