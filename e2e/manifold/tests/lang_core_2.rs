@@ -160,10 +160,10 @@ fn near(a: [f64; 3], b: glam::Vec3, within: f64) -> bool {
 /// var as `none`, so nothing drew towards it. The compiler now takes the handle a
 /// machine is sent (no lasting id) as the entity; the line is then drawn, but its far
 /// end names the server's binding, which the player's machine cannot resolve
-/// (`overlay/frame.rs` resolves `hecs::Entity::from_bits`). The engine's E1 gives a
-/// guest that reads a part on a player's machine that machine's own entity.
+/// (`overlay/frame.rs` resolves `hecs::Entity::from_bits`). The engine's E1 (in
+/// bulk-5, `a79940f1ae`) gives a guest that reads a part on a player's machine that
+/// machine's own entity.
 #[test]
-#[ignore = "needs engine E1: a client guest's read of an EntityRef gives the client's own entity"]
 fn a_synced_entity_var_names_its_entity_on_a_players_machine() {
     let mut r = rig(
         &[("pointer.pta", POINTER)],
@@ -376,15 +376,45 @@ fn kept(server: &mut Server, tries: bool) -> Kept {
 
 #[test]
 fn list_vars_through_a_save_a_load_and_an_edit() {
+    list_vars_through(Release::Published);
+}
+
+/// The same with no release between them (batch D, D09): both builds are drafts of
+/// one version, and the engine carries a draft's saved copies over by field name
+/// (D09's E1). Its carry doesn't reach a struct inside a list or a map yet: the load
+/// keeps the first draft's bytes unchanged, and the first run that reads them fails
+/// ("the engine's bytes for `patina-core2:keep` are shorter than its declared
+/// fields").
+#[test]
+#[ignore = "engine: a draft's carry by name doesn't reach a list's or a map's structs (D09's E1)"]
+fn list_vars_through_two_drafts() {
+    list_vars_through(Release::Draft);
+}
+
+/// How the first release is made: published (D09: the shape ledger records it, and
+/// the second release upgrades its copies), or only built (a draft).
+#[derive(Clone, Copy, PartialEq)]
+enum Release {
+    Published,
+    Draft,
+}
+
+fn first_release(session: &mut Session, how: Release) {
+    let made = match how {
+        Release::Published => session.release(),
+        Release::Draft => session.build(),
+    };
+    made.unwrap_or_else(|e| panic!("the first release compiles: {e:#?}"));
+}
+
+fn list_vars_through(how: Release) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(KEEP_MOD);
     support::write(&dir, "mod.toml", KEEP_TOML);
     support::write(&dir, "data/scope_components/world.ron", KEEP_WORLD);
     support::write(&dir, "scripts/keep.pta", KEEP_V1);
     let mut session = Session::open(&dir, &[]);
-    session
-        .build()
-        .unwrap_or_else(|e| panic!("the first release compiles: {e:#?}"));
+    first_release(&mut session, how);
     player_pack(&tmp.path().join(KEEP_PACK), KEEP_PACK, &[], true);
 
     let (mut server, ada) = keep_serve(tmp.path());
@@ -585,15 +615,29 @@ fn nested(server: &mut Server, tries: bool) -> Nested {
 
 #[test]
 fn nested_maps_and_a_tasks_map_through_a_save_a_load_and_an_edit() {
+    nested_maps_through(Release::Published);
+}
+
+/// The same with no release between them (batch D, D09): both builds are drafts of
+/// one version, and the engine carries a draft's saved copies over by field name
+/// (D09's E1). Its carry doesn't reach a struct inside a list or a map yet: the load
+/// keeps the first draft's bytes unchanged, and the first run that reads them fails
+/// ("the engine's bytes for `patina-core2:keep` are shorter than its declared
+/// fields").
+#[test]
+#[ignore = "engine: a draft's carry by name doesn't reach a list's or a map's structs (D09's E1)"]
+fn nested_maps_through_two_drafts() {
+    nested_maps_through(Release::Draft);
+}
+
+fn nested_maps_through(how: Release) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(KEEP_MOD);
     support::write(&dir, "mod.toml", KEEP_TOML);
     support::write(&dir, "data/scope_components/world.ron", KEEP_WORLD);
     support::write(&dir, "scripts/keep.pta", NESTED_V1);
     let mut session = Session::open(&dir, &[]);
-    session
-        .build()
-        .unwrap_or_else(|e| panic!("the first release compiles: {e:#?}"));
+    first_release(&mut session, how);
     player_pack(&tmp.path().join(KEEP_PACK), KEEP_PACK, &[], true);
 
     let (mut server, ada) = keep_serve(tmp.path());
