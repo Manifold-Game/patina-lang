@@ -46,6 +46,44 @@ export MANIFOLD_MUTE="${MANIFOLD_MUTE:-1}"
 [ -n "${PATINA_MANIFOLD_ENGINE:-}" ] || export PATINA_MANIFOLD_ENGINE="$(readlink -f ../../engine)"
 [ -n "${MANIFOLD_HOME:-}" ] || export MANIFOLD_HOME="$(mktemp -d)"
 
+# Free memory before a timed gate, so its times are the code's (2026-11-20, batch I).
+# On a machine whose memory is full of cache and swapped pages (zram, swappiness 150),
+# a gate that allocates finds no free pages: the kernel reclaims and compresses pages
+# into zram while the gate runs, on any core, the gates' own included. The cause was
+# reproduced: browser_load alone stalled on memory 0.25 ms and passed; right after
+# questbook_load and rope_load it stalled 520 ms (500k pages scanned, 430 MB swapped
+# out), and the grapple's cold load went from 88 to 106 ms. So before each timed gate,
+# after its build: touch enough memory that MemFree reaches the headroom, and let it
+# go, so the reclaim happens before the timer starts, not during it.
+# RELEASE_GATES_HEADROOM_MB (default 6144; 0 turns it off).
+headroom() {
+    [ "${RELEASE_GATES_HEADROOM_MB:-6144}" -gt 0 ] && [ -r /proc/meminfo ] || return 0
+    python3 -I -c '
+import sys
+info = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}
+want = int(sys.argv[1]) * 1024
+free = info["MemFree"]
+# Never more than half of what the kernel can give back, so this never swaps hard itself.
+short = min(want - free, info.get("MemAvailable", 0) // 2)
+if short > 0:
+    b = bytearray(short * 1024)
+    for i in range(0, len(b), 4096):
+        b[i] = 1
+    del b
+after = next(int(l.split()[1]) for l in open("/proc/meminfo") if l.startswith("MemFree:"))
+print(f"memory: {free // 1024} MB free, {after // 1024} MB after making room for the gate")
+' "${RELEASE_GATES_HEADROOM_MB:-6144}"
+}
+# Milliseconds every task stalled on memory (the kernel's pressure stall total), so a
+# gate says what its run lost to the machine.
+stalled_ms() {
+    if [ -r /proc/pressure/memory ]; then
+        awk '/^full/ { split($5, a, "="); print int(a[2] / 1000) }' /proc/pressure/memory
+    else
+        echo 0
+    fi
+}
+
 ran=0
 failed=()
 for gate in "${GATES[@]}"; do
@@ -59,11 +97,19 @@ for gate in "${GATES[@]}"; do
     [ "$pin" = unpinned ] && unpin=(env -u CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER)
     echo "== release gate, rung $rung: $target${name:+ $name} $(date +%H:%M)"
     # $target is two words (`--test <file>`) and $name one or none.
+    # A timed gate is built first, then given its memory headroom, then run.
+    if [ "$pin" != unpinned ]; then
+        # shellcheck disable=SC2086
+        cargo test --release --no-run $target 2>&1 | grep -E '^error' || true
+        headroom
+    fi
+    before=$(stalled_ms)
     # shellcheck disable=SC2086
     if ! "${unpin[@]}" cargo test --release --no-fail-fast $target $name -- \
         --ignored --nocapture --test-threads 1 "${exact[@]}"; then
-        failed+=("rung $rung: $target${name:+ $name}")
+        failed+=("rung $rung: $target${name:+ $name} (memory stalled $(($(stalled_ms) - before)) ms)")
     fi
+    echo "memory: stalled $(($(stalled_ms) - before)) ms during this gate"
     ran=$((ran + 1))
 done
 
