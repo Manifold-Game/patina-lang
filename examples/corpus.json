@@ -991,7 +991,7 @@
         "line": 63,
         "token": "1",
         "message": "`time_left` is a time, but `1` has no unit.",
-        "help": "Write `1s`, `1min` or `20t`. Only `0` works without a unit.",
+        "help": "Write `1s`, `1min` or `1ms`. Only `0` works without a unit.",
         "fix": "Change to 1s"
       }
     },

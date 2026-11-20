@@ -1265,8 +1265,10 @@ impl Parser {
         self.start(K::ParamList);
         self.open();
         while !self.at(")") && !self.at_eof() && !self.at_newline() {
-            // A handler's argument may be a value: `on press(@game:cast)` [P1].
-            if self.at_kind(K::Asset) {
+            // A handler's argument may be a value: `on press(@game:cast)` [P1]. A
+            // string there is read as one too, so the checker can offer its key
+            // (P0508) rather than the parser stopping at it.
+            if self.at_kind(K::Asset) || self.at_kind(K::Str) {
                 self.start(K::Arg);
                 self.expr();
                 self.finish();
