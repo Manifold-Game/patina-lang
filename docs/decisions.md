@@ -424,6 +424,25 @@ not listed here is still open.
 - `if let x: T with C = v` narrows a player or an entity that is always there to one
   that carries `C` [decided under the owner's delegation, 2026-11-15].
 
+How reach-1 reached the engine's calls [built 2026-11-20; each call below PROVISIONAL,
+owner to confirm, with its alternative]:
+- **`entity.damage(amount, kind: @damage_type, by:)`, `entity.heal(amount, by:)` and
+  `entity.apply_effect(@effect, for:, by:)`** are the engine's damage pipeline, which the
+  base library's `Health` and `Effects` are written on. They are an entity's members,
+  server code's and a change (predicted code puts them in `server { }`, and a score can't
+  call them), checked at the call and sent when the run succeeds. `by:` is an `Entity?`
+  on all three (who dealt, healed or applied it; none is the world's), and an effect's
+  level is 1. The alternatives: names only the base library reaches; a level to give.
+- **`camera` in client code** is this machine's camera this frame: its `position`,
+  `forward`, `up` and `fov` [P6]; its aspect, viewport, mode and controller aren't read.
+  In server code it is P0859. The alternative: all of the engine's camera view.
+- **Every name of the engine's `host.json` is bound, reached or listed** in
+  [host-api.md](host-api.md), each listed one `left out` or `waits` with why, and a test
+  holds it. A "left out" row marked PROVISIONAL is reach-1's call; its alternative is to
+  bind the name.
+- **Not built:** team changes from scripts and `player.teams(Party)` wait on the engine
+  (reach-1's asks E1, E2).
+
 ## Networking and UI
 
 - State stays on the server unless it is marked `sync` (everyone who can see the entity),
@@ -454,9 +473,8 @@ not listed here is still open.
   screen needs (`Entity with AuctionHouse`). `player.close_screen(@…)` and
   `player.has_screen_open(@…)` complete the set. Like `tell`, `open_screen` works on
   anything that has players: a team, the world, a zone. Opening waits for the run to
-  succeed and is dropped if it fails (A2). A mod opens its own screens and its
-  dependencies' `pub` ones. (Not built yet: `open_screen`, `close_screen` and
-  `has_screen_open` aren't in the host's prelude, P0206.)
+  succeed and is dropped if it fails (A2). A mod opens its own screens and any of its
+  dependencies': a screen has no `pub` (items-screens-1, below).
 - `on screen_closed(player: Player, screen: Screen)` runs on the subject's components (the
   entity's; the world's or realm's components for their screens; the team's; the player's
   for `me` screens) whenever a screen the server opened closes, for any reason. Closing is
@@ -480,9 +498,9 @@ not listed here is still open.
   script-host-access engine spec, 2026-11-10].
 - A request's sender with no written type is a `Player`. A string a request carries is
   at most 256 bytes. A screen sends an int or a case as `U16`/`U32` and a float as `F32`.
-  A request whose values do not decode is dropped and marked handled. Its warning in the
-  script log is the engine's to add, beside "a problem a mod can report without failing
-  its run" (not built yet) [decided under the owner's delegation, 2026-11-15]. A request
+  A request whose values do not decode is dropped and marked handled [decided under the
+  owner's delegation, 2026-11-15]. The mod's own code says so in its script log, a
+  warning at the handler, not a reported problem (items-screens-1, below). A request
   whose `string` isn't valid UTF-8 is refused before the handler runs, with a warning the
   mod's own code writes [built 2026-11-19, N08].
 - `player.online` says whether the player is connected. A player kept in a var or a map
@@ -497,6 +515,49 @@ not listed here is still open.
   it shows each reader's own binding. Messages leave when the run succeeds; a failed run
   sends none [M7]. (Not built yet: formatting for each reader, so a moment and a time of
   day read the same for everyone; and a float or a quantity in text, P0328.)
+
+How items-screens-1 built screens, requests and client code's looks [built 2026-11-20;
+each call below PROVISIONAL, owner to confirm, with its alternative]:
+- **Screens from scripts** [C5]: `player.open_screen(@s, on:)`, `close_screen(@s)` and
+  `has_screen_open(@s)`; `team.open_screen` and `world.open_screen`; `me.open_screen` and
+  `me.close_screen` in client code open and close on this machine at once. The screen is
+  written out (P0870), so what it is about is known at the call: a screen about an entity
+  is opened `on:` one (P0866), and one about anything else takes no `on:` (P0867); a
+  screen about a team opens only on the team (P0868), never from client code; a screen
+  about a block isn't opened from scripts (P0869). A dependency's screen needs no `pub`.
+  `close_screen` gives nothing back. The alternatives: a screen chosen at run time and
+  checked by the engine; `pub` on screens; `close_screen` saying whether one was open.
+- **`on screen_closed(player:, screen:)`** is heard on what the screen is about: an entity's
+  or a team's screen by its lasting id, a world's screen on the world's carrier (by the
+  mod's own knowledge of its screens), anything else on the player's body. The
+  alternative: every close heard on the player's body.
+- **`requests.send(Component.request, values…, on:)`** from client code [A7, P6]: the
+  request is the mod's own component's (P0863) and handler's (P0864), named written out
+  (P0862); its values go by their names, and `on:` is the entity it is about, this
+  component's own when left out. A record of a kind of data isn't sent from client code
+  yet (P0865). The alternative: the request named by a string.
+- **A dropped request** is said in the mod's script log, one warning text at its handler,
+  not a reported problem. The alternative: a `report`ed problem.
+- **A server `on release`'s `held`** comes through the press's relay, a tick after the
+  release. The alternative: wait for the engine to deliver a release directly.
+- **`world.trace(from:, to:, hits: = .anything)`** gives the nearest `Hit?` on the segment
+  [P5]; in predicted code it goes inside `server { }`.
+- **Client code's looks** [P6]: a `Colour` is a named colour (`brass`, the rope's and the
+  default, `white`, `black`, `grey`, `red`, `orange`, `yellow`, `green`, `cyan`, `blue`,
+  `purple`, `pink`) or `.rgb(r, g, b, alpha: = 1.0)`, fixed sRGB, not the player's theme.
+  Every shape takes `colour:`, `width:` (screen pixels, 2 when none, held to 0.5 to 64)
+  and `on_top:`. `draw.text(words, at:, colour: = .white, size: = .body, on_top:)` draws one
+  centred line; words past 256 bytes, and a frame's labels past 128, are left out. The
+  alternatives: the theme's colours; widths in metres.
+- **Sounds, particles and shake in client code**: `entity.play_cue` plays on this machine
+  only (volume and pitch 1), though in a plain function client code calls it is still the
+  server's sound; `entity.play_particles(@fx, at:, facing:, scale:)` names a particle
+  file's key; `camera.shake(strength:, for:, rate:, at:, within:)` is 15 Hz and 16 m when
+  none, scaled by the player's own setting. Each is P0860 in server code. The
+  alternative: client sounds by a call of their own.
+- **Not built:** item behaviour (O6, the engine's asks E5-E8), HUD values client code sets
+  (E1), Local action states (E2) and `entity.input` (E3). `requests.send` is checked on a
+  scripted host, not end to end, until the test harness sends what client code asks (E4).
 
 ## Time and waiting
 
@@ -1151,6 +1212,19 @@ How blocks-1 built these [built 2026-11-20; each call below decided by the owner
   ticks, an interval felt when its setting changes, and per-state looks, light and drops
   each wait on the engine (blocks-1's asks E1-E6).
 
+Decided by the owner, 2026-11-20 (blocks-1's engine asks E3 and E6), where the language
+meets them; none is built yet:
+- **A block component may hold items** (item cells in the engine's ledger). On a break,
+  `on broken` sees the contents first and may move them; the engine then drops whatever
+  the ledger says is still held, so nothing is lost or made twice.
+- **A break drops its state's loot**: it rolls the loot table of the state broken, seeded
+  by the cell and the tick the break commits, and the type's single item stays the drop
+  of a state with no table. This is what `world.break_block(at, drops: true)` and a
+  player's break drop.
+- A block's looks and light per state are data and change no language: one model with
+  parts per state (`when` on its elements) by default, a whole model for a state a type
+  opts into, and light per state first.
+
 ## Creatures
 
 - A creature's brain stays data: the engine's brain files declare senses, memories,
@@ -1189,9 +1263,11 @@ How blocks-1 built these [built 2026-11-20; each call below decided by the owner
   from a list of its own. Fuel-limited: out of fuel scores 0 and is flagged [H3].
 - The checker follows the rule through every function called and errors at the first
   change. What the engine's read mode admits comes from the host's `call_modes`, so a
-  `kept` member counts as a change. In this compiler a call on another entity, and a call
-  through a trait, count as changes too, even when the function only reads (a trait's
-  functions may later declare it) [decided under the owner's delegation, 2026-11-16].
+  `kept` member counts as a change [decided under the owner's delegation, 2026-11-16]. A
+  call on another entity's function that computes only is allowed, the mod's own as its
+  body shows and another mod's as its surface says (creatures-1b, below). A call through
+  a trait counts as a change even when the function only reads, until a trait's
+  functions can declare it (C16).
 - A step (task) is a function returning `Outcome`: `.done`, `.failed`, or `.failed(reason)`
   with one of the engine's fail codes (`.full`, `.target_gone`, `.timeout`…), which goes
   into the brain's trace (`other` when none is given). `.failed` counts toward the thrash
@@ -1282,8 +1358,27 @@ How creatures-1 built these [built 2026-11-20; each call below decided by the ow
 - **`Brain.hold_look` and `Brain.pause_path` are left out** ([host-api.md](host-api.md)): a
   script's look is `entity.look_at`, and a brain's path changes with what the brain wants,
   never paused.
-- **Not built yet:** `brain.style`, memories of a tag, and a score calling another entity's
-  or a trait's read-only function each wait on the engine (creatures-1's asks E1-E3).
+
+How creatures-1b built the rest [built 2026-11-20 on the engine's creatures-1 asks
+E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
+- **`brain.style` is a `BrainStyle?`, a style's key** (`brain.style = @game:tame`; `= none`
+  clears it). The styles are the `data/styles/` files of the mod and its dependencies.
+  The set takes effect when the run succeeds; a key the world's data lacks, or a body with
+  no brain, fails the run at the line, and against an engine without `brain_style` a mod
+  that names one isn't built. The type is named `BrainStyle` because the prelude's
+  `Style` is already `tell`'s text style. The alternative: `Style` for the brain's, and
+  text styles renamed.
+- **A memory of a tag is a `Tag`**: `brain.remember(@game:mark, value: @game:tag/shiny)`,
+  and `recall` gives a `Tag?`. The engine keeps the tag's id in this world and a save
+  keeps its key; remembering a tag the world's data doesn't declare fails the run.
+- **A score, a condition or a target may call another entity's function that computes
+  only**: the mod's own, as its body shows (one that changes something is P0491, saying
+  what it does), or another mod's, as its surface says (`// computes only`) when the
+  engine admits `call_on` in its read mode. Against an engine that doesn't, a call on
+  another mod's entity counts as a change, while the mod's own needs nothing of the
+  engine (its entry writes nothing back). A struct's function that doesn't act may make
+  the same calls, sharing the rule. A trait's function still counts as a change (C16).
+  The alternative: every call on another entity a change, as before.
 
 ## Input and prediction
 
@@ -1468,8 +1563,9 @@ How creatures-1 built these [built 2026-11-20; each call below decided by the ow
   player's machine and nothing is undone. The engine gives a mod a press only as a
   predicted reaction, so the compiler relays it through a hidden predicted handler and
   the handler runs one tick after the press; none of that shows in the language, and a
-  direct delivery later changes only the tick. A server `on release` is given no `held`
-  value yet. This replaces "`on press` and `on release` run only as predicted
+  direct delivery later changes only the tick. A server `on release` is given `held`,
+  how long the key was held, through the same relay a tick after the release
+  (items-screens-1). This replaces "`on press` and `on release` run only as predicted
   handlers" (2026-11-11) [decided under the owner's delegation, 2026-11-14].
 - A reaction cooldown's key is in the mod's own names (`"recharge"` is
   `<mod>:recharge`), so two mods never share one, and its time is the nearest whole
@@ -1587,7 +1683,9 @@ How creatures-1 built these [built 2026-11-20; each call below decided by the ow
   Other mods read a `pub var` but never write it, calling a `pub fn` instead; `pub var`'s
   C3 meaning applies only inside its own mod. Public signatures must be public all the
   way down. Data keys stay addressable. The studio lists a mod's public surface [X4].
-  (Not built yet: `pub var`, P0101.)
+  Another mod reads a `pub var` through a getter the compiler generates for each one, so
+  the var's layout stays its mod's own [decided by the owner, 2026-11-20 (base-lib-1's
+  K2b)]. (Not built yet: `pub var`, P0101.)
   Built for a dependency's components in rung 13: its `pub` components, their `pub fn`
   signatures (each marked when it computes only) and its `pub amount` kinds are on its
   published surface. `with C` and `p.C.f(…)` call them through the engine's mod calls, and
@@ -1735,6 +1833,32 @@ How creatures-1 built these [built 2026-11-20; each call below decided by the ow
 - Predicted code may not ask the world (`world.all` goes in `server { }`) or call
   through a trait, a call the mod's own switch would settle included, in this compiler
   [decided under the owner's delegation, 2026-11-14].
+
+How base-lib-1 built the base library's first code [built 2026-11-20; the owner's base-lib-1
+answers decided L4 and L5, 2026-11-20; each other call below PROVISIONAL, owner to confirm,
+with its alternative]:
+- **A mod keys what it declares in its namespace** (`mod.toml`'s `namespace`, else its id):
+  its components and their parts, its events, its amounts' generated kinds and its traits.
+  A dependent names a namespaced dependency's things by that namespace. Everything the
+  base library ships is keyed `base:` (`base:coin_purse`, `base:coins`), code included
+  [the owner's L4]. Its functions stay named by its id (`base-items::CoinPurse.deposit`),
+  as do its brain hooks, block timers, motion kinds, cooldown keys and script screens: a
+  call is routed to a mod, and two mods may share a namespace.
+- **A trait's key follows the namespace** (`base::Freezable`, whichever base pack declares
+  it), reading "`<trait's mod>::<Trait>`" above as the mod's namespace. The trait
+  vocabulary lives in `base-logic` [the owner's L5]. The alternative: a trait keyed by its
+  pack's id, which the pack could then never leave.
+- **A component may `needs` a dependency's `pub` component** (`needs hinge: Hinge`): its
+  runs go only where the entity carries both; `hinge.toggle()` calls the dependency's
+  `pub fn` on the same entity through the host, with a mod call's checks; `on
+  hinge.opened` hears its `pub event`. Client code and a block can't yet (P0223), nor can
+  a wait for such an event (P0820). The alternative: a dependency's component reached
+  only on an entity value, as before (`entity.Hinge.toggle()`).
+- **A `pub component` is on its mod's surface with its `pub event`s**, even with no
+  `pub fn`, so `with Hinge` names it.
+- **The base library's packs are what the examples build on**: the ladder and the
+  end-to-end tests load them from a manifold-base checkout, as a build reads a
+  dependency's data.
 
 ## Editor code
 
@@ -2109,7 +2233,7 @@ yet" beside its decision: `pub var`; `.Component?`; reading another component's 
 value in text, and formatting for each reader; `import`, type aliases, `unique struct`,
 `item`, `deprecated`, optional dependencies and `if mod`; a component's or a block's
 trait function that `fails`; a mod's type named like an engine enum whose cases carry
-values; the screen calls; a typed loop binding; qualifying a clashing name; a narrower
+values; a typed loop binding; qualifying a clashing name; a narrower
 type on a mod's own event; another mod's or another entity's waiting function; a
 parameter's default; times in ticks. Functions and constants outside a component are open
 questions (grammar.md), not decisions.
