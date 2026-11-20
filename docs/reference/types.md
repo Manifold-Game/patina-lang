@@ -211,10 +211,11 @@ component Queue {
 
 ## Maps
 
-`[K: V]` maps keys to values, written `[:]` empty with its type
-(`var scores: [int: int] = [:]`). A map keeps the order its keys were added in, so loops,
-saves and replays match. Keys are `int`s, `string`s, players, teams and enum cases;
-entity keys are not built, and struct, `float`, `text` and `bool` keys are refused.
+`[K: V]` maps keys to values, written out with its entries (`[1: "a", 2: "b"]`), or `[:]`
+empty with its type (`var scores: [int: int] = [:]`). A map keeps the order its keys were
+added in, so loops, saves and replays match. Keys are `int`s, `string`s, players,
+entities, teams and enum cases; an entity key whose entity is gone drops out when the
+map is read from its var. Struct, `float`, `text` and `bool` keys are refused.
 
 | | |
 |---|---|

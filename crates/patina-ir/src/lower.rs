@@ -1293,6 +1293,8 @@ impl Lw<'_> {
         let (find, key) = match key_ty {
             Ty::Str => (crate::maps::FIND_TEXT, key.get(..2)),
             Ty::Player => (crate::maps::FIND_PLAYER, key.get(1..3)),
+            // An entity by its lasting id, not this run's handle [lang-core-4].
+            Ty::Entity => (crate::maps::FIND_ENTITY, key.get(1..2)),
             _ => (crate::maps::FIND, key.get(..1)),
         };
         let mut args = vec![rows, n, Operand::I32(stride as i32)];
@@ -2690,6 +2692,7 @@ impl Lw<'_> {
             TK::MapPut { .. } => self.expr_map_put(e),
             TK::MapAllOf { .. } => self.expr_map_all_of(e),
             TK::EmptyMap => vec![Operand::I32(0), Operand::I32(0)],
+            TK::MapOf(_) => self.expr_map_of(e),
             TK::ListItem { list, index } => self.expr_list_item(list, index),
             TK::ListSet { .. } => self.expr_list_set(e),
             TK::ListEdit { .. } => self.expr_list_edit(e),
@@ -4377,6 +4380,59 @@ impl Lw<'_> {
         let count = self.set(ValTy::I32, Expr::Bin(BinOp::Add, ValTy::I32, n, extra));
         self.write_place(Place::Local(*local), vec![Operand::Local(new), count]);
         vec![]
+    }
+
+    /// `[1: a, 2: b]`: an empty map, each entry put in in written order as
+    /// `m[k] = v` puts one, so a repeated key replaces the value and keeps its
+    /// first place [A5; lang-core-4].
+    fn expr_map_of(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::MapOf(entries) = &e.kind else {
+            unreachable!("`expr_map_of` lowers its own kind")
+        };
+        let Some((key_ty, ty)) = e.ty.map_types() else {
+            return vec![Operand::I32(0), Operand::I32(0)];
+        };
+        let (rows, n) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        self.emit(Inst::Set(rows, Expr::Op(Operand::I32(0))));
+        self.emit(Inst::Set(n, Expr::Op(Operand::I32(0))));
+        let stride = map_stride(key_ty, ty);
+        for (k, v) in entries {
+            let ks = self.expr(k);
+            let ks = self.key_values(key_ty, ks);
+            let vals = self.expr(v);
+            let at = self.map_find(key_ty, Operand::Local(rows), Operand::Local(n), stride, &ks);
+            let there = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::GeS, ValTy::I32, at.clone(), Operand::I32(0)),
+            );
+            let extra = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, there.clone()));
+            let new = self.temp(ValTy::I32);
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::maps::ROOM.into()),
+                args: vec![
+                    Operand::Local(rows),
+                    Operand::Local(n),
+                    Operand::I32(stride as i32),
+                    extra.clone(),
+                ],
+                results: vec![new],
+            });
+            let index = self.temp(ValTy::I32);
+            self.emit_if(
+                there,
+                vec![Inst::Set(index, Expr::Op(at))],
+                vec![Inst::Set(index, Expr::Op(Operand::Local(n)))],
+            );
+            let row = self.row_at(Operand::Local(new), Operand::Local(index), stride);
+            self.store_row(Self::key_stored(key_ty), row.clone(), 0, ks);
+            self.store_row(ty, row, key_width(key_ty), vals);
+            self.emit(Inst::Set(rows, Expr::Op(Operand::Local(new))));
+            self.emit(Inst::Set(
+                n,
+                Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(n), extra),
+            ));
+        }
+        vec![Operand::Local(rows), Operand::Local(n)]
     }
 
     /// `m.count`, `.keys` and `.values` of a map value [A5; lang-core-2].

@@ -283,12 +283,13 @@ Limits are for each mod, each tick:
 
 ## Maps
 
-- A map's keys are `int`s, `string`s, `Player`s, enum cases or teams: "a map's keys
-  are ints, strings, players, enum cases or teams in this compiler". A string key is
-  found by its bytes (`"{quest}/{task}"` made twice is one key), a player by their
-  lasting id, a team by its; `player.id` is that id as text, for a key that joins it
-  with something else. Floats, quantities, bools, text and structs are not keys, and
-  entity keys are not built. A map that holds items or coins has `int` keys (its entries'
+- A map's keys are `int`s, `string`s, `Player`s, entities, enum cases or teams: "a
+  map's keys are ints, strings, players, entities, enum cases or teams in this
+  compiler". A string key is found by its bytes (`"{quest}/{task}"` made twice is one
+  key), a player by their lasting id, an entity and a team by theirs; `player.id` is
+  that id as text, for a key that joins it with something else. An entity key whose
+  entity is gone drops out when a run reads the map from its var. Floats, quantities,
+  bools, text and structs are not keys. A map that holds items or coins has `int` keys (its entries'
   cells are named by the key): "a map that holds items or coins has int keys in this
   compiler".
 - A map is a value: kept in a local, passed, given back, in a struct's field, a
@@ -302,9 +303,11 @@ Limits are for each mod, each tick:
   whole as the map is, a struct's field added with a default starting at it inside
   them. The engine keeps composites at most 8 deep (a list, an optional and a
   struct count one each, a map two): a var deeper is refused, naming how deep.
-- A map is written out empty, `[:]`, where its type is known (a var's type, a
-  parameter's, a field's); entries are put in with `m[key] = value`. `==` on a map,
-  or on a struct holding one, is refused.
+- A map is written out with its entries (`[1: "a", 2: "b"]`), or empty, `[:]`, where
+  its type is known (a var's type, a parameter's, a field's). A repeated key replaces
+  the value and keeps its first place, as `m[key] = value` does. A map of items or coins
+  isn't written out: its entries go into its var one at a time. A var's starting value
+  is still `[:]`. `==` on a map, or on a struct holding one, is refused.
 - Its entries are in the order they were added; setting a key that is there keeps
   its place.
 - `m[k]` is `V?`, and `m[k, or: d]` a `V` (`d` worked out only when the key has no

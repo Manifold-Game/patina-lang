@@ -831,6 +831,25 @@ pub fn decode_nested_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local) ->
             let mut k = 0;
             decode_cells(b, key, p, row, 0, &mut k);
             decode_cells(b, value, p, row, 0, &mut k);
+            // An entity key whose entity is gone drops out [A5; lang-core-4].
+            if matches!(key, Ty::Entity) {
+                let handle = b.load(MemTy::I64, l(row), 0);
+                let gone = b.bin64(BinOp::Eq, l(handle), i64c(patina_ir::lower::task_rt::GONE));
+                b.if_(l(gone), |b| {
+                    b.assign(
+                        row,
+                        patina_ir::Expr::Bin(BinOp::Sub, ValTy::I32, l(row), i32c(stride)),
+                    );
+                    b.assign(
+                        n,
+                        patina_ir::Expr::Bin(BinOp::Sub, ValTy::I32, l(n), i32c(1)),
+                    );
+                    b.assign(
+                        i,
+                        patina_ir::Expr::Bin(BinOp::Sub, ValTy::I32, l(i), i32c(1)),
+                    );
+                });
+            }
             b.assign(
                 row,
                 patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
@@ -1037,6 +1056,9 @@ fn decode_rows(
     let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
     let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
     let mark = b.set(ValTy::I32, patina_ir::Expr::Op(l(table)));
+    // An entity key whose entity is gone drops out [A5; lang-core-4]: the rows from
+    // the first one dropped are written back anew.
+    let kept = matches!(key, Ty::Entity).then(|| b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0))));
     b.loop_(|b| {
         b.store(MemTy::I32, l(mark), 0, l(p));
         b.assign(
@@ -1053,10 +1075,34 @@ fn decode_rows(
         }
         decode_cells(b, key, p, row, 0, &mut k);
         decode_cells(b, value, p, row, 0, &mut k);
-        b.assign(
-            row,
-            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
-        );
+        match kept {
+            Some(kept) => {
+                let handle = b.load(MemTy::I64, l(row), 0);
+                let gone = b.bin64(BinOp::Eq, l(handle), i64c(patina_ir::lower::task_rt::GONE));
+                b.if_else(
+                    l(gone),
+                    |b| {
+                        let low = b.load(MemTy::I32, l(base), LOW_AT);
+                        let below = b.bin32(BinOp::LtS, l(kept), l(low));
+                        b.if_(l(below), |b| b.store(MemTy::I32, l(base), LOW_AT, l(kept)));
+                    },
+                    |b| {
+                        b.assign(
+                            row,
+                            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+                        );
+                        b.assign(
+                            kept,
+                            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(kept), i32c(1)),
+                        );
+                    },
+                );
+            }
+            None => b.assign(
+                row,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+            ),
+        }
         b.assign(
             i,
             patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
@@ -1064,7 +1110,7 @@ fn decode_rows(
         b.emit(Inst::Br(0));
     });
     b.store(MemTy::I32, l(f), offset, l(rows));
-    b.store(MemTy::I32, l(f), offset + 4, l(n));
+    b.store(MemTy::I32, l(f), offset + 4, l(kept.unwrap_or(n)));
 }
 
 /// The most bytes a map's rows take as the engine's list: ten an int key, eleven

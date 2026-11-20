@@ -434,6 +434,9 @@ pub enum ExprKind {
     },
     /// `[:]` where a map is wanted: no rows [A5; lang-core-2].
     EmptyMap,
+    /// `[1: a, 2: b]`: a map written out, its entries put in in written order (a
+    /// repeated key replaces the value and keeps its first place) [A5; lang-core-4].
+    MapOf(Vec<(Expr, Expr)>),
     /// Whether a value of an enum (its cases carrying values or not) is case `case`:
     /// a nested pattern's test (`.go(.fast, _)`) [C18].
     CaseIs {
@@ -829,6 +832,7 @@ impl Clone for ExprKind {
             | K::InRange { .. }
             | K::RandomIn(_)
             | K::ListOf(_)
+            | K::MapOf(_)
             | K::TraitCall { .. }
             | K::ToTrait { .. } => clone_pair(self),
             K::Match { scrutinee, arms } => clone_match(scrutinee, arms),
@@ -1161,6 +1165,7 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
         },
         K::RandomIn(r) => K::RandomIn(r.clone()),
         K::ListOf(items) => K::ListOf(items.clone()),
+        K::MapOf(entries) => K::MapOf(entries.clone()),
         K::ToTrait { value, name } => K::ToTrait {
             value: value.clone(),
             name: name.clone(),
@@ -1870,6 +1875,12 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::StructLit { fields: args, .. }
         | ExprKind::CaseValue { args, .. }
         | ExprKind::ListOf(args) => args.iter().for_each(&mut *ex),
+        ExprKind::MapOf(entries) => {
+            for (k, v) in entries {
+                ex(k);
+                ex(v);
+            }
+        }
         ExprKind::Field { base: a, .. }
         | ExprKind::BlockOf { value: a, .. }
         | ExprKind::VecOp(_, a)
@@ -2287,6 +2298,12 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         | ExprKind::StructLit { fields: args, .. }
         | ExprKind::CaseValue { args, .. }
         | ExprKind::ListOf(args) => args.iter_mut().for_each(|a| map_expr(a, f)),
+        ExprKind::MapOf(entries) => {
+            for (k, v) in entries {
+                map_expr(k, f);
+                map_expr(v, f);
+            }
+        }
         ExprKind::Field { base: x, .. }
         | ExprKind::BlockOf { value: x, .. }
         | ExprKind::VecOp(_, x)

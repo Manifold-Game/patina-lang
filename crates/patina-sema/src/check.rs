@@ -3143,16 +3143,81 @@ impl Cx<'_> {
                     range,
                 }
             }
-            AK::Map(entries) => {
-                let words = if entries.is_empty() {
-                    "`[:]` is an empty map: say what it maps where it is kept, `var counts: [string: int] = [:]`"
-                } else {
-                    "a map is written out empty in this compiler, `[:]`: put its entries in with `m[key] = value`"
-                };
-                self.report(diag(|| Diagnostic::error("P0920", range, words)));
+            AK::Map(entries) if !entries.is_empty() => self.map_written(entries, expected, range),
+            AK::Map(_) => {
+                self.report(diag(|| Diagnostic::error(
+                    "P0920",
+                    range,
+                    "`[:]` is an empty map: say what it maps where it is kept, `var counts: [string: int] = [:]`",
+                )));
                 error_expr(range)
             }
             _ => error_expr(range),
+        }
+    }
+
+    /// `[1: a, 2: b]`: a map written out [A5; lang-core-4]. Its type is the one
+    /// wanted, else its first entry's key and value, each later entry checked
+    /// against them. Its keys are what a map's may be, and its values hold nothing
+    /// unique: a map of items or coins is filled in its var, one entry at a time.
+    fn map_written(
+        &mut self,
+        entries: Vec<(ast::Expr<'_>, Option<ast::Expr<'_>>)>,
+        expected: Option<Ty>,
+        range: TextRange,
+    ) -> Expr {
+        let (mut key_ty, mut value_ty) = match expected.and_then(|t| t.map_types()) {
+            Some((k, v)) => (Some(k), Some(v)),
+            None => (None, None),
+        };
+        let mut out = Vec::new();
+        for (k, v) in entries {
+            let key = self.expr(k, key_ty);
+            match key_ty {
+                Some(t) => self.expect(&key, t, "the key"),
+                None => key_ty = Some(key.ty),
+            }
+            let value = match v {
+                Some(v) => self.expr(v, value_ty),
+                None => error_expr(key.range),
+            };
+            match value_ty {
+                Some(t) => self.expect(&value, t, "the value"),
+                None => value_ty = Some(value.ty),
+            }
+            out.push((key, value));
+        }
+        let (Some(k), Some(v)) = (key_ty, value_ty) else {
+            return error_expr(range);
+        };
+        if k.is_error() || v.is_error() {
+            return error_expr(range);
+        }
+        if !crate::items::map_key_ok(k) {
+            let what = self.a(k);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0920",
+                    range,
+                    format!("a map's keys are ints, strings, players, entities, enum cases or teams, and this is {what}"),
+                )
+            }));
+            return error_expr(range);
+        }
+        if v.is_unique() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0920",
+                    range,
+                    "a map that holds items or coins is filled in its var, one entry at a time: `listings[id] = sold`",
+                )
+            }));
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::MapOf(out),
+            ty: Ty::map(k, v),
+            range,
         }
     }
 

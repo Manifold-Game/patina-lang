@@ -41,7 +41,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (321 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
 
-The checklist below holds 149 items: 50 done, 99 not (49 of them under criterion 1).
+The checklist below holds 149 items: 51 done, 98 not (48 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -66,11 +66,12 @@ delegation") aren't in the 91.
   `sort_by`, `map`; lists written out or changed (T3, dec:677-706). FL C01. lang-core-2
   `dad0ea7`, `3902bd3`, `2322a51` (batch D); `==` on lists isn't built, and a `for` over
   a list of entities or things can't `wait` inside it.
-- [ ] Maps in full: keys of enums, teams and entities; any value type; `m[k, or: d]` and
+- [x] Maps in full: keys of enums, teams and entities; any value type; `m[k, or: d]` and
   `+=` through a key; a map as a value (A5, dec:710-749). FL C03. Built in lang-core-2
   `aaf52bc`, `269bd1f` (batch D): keys of ints, strings, players, enum cases and teams,
-  maps as values, holding maps and lists, `m[k, or: d]`, kept across a `wait`. Not
-  built: entity keys, a map written out with entries (only `[:]`), `==` on maps.
+  maps as values, holding maps and lists, `m[k, or: d]`, kept across a `wait`.
+  lang-core-4 (I1): entity keys (a gone one drops out) and a map written out with
+  entries. `==` on maps is refused (dec:810-811).
 - [ ] A synced map sent entry by entry (A5, dec:720-722). Engine E4; FL C04.
 - [x] Ranges: `until`, `down_to`, `step`, a range as a value (`wave in 15..20`,
   `random(in: 1s..3s)`) (T4, dec:753-757). lang-core-1 `17ef43b` (batch A); a range

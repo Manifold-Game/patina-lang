@@ -3538,9 +3538,11 @@ fn map_value_ok(ty: Ty) -> bool {
 
 /// A map's key: an int, a string (`<quest>/<task>`), a player, an enum's case or a
 /// team (a placed thing, by its lasting id) [A5; rung 13; lang-core-2].
-fn map_key_ok(ty: Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Str | Ty::Player | Ty::Enum(_))
-        || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
+pub(crate) fn map_key_ok(ty: Ty) -> bool {
+    matches!(
+        ty,
+        Ty::Int | Ty::Str | Ty::Player | Ty::Entity | Ty::Enum(_)
+    ) || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
 }
 
 /// What a list kept in a var may hold [T3; lang-core-2]: what a saved record's
@@ -4939,7 +4941,7 @@ pub fn written_type(
                 "P0920",
                 key_ref.range(),
                 format!(
-                    "a map's keys are ints, strings, players, enum cases or teams in this compiler, and this is {}",
+                    "a map's keys are ints, strings, players, entities, enum cases or teams in this compiler, and this is {}",
                     a_type(prelude, key)
                 ),
             ));

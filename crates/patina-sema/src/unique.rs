@@ -1794,6 +1794,16 @@ impl Pass<'_> {
                 }
                 Val::Plain
             }
+            // A map written out: its keys read, its values (nothing unique) put in.
+            ExprKind::MapOf(entries) => {
+                for (k, x) in entries {
+                    let v = self.value(k);
+                    self.read(&v, None);
+                    let v = self.value(x);
+                    self.consume(v, x.ty, x.range);
+                }
+                Val::Plain
+            }
             ExprKind::Query { region, .. } => {
                 if let Some((a, b)) = region {
                     for x in [a, b] {
