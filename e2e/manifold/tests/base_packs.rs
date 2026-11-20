@@ -51,6 +51,9 @@ fn every_base_pack_boots_and_carries_what_the_examples_name() {
         ("manifold:item-kind", "base:glass_bead"),
         // base-logic: the tower defense's road (example 04) [B04].
         ("manifold:archetype", "base:logic/path"),
+        // base-items' currency, in Patina: its amount's kind, generated in the
+        // base namespace (K1).
+        ("manifold:amount-kind", "base:coins"),
         // base-creatures: the magpie's follow (example 07), its LOD and awareness.
         ("manifold-ai:state-tree", "base:follow"),
         ("manifold-ai:lod-profile", "base:ambient_creature"),
@@ -61,4 +64,14 @@ fn every_base_pack_boots_and_carries_what_the_examples_name() {
         .filter(|(kind, key)| !registered.keys(kind).contains(key))
         .collect();
     assert!(missing.is_empty(), "the base packs lack {missing:?}");
+    // The packs with code (base-items' currency, in Patina) load on both sides and
+    // run a tick.
+    let ran = booted
+        .run_code()
+        .expect("the base packs' code loads and runs");
+    assert!(
+        ran.server_mods.iter().any(|m| m == "base-items"),
+        "{:?}",
+        ran.server_mods
+    );
 }
