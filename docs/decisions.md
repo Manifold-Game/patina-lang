@@ -100,7 +100,8 @@ not listed here is still open.
   not carry.)
 - `var`s can be read anywhere, but only their own component changes them, through
   `pub fn`. `pub var` opts out [C3]. (Not built yet: reading another component's var,
-  P0909, and `pub var`, which doesn't parse, P0101.)
+  P0909, and `pub var`'s opt-out inside its mod: another component there still can't
+  change it. Another mod reads a `pub var` since base-lib-2, below.)
 - A component goes on the thing whose state it holds. Player data goes on the player
   archetype (Studio › Experience › Player components) [C1]. Logic that belongs to a whole
   world is a world component, reached as `world.KingOfTheHill` [M1].
@@ -1685,7 +1686,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   way down. Data keys stay addressable. The studio lists a mod's public surface [X4].
   Another mod reads a `pub var` through a getter the compiler generates for each one, so
   the var's layout stays its mod's own [decided by the owner, 2026-11-20 (base-lib-1's
-  K2b)]. (Not built yet: `pub var`, P0101.)
+  K2b); built by base-lib-2, below].
   Built for a dependency's components in rung 13: its `pub` components, their `pub fn`
   signatures (each marked when it computes only) and its `pub amount` kinds are on its
   published surface. `with C` and `p.C.f(…)` call them through the engine's mod calls, and
@@ -1847,7 +1848,11 @@ with its alternative]:
 - **A trait's key follows the namespace** (`base::Freezable`, whichever base pack declares
   it), reading "`<trait's mod>::<Trait>`" above as the mod's namespace. The trait
   vocabulary lives in `base-logic` [the owner's L5]. The alternative: a trait keyed by its
-  pack's id, which the pack could then never leave.
+  pack's id, which the pack could then never leave. On the engine's bulk-11 (E7) a trait
+  declaration is still its module's own only when its key's prefix is the module's id,
+  so base-logic's `base::Freezable` is said to be "not its own" and ignored (offers are
+  compared with uses instead): either the engine owns a declaration by the module's
+  namespace, or this call goes the alternative's way (batch I, open).
 - **A component may `needs` a dependency's `pub` component** (`needs hinge: Hinge`): its
   runs go only where the entity carries both; `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, with a mod call's checks; `on
@@ -1859,6 +1864,39 @@ with its alternative]:
 - **The base library's packs are what the examples build on**: the ladder and the
   end-to-end tests load them from a manifold-base checkout, as a build reads a
   dependency's data.
+
+How base-lib-2 built the base library's behaviour [built 2026-11-20; the getter is the
+owner's decision of 2026-11-20 and base-teams the owner's L3; each other call below
+PROVISIONAL, owner to confirm, with its alternative]:
+- **A dependency's `pub var` is read through its getter.** `pub var`, `pub sync var` and
+  `pub sync(owner) var` parse. A `pub` component's `pub var`s are on its mod's surface as
+  written, and the mod makes a getter for each (`<mod>::<Component>.<var>#get`, among the
+  functions other mods call), whether or not it reads the var itself. A dependent's read,
+  on another entity (`v.Vault.visits`) or its own through `needs` (`vault.visits`), calls
+  it through the host; an amount reads as how much it holds; a private var isn't on the
+  surface. The alternative: a getter only for a var some dependent reads, which a mod
+  can't know when it is built.
+- **A team (or another placed thing) and a `T?` cross a call between mods**, the part of
+  K2g base's `Scoreboard` needs (`award(points, to: Team)`, `leader() -> Team?`): a placed
+  value by its lasting id; a `T?` whose `T` has a value it never takes (a team's 0) as
+  that `T`, any other as a byte saying whether it is there and then its value. The
+  alternative: every `T?` with its byte. Lists, maps and trait values don't cross yet,
+  nor does a call that can fail (K2h).
+- **`Vitals` is a host part over the engine's damage receiver**, as `PathFollower` is over
+  a path: a component `needs vitals: Vitals` and hears `on vitals.died(by: Entity?)`,
+  `on vitals.damaged(amount: float, by: Entity?, left: float)` and
+  `on vitals.healed(…)`. A plain `on died` stays no event (T7): base's `Health` hears
+  `Vitals` and re-raises a death as `on health.died(by:)`. The alternative: those events
+  heard only by the base library.
+- **A `pub fn` of one value that isn't an entity is no brain hook**: a brain hands a hook
+  only the entity it is about, so `Scoreboard.of(team: Team)` isn't offered as one. A
+  function of an entity, or of nothing, still is.
+- **The base library's behaviour in Patina** (base `97b5d0d` to `31c15ad`, local until
+  the owner's L2): `Hinge` (with its gizmo), `Button` and `Cooldown` in `base-logic`;
+  `Health` in `base-vitals`, on the damage pipeline; `Scoreboard` in a new `base-teams`
+  pack; with base-lib-1's `CoinPurse`, `Coins` and `Freezable`. A cooldown a base pack
+  starts for a game counts against that pack's 32 per body, shared by every game that
+  uses it (engine ask E12, open).
 
 ## Editor code
 
@@ -2229,7 +2267,8 @@ are corrected to the compiler; the compiler's wrong words and quick fixes, the c
 never came first (P0470, P0471, P0812) and its defect (P0990 on an `Entity` success
 matched or bound by `if let`) are fixed (fix/reference-contradictions, 2026-11-20). What
 is decided here and refused by the compiler is a rule still to build, marked "not built
-yet" beside its decision: `pub var`; `.Component?`; reading another component's var; any
+yet" beside its decision: `pub var`'s opt-out inside its mod; `.Component?`; reading
+another component's var; any
 value in text, and formatting for each reader; `import`, type aliases, `unique struct`,
 `item`, `deprecated`, optional dependencies and `if mod`; a component's or a block's
 trait function that `fails`; a mod's type named like an engine enum whose cases carry
