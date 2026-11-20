@@ -12,7 +12,9 @@ the items it built, each with its commit; the counts and the table follow. Batch
 (`batch/2026-11-19b`: the compiler's first optimisations, the strings, rung 17 and the
 language server's milestone 2, against engine `6d2df9a353`) did the same. Batch C
 (`batch/2026-11-19c`: the compiler's data defects, brain hooks' declarations and rung 16,
-against engine `cabf7f86c3` and Enki `fc8cd2b`) did the same.
+against engine `cabf7f86c3` and Enki `fc8cd2b`) did the same. Batch D
+(`batch/2026-11-20d`: lang-core-2's lists, maps and kept things, and rung 18's gizmos up
+to the host, against engine bulk-5 `49143d361c`) did the same.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -25,21 +27,20 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 334 decided entries; 40 of the 91 sketchbook IDs (44%) have a part not built; 7 entries still open; 8 provisional calls | lists (C01), then the rest by section |
+| 1 | Every decision built or cut | open | 334 decided entries; 40 of the 91 sketchbook IDs (44%) have a part not built; 7 entries still open; 8 provisional calls | maps' entity keys (C03), then the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | 67 of 146 members reachable (46%), 23 used by the glue only, 7 left out on purpose, 49 not; 23 of 55 events handled (42%) | write the left-out list and a test that holds it |
 | 3 | The base library in Patina, no stand-ins | open | 0 Patina files in the base library; 7 of 12 example folders build on 12 stand-in scripts and 3 prelude stand-ins | spec the base library (backlog 10) |
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
-| 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built | completion in data files; the studio connection |
+| 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D) | completion in data files; the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | open | no reference; the draft grammar stops at rung 7; no change policy | write the reference from decisions.md |
 
-The checklist below holds 149 items: 21 done, 128 not (70 of them under criterion 1).
+The checklist below holds 149 items: 23 done, 126 not (68 of them under criterion 1).
 
-The ladder after batch C ([ladder.md](ladder.md)): 26 of 27 example scripts compile (96%),
-36 of 36 mistakes give their designed first error. The script left is the gizmo's
-`hinge_gizmo.pta` (rung 18, planned): it checks, and is left out of the component with a
-warning (P0956). `nowait.pta` is a comparison now (rung 17: `03-minigame/compare/`, on
-rung 1 alone), the option M2 rejected.
+The ladder after batch D ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
+36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
+to the editor's kernel (rung 18), which no host calls yet. `nowait.pta` is a comparison
+now (rung 17: `03-minigame/compare/`, on rung 1 alone), the option M2 rejected.
 
 ## 1. Every decision in decisions.md is built or explicitly cut
 
@@ -55,10 +56,15 @@ reading this list against the IDs; entries without an ID (those "decided under t
 delegation") aren't in the 91.
 
 **Values and types**
-- [ ] Lists as values: kept in a `var`, across a `wait` or in a task; `queue[2]`;
-  `sort_by`, `map`; lists written out or changed (T3, dec:669-698). FL C01, lim:80-86.
+- [x] Lists as values: kept in a `var`, across a `wait` or in a task; `queue[2]`;
+  `sort_by`, `map`; lists written out or changed (T3, dec:669-698). FL C01. lang-core-2
+  `dad0ea7`, `3902bd3`, `2322a51` (batch D); `==` on lists isn't built, and a `for` over
+  a list of entities or things can't `wait` inside it.
 - [ ] Maps in full: keys of enums, teams and entities; any value type; `m[k, or: d]` and
-  `+=` through a key; a map as a value (A5, dec:702-740). FL C03, lim:149-167.
+  `+=` through a key; a map as a value (A5, dec:702-740). FL C03. Built in lang-core-2
+  `aaf52bc`, `269bd1f` (batch D): keys of ints, strings, players, enum cases and teams,
+  maps as values, holding maps and lists, `m[k, or: d]`, kept across a `wait`. Not
+  built: entity keys, a map written out with entries (only `[:]`), `==` on maps.
 - [ ] A synced map sent entry by entry (A5, dec:712-714). Engine E4; FL C04.
 - [x] Ranges: `until`, `down_to`, `step`, a range as a value (`wave in 15..20`,
   `random(in: 1s..3s)`) (T4, dec:744-750). lang-core-1 `17ef43b` (batch A); a range
@@ -80,7 +86,9 @@ delegation") aren't in the 91.
   and `min`/`max` of two or more. lang-core-1 `5bc37ee` (batch A); on the mod's own
   components' and structs' functions.
 - [ ] A mod's own generic functions, and a trait as a `var`'s, field's or list's type
-  (dec:1351-1356). FL C17, C19.
+  (dec:1351-1356). FL C17, C19. A thing in a `var` and a list of things are built
+  (lang-core-2 `09b0812`, batch D); a thing as a struct's field or a map's value, and the
+  mod's own generic functions, are not.
 - [ ] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
   dec:213-214, 1728-1730). lim:220-221.
 - [ ] A `Moment` in text and as a setting (A8, dec:469-472). FL C27, lim:377.
@@ -111,8 +119,10 @@ delegation") aren't in the 91.
   open (dec:1768).
 - [ ] A component's `on catch_up` when its entity reloads (B5, dec:893-896). Only
   `Block.catch_up` is bound (prelude:474).
-- [ ] A thing found through a trait kept in a `var`; a `sync` entity var (dec:1432-1438).
-  FL C19, lim:120-121.
+- [x] A thing found through a trait kept in a `var`; a `sync` entity var (dec:1432-1438).
+  FL C19. lang-core-2 `09b0812` and engine E1 (bulk-5 `a79940f1ae`), batch D: a player's
+  machine reads a synced entity var as its own entity. Not built: "nothing loaded offers
+  it" for another mod's offer (a call on such a thing fails at the call).
 
 **Screens, input and client code**
 - [ ] Screens from scripts: `open_screen`, `close_screen`, `has_screen_open`,
@@ -184,7 +194,9 @@ delegation") aren't in the 91.
   player's game (q7); a stroke's cost is in Enki's commit answer, and showing it is the
   studio's (criterion 5).
 - [ ] A brush's own `fn mask` (E3, dec:1512-1515). FL C32 (P0953).
-- [ ] Gizmos (E5, dec:1520-1524). Planned as rung 18 (engine E5, E6; Enki K9).
+- [ ] Gizmos (E5, dec:1520-1524). Rung 18 compiles a gizmo to the editor's kernel
+  (`9552963`, batch D) and the engine's half is built (E5, E6, E9 in bulk-5); no host
+  calls the kernel: the owner put gizmos with the Manifold Studio (2026-11-19).
 
 **Quests, saved state and debugging**
 - [ ] A trait-typed data field takes its structs from dependencies too (Q2,
@@ -390,7 +402,8 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   `fd67c79`; lang-core-1's syntax (nested cases, ranges, `..T`) in batch A.
 - [x] Completion and signature help in scripts (Q2, dec:1551-1552): members by the
   receiver's type, cases, asset keys by kind, events after `on`, names; the string
-  operations too (batch B). tools-lsp-2 `e522f16`.
+  operations too (batch B). tools-lsp-2 `e522f16`; lists' and maps' operations, and a
+  gizmo's names as rung 18 checks them (batch D).
 - [ ] Completion in data files (Q2, dec:1551-1552): it needs an error-tolerant read of a
   file being typed. Hover and definition in data and screen files are built (tools-lsp-2
   `e522f16`).

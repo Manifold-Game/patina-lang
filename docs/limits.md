@@ -162,9 +162,14 @@ Limits are for each mod, each tick:
   reads as kept, and a call on it fails at the call ("the thing is gone, or no longer
   offers it"); a block's cell that no longer holds the block is found at the call.
 - A `sync var` that names an entity (or a thing, or a list of them) is sent to
-  players' machines as each machine knows the entity, but a player's machine can't
-  use it yet: its own entity calls don't take what the engine sends (the engine's
-  E1, `lang-core-2` stage 0).
+  players' machines, and each reads it as its own entity, `none` when it has none
+  (the engine's E1).
+- Between two development builds with no release between them, a field added to a
+  struct inside a list or a map isn't carried over in a saved world: the engine keeps
+  the first build's bytes, and the next run that reads the var fails ("the engine's
+  bytes for `…` are shorter than its declared fields"). After a release (`patina
+  publish`) the same edit upgrades every saved copy, the new field at its default. The
+  engine's carry by name (D09's E1) is to reach into lists and maps.
 - A save whose reload the engine refuses (a new component or part, a change of who a
   part is sent to or of the mod's permissions: P0970) leaves the game running the code
   it had, and `patina watch` compares the next save with that: the same edit warns
