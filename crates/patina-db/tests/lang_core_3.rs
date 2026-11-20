@@ -740,3 +740,197 @@ fn without_the_engine_s_same_tick_wake_every_wait_until_is_checked_every_tick() 
         "no watch in the task runtime"
     );
 }
+
+// ---- I4c: waiting for an event, and an event arm of `wait first` (dec:507-523) -----
+
+const EVENTS: &str = "component Door {
+    sync var opens = 0
+    event opened
+    event moved(by: int, to: string)
+
+    on use(other) {
+        opens += 1
+        emit opened
+        emit moved(by: 1, to: \"up\")
+    }
+}
+
+component Watcher {
+    needs door: Door
+    needs mover: PathFollower
+    sync var seen = 0
+    sync var by = 0
+    sync var won = 0
+    event ticked(n: int)
+
+    fn own() {
+        let n = wait ticked
+        seen = n
+    }
+
+    fn of_need() {
+        let m = wait door.moved
+        by = m.by
+    }
+
+    fn of_value(foe: Entity with Door) {
+        let came = wait foe.Door.opened
+        if came {
+            seen += 1
+        }
+    }
+
+    fn limited() {
+        let got = wait door.moved, at_most: 5s
+        if let m = got {
+            by = m.by
+        }
+    }
+
+    fn walked() {
+        wait mover.arrived
+    }
+
+    fn raced() {
+        won = wait first {
+            door.opened => 1
+            5s => 2
+        }
+    }
+}
+";
+
+/// The type of each `let` a function of `src` gives a value to by waiting.
+fn waited(src: &str) -> std::collections::BTreeMap<String, String> {
+    use patina_sema::thir::{ExprKind, Node, Stmt, walk};
+    let backend = backend().expect("an engine");
+    let mut db = patina_db::Db::new(backend);
+    db.set_assets(assets());
+    db.set_keep_analysis(true);
+    db.set_file("scripts/events.pta", src.to_string());
+    let b = db.check(MOD, &Default::default());
+    assert!(!b.has_errors(), "{:#?}", b.diagnostics);
+    let a = db.analysis().expect("the analysis is kept");
+    let names = a.names();
+    let mut out = std::collections::BTreeMap::new();
+    for (ci, which, body, _) in &a.bodies {
+        let patina_manifold::BodyRef::Fn(fi) = which else {
+            continue;
+        };
+        let f = &a.components[*ci].fns[*fi];
+        walk(&body.stmts, &mut |n| {
+            if let Node::Stmt(Stmt::Let { init, .. }) = n
+                && let ExprKind::Wait(_) = &init.kind
+            {
+                out.insert(f.name.clone(), init.ty.name(&names));
+            }
+            true
+        });
+    }
+    out
+}
+
+#[test]
+fn an_event_wait_gives_the_event_s_values() {
+    let Some(_) = backend() else { return };
+    let got = waited(EVENTS);
+    assert_eq!(got["own"], "int", "one value as itself");
+    assert_eq!(
+        got["of_need"], "Door.moved",
+        "several as a struct of named fields"
+    );
+    assert_eq!(
+        got["of_value"], "bool",
+        "an entity value can go away: no values is a bool"
+    );
+    assert_eq!(
+        got["limited"], "Door.moved?",
+        "a time limit makes it optional"
+    );
+}
+
+#[test]
+fn an_event_wait_pauses_on_the_event_and_reads_it_with_its_decoder() {
+    let Some(backend) = backend() else { return };
+    assert!(
+        backend.resolved.task_event_waits,
+        "the engine wakes a task on an event (E1)"
+    );
+    let linked = linked(build(&backend, &[("events.pta", EVENTS)]));
+    let key = |name: &str| patina_host::fnv1a(name.as_bytes(), patina_host::FNV_OFFSET) as i64;
+    let body = |f: &str| {
+        let f = linked
+            .pir
+            .functions
+            .iter()
+            .find(|x| x.name == f)
+            .unwrap_or_else(|| panic!("no function {f}"));
+        format!("{:?}", f.body)
+    };
+    for (f, name) in [
+        ("Watcher.own", "game:watcher.ticked"),
+        ("Watcher.of_need", "game:door.moved"),
+        ("Watcher.of_value", "game:door.opened"),
+        ("Watcher.walked", "Entity.path_done"),
+        ("Watcher.raced", "game:door.opened"),
+    ] {
+        let text = body(f);
+        assert!(
+            text.contains("\"patina.task.on_event\"")
+                && text.contains(&format!("I64({})", key(name))),
+            "{f} pauses on {name}"
+        );
+    }
+    assert!(body("Watcher.of_value").contains("\"patina.task.gone_on\""));
+    let has = |n: &str| linked.pir.functions.iter().any(|f| f.name == n);
+    for decoder in [
+        "patina.event.take.game:watcher.ticked",
+        "patina.event.take.game:door.moved",
+        "patina.event.take.game:door.opened",
+        "patina.event.take.PathFollower.arrived",
+        "patina.task.take_event",
+        "patina.task.events_clear",
+    ] {
+        assert!(has(decoder), "{decoder}");
+    }
+}
+
+#[test]
+fn a_mod_with_no_event_wait_never_pauses_on_one() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("p.pta", PACER)]));
+    let any = |n: &str| linked.pir.functions.iter().any(|f| f.name.starts_with(n));
+    assert!(!any("patina.task.on_event") && !any("patina.event.take."));
+}
+
+#[test]
+fn an_event_wait_needs_an_engine_that_wakes_a_task_on_one() {
+    let Some(engine) = engine() else { return };
+    let mut bundle =
+        patina_host::HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
+    bundle.description.features.remove("task_event_waits");
+    let backend = std::sync::Arc::new(patina_manifold::Backend::new(bundle).expect("a backend"));
+    let b = build(&backend, &[("events.pta", EVENTS)]);
+    assert!(b.linked.is_none(), "it doesn't link");
+    let said: Vec<String> = b.diagnostics.iter().map(|d| d.message.clone()).collect();
+    assert!(
+        said.iter().any(|m| m.contains("task_event_waits")),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn an_arm_that_is_no_time_condition_call_or_event_is_refused() {
+    let Some(_) = backend() else { return };
+    let (code, _) = refused(
+        "component T {
+    fn f() {
+        wait first {
+            3 => {}
+        }
+    }
+}
+",
+    );
+    assert_eq!(code, "P0809");
+}

@@ -54,6 +54,11 @@ pub struct Glue<'a> {
     /// [I5]: the task state holds the watches after its fields, and a pause
     /// carries them. A mod with none has the code it always had.
     pub watches: bool,
+    /// Code of the mod waits for an event (`task_rt::ON_EVENT`) [I4c]: the task
+    /// state holds the event a resume came of and the pause's events after its
+    /// fields ([`crate::event_waits`]), and a pause with events is `pause-on`. A
+    /// mod with none has the code it always had.
+    pub events: bool,
     /// The mod's components its data lists for a realm's scope, by their snake
     /// names: they hear `player_joined` on the player's realm's carrier [O8].
     pub realm_listed: BTreeSet<String>,
@@ -272,6 +277,7 @@ impl<'a> Glue<'a> {
             amounts,
             logs_refusals: false,
             watches: false,
+            events: false,
             realm_listed: BTreeSet::new(),
             pred_global: bundle_global,
             part_states: false,

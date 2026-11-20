@@ -127,6 +127,10 @@ pub struct Names {
     /// part. Told by the host's backend; empty when it doesn't, and then every
     /// `wait until` is checked each tick, as before.
     pub watch_parts: BTreeMap<String, WatchParts>,
+    /// Code of the mod waits for an event [I4c]: a race that resolves drops the
+    /// events its calls paused on ([`task_rt::EVENTS_CLEAR`]). Told by whoever
+    /// knows the bodies; a mod with none has the code it always had.
+    pub event_waits: bool,
 }
 
 /// Where one component's state is kept ([`Names::watch_parts`]) [I5].
@@ -285,6 +289,8 @@ impl Names {
             // Told by the host's backend when the host can wake a paused call on a
             // change: none, until then.
             watch_parts: Default::default(),
+            // Told by whoever knows the bodies: none, until then.
+            event_waits: false,
             need_layouts: components
                 .iter()
                 .filter(|c| c.client.is_some())
@@ -6942,6 +6948,27 @@ pub mod task_rt {
     pub const WATCH: &str = "patina.task.watch";
     /// `()`: push the frames below this call again, as they were.
     pub const KEEP_INNER: &str = "patina.task.keep_inner";
+    /// `(lasting id i64, key i64)`: the pause also waits for the event of that key
+    /// about that entity (`tasks.pause-on`) [I4c]. The events listed are dropped
+    /// when a task's resume begins and when a race resolves, never by a wake set:
+    /// a racing call's events stay in the race's pause. [`WAKE_GET`] counts a wake
+    /// with events as one that comes every tick, so a race resumes such a call each
+    /// pass and it lists them again.
+    pub const ON_EVENT: &str = "patina.task.on_event";
+    /// `(lasting id i64)`: the pause also ends when that entity is gone [I4c].
+    pub const GONE_ON: &str = "patina.task.gone_on";
+    /// `(key i64, lasting id i64) -> (taken i32, ptr i32, len i32)`: whether this
+    /// resume came of the event of that key (about that entity, unless the id is
+    /// 0), taken so nothing else reads it; and the event's record, as its decoder
+    /// ([`EVENT_TAKE`]) reads it [I4c].
+    pub const TAKE_EVENT: &str = "patina.task.take_event";
+    /// `()`: drop the events and the entities listed so far: a race resolved [I4c].
+    pub const EVENTS_CLEAR: &str = "patina.task.events_clear";
+    /// `<EVENT_TAKE><decoder>(ptr i32, len i32) -> (is it i32, values…)`: an
+    /// event's record read: whether it is the event (a case of a host event), and
+    /// its values' flat values [I4c]. The host backend provides one for each
+    /// event a mod waits for.
+    pub const EVENT_TAKE: &str = "patina.event.take.";
     /// `() -> i32`: how many frames this resume has pushed so far [O4: a race of
     /// several calls counts each call's].
     pub const PUSHED: &str = "patina.task.pushed";
@@ -8573,6 +8600,235 @@ impl Lw<'_> {
                 vec![]
             }
             WaitKind::First(arms) => self.race(e, arms),
+            WaitKind::Event(ev) => self.site_event(e, ev),
+        }
+    }
+
+    /// The key the engine knows an event by: FNV-1a 64 of its name [I4c].
+    fn event_key(name: &str) -> i64 {
+        patina_host::fnv1a(name.as_bytes(), patina_host::FNV_OFFSET) as i64
+    }
+
+    /// Whether this resume came of event `ev` (about the entity in `on`, if any):
+    /// its values' flat values when it did ([`task_rt::TAKE_EVENT`], then its
+    /// decoder). Gives the flag and the values.
+    fn take_event(
+        &mut self,
+        ev: &patina_sema::thir::EventWait,
+        on: Option<Local>,
+    ) -> (Local, Vec<Local>) {
+        let taken = self.temp(ValTy::I32);
+        let (ptr, len) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::TAKE_EVENT.into()),
+            args: vec![
+                Operand::I64(Self::event_key(&ev.name)),
+                on.map_or(Operand::I64(0), Operand::Local),
+            ],
+            results: vec![taken, ptr, len],
+        });
+        let it = self.temp(ValTy::I32);
+        self.emit(Inst::Set(it, Expr::Op(Operand::I32(0))));
+        let vals: Vec<Local> = ev
+            .values
+            .iter()
+            .flat_map(|t| flat(*t))
+            .map(|t| self.temp(t))
+            .collect();
+        let mut results = vec![it];
+        results.extend(vals.iter().copied());
+        self.emit_if(
+            Operand::Local(taken),
+            vec![Inst::Call {
+                callee: Callee::Func(format!("{}{}", task_rt::EVENT_TAKE, ev.decoder)),
+                args: vec![Operand::Local(ptr), Operand::Local(len)],
+                results,
+            }],
+            vec![],
+        );
+        (it, vals)
+    }
+
+    /// `wait e` [T6; I4c]: paused on the event (and on its entity being gone, for an
+    /// entity value; and on a time, for `at_most:`) until it comes. A resume that is
+    /// none of those pauses again. It gives the event's values; optional ones when
+    /// it may not come, `none` (or `false`) when the entity is gone or the time ran
+    /// out.
+    fn site_event(&mut self, e: &TE, ev: &patina_sema::thir::EventWait) -> Vec<Operand> {
+        let k = self.site_at(e);
+        let key = e.range.start;
+        let hidden = |s: &Self, h: Hidden| s.res.as_ref().and_then(|r| r.hidden.get(&h).copied());
+        let on = hidden(self, Hidden::EventOn(key));
+        let due = hidden(self, Hidden::EventDue(key));
+        let optional = ev.on.is_some() || ev.limit.is_some();
+        let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        let done = self.temp(ValTy::I32);
+        self.emit(Inst::Set(done, Expr::Op(Operand::I32(0))));
+        let set_outs = |vals: Vec<Operand>| -> Vec<Inst> {
+            outs.iter()
+                .zip(vals)
+                .map(|(o, v)| Inst::Set(*o, Expr::Op(v)))
+                .collect()
+        };
+        let is = self.rs_is(k);
+        // -- resumed: the event, its entity gone, or the time out --
+        self.out.push(Vec::new());
+        self.clear_rs();
+        self.cancel_check();
+        let (it, vals) = self.take_event(ev, on);
+        let vals: Vec<Operand> = vals.into_iter().map(Operand::Local).collect();
+        let came = match (optional, e.ty) {
+            (true, Ty::Bool) => vec![Operand::I32(1)],
+            (true, t) => some_of(t.inner().unwrap_or(t), vals),
+            (false, _) => vals,
+        };
+        let mut then = set_outs(came);
+        then.push(Inst::Set(done, Expr::Op(Operand::I32(1))));
+        self.emit_if(Operand::Local(it), then, vec![]);
+        let missed = match e.ty {
+            Ty::Bool => vec![Operand::I32(0)],
+            t => none_of(t),
+        };
+        if let Some(id) = on {
+            let h = self.temp(ValTy::I64);
+            self.out.push(Vec::new());
+            self.emit(Inst::Call {
+                callee: Callee::Func(task_rt::AGAIN.into()),
+                args: vec![Operand::Local(id)],
+                results: vec![h],
+            });
+            let gone = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I64,
+                    Operand::Local(h),
+                    Operand::I64(task_rt::GONE),
+                ),
+            );
+            let mut then = set_outs(missed.clone());
+            then.push(Inst::Set(done, Expr::Op(Operand::I32(1))));
+            self.emit_if(gone, then, vec![]);
+            let check = self.out.pop().expect("the gone check");
+            let not_done = self.set(
+                ValTy::I32,
+                Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(done)),
+            );
+            self.emit_if(not_done, check, vec![]);
+        }
+        if let Some(d) = due {
+            let now = self.now();
+            let out_of_time = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::GeS, ValTy::I64, now, Operand::Local(d)),
+            );
+            let not_done = self.set(
+                ValTy::I32,
+                Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(done)),
+            );
+            let both = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::And, ValTy::I32, out_of_time, not_done),
+            );
+            let mut then = set_outs(missed);
+            then.push(Inst::Set(done, Expr::Op(Operand::I32(1))));
+            self.emit_if(both, then, vec![]);
+        }
+        let resumed = self.out.pop().expect("the resume");
+        // -- starting: the entity's lasting id and when the limit runs out --
+        self.out.push(Vec::new());
+        self.plain += 1;
+        if let (Some(x), Some(id)) = (&ev.on, on) {
+            let v = self.expr(x);
+            if let Some(lasting) = v.get(1) {
+                self.emit(Inst::Set(id, Expr::Op(lasting.clone())));
+            }
+        }
+        if let (Some(x), Some(d)) = (&ev.limit, due) {
+            let secs = self.expr(x);
+            let at = self.due_in(secs[0].clone());
+            self.emit(Inst::Set(d, Expr::Op(at)));
+        }
+        self.plain -= 1;
+        let start = self.out.pop().expect("the start");
+        self.emit_if(is, resumed, start);
+        // -- not over: pause --
+        self.out.push(Vec::new());
+        self.wake_set(
+            due.map_or(Operand::I64(-1), Operand::Local),
+            Operand::I32(0),
+        );
+        let entity = on.map_or(Operand::Local(SELF_ID), Operand::Local);
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::ON_EVENT.into()),
+            args: vec![entity, Operand::I64(Self::event_key(&ev.name))],
+            results: vec![],
+        });
+        if let Some(id) = on {
+            self.emit(Inst::Call {
+                callee: Callee::Func(task_rt::GONE_ON.into()),
+                args: vec![Operand::Local(id)],
+                results: vec![],
+            });
+        }
+        self.suspend_at(k);
+        let pause = self.out.pop().expect("the pause");
+        let not_done = self.set(
+            ValTy::I32,
+            Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(done)),
+        );
+        self.emit_if(not_done, pause, vec![]);
+        outs.into_iter().map(Operand::Local).collect()
+    }
+
+    /// A race's event arms about entity values: each entity's lasting id, kept
+    /// when the race starts [I4c].
+    fn race_event_starts(&mut self, arms: &[patina_sema::thir::RaceArm], key: u32) {
+        self.plain += 1;
+        for (i, a) in arms.iter().enumerate() {
+            if let Trigger::Event(ev) = &a.trigger
+                && let Some(x) = &ev.on
+                && let Some(id) = self
+                    .res
+                    .as_ref()
+                    .and_then(|r| r.hidden.get(&Hidden::RaceEventOn(key, i as u32)).copied())
+            {
+                let v = self.expr(x);
+                if let Some(lasting) = v.get(1) {
+                    self.emit(Inst::Set(id, Expr::Op(lasting.clone())));
+                }
+            }
+        }
+        self.plain -= 1;
+    }
+
+    /// A race's pause also waits for its event arms' events [I4c].
+    fn race_event_wake(&mut self, arms: &[patina_sema::thir::RaceArm], key: u32) {
+        for (i, a) in arms.iter().enumerate() {
+            if let Trigger::Event(ev) = &a.trigger {
+                let entity = self
+                    .res
+                    .as_ref()
+                    .and_then(|r| r.hidden.get(&Hidden::RaceEventOn(key, i as u32)).copied())
+                    .map_or(Operand::Local(SELF_ID), Operand::Local);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(task_rt::ON_EVENT.into()),
+                    args: vec![entity, Operand::I64(Self::event_key(&ev.name))],
+                    results: vec![],
+                });
+            }
+        }
+    }
+
+    /// A race that resolved in a mod that waits for events: the events its calls
+    /// paused on are no longer waited for [I4c].
+    fn race_events_clear(&mut self, arms: &[patina_sema::thir::RaceArm]) {
+        if self.names.event_waits && arms.iter().any(|a| matches!(a.trigger, Trigger::Call(_))) {
+            self.emit(Inst::Call {
+                callee: Callee::Func(task_rt::EVENTS_CLEAR.into()),
+                args: vec![],
+                results: vec![],
+            });
         }
     }
 
@@ -8899,6 +9155,7 @@ impl Lw<'_> {
         key: u32,
         win: Local,
         now: Operand,
+        resuming: bool,
     ) {
         self.plain += 1;
         for (i, a) in arms.iter().enumerate() {
@@ -8934,6 +9191,21 @@ impl Lw<'_> {
                     );
                 }
                 Trigger::Call(_) => {}
+                // An event has come only if this resume came of it: it is not
+                // kept, so a race that starts has none [I4c].
+                Trigger::Event(ev) if resuming => {
+                    let on = self
+                        .res
+                        .as_ref()
+                        .and_then(|r| r.hidden.get(&Hidden::RaceEventOn(key, i as u32)).copied());
+                    let (it, _) = self.take_event(ev, on);
+                    self.emit_if(
+                        Operand::Local(it),
+                        vec![Inst::Set(win, Expr::Op(Operand::I32(i as i32)))],
+                        vec![],
+                    );
+                }
+                Trigger::Event(_) => {}
             }
             let then = self.out.pop().expect("the arm check");
             self.emit_if(free, then, vec![]);
@@ -9258,6 +9530,7 @@ impl Lw<'_> {
                 );
             }
             s.wake_set(Operand::Local(w), Operand::Local(ev));
+            s.race_event_wake(arms, key);
             s.suspend_at(k);
         };
 
@@ -9309,7 +9582,7 @@ impl Lw<'_> {
             self.emit_if(Operand::Local(c), then, vec![]);
         }
         let now = self.now();
-        self.race_check(arms, key, win, now.clone());
+        self.race_check(arms, key, win, now.clone(), true);
         self.emit(Inst::Set(pcount, Expr::Op(Operand::I32(0))));
         for slot in &slots {
             self.emit(Inst::Set(slot.order, Expr::Op(Operand::I32(-1))));
@@ -9414,9 +9687,10 @@ impl Lw<'_> {
             }
         }
         self.plain -= 1;
+        self.race_event_starts(arms, key);
         // An arm that holds already wins now; no call is started.
         let now = self.now();
-        self.race_check(arms, key, win, now);
+        self.race_check(arms, key, win, now, false);
         self.emit(Inst::Set(pcount, Expr::Op(Operand::I32(0))));
         for slot in &slots {
             self.emit(Inst::Set(slot.order, Expr::Op(Operand::I32(-1))));
@@ -9458,6 +9732,7 @@ impl Lw<'_> {
         self.emit_if(won, then, otherwise);
         let fresh = self.out.pop().expect("the fresh race");
         self.emit_if(is, resumed, fresh);
+        self.race_events_clear(arms);
         let race = self.out.pop().expect("the race");
         self.emit_if(in_body, pick, race);
         (win, outs)
@@ -9607,6 +9882,7 @@ impl Lw<'_> {
                 ));
             }
             s.wake_set(Operand::Local(w), Operand::Local(ev));
+            s.race_event_wake(arms, key);
         };
 
         let in_body = self.resuming_in(bodies_sites.0, bodies_sites.1);
@@ -9647,7 +9923,7 @@ impl Lw<'_> {
             self.emit_if(Operand::Local(c), then, vec![]);
         }
         let now = self.now();
-        self.race_check(arms, key, win, now.clone());
+        self.race_check(arms, key, win, now.clone(), true);
         if let (Some(ci), Some(at), Some(every)) = (call_arm, at, every) {
             let free = self.set(
                 ValTy::I32,
@@ -9747,9 +10023,10 @@ impl Lw<'_> {
             }
         }
         self.plain -= 1;
+        self.race_event_starts(arms, key);
         // An arm that holds already wins now; the call is not started.
         let now = self.now();
-        self.race_check(arms, key, win, now);
+        self.race_check(arms, key, win, now, false);
         if let Some(ci) = call_arm {
             let free = self.set(
                 ValTy::I32,
@@ -9802,6 +10079,7 @@ impl Lw<'_> {
         self.emit_if(none_won, wait, vec![]);
         let fresh = self.out.pop().expect("the fresh race");
         self.emit_if(is, resumed, fresh);
+        self.race_events_clear(arms);
         let race = self.out.pop().expect("the race");
         self.emit_if(in_body, pick, race);
         (win, outs)

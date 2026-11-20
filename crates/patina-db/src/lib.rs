@@ -1789,6 +1789,27 @@ impl Db {
         if self.backend.resolved.task_watch_same_tick {
             names.watch_parts = patina_manifold::decls::watch_parts(mod_id, &components);
         }
+        // Code that waits for an event: a race that resolves drops the events its
+        // calls paused on [I4c]. Without one, every body is as it was.
+        names.event_waits = bodies.iter().any(|(_, _, body, _)| {
+            use patina_sema::thir::{ExprKind, Node, Trigger, WaitKind};
+            let mut found = false;
+            patina_sema::thir::walk(&body.stmts, &mut |n| {
+                if let Node::Expr(e) = n
+                    && let ExprKind::Wait(w) = &e.kind
+                {
+                    found |= match &w.kind {
+                        WaitKind::Event(_) => true,
+                        WaitKind::First(arms) => {
+                            arms.iter().any(|a| matches!(a.trigger, Trigger::Event(_)))
+                        }
+                        _ => false,
+                    };
+                }
+                !found
+            });
+            found
+        });
         // Each file's line starts, found once.
         let line_starts: Vec<Vec<u32>> = parsed
             .iter()

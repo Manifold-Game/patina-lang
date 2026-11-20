@@ -87,14 +87,37 @@ fn st(b: &mut FnBuilder, g: GlobalId) -> Local {
 
 impl Glue<'_> {
     /// A task state block for a run of the task system or a hook: the watches'
-    /// room too, with none, in a mod that watches [I5].
+    /// room too, with none, in a mod that watches [I5]; the events' room, none
+    /// woken and none listed, in a mod that waits for events [I4c]. The two
+    /// don't overlap: the watches end at 312, the events start at 320.
     pub(crate) fn alloc_state(&self, b: &mut FnBuilder) -> Local {
-        if !self.watches {
+        if !self.watches && !self.events {
             return Self::alloc(b, STATE_SIZE as u32, 8);
         }
-        let s = Self::alloc(b, (WATCHES_AT + 16 * MAX_WATCHES) as u32, 8);
-        b.store(MemTy::I32, l(s), WATCH_COUNT, i32c(0));
+        let size = match self.events {
+            true => crate::event_waits::STATE_WITH_EVENTS,
+            false => (WATCHES_AT + 16 * MAX_WATCHES) as u32,
+        };
+        let s = Self::alloc(b, size, 8);
+        if self.watches {
+            b.store(MemTy::I32, l(s), WATCH_COUNT, i32c(0));
+        }
+        if self.events {
+            b.store(MemTy::I64, l(s), crate::event_waits::WOKE_KEY, i64c(0));
+            b.store(MemTy::I32, l(s), crate::event_waits::EVENTS, i32c(0));
+            b.store(MemTy::I32, l(s), crate::event_waits::GONES, i32c(0));
+        }
         s
+    }
+
+    /// A due task's `WokeBy`, read: whether it was cancelled ([`read_woke`]; in a
+    /// mod that waits for events, the event too [I4c]).
+    fn woke(&self, b: &mut FnBuilder, p: Local, s: Local) -> Local {
+        if self.events {
+            self.read_woke_events(b, p, s)
+        } else {
+            read_woke(b, p)
+        }
     }
 
     /// The task runtime: the functions a resumable function calls.
@@ -191,13 +214,24 @@ impl Glue<'_> {
         let s = st(&mut b, state);
         let at = b.load(MemTy::I64, l(s), 32);
         let ev = b.load(MemTy::I32, l(s), 24);
-        if self.watches {
-            // A wake that watches is one that comes every tick to a race that
-            // rebuilds its wake over a call: the race sets its own, which drops
-            // the call's watches, and polls the call as before [I5].
-            let n = b.load(MemTy::I32, l(s), WATCH_COUNT);
-            let some = b.bin32(BinOp::Ne, l(n), i32c(0));
-            let ev = b.bin32(BinOp::Or, l(ev), l(some));
+        if self.watches || self.events {
+            let mut ev = ev;
+            if self.watches {
+                // A wake that watches is one that comes every tick to a race that
+                // rebuilds its wake over a call: the race sets its own, which drops
+                // the call's watches, and polls the call as before [I5].
+                let n = b.load(MemTy::I32, l(s), WATCH_COUNT);
+                let some = b.bin32(BinOp::Ne, l(n), i32c(0));
+                ev = b.bin32(BinOp::Or, l(ev), l(some));
+            }
+            if self.events {
+                // A wake with events comes every tick to a race that rebuilds its
+                // wake over a call: the race resumes the call each pass, and it
+                // lists its events again [I4c].
+                let n = b.load(MemTy::I32, l(s), crate::event_waits::EVENTS);
+                let some = b.bin32(BinOp::Ne, l(n), i32c(0));
+                ev = b.bin32(BinOp::Or, l(ev), l(some));
+            }
             b.ret(vec![l(at), l(ev)]);
         } else {
             b.ret(vec![l(at), l(ev)]);
@@ -423,6 +457,10 @@ impl Glue<'_> {
         let entity = format!("manifold:entity/entity@{v}");
         let (take, take_sig) = self.import(m, &iface, "take-due")?;
         let (pause, pause_sig) = self.import(m, &iface, "pause")?;
+        let pause_on = match self.events {
+            true => Some(self.import(m, &iface, "pause-on")?),
+            false => None,
+        };
         let (finish, finish_sig) = self.import(m, &iface, "finish")?;
         let pause_ret = self.types.result_of(&iface, "pause")?;
         let finish_ret = self.types.result_of(&iface, "finish")?;
@@ -584,6 +622,7 @@ impl Glue<'_> {
         let io = TaskImports {
             pause,
             pause_sig,
+            pause_on,
             finish,
             finish_sig,
             pause_ret,
@@ -629,7 +668,7 @@ impl Glue<'_> {
             let owner = read_varint(b, p);
             let _component = read_varint(b, p);
             let (inp, nframes) = read_stack(b, p);
-            let cancelled = read_woke(b, p);
+            let cancelled = self.woke(b, p, s);
             let outp = begin_resume(b, s, inp, nframes, cancelled);
             // The owner's live handle; a task whose owner is gone ends.
             let rr = Self::alloc(b, self.types.size(&resolve_ret).max(16), 8);
@@ -737,6 +776,7 @@ impl Glue<'_> {
         let TaskImports {
             pause,
             pause_sig,
+            pause_on,
             finish,
             finish_sig,
             pause_ret,
@@ -766,6 +806,13 @@ impl Glue<'_> {
                     // Two varints of at most 10 bytes a watch, and its count.
                     let w = b.load(MemTy::I32, l(s), WATCH_COUNT);
                     let room = b.bin32(BinOp::Mul, l(w), i32c(20));
+                    b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(room)));
+                }
+                if self.events {
+                    // The entities whose going ends it: a varint of at most 10 bytes
+                    // each, and their count [I4c].
+                    let g = b.load(MemTy::I32, l(s), crate::event_waits::GONES);
+                    let room = b.bin32(BinOp::Mul, l(g), i32c(10));
                     b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(room)));
                 }
                 let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
@@ -826,13 +873,18 @@ impl Glue<'_> {
                 b.store(MemTy::U8, l(q), 0, l(has));
                 b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
                 b.if_(l(has), |b| w(b, l(at)));
-                // No signals and nothing gone; changes watched only in a mod
-                // that watches [I5].
-                let lists = if self.watches { 2 } else { 3 };
-                for _ in 0..lists {
+                // No signals [I4c].
+                b.store(MemTy::U8, l(q), 0, i32c(0));
+                b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                // The entities whose going ends it, in a mod that waits for
+                // events [I4c]; else none.
+                if self.events {
+                    crate::event_waits::write_gones(b, s, q);
+                } else {
                     b.store(MemTy::U8, l(q), 0, i32c(0));
                     b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
                 }
+                // The changes watched, in a mod that watches [I5]; else none.
                 if self.watches {
                     // changed: Vec<TaskWatch { entity, component }>, then none
                     // left for the next task's wake.
@@ -854,6 +906,9 @@ impl Glue<'_> {
                         b.emit(Inst::Br(0));
                     });
                     b.store(MemTy::I32, l(s), WATCH_COUNT, i32c(0));
+                } else {
+                    b.store(MemTy::U8, l(q), 0, i32c(0));
+                    b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
                 }
                 let ev = b.load(MemTy::I32, l(s), 24);
                 b.store(MemTy::U8, l(q), 0, l(ev));
@@ -863,11 +918,39 @@ impl Glue<'_> {
                 if let Err(e) = self.checked_read(pause_sig, &args, b) {
                     inner = Err(e);
                 }
-                b.emit(Inst::Call {
+                let plain = Inst::Call {
                     callee: pause.clone(),
                     args,
                     results: vec![],
-                });
+                };
+                match pause_on {
+                    // A pause with events waits for them too (`pause-on`) [I4c].
+                    Some((on, on_sig)) => {
+                        let n = b.load(MemTy::I32, l(s), crate::event_waits::EVENTS);
+                        let some = b.bin32(BinOp::Ne, l(n), i32c(0));
+                        let mut on_call = Vec::new();
+                        b.if_else(
+                            l(some),
+                            |b| {
+                                let (ev, evn) = crate::event_waits::events_bytes(b, s);
+                                let args = vec![l(task), l(buf), l(total), l(ev), l(evn), l(rp)];
+                                if let Err(e) = self.checked_read(on_sig, &args, b) {
+                                    on_call.push(e);
+                                }
+                                b.emit(Inst::Call {
+                                    callee: on.clone(),
+                                    args,
+                                    results: vec![],
+                                });
+                            },
+                            |b| b.emit(plain),
+                        );
+                        if let Some(e) = on_call.pop() {
+                            inner = Err(e);
+                        }
+                    }
+                    None => b.emit(plain),
+                }
             },
             |b| {
                 let args = vec![l(task), l(rp)];
@@ -950,7 +1033,7 @@ impl Glue<'_> {
                 let cell = crate::blocks::read_owner_cell(b, p);
                 let ty = read_varint32(b, p);
                 let (inp, nframes) = read_stack(b, p);
-                let cancelled = read_woke(b, p);
+                let cancelled = self.woke(b, p, s);
                 let outp = begin_resume(b, s, inp, nframes, cancelled);
                 let status = b.set(ValTy::I32, Expr::Op(i32c(0)));
                 let outer = b.load(MemTy::I32, l(inp), 0);
@@ -2094,6 +2177,8 @@ impl Glue<'_> {
 struct TaskImports {
     pause: patina_ir::Callee,
     pause_sig: patina_wasm::abi::CoreSig,
+    /// `pause-on`, in a mod that waits for events [I4c].
+    pause_on: Option<(patina_ir::Callee, patina_wasm::abi::CoreSig)>,
     finish: patina_ir::Callee,
     finish_sig: patina_wasm::abi::CoreSig,
     pause_ret: wit_parser::Type,

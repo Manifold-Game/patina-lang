@@ -19,6 +19,7 @@ pub mod codec;
 pub mod creature;
 pub mod data_kinds;
 pub mod decls;
+pub mod event_waits;
 pub mod frames;
 pub mod gizmos;
 pub use patina_wasm::ship;
@@ -391,6 +392,24 @@ pub(crate) fn calls(body: &[patina_ir::Inst], name: &str) -> bool {
         }
     });
     found
+}
+
+/// Every function whose name starts with `prefix` that a body calls.
+pub(crate) fn calls_with_prefix(
+    body: &[patina_ir::Inst],
+    prefix: &str,
+    found: &mut std::collections::BTreeSet<String>,
+) {
+    each_inst(body, &mut |i| {
+        if let patina_ir::Inst::Call {
+            callee: patina_ir::Callee::Func(name),
+            ..
+        } = i
+            && name.starts_with(prefix)
+        {
+            found.insert(name.clone());
+        }
+    });
 }
 
 /// Every `patina.remote.` function a body calls.
@@ -1080,6 +1099,17 @@ impl Backend {
             .functions
             .iter()
             .any(|f| calls(&f.body, patina_ir::lower::task_rt::WATCH));
+        // Code that waits for an event [I4c]: on an engine that wakes a task on one.
+        glue.events = m
+            .functions
+            .iter()
+            .any(|f| calls(&f.body, patina_ir::lower::task_rt::ON_EVENT));
+        if glue.events && !self.resolved.task_event_waits {
+            return Err(
+                "this engine can't wake a paused call on an event (`task_event_waits`, lang-core-3 E1): code that waits for one isn't built against it"
+                    .into(),
+            );
+        }
         let own = format!("{}:", input.mod_id);
         glue.realm_listed = input
             .realm_listed
@@ -1658,6 +1688,15 @@ impl Backend {
                 .any(|f| races.iter().any(|r| calls(&f.body, r)))
             {
                 for f in glue.race_runtime(state) {
+                    glue::add_once(&mut m, f);
+                }
+            }
+            // Waits for events [I4c]: their runtime and each event's decoder.
+            if glue.events {
+                for f in glue.event_runtime(&mut m, state) {
+                    glue::add_once(&mut m, f);
+                }
+                for f in glue.event_decoders(&m, input.components)? {
                     glue::add_once(&mut m, f);
                 }
             }
