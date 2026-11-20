@@ -64,29 +64,36 @@ fn shipped(text: &str) -> i64 {
 
 /// The gates (measured + 10%, rounded down): each thing's first use and a further
 /// one, in bytes of a shipped mod, at most. Beside each, what it measured when the
-/// gates were asserted (engine `6d2df9a353`, rung 16 stage 6). Every brush shares the
+/// gates were asserted (engine bulk-5 `49143d361c`, batch D). Every brush shares the
 /// request's codec, its targets' loop and its replies: a further brush is its own
 /// options, constants and code (5,118 bytes a further `cell` brush when each carried
 /// its own codec).
+///
+/// Batch D re-set them (main `3a5bac6` on the same engine: 7,546 / 472, 6,929 / 480,
+/// 1,785, 13,711, 13,196 / 1,460). Rung 18's D1 collects editor code after the game's
+/// components, so a brush-only mod keeps no game frame: 58 bytes a brush mod, and
+/// strata's dead frame codec for its list option, 1,222. lang-core-2's `xs[i]` in a
+/// brush's code (one form for all code) is 16 bytes more in strata; `random(from:)`'s
+/// draw, loaded straight after its fault, 17 fewer in scatter_trees.
 const GATES: &[(&str, i64, i64)] = &[
-    // 7,562 / 488
+    // 7,488 / 414
     (
         "a `cell` brush (the extender, the codec; a further one)",
-        8_318,
-        536,
+        8_236,
+        455,
     ),
-    // 6,952 / 503
+    // 6,871 / 422
     (
         "an `on stroke` brush (the extender, the codec, the area; a further one)",
-        7_647,
-        553,
+        7_558,
+        464,
     ),
-    // 1,808: the area's members and the stroke's reply
-    ("an `on stroke` brush beside a `cell` brush", 1_988, 0),
-    // 13,553 (the SDK's brush-strata: 403,670)
-    ("strata's mod", 14_908, 0),
-    // 13,126 / 1,564
-    ("scatter_trees' mod (a further ScatterTrees)", 14_438, 1_720),
+    // 1,727: the area's members and the stroke's reply
+    ("an `on stroke` brush beside a `cell` brush", 1_899, 0),
+    // 12,505 (the SDK's brush-strata: 403,670)
+    ("strata's mod", 13_755, 0),
+    // 13,121 / 1,382
+    ("scatter_trees' mod (a further ScatterTrees)", 14_433, 1_520),
 ];
 
 #[test]

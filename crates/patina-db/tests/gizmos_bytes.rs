@@ -54,18 +54,21 @@ fn shipped(files: &[(&str, &str)]) -> i64 {
 
 /// The gates (measured + 10%, rounded down): each thing's first use and a further
 /// one, in bytes of a shipped mod, at most. Beside each, what it measured when the
-/// gates were asserted (engine `42525c6d6d`, rung 18 stage 5). A further gizmo is its
+/// gates were asserted (engine bulk-5 `49143d361c`, batch D). A further gizmo is its
 /// own settings' codec (the sandbox's, which leaves an asset's key alone), its call's
-/// loop and its code.
+/// loop and its code. Batch D re-set them from rung 18's (3,799 / 1,202 and 3,461 on
+/// `42525c6d6d`): on main the bare mod they are measured against is 186 bytes larger
+/// (batch C's defects), and a gizmo's mod already held 79 of them, so a gizmo adds 79
+/// bytes less (the mod with one is 107 bytes larger, 9,386).
 const GATES: &[(&str, i64, i64)] = &[
-    // 3,799 / 1,202
+    // 3,720 / 1,202
     (
         "a gizmo (the kernel, the call's codec, its members; a further one)",
-        4_178,
+        4_092,
         1_322,
     ),
-    // 3,461: the brushes' exports, shared
-    ("a gizmo beside a brush", 3_807, 0),
+    // 3,382: the brushes' exports, shared
+    ("a gizmo beside a brush", 3_720, 0),
 ];
 
 #[test]
