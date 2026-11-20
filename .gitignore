@@ -4,6 +4,8 @@
 Thumbs.db
 # A link to the engine checkout the end-to-end tests build against (tools/link-engine.ps1).
 /engine
+# A link to the base library checkout the end-to-end tests and the ladder load base packs from.
+/base
 # A link to the Enki checkout the brush end-to-end tests build against (rung 16).
 /enki
 # The engine end-to-end crate's own lock and build.

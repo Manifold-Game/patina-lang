@@ -219,7 +219,11 @@ fn a_mistake_passes_only_with_its_line_token_and_message() {
 fn the_ladder_holds() {
     let Some(engine) = engine() else { return };
     let backend = ladder::backend(&engine).expect("the host bundle");
-    let climbed = ladder::run(&root(), &examples(), Some(&backend));
+    let base = ladder::base_checkout(&root()).expect(
+        "no base library: set PATINA_MANIFOLD_BASE to a manifold-base checkout (or link one at \
+         base/)",
+    );
+    let climbed = ladder::run(&root(), &examples(), Some(&backend), Some(&base));
     let committed = std::fs::read_to_string(root().join("docs/ladder.md")).unwrap();
     let lower = compare(&committed, &climbed.report());
     assert!(
@@ -278,7 +282,7 @@ fn the_ladder_holds() {
 /// with no engine as with one (rung 17).
 #[test]
 fn a_comparison_counts_on_rung_one_alone() {
-    let climbed = ladder::run(&root(), &examples(), None);
+    let climbed = ladder::run(&root(), &examples(), None, None);
     let nowait = "examples/scripts/03-minigame/compare/nowait.pta";
     assert_eq!(climbed.comparisons, [nowait]);
     assert!(climbed.parses.pass.iter().any(|(n, _)| n == nowait));

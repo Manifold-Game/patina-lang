@@ -7,7 +7,8 @@
 //!                                                     rung is lower than docs/ladder.md
 //!
 //! The ladder needs the host bundle of an engine checkout: `PATINA_MANIFOLD_ENGINE`,
-//! or the checkout linked at `engine/`. Without one it stops (exit 2). `--no-engine`
+//! or the checkout linked at `engine/`, and the base library's packs: a manifold-base
+//! checkout, `PATINA_MANIFOLD_BASE` or linked at `base/`. Without them it stops (exit 2). `--no-engine`
 //! asks for rung 1 alone: it prints the rung, compares it when `--check` is given,
 //! and never writes docs/ladder.md, which would lose the other rungs.
 //!
@@ -65,7 +66,19 @@ fn climb(root: &Path, files: &[PathBuf], check: bool, no_engine: bool) -> i32 {
             }
         }
     };
-    let climbed = ladder::run(root, files, backend.as_ref());
+    // The base library's packs, which the examples build on [K10a]: needed with the
+    // engine, as the rungs that check against it name what the packs declare.
+    let base = ladder::base_checkout(root);
+    if backend.is_some() && base.is_none() {
+        eprintln!(
+            "ladder: no base library at {}: rungs 2 to 4 need its packs. Set \
+             PATINA_MANIFOLD_BASE to a manifold-base checkout (or link one at base/), or \
+             pass --no-engine for rung 1 alone",
+            root.join("base").display()
+        );
+        return 2;
+    }
+    let climbed = ladder::run(root, files, backend.as_ref(), base.as_deref());
     let report = climbed.report();
     let path = root.join("docs").join("ladder.md");
     if check {

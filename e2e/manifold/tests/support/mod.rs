@@ -29,6 +29,70 @@ pub fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The base library checkout the suite loads base packs from: `PATINA_MANIFOLD_BASE`,
+/// else the `base/` link at the top of this repository (as `engine/` links the engine;
+/// `ln -s <manifold-base checkout> base`). The examples build on the base library, so a
+/// test of what they do loads its packs, never stand-ins for them [K10a].
+pub fn base_checkout() -> PathBuf {
+    let dir = std::env::var_os("PATINA_MANIFOLD_BASE")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo().join("base"));
+    assert!(
+        dir.join("base-logic/mod.toml").is_file(),
+        "no base library at {}: link a manifold-base checkout there (`ln -s <checkout> base` \
+         at the top of this repository) or set PATINA_MANIFOLD_BASE",
+        dir.display()
+    );
+    dir
+}
+
+/// The base packs `names` and every pack they need (their `[deps]`, not the optional
+/// ones), each once, a pack after what it needs: the folders to load as dev mods, or to
+/// build a Patina mod `--with`.
+pub fn base_packs(names: &[&str]) -> Vec<PathBuf> {
+    fn visit(base: &Path, name: &str, out: &mut Vec<PathBuf>) {
+        let dir = base.join(name);
+        if out.contains(&dir) {
+            return;
+        }
+        let toml = std::fs::read_to_string(dir.join("mod.toml"))
+            .unwrap_or_else(|e| panic!("no base pack `{name}` in {}: {e}", base.display()));
+        for dep in required_deps(&toml) {
+            visit(base, &dep, out);
+        }
+        out.push(dir);
+    }
+    let base = base_checkout();
+    let mut out = Vec::new();
+    for name in names {
+        visit(&base, name, &mut out);
+    }
+    out
+}
+
+/// The mods a `mod.toml`'s `[deps]` requires: each key whose value is a version, or a
+/// table without `optional = true`.
+fn required_deps(toml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_deps = false;
+    for line in toml.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            in_deps = line == "[deps]";
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=').filter(|_| in_deps) else {
+            continue;
+        };
+        let optional = value.contains("optional") && value.contains("true");
+        if !optional {
+            out.push(key.trim().trim_matches('"').to_string());
+        }
+    }
+    out
+}
+
 /// A path without `.`, `..` or a difference in case or separators, compared as text:
 /// the real home is never opened to compare with it.
 fn plain(p: &Path) -> String {
