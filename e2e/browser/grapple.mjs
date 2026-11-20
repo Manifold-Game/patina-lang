@@ -92,7 +92,13 @@ function sample(browser, ms, predicted) {
         out.divergences.push(...r.divergences);
       }
       const shapes = JSON.parse(wasm.test_frame_shapes(mod));
-      const ropes = shapes.filter((s) => s.shape && 'Rope' in s.shape).map((s) => s.points);
+      // A point anchored to an entity the frame can't resolve is null and the overlay
+      // doesn't draw that rope (`DrawnShape.points`, "anchored to an entity not in
+      // view"): a hard snap's reconcile leaves the page's own entity unresolved for a
+      // frame (2026-11-20, loaded runs). Such a rope is not drawn, so not sampled.
+      const all = shapes.filter((s) => s.shape && 'Rope' in s.shape).map((s) => s.points);
+      const ropes = all.filter((p) => p.every((q) => q !== null));
+      out.unresolved = (out.unresolved ?? 0) + (all.length - ropes.length);
       out.frames.push({ body: window.__FULLER_BOOT__?.controlledPos ?? null, ropes });
       await new Promise((r) => requestAnimationFrame(r));
     }
