@@ -549,9 +549,12 @@ not listed here is still open.
   offline player (`tell`) does nothing [decided by the owner, 2026-11-11]. Built
   2026-11-14 for an entity, a thing found through a trait and a `Player` across a wait,
   and for an entity in a `var` (`var target: Entity? = none` reads `none` once it is
-  gone); a list is still not kept. A call on the component of an entity that left the
-  world while the call waited says so. On a player's machine, which cannot ask for an
-  id, a `var` keeps the handle it was sent [decided under the owner's delegation, 2026-11-14].
+  gone); built 2026-11-19 for lists and things kept (below). A call on the component of
+  an entity that left the world while the call waited says so. On a player's machine a
+  synced entity reference (a `sync var`, or one in a synced list or thing) reads as that
+  machine's own entity, and `none` when the machine has none [decided under the owner's
+  delegation, 2026-11-14; the machine's own entity built 2026-11-20 (engine E1,
+  lang-core-2)].
 - A paused call on a player's body survives a rejoin and a restart, as one on any other
   entity does [decided by the owner, 2026-11-15; not built: the engine's player record
   does not keep it yet].
@@ -696,8 +699,8 @@ not listed here is still open.
   setting.
 - A `let` may be a list of written-out values (asset keys, numbers, bools, enum cases). It
   is stored as the component's part, read into a run when code reads it, and editable in
-  data like any setting (an override replaces the whole list). A `var` list stays refused,
-  and so does a `let` list of placed things, entities or text, each with words.
+  data like any setting (an override replaces the whole list). A `let` list of placed
+  things, entities or text stays refused, each with words; a `var` list is kept (below).
   `list.contains(x)` asks by `==`, on any list [decided under the owner's delegation,
   2026-11-16; not verified: the editor's control for a list setting].
 - The list functions take closures: `filter`, `sort_by`, `max_by`, `min_by`, `any`.
@@ -709,20 +712,43 @@ not listed here is still open.
   when it doesn't apply), `first(n)` and `last(n)` (clamped), and `split(by:)` into a list.
   Counts are in Unicode scalar values, the same on every host; nothing traps at run time.
   The names are PROVISIONAL, for the owner to confirm [built 2026-11-19, C02].
-- In this compiler a list comes only from a query (or is written out after
-  `for … in`), and is only looped over or counted; a loop over a list holds no `wait`.
-  Building, indexing, changing or keeping one is refused with words [decided under the owner's delegation, 2026-11-14].
-  Since 2026-11-16 a run may build a local list and return it (`var out: [Quest] = []`,
-  `out.add(q)`), and a data struct's list fields are read, looped, counted and searched.
-  Lists still can't be kept in a component's `var` or crossed to a task [decided under the
-  owner's delegation, 2026-11-16]. A `..T` parameter (`fn min(values: ..int)`) is a list
-  of its arguments [built 2026-11-19].
+- A list is written out anywhere (`[5, 8, 12]`; `[]` where its type is written) and is
+  kept: in a `var` (a local's or a component's, synced too: the engine's `List`, sent
+  whole when it changes), across a `wait`, and handed to a task. An entity in a kept list
+  that is gone drops out as a run reads it, and a player is found again by who they are.
+  A kept list holds at most 65,536 items [decided under the owner's delegation,
+  2026-11-14 and 2026-11-16; built 2026-11-19, lang-core-2]. A `..T` parameter
+  (`fn min(values: ..int)`) is a list of its arguments [built 2026-11-19].
+- `xs[i]` counts from 0 and gives a `T?`, `none` outside the list. `xs[i] = v` (and
+  `xs[i] += v`) and `insert(v, at: i)` (`i` from 0 to the count) fail the run at the line
+  when the place is outside the list; `remove(at: i)` gives the item, or `none`
+  [decided under the owner's delegation, 2026-11-19; PROVISIONAL, owner to confirm: the
+  alternatives are counting from 1, and a write outside the list doing nothing, as a read
+  there gives `none`].
+- A list changes by `add(v)`, `insert(v, at: i)`, `remove(at: i)` and `xs[i] = v`. There
+  is no `remove(v)` by value, `clear` or `reversed`: `xs = xs.filter(…)` and `xs = []` do
+  the first two [decided under the owner's delegation, 2026-11-19; PROVISIONAL, owner to
+  confirm: the alternative is a larger set, with those three].
+- `sort_by(key)` gives a new list, least key first, and items with equal keys keep their
+  order. A key is a number, a quantity, a moment or a string (by its bytes); a float that
+  is not a number goes last; a `bool` or an enum key is refused. There is no descending
+  form [decided under the owner's delegation, 2026-11-19; PROVISIONAL, owner to confirm:
+  the alternative adds `reversed`, for a descending sort of strings]. `map(f)` gives a
+  new list of what `f` gives. `==` on lists is not built.
+- A `for` over a list may `wait` inside it, and goes on over the list as it was when it
+  began; over a list of entities or things it may not, since one gone while it waits
+  would move the items after it [decided under the owner's delegation, 2026-11-19;
+  PROVISIONAL, owner to confirm: the alternative goes on over the list as it began and
+  skips a gone one's turn].
+- `upgrade(old)` can't read an older list, map or thing var, and says so with words
+  [decided under the owner's delegation, 2026-11-19; PROVISIONAL, owner to confirm: the
+  alternative asks the engine to carry them to an upgrade (its E4)].
 - `entity.nearby(X, within: r)` is a list, nearest first, without the entity itself. A
-  list is asked `count`, `first`, `last`, `max_by`, `min_by`, `any` and `filter`; on a
-  tie `max_by` and `min_by` keep the earlier item. A closure may be kept in a `let`, and a
-  component function may stand for one; a closure still can't be passed, returned or kept
-  in a `var` (PROVISIONAL, lang-core-1) [decided under the owner's delegation, 2026-11-14;
-  widened 2026-11-19].
+  list is asked `count`, `first`, `last`, `max_by`, `min_by`, `any`, `filter`,
+  `contains`, `sort_by` and `map`; on a tie `max_by` and `min_by` keep the earlier item.
+  A closure may be kept in a `let`, and a component function may stand for one; a
+  closure still can't be passed, returned or kept in a `var` (PROVISIONAL, lang-core-1)
+  [decided under the owner's delegation, 2026-11-14; widened 2026-11-19].
 
 ## Maps
 
@@ -759,12 +785,20 @@ not listed here is still open.
   left as it is, and a map is written back from its first changed row. Map parts are
   read with a faster reader, and only a mod with maps carries it [built at the owner's
   request and kept by the owner, 2026-11-15].
-- In this compiler a map's keys are `int` only, and a map is read by its keys, not used
-  as a value (P0920): it can't be copied, passed, returned or held in a struct. Each of
-  these is refused with words [decided under the owner's delegation, 2026-11-15].
-  Since 2026-11-16 a map's keys may also be `string` or `Player`, and its values, and the
-  records it holds, may hold `string`. A map that holds items or coins keeps `int` keys
-  [decided under the owner's delegation, 2026-11-16].
+- A map's keys are ints, strings, players, enum cases or teams; entity keys are not
+  built. A map is a value: kept in a local, passed, given back, in a struct's field, a
+  list's item or another map's value, copied at its first change after a copy, and kept
+  across a `wait` and into a task. `m[k, or: d]` gives a `V` and is a place
+  (`m[k, or: 0] += 1`). A map is written out empty (`[:]`): entries go in with
+  `m[k] = v`. A map that holds items or coins stays in its component's `var` with `int`
+  keys (A6) [decided under the owner's delegation, 2026-11-15 and 2026-11-16; built
+  2026-11-19, lang-core-2].
+- `==` on a map, or on a struct holding one, is refused, and so are struct, float, `text`
+  and `bool` keys ("text" above is `string`) [decided under the owner's delegation,
+  2026-11-19; PROVISIONAL, owner to confirm: the alternatives compare maps entry by entry
+  in order, and take a struct key by its fields]. A `for` over a map may not `wait`
+  inside it: a loop over its keys (`for k in m.keys { … m[k] … }`) may [built
+  2026-11-19].
 
 ## Counting
 
@@ -1382,8 +1416,9 @@ not listed here is still open.
   type is a trait (`motion: Motion`) takes any struct offering it, and the call is made
   for the struct's type (the host's `entity.motion.start` gets the struct's name and its
   value as bytes; each struct offering `Motion` gets its own step entry). Only the
-  host's functions take one yet; a mod's own generic functions and trait objects (a
-  trait as a var's, field's or list's type) come with the freeze spell [decided under the owner's delegation, 2026-11-11].
+  host's functions take one yet; a mod's own generic functions, and a trait as a field's
+  type, come with the freeze spell [decided under the owner's delegation, 2026-11-11]. A
+  trait as a `var`'s or a list's type, a thing kept, is built (below; 2026-11-19).
 - `extend Motions { fn … }` adds functions to a type of the host's (or a struct) within
   a mod: inside, the value is `self` and the type's functions are called bare
   (`start(…)`), and outside they are called on a value like the type's own
@@ -1459,13 +1494,21 @@ not listed here is still open.
   call what the trait promises, `.entity`, `.position`. An entity that carries two
   components offering the trait is two things. A function that takes a thing is one
   body, whatever offers [decided under the owner's delegation, 2026-11-14].
-- Things and lists of them live inside one run in this compiler: not in a `var`, not
-  across a `wait`, not handed to a task ("find it again after the wait"). The rule for
-  when they can be kept, with entity vars, in a later rung: a kept thing is saved as the
-  entity's lasting id and the offering component's key; found again on load or resume it
-  is the same thing; if the entity is gone or nothing loaded offers the trait for that
-  component, a `var` of `Freezable?` reads `none` and a local used after a `wait` fails
-  the run at that line; putting the mod back restores it (X7) [decided under the owner's delegation, 2026-11-14].
+- A thing is kept: in a `var` (`var kept: Hot? = none`, synced or not), as a list's item,
+  across a `wait` and handed to a task. It is saved as the engine's `Option` of an
+  entity's offer and reference or of a block's offer and cell, so after a save and a load
+  it is the same thing; one whose entity is gone reads `none`, and drops out of a list
+  (X7) [decided under the owner's delegation, 2026-11-14; built 2026-11-19, lang-core-2].
+  Not built: one whose offering mod is no longer loaded still reads as kept, and a call
+  on it fails at the call; a thing as a struct's field or a map's value.
+- A kept thing's offer is saved as the offering component's type id (the `fnv1a` of its
+  key, the engine's own identity of the key), not the key's text [decided under the
+  owner's delegation, 2026-11-19; PROVISIONAL, owner to confirm: the alternative saves
+  the key's text, longer in every save].
+- A kept block thing reads as kept while its block type is offered; whether its cell
+  still holds the block is found at the call, which fails the run at the line
+  [decided under the owner's delegation, 2026-11-19; PROVISIONAL, owner to confirm: the
+  alternative checks the cell at every read, a world query per var].
 - A trait call is dispatched by a compiled switch inside a mod (a direct call, no table)
   and by the host's offer table across mods (one host call per thing). A trait that is
   not `pub` never reaches the host: only a `pub` trait's offers can be called from
@@ -1605,11 +1648,33 @@ except where marked]:
   failed stroke is refused with its line. List indexing is built in brush code first, and
   is not built yet elsewhere (P0918). `fn mask` is not built (P0953): Enki's masks stay
   Lua for now.
-- **Gizmos are left out.** A `gizmo for` parses and checks, and is left out of the
-  component with a warning that names the limit (P0956); the ladder doesn't count it as
-  compiling. The formatter's corpus test lists `hinge_gizmo.pta` under R1, and the example
-  stays as written. Gizmos wait for the Manifold Studio, not Enki [decided by the owner,
-  2026-11-19].
+- **Gizmos were left out** (P0956) until rung 18, below. The formatter's corpus test
+  lists `hinge_gizmo.pta` under R1, and the example stays as written.
+
+How rung 18 built these [decided under the owner's delegation, 2026-11-19, except where
+marked]:
+- **Gizmos wait for the Studio.** A `gizmo for` compiles to a kernel the editor calls on
+  the editing player's machine: it is given the component's settings, the poses of the
+  parts it reads and whether the entity is selected, and answers labels and arcs, each
+  arc with the setting it ties. The compiler stops at the host boundary: nothing calls the
+  kernel, and no `[[extends]]` is written for it, since gizmos wait for the Manifold
+  Studio, which will host them [decided by the owner, 2026-11-19]. The game never runs a
+  gizmo: it takes no place in the game's frame table, and a mod's game code is the same
+  with a gizmo or without.
+- **What a gizmo may do.** It reads its component's settings and not its vars, which are
+  the running game's state and not on the editor's machine (P0959), nor a setting that
+  names an asset, whose key its sandbox can't look up (P0969). It calls only what its
+  sandbox has (P0958). A handle is tied where it is drawn,
+  `handle.arc(…).drag(sets: …)` (P0968). Only `handle.arc` is built.
+- **Directions** (`.up` and the others) are built everywhere, as places a metre that way
+  from the origin.
+- **`snap: 0`** snaps to the setting's step, or not at all when it has none.
+- **An arc's angles are in the entity's frame**: 0 is the entity's facing about the
+  arc's axis, so an arc follows a thing placed turned [PROVISIONAL, owner to confirm: the
+  alternative is the world's frame].
+- **A gizmo draws each editor tick**, not each frame: the editor drags a handle at frame
+  rate, a label follows the drag a tick late, and the game sees a drag's value on
+  release [PROVISIONAL, owner to confirm: the alternative is each frame, as [E5] says].
 
 ## Quests
 
