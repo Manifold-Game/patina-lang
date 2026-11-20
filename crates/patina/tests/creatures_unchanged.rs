@@ -150,11 +150,14 @@ fn mods_without_creatures_are_what_main_builds() {
 /// grapple 14, towers 440, coin 12, auction 142, crops and beltworks none, the same
 /// shipped (37,606 / 28,419, 27,843 / 20,489, 28,764 / 21,819, 73,834 / 60,363,
 /// 33,353 / 24,850, 54,512 / 43,881 before).
+/// Batch D (2026-11-20, engine bulk-5 `49143d361c`): lang-core-2's fix of a string
+/// kept across a wait (`f33164b`, read back whole) makes the towers 26 bytes fewer
+/// (74,274 / 60,803 before); every other mod is byte for byte as it was.
 const MAIN: [(&str, (usize, usize)); 8] = [
     ("patina-nova", (37_626, 28_439)),
     ("patina-belt", (27_855, 20_501)),
     ("patina-grapple", (28_778, 21_833)),
-    ("patina-towers", (74_274, 60_803)),
+    ("patina-towers", (74_248, 60_777)),
     ("patina-coin", (33_365, 24_862)),
     ("patina-auction", (54_654, 44_023)),
     ("patina-crops", (37_071, 29_189)),

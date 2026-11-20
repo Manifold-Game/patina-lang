@@ -114,7 +114,9 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // D09 (33,326 and 73,755 before): built with no ledger, every part is a draft of
     // 1, which the shape the component carries marks and the declarations list (the
     // engine's E1): the coin 133 bytes, the towers 440.
-    assert_eq!((coin, towers), (33_459, 74_195));
+    // Batch D (74,195 before, engine bulk-5): lang-core-2's fix of a string kept
+    // across a wait (`f33164b`), the towers 26 bytes fewer; the coin as it was.
+    assert_eq!((coin, towers), (33_459, 74_169));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one
