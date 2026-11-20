@@ -147,26 +147,23 @@ fn a_dependencys_function_that_can_fail_is_not_called_yet() {
     );
 }
 
+/// A component may need a dependency's (K2a, base-lib-1; once P0223), but another
+/// mod's component is never added by this one (dec:1787).
 #[test]
-fn a_dependencys_component_is_named_on_another_entity_only() {
+fn a_dependencys_component_is_needed_but_not_added() {
     let Some(backend) = backend() else { return };
-    for (src, code) in [
-        (
-            "component Payer {\n    needs purse: CoinPurse\n}\n",
-            "P0223",
-        ),
-        (
-            "component Payer {\n    on use(user: Entity) {\n        user.add(CoinPurse)\n    }\n}\n",
-            "P0405",
-        ),
-    ] {
-        let b = payer(&backend, src, &[]);
-        let found = errors(&b);
-        assert!(!found.is_empty(), "{src}");
-        if code != "P0405" {
-            assert_eq!(found[0].0, code, "{src}: {found:?}");
-        }
-    }
+    let b = payer(
+        &backend,
+        "component Payer {\n    needs purse: CoinPurse\n}\n",
+        &[],
+    );
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let b = payer(
+        &backend,
+        "component Payer {\n    on use(user: Entity) {\n        user.add(CoinPurse)\n    }\n}\n",
+        &[],
+    );
+    assert!(!errors(&b).is_empty());
 }
 
 /// The function each side names: the caller's use of it is the callee's offer of
@@ -522,4 +519,145 @@ fn a_pub_component_and_its_pub_events_are_on_the_surface() {
     db.set_interfaces(vec![surface]);
     let b = db.build(MOD, &Default::default());
     assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+}
+
+/// The door mod: a `pub` component with a `pub` event and a `pub` function.
+const DOORS: &str = "pub component Hinge {
+    var open = false
+    pub event opened
+    pub fn toggle() {
+        open = !open
+        if open { emit opened }
+    }
+}
+";
+
+/// A game's door: it needs the door mod's hinge on its entity, calls it there and
+/// hears its event.
+const DOOR: &str = "component LockedDoor {
+    needs hinge: Hinge
+    on use(user: Entity) {
+        hinge.toggle()
+    }
+}
+component DoorLog {
+    needs hinge: Hinge
+    var heard = 0
+    on hinge.opened {
+        heard += 1
+    }
+}
+";
+
+/// The game's door built against the door mod, which keys in `namespace` if given.
+fn door(backend: &Arc<Backend>, namespace: Option<&str>) -> patina_db::Build {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_namespace(namespace.map(str::to_string));
+    db.set_file("scripts/doors.pta", DOORS.to_string());
+    let b = db.build("doors", &Default::default());
+    assert!(
+        errors(&b).is_empty(),
+        "the door mod builds: {:?}",
+        errors(&b)
+    );
+    let surface = db.interface("doors");
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_file("scripts/door.pta", DOOR.to_string());
+    db.set_interfaces(vec![surface]);
+    db.build(MOD, &Default::default())
+}
+
+/// `needs` a dependency's component [K2a] and hearing its `pub` event [K2b]: the
+/// mod reads the hinge's base part to know a run may go, hears the event by its
+/// key in the door mod's namespace (and says so in its handler scope), and calls
+/// `toggle` on its own entity through the host: the component by the door mod's
+/// namespace, the function by its id (K1).
+#[test]
+fn a_component_needs_a_dependencys_and_hears_its_event() {
+    use patina_interp::scripted::Scripted;
+    use patina_wasm::abi::Types;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let Some(backend) = backend() else { return };
+    for (namespace, ns) in [(None, "doors"), (Some("base"), "base")] {
+        let b = door(&backend, namespace);
+        assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+        let linked = linked(b);
+        let decls = declared(&backend, &linked);
+        let text = format!("{decls:?}");
+        assert!(text.contains(&format!("\"{ns}:hinge.opened\"")), "{text}");
+        // The run goes only where the hinge is: its base part is read.
+        let hinge = patina_manifold::xcalls::component_type(ns, "Hinge");
+        let t = Types::new(&backend.resolve);
+        let v = &backend.resolved.version;
+        let calls = format!("manifold:interop/calls@{v}");
+        let (call_po, _, _) = t
+            .result_payload(&t.result_of(&calls, "call").unwrap())
+            .unwrap();
+        let called = Rc::new(RefCell::new(Vec::new()));
+        let mut h = Scripted::new();
+        h.parts
+            .insert((2, part("locked_door")), default_of(&decls, "locked_door"));
+        h.parts.insert((2, hinge), Vec::new());
+        let c = Rc::clone(&called);
+        h.on("manifold:interop/calls#call", move |cx, args| {
+            c.borrow_mut().push((
+                args[1].i64() as u64,
+                args[2].i64() as u64,
+                args[3].i64() as u64,
+            ));
+            let rp = args[args.len() - 1].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + call_po, 0);
+            cx.u32(rp + call_po + 4, 0);
+            Ok(vec![])
+        });
+        let mut run = Run::new(&linked, h);
+        run.dispatch("LockedDoor", "use", (2, 20), (4, 40)).unwrap();
+        assert_eq!(
+            called.borrow().as_slice(),
+            [(
+                2,
+                hinge,
+                patina_manifold::xcalls::function_id("doors::Hinge.toggle")
+            )],
+            "toggle, on the door's own entity"
+        );
+        // An entity without the hinge: the door doesn't run.
+        let mut h = Scripted::new();
+        h.parts
+            .insert((3, part("locked_door")), default_of(&decls, "locked_door"));
+        h.on("manifold:interop/calls#call", |_, _| {
+            panic!("nothing is called")
+        });
+        let mut run = Run::new(&linked, h);
+        run.dispatch("LockedDoor", "use", (3, 30), (4, 40)).unwrap();
+    }
+}
+
+/// Client code and a block still need only their own mod's components [K2a].
+#[test]
+fn client_code_needs_only_its_own_mods() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/doors.pta", DOORS.to_string());
+    let surface = db.interface("doors");
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/look.pta",
+        "client component Creak {\n    needs hinge: Hinge\n}\n".to_string(),
+    );
+    db.set_interfaces(vec![surface]);
+    let b = db.build(MOD, &Default::default());
+    assert_eq!(
+        errors(&b),
+        [(
+            "P0223",
+            "`Hinge` is `doors`'s: client code needs only its own mod's components".to_string()
+        )]
+    );
 }

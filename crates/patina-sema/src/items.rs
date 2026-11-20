@@ -2604,13 +2604,14 @@ fn key_collisions(
 /// event of `on hinge.opened` among those `Hinge` declares. Said where each is
 /// declared, used or not.
 ///
-/// `P0607` is kept for the rule that belongs here once a script can name another
-/// mod's component: a handler of another mod's `pub` event is an error at the
-/// event's name when that mod is not under `[deps]` in mod.toml, since the engine
-/// delivers such an event only to mods that list its raiser (and name its key).
-/// Today a `needs` names only the mod's own components, so no such handler can be
-/// written. There is no central list of codes: `P0606` (an asset of a mod that is
-/// no dependency) is the code before it.
+/// A `needs` may name a dependency's `pub` component (K2a), whose `pub` events a
+/// handler hears (K2b). `P0607` is kept for the rule that belongs here: a handler of
+/// another mod's `pub` event is an error at the event's name when that mod is not
+/// under `[deps]` in mod.toml, since the engine delivers such an event only to mods
+/// that list its raiser (and name its key). A dependency's component is known only
+/// through its surface, so no such handler can be written yet. There is no central
+/// list of codes: `P0606` (an asset of a mod that is no dependency) is the code
+/// before it.
 fn needs_and_events(
     prelude: &HostPrelude,
     components: &[ComponentSig],
@@ -2709,26 +2710,37 @@ fn needs_and_events(
             if real(&n.component).is_some() || host_part(prelude, &n.component) {
                 continue;
             }
+            // A dependency's `pub` component: the run needs it on its entity, calls
+            // its `pub` functions there through the host and hears its `pub` events
+            // [K2a, K2b; base-lib-1]. Client code and a block can't yet: their runs
+            // reach only the mod's own parts.
             if let Some(module) = components
                 .iter()
                 .find(|x| x.name == n.component)
                 .and_then(|x| x.foreign.as_deref())
             {
-                out.push((
-                    c.file.clone(),
-                    Diagnostic::error(
-                        "P0223",
-                        n.component_range,
-                        format!(
-                            "`{}` is `{module}`'s: a component needs only its own mod's",
-                            n.component
-                        ),
-                    )
-                    .help(format!(
-                        "call it on the entity instead: `entity.{}.…` with `with {}`",
-                        n.component, n.component
-                    )),
-                ));
+                if c.client.is_some() || c.is_block() {
+                    out.push((
+                        c.file.clone(),
+                        Diagnostic::error(
+                            "P0223",
+                            n.component_range,
+                            format!(
+                                "`{}` is `{module}`'s: {} needs only its own mod's components",
+                                n.component,
+                                if c.is_block() {
+                                    "a block"
+                                } else {
+                                    "client code"
+                                }
+                            ),
+                        )
+                        .help(format!(
+                            "call it on the entity instead: `entity.{}.…` with `with {}`",
+                            n.component, n.component
+                        )),
+                    ));
+                }
                 continue;
             }
             let known = components
@@ -2789,8 +2801,15 @@ fn needs_and_events(
                 out.push((c.file.clone(), d));
                 continue;
             }
-            // An unknown component is the `needs` line's error.
-            let Some(of) = real(owner) else { continue };
+            // An unknown component is the `needs` line's error. A dependency's
+            // component lists only its `pub` events [K2b].
+            let Some(of) = real(owner).or_else(|| {
+                components
+                    .iter()
+                    .find(|x| x.is_component() && x.foreign.is_some() && x.name == *owner)
+            }) else {
+                continue;
+            };
             if of.events.iter().any(|e| e.name == *event) {
                 continue;
             }

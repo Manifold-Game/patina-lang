@@ -5300,6 +5300,16 @@ impl Cx<'_> {
         match self.member_of(&receiver, n, call.is_some()) {
             MemberOf::HolderFn(ci) => self.holder_call(ci, receiver, n, call, range, how),
             MemberOf::Host(member) => self.host_member(receiver, member, n, call, range, how),
+            // A dependency's component the run needs (`hinge.toggle()`): its function
+            // on this entity, through the host, as on another entity [K2a].
+            MemberOf::Component(ci) if self.cx.components[ci as usize].foreign.is_some() => {
+                let me = Box::new(Expr {
+                    kind: ExprKind::SelfEntity,
+                    ty: Ty::Entity,
+                    range: receiver.range,
+                });
+                self.remote_call(me, ci, n, call, range, how)
+            }
             MemberOf::Component(ci) => self.component_call(ci, n, call, range, how),
             m => self.member_rest(m, receiver, n, call, range, how),
         }

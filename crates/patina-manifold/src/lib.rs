@@ -641,6 +641,16 @@ impl Backend {
         glue.pred_global = pred_global;
         glue.key_ns = input.key_ns;
         glue.key_namespaces = input.prelude.key_namespaces.clone();
+        glue.foreign_types = input
+            .foreign
+            .iter()
+            .filter(|c| c.is_component())
+            .map(|c| {
+                let module = c.foreign.as_deref().unwrap_or_default();
+                let ns = input.prelude.key_ns(module);
+                (c.name.clone(), xcalls::component_type(ns, &c.name))
+            })
+            .collect();
         glue.settings_read = input.settings_read.clone();
         glue.memory_types = input.memory_types.clone();
         // The events a brain hears, by the names its files write [H6].
@@ -730,7 +740,14 @@ impl Backend {
             for (hi, h) in c.handlers.iter().enumerate() {
                 let event = match &h.script {
                     Some((comp, ev)) => {
-                        let key = format!("{}:{}.{ev}", input.key_ns, decls::snake(comp));
+                        // A dependency's event is keyed in its namespace [K2b].
+                        let ns = input
+                            .foreign
+                            .iter()
+                            .find(|f| f.name == *comp)
+                            .and_then(|f| f.foreign.as_deref())
+                            .map_or(input.key_ns, |m| input.prelude.key_ns(m));
+                        let key = format!("{ns}:{}.{ev}", decls::snake(comp));
                         match h.source {
                             Some(setting) => DispatchEvent::From(key, setting),
                             None => DispatchEvent::Script(key),
@@ -1561,6 +1578,17 @@ impl Backend {
                 }
                 if !part.settings && !all_writes.contains(&id) {
                     all_writes.push(id);
+                }
+            }
+        }
+        // A dependency's component a component of the mod needs: its base part, read
+        // to know the run may go [K2a].
+        for fr in &frames {
+            for n in &fr.component.needs {
+                if let Some(&id) = glue.foreign_types.get(&n.component)
+                    && !all_parts.contains(&id)
+                {
+                    all_parts.push(id);
                 }
             }
         }

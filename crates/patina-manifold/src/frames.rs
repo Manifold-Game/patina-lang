@@ -434,6 +434,13 @@ impl Glue<'_> {
         );
         let (bundle, entity) = (b.param(0), b.param(1));
         let (has, _, _) = self.read_part(&mut b, m, l(bundle), l(entity), &fr.parts[0])?;
+        // And each dependency's component it needs: its base part [K2a].
+        for n in &fr.component.needs {
+            if let Some(&id) = self.foreign_types.get(&n.component) {
+                let (theirs, _, _) = self.read_type(&mut b, m, l(bundle), l(entity), id)?;
+                b.assign(has, Expr::Bin(BinOp::And, ValTy::I32, l(has), l(theirs)));
+            }
+        }
         b.ret(vec![l(has)]);
         Ok(b.finish())
     }

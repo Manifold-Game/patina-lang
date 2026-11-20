@@ -49,6 +49,9 @@ pub struct Glue<'a> {
     /// Where each dependency keys what it declares, by mod id, where that is not
     /// its id [K1].
     pub key_namespaces: BTreeMap<String, String>,
+    /// Each dependency's component by name, with its base part's type id: what a
+    /// component of the mod may need on its entity [K2a].
+    pub foreign_types: BTreeMap<String, u64>,
     /// The global the handler system keeps its bundle handle in, for calls on
     /// other entities.
     pub bundle_global: patina_ir::GlobalId,
@@ -276,6 +279,7 @@ impl<'a> Glue<'a> {
             mod_id,
             key_ns: mod_id,
             key_namespaces: BTreeMap::new(),
+            foreign_types: BTreeMap::new(),
             bundle_global,
             amounts,
             logs_refusals: false,
