@@ -855,9 +855,20 @@ owner to confirm]:
 - **`sync` and `sync(owner)` events** reach players' machines, where a client component hears
   them. They carry plain values only (no entity or player), and a client handler of one
   can't draw. No other audiences are built.
+- **`wait until c` is rechecked only when what it reads changes** when `c` reads only its
+  component's own vars and settings, locals, parameters and constants, through pure
+  operations: the task pauses with a watch on each part that holds them [built 2026-11-20
+  (lang-core-3b), on the engine's `task_watch_same_tick`]. Any other read (a call, the clock,
+  the world, another entity, a block, data, an amount or an item stack) is checked every
+  tick, and so is every `wait until` against an engine without the feature. A race stays
+  every tick: an `until` arm, `at_most:`, and a raced call that waits on a watched `wait
+  until` (the alternative keeps a call's watches across a race's passes, at a frame field
+  for each call). A change to any var kept in the watched part wakes the wait, costing a
+  recheck and never missing a change (the alternative watches each var, which the engine's
+  watches don't name). A condition over nothing that can change is checked every tick (the
+  alternative refuses it at the build).
 - **Not built yet:** waiting on an entity's event (`wait mover.arrived`, and event arms of
-  `wait first`) needs a task woken by an entity's event. `wait until` rechecked only when what
-  it reads changes needs the engine to report those changes. Both are engine asks.
+  `wait first`) needs a task woken by an entity's event, an engine ask.
 
 ## Timers
 
@@ -959,11 +970,12 @@ owner to confirm]:
   engine taking a form counted in ticks [decided under the owner's delegation,
   2026-11-15 and 2026-11-16; not built yet: an interval felt when its setting changes,
   and ticks].
-- A failed run of a block fails its batch. The engine hands a mod one tick's runs of a
-  timer (or a type's catch-ups) as one record, and a run that fails drops that record, so
-  the other cells in it don't run that tick. The failure is said in words. Each run
-  undone alone and said once with a count, as entity timers are, waits on the engine
-  [2026-11-16; not built yet].
+- A failed run of a block is undone alone. The engine hands a mod one tick's runs of a
+  timer (or a type's catch-ups) as one record; each cell runs in a nested run of its own,
+  marked with the engine's `handled-parts`, so a cell that fails is undone and named by
+  itself and the record's other cells run. The script feed says a repeated failure once,
+  with a count, as for entity timers [2026-11-16; built 2026-11-20 (blocks-1, the engine's
+  D06)].
 - Engine note: a handler that opens with a check reading only the world
   (`if !world.clock.is_night { return }`) can be checked once per type, with its timer
   paused while the check is false.
@@ -987,8 +999,9 @@ owner to confirm]:
   `world.is_empty`, `block.near`, answered from chunk data. Positions are `BlockPos` with
   `above`, `below`, `north` and the rest, and `+ offset` [B6].
 - `world.block_at(p)` gives the cell's type, through this tick's drafts; `== @kind`
-  compares types, so grass in any state is grass. Reading another block's properties is
-  not built. `world.is_empty(p)` is air through drafts, and an unloaded cell is not empty.
+  compares types, so grass in any state is grass. `world.block_at(p, as: @kind)` reads a
+  cell's properties as that type's (blocks-1, below). `world.is_empty(p)` is air through
+  drafts, and an unloaded cell is not empty.
   `block.near(@kind, within: n)` looks in the cube of side 2n+1 around the block, the block
   left out, with `n` from 1 to 16. `random(in: a..b)` gives a whole number with both ends
   in, keyed by the run's subject, the call's place, the mod and the run's draws so far, so
@@ -1047,6 +1060,43 @@ owner to confirm]:
   its type's own handlers; a block hears only events raised on its own cells
   [decided under the owner's delegation with the blocks-for-rung-11 engine spec,
   2026-11-15].
+
+How blocks-1 built these [built 2026-11-20; each call below is PROVISIONAL, owner to
+confirm]:
+- **A block's events** are `on placed(by: Player?)`, `on broken(by: Player?)` and
+  `on neighbour_changed(at: BlockPos, was: Block, now: Block, by: Player?)`, and a handler
+  names as many of the values as it wants, in order. `by` is the player who did it, found
+  by their connection when the run starts: none for the world, a mod, a creature, or a
+  player who has left since. The alternatives: an `Entity?` beside it for a creature that
+  did it, and a player who has left kept by their lasting id.
+- **A run whose event names a player acts as that player** for its edits, as `on use`
+  does, so a block placed beside a claim can't launder an edit into it. The alternative:
+  every event's run acts as the mod.
+- **In `on broken`, `block` reads as it was**, and writing one of its properties is an
+  error (P0498): its cell holds what replaced it, and the write would put the broken block
+  back. `world.set_block(block.position, …)` is an ordinary edit. The alternative: `block`
+  reads the cell as it is now.
+- **`world.can_edit(at, by: Player? = none)` gives a `bool`**, asking as the run's edits act
+  (the player who caused it, else the mod), or as `by:`. Any refusal is `false`, an
+  unloaded place included. The alternative: it gives the refusal (`EditError?`), so the
+  reason is known before the edit.
+- **`world.break_block(at, drops: bool = true) fails EditError`** gives nothing back: what
+  was there is `world.block_at` before it. The alternatives: `drops:` written every time,
+  and the broken type given back.
+- **`world.drop(stack, at: BlockPos)`** puts the stack on the ground at the place's middle,
+  in the code's world. It has no `fails`: ground that can't take it fails the run, which
+  is undone, so nothing is lost. The alternative: `fails .full`, giving the stack back.
+- **`world.block_at(p, as: @kind)`** reads the cell as that type: none where it isn't loaded
+  or holds another type. Its properties are typed by the kind's definition, the mod's own
+  or a dependency's (P0499 when neither has one, P0490 when `as:` isn't written out). The
+  value has no type a script writes, no edit goes through it, and `?.stage` isn't taken:
+  it is read through `if let` or `?? return`. The alternative: `world.block_at(p)?.stage`,
+  with `?.` reading a property of any optional.
+- **A record's cells past the engine's 8 reruns in a tick** run in the next tick. The
+  alternative: they are dropped for that tick, as the whole record was before.
+- **Not built yet:** `wait world.fill`, `Loot.roll`, `needs` on a block, timers counted in
+  ticks, an interval felt when its setting changes, and per-state looks, light and drops
+  each wait on the engine (blocks-1's asks E1-E6).
 
 ## Creatures
 
@@ -1154,6 +1204,35 @@ owner to confirm]:
   on waking (dormant counts as away, as in B5). `brain.keep_awake = true` pins one awake.
   The studio, `/ai budget` and the profiler show each hook's cost, per hook rather than
   per creature [H7].
+
+How creatures-1 built these [built 2026-11-20; each call below is PROVISIONAL, owner to
+confirm]:
+- **`brain.activity`** is an `Activity?`, a key of the brain's data (`@game:steal`), none
+  while the creature idles; **`brain.target`** is an `Entity?`, none when the activity is
+  about a place. Both read anywhere, a score included. The decided H6 writes the change
+  event's values as activities; here `on brain.activity_changed(from:, to:)`, heard through
+  `needs brain: Brain`, hands `Activity?` values, none for idle. The alternative: idle as
+  an activity of its own.
+- **`on brain.target_changed(from: Entity?, to: Entity?)`** has the shape of
+  `activity_changed`; the engine's activity and score beside it aren't handed on. No
+  decision names it. The alternative: left out, `brain.target` read when needed.
+- **`brain.keep_awake = true` is set and never read**: the prelude's `host set`. Reading it
+  is an error (P0226), and setting it is a change, so not in a score. The alternative: the
+  engine reports the pin, and scripts read it.
+- **A memory of a tick reads as how long ago it was**, on the play clock (a `time`), and is
+  remembered as how long ago (`value: 0s` is now), as the engine's memory age gives it to a
+  brain. The alternative: a moment on the play clock, a type Patina hasn't got.
+- **A memory of a list of entities** is `[Entity]`, and a list longer than its kind holds
+  fails the run in words. The alternative: the first ones the kind holds are kept.
+- **`Event([Script("name")])`** names an event a component of the creature declares, and
+  `emit` of it raises the brain's signal on the emitting entity. The event's values don't
+  reach the brain. A brain hears its own mod's events only: another mod's or a world
+  component's is P0484. The alternative: another mod's `pub event` too.
+- **`Brain.hold_look` and `Brain.pause_path` are left out** ([host-api.md](host-api.md)): a
+  script's look is `entity.look_at`, and a brain's path changes with what the brain wants,
+  never paused. The alternative: both bound.
+- **Not built yet:** `brain.style`, memories of a tag, and a score calling another entity's
+  or a trait's read-only function each wait on the engine (creatures-1's asks E1-E3).
 
 ## Input and prediction
 
