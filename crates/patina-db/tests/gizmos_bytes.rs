@@ -54,8 +54,19 @@ fn shipped(files: &[(&str, &str)]) -> i64 {
 
 /// The gates (measured + 10%, rounded down): each thing's first use and a further
 /// one, in bytes of a shipped mod, at most. Beside each, what it measured when the
-/// gates were asserted.
-const GATES: &[(&str, i64, i64)] = &[];
+/// gates were asserted (engine `42525c6d6d`, rung 18 stage 5). A further gizmo is its
+/// own settings' codec (the sandbox's, which leaves an asset's key alone), its call's
+/// loop and its code.
+const GATES: &[(&str, i64, i64)] = &[
+    // 3,799 / 1,202
+    (
+        "a gizmo (the kernel, the call's codec, its members; a further one)",
+        4_178,
+        1_322,
+    ),
+    // 3,461: the brushes' exports, shared
+    ("a gizmo beside a brush", 3_807, 0),
+];
 
 #[test]
 fn what_a_mods_gizmos_cost_in_bytes() {
