@@ -482,3 +482,44 @@ fn what_a_call_between_mods_costs_in_bytes() {
         );
     }
 }
+
+/// A `pub` component is on its mod's surface with its `pub` events, even with no
+/// `pub` function, and a dependent names it [K2e, K2b; base-lib-1]: `with Hinge` on
+/// another entity checks. Its private event and function stay with its mod.
+#[test]
+fn a_pub_component_and_its_pub_events_are_on_the_surface() {
+    let Some(backend) = backend() else { return };
+    let hinge = "pub component Hinge {
+    var open = false
+    pub event opened
+    pub event swung(by: Entity)
+    event creaked
+    fn toggle() { open = !open }
+}
+";
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/hinge.pta", hinge.to_string());
+    let b = db.build("doors", &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let surface = db.interface("doors");
+    assert_eq!(
+        surface.text,
+        "pub component Hinge {\n    pub event opened\n    pub event swung(by: Entity)\n}\n\n"
+    );
+    let user = "component Knocker {
+    var knocks = 0
+    on use(user: Entity) {
+        if let d: Entity with Hinge = user {
+            knocks += 1
+        }
+    }
+}
+";
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/knocker.pta", user.to_string());
+    db.set_interfaces(vec![surface]);
+    let b = db.build(MOD, &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+}
