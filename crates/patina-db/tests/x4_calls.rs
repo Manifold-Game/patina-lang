@@ -1073,3 +1073,225 @@ fn a_dependencys_default_fills_the_call() {
     // 7 (zigzag 14) when left out, then 2 (zigzag 4).
     assert_eq!(sent.borrow().as_slice(), [vec![14], vec![4]]);
 }
+
+/// A setting typed by a dependency's component (`let lever: Lever`) points at a
+/// placed thing carrying it: the dependent hears its event through the setting and
+/// calls its functions, and reads its `pub var`, on that thing [K2d; base-lib-4].
+#[test]
+fn a_setting_typed_by_a_dependencys_component() {
+    use patina_interp::scripted::Scripted;
+    use patina_wasm::abi::Types;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/lever.pta",
+        "pub component Lever {\n    pub var pulls = 0\n    pub event pulled()\n    pub fn pull(times: int) { pulls += times }\n}\npub component Zone {\n    pub fn size() -> int {\n        return 4\n    }\n}\n"
+            .to_string(),
+    );
+    let b = db.build("levers", &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let surface = db.interface("levers");
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/gate.pta",
+        "component Gate {\n    let lever: Lever\n    let hill: Zone\n    var heard = 0\n    on lever.pulled {\n        heard += 1\n    }\n    on use(user: Entity) {\n        lever.pull(times: 2)\n        heard += lever.pulls\n        heard += hill.size()\n    }\n}\n"
+            .to_string(),
+    );
+    db.set_interfaces(vec![surface]);
+    let b = db.build(MOD, &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let gate = b.linked.expect("the gate links");
+    let decls = declared(&backend, &gate);
+    let text = format!("{decls:?}");
+    assert!(text.contains("\"levers:lever.pulled\""), "{text}");
+    let t = Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let calls = format!("manifold:interop/calls@{v}");
+    let (call_po, _, _) = t
+        .result_payload(&t.result_of(&calls, "call").unwrap())
+        .unwrap();
+    let lever = patina_manifold::xcalls::component_type("levers", "Lever");
+    let pull = patina_manifold::xcalls::function_id("levers::Lever.pull");
+    let zone = patina_manifold::xcalls::component_type("levers", "Zone");
+    let size = patina_manifold::xcalls::function_id("levers::Zone.size");
+    let called = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    h.parts
+        .insert((2, part("gate")), default_of(&decls, "gate"));
+    // The lever is the placed thing 9 and the hill 11: the settings part's fields,
+    // zigzag 18 and 22.
+    let mut settings = default_of(&decls, "gate--settings");
+    settings[0] = 18;
+    settings[1] = 22;
+    h.parts.insert((2, part("gate--settings")), settings);
+    h.parts.insert((9, lever), Vec::new());
+    h.parts.insert((11, zone), Vec::new());
+    // A placed thing's lasting id, found: its handle, the same number here.
+    h.on("manifold:entity/entity#resolve-id", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, 1);
+        cx.u64(rp + 16, args[0].i64() as u64);
+        Ok(vec![])
+    });
+    let c = Rc::clone(&called);
+    h.on("manifold:interop/calls#call", move |cx, args| {
+        let function = args[3].i64() as u64;
+        c.borrow_mut()
+            .push((args[1].i64() as u64, args[2].i64() as u64, function == pull));
+        // `pull` gives nothing, the getter of `pulls` 5 (zigzag 10), `size` 4.
+        let reply = if function == pull {
+            vec![]
+        } else if function == size {
+            vec![8]
+        } else {
+            vec![10]
+        };
+        let rp = args[args.len() - 1].i32() as u32;
+        let at = cx.alloc(&reply);
+        cx.u8(rp, 0);
+        cx.u32(rp + call_po, at);
+        cx.u32(rp + call_po + 4, reply.len() as u32);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&gate, h);
+    run.dispatch("Gate", "use", (2, 20), (4, 40)).unwrap();
+    assert_eq!(
+        called.borrow().as_slice(),
+        [(9, lever, true), (9, lever, false), (11, zone, false)],
+        "pull, the getter, both on the placed lever; the hill's own `size`, not the \
+         prelude's Zone"
+    );
+    let gate_part = run.host().parts[&(2, part("gate"))].clone();
+    assert_eq!(gate_part, vec![18], "heard: 5 + 4");
+}
+
+/// A dependency's realm component: its event heard as `on realm.<event>`, and its
+/// `pub fn` called as `realm.<fn>(player, …)` on the realm the player is in [K7;
+/// base-lib-4].
+#[test]
+fn a_dependencys_realm_event_and_function() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/happenings.pta",
+        "pub component Happenings {\n    pub event happened(player: Player, amount: int)\n    pub fn report(player: Player, amount: int) {\n        emit happened(player, amount: amount)\n    }\n}\n"
+            .to_string(),
+    );
+    let b = db.build("stream", &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let surface = db.interface("stream");
+    let book = |body: &str| {
+        let mut db = Db::new(Arc::clone(&backend));
+        db.set_assets(assets());
+        db.set_file(
+            "scripts/book.pta",
+            format!(
+                "component Book {{\n    var heard = 0\n    on realm.happened(player: Player, amount: int) {{\n        heard += amount\n    }}\n    on use(user: Player) {{\n        {body}\n    }}\n}}\n"
+            ),
+        );
+        db.set_interfaces(vec![surface.clone()]);
+        db.build(MOD, &Default::default())
+    };
+    let b = book("realm.report(user, amount: 3)");
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let decls = declared(&backend, &b.linked.expect("the book links"));
+    let text = format!("{decls:?}");
+    assert!(text.contains("\"stream:happenings.happened\""), "{text}");
+    let b = book("realm.report(amount: 3)");
+    assert_eq!(first_error(&b).0, "P0228");
+}
+
+/// A dependency's `extend` function (base's motion shortcuts): on its surface as a
+/// signature, marked safe in predicted code when its body is; called from another
+/// mod on the caller's own value (`entity.motion.pull(…)`), in predicted code too,
+/// as a free function of its mod, the receiver first [K2c, K3; base-lib-4, Q8].
+#[test]
+fn a_dependencys_extend_function_runs_as_its_mod() {
+    use patina_interp::scripted::Scripted;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/pull.pta",
+        "pub struct Pull: Motion {\n    toward: Vec3\n    speed: speed\n\n    fn step(body: Body, input: StepInput) -> Step {\n        let to = toward - body.position\n        if to.length <= speed * input.dt {\n            return .keep(to / input.dt)\n        }\n        return .keep(to.normal * speed)\n    }\n}\n\nextend Motions {\n    pub fn pull(toward: Vec3, speed: speed, until: Until) {\n        start(Pull(toward, speed), until: until)\n    }\n}\n"
+            .to_string(),
+    );
+    let b = db.build("motions", &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let surface = db.interface("motions");
+    assert!(
+        surface.text.contains(
+            "extend Motions {\n    pub fn pull(toward: Vec3, speed: speed, until: Until) // predicted on its first\n}"
+        ),
+        "{}",
+        surface.text
+    );
+    let hook = |body: &str| {
+        let mut db = Db::new(Arc::clone(&backend));
+        db.set_assets(assets());
+        db.set_file(
+            "scripts/hook.pta",
+            format!("component Hook {{\n    let speed = 18m/s\n{body}}}\n"),
+        );
+        db.set_interfaces(vec![surface.clone()]);
+        db.build(MOD, &Default::default())
+    };
+    // In predicted code, on the presser's own body.
+    let b = hook(
+        "    predicted on press(@game:grapple) {\n        let hit = entity.aim.trace(within: 30m, hits: .blocks) ?? return\n        entity.motion.pull(toward: hit.point, speed: speed, until: .released(@game:grapple))\n    }\n",
+    );
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    // Run: a free call of `motions::Motions.pull`, the receiver (2, 20) first.
+    let b = hook(
+        "    on use(user: Entity) {\n        entity.motion.pull(toward: .up, speed: speed, until: .itself)\n    }\n",
+    );
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let linked = b.linked.expect("the hook links");
+    let decls = declared(&backend, &linked);
+    let t = patina_wasm::abi::Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let calls = format!("manifold:interop/calls@{v}");
+    let target = t.param_of(&calls, "call", "target").unwrap();
+    let free = t.case(&target, "free").unwrap();
+    let (call_po, _, _) = t
+        .result_payload(&t.result_of(&calls, "call").unwrap())
+        .unwrap();
+    let pull = patina_manifold::xcalls::function_id("motions::Motions.pull");
+    let called = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    h.parts
+        .insert((2, part("hook")), default_of(&decls, "hook"));
+    h.parts.insert(
+        (2, part("hook--settings")),
+        default_of(&decls, "hook--settings"),
+    );
+    let c = Rc::clone(&called);
+    h.on("manifold:interop/calls#call", move |cx, args| {
+        let bytes = cx.bytes(args[4], args[5]);
+        c.borrow_mut().push((
+            args[0].i32() as u32,
+            args[3].i64() as u64,
+            bytes[..2].to_vec(),
+        ));
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + call_po, 0);
+        cx.u32(rp + call_po + 4, 0);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Hook", "use", (2, 20), (4, 40)).unwrap();
+    assert_eq!(
+        called.borrow().as_slice(),
+        [(free, pull, vec![2, 20])],
+        "a free call, its receiver first"
+    );
+}

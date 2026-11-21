@@ -210,6 +210,12 @@ fn mods_without_creatures_are_what_main_builds() {
 /// for mods that offer the trait without depending on the belt: `raise-trait`'s import
 /// and the function that calls it, 718 bytes, 520 shipped. Re-set from 27,921 / 20,567.
 ///
+/// base-lib-4 (2026-11-21, K2c): a `pub fn` of an `extend` on an entity's type is a
+/// free function other mods call, declared and exported: the grapple's `extend
+/// Motions { pub fn pull }`, 481 bytes more (454 shipped); then its motion's step
+/// reads the body's gravity (E1), 38 more (38 shipped). Every other mod is byte for
+/// byte as it was (28,862 / 21,917 before).
+///
 /// Engine bulk-17 (`9d6c963cf2`, the wide handler mask, declarations v17): a handler's
 /// entity kinds sit from bit 64, not 32 (`host_kinds_wide`), so a handler mask holding an
 /// entity kind is 32 bits longer as a varint, 4 or 5 bytes by where its highest bit
@@ -218,7 +224,7 @@ fn mods_without_creatures_are_what_main_builds() {
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (37_693, 28_506)),
     ("patina-belt", (28_639, 21_087)),
-    ("patina-grapple", (28_862, 21_917)),
+    ("patina-grapple", (29_381, 22_409)),
     ("patina-towers", (74_523, 60_972)),
     ("patina-coin", (33_462, 24_931)),
     ("patina-auction", (55_092, 44_421)),

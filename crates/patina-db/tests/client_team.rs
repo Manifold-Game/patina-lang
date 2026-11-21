@@ -601,3 +601,128 @@ fn only_a_team_kind_s_code_changes_a_team_s_members() {
         "{words}"
     );
 }
+
+// ---- base-lib-4, the engine's E14: a team created from code -----------------------------
+
+/// `world.create_team(Party, in_realm_of: user)`: the engine's `teams.create-team`
+/// with the kind's key and the realm the player is in (`realm-of-player`), its new
+/// team's lasting id given back [base-lib-4, E14].
+#[test]
+fn a_team_created_from_code_is_named() {
+    let Some(backend) = backend() else { return };
+    let b = built(
+        "component Party {\n    var made = 0\n    on use(user: Player) {\n        let team = world.create_team(Party, in_realm_of: user) ?? return\n        made += 1\n    }\n}\n",
+    );
+    assert!(
+        b.diagnostics.iter().all(|d| !d.is_error()),
+        "{:?}",
+        b.diagnostics
+    );
+    let linked = b.linked.expect("the maker links");
+    let decls = declared(&backend, &linked);
+    let t = patina_wasm::abi::Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let spaces = format!("manifold:world/world-spaces@{v}");
+    let (rpo, _) = t
+        .option_payload(&t.result_of(&spaces, "realm-of-player").unwrap())
+        .unwrap();
+    let po = payload_of(&backend, "manifold:entity/teams", "create-team");
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    h.parts
+        .insert((2, part("party")), default_of(&decls, "party"));
+    // The user: player 9's body, the entity (4, 40).
+    players_mocks(&mut h, &backend, || {
+        vec![Connected {
+            peer: 9,
+            high: 1,
+            low: 2,
+            body: Some((4, 40)),
+        }]
+    });
+    h.on(
+        "manifold:world/world-spaces#realm-of-player",
+        move |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            let name = cx.alloc(b"arena");
+            cx.u8(rp, 1);
+            cx.u32(rp + rpo, name);
+            cx.u32(rp + rpo + 4, 5);
+            Ok(vec![])
+        },
+    );
+    let log = Rc::clone(&asked);
+    h.on("manifold:entity/teams#create-team", move |cx, args| {
+        // kinds (a list of one string), realm (tag, pointer, length), return area.
+        let pair = cx.bytes(args[0], Val::I32(8));
+        let word = |k: usize| i32::from_le_bytes(pair[k..k + 4].try_into().unwrap());
+        let kind = cx.text(Val::I32(word(0)), Val::I32(word(4)));
+        let realm = cx.text(args[3], args[4]);
+        log.borrow_mut()
+            .push((kind, args[1].i32(), args[2].i32(), realm));
+        let rp = args[5].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u64(rp + po, 77);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Party", "use", (2, 20), (4, 40)).unwrap();
+    assert_eq!(
+        asked.borrow().as_slice(),
+        [("game:party".to_string(), 1, 1, "arena".to_string())],
+        "one kind, the player's realm"
+    );
+    assert_eq!(run.host().parts[&(2, part("party"))], vec![2], "made: 1");
+}
+
+/// `team` in a team kind's own component: the team it is on, its entity's lasting id,
+/// which its code joins a player to; elsewhere `team` is no name [base-lib-4; the
+/// owner's Sides decision: a team's members have one owner, its kind's component].
+#[test]
+fn a_team_kinds_component_names_its_own_team() {
+    let Some(backend) = backend() else { return };
+    let b = built(
+        "component Party {\n    var joined = 0\n    on use(user: Player) {\n        team.join(user) ?? return\n        joined += 1\n    }\n}\n",
+    );
+    assert!(
+        b.diagnostics.iter().all(|d| !d.is_error()),
+        "{:?}",
+        b.diagnostics
+    );
+    let linked = b.linked.expect("the party links");
+    let decls = declared(&backend, &linked);
+    let joined = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    h.parts
+        .insert((2, part("party")), default_of(&decls, "party"));
+    players_mocks(&mut h, &backend, || {
+        vec![Connected {
+            peer: 9,
+            high: 1,
+            low: 2,
+            body: Some((4, 40)),
+        }]
+    });
+    let log = Rc::clone(&joined);
+    h.on("manifold:entity/teams#join", move |cx, args| {
+        log.borrow_mut().push(args[0].i64());
+        cx.u8(args[3].i32() as u32, 0);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Party", "use", (2, 20), (4, 40)).unwrap();
+    assert_eq!(
+        joined.borrow().as_slice(),
+        [20],
+        "its own team: the entity's lasting id"
+    );
+    assert_eq!(run.host().parts[&(2, part("party"))], vec![2], "joined: 1");
+    // In a component that is no team kind, `team` names nothing.
+    let b = built(
+        "component Gate {\n    on use(user: Player) {\n        team.join(user) ?? return\n    }\n}\n",
+    );
+    assert!(
+        b.diagnostics.iter().any(|d| d.is_error()),
+        "no `team` outside a team kind"
+    );
+}

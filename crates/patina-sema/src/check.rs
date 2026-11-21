@@ -28,7 +28,7 @@ use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
     AmountOp, Arm, BinOp, BodyKind, EventWait, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local,
     LocalId, MapAll, MapHome, MapOp, Node, Pat, Place, QueryOf, RaceArm, RangeKind, RoundMode,
-    Stmt, StrOp, Trigger, TypedBody, UnOp, VecOp, Wait, WaitKind,
+    Stmt, StrOp, Trigger, TypedBody, UnOp, VecOp, VecWith, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
 
@@ -780,6 +780,8 @@ enum MemberOf {
     TraitNames,
     /// A function of a needed component, by its index.
     Component(u16),
+    /// `v.dot(w)`, `v.without(along: w)` [K14; base-lib-4].
+    VecCall,
     /// A struct's field: its index and type.
     Field(usize, Ty),
     /// A function of a struct or of a type an `extend` added to, by its holder.
@@ -1639,6 +1641,7 @@ impl Cx<'_> {
                 | ExprKind::EnumCase(..)
                 | ExprKind::Setting(_)
                 | ExprKind::SelfEntity
+                | ExprKind::OwnTeam
                 | ExprKind::Binary(..)
                 | ExprKind::Unary(..)
                 | ExprKind::Query { .. }
@@ -5477,6 +5480,21 @@ impl Cx<'_> {
             self.unknown_name(t);
             return error_expr(range);
         }
+        // A team kind's component names the team it is on: `team` (its entity's
+        // lasting id) [base-lib-4; the owner's Sides decision: a team's members have
+        // one owner, its kind's component].
+        if t.text == "team"
+            && self.lookup("team").is_none()
+            && self.component.is_component()
+            && self.own_team_kind()
+            && let Some(ty) = self.cx.prelude.host_ty("Team")
+        {
+            return Expr {
+                kind: ExprKind::OwnTeam,
+                ty,
+                range,
+            };
+        }
         if (t.text == "entity" || t.text == "holder") && self.component.is_block() {
             let name = self.holder_name();
             self.report(diag(|| {
@@ -5635,6 +5653,13 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
+        // A setting that points at a placed thing carrying a component (`let hill:
+        // Zone`, the mod's or a dependency's): the component's function, or its `pub
+        // var` read, on that thing (`hill.only_team(Side)`) [K2d; base-lib-4].
+        // Out of line (call K): `member` is a level of every nested call on a value.
+        if let Some(ci) = self.carried_member(&receiver, n) {
+            return self.carried_call(receiver, ci, n, call, range, how);
+        }
         match self.member_of(&receiver, n, call.is_some()) {
             MemberOf::HolderFn(ci) => self.holder_call(ci, receiver, n, call, range, how),
             MemberOf::Host(member) => self.host_member(receiver, member, n, call, range, how),
@@ -5671,6 +5696,7 @@ impl Cx<'_> {
             MemberOf::Destroy => self.destroy(receiver, call.unwrap_or(&[]), range),
             MemberOf::Field(index, ty) => field_of(receiver, index, ty, range),
             MemberOf::Place => self.vec_member(receiver, n, range),
+            MemberOf::VecCall => self.vec_call(receiver, n, call.unwrap_or_default(), range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
             MemberOf::EntityComponent(ci) => remote_of(receiver, ci, range),
             MemberOf::Amount => self.amount_op(receiver, n, call, range, how),
@@ -6706,6 +6732,201 @@ impl Cx<'_> {
         error_expr(range)
     }
 
+    /// Whether this component is a team kind's: its key is a `team_kind` the data
+    /// declares (`Party` of `base:party`).
+    fn own_team_kind(&self) -> bool {
+        self.cx
+            .prelude
+            .component_keys
+            .get(&self.component.name)
+            .is_some_and(|key| self.cx.assets.has(key, "team_kind"))
+    }
+
+    /// Whether `base` is the bare word `realm`, the realm's [K7]. Out of line (call
+    /// K): `call` is a level of every nested call.
+    #[inline(never)]
+    fn names_realm(&self, base: ast::Expr<'_>) -> bool {
+        matches!(base.kind(), AK::Name(t) if t.text == crate::items::REALM) && self.bare_realm()
+    }
+
+    /// Whether `realm` is the realm's word here: no local, member or host value
+    /// takes the name.
+    fn bare_realm(&self) -> bool {
+        let r = crate::items::REALM;
+        self.lookup(r).is_none()
+            && self.component.var(r).is_none()
+            && self.component.setting(r).is_none()
+            && self.component.need(r).is_none()
+            && self.cx.prelude.global(r).is_none()
+    }
+
+    /// `realm.report(player, …)`: the function of the realm component that declares
+    /// it (the mod's, or a dependency's `pub fn`), on the carrier of the realm the
+    /// call's first argument, a player, is in [K7; base-lib-4, PROVISIONAL]. The
+    /// player is named by a name, so reading it for its realm and passing it read the
+    /// same player once each.
+    #[inline(never)]
+    fn realm_call(
+        &mut self,
+        at: TextRange,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let by: Vec<usize> = self
+            .cx
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                c.is_component()
+                    && c.func(&n.text)
+                        .is_some_and(|(_, f)| f.public || c.foreign.is_none())
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let ci = match by.as_slice() {
+            [one] => *one,
+            [] => {
+                let name = n.text.clone();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0208",
+                        n.range,
+                        format!("no realm component has a function `{name}`"),
+                    )
+                    .help(format!(
+                        "`realm.{name}(player, …)` calls `{name}` of the realm component that declares it, the mod's or a dependency's `pub fn`"
+                    ))
+                }));
+                self.args_alone(Some(args));
+                return error_expr(range);
+            }
+            many => {
+                let names: Vec<String> = many
+                    .iter()
+                    .map(|i| format!("`{}`", self.cx.components[*i].name))
+                    .collect();
+                let name = n.text.clone();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0208",
+                        n.range,
+                        format!("`realm.{name}` could be {}'s", names.join(" or ")),
+                    )
+                    .help("call it through the player's realm: `player.realm.Happenings.report(…)`")
+                }));
+                self.args_alone(Some(args));
+                return error_expr(range);
+            }
+        };
+        let first = args
+            .first()
+            .filter(|a| a.label().is_none())
+            .and_then(|a| a.value())
+            .filter(|e| matches!(e.kind(), AK::Name(_)));
+        let Some(first) = first else {
+            let name = n.text.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0228",
+                    n.range,
+                    format!(
+                        "`realm.{name}` is given the player whose realm it is first, by a name: `realm.{name}(player, …)`"
+                    ),
+                )
+            }));
+            self.args_alone(Some(args));
+            return error_expr(range);
+        };
+        let player = self.expr(first, Some(Ty::Player));
+        if player.ty.is_error() {
+            self.args_alone(Some(args));
+            return error_expr(range);
+        }
+        if player.ty != Ty::Player {
+            let what = self.a(player.ty);
+            let name = n.text.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0228",
+                    player.range,
+                    format!("`realm.{name}` is given the player whose realm it is first, but this is {what}"),
+                )
+            }));
+            self.args_alone(Some(args));
+            return error_expr(range);
+        }
+        let Some(realm) = self
+            .cx
+            .prelude
+            .member(Ty::Player, crate::items::REALM)
+            .cloned()
+        else {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0905",
+                    at,
+                    "a player's realm can't be reached on this host",
+                )
+            }));
+            self.args_alone(Some(args));
+            return error_expr(range);
+        };
+        let missing = self.missing(&realm, at);
+        let carrier = Expr {
+            kind: ExprKind::HostCall {
+                binding: realm.id,
+                receiver: Box::new(player),
+                args: Vec::new(),
+                missing,
+            },
+            ty: Ty::Entity,
+            range: at,
+        };
+        self.remote_call(Box::new(carrier), ci as u16, n, Some(args), range, how)
+    }
+
+    /// [`Self::member`] of a setting's placed thing's component: its function on that
+    /// thing, as on another entity [K2d; base-lib-4].
+    #[inline(never)]
+    fn carried_call(
+        &mut self,
+        receiver: Box<Expr>,
+        ci: u16,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let at = receiver.range;
+        let entity = Box::new(Expr {
+            kind: ExprKind::PlacedEntity(receiver),
+            ty: Ty::Entity,
+            range: at,
+        });
+        self.remote_call(entity, ci, n, call, range, how)
+    }
+
+    /// The component a setting's placed thing carries (`let hill: Zone`), when `n`
+    /// is one of its functions or a var it lets others read [K2d; base-lib-4]. A
+    /// member of the placed thing's own type (`Marker.position`) is that type's.
+    #[inline(never)]
+    fn carried_member(&self, receiver: &Expr, n: &SyntaxToken) -> Option<u16> {
+        let ExprKind::Setting(si) = receiver.kind else {
+            return None;
+        };
+        let s = &self.component.settings[si];
+        let (name, _) = s.named.as_ref().filter(|_| s.carries)?;
+        let ci = self.component_named(name)?;
+        let comp = &self.cx.components[ci];
+        let getter = crate::items::getter_name(&n.text);
+        let has = comp.func(&n.text).is_some()
+            || comp.func(&getter).is_some_and(|(_, f)| f.getter.is_some());
+        (has && self.cx.prelude.member(receiver.ty, &n.text).is_none()).then_some(ci as u16)
+    }
+
     /// The mod's component named `name` (its own or a dependency's): never a
     /// struct's or an `extend`'s functions, whose holders carry their type's name.
     fn component_named(&self, name: &str) -> Option<usize> {
@@ -7697,6 +7918,10 @@ impl Cx<'_> {
         if self.is_vec(receiver.ty) && !called {
             return MemberOf::Place;
         }
+        // A place with another: `v.dot(w)`, `v.without(along: w)` [K14].
+        if self.is_vec(receiver.ty) && called && matches!(n.text.as_str(), "dot" | "without") {
+            return MemberOf::VecCall;
+        }
         // A function an `extend` added to the receiver's type.
         if called
             && self.cx.prelude.member(receiver.ty, &n.text).is_none()
@@ -8640,6 +8865,33 @@ impl Cx<'_> {
         self.diags.push(d);
     }
 
+    /// `v.dot(w)`: a plain number; `v.without(along: w)`: `v` less its part along
+    /// `w` [K14; base-lib-4].
+    #[inline(never)]
+    fn vec_call(
+        &mut self,
+        receiver: Box<Expr>,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        let ty = receiver.ty;
+        let (op, label, out) = if n.text == "dot" {
+            (VecWith::Dot, "other", Ty::Float)
+        } else {
+            (VecWith::Without, "along", ty)
+        };
+        let mut checked = self.args_with(&n.text, &[(label.to_string(), ty)], &[None], args, range);
+        let Some(other) = checked.pop().filter(|_| checked.is_empty()) else {
+            return error_expr(range);
+        };
+        Expr {
+            kind: ExprKind::VecWith(op, receiver, Box::new(other)),
+            ty: out,
+            range,
+        }
+    }
+
     fn vec_member(&mut self, receiver: Box<Expr>, n: &SyntaxToken, range: TextRange) -> Expr {
         let dist = Ty::Distance;
         let (kind, ty) = match n.text.as_str() {
@@ -8764,8 +9016,76 @@ impl Cx<'_> {
             )
         };
         self.args_carry(&target, &checked);
+        // A dependency's `extend` function: called through the host as a free
+        // function of its mod, on the value it extends, an entity's (`entity.motion`)
+        // [K2c; base-lib-4, Q8].
+        if self.cx.components[ci].foreign.is_some() {
+            return self.foreign_extend_call(ci, target, receiver, checked, n, range);
+        }
         put_first(&mut checked, receiver);
         self.call_of(target, checked, how, range)
+    }
+
+    /// [`Self::holder_call`] of a dependency's `extend` function: a call through the
+    /// host, its receiver an entity or a type the engine keeps as one (`Motions`),
+    /// which the call carries first [K2c; base-lib-4].
+    #[inline(never)]
+    fn foreign_extend_call(
+        &mut self,
+        ci: usize,
+        target: Box<CallTarget>,
+        receiver: Box<Expr>,
+        args: Vec<Expr>,
+        n: &SyntaxToken,
+        range: TextRange,
+    ) -> Expr {
+        let module = self.cx.components[ci].foreign.clone().unwrap_or_default();
+        let target = *target;
+        let on_entity = matches!(receiver.ty, Ty::Entity)
+            || matches!(receiver.ty, Ty::Host(h) if h.repr == crate::ty::Repr::Entity);
+        let f = &self.cx.components[ci].fns[target.func];
+        let why = if f.fails.is_some() {
+            Some(
+                "it can fail, and a failing `extend` function isn't called from another mod yet"
+                    .to_string(),
+            )
+        } else if f.waits {
+            Some(
+                "it waits, and a waiting `extend` function isn't called from another mod yet"
+                    .to_string(),
+            )
+        } else if on_entity || receiver.ty.is_error() {
+            self.cx.prelude.not_callable(f)
+        } else {
+            Some("it extends a value that isn't an entity's, and only an entity's crosses as the call's own".to_string())
+        };
+        if let Some(why) = why {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0215",
+                    n.range,
+                    format!(
+                        "`{}` is `{module}`'s, and another mod can't call it in this compiler: {why}",
+                        n.text
+                    ),
+                )
+            }));
+        }
+        Expr {
+            kind: ExprKind::RemoteCall {
+                entity: receiver,
+                component: ci as u16,
+                func: target.func,
+                qualified: target.qualified,
+                args,
+                fails: target.fails,
+                // A waiting `extend` function isn't called from another mod yet: the
+                // check above refuses one.
+                waits: None,
+            },
+            ty: target.ret,
+            range,
+        }
     }
 
     /// The function `n` of holder `ci` a call names, its `self` left out of its
@@ -10287,6 +10607,11 @@ impl Cx<'_> {
             Callee::Mint(base, m) => self.mint_call(base, m, args, range),
             Callee::TypeFn(base, m) => self.type_fn(base, m, args, range, how),
             Callee::Case(base, n) => self.case_call(base, n, args, range),
+            // `realm.report(player, …)`: a realm component's function, on the realm
+            // the player is in [K7; base-lib-4].
+            Callee::Method(base, name) if self.names_realm(base) => {
+                self.realm_call(base.range(), name, args, range, how)
+            }
             Callee::Method(base, name) => {
                 if self.cell {
                     self.cell_edit_set(base, name, args, range);

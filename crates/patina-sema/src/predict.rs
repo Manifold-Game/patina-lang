@@ -538,9 +538,34 @@ impl Pass<'_> {
                 }
             }
             ExprKind::RemoteCall {
-                component, func, ..
+                entity,
+                component,
+                func,
+                args,
+                ..
             } if !w.under_with => {
                 let c = &self.components[*component as usize];
+                // A dependency's function its surface marks predictable, on this
+                // body (and given it first where it asks that): both machines run it
+                // [K3; base-lib-4].
+                let f = &c.fns[*func];
+                let first = if c.is_component() {
+                    args.first().map_or(Whose::Other, |a| whose(a, w.params))
+                } else {
+                    whose(entity, w.params)
+                };
+                let on = whose(entity, w.params);
+                let ok = c.foreign.is_some()
+                    && match f.predictable {
+                        crate::items::Predictable::No => false,
+                        crate::items::Predictable::Yes => on == Whose::Own,
+                        crate::items::Predictable::OnFirst => {
+                            on == Whose::Own && first == Whose::Own
+                        }
+                    };
+                if ok {
+                    return;
+                }
                 (w.found)(
                     Op::Remote(format!("{}.{}", c.name, c.fns[*func].name)),
                     at,
@@ -649,6 +674,15 @@ thread_local! {
     static CURRENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// What [`check`] gives: its diagnostics, each predicted handler's effects, and
+/// which of the mod's functions predicted code in another mod may call, by component
+/// and function index [K3; base-lib-4].
+pub type Checked = (
+    Vec<Diagnostic>,
+    Vec<HandlerEffects>,
+    BTreeMap<(usize, usize), crate::items::Predictable>,
+);
+
 /// One body to check.
 pub struct BodyIn<'a> {
     pub component: usize,
@@ -664,7 +698,7 @@ pub fn check(
     mod_id: &str,
     bodies: &[BodyIn<'_>],
     texts: &BTreeMap<String, String>,
-) -> (Vec<Diagnostic>, Vec<HandlerEffects>) {
+) -> Checked {
     let pass = Pass {
         components,
         prelude,
@@ -880,6 +914,26 @@ pub fn check(
         }
     }
 
+    // Which of the mod's functions predicted code in another mod may call: those
+    // whose code, closed over what it calls, does only what both machines answer,
+    // and asks the press's reaction for nothing, or only of its first parameter
+    // (an `extend`'s `self`) [K3; base-lib-4].
+    let predictable: BTreeMap<(usize, usize), crate::items::Predictable> = summaries
+        .iter()
+        .filter(|(k, s)| {
+            let (c, f) = **k;
+            s.unsafe_.is_none()
+                && s.through_trait.is_none()
+                && s.synced.is_none()
+                && s.aims.is_none()
+                && !components[c].fns[f].waits
+        })
+        .filter_map(|(k, s)| match s.on_params.as_slice() {
+            [] => Some((*k, crate::items::Predictable::Yes)),
+            [0] => Some((*k, crate::items::Predictable::OnFirst)),
+            _ => None,
+        })
+        .collect();
     let line_of = |file: &str, r: TextRange| -> u32 {
         texts
             .get(file)
@@ -1291,5 +1345,5 @@ pub fn check(
             });
         }
     }
-    (diags, effects)
+    (diags, effects, predictable)
 }

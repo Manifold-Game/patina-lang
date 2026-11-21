@@ -502,7 +502,9 @@ Limits are for each mod, each tick:
   that fails (a function that waits can't fail anyway).
 - A text crosses; so do a team or another placed thing (by its lasting id), a `T?` of
   anything that crosses (base-lib-2, K2g), and, in a call to a `pub fn`, a list or a map
-  of what crosses (each side builds its own rows; crossmod-1). Not yet: a list or a map
+  of what crosses (each side builds its own rows; crossmod-1), and a struct, an enum case
+  or a `T?` holding assets and players, as an event carries them (`until:
+  .released(@game:grapple)`, base-lib-4). Not yet: a list or a map
   of entities, a list or a map in an optional or an enum's case, a trait's value, and a
   list or a map in an event's values or a trait's call.
 - The events of a `pub` trait a dependency's component offers are heard through `needs`
@@ -526,6 +528,28 @@ Limits are for each mod, each tick:
   runs go only where the entity carries both, `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, and `on hinge.opened` hears its `pub
   event`. Client code and a block still need only their own mod's components.
+- A setting may be typed by a dependency's `pub component` (`let hill: Zone`): it
+  points at a placed thing carrying it, whose `pub event`s a handler hears (`on
+  start_button.pressed`) and whose `pub fn`s and `pub var`s are called and read on that
+  thing (`hill.holds(player)`), as on another entity (base-lib-4, K2d). A component's
+  name wins over an engine type's there too: the setting is then a placed thing whose
+  members are the component's.
+- A dependency's `extend` block's `pub fn`s are on its surface and called as the mod's
+  own are (`entity.motion.pull(…)`): through the host, as a free function of the
+  dependency, run as it, on a value an entity backs (an `Entity`, a `Player`, `Motions`),
+  which goes first in the call (base-lib-4, K2c; Q8). An `extend` of any other type
+  can't be called from another mod yet (P0215).
+- Predicted code may call a dependency's function on the presser's own body when the
+  dependency's build marks it so on its surface (`// predicted`): its code, closed over
+  what it calls, does only what both machines answer and asks the press's reaction for
+  nothing, or only of its first parameter (`// predicted on its first`: the call must
+  give the presser's own body there too). Anything else goes in `server { }` (P0836).
+  Whether the engine runs such a call on the presser's machine is engine ask E8
+  (base-lib-4, K3).
+- `realm.report(player, …)` calls `report` of the realm component that declares it, the
+  mod's own or a dependency's `pub fn`, on the realm `player` is in: the call names that
+  player first, by a name (P0228). `on realm.happened` hears a dependency's realm
+  component's `pub event` (base-lib-4, K7; PROVISIONAL).
 - `world.Mail` names a dependency's world component as `world.Waves` names the mod's
   own: its calls go through the host to the world's carrier (base-lib-3).
 - A `pub var` of a `pub` component is read by other mods (`v.Vault.visits`, or
@@ -635,6 +659,23 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 
 ## Quests
 
+- A dependency's `pub data` kind (`pub data Chapter in "quests/"` on its surface) is
+  written in the mod's own `data/` folder and checked against the dependency's surface:
+  its `pub` structs, enums and traits, and which of its own `pub` traits each `pub`
+  struct offers (K5). A field of the dependency's trait there takes the dependency's
+  offering `pub` structs and the mod's own. One of the mod's own structs is read in the
+  mod's own schema, so a trait field inside it takes only the mod's structs, and a
+  dependency's struct that one holds offers nothing there. A kind whose root struct's
+  name the mod's own type took, or that two dependencies share, isn't checked by the
+  compiler (the engine checks it at load). `data.all` reads only the mod's own kinds.
+- The mod's structs that offer a dependency's trait that a dependency's kind takes are
+  in the mod's `data_kinds.ron`, offering `<the kind's namespace>::<Trait>`, and offer
+  each of the trait's functions under the struct's offer id (the engine's
+  `calls.call-struct`): a free call with no entity, its bytes the struct as data
+  encodes it, then the arguments. A `text` field of such a struct reads its words as
+  written, as a trait value's does. The dependency's code calling them, a trait value
+  that is a dependent's struct, waits on the engine (E19: it writes such a struct in the
+  library's data with no length, so the library can't step past it).
 - A data record's trait value written in a `string` is its struct's name
   (`"{task.kind}"` is `"Collect"`); in text it is refused, since a struct's name is no
   words for players. The questbook keeps each task's count beside that name. A struct

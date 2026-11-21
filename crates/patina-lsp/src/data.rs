@@ -43,10 +43,7 @@ fn found(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<(TextRange,
         return in_screen(a, text, offset);
     }
     let under = rel.strip_prefix("data/")?;
-    let kind = a
-        .prelude
-        .data_kinds
-        .iter()
+    let kind = patina_sema::data::kinds(&a.prelude)
         .find(|k| patina_sema::data::is_entry_file(&k.dir, under))?;
     let root = a.prelude.structs.get(kind.root as usize)?;
     let node = patina_sema::data::read(text).ok()?;
@@ -410,10 +407,7 @@ pub fn completion(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<(u
         return None;
     }
     let under = rel.strip_prefix("data/")?;
-    let data_kind = a
-        .prelude
-        .data_kinds
-        .iter()
+    let data_kind = patina_sema::data::kinds(&a.prelude)
         .find(|k| patina_sema::data::is_entry_file(&k.dir, under))?;
     let root = a.prelude.structs.get(data_kind.root as usize)?.ty;
     let at = offset as usize;
@@ -464,10 +458,8 @@ pub fn completion(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<(u
                         .map(|x| x.name.clone())
                         .unwrap_or_default();
                     items.extend(
-                        a.prelude
-                            .structs
-                            .iter()
-                            .filter(|s| !s.file.is_empty() && s.traits.contains(&t))
+                        patina_sema::data::offering(&a.prelude, data_kind.origin.as_deref(), t)
+                            .into_iter()
                             .map(|s| {
                                 Item::new(
                                     s.name.clone(),

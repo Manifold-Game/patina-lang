@@ -401,6 +401,7 @@ impl Pass<'_> {
             ExprKind::Var(i) => self.b.component.vars[*i].name.clone(),
             ExprKind::Setting(i) => self.b.component.settings[*i].name.clone(),
             ExprKind::SelfEntity => "entity".into(),
+            ExprKind::OwnTeam => "team".into(),
             _ => "…".into(),
         }
     }
@@ -1879,6 +1880,13 @@ impl Pass<'_> {
                 self.read(&v, Some(e));
                 Val::Plain
             }
+            ExprKind::VecWith(_, a, b) => {
+                for x in [a, b] {
+                    let v = self.value(x);
+                    self.read(&v, Some(e));
+                }
+                Val::Plain
+            }
             ExprKind::RangeOf { from, to, step, .. } => {
                 for x in [Some(from), Some(to), step.as_ref()].into_iter().flatten() {
                     let v = self.value(x);
@@ -1944,6 +1952,7 @@ impl Pass<'_> {
             | ExprKind::Var(_)
             | ExprKind::Setting(_)
             | ExprKind::SelfEntity
+            | ExprKind::OwnTeam
             | ExprKind::DataAll { .. }
             | ExprKind::DataRevision { .. }
             | ExprKind::EmptyList

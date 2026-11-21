@@ -180,3 +180,42 @@ fn the_step_entry_reads_back_what_the_start_wrote() {
     want.push(I64(0));
     round_trip(&c, "Halt", "halt_never", want);
 }
+
+/// `v.dot(w)` and `v.without(along: w)` [K14; base-lib-4]: a tether's swing keeps the
+/// velocity across the rope and drops its part along it; a zero `w` leaves `v` whole.
+#[test]
+fn a_vec3_dotted_and_without_its_part_along_another() {
+    let c = compile(
+        "component Calc {\n    fn dotted(v: Vec3, w: Vec3) -> float {\n        return v.dot(w)\n    }\n    fn swung(v: Vec3, w: Vec3) -> Vec3 {\n        return v.without(along: w)\n    }\n}\n",
+    );
+    let mut w = World::new(&c);
+    let d = w
+        .call(
+            "Calc.dotted",
+            &[F64(1.0), F64(2.0), F64(3.0), F64(4.0), F64(-5.0), F64(6.0)],
+        )
+        .unwrap();
+    assert_eq!(d, vec![F64(12.0)], "4 - 10 + 18");
+    let s = w
+        .call(
+            "Calc.swung",
+            &[F64(3.0), F64(4.0), F64(0.0), F64(2.0), F64(0.0), F64(0.0)],
+        )
+        .unwrap();
+    assert_eq!(
+        s,
+        vec![F64(0.0), F64(4.0), F64(0.0)],
+        "its x along the rope, dropped"
+    );
+    let z = w
+        .call(
+            "Calc.swung",
+            &[F64(3.0), F64(4.0), F64(5.0), F64(0.0), F64(0.0), F64(0.0)],
+        )
+        .unwrap();
+    assert_eq!(
+        z,
+        vec![F64(3.0), F64(4.0), F64(5.0)],
+        "along nothing: all of it"
+    );
+}

@@ -126,7 +126,8 @@ fn the_grapple_links_with_its_motion() {
     assert!(has("patina.predicted.Grapple.press@game:grapple"));
     assert!(has("patina.predicted.Grapple.entity.motion.ended"));
     // `Pull.step` takes the struct's flat values: toward (three floats) and speed,
-    // after the body's seven and the step's two, and gives a `Step`: its case,
+    // after the body's seven and the step's three (its length, its number and the
+    // body's gravity, E1; base-lib-4), and gives a `Step`: its case,
     // `keep`'s velocity and `end`'s reason.
     let step = pir
         .functions
@@ -137,7 +138,7 @@ fn the_grapple_links_with_its_motion() {
     assert_eq!(
         step.params,
         vec![
-            I32, I64, I64, F64, F64, F64, F64, F64, F64, F64, F64, F64, F64, I32, F64, I64
+            I32, I64, I64, F64, F64, F64, F64, F64, F64, F64, F64, F64, F64, I32, F64, I64, F64
         ]
     );
     assert_eq!(step.results, vec![I32, F64, F64, F64, I32]);
@@ -414,9 +415,12 @@ fn the_cost_of_a_motion_in_code() {
     // at a time, then four (criterion 4's C04), 83 bytes, all of it core.
     // Engine bulk-16 (25,714 and 14,628 before): bulk-16's declarations end with `item_scopes` (an item component's handler scopes, added to
     // v16 in place), which a mod with none writes as an empty list: one byte, in the core.
+    // base-lib-4 (25,715 and 14,629 before, K2c): `pub fn pull` of `extend Motions`
+    // is a free function a dependent calls, its entry and declaration, 435 bytes;
+    // then the step reads the body's gravity (E1), 38 more.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (25_715, 14_629),
+        (26_188, 15_102),
         "the grapple"
     );
     let s1 = sizes(&one.core);

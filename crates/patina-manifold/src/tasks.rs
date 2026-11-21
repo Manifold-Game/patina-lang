@@ -1298,15 +1298,18 @@ impl Glue<'_> {
             .copied()
             .filter(|v| self.resolved.team_events.contains(v))
             .collect();
-        // A player joined: a realm component (one the mod's data lists for a
-        // realm's scope) hears it on the carrier of the realm the player is in,
-        // the rest on the world's [O8; rung 13].
+        // A player joined: heard on the carrier of the realm the player is in and
+        // on the world's, by whichever carries the component (each dispatch looks).
+        // Another mod's data may list a component for either scope (a game lists
+        // base's questbook for its realm), so only a component the mod's own data
+        // lists for a realm's scope skips the world's [O8; rung 13; base-lib-4].
         let joined_variant = schemas
             .variant("HostEvent", "PlayerJoined")
             .ok()
             .map(|v| v.index);
-        let in_realm = |d: &WorldDispatch<'_>| {
-            Some(d.variant) == joined_variant
+        let in_realm = |d: &WorldDispatch<'_>| Some(d.variant) == joined_variant;
+        let realm_only = |d: &WorldDispatch<'_>| {
+            in_realm(d)
                 && self
                     .realm_listed
                     .contains(&crate::decls::snake(&frames[d.component].component.name))
@@ -1316,7 +1319,7 @@ impl Glue<'_> {
             Some(d.variant) != entered
                 && !teams.contains(&d.variant)
                 && !suns.contains(&d.variant)
-                && !in_realm(d)
+                && !realm_only(d)
         });
         if !teams.is_empty() || realm_joined {
             out.push(self.realm_carrier_fn(m)?);
@@ -1592,7 +1595,7 @@ impl Glue<'_> {
                                     for d in dispatches.iter().filter(|d| {
                                         Some(d.variant) != entered
                                             && !teams.contains(&d.variant)
-                                            && !in_realm(d)
+                                            && !realm_only(d)
                                     }) {
                                         let is = b.bin32(BinOp::Eq, l(tag), i32c(d.variant as i32));
                                         b.if_(l(is), |b| {

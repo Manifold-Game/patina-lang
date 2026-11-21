@@ -883,6 +883,8 @@ const EDIT_WORDS: [(&str, &str); 7] = [
 pub const POSITION: &str = "patina.block.position";
 /// `(x, y, z) -> Block?`: the type at a place, through this tick's drafts [B6].
 pub const BLOCK_AT: &str = "patina.world.block_at";
+/// `(value) -> (key, len)`: a block value's type's key [base-lib-4, E16].
+pub const BLOCK_KEY: &str = "patina.world.block_key";
 /// `(x, y, z) -> bool`: whether a place holds nothing (air) [B6].
 pub const IS_EMPTY: &str = "patina.world.is_empty";
 /// `(x, y, z, key, len) -> (found, value)`: the cell's value when it holds a
@@ -1048,6 +1050,43 @@ impl Glue<'_> {
         let p = b.load(MemTy::I32, l(kp), kpo + some_po);
         let n = b.load(MemTy::I32, l(kp), kpo + some_po + 4);
         b.ret(vec![i32c(1), l(p), l(n)]);
+        Ok(b.finish())
+    }
+
+    /// [`BLOCK_KEY`]: a block value's type (`block-values.type-of`) and its key
+    /// (`entity.asset-key` under `manifold:block`): what a body's placed or broken
+    /// block is named by [base-lib-4, E16].
+    pub fn block_key_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+        let (asset_key, key_sig) = self.import(m, &entity_if, "asset-key")?;
+        let key_ret = self.types.result_of(&entity_if, "asset-key")?;
+        let (kpo, kok, _) = self.types.result_payload(&key_ret)?;
+        let (some_po, _) = self
+            .types
+            .option_payload(&kok.ok_or("asset-key gives nothing")?)?;
+        let (reg, reg_len) = Self::text(m, BLOCK_REGISTRY);
+        let (lacks, lacks_len) = Self::text(m, "the game has no key for the block");
+        let mut b = FnBuilder::new(BLOCK_KEY, vec![ValTy::I32], vec![ValTy::I32, ValTy::I32]);
+        let value = b.param(0);
+        let (tp, tpo) = self.value_call(m, &mut b, "type-of", vec![l(value)], "type")?;
+        let ty = b.load(MemTy::I32, l(tp), tpo);
+        let kp = Self::alloc(&mut b, self.types.size(&key_ret).max(16), 8);
+        let args = vec![reg, reg_len, l(ty), l(kp)];
+        self.checked_read(&key_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: asset_key,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &key_ret, kp, "the block's type was not named")?;
+        let some = b.load(MemTy::U8, l(kp), kpo);
+        let missing = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(missing), |b| {
+            b.call_fn(FAIL_HERE, vec![lacks.clone(), lacks_len.clone()], &[]);
+        });
+        let p = b.load(MemTy::I32, l(kp), kpo + some_po);
+        let n = b.load(MemTy::I32, l(kp), kpo + some_po + 4);
+        b.ret(vec![l(p), l(n)]);
         Ok(b.finish())
     }
 

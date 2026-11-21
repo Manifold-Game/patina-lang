@@ -2779,10 +2779,13 @@ impl Lw<'_> {
             TK::CaseValue { .. } => self.expr_case_value(e),
             TK::ToTrait { .. } => self.expr_to_trait(e),
             TK::VecOp(..) => self.expr_vec_op(e),
+            TK::VecWith(..) => self.expr_vec_with(e),
             TK::Local(..) => self.expr_local(e),
             TK::Var(i) => self.expr_var(*i),
             TK::Setting(i) => self.expr_setting(*i),
             TK::SelfEntity => vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)],
+            // A team is its entity by lasting id [base-lib-4].
+            TK::OwnTeam => vec![Operand::Local(SELF_ID)],
             TK::Need(_) => vec![],
             // Client code's read of a needed component's var: client components are
             // not built yet (the build refuses them before lowering), so this never
@@ -4784,6 +4787,69 @@ impl Lw<'_> {
             ),
         );
         vec![Operand::Data(d), Operand::I32(len), Operand::Local(buf), n]
+    }
+
+    /// `v.dot(w)` and `v.without(along: w)`, each value read once [K14; base-lib-4].
+    fn expr_vec_with(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::VecWith(op, a, b) = &e.kind else {
+            unreachable!("`expr_vec_with` lowers its own kind")
+        };
+        let v = self.expr(a);
+        let w = self.expr(b);
+        let mul = |s: &mut Self, x: &Operand, y: &Operand| {
+            s.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Mul, ValTy::F64, x.clone(), y.clone()),
+            )
+        };
+        let add = |s: &mut Self, x: Operand, y: Operand| {
+            s.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, x, y))
+        };
+        let dot = |s: &mut Self, x: &[Operand], y: &[Operand]| {
+            let (p0, p1, p2) = (
+                mul(s, &x[0], &y[0]),
+                mul(s, &x[1], &y[1]),
+                mul(s, &x[2], &y[2]),
+            );
+            let s01 = add(s, p0, p1);
+            add(s, s01, p2)
+        };
+        match op {
+            patina_sema::thir::VecWith::Dot => vec![dot(self, &v[..], &w[..])],
+            patina_sema::thir::VecWith::Without => {
+                // v - w * (v.w / w.w); all of v when w is zero.
+                let vw = dot(self, &v[..], &w[..]);
+                let ww = dot(self, &w[..], &w[..]);
+                let zero = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::F64, ww.clone(), Operand::F64(0)),
+                );
+                let outs: Vec<Local> = (0..3).map(|_| self.temp(ValTy::F64)).collect();
+                let then = outs
+                    .iter()
+                    .zip(&v)
+                    .map(|(o, c)| Inst::Set(*o, Expr::Op(c.clone())))
+                    .collect();
+                let k = self.temp(ValTy::F64);
+                let mut otherwise = vec![Inst::Set(
+                    k,
+                    Expr::Bin(BinOp::DivS, ValTy::F64, vw.clone(), ww.clone()),
+                )];
+                for (i, o) in outs.iter().enumerate() {
+                    let part = self.temp(ValTy::F64);
+                    otherwise.push(Inst::Set(
+                        part,
+                        Expr::Bin(BinOp::Mul, ValTy::F64, w[i].clone(), Operand::Local(k)),
+                    ));
+                    otherwise.push(Inst::Set(
+                        *o,
+                        Expr::Bin(BinOp::Sub, ValTy::F64, v[i].clone(), Operand::Local(part)),
+                    ));
+                }
+                self.emit_if(zero, then, otherwise);
+                outs.into_iter().map(Operand::Local).collect()
+            }
+        }
     }
 
     fn expr_vec_op(&mut self, e: &TE) -> Vec<Operand> {

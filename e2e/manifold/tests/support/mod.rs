@@ -841,3 +841,21 @@ pub fn set_setting(
         "the setting is applied: {result}"
     );
 }
+
+/// The default realm's carrier.
+pub fn realm_carrier(server: &mut manifold_mod_test::Server) -> u64 {
+    server
+        .with_world(|world| {
+            world
+                .hecs_ref()
+                .query::<&manifold_ecs::Tracked<manifold_engine::scope_carrier::ScopeCarrier>>()
+                .iter()
+                .find(|(_, c)| {
+                    c.get().0
+                        == manifold_engine::scope_carrier::Scope::Realm("manifold:default".into())
+                })
+                .map(|(e, _)| manifold_ecs::Entity(e).to_bits())
+        })
+        .unwrap()
+        .expect("the default realm has a carrier")
+}

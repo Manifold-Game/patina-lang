@@ -308,7 +308,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Player.allied` | left out | Which teams are allied is the team kinds' data; no decision asks it of a script. PROVISIONAL, reach-1. |
 | `Player.teams` | left out | Every team of any kind: no decision asks it. `player.teams(Party)` (M6) is `Player.teams_of_kind`, bound (client-team). |
 | `Reaction.has_tag`, `set_tag` | waits | Predicted code may change tags on its own body (P3, dec:1261-1262), but no decision spells setting a tag; `entity.has_tag` reads one through `Entity.has_tag`. |
-| `Team.create` | waits | A team made from a script (M6): `create` gives nothing and no script hears `Team.created`, so the code that made a team could never name it; it waits on a decision on who hears a team made (client-team). `join`, `leave` and `disband` are bound. |
 | `World.info`, `send_entity`, `send_player`, `open`, `reopen`, `close`, `of_kind` | waits | Worlds opened at runtime and reached through `experience.worlds(kind)` (O8, dec:109-113): experience components aren't built. |
 | `World.downtime` | left out | How long the server was off is `now()` against a kept `Moment` (dec:477-485); code that was away is handed `away:` in `on catch_up`. PROVISIONAL, reach-1. |
 | `World.seed` | left out | Randomness is `random`, seeded by the engine (dec:962-963); predicted code never sees the terrain seed (dec:1359-1360). |
@@ -322,7 +321,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 |---|---|---|
 | `Block.timer` | left out | A block's `on every` hears `timer_runs`, its whole-id shape. |
 | `Entity.ability_started`, `ability_ended` | left out | Abilities are the engine's verbs, declared in data; no decision hears one from a script. PROVISIONAL, reach-1. |
-| `Entity.block_broken`, `block_placed`, `crafted` | waits | A body's player broke or placed a block, or crafted (base-lib-4's ask E16, in the engine since bulk-15 `a4e4da8646`): not bound yet; each needs a prelude event, a binding and its record's decoder, as `killed` has (base-lib-4's report). |
 | `Entity.block_hit` | left out | No decision hears a hit stopping on a block. PROVISIONAL, reach-1. |
 | `Entity.hit_region` | waits | Which region of a body a hit struck: the base library's `Health` (criterion 3) once it tells hits apart. `Entity.died`, `damaged` and `healed` are bound as the `Vitals` host part's events (base-lib-2), which `Health` re-raises (`on health.died(by:)`, dec:146-150); a plain `on died` is no event (T7). |
 | `Entity.despawned` | left out | A despawned entity drops out of every list and var on its own (dec:701-702); no decision has a component hear its own end. PROVISIONAL, reach-1. |

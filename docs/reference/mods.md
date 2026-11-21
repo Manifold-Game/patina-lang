@@ -77,7 +77,10 @@ structs, amounts and `pub var`s. A public signature must be public all the way d
   called where the caller may wait, and the caller waits with it as one task: the
   callee's body runs in a task of its own mod, from the next tick, and the caller resumes
   with what it gave back. `start`ing one, or racing one in `wait first`, isn't built.
-- **Data.** Data files may build a dependency's `pub` structs by name; its keys stay
+- **Data.** Data files may build a dependency's `pub` structs by name, and the mod writes
+  files of a dependency's `pub data` kind in its own `data/` folder, where a field of the
+  dependency's trait takes the mod's own structs that offer it too
+  ([Data files](components-and-data.md#data-files)); its keys stay
   addressable, and its models' sockets are sockets a script names
   (`entity.socket(@base:hand_r)`, base-humanoid's hand).
 

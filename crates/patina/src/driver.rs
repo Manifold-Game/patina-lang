@@ -701,17 +701,17 @@ impl Session {
                     }
                 }
             }
-            // Its screens, `@<mod>:<stem>` of `assets/ui/screens/<stem>.ui.ron`, and
-            // what each is about [C5; items-screens-1].
+            // Its screens, `@<namespace>:<stem>` of `assets/ui/screens/<stem>.ui.ron`
+            // (its `mod.toml`'s namespace, else its id: the engine's key, E17;
+            // base-lib-4), and what each is about [C5; items-screens-1].
             let screens = reads.walk(&dir.join("assets").join("ui").join("screens"), ".ui.ron");
             if !screens.is_empty() {
-                let owner = if k == 0 {
-                    Some(self.m.id.clone())
-                } else {
-                    match reads.text(&dir.join("mod.toml")) {
-                        Ok(Text::Utf8(text)) => package_of_mod_toml(&text).0,
-                        _ => None,
+                let owner = match reads.text(&dir.join("mod.toml")) {
+                    Ok(Text::Utf8(text)) => {
+                        namespace_of_mod_toml(&text).or_else(|| package_of_mod_toml(&text).0)
                     }
+                    _ if k == 0 => Some(self.m.id.clone()),
+                    _ => None,
                 };
                 for p in screens.iter().filter(|_| owner.is_some()) {
                     let Ok(Text::Utf8(text)) = reads.text(p) else {
