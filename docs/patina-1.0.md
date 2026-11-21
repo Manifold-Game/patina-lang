@@ -36,7 +36,9 @@ the slice already records. Batch K (`batch/2026-11-20k`: generics per type, worl
 base-lib-3, against bulk-14 `cf51a64ea5` and base `c9614c4`) and batch L
 (`batch/2026-11-21l`: criterion 7's docs, crossmod-1, blocks-e6 and client-team, against
 bulk-14 and base `7141be0`, which is `c9614c4` with base-items' component rebuilt for
-crossmod-1's failing calls) did the same.
+crossmod-1's failing calls) did the same, and so did batch M (`batch/2026-11-21m`:
+cost-items, criterion-4 and screens-text-1, against bulk-15 `a4e4da8646` and base
+`7141be0`).
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -49,15 +51,15 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 6 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
+| 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 5 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 123 of 160 members reached (77%), 24 left out, 13 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; 5 of 5 resources read (batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: a team made from a script, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`7141be0`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 7 of 12 example folders still build on stand-in scripts and prelude stand-ins | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
-| 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L) | the studio connection |
+| 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L); a block's screen opened `on: block`, hovered as `open_screen` (batch M) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (351 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 151 items: 92 done, 59 not (30 of them under criterion 1).
+The checklist below holds 153 items: 95 done, 58 not (29 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -117,8 +119,14 @@ delegation") aren't in the 91.
   with any struct offering it (I4), a copy per struct type (generics per type `a2ebeda`,
   batch K); which traits are things decided by the owner, 2026-11-20, accepting the
   provisional call.
-- [ ] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
-  dec:230-231, 1726-1728). lim:220-221.
+- [x] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
+  dec:230-231, 1726-1728). lim:220-221. screens-text-1 `fd34c31` (batch M): a text is the
+  engine's message, a key (a hash of its words) and its arguments, translated and
+  formatted on each reader's machine, with the catalog the build writes; floats and
+  times in text; `Item.name` for the reader; an enum case's name translated. A quest's
+  title and a text setting are `text` shown as written (next item).
+- [ ] A data file's text (a quest's title) and a text setting keyed for translation, which
+  needs the data files' words in the link step (screens-text-1's follow-up).
 - [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9): UTC date
   and time for every reader until text is formatted per reader (C11); a setting is `Moment?`.
 - [x] Optional component vars of any type, not only tasks and enums (dec:245-256).
@@ -166,9 +174,15 @@ delegation") aren't in the 91.
   already (`patina-manifold/src/screens.rs`). items-screens-1 `6301c67` (batch H): a
   player's, a team's and the world's, `me.open_screen` in client code, the close heard on
   what the screen is about; a block's screen is decided (below).
-- [ ] A screen about a block opened from a script, `on:` the block (decided 2026-11-20;
+- [x] A screen about a block opened from a script, `on:` the block (decided 2026-11-20;
   P0869 refuses it). The engine takes a block cell as a screen's subject
   (`ui/screens.wit` `screen-subject.block`, `screens_port.rs:42`): the compiler's half.
+  screens-text-1 `272d8e0` (batch M): from the block's own code, the document's
+  `Block(with:)` checked against the mod's block components, its `sync` component shown;
+  the close doesn't reach the block yet (engine ask E3).
+- [ ] A live countdown on a screen: a `Moment` var the screen shows as time left, redrawn
+  from the client's clock (decided by screens-text-1; the engine's ask E4, then the
+  screen check's half). In text, a `time` is a span for the reader (built).
 - [x] Client code beyond drawing: `requests.send`, `me.open_screen`, Local actions,
   sounds, local effects, camera shake, HUD values, `draw.text`, colours and widths (P6,
   dec:1148-1155, 1185-1188). FL C22, lim:316-346. items-screens-1 `117214e`, `6301c67`
@@ -321,7 +335,8 @@ delegation") aren't in the 91.
 - [x] Screens whose subject is a block. Decided from the code (`docs/criterion-7`): the
   block's own, opened by the engine on use, and by a script `on:` the block (not built,
   under Screens above); the engine's screen subject already takes a block cell.
-- [ ] Countdowns on screen.
+- [x] Countdowns on screen. Decided by screens-text-1 (batch M): the data is a `Moment`
+  var and its look the screen's (asked, E4, under Screens above); in text a span.
 - [ ] A `pub fn` that limits which mods may call it.
 - [x] What `on settings_changed` hands its handler: `why: SettingsChange` (lang-core-3
   I8, batch E; decided by the owner, 2026-11-20).
