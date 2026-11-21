@@ -870,6 +870,23 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   to come (P0726). A roll gives at most 64 stacks; it needs `item.give`. Two rolls in
   one tick at one call's place draw apart, and the roll has no entity, luck or block
   of its own: a table's conditions on those don't hold.
+- **`wait world.fill(area, with: @kind)`** fills an `Area` with a block's type's
+  default value over ticks, as `set_block` acts (the player who caused the run,
+  else the mod), in the run's world, and gives how many cells changed. It is only
+  waited (P0824), and its failure is handled where it stands: `?? value`,
+  `?? return`, or a `match` whose arms don't wait, its success named with its type
+  (`n: int => { … }`; P0703, P0811). `try` can't pass
+  it up: a function that waits can't fail (P0807). `refused(reason)` carries the
+  engine's words (`protected`'s own, else the case and its code: `other:
+  too-large`, `not-permitted: build.edit`); a refusal at the call doesn't pause.
+  At most 32,768 cells, every chunk loaded, and 64 of a mod's fills at once. It
+  needs `world_fill` and `task_event_waits` from the engine.
+- **An `Area` is a box only**, `Area.box(a, to: b)`, either corner first. A
+  `match` over one needs `else` (P0715): shapes come as cases. It is made, handed
+  to functions and matched; a var can't keep one yet (P0407), and `==` doesn't
+  compare two (P0903). A script has a
+  `BlockPos` only in a block's code or a block event; an entity's code can't name
+  one yet, so it can't fill.
 - **A block's other settings are its kind's**, read when its code runs, so a change
   to them in data reaches the code without building the mod again.
 - **A failed run of a block** is undone alone: each cell of a timer's runs (or of a

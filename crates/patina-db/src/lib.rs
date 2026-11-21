@@ -1930,7 +1930,7 @@ impl Db {
                     && let ExprKind::Wait(w) = &e.kind
                 {
                     found |= match &w.kind {
-                        WaitKind::Event(_) => true,
+                        WaitKind::Event(_) | WaitKind::Fill(_) => true,
                         WaitKind::First(arms) => {
                             arms.iter().any(|a| matches!(a.trigger, Trigger::Event(_)))
                         }

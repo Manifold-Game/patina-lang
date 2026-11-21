@@ -1065,6 +1065,11 @@ pub(crate) fn host_sig(
             if let Some(e) = m.fails {
                 s.push_str(&format!(" fails {}", e.name(cx)));
             }
+            // A fill is only waited, as a function that waits is marked [M2;
+            // world-fill].
+            if m.target.as_deref() == Some(patina_sema::check::WORLD_FILL) {
+                s.push_str("  // waits: `wait world.fill(…)`");
+            }
             s
         }
     }

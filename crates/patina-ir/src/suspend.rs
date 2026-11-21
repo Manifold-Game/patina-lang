@@ -85,6 +85,8 @@ pub enum Hidden {
     EventDue(u32),
     /// A `wait first`'s event arm `a` about an entity value: its lasting id.
     RaceEventOn(u32, u32),
+    /// A fill waited for: the engine's job id [B6; world-fill].
+    FillJob(u32),
 }
 
 /// The compiler-made values every body has, waiting or not.
@@ -336,6 +338,12 @@ fn first_site_in(stmts: &[Stmt]) -> Option<TextRange> {
     found.get()
 }
 
+/// Whether `e` is `wait world.fill(…)`, whose failure is handled where it stands
+/// (`??`, `match`) [world-fill].
+pub fn is_fill_wait(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)))
+}
+
 /// Where a wait may stand: at the top of a statement (`wait 1s`, `count_down()`,
 /// `let x = wait first {…}`, `total += slow()`, `return slow()`), in a block, or
 /// at the top of an arm of a `match` or a `wait first` that is itself at the top of
@@ -351,7 +359,17 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
     // `e` is at a statement's top (or is the value of an arm that is).
     fn top(e: &Expr) -> Option<TextRange> {
         match &e.kind {
+            // A fill's `??` or `match` [world-fill]: out of line, so this frame stays
+            // what a level of nesting costs (call K).
+            ExprKind::OrElse { value: x, .. }
+            | ExprKind::OrExit { value: x, .. }
+            | ExprKind::Match { scrutinee: x, .. }
+                if is_fill_wait(x) =>
+            {
+                fill_top(e)
+            }
             ExprKind::Wait(w) => match &w.kind {
+                WaitKind::Fill(_) => fill_top(e),
                 WaitKind::Time(x) | WaitKind::Until(x) => first_site(x),
                 WaitKind::Event(ev) => ev.on.iter().chain(&ev.limit).find_map(first_site),
                 WaitKind::First(arms) => arms.iter().find_map(|a| {
@@ -380,6 +398,31 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
             // Anything else holds no wait at all: not in an operand, and not in a
             // block of its own (a value `if`'s branches, the way out of a `??`).
             _ => first_site(e),
+        }
+    }
+    // `wait world.fill(…)`, at the top, its area and block worked out with no wait;
+    // `?? d` and `?? return` after it with none of their own; a `match` over it
+    // whose arms don't wait [world-fill].
+    #[inline(never)]
+    fn fill_top(e: &Expr) -> Option<TextRange> {
+        match &e.kind {
+            ExprKind::OrElse { value, default } => top(value).or_else(|| first_site(default)),
+            ExprKind::OrExit { value, exit } => {
+                top(value).or_else(|| misplaced_site(std::slice::from_ref(&**exit)))
+            }
+            ExprKind::Match { scrutinee, arms } => top(scrutinee).or_else(|| {
+                arms.iter().find_map(|a| {
+                    first_site_in(&a.stmts).or_else(|| a.value.as_ref().and_then(first_site))
+                })
+            }),
+            ExprKind::Wait(w) => match &w.kind {
+                WaitKind::Fill(call) => match &call.kind {
+                    ExprKind::HostCall { args, .. } => args.iter().find_map(first_site),
+                    _ => first_site(call),
+                },
+                _ => None,
+            },
+            _ => None,
         }
     }
     for s in stmts {
@@ -542,6 +585,18 @@ impl Walk<'_> {
         if let Some(i) = self.open_loops.pop() {
             self.loops[i].1 = p;
         }
+    }
+
+    /// `wait world.fill(…)`: its area and block worked out when the fill starts, and
+    /// the job it gives kept [world-fill]. Out of line (call K).
+    #[inline(never)]
+    fn fill_site(&mut self, call: &Expr, name: &str, range: TextRange) {
+        self.expr(call);
+        self.site(
+            name.to_string(),
+            range,
+            vec![Live::Hidden(Hidden::FillJob(range.start))],
+        );
     }
 
     fn site(&mut self, name: String, range: TextRange, extra: Vec<Live>) {
@@ -757,6 +812,7 @@ impl Walk<'_> {
                     self.expr(x);
                     self.site(w.site.clone(), e.range, Vec::new());
                 }
+                WaitKind::Fill(call) => self.fill_site(call, &w.site, e.range),
                 WaitKind::Event(ev) => {
                     // Worked out when the wait starts and kept: the entity's lasting
                     // id and when the limit runs out.
@@ -1033,6 +1089,7 @@ pub fn analyze(body: &TypedBody, names: &Names) -> Analysis {
                 Live::Hidden(Hidden::EventOn(_)) => "event:on;".to_string(),
                 Live::Hidden(Hidden::EventDue(_)) => "event:due;".to_string(),
                 Live::Hidden(Hidden::RaceEventOn(_, a)) => format!("race event {a}:on;"),
+                Live::Hidden(Hidden::FillJob(_)) => "fill:job;".to_string(),
             };
             h = fnv1a(text.as_bytes(), h);
         }

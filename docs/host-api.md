@@ -28,7 +28,8 @@ already reached most of it, and the script-host-access layer (engine spec
 | `Entity.look_at`, part turns (the door's hinge), `Entity.socket` | ops `Face`, `TurnPart`; `model-pose.frame-of` |
 | `World.players` (all), what a player aims at | `entity.players`, `entity.aim-of` |
 | Server `on press` and `on release` (not predicted) | bridged resource `manifold:played_input_view` |
-| `World.block_at` (committed state), `World.fill` | `block-read.get-block`; `block-transaction.submit` |
+| `World.block_at` (committed state) | `block-read.get-block` |
+| `wait world.fill(area, with:)` | `world-edit.fill`; `tasks.pause-on` on its job until `World.fill_done` |
 | Rays against physics bodies | `physics.raycast`, `shape-cast`, `overlap` |
 | `Player.receive`, `Container.put`, count | `containers.submit`, `containers.count` |
 | `play_sound` from the server | `sound-events.emit` |
@@ -249,6 +250,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Screen.open`, `open_for`, `open_local`, `close`, `close_local`, `is_open` | `player.open_screen(@s, on:)`, `team.open_screen`, `world.open_screen` (`open_for`), `me.open_screen` and `me.close_screen` in client code (`open_local`, `close_local`), `close_screen`, `has_screen_open` [C5; items-screens-1]. |
 | `Team.members` | `entity.players` on a team's entity [M6]. |
 | `World.block_at`, `set_block`, `break_block`, `can_edit`, `count_near` | `world.block_at`, `is_empty`, `set_block`, `break_block`, `can_edit`, `block.near` [B6]. |
+| `World.fill` | `wait world.fill(area, with: @kind)`: the area's box filled over ticks, the task paused on the job until `World.fill_done`, given the count changed or failing `FillError` [B6; world-fill]. |
 | `World.component_at`, `set_component` | A block's `needs`: the component's record on the cell, read when a run starts and written back when it changed [B3; blocks-1b]. |
 | `World.now`, `tick`, `tick_rate`, `sun`, `random` | `now()`, `wait`, `on every`, `world.clock`, `random` [A8, T5]. |
 | `World.player_by_id`, `player_by_peer`, `player_of` | A player kept across a `wait`, or handed by an event (feature `player_lookup`). |
@@ -298,7 +300,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Player.teams_of_kind` | waits | `player.teams(Party)` (M6): a player's teams of one kind, through the run's own joins and leaves; in the engine since bulk-12 (reach-1's ask E2), not bound yet. |
 | `Reaction.has_tag`, `set_tag` | waits | Predicted code may change tags on its own body (P3, dec:1261-1262), but no decision spells setting a tag; `entity.has_tag` reads one through `Entity.has_tag`. |
 | `Team.create`, `join`, `leave`, `disband` | waits | Changing teams from a team kind's code (M6, dec:384-394): the engine reads a run's own team changes back since bulk-12 (reach-1's ask E1, `team_drafts_read_back`); the compiler doesn't bind them yet. |
-| `World.fill` | waits | `wait world.fill(area, with:)` (B6): a box filled over ticks, a task waiting on its job (`World.fill_done`); in the engine since bulk-12 (blocks-1's ask E1, `world_fill`); the compiler's half isn't built (batch J's report). |
 | `World.info`, `send_entity`, `send_player`, `open`, `reopen`, `close`, `of_kind` | waits | Worlds opened at runtime and reached through `experience.worlds(kind)` (O8, dec:109-113): experience components aren't built. |
 | `World.downtime` | left out | How long the server was off is `now()` against a kept `Moment` (dec:477-485); code that was away is handed `away:` in `on catch_up`. PROVISIONAL, reach-1. |
 | `World.seed` | left out | Randomness is `random`, seeded by the engine (dec:962-963); predicted code never sees the terrain seed (dec:1359-1360). |

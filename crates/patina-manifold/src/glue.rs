@@ -68,6 +68,9 @@ pub struct Glue<'a> {
     /// fields ([`crate::event_waits`]), and a pause with events is `pause-on`. A
     /// mod with none has the code it always had.
     pub events: bool,
+    /// Code of the mod waits for a fill (`wait world.fill`): a woken `FillDone` is
+    /// kept by its job [world-fill]. A mod with none has the code it always had.
+    pub fills: bool,
     /// The mod's components its data lists for a realm's scope, by their snake
     /// names: they hear `player_joined` on the player's realm's carrier [O8].
     pub realm_listed: BTreeSet<String>,
@@ -335,6 +338,7 @@ impl<'a> Glue<'a> {
             logs_refusals: false,
             watches: false,
             events: false,
+            fills: false,
             realm_listed: BTreeSet::new(),
             pred_global: bundle_global,
             part_states: false,
