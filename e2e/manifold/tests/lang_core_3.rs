@@ -446,7 +446,7 @@ fn a_wait_until_is_rechecked_only_when_what_it_reads_changes() {
 // ---- I7: a `sync` event heard by client code on a player's machine -----------------
 
 mod synced {
-    use super::support::{self, Session, copy_sources, player_pack, repo};
+    use super::support::{self, Session, copy_sources, player_pack};
     use manifold_client_state::overlay::protocol::FrameShape;
     use manifold_mod_test::{
         ModTest, Presser, PresserOptions, ServeOptions, Server, Viewer, ViewerOptions,
