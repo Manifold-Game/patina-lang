@@ -192,6 +192,8 @@ pub struct PressRun<'a> {
     pub reach: Vec<usize>,
     pub key: String,
     pub release: bool,
+    /// What its body touches, as [`FrameRun::access`] (criterion 4's C07; batch M).
+    pub access: Option<&'a patina_sema::access::Access>,
 }
 
 /// The client system that runs client code's presses and releases: a `ClientTick`
@@ -2126,7 +2128,7 @@ impl Glue<'_> {
                             Err(e) => failure = Err(e),
                         }
                     }
-                    let touch = crate::frames::Touch::client(frames, &run.reach);
+                    let touch = crate::frames::Touch::client(frames, &run.reach, run.access);
                     let ctx = self.open_frames_touching(
                         b,
                         frames,

@@ -3370,8 +3370,13 @@ impl Backend {
             .iter()
             .enumerate()
             .filter(|(_, c)| c.client.is_some() && c.foreign.is_none() && c.is_component())
-            .flat_map(|(ci, c)| c.handlers.iter().map(move |h| (ci, h)))
-            .filter_map(|(ci, h)| {
+            .flat_map(|(ci, c)| {
+                c.handlers
+                    .iter()
+                    .enumerate()
+                    .map(move |(hi, h)| (ci, hi, h))
+            })
+            .filter_map(|(ci, hi, h)| {
                 let press = Some(h.event_id) == self.resolved.press_event;
                 let release = Some(h.event_id) == self.resolved.release_event;
                 let key = h.action.clone()?;
@@ -3381,6 +3386,7 @@ impl Backend {
                     reach: reach(input.components, ci),
                     key,
                     release,
+                    access: input.access.get(&(ci, BodyRef::Handler(hi))),
                 })
             })
             .collect();
