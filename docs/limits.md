@@ -1,9 +1,10 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch M
-(2026-11-21: on batch L's `6ca688d`, with criterion 4's cost items, its hot-reload gates
-and measures, and screens-text-1's block screens and text for each reader), against the
+to, and what a script meets at the engine's limits. As of patina-lang batch N
+(2026-11-21: on batch M's `4dd985c`, with crossmod-1's engine-backed halves (`if mod`'s run,
+contract mods published, `entity.Trait?`, a trait's event across mods) and the wide
+handler mask's compiler half), against the
 engine's slice on bulk-16 (`e4bd64faca`) and the base library at `09117a2` (base-lib-3's
 `c9614c4` with its four code packs' components rebuilt by this compiler for bulk-16, whose
 declarations changed in place: a component built before bulk-16 is refused at boot).
@@ -21,9 +22,9 @@ Each is an error today, with the code it gives.
   (`type Critter = Entity with Health`), an item kind's behaviour
   (`item Name { … }`), and functions or constants outside a component. None of them
   parses (P0101).
-- **`if mod name { … }`** parses and is checked against the optional dependency's surface
-  (its names exist only inside, P0621), and the build stops at it (P0624) until the engine
-  can say whether a mod is loaded (crossmod-1's E2).
+- **`if mod name { … }`** runs its block when the optional dependency loaded, as the engine
+  says for the load (its names exist only inside, P0621). It stands where a statement
+  does; a whole handler or component kept only when a mod is there isn't built.
 - **`pub var`'s opt-out inside its mod** isn't built: another component of the mod still
   can't change it, only its own component does. (Other mods read a `pub var`: see
   "Mods working together".)
@@ -486,10 +487,15 @@ Limits are for each mod, each tick:
   of entities, a list or a map in an optional or an enum's case, a trait's value, and a
   list or a map in an event's values or a trait's call.
 - The events of a `pub` trait a dependency's component offers are heard through `needs`
-  (`on belt.thawed`), as its `pub event`s are. Hearing a trait's event from a mod that
-  offers it, without depending on that mod, waits on the engine (crossmod-1's E1).
-- A contract mod (`kind = "contract"`) holds traits, enums and structs only (P0448), builds
-  no component, and can't be published until the engine loads the contract kind (E3).
+  (`on belt.thawed`), as its `pub event`s are. A trait's event is also heard from whatever
+  offers the trait, in any mod (`on Watched.changed(thing: Watched)`, crossmod-1's E1): a
+  component offering the trait raises it with each `emit`, and the handler runs on the
+  entity it was raised on, given the thing. A trait's event carries no values. Until the
+  engine widens its host-event mask, it shares the script events' bit (25).
+- A contract mod (`kind = "contract"`) holds traits, enums and structs only (P0448). It
+  builds no component: its package holds its surface (`interface.pta`), and `patina
+  publish` packs it as a mod without code. Its `mod.toml` names no `wasm`, `[runtime]` or
+  `[permissions]`, which the engine refuses for a contract.
 - A glue mod's `extend Pump: Watched { … }` offers a trait for a dependency's `pub
   component` (crossmod-1). Its functions reach the component through the host only; the
   trait's events stay the component's to raise; a trait function with a default it doesn't

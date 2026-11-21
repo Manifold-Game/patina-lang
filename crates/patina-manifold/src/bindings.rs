@@ -447,6 +447,12 @@ pub struct Resolved {
     /// tick's summed raises of one event on one entity, as one record [rung 13,
     /// E4].
     pub script_event_summed: Option<u32>,
+    /// `HostEvent::TraitEvent`'s variant index and the host bit a handler declares
+    /// to hear it (`Entity.trait_event` in `host.json`): a trait's event raised for
+    /// mods that offer the trait [X3; crossmod-1 E1]. Its own bit, 32, on an engine
+    /// with `host_kinds_wide`; the script events' bit before it, which also hands
+    /// over a trait's events.
+    pub trait_event: Option<(u32, u32)>,
     /// `HostEvent::Request`'s variant index and its kind bit: how a declared
     /// handler hears a client's request [A7].
     pub request_event: Option<u32>,
@@ -1425,6 +1431,13 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         .variant("HostEvent", "ScriptEventSummed")
         .ok()
         .map(|v| v.index);
+    let trait_event = match (
+        bundle.schemas.variant("HostEvent", "TraitEvent"),
+        d.event("Entity", "trait_event"),
+    ) {
+        (Ok(v), Ok(e)) => Some((v.index, e.bit)),
+        _ => None,
+    };
     let request_event = bundle
         .schemas
         .variant("HostEvent", "Request")
@@ -1487,6 +1500,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         synced_event,
         script_event,
         script_event_summed,
+        trait_event,
         request_event,
         block_bits,
         screen_closed,

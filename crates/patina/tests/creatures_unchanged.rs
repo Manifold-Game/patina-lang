@@ -272,9 +272,15 @@ fn mods_without_creatures_are_what_main_builds() {
 /// shipped). The belt and the conveyor block, built against base-logic's surface for
 /// `Freezable` instead of the stand-ins', are 24 bytes more each (24 shipped; 27,921 /
 /// 20,567 and 35,079 / 26,619 before; measured, not traced to the byte).
+///
+/// crossmod engine-backed (2026-11-21), merged after ladder-on-base: the belt's conveyor offers `Freezable`, a
+/// `pub` trait, and its `emit thawed` raises the trait's event too (the engine's E1),
+/// for mods that offer the trait without depending on the belt: `raise-trait`'s import
+/// and the function that calls it, 718 bytes, 520 shipped. Re-set from 27,921 / 20,567.
+/// Both, as measured on the merge: the belt is main's with ladder-on-base's 24 bytes.
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (36_150, 27_522)),
-    ("patina-belt", (27_945, 20_591)),
+    ("patina-belt", (28_663, 21_111)),
     ("patina-grapple", (29_322, 22_350)),
     ("patina-towers", (74_518, 60_967)),
     ("patina-coin", (33_458, 24_927)),

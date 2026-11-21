@@ -2321,10 +2321,9 @@ impl Cx<'_> {
 
     /// `if mod beltworks { … } else { … }` [X5; crossmod-1 O]: its block uses the
     /// optional dependency's names, which exist nowhere else
-    /// ([`crate::interface::optional_uses`]). Whether the mod is loaded is the
-    /// engine's to say, which it can't yet (crossmod-1's E2): the blocks are checked
-    /// and the build stops at the `if mod` (P0624). A required dependency is always
-    /// there: its block always runs (P0623).
+    /// ([`crate::interface::optional_uses`]), and runs when the engine says the mod
+    /// loaded (the engine's E2). A required dependency is always there: its block
+    /// always runs (P0623).
     fn if_mod_stmt(&mut self, i: ast::IfStmt<'_>, m: &SyntaxToken, range: TextRange) -> Stmt {
         let prelude = self.cx.prelude;
         let dep = prelude
@@ -2332,7 +2331,7 @@ impl Cx<'_> {
             .iter()
             .find(|d| **d == m.text || d.replace('-', "_") == m.text)
             .cloned();
-        let always = match dep {
+        let cond = match dep {
             None => {
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -2342,7 +2341,7 @@ impl Cx<'_> {
                     )
                     .help("`if mod` names an optional dependency: list it under `[deps]` in `mod.toml` with `optional = true`")
                 }));
-                false
+                ExprKind::Bool(false)
             }
             Some(d) if !prelude.optional.contains(&d) => {
                 self.report(diag(|| {
@@ -2353,25 +2352,16 @@ impl Cx<'_> {
                     )
                     .help(format!("mark it `optional = true` under `[deps]`, or take the block out of `if mod {}`", m.text))
                 }));
-                true
+                ExprKind::Bool(true)
             }
-            Some(d) => {
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0624",
-                        m.range,
-                        format!("whether `{d}` is loaded can't be asked in this compiler yet, so `if mod` can't run"),
-                    )
-                    .help("the engine doesn't say yet whether a mod is loaded: until it does, depend on the mod without `optional`")
-                }));
-                false
-            }
+            // An optional one: the engine says whether it loaded [E2].
+            Some(d) => ExprKind::ModLoaded(d),
         };
         let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
         let otherwise = self.else_stmts(i.else_branch());
         Stmt::If {
             cond: Expr {
-                kind: ExprKind::Bool(always),
+                kind: cond,
                 ty: Ty::Bool,
                 range: m.range,
             },
@@ -3224,6 +3214,7 @@ impl Cx<'_> {
                 self.operator(lhs, op, rhs, range, expected)
             }
             AK::Field { base, name } => self.field(base, name, e.0, range),
+            AK::Asked { base, name } => self.asked(base, name, range),
             AK::Call { callee, args } => self.call(callee, &args, range, expected, how),
             // Here too, so a nested `match` is not also a level of `other_expr`'s.
             AK::Match(m) => self.match_expr(m, expected, range, how.statement),
@@ -3573,6 +3564,55 @@ impl Cx<'_> {
                 }
             }
         }
+    }
+
+    /// `entity.Freezable?`: the thing on the entity that offers the trait, or none,
+    /// as the engine answers (`entity.offering-on`) [C2, X3; crossmod-1 T, the
+    /// engine's E6]. A trait any mod may offer; on an entity value.
+    fn asked(
+        &mut self,
+        base: Option<ast::Expr<'_>>,
+        name: Option<&SyntaxToken>,
+        range: TextRange,
+    ) -> Expr {
+        let (Some(base), Some(name)) = (base, name) else {
+            return error_expr(range);
+        };
+        let on = self.expr(base, None);
+        if on.ty.is_error() {
+            return error_expr(range);
+        }
+        let prelude = self.cx.prelude;
+        let t = prelude.traits.iter().position(|tr| tr.name == name.text);
+        let what = match (on.ty, t) {
+            (Ty::Entity | Ty::Player, Some(t))
+                if prelude.is_foreign(&name.text) || prelude.publics.contains(&name.text) =>
+            {
+                return Expr {
+                    kind: ExprKind::ThingOn(Box::new(on), t as u16),
+                    ty: Ty::opt(Ty::Thing(t as u16)),
+                    range,
+                };
+            }
+            (Ty::Entity | Ty::Player, Some(_)) => format!(
+                "`{}` is a trait only this mod can name: ask for one with `world.all({})`",
+                name.text, name.text
+            ),
+            (Ty::Entity | Ty::Player, None) => format!(
+                "`{}?` asks an entity for its thing of a trait, and `{}` is no trait",
+                name.text, name.text
+            ),
+            (ty, _) => format!(
+                "`{}?` asks an entity, and this is a {}",
+                name.text,
+                ty.name(&self.cx)
+            ),
+        };
+        self.report(diag(|| {
+            Diagnostic::error("P0229", name.range, what)
+                .help("`x.Trait?` is the thing on entity `x` that offers a `pub` trait, or none")
+        }));
+        error_expr(range)
     }
 
     fn field(

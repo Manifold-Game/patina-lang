@@ -54,6 +54,7 @@ under.
 | [P0226](p02.md#p0226-a-value-the-engine-is-only-told-is-read) | error | A value the engine is only told is read | `patina-sema/check.rs` |
 | [P0227](p02.md#p0227-a-value-the-engine-is-only-told-is-changed-with-) | error | A value the engine is only told is changed with `+=` | `patina-sema/check.rs` |
 | [P0228](p02.md#p0228-realms-function-isnt-given-its-player-first) | error | `realm`'s function isn't given its player first | `patina-sema/check.rs` |
+| [P0229](p02.md#p0229-name-asks-for-something-other-than-a-pub-traits-thing-on-an-entity) | error | `.Name?` asks for something other than a `pub` trait's thing on an entity | `patina-sema/check.rs` |
 | [P0301](p03.md#p0301-the-value-is-not-the-type-wanted) | error | The value is not the type wanted | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0302](p03.md#p0302-a-number-or-time-of-day-is-out-of-range) | error | A number or time of day is out of range | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0303](p03.md#p0303-a-let-keeps-a-call-that-gives-nothing) | error | A `let` keeps a call that gives nothing | `patina-sema/check.rs` |
@@ -216,7 +217,6 @@ under.
 | [P0621](p06.md#p0621-an-optional-dependencys-name-is-used-outside-if-mod) | error | An optional dependency's name is used outside `if mod` | `patina-sema/interface.rs` |
 | [P0622](p06.md#p0622-if-mod-names-a-mod-that-isnt-a-dependency) | error | `if mod` names a mod that isn't a dependency | `patina-sema/check.rs` |
 | [P0623](p06.md#p0623-if-mod-names-a-required-dependency) | warning | `if mod` names a required dependency | `patina-sema/check.rs` |
-| [P0624](p06.md#p0624-if-mod-cant-run-in-this-compiler-yet) | error | `if mod` can't run in this compiler yet | `patina-sema/check.rs` |
 | [P0625](p06.md#p0625-a-blocks-state-names-a-property-or-value-its-definition-doesnt-declare) | error | A block's state names a property or value its definition doesn't declare | `patina-sema/blocks.rs` |
 | [P0701](p07.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/items.rs` |
 | [P0702](p07.md#p0702-a-function-fails-with-something-other-than-an-enum) | error | A function fails with something other than an enum | `patina-sema/items.rs` |

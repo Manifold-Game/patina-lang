@@ -1932,9 +1932,13 @@ fn what_a_mods_bytes_are() {
     // perf/cost-items (27,963 and 20,616 before): the compare as the nova's (C04), 83.
     // Engine bulk-16 (28,046 and 20,699 before): the declarations' `item_scopes`, as
     // the nova's, one byte.
+    // crossmod engine-backed (28,047 and 20,700 before): the conveyor's `emit thawed`
+    // raises `Freezable.thawed` as the trait's event too, which a mod that offers the
+    // trait without depending on the belt hears (the engine's E1): `raise-trait`'s
+    // import and the function that calls it with its refusal, 727 bytes, 529 shipped.
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (28_047, 20_700),
+        (28_774, 21_229),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

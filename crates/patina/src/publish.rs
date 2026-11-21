@@ -30,6 +30,14 @@ pub trait Packer {
         deps: &[PathBuf],
     ) -> Result<Vec<String>, Vec<String>>;
 
+    /// Pack the contract mod (`kind = "contract"`) whose `mod.toml` is `manifest` into
+    /// `<id>.mod` beside it: a mod without code, packed as a data pack is (the
+    /// engine's E3) [X2; crossmod-1 K]. As [`Packer::publish`] answers.
+    fn pack_contract(&self, manifest: &Path) -> Result<Vec<String>, Vec<String>> {
+        let _ = manifest;
+        Err(vec![format!("{} can't pack a contract mod", self.name())])
+    }
+
     /// How a message names it.
     fn name(&self) -> String;
 }
@@ -119,6 +127,27 @@ impl Packer for CargoMod {
         if out.status.success() {
             // Its own lines; what the tools it runs print (npm, jco's file table) is left
             // out of a publish that succeeded.
+            Ok(said
+                .into_iter()
+                .filter(|l| l.starts_with("cargo-mod:"))
+                .collect())
+        } else {
+            Err(said)
+        }
+    }
+
+    fn pack_contract(&self, manifest: &Path) -> Result<Vec<String>, Vec<String>> {
+        // `cargo mod build` packs a mod without code as a data pack, a contract
+        // among them (the engine's E3).
+        let out = self
+            .command()
+            .arg("build")
+            .arg("--manifest")
+            .arg(manifest)
+            .output()
+            .map_err(|e| vec![format!("{} could not be run: {e}", self.name())])?;
+        let said = lines(&out);
+        if out.status.success() {
             Ok(said
                 .into_iter()
                 .filter(|l| l.starts_with("cargo-mod:"))

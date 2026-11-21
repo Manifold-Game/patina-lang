@@ -312,6 +312,22 @@ pub fn uint(value: &Value) -> u64 {
     }
 }
 
+/// A handler's `kinds` mask, however wide the engine wrote it (a `u128`: host kinds
+/// below [`entity_shift`], entity kinds from it).
+pub fn mask(value: &Value) -> u128 {
+    match value {
+        Value::Uint(n) => u128::from(*n),
+        Value::Uint128(n) => *n,
+        other => panic!("a mask wanted: {other:?}"),
+    }
+}
+
+/// Where `backend`'s engine starts entity-event kinds in a handler's mask: 64 with
+/// `host_kinds_wide`, 32 before it.
+pub fn entity_shift(backend: &Backend) -> u32 {
+    patina_manifold::decls::entity_kinds_shift(&backend.bundle)
+}
+
 /// The schema of part `local` (`counter--public`): each field's name and kind.
 pub fn schema_of(decls: &Value, local: &str) -> Vec<(String, Value)> {
     for manifest in items(at(decls, "server")) {

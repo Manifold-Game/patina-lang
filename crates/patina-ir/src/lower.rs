@@ -2757,6 +2757,10 @@ impl Lw<'_> {
         self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, nz, differ))
     }
 
+    /// An expression: each kind is lowered by a function of its own, called with `e`
+    /// (call K). In a debug build every value an arm builds in place takes a slot
+    /// of this frame, which every level of nesting pays: what a kind gives is built
+    /// in [`Self::expr_leaf`] or a function of its own, not in an arm here.
     fn expr(&mut self, e: &TE) -> Vec<Operand> {
         match &e.kind {
             TK::OldField(..) => self.expr_old_field(e),
@@ -2766,11 +2770,10 @@ impl Lw<'_> {
             // An int as the float of the same value (`total / among`) [B8].
             TK::ToFloat(..) => self.expr_to_float(e),
             TK::ToInt(..) => self.expr_to_int(e),
-            TK::Int(n) => vec![Operand::I64(*n)],
-            TK::Float(b) => vec![Operand::F64(*b)],
-            TK::Bool(b) => vec![Operand::I32(i32::from(*b))],
+            TK::Int(..) | TK::Float(..) | TK::Bool(..) => self.expr_leaf(e),
+            TK::ModLoaded(..) => self.expr_mod_loaded(e),
             TK::Str(..) | TK::Asset(..) => self.expr_str(e),
-            TK::EnumCase(_, case) => vec![Operand::I32(i32::from(*case))],
+            TK::EnumCase(..) => self.expr_leaf(e),
             TK::StructLit { .. } => self.expr_struct_lit(e),
             TK::Field { .. } => self.expr_field(e),
             TK::CaseValue { .. } => self.expr_case_value(e),
@@ -2790,29 +2793,15 @@ impl Lw<'_> {
             TK::Binary(op, a, b) => self.binary(*op, a, b, e.range),
             TK::BodyOf(..) => self.expr_body_of(e),
             TK::DataAll { kind } => self.expr_data_all(*kind),
-            TK::DataRevision { kind } => {
-                let r = self.temp(ValTy::I64);
-                self.emit(Inst::Call {
-                    callee: Callee::Func(format!("{}{kind}", crate::DATA_REVISION)),
-                    args: vec![],
-                    results: vec![r],
-                });
-                vec![Operand::Local(r)]
-            }
-            // `[]`: no rows yet.
-            TK::EmptyList => vec![Operand::I32(0), Operand::I32(0)],
+            TK::DataRevision { .. } | TK::EmptyList => self.expr_leaf(e),
             TK::ListAdd { local, item } => self.expr_list_add(*local, item),
             TK::ListAt { .. } => self.expr_list_at(e),
             TK::MapAt { .. } => self.expr_map_at(e),
             TK::MapPut { .. } => self.expr_map_put(e),
             TK::MapAllOf { .. } => self.expr_map_all_of(e),
-            TK::EmptyMap => vec![Operand::I32(0), Operand::I32(0)],
+            TK::EmptyMap => self.expr_leaf(e),
             TK::MapOf(_) => self.expr_map_of(e),
-            // A unique struct spent: worked out, and nothing kept of it [A6].
-            TK::Destroy(x) => {
-                self.expr(x);
-                vec![]
-            }
+            TK::Destroy(..) => self.expr_destroy(e),
             TK::ListItem { list, index } => self.expr_list_item(list, index),
             TK::ListSet { .. } => self.expr_list_set(e),
             TK::ListEdit { .. } => self.expr_list_edit(e),
@@ -2823,10 +2812,7 @@ impl Lw<'_> {
             TK::HostCall {
                 missing: Some(..), ..
             } => self.expr_host_call_missing(e),
-            TK::BlockProp(i) => {
-                let ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
-                self.get_prop(*i, ty)
-            }
+            TK::BlockProp(..) => self.expr_leaf(e),
             TK::BlockOf { .. } => self.expr_block_of(e),
             TK::Random { .. } => self.expr_random(e),
             TK::HostCall { missing: None, .. } => self.expr_host_call(e),
@@ -2846,7 +2832,7 @@ impl Lw<'_> {
             TK::OrExit { .. } => self.expr_or_exit(e),
             TK::Match { .. } => self.expr_match(e),
             TK::If { .. } => self.expr_if(e),
-            TK::None => none_of(e.ty),
+            TK::None => self.expr_leaf(e),
             TK::OptChain { .. } => self.expr_opt_chain(e),
             TK::EnumName(..) => self.expr_enum_name(e),
             TK::TraitName(x) => self.expr_trait_name(x),
@@ -2855,19 +2841,9 @@ impl Lw<'_> {
             TK::Wait(..) => self.expr_wait(e),
             TK::Query { .. } => self.expr_query(e),
             TK::TraitCall { .. } => self.expr_trait_call(e),
-            // A thing is its entity, then the component that offers.
-            TK::ThingEntity(thing) => {
-                let v = self.expr(thing);
-                v[..2].to_vec()
-            }
-            // A list is where it is and how many it holds.
-            TK::Count(list) => {
-                let v = self.expr(list);
-                vec![self.set(
-                    ValTy::I64,
-                    Expr::Un(UnOp::ExtendU, ValTy::I32, v[1].clone()),
-                )]
-            }
+            TK::ThingEntity(..) => self.expr_thing_entity(e),
+            TK::ThingOn(..) => self.expr_thing_on(e),
+            TK::Count(..) => self.expr_count(e),
             TK::ListFn { .. } => self.expr_list_fn(e),
             TK::ListDraw { .. } => self.expr_list_draw(e),
             TK::MapKey { .. } => self.expr_map_key(e),
@@ -2877,8 +2853,71 @@ impl Lw<'_> {
             TK::InRange { .. } => self.expr_in_range(e),
             TK::RandomIn(_) => self.expr_random_in(e),
             TK::ListOf(items) => self.expr_list_of(e.ty, items),
-            TK::Error => vec![],
+            TK::Error => self.expr_leaf(e),
         }
+    }
+
+    /// The kinds with no expression inside: what they give is built here, out of
+    /// [`Self::expr`]'s frame (call K).
+    #[inline(never)]
+    fn expr_leaf(&mut self, e: &TE) -> Vec<Operand> {
+        match &e.kind {
+            TK::Int(n) => vec![Operand::I64(*n)],
+            TK::Float(b) => vec![Operand::F64(*b)],
+            TK::Bool(b) => vec![Operand::I32(i32::from(*b))],
+            TK::EnumCase(_, case) => vec![Operand::I32(i32::from(*case))],
+            TK::Error => vec![],
+            TK::DataRevision { kind } => {
+                let r = self.temp(ValTy::I64);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(format!("{}{kind}", crate::DATA_REVISION)),
+                    args: vec![],
+                    results: vec![r],
+                });
+                vec![Operand::Local(r)]
+            }
+            // `[]`: no rows yet.
+            TK::EmptyList | TK::EmptyMap => vec![Operand::I32(0), Operand::I32(0)],
+            TK::BlockProp(i) => {
+                let ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
+                self.get_prop(*i, ty)
+            }
+            TK::None => none_of(e.ty),
+            _ => unreachable!("`expr_leaf` lowers the kinds with nothing inside"),
+        }
+    }
+
+    /// A unique struct spent: worked out, and nothing kept of it [A6].
+    #[inline(never)]
+    fn expr_destroy(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::Destroy(x) = &e.kind else {
+            unreachable!("`expr_destroy` lowers its own kind")
+        };
+        self.expr(x);
+        vec![]
+    }
+
+    /// A thing is its entity, then the component that offers.
+    #[inline(never)]
+    fn expr_thing_entity(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ThingEntity(thing) = &e.kind else {
+            unreachable!("`expr_thing_entity` lowers its own kind")
+        };
+        let v = self.expr(thing);
+        v[..2].to_vec()
+    }
+
+    /// A list's count: a list is where it is and how many it holds.
+    #[inline(never)]
+    fn expr_count(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::Count(list) = &e.kind else {
+            unreachable!("`expr_count` lowers its own kind")
+        };
+        let v = self.expr(list);
+        vec![self.set(
+            ValTy::I64,
+            Expr::Un(UnOp::ExtendU, ValTy::I32, v[1].clone()),
+        )]
     }
 
     /// A range [T4]. Of ints: its first, its last (`b - 1` after `until`; none in
@@ -3825,6 +3864,59 @@ impl Lw<'_> {
     /// this run's own entity, or its code may come back to it: as for any call on
     /// another entity, the run's frames go to the host first and are read again
     /// after ([`Self::expr_remote_call`]).
+    /// `if mod name { … }`'s condition: asked of the engine, which answers for the
+    /// load [crossmod-1 O, the engine's E2]. Its own function, as every arm of
+    /// [`Self::expr`] with locals is: the dispatcher's frame is on the stack once per
+    /// level of nesting.
+    fn expr_mod_loaded(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ModLoaded(id) = &e.kind else {
+            unreachable!("expr_mod_loaded on {:?}", e.kind)
+        };
+        let (d, n) = self.words(id);
+        let loaded = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::MOD_LOADED.into()),
+            args: vec![d, n],
+            results: vec![loaded],
+        });
+        vec![Operand::Local(loaded)]
+    }
+
+    /// `entity.Trait?`: the engine's answer for one entity, whether it has one, then
+    /// the thing [crossmod-1 T, the engine's E6].
+    fn expr_thing_on(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ThingOn(entity, t) = &e.kind else {
+            unreachable!("expr_thing_on on {:?}", e.kind)
+        };
+        let v = self.expr(entity);
+        // A player's body is its entity: its handle after its peer and id.
+        let handle = if entity.ty == Ty::Player {
+            v[3].clone()
+        } else {
+            v[0].clone()
+        };
+        let found = self.temp(ValTy::I32);
+        let thing: Vec<Local> = flat(Ty::Thing(*t))
+            .into_iter()
+            .map(|ty| self.temp(ty))
+            .collect();
+        let mut results = vec![found];
+        results.extend(thing.iter().copied());
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::thing_on_entry(*t)),
+            args: vec![handle],
+            results,
+        });
+        let vals: Vec<Operand> = thing.into_iter().map(Operand::Local).collect();
+        if Ty::Thing(*t).has_niche() {
+            vals
+        } else {
+            let mut out = vec![Operand::Local(found)];
+            out.extend(vals);
+            out
+        }
+    }
+
     fn expr_trait_call(&mut self, e: &TE) -> Vec<Operand> {
         let TK::TraitCall {
             thing,

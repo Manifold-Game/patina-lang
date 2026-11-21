@@ -175,6 +175,12 @@ fn carried_surface(
     toml: &str,
     id: &str,
 ) -> Option<patina_sema::Interface> {
+    // A contract mod's package: its surface as a file [crossmod-1 K].
+    if let Ok(Some(data)) = reads.bytes(&dir.join(CONTRACT_SURFACE))
+        && let Some(surface) = patina_sema::Interface::from_section(id, &data)
+    {
+        return Some(surface);
+    }
     let wasm = package_of_mod_toml(toml)
         .1
         .unwrap_or_else(|| format!("{}.component.wasm", id.replace('-', "_")));
@@ -182,6 +188,10 @@ fn carried_surface(
     let data = patina_manifold::package::custom_section(&bytes, patina_sema::interface::SECTION)?;
     patina_sema::Interface::from_section(id, &data)
 }
+
+/// Where a contract mod's package holds its `pub` surface, beside its `mod.toml`
+/// ([`patina_sema::Interface::to_section`]'s form) [X2; crossmod-1 K, the engine's E3].
+pub const CONTRACT_SURFACE: &str = "interface.pta";
 
 /// `[package]`'s `version` from a `mod.toml`'s text, when it names one.
 pub fn version_of_mod_toml(text: &str) -> Option<String> {
@@ -1102,15 +1112,8 @@ impl Session {
     /// where a release's versions are known (the folder's component or archive
     /// carries them) is refused before anything is built (Q9).
     pub fn publish(&mut self, packer: &dyn Packer) -> Result<Publication, String> {
-        // The engine loads no contract mod yet: nothing to pack (engine ask E3).
         let disk = Rc::clone(&self.disk);
         self.read_mod(&Reads::new(&*disk))?;
-        if self.contract {
-            return Err(format!(
-                "`{}` is a contract mod, which the engine can't load yet: dependents build against its scripts, and publishing waits for the engine's contract kind",
-                self.m.id
-            ));
-        }
         let version = &self.db.backend.resolved.version;
         let want = publish::track_of(version).ok_or_else(|| {
             format!("the host bundle's contract version {version} names no SDK track")
@@ -1127,6 +1130,10 @@ impl Session {
                 "{} packs for SDK {has}, but the host bundle is SDK {want}: install the cargo-mod of the engine the mod is built against, or name one with --cargo-mod <path>",
                 packer.name()
             ));
+        }
+        // A contract mod: no code, packed as a data pack is (the engine's E3).
+        if self.contract {
+            return self.publish_contract(packer);
         }
         self.released_without_ledger()?;
         let ship = std::mem::replace(&mut self.ship, true);
@@ -1223,6 +1230,78 @@ impl Session {
             },
             None => (summary, None),
         };
+        Ok(Publication {
+            build,
+            packer: lines,
+            archive,
+            summary,
+        })
+    }
+
+    /// [`Session::publish`] of a contract mod (`kind = "contract"`) [X2; crossmod-1
+    /// K]: it builds (its checks, and its surface written into the package), its
+    /// interface is graded against the last release's [X6], and the packer packs it
+    /// as a mod without code (the engine's E3). No component, no ledger.
+    fn publish_contract(&mut self, packer: &dyn Packer) -> Result<Publication, String> {
+        let build = self.build(true, false)?;
+        let id = self.m.id.clone();
+        if build.errors() > 0 {
+            return Ok(Publication {
+                summary: format!("patina: {id} does not compile; nothing published"),
+                build,
+                packer: Vec::new(),
+                archive: None,
+            });
+        }
+        let surface = self.db.interface(&id);
+        let released = self.mod_version();
+        if let Some((last, text)) = self.last_interface()
+            && let Some(version) = &released
+        {
+            let graded = patina_sema::grade::grade(&text, &surface.text);
+            if let Some(why) = patina_sema::grade::understated(&last, version, &graded) {
+                return Ok(Publication {
+                    summary: format!(
+                        "patina: {id} {version} after {last}: {why}; nothing published"
+                    ),
+                    build,
+                    packer: Vec::new(),
+                    archive: None,
+                });
+            }
+        }
+        let archive = self.archive_path();
+        let before = self.disk.stamp(&archive);
+        let manifest = self.m.dir.join("mod.toml");
+        let (summary, lines, archive) = match packer.pack_contract(&manifest) {
+            Err(lines) => (
+                format!("patina: the engine's packer refused {id}; nothing published"),
+                lines,
+                None,
+            ),
+            Ok(lines) => match self.disk.stamp(&archive) {
+                Some(after) if Some(after) != before => (
+                    format!(
+                        "patina: published the contract {id} -> {} ({} KiB)",
+                        shown(&archive),
+                        after.len.div_ceil(1024)
+                    ),
+                    lines,
+                    Some(archive),
+                ),
+                _ => (
+                    format!(
+                        "patina: the engine's packer said it packed {id}, but did not write {}; nothing published",
+                        shown(&archive)
+                    ),
+                    lines,
+                    None,
+                ),
+            },
+        };
+        if archive.is_some() {
+            self.record_interface(&surface.text, released.as_deref())?;
+        }
         Ok(Publication {
             build,
             packer: lines,
@@ -1436,19 +1515,21 @@ impl Session {
         self.recorded = Some(build.ledger.clone());
         // A shipped component carries the mod's surface, for a dependent built
         // against the package alone [X6; crossmod-1 P]. A development build is the
-        // game's, beside its scripts, and keeps its bytes.
-        let surface = if self.ship && self.db.may_be_public() {
+        // game's, beside its scripts, and keeps its bytes. A contract mod's package
+        // holds it as a file of its own [X2; crossmod-1 K, the engine's E3].
+        let surface = if (self.ship || self.contract) && self.db.may_be_public() {
             Some(self.db.interface(&self.m.id))
         } else {
             None
         };
         let surface = surface.filter(|s| !s.text.trim().is_empty());
-        // A contract mod has no code to load: its surface is what dependents read,
-        // from its scripts [X2; crossmod-1].
-        if write
-            && !self.contract
-            && let Err(e) = self.write_package(linked, surface.as_ref())
-        {
+        // A contract mod has no code to load: its package holds its surface, what a
+        // dependent built against the package reads [X2; crossmod-1 K].
+        if write && self.contract {
+            if let Some(s) = &surface {
+                self.write(&self.m.dir.join(CONTRACT_SURFACE), &s.to_section())?;
+            }
+        } else if write && let Err(e) = self.write_package(linked, surface.as_ref()) {
             // The game did not get this build: the next save is compared with the
             // one it has.
             self.db.set_running(running);
