@@ -1,0 +1,24 @@
+// A jar whose contents are kept on its cell, and whose screen shows them
+// (screens-text-1 I1): placed, it is filled once, so its record is there; each use
+// fills it again and opens its screen for the player who used it.
+
+component Contents {
+    sync var fills = 0
+
+    pub fn fill() {
+        fills += 1
+    }
+}
+
+block Jar {
+    needs contents: Contents
+
+    on placed {
+        contents.fill()
+    }
+
+    on use(player: Player) {
+        contents.fill()
+        player.open_screen(@patina-screens-text:jar, on: block)
+    }
+}

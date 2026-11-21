@@ -544,6 +544,11 @@ fn expr_sig(
                     written.result = e.ty;
                     (Some(host_sig(&written, &cx)), Some(m.doc.clone()))
                 }
+                Some(m) if m.name == OPEN_BLOCK_SCREEN => {
+                    let mut written = m.clone();
+                    written.name = "open_screen".into();
+                    (Some(host_sig(&written, &cx)), Some(m.doc.clone()))
+                }
                 Some(m) => (Some(host_sig(m, &cx)), Some(m.doc.clone())),
                 None => (None, None),
             }
@@ -968,6 +973,11 @@ pub(crate) fn fn_sig(c: &ComponentSig, f: &FnSig, cx: &dyn Names) -> String {
 /// completion offers that name alone and hover and signature help say it so [B6;
 /// blocks-1].
 pub(crate) const BLOCK_AS: &str = "block_as";
+
+/// The binding `player.open_screen(@s, on: block)` reaches in a block's code: it is
+/// written `open_screen`, so completion never offers it and hover says it so
+/// [screens-text-1].
+pub(crate) const OPEN_BLOCK_SCREEN: &str = "open_block_screen";
 
 /// What a property of a block read as a type is (`soil.moisture`): its type and range
 /// from the kind's definition, the mod's own or a dependency's [B6; blocks-1].

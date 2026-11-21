@@ -904,3 +904,13 @@ host type Loot: unit
 // on: `for stack in Loot.roll(@game:bloom_pick) { player.receive(stack) }`. It needs
 // `item.give` [B7].
 host fn Loot.roll(table: LootTable) -> [ItemStack] = "guest:loot.roll"
+
+// ---- A screen about a block [C5; screens-text-1] -----------------------------------------
+// (After every binding before it, so each keeps its place.)
+
+// A screen about the run's block, opened for the player from the block's own code:
+// written `player.open_screen(@game:jar_ui, on: block)`, which the checker calls this.
+// The screen's document says which of the block's components it shows
+// (`subject: Block(with: "game:jar--public")`); the block's record of it must be
+// there already (a run of the block wrote it).
+host fn Player.open_block_screen(screen: Screen, on: ThisBlock) = "guest:screen.open_block"

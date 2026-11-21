@@ -37,6 +37,25 @@ pub fn bound_paths(text: &str) -> Vec<(String, TextRange)> {
     out
 }
 
+/// A screen document's block subject, `subject: Block(with: "game:jar--public")`: the
+/// key it names and where (inside the quotes) [screens-text-1].
+pub fn block_subject(text: &str) -> Option<(String, TextRange)> {
+    let toks = crate::ron::tokens(text);
+    let at = toks
+        .windows(3)
+        .position(|w| w[0].ident("subject") && w[1].punct(':') && w[2].ident("Block"))?;
+    let rest = &toks[at + 3..];
+    let with = rest
+        .windows(3)
+        .take_while(|w| !w[0].punct(')'))
+        .find(|w| w[0].ident("with") && w[1].punct(':'))?;
+    let key = with[2].text()?;
+    Some((
+        key.to_string(),
+        TextRange::new(with[2].start as u32, with[2].end as u32),
+    ))
+}
+
 /// Where `sync ` goes in the declaration of the var named at `name` in `script`: the
 /// start of its `var` keyword.
 fn var_keyword(script: &str, name: TextRange) -> Option<u32> {
@@ -64,6 +83,40 @@ pub fn check<'t>(
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let prefix = format!("{mod_id}:");
+    // The block components the mod's blocks keep on their cells, by the engine's key
+    // (`game:jar--public`): what a screen about a block shows [screens-text-1].
+    let held: Vec<(String, &ComponentSig)> = components
+        .iter()
+        .filter(|c| c.is_component() && c.foreign.is_none())
+        .filter(|c| {
+            components
+                .iter()
+                .any(|b| b.is_block() && b.needs.iter().any(|n| n.component == c.name))
+        })
+        .filter_map(|c| Some((crate::decls::held_part(c)?.key(mod_id), c)))
+        .collect();
+    if let Some((with, at)) = block_subject(text)
+        && with.starts_with(&prefix)
+        && !held.iter().any(|(k, _)| *k == with)
+    {
+        let keys: Vec<String> = held
+            .iter()
+            .map(|(k, c)| format!("`{k}` (`{}`)", c.name))
+            .collect();
+        out.push(
+            Diagnostic::error(
+                "P0601",
+                at,
+                format!("`{mod_id}` has no block component `{with}`: a screen about a block shows a component its blocks need"),
+            )
+            .help(if keys.is_empty() {
+                "a block keeps a component on its cell when it `needs` one: `needs jar: Jar`".to_string()
+            } else {
+                format!("the block components of this mod: {}", keys.join(", "))
+            })
+            .in_file(path),
+        );
+    }
     for (bound, range) in bound_paths(text) {
         // `all(game:score, by: …)`: the component must exist.
         let (component_path, list) = match bound.strip_prefix("all(") {
@@ -84,9 +137,12 @@ pub fn check<'t>(
         let mut chain = local.split('.');
         let comp = chain.next().unwrap_or("");
         let var = chain.next();
+        // A block's component is named by its engine key (`jar--public`).
+        let block_key = format!("{prefix}{comp}");
         let Some(c) = components
             .iter()
             .find(|c| c.is_component() && snake(&c.name) == comp)
+            .or_else(|| held.iter().find(|(k, _)| *k == block_key).map(|(_, c)| *c))
         else {
             out.push(
                 Diagnostic::error(
@@ -252,6 +308,8 @@ pub enum ScreenCall {
     OpenTeam,
     /// `world.open_screen(@s, on:)`.
     OpenWorld,
+    /// `player.open_screen(@s, on: block)` in a block's code [screens-text-1].
+    OpenBlock,
 }
 
 impl ScreenCall {
@@ -262,6 +320,7 @@ impl ScreenCall {
             "guest:screen.is_open" => Self::IsOpen,
             "guest:screen.open_team" => Self::OpenTeam,
             "guest:screen.open_world" => Self::OpenWorld,
+            "guest:screen.open_block" => Self::OpenBlock,
             _ => return None,
         })
     }
@@ -276,6 +335,7 @@ impl ScreenCall {
             (Self::IsOpen, _) => IS_OPEN,
             (Self::OpenTeam, _) => OPEN_TEAM,
             (Self::OpenWorld, _) => OPEN_WORLD,
+            (Self::OpenBlock, _) => OPEN_BLOCK,
         }
     }
 }
@@ -294,10 +354,13 @@ pub const IS_OPEN: &str = "patina.screen.is_open";
 pub const OPEN_HERE: &str = "patina.screen.open_here";
 /// `close_here(player…, key, len)`: `screens.close-local`.
 pub const CLOSE_HERE: &str = "patina.screen.close_here";
+/// `open_block(player…, key, len)`: `screens.open` about the run's block, its world and
+/// cell [screens-text-1].
+pub const OPEN_BLOCK: &str = "patina.screen.open_block";
 
 /// Every screen glue function, by name.
 pub const GLUE: &[&str] = &[
-    OPEN, OPEN_TEAM, OPEN_WORLD, CLOSE, IS_OPEN, OPEN_HERE, CLOSE_HERE,
+    OPEN, OPEN_TEAM, OPEN_WORLD, CLOSE, IS_OPEN, OPEN_HERE, CLOSE_HERE, OPEN_BLOCK,
 ];
 
 /// What the opening call is about, from the subject's place
@@ -362,6 +425,7 @@ impl Glue<'_> {
         ];
         let (member, params, results): (&str, Vec<ValTy>, Vec<ValTy>) = match name {
             OPEN => ("open", [&player[..], &opening[..]].concat(), vec![]),
+            OPEN_BLOCK => ("open", [&player[..], &[ValTy::I32; 2][..]].concat(), vec![]),
             OPEN_HERE => ("open_local", [&player[..], &opening[..]].concat(), vec![]),
             OPEN_TEAM => (
                 "open_for",
@@ -407,6 +471,29 @@ impl Glue<'_> {
                 }
                 args.extend([l(key), l(len)]);
                 args.extend(subject);
+                args.push(l(rp));
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee,
+                    args,
+                    results: vec![],
+                });
+                self.refuse_unless_ok(&mut b, m, &ret, rp, "the screen was not opened")?;
+                b.ret(vec![]);
+            }
+            OPEN_BLOCK => {
+                // `block(screen-block { space, pos })`: the run's world and cell.
+                let (key, len) = (v[5], v[6]);
+                let ty = self.types.param_of(&func.0, &func.1, "subject")?;
+                let flat = self.types.flat(&ty)?;
+                let case = self.types.case(&ty, "block")? as i32;
+                let (hi, lo) = self.run_space(m, &mut b);
+                let [x, y, z] = self.run_cell(m, &mut b);
+                let mut args = vec![l(high), l(low), l(key), l(len)];
+                args.extend(fill(
+                    vec![i32c(case), l(hi), l(lo), l(x), l(y), l(z)],
+                    &flat,
+                ));
                 args.push(l(rp));
                 self.checked_read(&sig, &args, &b)?;
                 b.emit(Inst::Call {

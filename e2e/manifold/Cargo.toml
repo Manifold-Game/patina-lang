@@ -40,6 +40,8 @@ manifold-gameplay = { path = "../../engine/crates/manifold-gameplay" }
 manifold-ai = { path = "../../engine/crates/manifold-ai" }
 manifold-player = { path = "../../engine/crates/manifold-player" }
 manifold-client-state = { path = "../../engine/crates/manifold-client-state" }
+# A screen document, as the client checks one (screens_text.rs).
+manifold-ui-protocol = { path = "../../engine/crates/manifold-ui-protocol" }
 manifold-anim = { path = "../../engine/crates/manifold-anim" }
 # Only for the magpie's model in rung 12's tests: the engine's fixture pet (a model
 # with a `mouth` socket), written into the test mod's assets at test time, since a

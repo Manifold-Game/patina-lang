@@ -7874,6 +7874,18 @@ impl Cx<'_> {
                 }
                 _ => None,
             });
+        // A screen about a block, opened for a player from that block's own code
+        // `on: block`: the prelude's `open_block_screen` [screens-text-1].
+        if let Some(hidden) = self.block_screen(&key, &member, args) {
+            let (params, defaults) = host_params(&hidden);
+            let checked = self.args_with(&hidden.name, &params, &defaults, args, range);
+            let f = Box::new(HostFn {
+                member: Box::new(hidden),
+                params: Vec::new(),
+                defaults: Vec::new(),
+            });
+            return self.host_fn_end(receiver, f, checked, n, range, how);
+        }
         let checked = self.args_with(&member.name, &params, &defaults, args, range);
         let Some((key, at)) = key else {
             let at = args
@@ -7904,10 +7916,19 @@ impl Cx<'_> {
         let on_team = member.target.as_deref() == Some("guest:screen.open_team");
         let client = self.component.client.is_some();
         let refusal: Option<(&'static str, String, Option<String>)> = match subject {
+            "block" if client => Some((
+                "P0869",
+                format!("`@{key}` is about a block: client code doesn't open one"),
+                None,
+            )),
             "block" => Some((
                 "P0869",
-                format!("`@{key}` is about a block, which scripts don't open screens about yet"),
-                None,
+                format!(
+                    "`@{key}` is about a block: it opens for one player from that block's own code, `on: block`"
+                ),
+                Some(format!(
+                    "`player.open_screen(@{key}, on: block)` in the block's `on use` or another of its handlers"
+                )),
             )),
             "entity" if !on_given => Some((
                 "P0866",
@@ -7960,6 +7981,36 @@ impl Cx<'_> {
             defaults: Vec::new(),
         });
         self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// The prelude's `Player.open_block_screen`, when this is `player.open_screen(@s,
+    /// on: block)` in a block's own server code and `@s` is about a block
+    /// [screens-text-1]. Anything else about a block is P0869 in [`Self::screen_open`].
+    fn block_screen(
+        &self,
+        key: &Option<(String, TextRange)>,
+        member: &crate::prelude::HostMember,
+        args: &[ast::Arg<'_>],
+    ) -> Option<crate::prelude::HostMember> {
+        let (key, _) = key.as_ref()?;
+        let about_block = self
+            .cx
+            .assets
+            .has(&format!("{key}#block"), "screen_subject");
+        let on_block = args
+            .iter()
+            .find(|a| a.label().is_some_and(|t| t.text == "on"))
+            .and_then(|a| a.value())
+            .is_some_and(|v| matches!(v.kind(), AK::Name(t) if t.text == "block"));
+        let here = self.component.is_block() && self.component.client.is_none();
+        (about_block && on_block && here && member.target.as_deref() == Some("guest:screen.open"))
+            .then(|| {
+                self.cx
+                    .prelude
+                    .member(Ty::Player, "open_block_screen")
+                    .cloned()
+            })
+            .flatten()
     }
 
     /// `soil.moisture`: a property of a block read as a type, typed from that

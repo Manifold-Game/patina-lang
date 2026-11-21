@@ -352,12 +352,12 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
     // The host's members on the type, and on what it stands for: a player's body
     // and a placed thing are entities.
     let host = |r: Ty| r == ty || (r == Ty::Entity && ty.fits(Ty::Entity));
-    for m in a
-        .prelude
-        .members
-        .iter()
-        .filter(|m| host(m.receiver) && may_call(holder, m) && m.name != nav::BLOCK_AS)
-    {
+    for m in a.prelude.members.iter().filter(|m| {
+        host(m.receiver)
+            && may_call(holder, m)
+            && m.name != nav::BLOCK_AS
+            && m.name != nav::OPEN_BLOCK_SCREEN
+    }) {
         let k = match m.kind {
             patina_sema::prelude::MemberKind::Fn => kind::METHOD,
             patina_sema::prelude::MemberKind::Let | patina_sema::prelude::MemberKind::Set => {

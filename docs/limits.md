@@ -811,6 +811,16 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   that player: the mod needs `build.act-as-player`, and the player's own rights and
   the protections they pass are checked. In any other run it acts as the mod. So do
   `world.break_block` and `world.can_edit` without `by:`.
+- **A screen about a block** (`subject: Block(with: …)` in its document) opens for one
+  player from that block's own code, `player.open_screen(@game:oven, on: block)`;
+  anywhere else it is P0869.
+  - Its `with:` names a component the mod's blocks need, by the engine's key
+    (`game:heat--public` for one of `sync` vars), and its `subject/…` bindings that
+    component's synced vars (P0601, P0602, P0603). `sync(viewers)` stays P0406.
+  - The block's record of it must be there when it opens: an earlier run of the block
+    wrote the component (asked of the engine, screens-text-1 E2).
+  - A player's machine draws it once the engine's screen check knows block components
+    (E1). The block doesn't hear its screen close (E3).
 - **`world.can_edit(p)`** is `false` for any refusal, a place not loaded included;
   it says nothing of why. **`world.break_block`** gives nothing back: read
   `world.block_at` before it to know what was there.
