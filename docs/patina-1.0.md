@@ -534,14 +534,14 @@ known (base-lib-4's report). The ladder still builds 7 of its 12 example folders
   `base_mail`. The stand-ins stay.
 - [ ] `Scoreboard` and `Sides` (dec:372-379). Stand-in: `patina-koth/scripts/scoreboard.pta`.
   base-lib-2 (base `31c15ad`): `Scoreboard` in base-teams, used by a game in `base_teams`
-  on E7 (batch I). base-lib-4 (base `cb97c35`): `Sides` in base-teams (0.1.1) makes a
+  on E7 (batch I). base-lib-4 (base `88b70bb`): `Sides` in base-teams (0.1.1) makes a
   match's two sides in a player's realm (`world.create_team(Side, in_realm_of:)`, E14's
   compiler half) and puts a player on the side with fewer players through that side's own
   `Side.enlist`, which names its team as `team` (the owner's decision: P0871 stays strict,
   so membership has one owner per team; base packs manage teams, E15); used by a game in
-  `base_sides`. Not yet: a team made from code carries no `Side` until the engine gives it
-  its kind's component (E18; the e2e stands in for it), and `sides.balance()` over a
-  world's players (FL C01). 03-minigame's stand-in stays until E18.
+  `base_sides`; a side gets its `Side` from `Sides` when its first player joins (the
+  engine leaves a made team's components to its kind's code). Not yet: `sides.balance()`
+  over a world's players (FL C01); 03-minigame still builds on its stand-in.
 - [ ] Team kinds `Party`, `Guild` and `Side` (M6, dec:402-407). Stand-ins:
   `patina-quests/scripts/party.pta`; `MatchSide`, `Side` and `Zone.only_team` in the
   prelude (prelude:285-380). FL B03, C31 (king of the hill on the engine's real teams).
