@@ -268,6 +268,11 @@ pub struct HostPrelude {
     pub case_sums: Vec<(Ty, u16, u16)>,
     /// The kinds of data file the mod declares [Q2].
     pub data_kinds: Vec<DataKindSig>,
+    /// The `pub` kinds of data file its dependencies declare, as their surfaces say
+    /// (`pub data Chapter in "quests/"`): the mod writes files of them in its own
+    /// `data/` folder, keyed in its own namespace, and the build checks them
+    /// against the dependency's structs [Q2; K5].
+    pub dep_data_kinds: Vec<DataKindSig>,
     /// The host translates text on each reader's machine [C11; screens-text-1]: a
     /// text value is its message, a key and arguments, so a float, a time and a
     /// moment in text are written for the reader, and text never goes into a
@@ -1684,7 +1689,7 @@ pub fn declare_types_from(
             }
         }
     }
-    data_kinds(prelude, files, &out, &mut diags);
+    data_kinds(prelude, files, &origin_of, &out, &mut diags);
     diags.retain(|(file, _)| origin_of(file).is_none());
     diags
 }
@@ -1705,16 +1710,61 @@ pub struct DataKindSig {
     pub public: bool,
     pub file: String,
     pub range: TextRange,
+    /// The dependency that declares it, by id; none for the mod's own [K5].
+    pub origin: Option<String>,
 }
 
-/// The mod's data kinds, into `prelude.data_kinds`; and the records each `ref`
+/// The mod's data kinds, into `prelude.data_kinds`, and its dependencies' `pub` ones
+/// (their surfaces'), into `prelude.dep_data_kinds` [K5]; and the records each `ref`
 /// names: a struct of the mod with an `id`.
 fn data_kinds<'a>(
     prelude: &mut HostPrelude,
     files: &[(&'a str, &'a patina_syntax::SyntaxNode)],
+    origin_of: &dyn Fn(&str) -> Option<&'a str>,
     out: &dyn Fn(&str, &patina_syntax::SyntaxToken) -> bool,
     diags: &mut Vec<(String, Diagnostic)>,
 ) {
+    // A dependency's kind: its root is the dependency's own struct, as its surface
+    // declares it. One whose root isn't in scope (a name two dependencies share,
+    // or one the mod's own type took) has no files the build can check; the
+    // engine checks them at load. Its registry is the dependency's key namespace.
+    for (file, tree) in files {
+        let Some(origin) = origin_of(file) else {
+            continue;
+        };
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        for d in sf.data_kinds().filter(|d| d.is_pub()) {
+            let Some(n) = d.name() else { continue };
+            let Some(root) = prelude.structs.iter().position(|s| {
+                s.name == n.text && prelude.origins.get(&n.text).map(String::as_str) == Some(origin)
+            }) else {
+                continue;
+            };
+            let dir = d
+                .folder()
+                .map(patina_syntax::ast::string_value)
+                .unwrap_or_default()
+                .trim_matches('/')
+                .to_string();
+            let name = crate::predict::snake(&n.text);
+            if dir.is_empty() || prelude.dep_data_kinds.iter().any(|k| k.dir == dir) {
+                continue;
+            }
+            let registry = format!("{}:{name}", prelude.key_ns(origin));
+            prelude.dep_data_kinds.push(DataKindSig {
+                registry,
+                name,
+                dir,
+                root: root as u16,
+                public: true,
+                file: file.to_string(),
+                range: n.range,
+                origin: Some(origin.to_string()),
+            });
+        }
+    }
     let own = |p: &HostPrelude, name: &str| {
         p.structs
             .iter()
@@ -1738,6 +1788,9 @@ fn data_kinds<'a>(
     }
     diags.extend(wrong);
     for (file, tree) in files {
+        if origin_of(file).is_some() {
+            continue;
+        }
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
         };
@@ -1803,6 +1856,25 @@ fn data_kinds<'a>(
                 ));
                 continue;
             }
+            // A dependency's kind has the folder: its files are the dependency's
+            // kind's, wherever they are written (the engine's one owner of a
+            // folder) [K5].
+            if let Some(theirs) = prelude.dep_data_kinds.iter().find(|k| k.dir == dir) {
+                let root = &prelude.structs[theirs.root as usize].name;
+                let whose = theirs.origin.clone().unwrap_or_default();
+                diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0404",
+                        d.folder().map_or(n.range, |t| t.range),
+                        format!("`{dir}/` is already a kind of data: `{whose}`'s `{root}`"),
+                    )
+                    .help(format!(
+                        "files in `data/{dir}/` are `{root}`s; give this kind a folder of its own"
+                    )),
+                ));
+                continue;
+            }
             let registry = format!("{}:{name}", prelude.module);
             prelude.data_kinds.push(DataKindSig {
                 registry,
@@ -1812,6 +1884,7 @@ fn data_kinds<'a>(
                 public: d.is_pub(),
                 file: file.to_string(),
                 range: n.range,
+                origin: None,
             });
         }
     }

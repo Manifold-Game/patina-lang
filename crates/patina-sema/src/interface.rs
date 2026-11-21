@@ -2,7 +2,9 @@
 //! against, and nothing else of it.
 //!
 //! The surface is declarations, written as Patina: every `pub` enum, every `pub`
-//! struct's fields, and every `pub` trait whole, a default's code included (a
+//! struct's fields and which of the mod's own `pub` traits it offers, every `pub`
+//! kind of data file (`pub data Chapter in "quests/"`, whose files a dependent writes
+//! too [K5]), and every `pub` trait whole, a default's code included (a
 //! default is compiled into each offerer, so it is part of what the trait says).
 //! And each `pub` component's `pub` functions, as signatures without bodies, each
 //! marked `// computes only` when it and everything it calls changes nothing
@@ -159,6 +161,15 @@ impl Interface {
             .flat_map(|sf| sf.traits().filter(|t| !t.is_pub()).collect::<Vec<_>>())
             .filter_map(|t| t.name().map(|n| n.text.clone()))
             .collect();
+        // The mod's own `pub` traits: what its `pub` structs offer of them is on the
+        // surface, so a dependent's data file fills a field of one with them [K5;
+        // base-lib-4].
+        let public_traits: BTreeSet<String> = files
+            .iter()
+            .filter_map(|(_, _, tree)| ast::SourceFile::cast(tree))
+            .flat_map(|sf| sf.traits().filter(|t| t.is_pub()).collect::<Vec<_>>())
+            .filter_map(|t| t.name().map(|n| n.text.clone()))
+            .collect();
         for (_, src, tree) in files {
             let Some(sf) = ast::SourceFile::cast(tree) else {
                 continue;
@@ -166,6 +177,11 @@ impl Interface {
             // Each `pub` item with where it starts, to keep them in source order.
             let mut items: Vec<(u32, String)> = Vec::new();
             let slice = |n: &SyntaxNode| src[n.range.start as usize..n.range.end as usize].trim();
+            // A `pub` kind of data file: a dependent writes files of it in its own
+            // `data/` folder, checked against the structs it names [Q2; K5].
+            for d in sf.data_kinds().filter(|d| d.is_pub()) {
+                items.push((d.range().start, slice(d.syntax()).to_string()));
+            }
             for e in sf.enums().filter(|e| e.is_pub()) {
                 items.push((e.range().start, slice(e.syntax()).to_string()));
             }
@@ -179,9 +195,25 @@ impl Interface {
             }
             for s in sf.structs().filter(|s| s.is_pub()) {
                 let Some(name) = s.name() else { continue };
-                // Its fields, with their defaults. What it offers and its
-                // functions are code, which stays with its mod.
-                let mut item = format!("{}pub struct {} {{\n", deprecated(s.syntax()), name.text);
+                // Its fields, with their defaults, and the mod's own `pub` traits it
+                // offers: a dependent's data names it where one of those is wanted
+                // [Q2; K5]. Its functions are code, which stays with its mod.
+                let offers: Vec<&str> = s
+                    .traits()
+                    .into_iter()
+                    .map(|t| t.text.as_str())
+                    .filter(|t| public_traits.contains(*t))
+                    .collect();
+                let offers = if offers.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", offers.join(", "))
+                };
+                let mut item = format!(
+                    "{}pub struct {}{offers} {{\n",
+                    deprecated(s.syntax()),
+                    name.text
+                );
                 for f in s.fields() {
                     item.push_str("    ");
                     item.push_str(slice(f.syntax()));

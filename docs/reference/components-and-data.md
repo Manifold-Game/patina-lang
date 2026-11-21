@@ -439,6 +439,61 @@ Chapter(
 )
 ```
 
+A dependency's `pub data` kind is the mod's to write too. A game that depends on a pack
+declaring `pub data Chapter in "quests/"` writes chapters in its own `data/quests/`,
+each checked against the pack's structs as the pack's own are, its id in the game's own
+namespace (`"game:orchard"`). A field whose type is one of the pack's traits takes the
+pack's `pub` structs that offer it and the game's own structs that do; a field of the
+game's own kinds takes only the game's. The game offers such a struct's functions for
+the pack's code to call on the game's record; the pack's side of that call isn't built
+yet.
+
+```patina mod=questbook id=questbook file=scripts/quests.pta
+pub data Chapter in "quests/"
+
+pub struct Chapter {
+    id: string
+    title: string
+    tasks: [TaskEntry]
+}
+
+pub struct TaskEntry {
+    id: string
+    kind: QuestTask
+}
+
+pub trait QuestTask {
+    fn goal() -> int => 1
+}
+
+pub struct Collect: QuestTask {
+    item: Item
+    count: int = 1
+
+    fn goal() -> int => count
+}
+```
+
+```patina mod=orchard deps=questbook file=scripts/orchard.pta
+pub struct Harvest: QuestTask {
+    crop: Item
+    count: int = 1
+
+    fn goal() -> int => count
+}
+```
+
+```ron mod=orchard file=data/quests/orchard.ron
+Chapter(
+    id: "game:orchard",
+    title: "The Orchard",
+    tasks: [
+        (id: "seeds", kind: Collect(item: "base:wheat_seeds", count: 16)),
+        (id: "pick", kind: Harvest(crop: "game:wheat", count: 5)),
+    ],
+)
+```
+
 Brain files name script code with `Script("name")` ([Creatures](#creatures)).
 
 ## Screens

@@ -36,16 +36,34 @@ fn quoted(s: &str) -> String {
     format!("{s:?}")
 }
 
-/// The file, or `None` when the mod declares no kind of data.
+/// The file, or `None` when the mod declares no kind of data and none of its structs
+/// offers a dependency's trait that the dependency's kinds take.
+///
+/// A struct of the mod that offers such a trait (`pub struct Harvest: QuestTask`,
+/// `QuestTask` the questbook pack's) is in the file whether or not the mod declares
+/// kinds, offering `<the kind's mod's namespace>::<Trait>`: the engine reads the
+/// mod's files of the dependency's kind in the dependency's schema, and such a
+/// struct in the mod's own, with the types its fields reach [K5; base-lib-4 E5].
 pub fn file(prelude: &HostPrelude) -> Option<(String, String)> {
-    if prelude.data_kinds.is_empty() {
+    let dependency = patina_sema::data::dependency_traits(prelude);
+    // The mod's own structs, by index: a dependency's has its own schema.
+    let own = |s: &StructSig| !s.file.is_empty() && !prelude.is_foreign(&s.name);
+    let offering: Vec<usize> = prelude
+        .structs
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| own(s) && s.traits.iter().any(|t| dependency.contains_key(t)))
+        .map(|(i, _)| i)
+        .collect();
+    if prelude.data_kinds.is_empty() && offering.is_empty() {
         return None;
     }
-    // The types the kinds' roots reach, in the order first met.
+    // The types the kinds' roots and those structs reach, in the order first met.
     let mut structs: Vec<usize> = Vec::new();
     let mut enums: Vec<Ty> = Vec::new();
     let mut traits: BTreeSet<u16> = BTreeSet::new();
     let mut todo: Vec<usize> = prelude.data_kinds.iter().map(|k| k.root as usize).collect();
+    todo.extend(offering.iter().rev());
     fn reach(
         ty: Ty,
         prelude: &HostPrelude,
@@ -74,7 +92,7 @@ pub fn file(prelude: &HostPrelude) -> Option<(String, String)> {
             }
             Ty::Trait(t) if traits.insert(t) => {
                 for (i, s) in prelude.structs.iter().enumerate() {
-                    if !s.file.is_empty() && s.traits.contains(&t) {
+                    if !s.file.is_empty() && !prelude.is_foreign(&s.name) && s.traits.contains(&t) {
                         todo.push(i);
                     }
                 }
@@ -109,7 +127,8 @@ pub fn file(prelude: &HostPrelude) -> Option<(String, String)> {
     out.push_str("    ],\n    types: [\n");
     for i in structs {
         let s = &prelude.structs[i];
-        struct_decl(&mut out, prelude, s, roots.contains(&i));
+        let offered = offers(prelude, s, &traits, &dependency);
+        struct_decl(&mut out, prelude, s, &offered, roots.contains(&i));
     }
     for e in enums {
         enum_decl(&mut out, prelude, e);
@@ -125,12 +144,44 @@ pub fn file(prelude: &HostPrelude) -> Option<(String, String)> {
     Some((PATH.to_string(), out))
 }
 
-fn struct_decl(out: &mut String, prelude: &HostPrelude, s: &StructSig, root: bool) {
-    let offers: Vec<String> = s
-        .traits
-        .iter()
-        .map(|t| quoted(&prelude.traits[*t as usize].name))
-        .collect();
+/// What struct `s` offers, as the schema names it: a trait the schema declares by
+/// its name, and a dependency's trait that a dependency's kind takes as
+/// `<that mod's namespace>::<Trait>` [K5]. A dependency's struct, written in the
+/// mod's schema for a field of the mod's that holds one, offers nothing here: the
+/// mod has no code for it.
+fn offers(
+    prelude: &HostPrelude,
+    s: &StructSig,
+    declared: &BTreeSet<u16>,
+    dependency: &std::collections::BTreeMap<u16, BTreeSet<String>>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if prelude.is_foreign(&s.name) {
+        return out;
+    }
+    for t in &s.traits {
+        let name = &prelude.traits[*t as usize].name;
+        if declared.contains(t) || !prelude.is_foreign(name) {
+            out.push(name.clone());
+        }
+        for module in dependency.get(t).into_iter().flatten() {
+            let key = format!("{}::{name}", prelude.key_ns(module));
+            if !out.contains(&key) {
+                out.push(key);
+            }
+        }
+    }
+    out
+}
+
+fn struct_decl(
+    out: &mut String,
+    prelude: &HostPrelude,
+    s: &StructSig,
+    offers: &[String],
+    root: bool,
+) {
+    let offers: Vec<String> = offers.iter().map(|o| quoted(o)).collect();
     let _ = write!(out, "        Struct(name: {}", quoted(&s.name));
     if !offers.is_empty() {
         let _ = write!(out, ", offers: [{}]", offers.join(", "));

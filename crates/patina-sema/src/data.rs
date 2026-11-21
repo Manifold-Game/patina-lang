@@ -8,6 +8,14 @@
 //! the compiler knows: ids are unique per record type in an entry, each `ref` names a
 //! record, and records of one type don't name each other in a circle (u2).
 //!
+//! A dependency's `pub data` kind is checked the same way in the mod's own files
+//! (`data/quests/` of a game that depends on the questbook's pack) [K5]: against the
+//! dependency's structs, as its surface declares them, the entry's id in the mod's
+//! own namespace, as the engine keys it. A trait's field there takes the
+//! dependency's structs that offer the trait and the mod's own; what one of the
+//! mod's own structs holds is the mod's, as the engine reads it in the mod's own
+//! schema ([`offering`]).
+//!
 //! The engine checks the same files again at load against the schema the compiler
 //! writes (`data/declarations/data_kinds.ron`): the backstop for another mod's
 //! patches, which this checker does not see.
@@ -511,6 +519,9 @@ struct Cx<'a> {
     prelude: &'a HostPrelude,
     assets: &'a Assets,
     namespace: &'a str,
+    /// Whose schema the record being read is in: the dependency whose kind the
+    /// file is and whose struct it is, or none for the mod's own [K5].
+    origin: Option<String>,
     file: String,
     entry: String,
     root: String,
@@ -521,9 +532,83 @@ struct Cx<'a> {
     depth: usize,
 }
 
-/// Check every file of every kind the mod declares. `files` are the mod's data
-/// files, by their path under `data/`; `namespace` is the one the mod declares its
-/// keys in (its id, or its `mod.toml`'s `namespace`).
+/// The kinds a data file of the mod may be: its own, then its dependencies'
+/// ([`HostPrelude::dep_data_kinds`]). A [`DataEntry`]'s `kind` counts in this order.
+pub fn kinds(prelude: &HostPrelude) -> impl Iterator<Item = &crate::prelude::DataKindSig> {
+    prelude.data_kinds.iter().chain(&prelude.dep_data_kinds)
+}
+
+/// The structs a field of trait `t` takes, in a record of `origin`'s schema (the
+/// dependency whose kind and struct it is; none for the mod's own): the mod's own
+/// structs that offer it, and the dependency's, as its surface says. The engine
+/// reads a dependency's kind's trait field in its schema and in the schema of the
+/// mod that wrote the file, so a third mod's struct is in neither [K5].
+pub fn offering<'p>(prelude: &'p HostPrelude, origin: Option<&str>, t: u16) -> Vec<&'p StructSig> {
+    prelude
+        .structs
+        .iter()
+        .filter(|s| {
+            !s.file.is_empty()
+                && s.traits.contains(&t)
+                && match prelude.origins.get(&s.name) {
+                    None => true,
+                    Some(m) => Some(m.as_str()) == origin,
+                }
+        })
+        .collect()
+}
+
+/// The traits a field of a dependency's kind takes, all the way down, each with the
+/// dependencies whose kinds take it (by id): those the mod's own structs may offer
+/// for the dependency's data, where the engine reads them in the dependency's
+/// schema as `<its namespace>::<Trait>`, and its `calls.call-struct` reaches them
+/// [K5].
+pub fn dependency_traits(prelude: &HostPrelude) -> BTreeMap<u16, BTreeSet<String>> {
+    let mut out: BTreeMap<u16, BTreeSet<String>> = BTreeMap::new();
+    let mut todo: Vec<(Ty, String)> = prelude
+        .dep_data_kinds
+        .iter()
+        .filter_map(|k| Some((prelude.structs[k.root as usize].ty, k.origin.clone()?)))
+        .collect();
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    while let Some((ty, origin)) = todo.pop() {
+        match ty {
+            Ty::Opt(t) | Ty::List(t) => todo.push((*t, origin)),
+            Ty::Struct(s) => {
+                if seen.insert((origin.clone(), s.name.clone())) {
+                    todo.extend(s.fields.iter().map(|(_, t)| (*t, origin.clone())));
+                }
+            }
+            Ty::Payload(p) => {
+                if seen.insert((origin.clone(), p.name.clone())) {
+                    for (_, fields) in &p.cases {
+                        todo.extend(fields.iter().map(|(_, t)| (*t, origin.clone())));
+                    }
+                }
+            }
+            // A dependency's trait, first met for this kind's mod: its offering
+            // structs' fields are the dependency's too.
+            Ty::Trait(t)
+                if prelude.is_foreign(&prelude.traits[t as usize].name)
+                    && out.entry(t).or_default().insert(origin.clone()) =>
+            {
+                for s in offering(prelude, Some(origin.as_str()), t)
+                    .into_iter()
+                    .filter(|s| prelude.is_foreign(&s.name))
+                {
+                    todo.push((s.ty, origin.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Check every file of every kind the mod declares, and of its dependencies' `pub`
+/// kinds [K5]. `files` are the mod's data files, by their path under `data/`;
+/// `namespace` is the one the mod declares its keys in (its id, or its `mod.toml`'s
+/// `namespace`).
 pub fn check(
     prelude: &HostPrelude,
     assets: &Assets,
@@ -534,7 +619,7 @@ pub fn check(
     // Each entry's records, for the `ref`s that cross entries: by (entry key, type).
     let mut ids: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     let mut refs: Vec<RefUse> = Vec::new();
-    for (k, kind) in prelude.data_kinds.iter().enumerate() {
+    for (k, kind) in kinds(prelude).enumerate() {
         let root = &prelude.structs[kind.root as usize];
         for (path, text) in files.iter().filter(|(p, _)| is_entry_file(&kind.dir, p)) {
             let file = format!("data/{path}");
@@ -550,6 +635,7 @@ pub fn check(
                 prelude,
                 assets,
                 namespace,
+                origin: kind.origin.clone(),
                 file: file.clone(),
                 entry: String::new(),
                 root: lower_words(&root.name),
@@ -940,25 +1026,44 @@ impl Cx<'_> {
                     );
                     return;
                 };
-                let offering: Vec<&StructSig> = self
-                    .prelude
-                    .structs
-                    .iter()
-                    .filter(|x| !x.file.is_empty() && x.traits.contains(&t))
-                    .collect();
-                match self
-                    .prelude
+                let prelude = self.prelude;
+                let offering: Vec<&StructSig> = offering(prelude, self.origin.as_deref(), t);
+                match prelude
                     .structs
                     .iter()
                     .find(|x| x.name == n && !x.file.is_empty())
                 {
-                    Some(sig) if sig.traits.contains(&t) => self.record(v, sig, false),
+                    Some(sig) if offering.iter().any(|o| o.name == sig.name) => {
+                        // The mod's own struct is read in the mod's own schema, and
+                        // what it holds is the mod's [K5].
+                        let outer = match prelude.is_foreign(&sig.name) {
+                            true => None,
+                            false => Some(self.origin.take()),
+                        };
+                        self.record(v, sig, false);
+                        if let Some(o) = outer {
+                            self.origin = o;
+                        }
+                    }
                     found => {
                         let names: Vec<String> =
                             offering.iter().map(|s| format!("`{}`", s.name)).collect();
                         let near = closest(&n, offering.iter().map(|s| s.name.as_str()))
                             .map(str::to_string);
                         let msg = match found {
+                            // Another mod's: the engine reads this field in the
+                            // schema of the kind's mod and of the file's, and the
+                            // struct is in neither [K5].
+                            Some(sig) if sig.traits.contains(&t) => match self.origin.as_deref() {
+                                Some(kind) => format!(
+                                    "`{n}` is `{}`'s: here `{tname}` is a struct of `{kind}`'s or of this mod's",
+                                    prelude.mod_of(&n)
+                                ),
+                                None => format!(
+                                    "`{n}` is `{}`'s: here `{tname}` is a struct of this mod's",
+                                    prelude.mod_of(&n)
+                                ),
+                            },
                             Some(_) => format!("`{n}` doesn't offer `{tname}`"),
                             None => format!("there is no struct `{n}`"),
                         };

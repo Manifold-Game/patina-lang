@@ -174,7 +174,129 @@ pub fn offered<'a>(
     out
 }
 
+/// The id a data struct's offers are declared under: `struct_offer_id(key)`, the
+/// type id of `<key>#struct`, its key `<namespace>::<Name>` (the engine's
+/// `manifold_mod_types::calls::struct_offer_id`, base-lib-4 E5). A library's
+/// `calls.call-struct` of the struct a dependent wrote in its data reaches it [K5].
+pub fn struct_offer_id(key: &str) -> u64 {
+    type_id(&format!("{key}#struct"))
+}
+
+/// One function a struct of the mod offers for a dependency's trait whose fields a
+/// dependency's kind of data has: the library reaches it through the host, its
+/// struct written in the mod's own data files [K5].
+pub struct StructOffered<'a> {
+    /// The struct's holder's index in the mod.
+    pub component: usize,
+    pub comp: &'a ComponentSig,
+    pub strukt: &'a patina_sema::prelude::StructSig,
+    pub trait_id: u16,
+    /// The function's index among the trait's.
+    pub method: usize,
+    /// The struct's own function that answers (one it wrote, or the trait's
+    /// default compiled into it).
+    pub func: &'a FnSig,
+}
+
+/// Every function the mod's structs offer for a dependency's trait its kinds of data
+/// take ([`patina_sema::data::dependency_traits`]), in the structs' order and the
+/// traits'.
+pub fn struct_offered<'a>(
+    prelude: &'a HostPrelude,
+    components: &'a [ComponentSig],
+) -> Vec<StructOffered<'a>> {
+    let wanted = patina_sema::data::dependency_traits(prelude);
+    let mut out = Vec::new();
+    if wanted.is_empty() {
+        return out;
+    }
+    for (ci, c) in components.iter().enumerate() {
+        let patina_sema::items::Holder::Struct(ty) = c.holder else {
+            continue;
+        };
+        let Some(s) = prelude
+            .structs
+            .iter()
+            .find(|s| s.ty == ty && !s.file.is_empty() && !prelude.is_foreign(&s.name))
+        else {
+            continue;
+        };
+        for &t in s.traits.iter().filter(|t| wanted.contains_key(t)) {
+            for (mi, tf) in prelude.traits[t as usize].fns.iter().enumerate() {
+                if let Some((_, f)) = c.func(&tf.name) {
+                    out.push(StructOffered {
+                        component: ci,
+                        comp: c,
+                        strukt: s,
+                        trait_id: t,
+                        method: mi,
+                        func: f,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
 impl Glue<'_> {
+    /// `patina.offer.<Struct>.<fn>(bundle, entity, args, len) -> (reply, len)`: a
+    /// function a struct offers for a dependency's trait, as the host runs it for a
+    /// library's `calls.call-struct` [K5]. A free call: no entity, no frames. The
+    /// call's bytes are the struct (its `self`), as the engine encodes data in the
+    /// mod's own schema, then the function's arguments; what it gives back is
+    /// written as any offered function's is.
+    pub fn struct_offer_entry(
+        &self,
+        o: &StructOffered<'_>,
+        prelude: &HostPrelude,
+    ) -> Result<Function, String> {
+        let tf = &prelude.traits[o.trait_id as usize].fns[o.method];
+        let mut b = FnBuilder::new(
+            entry_name(&o.func.qualified),
+            vec![ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let (bundle, args) = (b.param(0), b.param(2));
+        b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        self.no_timer_runs(&mut b);
+        let p = b.set(ValTy::I32, Expr::Op(l(args)));
+        // `self`, read as the mod reads its own data's records: eight bytes a value.
+        let shape = flat(o.strukt.ty);
+        let cells = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![i32c(8 * shape.len().max(1) as i32), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let mut k = 0;
+        crate::codec::decode_cells(&mut b, o.strukt.ty, p, cells, 0, &mut k);
+        // No entity: a struct's function computes from its values and its arguments.
+        let mut call_args = vec![
+            i32c(0),
+            patina_ir::build::i64c(0),
+            patina_ir::build::i64c(0),
+        ];
+        for (i, vt) in shape.into_iter().enumerate() {
+            let mt = match vt {
+                ValTy::I32 => MemTy::I32,
+                ValTy::I64 => MemTy::I64,
+                _ => MemTy::F64,
+            };
+            call_args.push(l(b.load(mt, l(cells), 8 * i as u32)));
+        }
+        for (_, ty) in &tf.params {
+            let outs: Vec<patina_ir::Local> = flat(*ty).into_iter().map(|t| b.local(t)).collect();
+            let mut k = 0;
+            wire::decode(&mut b, *ty, &outs, &mut k, p);
+            call_args.extend(outs.into_iter().map(l));
+        }
+        let results = patina_ir::lower::flat_result(tf.ret, tf.fails);
+        let r = b.call_fn(&o.func.qualified, call_args, &results);
+        let reply = crate::xcalls::answer_bytes(&mut b, tf.ret, tf.fails, &r);
+        b.ret(reply.to_vec());
+        Ok(b.finish())
+    }
+
     /// The lasting id of the entity with handle `entity`, which `emit`, `start`
     /// and amounts act on: the host's answer, or the run fails saying it has none.
     pub(crate) fn lasting_id(

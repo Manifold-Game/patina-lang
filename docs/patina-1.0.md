@@ -573,9 +573,14 @@ known (base-lib-4's report). The ladder still builds 7 of its 12 example folders
   places and breaks reaches the game's tally in `base_happenings`. Not yet: zones (a zone
   watched without a per-tick search), the report's key as an asset (Q11).
 - [ ] The questbook (O8, Q1): `examples/scripts/11-questbook` moved into the base library.
-  Waits on a dependency's `pub data` kinds and a dependent's structs in its trait-typed
-  fields (K5) and the engine's side of both (E5), and on which key a code pack's screen
-  has (E17).
+  base-lib-4 (K5, the compiler's half, on the engine's E5): a pack's `pub data` kind is on
+  its surface, a dependent's files of it are checked against the pack's structs (ids in
+  the dependent's namespace), a trait-typed field takes the pack's offering structs and
+  the dependent's own, and the dependent writes those structs in its `data_kinds.ron`
+  (offering `base::QuestTask`) and offers their trait functions by struct offer id for
+  `calls.call-struct` (`crates/patina-db/tests/quests_dependents.rs`). Waits on the
+  library's side, its code calling a dependent's struct (E19: the engine writes one in
+  the library's data with no length), and on which key a code pack's screen has (E17).
 - [ ] `Freezable` and the base vocabulary of traits (X2). Today
   `tests/mods/base-standins/scripts/freezable.pta` and the example's `base__freezable.pta`.
   base-lib-1 `c299fc4` (batch H): `Freezable` in `base-logic` (base `68b9c86`, the owner's

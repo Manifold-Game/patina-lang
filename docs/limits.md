@@ -632,6 +632,23 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 
 ## Quests
 
+- A dependency's `pub data` kind (`pub data Chapter in "quests/"` on its surface) is
+  written in the mod's own `data/` folder and checked against the dependency's surface:
+  its `pub` structs, enums and traits, and which of its own `pub` traits each `pub`
+  struct offers (K5). A field of the dependency's trait there takes the dependency's
+  offering `pub` structs and the mod's own. One of the mod's own structs is read in the
+  mod's own schema, so a trait field inside it takes only the mod's structs, and a
+  dependency's struct that one holds offers nothing there. A kind whose root struct's
+  name the mod's own type took, or that two dependencies share, isn't checked by the
+  compiler (the engine checks it at load). `data.all` reads only the mod's own kinds.
+- The mod's structs that offer a dependency's trait that a dependency's kind takes are
+  in the mod's `data_kinds.ron`, offering `<the kind's namespace>::<Trait>`, and offer
+  each of the trait's functions under the struct's offer id (the engine's
+  `calls.call-struct`): a free call with no entity, its bytes the struct as data
+  encodes it, then the arguments. A `text` field of such a struct reads its words as
+  written, as a trait value's does. The dependency's code calling them, a trait value
+  that is a dependent's struct, waits on the engine (E19: it writes such a struct in the
+  library's data with no length, so the library can't step past it).
 - A data record's trait value written in a `string` is its struct's name
   (`"{task.kind}"` is `"Collect"`); in text it is refused, since a struct's name is no
   words for players. The questbook keeps each task's count beside that name, so a

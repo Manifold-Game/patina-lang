@@ -911,14 +911,10 @@ impl Backend {
                     None if self.resolved.crafted_event.map(|g| g.0) == Some(h.event_id) => {
                         DispatchEvent::Crafted
                     }
-                    None if self.resolved.block_placed_event.map(|g| g.0)
-                        == Some(h.event_id) =>
-                    {
+                    None if self.resolved.block_placed_event.map(|g| g.0) == Some(h.event_id) => {
                         DispatchEvent::BlockPlaced
                     }
-                    None if self.resolved.block_broken_event.map(|g| g.0)
-                        == Some(h.event_id) =>
-                    {
+                    None if self.resolved.block_broken_event.map(|g| g.0) == Some(h.event_id) => {
                         DispatchEvent::BlockBroken
                     }
                     None if self.resolved.settings_changed_event.map(|g| g.0)
@@ -3154,6 +3150,65 @@ impl Backend {
                 ),
                 function: id,
             });
+        }
+        // What the mod's structs offer for a dependency's trait its kinds of data
+        // take [K5]: each function under the struct's offer id, run as a free call
+        // when the library calls the struct the mod wrote in its data
+        // (`calls.call-struct`), the struct's bytes first.
+        let struct_offers = offers::struct_offered(input.prelude, input.components);
+        let mut offering_structs: Vec<(&str, u16)> = Vec::new();
+        for o in &struct_offers {
+            let tr = &input.prelude.traits[o.trait_id as usize];
+            let tf = &tr.fns[o.method];
+            let offer = offers::struct_offer_id(&format!("{}::{}", input.key_ns, o.strukt.name));
+            if !offering_structs.contains(&(o.strukt.name.as_str(), o.trait_id)) {
+                offering_structs.push((o.strukt.name.as_str(), o.trait_id));
+                trait_decls.push(decls::TraitDecl {
+                    key: offers::trait_key(input.prelude, o.trait_id),
+                    shape: offers::shape_id(input.prelude, o.trait_id),
+                    role: decls::TraitRole::Offers(offer),
+                });
+            }
+            let id = offers::function_id(input.mod_id, &o.func.qualified);
+            if functions.iter().any(|d| d.id == id) {
+                continue;
+            }
+            let f = glue.struct_offer_entry(o, input.prelude)?;
+            offer_entries.push((id, f.name.clone()));
+            if tf.fails.is_some() {
+                failing_entries.insert(f.name.clone());
+            }
+            m.functions.push(f);
+            let fi = o.comp.fns.iter().position(|f| std::ptr::eq(f, o.func));
+            let access = fi.and_then(|fi| input.access.get(&(o.component, BodyRef::Fn(fi))));
+            // A struct holds nothing on an entity: a function that reaches no
+            // component touches no part.
+            let (reads, writes) = match access {
+                Some(a) if !a.reaches && !a.everything => (Vec::new(), Vec::new()),
+                _ => (all_parts.clone(), all_writes.clone()),
+            };
+            functions.push(decls::FunctionDecl {
+                id,
+                name: offers::function_name(input.mod_id, &o.func.qualified),
+                signature: offers::signature(input.prelude, tf),
+                reads,
+                writes,
+                predicted: false,
+                domains: true,
+            });
+            offer_decls.push(decls::OfferDecl {
+                component: offer,
+                method: offers::method_id(
+                    offers::owner(input.prelude, o.trait_id),
+                    &tr.name,
+                    &tf.name,
+                ),
+                function: id,
+            });
+        }
+        if !struct_offers.is_empty() {
+            // The decoders and skip functions what a struct holds asks for.
+            data_fns(&mut m, &glue, input.prelude)?;
         }
         // The `pub fn`s of the mod's own `pub` components: what a dependent's code
         // calls on an entity, through the host, by the function's id [X4; rung 13].

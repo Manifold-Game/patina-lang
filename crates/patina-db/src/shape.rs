@@ -405,8 +405,9 @@ pub fn host(prelude: &HostPrelude) -> Key {
         // Hashed with the payloads they belong to ([`types`]).
         case_defaults: _,
         case_sums: _,
-        // A mod's own ([`types`]).
+        // A mod's own and its dependencies' ([`types`]).
         data_kinds: _,
+        dep_data_kinds: _,
         component_keys: _,
         screens: _,
         key_namespaces: _,
@@ -445,6 +446,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         case_defaults,
         case_sums,
         data_kinds,
+        dep_data_kinds,
         component_keys,
         screens,
         key_namespaces,
@@ -494,9 +496,24 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
             public,
             file,
             range,
+            origin,
         } = k;
-        s.what(&(name, dir, registry, root, public, file));
+        s.what(&(name, dir, registry, root, public, file, origin));
         s.place(range);
+    }
+    // A dependency's kinds come from its surface, which holds no place of the mod's.
+    for k in dep_data_kinds {
+        let DataKindSig {
+            name,
+            dir,
+            registry,
+            root,
+            public,
+            file,
+            range: _,
+            origin,
+        } = k;
+        s.what(&(name, dir, registry, root, public, file, origin));
     }
     for e in enums {
         let EnumSig {

@@ -2856,13 +2856,15 @@ fn key_collisions(
                 .collect(),
         ),
         // A struct handed to the host as a trait is a kind of its own there (a
-        // motion).
+        // motion). A dependency's is its own mod's key.
         (
             "struct",
             prelude
                 .structs
                 .iter()
-                .filter(|s| !s.file.is_empty() && !s.traits.is_empty())
+                .filter(|s| {
+                    !s.file.is_empty() && !s.traits.is_empty() && !prelude.is_foreign(&s.name)
+                })
                 .map(|s| (s.name.as_str(), s.name_range, s.file.as_str()))
                 .collect(),
         ),
