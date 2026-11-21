@@ -5,7 +5,9 @@
 //! (K7). Its key is `base:happenings` (K1).
 //!
 //! A use of the game's visitor reports 2 visits for the user: the realm's tally hears
-//! `.reported("visits", 2)`.
+//! `.reported("visits", 2)`, a summed raise, which the game's handler of a
+//! dependency's event must be marked to hear (base-lib-4's fix). A use of its caller
+//! tells a kill, a plain raise: heard too.
 
 mod support;
 
@@ -34,7 +36,6 @@ fn realm_carrier(server: &mut manifold_mod_test::Server) -> u64 {
 }
 
 #[test]
-#[ignore = "base-lib-4, unexplained (not flaky): the visitor's handler runs and its call into base-quests raises no problem, but the realm's tally stays 0, by `realm.report` and by `user.realm.Happenings.report` alike; next, whether a game's realm scope list attaches base:happenings to the carrier and whether base's event reaches another mod's component there (base-lib-4-report.md)"]
 fn a_game_hears_and_reports_to_base_happenings() {
     home();
     let tmp = tempfile::tempdir().unwrap();
@@ -56,6 +57,7 @@ data_format = 1
 
 [deps]
 base-quests = \"^0.1\"
+base-player = \"^0.1\"
 
 [runtime]
 memory = \"scratch\"
@@ -78,7 +80,9 @@ ScopeComponents(id: \"{TALLY}:realm\", scope: Realm(\"manifold:default\"),
         "// On the realm's carrier: counts what base's stream says was reported.
 component Tally {
     sync var reported = 0
+    sync var heard = 0
     on realm.happened(player: Player, what: Happened) {
+        heard += 1
         match what {
             .reported(key, amount) => { reported += amount }
             else => {}
@@ -86,11 +90,11 @@ component Tally {
     }
 }
 
-// Reports 3 visits through the realm's component itself (the path that needs no
-// `realm.`): a probe of where a report is lost.
+// Tells the realm a kill (a case with no summed value, so a plain raise): a probe
+// of where a report is lost.
 component Caller {
     on use(user: Player) {
-        user.realm.Happenings.report(user, key: \"visits\", amount: 3)
+        user.realm.Happenings.tell(user, what: .killed(@base:player))
     }
 }
 
@@ -181,6 +185,8 @@ component Visitor {
     support::use_entity(&mut server, body, visitor);
     server.step_with(&mut [&mut ada], 4).unwrap();
     let carrier = realm_carrier(&mut server);
+    let has_stream = support::part_or_none(&mut server, carrier, "base:happenings").is_some();
+    eprintln!("the carrier carries base:happenings: {has_stream}");
     let after_report = ints(&support::part(
         &mut server,
         carrier,
@@ -197,7 +203,7 @@ component Visitor {
         &format!("{TALLY}:tally--public"),
     ));
     eprintln!(
-        "tally after realm.report: {after_report:?}; after user.realm.Happenings.report: {after_probe:?}"
+        "tally after realm.report (a summed raise): {after_report:?}; after a told kill (a plain raise): {after_probe:?}"
     );
     let problems = support::notices(&mut server);
     let visits = ints(&support::part(
@@ -207,8 +213,13 @@ component Visitor {
     ));
     assert_eq!(
         after_report,
-        [2],
-        "the realm's tally heard base's stream; visits {visits:?}; after the probe {after_probe:?}; {problems:#?}"
+        [2, 1],
+        "the realm's tally heard base's stream; visits {visits:?}; after the probe {after_probe:?}; the carrier carries base:happenings: {has_stream}; {problems:#?}"
+    );
+    assert_eq!(
+        after_probe,
+        [2, 2],
+        "a told kill (a plain raise) is heard too"
     );
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();

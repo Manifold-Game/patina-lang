@@ -9,14 +9,13 @@
 
 mod support;
 
-use manifold_mod_test::{ModTest, ServeOptions};
+use manifold_mod_test::{ModTest, PresserOptions, ServeOptions};
 use support::{Session, base_packs, home, player_pack, write};
 
 const RUSH: &str = "patina-e2e-rush";
 const PACK: &str = "patina-e2e-rush-things";
 
 #[test]
-#[ignore = "base-lib-4, unexplained (not flaky): the launcher's handler runs and its free call into base-player raises no problem (the engine accepted the motion start), but the body doesn't move; a plain client's body may not be stepped by the server as a predicting one is (the grapple e2e uses a presser); next, read the body's ActiveMotion after the use (base-lib-4-report.md)"]
 fn a_game_dashes_a_player_through_base_players_shortcut() {
     home();
     let tmp = tempfile::tempdir().unwrap();
@@ -103,7 +102,17 @@ component Launcher {
                 .fill_block(&format!("{PACK}:floor")),
         )
         .expect("a development session");
-    let mut ada = server.join("ada").expect("ada joins");
+    // A presser: it sends an input tick every step, and a player's body starts a
+    // queued motion at its next real input (a plain client sends none).
+    let mut ada = server
+        .join_presser(
+            "ada",
+            PresserOptions {
+                latency_ticks: 0,
+                predict_movement: false,
+            },
+        )
+        .expect("ada joins");
     let mut body = None;
     for _ in 0..400 {
         body = ada
@@ -112,22 +121,43 @@ component Launcher {
         if body.is_some() {
             break;
         }
-        server.step_with(&mut [&mut ada], 1).unwrap();
+        server
+            .step_with_pressers(&mut [], &mut [&mut ada], 1)
+            .unwrap();
     }
     let body = body.expect("ada's body");
     let rate = support::tick_rate(&mut server);
-    server.step_with(&mut [&mut ada], rate).unwrap();
+    server
+        .step_with_pressers(&mut [], &mut [&mut ada], rate)
+        .unwrap();
     let before = support::position(&mut server, body);
     let launcher = support::spawn(
         &mut server,
         &format!("{PACK}:launcher"),
         before - glam::Vec3::new(5.0, 0.0, 0.0),
     );
-    server.step_with(&mut [&mut ada], 2).unwrap();
+    server
+        .step_with_pressers(&mut [], &mut [&mut ada], 2)
+        .unwrap();
     support::use_entity(&mut server, body, launcher);
-    server.step_with(&mut [&mut ada], 2 * rate).unwrap();
+    server
+        .step_with_pressers(&mut [], &mut [&mut ada], 2 * rate)
+        .unwrap();
     let after = support::position(&mut server, body);
     let moved = after.x - before.x;
+    let motion = server
+        .with_world(move |world| {
+            let e = manifold_ecs::Entity::from_bits(body).unwrap().0;
+            world
+                .hecs_ref()
+                .get::<&manifold_ecs::Tracked<
+                    manifold_player::components::active_motion::ActiveMotion,
+                >>(e)
+                .map(|m| format!("{:?}", m.get()))
+                .unwrap_or_else(|_| "no ActiveMotion".to_string())
+        })
+        .unwrap();
+    eprintln!("the body's motion after the use: {motion}");
     let problems = support::notices(&mut server);
     let launched = support::ints(&support::part(
         &mut server,
@@ -136,7 +166,7 @@ component Launcher {
     ));
     assert!(
         (6.0..=11.0).contains(&moved),
-        "dashed most of 10 m east: moved {moved} m, from {before} to {after}; launched {launched:?}; {problems:#?}"
+        "dashed most of 10 m east: moved {moved} m, from {before} to {after}; launched {launched:?}; motion {motion}; {problems:#?}"
     );
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();
