@@ -112,7 +112,10 @@ fn built(
 const MODS: [(&str, &[&str]); 8] = [
     ("patina-nova", &["base-standins", "base-logic"]),
     ("patina-belt", &["base-standins", "base-logic"]),
-    ("patina-grapple", &["base-standins"]),
+    (
+        "patina-grapple",
+        &["base-standins", "base-logic", "base-player"],
+    ),
     ("patina-towers", &["test-patina"]),
     ("patina-coin", &["test-patina"]),
     ("patina-auction", &["test-patina"]),
@@ -278,10 +281,14 @@ fn mods_without_creatures_are_what_main_builds() {
 /// for mods that offer the trait without depending on the belt: `raise-trait`'s import
 /// and the function that calls it, 718 bytes, 520 shipped. Re-set from 27,921 / 20,567.
 /// Both, as measured on the merge: the belt is main's with ladder-on-base's 24 bytes.
+///
+/// ladder-on-base, 08 (2026-11-21): the grapple builds on base-logic's Cooldown and
+/// base-player's Pull and `motion.pull`, called across mods: its own copies' code is
+/// gone, 3,753 bytes fewer (3,002 shipped; 29,322 / 22,350 before).
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (36_150, 27_522)),
     ("patina-belt", (28_663, 21_111)),
-    ("patina-grapple", (29_322, 22_350)),
+    ("patina-grapple", (25_569, 19_348)),
     ("patina-towers", (74_518, 60_967)),
     ("patina-coin", (33_458, 24_927)),
     ("patina-auction", (55_092, 44_421)),

@@ -69,7 +69,6 @@ fn median(mut v: Vec<f64>) -> f64 {
 
 /// The examples, built: each mod's name and its component file.
 fn examples(root: &std::path::Path) -> Vec<(String, PathBuf)> {
-    let standins = repo().join("tests/mods/base-standins");
     let mut out = Vec::new();
     // The questbook (the largest example), from its rig, with the mods it uses.
     let dirs = questbook_rig::write_all(&root.join("quests"), questbook_rig::Setup::default());
@@ -93,7 +92,12 @@ fn examples(root: &std::path::Path) -> Vec<(String, PathBuf)> {
     )
     .unwrap();
     // The rest as their own tests build them.
-    let mut built = vec![("grapple".to_string(), grapple, vec![standins.clone()])];
+    // On base-logic's Cooldown and base-player's Pull (ladder-on-base).
+    let mut built = vec![(
+        "grapple".to_string(),
+        grapple,
+        support::standins_and_base(&["base-logic", "base-player"]),
+    )];
     for (name, id, with) in [
         // On base-logic: the nova's Cooldown, the trait (ladder-on-base).
         ("nova", "patina-nova", support::standins_and_base(&["base-logic"])),

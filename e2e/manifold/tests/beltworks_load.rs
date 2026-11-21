@@ -19,7 +19,7 @@
 mod support;
 
 use manifold_mod_test::{ModTest, Presser, PresserOptions, ServeOptions, Server};
-use support::{Session, copy_sources, player_pack, repo};
+use support::{Session, copy_sources, player_pack};
 
 const NOVA_MOD: &str = "patina-nova";
 const BELT_MOD: &str = "patina-beltworks";

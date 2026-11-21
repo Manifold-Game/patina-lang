@@ -42,8 +42,8 @@ const GRAPPLE_PARTS: &[&str] = &[
     "patina-grapple:grapple",
     "patina-grapple:grapple--public",
     "patina-grapple:grapple--settings",
-    "patina-grapple:cooldown",
-    "patina-grapple:cooldown--settings",
+    "base:cooldown",
+    "base:cooldown--settings",
     "patina-grapple:spotter",
     "patina-grapple:spotter--public",
 ];
@@ -75,8 +75,10 @@ fn rig_with(rope: &str, extra: &[(&str, &str)], extra_parts: &[&str]) -> Rig {
     for (name, text) in extra {
         std::fs::write(dir.join("scripts").join(name), text).unwrap();
     }
-    let standins = repo().join("tests/mods/base-standins");
-    let mut session = Session::open(&dir, std::slice::from_ref(&standins));
+    // The stand-ins' data, and base-logic's Cooldown and base-player's Pull with what
+    // they need (ladder-on-base).
+    let deps = support::standins_and_base_in(tmp.path(), &["base-logic", "base-player"]);
+    let mut session = Session::open(&dir, &deps);
     let grapple = session.file("grapple.pta");
     session
         .save("grapple.pta", &grapple)
@@ -86,6 +88,7 @@ fn rig_with(rope: &str, extra: &[(&str, &str)], extra_parts: &[&str]) -> Rig {
     carried.extend([ROPE, ROPE_SETTINGS]);
     carried.extend(extra_parts);
     player_pack(&players, "patina-e2e-rope", &carried, true);
+    support::players_on_base_player(&players);
     // A thing with the grapple and no rope: its anchor shows, and nothing draws it.
     let parts: String = GRAPPLE_PARTS
         .iter()
@@ -98,8 +101,11 @@ fn rig_with(rope: &str, extra: &[(&str, &str)], extra_parts: &[&str]) -> Rig {
             "Archetype(id: \"patina-e2e-rope:hooked\", persistence: External,\n    components: {{\n        \"manifold-sim:position\": (),\n{parts}    }},\n)\n"
         ),
     );
-    let booted = ModTest::at(&dir)
-        .with_dev_mod(&standins)
+    let mut test = ModTest::at(&dir);
+    for d in &deps {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(&players)
         .boot()
         .expect("the mod boots");

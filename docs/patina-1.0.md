@@ -60,7 +60,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (351 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 153 items: 98 done, 55 not (27 of them under criterion 1).
+The checklist below holds 153 items: 100 done, 53 not (27 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -519,16 +519,16 @@ known (base-lib-4's report). The ladder still builds 7 of its 12 example folders
 ([ladder.md](ladder.md), "stand-ins"): each waits on something named below.
 
 **Behaviour to write in Patina**
-- [ ] `Cooldown` (`per`, `group`, `ready_for`, `start_for`; dec:1766-1768). Stand-in left:
-  `tests/mods/patina-grapple/scripts/cooldown.pta` (08's test mod). base-lib-2 (base
+- [x] `Cooldown` (`per`, `group`, `ready_for`, `start_for`; dec:1766-1768). base-lib-2 (base
   `97b5d0d`): in base-logic, `per: .player` and `.everyone`, used by a game in `base_logic`
   on E7 (batch I). base-lib-3: a group per call (`ready_for(user, group: "dash")`;
   parameter defaults are built, P0911). ladder-on-base: `per: .everyone` keeps its time on
   the reaction cooldowns of the Cooldown's own entity (the orchestrator's call; base
   `7286e31`), so both functions are predicted on their first, and predicted code in
-  another mod calls them on both machines (the frost e2e; compiler `4692946`). The ladder's
-  08, 09 and 12 and the test mods `patina-frost` and `patina-nova` build on it. Not yet:
-  `per: .item` (O6), and 08's test mod.
+  another mod calls them on both machines (the frost and grapple e2e; compiler `4692946`).
+  The ladder's 08, 09 and 12 and the test mods `patina-frost`, `patina-nova` and
+  `patina-grapple` build on it; the stand-ins are gone (the compiler's one-mod tests keep a
+  fixture, `crates/patina-db/tests/fixtures/cooldown.pta`). Waiting on O6: `per: .item`.
 - [x] `Effects` (dec:381-387). base-lib-3: in base-vitals (`p.Effects.apply(effect, for:
   3s)`, on the player archetype), used by a game in `base_effects`. ladder-on-base: the
   ladder's 12 and its test mod `patina-frost` build on base-vitals' (the stand-in
@@ -553,15 +553,19 @@ known (base-lib-4's report). The ladder still builds 7 of its 12 example folders
   base-lib-3: the kinds `base:party`, `base:guild`, `base:side` and their components
   `Party`, `Guild`, `Side` in base-teams; a game finds its player's party in `base_teams`.
   The prelude's stand-ins go with `Sides` and `Zone`.
-- [ ] Motions `Pull`, `Tether`, `Dash`, `Leap`, `Launch` with their shortcuts (P4,
-  dec:1137-1139). Stand-in: `patina-grapple/scripts/pull.pta`. base-lib-4: `Pull`,
+- [x] Motions `Pull`, `Tether`, `Dash`, `Leap`, `Launch` with their shortcuts (P4,
+  dec:1137-1139). base-lib-4: `Pull`,
   `Tether` and `Dash` with `entity.motion.pull`, `tether` and `dash` in base-player, which a
   game calls through K2c (run as base-player) and, on its own body, in predicted code (K3;
   the engine's side is E8); a game dashes a player in `base_motions`. Tether swings as the
   decided sketch does (`velocity.without(along:)`, K14, built). `Leap` and `Launch` arc on the
   body's gravity, which a step now reads (`input.gravity`, the engine's E1; `motion_step`
   tests the decoding), with shortcuts `leap(toward:, for:)` and `launch(velocity)`; their shapes
-  are PROVISIONAL. Not yet: a game starting base's struct itself (K1c).
+  are PROVISIONAL. ladder-on-base: the ladder's 08 and the test mod `patina-grapple` pull
+  with base-player's, from predicted code on both machines (the grapple e2e: E8 end to
+  end); the stand-in `pull.pta` is gone (the compiler's one-mod tests keep a fixture,
+  `crates/patina-db/tests/fixtures/pull.pta`). Waiting on K1c: a game starting base's struct
+  itself.
 - [ ] `Health`, `Button` and mail. Stand-ins: `patina-towers/scripts/health.pta`,
   `patina-towers/scripts/button.pta`, `patina-auction/scripts/mail.pta`. base-lib-2:
   `Button` in base-logic (`97b5d0d`, used in `base_logic` on E7); `Health` in base-vitals

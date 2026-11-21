@@ -122,6 +122,15 @@ pub fn frost_with() -> Vec<String> {
     with
 }
 
+/// What `patina-grapple` is built with: the stand-ins' data (its sounds) and the
+/// base packs it builds on (base-logic's `Cooldown`, base-player's `Pull` and
+/// `motion.pull`) with what they require.
+pub fn grapple_with() -> Vec<String> {
+    let mut with = vec!["base-standins".to_string()];
+    with.extend(base_with(&["base-logic", "base-player"]));
+    with
+}
+
 /// Copy `tests/mods/<name>` to the folder `to` of `disk` as a fresh clone holds it:
 /// without what a build writes there (the component, its summary, the data the
 /// scripts declare), whether or not the checkout holds such files. A `base-` pack

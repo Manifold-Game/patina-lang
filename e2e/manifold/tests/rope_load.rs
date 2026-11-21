@@ -41,8 +41,8 @@ const GRAPPLE_PARTS: &[&str] = &[
     "patina-grapple:grapple",
     "patina-grapple:grapple--public",
     "patina-grapple:grapple--settings",
-    "patina-grapple:cooldown",
-    "patina-grapple:cooldown--settings",
+    "base:cooldown",
+    "base:cooldown--settings",
     "patina-grapple:spotter",
     "patina-grapple:spotter--public",
 ];
@@ -83,8 +83,10 @@ fn rig(still: bool) -> (Server, Viewer, glam::Vec3, tempfile::TempDir) {
     if still {
         std::fs::write(dir.join("scripts/still.pta"), STILL).unwrap();
     }
-    let standins = repo().join("tests/mods/base-standins");
-    let mut session = Session::open(&dir, std::slice::from_ref(&standins));
+    // The stand-ins' data, and base-logic's Cooldown and base-player's Pull with what
+    // they need (ladder-on-base).
+    let deps = support::standins_and_base_in(tmp.path(), &["base-logic", "base-player"]);
+    let mut session = Session::open(&dir, &deps);
     let grapple = session.file("grapple.pta");
     session
         .save("grapple.pta", &grapple)
@@ -93,6 +95,7 @@ fn rig(still: bool) -> (Server, Viewer, glam::Vec3, tempfile::TempDir) {
     let mut carried: Vec<&str> = GRAPPLE_PARTS.to_vec();
     carried.extend([ROPE, ROPE_SETTINGS]);
     player_pack(&players, "patina-e2e-ropes", &carried, true);
+    support::players_on_base_player(&players);
     let archetype = |name: &str, parts: &[&str]| {
         let parts: String = parts
             .iter()
@@ -112,8 +115,11 @@ fn rig(still: bool) -> (Server, Viewer, glam::Vec3, tempfile::TempDir) {
         parts.push(STILL_PART);
         archetype("still", &parts);
     }
-    let booted = ModTest::at(&dir)
-        .with_dev_mod(&standins)
+    let mut test = ModTest::at(&dir);
+    for d in &deps {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(&players)
         .boot()
         .expect("the mod boots");

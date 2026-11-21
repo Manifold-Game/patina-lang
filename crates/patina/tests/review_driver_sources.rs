@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use patina::disk::MemDisk;
-use review_driver_support::{backend, copy_dir, frost_with, open, snapshot};
+use review_driver_support::{backend, copy_dir, frost_with, grapple_with, open, snapshot};
 
 /// A folder of the system's temporary folder, removed when dropped.
 struct Scratch(PathBuf);
@@ -44,13 +44,17 @@ fn the_mod(disk: &MemDisk) -> BTreeMap<String, Vec<u8>> {
 fn a_folder_a_build_ran_in_copies_as_it_did_before_the_build() {
     let Some(backend) = backend() else { return };
     let frost = frost_with();
+    let grapple = grapple_with();
     for (name, with) in [
         ("patina-counter", vec![]),
         ("patina-door", vec!["test-patina"]),
         ("patina-coin", vec!["test-patina"]),
         ("patina-koth", vec!["base-standins"]),
         ("patina-frost", frost.iter().map(String::as_str).collect()),
-        ("patina-grapple", vec!["base-standins"]),
+        (
+            "patina-grapple",
+            grapple.iter().map(String::as_str).collect(),
+        ),
         ("patina-probes", vec!["base-standins"]),
     ] {
         let (disk, mut s) = open(&backend, name, &with);

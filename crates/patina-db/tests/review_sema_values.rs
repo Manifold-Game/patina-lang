@@ -218,7 +218,7 @@ fn bk4_the_repo_s_own_scripts_get_their_tooltips() {
         )
     );
     assert_eq!(koth[1], ("min_players".to_string(), None));
-    let cooldown = tooltips(&read("tests/mods/patina-grapple/scripts/cooldown.pta")).unwrap();
+    let cooldown = tooltips(&read("crates/patina-db/tests/fixtures/cooldown.pta")).unwrap();
     assert_eq!(
         cooldown[0],
         (

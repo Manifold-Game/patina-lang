@@ -43,7 +43,8 @@ const GRAPPLE_PUBLIC: &str = "patina-grapple:grapple--public";
 const SPOTTER_PUBLIC: &str = "patina-grapple:spotter--public";
 const CUE: &str = "base:hook_thunk";
 const COOLDOWN: &str = "patina-grapple:cooldown";
-const PULL: &str = "patina-grapple:pull";
+/// base-player's Pull, which the grapple starts through `motion.pull` (ladder-on-base).
+const PULL: &str = "base-player:pull";
 /// Latency, in harness steps (ticks), each way a server message waits.
 const LATENCY: u32 = 6;
 
@@ -118,19 +119,22 @@ struct Rig {
 }
 
 fn rig() -> Option<Rig> {
-    Some(rig_with(None, &[]))
+    Some(rig_with(&[], &[]))
 }
 
-/// The rig; `script` is one more script (its file name and text) written into the
-/// test's copy of the mod, and `parts` what the body carries for it.
-fn rig_with(script: Option<(&str, &str)>, parts: &[&str]) -> Rig {
+/// The rig; `scripts` are scripts (each its file name and text) written into the
+/// test's copy of the mod, and `parts` what the body carries for them.
+fn rig_with(scripts: &[(&str, &str)], parts: &[&str]) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD_ID);
     copy_sources(MOD_ID, &dir);
-    if let Some((name, text)) = script {
+    for (name, text) in scripts {
         std::fs::write(dir.join("scripts").join(name), text).unwrap();
     }
-    let mut session = Session::open(&dir, &[repo().join("tests/mods/base-standins")]);
+    // The stand-ins' data, and base-logic's Cooldown and base-player's Pull with what
+    // they need (ladder-on-base).
+    let deps = support::standins_and_base_in(tmp.path(), &["base-logic", "base-player"]);
+    let mut session = Session::open(&dir, &deps);
     let grapple = session.file("grapple.pta");
     let built = session
         .save("grapple.pta", &grapple)
@@ -145,15 +149,19 @@ fn rig_with(script: Option<(&str, &str)>, parts: &[&str]) -> Rig {
         "patina-grapple:grapple",
         "patina-grapple:grapple--public",
         "patina-grapple:grapple--settings",
-        "patina-grapple:cooldown",
-        "patina-grapple:cooldown--settings",
+        "base:cooldown",
+        "base:cooldown--settings",
         "patina-grapple:spotter",
         "patina-grapple:spotter--public",
     ];
     carried.extend(parts);
     player_pack(&players, "patina-e2e-hook", &carried, true);
-    let booted = ModTest::at(&dir)
-        .with_dev_mod(repo().join("tests/mods/base-standins"))
+    support::players_on_base_player(&players);
+    let mut test = ModTest::at(&dir);
+    for d in &deps {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(&players)
         .boot()
         .expect("the mod boots");
@@ -379,7 +387,7 @@ fn a_grapple_is_predicted_pulls_and_ends_in_agreement() {
             .unwrap_or_else(|| panic!("no cost row `{name}`: {rows:?}"))
             .1
     };
-    assert_eq!(rows.len(), 3, "the press, the end and the step: {rows:?}");
+    assert_eq!(rows.len(), 2, "the press and the end: {rows:?}");
     assert_eq!(
         calls("patina-grapple::Grapple.press@patina-grapple:grapple (Predicted)"),
         1
@@ -388,7 +396,23 @@ fn a_grapple_is_predicted_pulls_and_ends_in_agreement() {
         calls("patina-grapple::Grapple.entity.motion.ended (Predicted)"),
         1
     );
-    let steps = calls("patina-grapple::Pull.step (Pure)");
+    // The step is base-player's motion's (ladder-on-base): its row is base-player's.
+    let base_rows: Vec<(String, u64)> = server
+        .with_world(|world| {
+            world
+                .resource::<manifold_wasm_host_core::diagnostics::ScriptCosts>()
+                .entries(Some("base-player"))
+                .iter()
+                .map(|r| (r.name.to_string(), r.stats.calls))
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    eprintln!("base-player's cost rows: {base_rows:?}");
+    let steps = base_rows
+        .iter()
+        .find(|(n, _)| n == "base-player::Pull.step (Pure)")
+        .unwrap_or_else(|| panic!("no step row: {base_rows:?}"))
+        .1;
     assert!(
         (38..=42).contains(&steps),
         "a step for each of the 40 ticks it was held: {steps}"
@@ -529,18 +553,40 @@ fn a_spotters_entity_trace_agrees_on_both_machines() {
     server.shutdown().unwrap();
 }
 
+/// The grapple's own motion, for the live edit: its pull is base-player's
+/// (ladder-on-base), a library the game doesn't edit, so this test's copy of the mod
+/// pulls with a motion of its own (the compiler's pull fixture, renamed so it is not
+/// base-player's), whose step the edit changes.
+fn own_motion() -> [(String, String); 2] {
+    let fixture =
+        std::fs::read_to_string(repo().join("crates/patina-db/tests/fixtures/pull.pta")).unwrap();
+    let own = fixture
+        .replace("pub struct Pull: Motion", "pub struct OwnPull: Motion")
+        .replace("start(Pull(", "start(OwnPull(")
+        .replace("pub fn pull(", "pub fn own_pull(");
+    assert_ne!(own, fixture);
+    let grapple =
+        std::fs::read_to_string(repo().join("tests/mods/patina-grapple/scripts/grapple.pta"))
+            .unwrap();
+    let pulling_its_own = grapple.replace("entity.motion.pull(", "entity.motion.own_pull(");
+    assert_ne!(pulling_its_own, grapple);
+    [
+        ("own_pull.pta".to_string(), own),
+        ("grapple.pta".to_string(), pulling_its_own),
+    ]
+}
+
 #[test]
 fn a_live_edit_to_the_motion_step_reaches_both_machines() {
-    let Some(Rig {
+    let own = own_motion();
+    let scripts: Vec<(&str, &str)> = own.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+    let Rig {
         mut session,
         mut server,
         mut presser,
         _tmp,
         ..
-    }) = rig()
-    else {
-        return;
-    };
+    } = rig_with(&scripts, &[]);
     presser.look(0.0, -0.25);
     server
         .step_with_pressers(&mut [], &mut [&mut presser], 10)
@@ -557,13 +603,13 @@ fn a_live_edit_to_the_motion_step_reaches_both_machines() {
 
     // Save: the pull at half its speed. The server's motion kind and the presser's
     // own instance reload.
-    let pull = session.file("pull.pta");
+    let pull = session.file("own_pull.pta");
     let edited = pull.replace(
         "return .keep(to.normal * speed)",
         "return .keep(to.normal * speed * 0.5)",
     );
     assert_ne!(pull, edited);
-    session.save("pull.pta", &edited).expect("it compiles");
+    session.save("own_pull.pta", &edited).expect("it compiles");
     let swapped = reload::reloaded_on_presser(&mut server, &mut presser, &mut [], MOD_ID);
     // The recharge, and turn back toward open floor.
     presser.look(3.0, -0.25);
@@ -636,7 +682,7 @@ fn the_end_handler_is_told_why() {
         player,
         _tmp,
         ..
-    } = rig_with(Some(("grapple.pta", &kept)), &[]);
+    } = rig_with(&[("grapple.pta", &kept)], &[]);
     presser.look(0.0, -0.3);
     server
         .step_with_pressers(&mut [], &mut [&mut presser], 10)
@@ -709,7 +755,7 @@ fn another_component_hears_the_motions_end() {
         _tmp,
         ..
     } = rig_with(
-        Some(("end_log.pta", END_LOG)),
+        &[("end_log.pta", END_LOG)],
         &["patina-grapple:end_log", LOG],
     );
     presser.look(0.0, -0.3);
@@ -757,7 +803,7 @@ fn the_grapples_noise_is_the_servers() {
         player,
         _tmp,
         ..
-    } = rig_with(None, &[]);
+    } = rig_with(&[], &[]);
     presser.look(0.0, -0.3);
     server
         .step_with_pressers(&mut [], &mut [&mut presser], 10)

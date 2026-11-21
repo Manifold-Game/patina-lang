@@ -29,9 +29,8 @@
 //!
 //! A folder whose scripts use the base library's Scoreboard or Sides is compiled
 //! with the stand-ins the test mods carry (`tests/mods/patina-koth/scripts/
-//! scoreboard.pta`), and one that pulls with `motion.pull` with
-//! `tests/mods/patina-grapple/scripts/pull.pta`, as the assets come from `examples/assets.txt`:
-//! the base library is written in Patina and isn't written yet. One that sends by
+//! scoreboard.pta`), as the assets come from `examples/assets.txt`, where the base
+//! library's code doesn't give what the folder needs yet. One that sends by
 //! `world.Mail`, or takes coins with `CoinPurse.withdraw`, is compiled with the
 //! auction house's mail and rung 3's coin purse (`tests/mods/patina-auction/
 //! scripts/mail.pta`, `tests/mods/patina-coin/scripts/coin_purse.pta`). The report names the
@@ -311,8 +310,6 @@ fn first_key(name: &str, text: &str) -> Option<String> {
 struct Standins {
     /// Scoreboard and Sides.
     scoreboard: Option<String>,
-    /// The Pull motion and `Motions.pull` shortcut.
-    pull: Option<String>,
     /// Health, Button and a CoinPurse that can be added to: each by the name of
     /// its component, its file and its text.
     towers: Vec<(&'static str, String, String)>,
@@ -339,7 +336,6 @@ const GOLD: &str = "tests/mods/patina-quests-gold/scripts/gold.pta";
 const HINGE: &str = "examples/scripts/01-door/hinge.pta";
 
 const SCOREBOARD: &str = "tests/mods/patina-koth/scripts/scoreboard.pta";
-const PULL: &str = "tests/mods/patina-grapple/scripts/pull.pta";
 
 /// The tower defense's stand-ins: a component's name, and its file's.
 const TOWERS: &[(&str, &str)] = &[
@@ -357,7 +353,6 @@ impl Standins {
         let read = |rel: &str| std::fs::read_to_string(root.join(rel)).ok();
         Standins {
             scoreboard: read(SCOREBOARD),
-            pull: read(PULL),
             mail: read(MAIL),
             purse: read(PURSE),
             happenings: read(HAPPENINGS),
@@ -604,13 +599,6 @@ fn build_mod(
     {
         db.set_file("scripts/base__party.pta", text.clone());
         used.insert(PARTY.to_string());
-    }
-    let wants_pull = scripts
-        .iter()
-        .any(|(_, t)| t.contains("motion.pull") && !t.contains("struct Pull"));
-    if wants_pull && let Some(text) = &standins.pull {
-        db.set_file("scripts/base__pull.pta", text.clone());
-        used.insert(PULL.to_string());
     }
     let built = db.build(id, &Default::default());
     (built, used, db.interface(id))

@@ -71,6 +71,21 @@ pub fn base_packs(names: &[&str]) -> Vec<PathBuf> {
     out
 }
 
+/// The players' pack `dir` ([`player_pack`]) built on base-player: base-player
+/// designates the player's body, so a pack that gives the body its own must depend on
+/// it (the engine's rule: one of the two depends on the other).
+pub fn players_on_base_player(dir: &Path) {
+    let toml = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
+    assert!(!toml.contains("[deps]"), "{} has no [deps] yet", dir.display());
+    let toml = toml.replacen(
+        "data_format = 1\n",
+        "data_format = 1\n\n[deps]\nbase-player = \"^0.1\"\n",
+        1,
+    );
+    assert!(toml.contains("base-player"), "{} names its data format", dir.display());
+    std::fs::write(dir.join("mod.toml"), toml).unwrap();
+}
+
 /// What a test mod on the base library is built with and loaded beside: the
 /// stand-ins' data pack (`tests/mods/base-standins`: sounds, styles, effects) and the
 /// base packs `names` with every pack they need (ladder-on-base).
@@ -78,6 +93,42 @@ pub fn standins_and_base(names: &[&str]) -> Vec<PathBuf> {
     std::iter::once(repo().join("tests/mods/base-standins"))
         .chain(base_packs(names))
         .collect()
+}
+
+/// The stand-ins' data pack for a session that loads base-player too: a copy under
+/// `under` keeping only what base-player doesn't declare (the two sounds and their
+/// bus). Its message styles, their HUD layer and the frost staff's effects stand in for
+/// base-player's own, which the engine refuses declared by two mods.
+pub fn standins_beside_base_player(under: &Path) -> PathBuf {
+    let dir = under.join("base-standins");
+    copy_sources("base-standins", &dir);
+    for gone in [
+        "data/declarations/hud_layers.ron",
+        "assets/ui",
+        "data/effects",
+        "data/message_styles",
+    ] {
+        let p = dir.join(gone);
+        if p.is_dir() {
+            std::fs::remove_dir_all(&p).unwrap();
+        } else {
+            std::fs::remove_file(&p).unwrap();
+        }
+    }
+    dir
+}
+
+/// [`standins_and_base`], for a session under `under`: with base-player among the
+/// packs, the stand-ins without what base-player declares
+/// ([`standins_beside_base_player`]).
+pub fn standins_and_base_in(under: &Path, names: &[&str]) -> Vec<PathBuf> {
+    let base = base_packs(names);
+    let standins = if base.iter().any(|d| d.ends_with("base-player")) {
+        standins_beside_base_player(under)
+    } else {
+        repo().join("tests/mods/base-standins")
+    };
+    std::iter::once(standins).chain(base).collect()
 }
 
 /// The mods a `mod.toml`'s `[deps]` requires: each key whose value is a version, or a

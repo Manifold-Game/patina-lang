@@ -103,7 +103,16 @@ fn its_saves_are_live_in_the_browser_within_a_second() {
         dir.join("scripts/grapple_rope.pta"),
     )
     .unwrap();
-    let mut session = Session::open(&dir, &[standins()]);
+    // Built on base-logic's Cooldown and base-player's Pull (ladder-on-base).
+    let mut session = Session::open(
+        &dir,
+        &publish_support::deps_of(
+            publish_support::EXAMPLES
+                .iter()
+                .find(|e| e.id == "patina-grapple")
+                .unwrap(),
+        ),
+    );
     let grapple = session.file("grapple.pta");
     session
         .save("grapple.pta", &grapple)

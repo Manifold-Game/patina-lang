@@ -79,7 +79,8 @@ pub const EXAMPLES: &[Example] = &[
     Example {
         id: "patina-grapple",
         extra: &["examples/scripts/08-grapple/grapple_rope.pta"],
-        base: &[],
+        // Its recharge and its pull.
+        base: &["base-logic", "base-player"],
         // The rope's frame system; three predicted handlers (the grapple's press, the
         // spotter's, the motion's end); an unknown system a side.
         cases: (0, 1, 3, 6),
