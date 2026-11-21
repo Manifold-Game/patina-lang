@@ -50,8 +50,8 @@ const ARCHETYPE: &str = "patina-magpie:magpie";
 const NEST: &str = "patina-magpie:nest";
 const SETTINGS: &str = "patina-magpie:magpie--settings";
 const PEBBLE: &str = "patina-magpie:pebble";
-const COIN: &str = "patina-magpie:copper_coin";
-const NUGGET: &str = "patina-magpie:gold_nugget";
+const COIN: &str = "base:copper_coin";
+const NUGGET: &str = "base:gold_nugget";
 /// The window the idle case is measured over, in ticks.
 const WINDOW: u32 = 2_400;
 
@@ -136,15 +136,13 @@ const POCKETS: &str = r#"[
 "#;
 const HAND: &str = r#"[ Slot(id: "patina-e2e-magpie:main_hand", role: MainHand) ]
 "#;
-const DROP: &str = r#"Archetype(id: "patina-e2e-magpie:item_drop", persistence: Saved,
-    spatial_layers: ["patina-e2e-magpie:item"], bounds_radius: 0.25,
-    components: { "manifold-sim:position": () })
-"#;
-const DROP_LAYER: &str = "SpatialLayer(id: \"patina-e2e-magpie:item\")\n";
-const DROP_CONFIG: &str = r#"[ Patch(target: "manifold:config", ops: [
-    Set(path: ["drop_archetype"], value: Some("patina-e2e-magpie:item_drop")),
-]) ]
-"#;
+
+/// What the magpie builds on and the session loads: base-items' treasure and drop
+/// archetype, and base-creatures' follow, flee, LOD and awareness, with what they need
+/// (ladder-on-base).
+fn base() -> Vec<std::path::PathBuf> {
+    support::base_packs(&["base-items", "base-creatures"])
+}
 
 struct Rig {
     server: Server,
@@ -179,7 +177,7 @@ fn rig_with(edit: impl FnOnce(&std::path::Path)) -> Rig {
             .replace("fixtures:animations/pet", "patina-magpie:animations/magpie"),
     )
     .unwrap();
-    Session::open(&dir, &[])
+    Session::open(&dir, &base())
         .build()
         .unwrap_or_else(|e| panic!("the magpie compiles: {e:#?}"));
     let pack = tmp.path().join(PACK);
@@ -191,10 +189,12 @@ fn rig_with(edit: impl FnOnce(&std::path::Path)) -> Rig {
     );
     support::write(&pack, "data/container_layouts/pockets.ron", POCKETS);
     support::write(&pack, "data/equipment_slots/hand.ron", HAND);
-    support::write(&pack, "data/archetypes/item_drop.ron", DROP);
-    support::write(&pack, "data/spatial-layers/item.ron", DROP_LAYER);
-    support::write(&pack, "data/gameplay/config.update.ron", DROP_CONFIG);
-    let mut server = ModTest::at(&dir)
+    support::players_on_base_player(&pack);
+    let mut test = ModTest::at(&dir);
+    for d in base() {
+        test = test.with_dev_mod(d);
+    }
+    let mut server = test
         .with_dev_mod(&pack)
         .boot()
         .expect("the mods boot")
@@ -410,9 +410,7 @@ impl Rig {
                 let templates = Arc::clone(
                     &world.resource::<Arc<manifold_engine::archetype::ArchetypeTemplates>>(),
                 );
-                let id = templates
-                    .id("patina-e2e-magpie:item_drop")
-                    .expect("the drop archetype");
+                let id = templates.id("base:item_drop").expect("the drop archetype");
                 let tick = world.resource::<manifold_server_state::WorldTime>().tick;
                 for p in at {
                     let mut uids = manifold_item::ItemUidAllocator::unloaded();

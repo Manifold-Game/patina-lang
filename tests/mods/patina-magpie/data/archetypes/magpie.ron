@@ -3,7 +3,7 @@
 // `mouth` socket carries what it steals; its graph plays `magpie_tuck`), and the
 // script's Magpie. Saved, so a restart finds it where it was.
 Archetype(id: "patina-magpie:magpie", persistence: Saved,
-    spatial_layers: ["patina-magpie:creature"], bounds_radius: 0.3,
+    spatial_layers: ["base:creature"], bounds_radius: 0.3,
     components: {
         "manifold-sim:position": (), "manifold-sim:velocity": (), "manifold-sim:yaw": (),
         "manifold-sim:pitch": (), "manifold-sim:motion-mode": (),

@@ -101,6 +101,56 @@ pub fn example_mod(dir: &Path, example: &str) -> PathBuf {
     m
 }
 
+/// The base packs `names` and every pack they require (their `[deps]`, not the
+/// optional ones), a pack after what it needs, from the base library checkout
+/// (`PATINA_MANIFOLD_BASE`, else the `base/` link at the top of this repository): the
+/// `with` of a test mod that depends on them.
+pub fn base_packs(names: &[&str]) -> Vec<PathBuf> {
+    fn visit(base: &Path, name: &str, out: &mut Vec<PathBuf>) {
+        let dir = base.join(name);
+        if out.contains(&dir) {
+            return;
+        }
+        let toml = std::fs::read_to_string(dir.join("mod.toml"))
+            .unwrap_or_else(|e| panic!("no base pack `{name}` in {}: {e}", base.display()));
+        let mut in_deps = false;
+        for line in toml.lines() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            if line.starts_with('[') {
+                in_deps = line == "[deps]";
+                continue;
+            }
+            if let Some((key, value)) = line.split_once('=').filter(|_| in_deps)
+                && !(value.contains("optional") && value.contains("true"))
+            {
+                visit(base, key.trim().trim_matches('"'), out);
+            }
+        }
+        out.push(dir);
+    }
+    let base = std::env::var_os("PATINA_MANIFOLD_BASE")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("base"));
+    assert!(
+        base.join("base-logic/mod.toml").is_file(),
+        "no base library at {}: link a manifold-base checkout there (`ln -s <checkout> base`) \
+         or set PATINA_MANIFOLD_BASE",
+        base.display()
+    );
+    let mut out = Vec::new();
+    for name in names {
+        visit(&base, name, &mut out);
+    }
+    out
+}
+
+/// The client's options for the magpie (`tests/mods/patina-magpie`): its treasure and
+/// its follow and flee are the base library's (base-items, base-creatures).
+pub fn magpie_options() -> Value {
+    json!({ "with": base_packs(&["base-items", "base-creatures"]) })
+}
+
 /// Copy a test mod's sources (never what a build left there) to `to`.
 pub fn copy_test_mod(name: &str, to: &Path) {
     let from = root().join("tests/mods").join(name);

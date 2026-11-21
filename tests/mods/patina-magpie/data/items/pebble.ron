@@ -1,0 +1,5 @@
+// A dull pebble the magpie leaves (`shininess` scores it 0). Its treasure is the base
+// library's (base-items).
+[
+    ItemKind(id: "patina-magpie:pebble", components: { "manifold:max_stack": 16 }),
+]

@@ -1,7 +1,9 @@
 //! Rung 12 end to end: the magpie of `examples/scripts/07-creature-hook`, its
 //! script as the example writes it (`tests/mods/patina-magpie`, with the mod's own
-//! keys), in a real brain in a headless server, with players who give it things.
-//! Its brain is traced, so a test reads what it chose and why.
+//! keys for what is the game's), in a real brain in a headless server, with players
+//! who give it things. Its treasure, its follow and flee, its LOD and awareness, and
+//! the ground's drops are the base library's (base-items, base-creatures). Its brain
+//! is traced, so a test reads what it chose and why.
 //!
 //! - `a_magpie_leaves_dull_things`: a pebble near it scores 0 (`shininess`), so the
 //!   steal is never chosen: no claim, no carry.
@@ -77,9 +79,9 @@ const ARCHETYPE: &str = "patina-magpie:magpie";
 const NEST: &str = "patina-magpie:nest";
 const SETTINGS: &str = "patina-magpie:magpie--settings";
 const LOG: &str = "patina-magpie:magpie_log";
-const NUGGET: &str = "patina-magpie:gold_nugget";
-const COIN: &str = "patina-magpie:copper_coin";
-const DIAMOND: &str = "patina-magpie:diamond";
+const NUGGET: &str = "base:gold_nugget";
+const COIN: &str = "base:copper_coin";
+const DIAMOND: &str = "base:diamond";
 const PEBBLE: &str = "patina-magpie:pebble";
 const FRIEND: &str = "patina-magpie:friend";
 const STEAL: &str = "patina-magpie:steal";
@@ -110,17 +112,13 @@ const POCKETS: &str = r#"[
 "#;
 const HAND: &str = r#"[ Slot(id: "patina-e2e-magpie:main_hand", role: MainHand) ]
 "#;
-/// What the ground is made of: the world's drop archetype, as a game's content
-/// names one (the base library's is not in the engine repo).
-const DROP: &str = r#"Archetype(id: "patina-e2e-magpie:item_drop", persistence: Saved,
-    spatial_layers: ["patina-e2e-magpie:item"], bounds_radius: 0.25,
-    components: { "manifold-sim:position": () })
-"#;
-const DROP_LAYER: &str = "SpatialLayer(id: \"patina-e2e-magpie:item\")\n";
-const DROP_CONFIG: &str = r#"[ Patch(target: "manifold:config", ops: [
-    Set(path: ["drop_archetype"], value: Some("patina-e2e-magpie:item_drop")),
-]) ]
-"#;
+
+/// What the magpie builds on and the session loads: base-items' treasure and drop
+/// archetype, and base-creatures' follow, flee, LOD and awareness, with what they need
+/// (ladder-on-base).
+fn base() -> Vec<std::path::PathBuf> {
+    support::base_packs(&["base-items", "base-creatures"])
+}
 
 /// Write the magpie's model package into the mod at `dir`: the engine's fixture
 /// pet (a model with a `mouth` socket), under the mod's ids, beside the graph the
@@ -137,17 +135,15 @@ fn model(dir: &Path) {
     std::fs::write(models.join("magpie.model.ron"), recipe).unwrap();
 }
 
-/// The players' pack: a body with pockets (and `extra` parts), the ground's drops,
-/// a floor.
+/// The players' pack: a body with pockets (and `extra` parts) on base-player's, a
+/// floor.
 fn pack(dir: &Path, extra: &[&str]) {
     let mut parts = vec!["\"manifold-item:container\": (layout: \"patina-e2e-magpie:pockets\")"];
     parts.extend_from_slice(extra);
     player_pack(dir, PACK, &parts, true);
+    support::players_on_base_player(dir);
     support::write(dir, "data/container_layouts/pockets.ron", POCKETS);
     support::write(dir, "data/equipment_slots/hand.ron", HAND);
-    support::write(dir, "data/archetypes/item_drop.ron", DROP);
-    support::write(dir, "data/spatial-layers/item.ron", DROP_LAYER);
-    support::write(dir, "data/gameplay/config.update.ron", DROP_CONFIG);
 }
 
 /// A player: their client, connection and body.
@@ -184,7 +180,7 @@ fn rig_with_parts(edit: impl FnOnce(&Path), parts: &[&str]) -> Rig {
     copy_sources(MAGPIE, &dir);
     model(&dir);
     edit(&dir);
-    let mut session = Session::open(&dir, &[]);
+    let mut session = Session::open(&dir, &base());
     let built = session
         .build()
         .unwrap_or_else(|e| panic!("the magpie compiles: {e:#?}"));
@@ -209,7 +205,11 @@ fn rig_with_parts(edit: impl FnOnce(&Path), parts: &[&str]) -> Rig {
 /// Serve the mods built under `tmp`, the world saved under it too, with the
 /// set's models loaded, and join Ada.
 fn serve(tmp: &Path) -> (Server, Player, glam::Vec3) {
-    let booted = ModTest::at(tmp.join(MAGPIE))
+    let mut test = ModTest::at(tmp.join(MAGPIE));
+    for d in base() {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(tmp.join(PACK))
         .boot()
         .expect("the mods boot");
@@ -388,9 +388,7 @@ impl Rig {
                 let templates = Arc::clone(
                     &world.resource::<Arc<manifold_engine::archetype::ArchetypeTemplates>>(),
                 );
-                let id = templates
-                    .id("patina-e2e-magpie:item_drop")
-                    .expect("the drop archetype");
+                let id = templates.id("base:item_drop").expect("the drop archetype");
                 let tick = world.resource::<manifold_server_state::WorldTime>().tick;
                 let mut uids = manifold_item::ItemUidAllocator::unloaded();
                 let stack = manifold_gameplay::loot::mint_output(
@@ -828,7 +826,7 @@ fn a_gift_needs_item_edit() {
     let without = text.replace("uses = [\"item.edit\", ", "uses = [");
     assert_ne!(without, text);
     std::fs::write(toml, without).unwrap();
-    let errors = Session::open(&dir, &[])
+    let errors = Session::open(&dir, &base())
         .build()
         .err()
         .expect("a magpie without `item.edit` isn't built");

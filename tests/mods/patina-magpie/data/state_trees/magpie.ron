@@ -1,6 +1,5 @@
-// The magpie's steal, as the example writes it, and two stand-ins for the base
-// library's follow and flee: a follow at two to four blocks, and a flee that only
-// waits where it is (the engine has no flee task), long enough to be seen.
+// The magpie's steal, as the example writes it. Its follow and flee are the base
+// library's (base-creatures' `base:follow` and `base:flee`).
 [
     StateTree(
         id: "patina-magpie:magpie_steal",
@@ -15,8 +14,4 @@
             State(name: "hide", tasks: [Script("hide_treasure")]),
         ]),
     ),
-    StateTree(id: "patina-magpie:follow",
-              root: State(name: "follow", tasks: [Follow(target: Target, band: (2.0, 4.0))])),
-    StateTree(id: "patina-magpie:flee",
-              root: State(name: "flee", tasks: [Wait(seconds: 2.0)])),
 ]
