@@ -9276,7 +9276,10 @@ impl Cx<'_> {
         let offered = matches!(want, Ty::Trait(_));
         let e = Box::new(self.expr(v, Some(want).filter(|_| !offered)));
         match want {
-            Ty::Trait(t) => self.trait_arg(e, t, want, fname, pname, out),
+            Ty::Trait(t) => {
+                let written = v.0.text().trim().to_string();
+                self.trait_arg(e, t, want, (fname, pname, &written), out)
+            }
             _ => self.arg_fits(e, want, fname, pname, out, v),
         }
     }
@@ -9371,14 +9374,14 @@ impl Cx<'_> {
         Some(v)
     }
 
-    /// A struct passed where the trait `t` is wanted.
+    /// A struct passed where the trait `t` is wanted: the function, the parameter,
+    /// and the argument as written.
     fn trait_arg(
         &mut self,
         e: Box<Expr>,
         t: u16,
         want: Ty,
-        fname: &str,
-        pname: &str,
+        (fname, pname, written): (&str, &str, &str),
         out: &mut Vec<Expr>,
     ) {
         // A value of the trait itself (a generic function's parameter) is passed on
@@ -9387,6 +9390,30 @@ impl Cx<'_> {
         // ([`Self::host_call_of`]).
         if e.ty == Ty::Trait(t) {
             return out.push(*e);
+        }
+        // A unique struct isn't held as a trait: a trait parameter takes nothing to
+        // hand on, so the struct would vanish in the function (each copy of it reads
+        // its parameter), or be copied as a trait value's bytes [A6, X3; unique into
+        // generics].
+        if e.ty.is_unique()
+            && let Ty::Struct(s) = e.ty
+            && self.cx.prelude.offers(e.ty, t)
+        {
+            let tn = self.cx.prelude.trait_name(t);
+            let sn = s.name.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0728",
+                    e.range,
+                    format!(
+                        "`{written}` is unique, and `{fname}`'s `{pname}` is a `{tn}`: a trait parameter takes no value to hand on"
+                    ),
+                )
+                .help(format!(
+                    "call what you need on `{written}` itself, or give `{fname}` a `{sn}` parameter, which takes it and hands it on"
+                ))
+            }));
+            return out.push(error_expr(e.range));
         }
         if !e.ty.is_error() && !self.cx.prelude.offers(e.ty, t) {
             let tn = self.cx.prelude.trait_name(t);

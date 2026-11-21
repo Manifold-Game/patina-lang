@@ -74,9 +74,25 @@ pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
         returning: false,
         closure: 0,
     };
-    // A parameter of a unique type takes what it is given (Q7).
+    // A parameter of a unique type takes what it is given (Q7). A struct's own
+    // function reads its parameters, `self` among them: it changes nothing, so it
+    // hands nothing on (dec:621-627) [unique into generics].
+    let own =
+        matches!(b.component.holder, crate::items::Holder::Struct(_)) && b.kind == BodyKind::Fn;
     for id in b.params {
-        p.bind(*id, Val::Fresh, b.range);
+        let v = if own {
+            Val::Look(Rc::new(Source {
+                map: String::new(),
+                key: String::new(),
+                value: String::new(),
+                name: None,
+                index: None,
+                of_fn: Some(b.qualified.to_string()),
+            }))
+        } else {
+            Val::Fresh
+        };
+        p.bind(*id, v, b.range);
     }
     for s in b.stmts {
         p.stmt(s);
@@ -143,6 +159,9 @@ struct Source {
     name: Option<TextRange>,
     /// `listings[id]`, which the fix replaces.
     index: Option<TextRange>,
+    /// A parameter of a struct's own function (its qualified name), which reads what
+    /// it is given and hands nothing on: struct functions change nothing (dec:621-627).
+    of_fn: Option<String>,
 }
 
 /// A hand-over: where, and to whom when it can be said ("the buyer").
@@ -524,6 +543,21 @@ impl Pass<'_> {
             Some(w) => format!("is handed to {w} below"),
             None => "is handed over below".into(),
         };
+        // A struct's function's parameter: read, never handed on.
+        if let Some(f) = &s.of_fn {
+            let message = match &to {
+                Some(w) => format!(
+                    "`{place}` is given to {w} here, but `{f}` is a struct's function, which reads what it is given and changes nothing."
+                ),
+                None => format!(
+                    "`{place}` is handed over here, but `{f}` is a struct's function, which reads what it is given and changes nothing."
+                ),
+            };
+            let d = Diagnostic::error("P0720", at, message).help(
+                "Hand it on where the value is held, outside the struct's function: a component's function can take it.",
+            );
+            return self.say(0, at, d);
+        }
         let (m, k, value) = (&s.map, &s.key, &s.value);
         let message =
             format!("`{m}[{k}]` only gives a look at the {value}, but `{place}` {handed}.");
@@ -1102,6 +1136,7 @@ impl Pass<'_> {
                         value: words(&ty.name(&self.cx)),
                         name: None,
                         index: None,
+                        of_fn: None,
                     }))
                 } else {
                     Val::Plain
@@ -1288,8 +1323,27 @@ impl Pass<'_> {
                 }
                 fresh(e.ty)
             }
-            ExprKind::Call { args, waits, .. } => {
-                self.args(args, None);
+            ExprKind::Call {
+                component,
+                args,
+                waits,
+                ..
+            } => {
+                // A struct's own function reads what it is given, the struct among
+                // it (dec:621-627).
+                let reads = self
+                    .cx
+                    .components
+                    .get(usize::from(*component))
+                    .is_some_and(|c| matches!(c.holder, crate::items::Holder::Struct(_)));
+                if reads {
+                    for a in args {
+                        let v = self.value(a);
+                        self.read(&v, None);
+                    }
+                } else {
+                    self.args(args, None);
+                }
                 if waits.is_some() {
                     self.wait_check(e.range);
                 }
@@ -1633,6 +1687,7 @@ impl Pass<'_> {
                             value,
                             name: Some(name),
                             index: Some(e.range),
+                            of_fn: None,
                         }))
                     }
                     MapOp::Remove => fresh(e.ty),
@@ -1646,6 +1701,7 @@ impl Pass<'_> {
                     value: words(&kv.1.name(&self.cx)),
                     name: None,
                     index: None,
+                    of_fn: None,
                 })),
                 _ => Val::Plain,
             },

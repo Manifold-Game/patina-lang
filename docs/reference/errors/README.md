@@ -228,6 +228,7 @@ under.
 | [P0724](p07.md#p0724-a-unique-value-is-held-across-a-wait) | error | A unique value is held across a `wait` | `patina-sema/unique.rs` |
 | [P0725](p07.md#p0725-a-closure-hands-over-a-unique-value) | error | A closure hands over a unique value | `patina-sema/unique.rs` |
 | [P0727](p07.md#p0727-a-unique-value-that-is-counted-cant-be-destroyed) | error | A unique value that is counted can't be destroyed | `patina-sema/check.rs` |
+| [P0728](p07.md#p0728-a-unique-struct-is-passed-where-a-trait-is-wanted) | error | A unique struct is passed where a trait is wanted | `patina-sema/check.rs` |
 | [P0801](p08.md#p0801-the-hosts-prelude-declares-a-type-of-a-kind-it-has-no-name-for) | error | The host's prelude declares a type of a kind it has no name for | `patina-sema/prelude.rs` |
 | [P0802](p08.md#p0802-the-hosts-prelude-names-a-type-it-doesnt-declare) | error | The host's prelude names a type it doesn't declare | `patina-sema/prelude.rs` |
 | [P0803](p08.md#p0803-a-host-function-or-field-in-the-prelude-names-no-receiver) | error | A host function or field in the prelude names no receiver | `patina-sema/prelude.rs` |

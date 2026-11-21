@@ -507,3 +507,63 @@ fn a_struct_with_coins_and_two_stacks_is_kept_in_a_map() {
         assert_eq!(text.matches(op).count(), 3, "{text}");
     }
 }
+
+// ---- Unique values and generic functions --------------------------------------------
+
+/// A unique struct isn't passed where a trait is wanted: a trait parameter takes no
+/// value of its own to hand on, so the struct would vanish in the function (or be
+/// copied, as a trait value's bytes). P0728, at the argument.
+#[test]
+fn a_unique_struct_isn_t_passed_as_a_trait() {
+    let Some(backend) = backend() else { return };
+    let src = "trait Shape {
+    fn area() -> int
+}
+
+unique struct Ticket: Shape {
+    seat: int
+
+    fn area() -> int {
+        return seat
+    }
+}
+
+component Board {
+    var total = 0
+
+    fn add(s: Shape) {
+        total += s.area()
+    }
+
+    on use(by) {
+        let t = Ticket(seat: 3)
+        add(t)
+        t.destroy()
+    }
+}
+";
+    let b = build(&backend, &[("board.pta", src)]);
+    let (code, message) = first_error(&b);
+    assert_eq!(code, "P0728", "{:#?}", b.diagnostics);
+    assert!(
+        message.contains("`t` is unique"),
+        "the message names the value: {message}"
+    );
+    // The fix: read it through its own function, which reads `self` and changes
+    // nothing (dec:621-627), then spend it.
+    let fixed = src.replace("        add(t)\n", "        total += t.area()\n");
+    let linked = linked(build(&backend, &[("board.pta", &fixed)]));
+    assert_eq!(board_total(&linked), Bytes::default().int(3).done());
+    // A struct's function hands nothing on (P0720): giving back the struct's stack
+    // would leave it in the struct too.
+    let hands = "unique struct Parcel {
+    item: ItemStack
+
+    fn open() -> ItemStack {
+        return item
+    }
+}
+";
+    let b = build(&backend, &[("parcel.pta", hands)]);
+    assert_eq!(first_error(&b).0, "P0720", "{:#?}", b.diagnostics);
+}

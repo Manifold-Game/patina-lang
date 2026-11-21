@@ -1551,7 +1551,13 @@ How creatures-1 built these [built 2026-11-20; each call below decided by the ow
   goes straight to the struct's function, keeping the promise above. A trait value
   whose struct isn't known where it is passed (a field's) calls the function itself,
   which finds the struct by its name [per-type copies decided by the owner, 2026-11-20;
-  built 2026-11-20, lang-core-4 and generics per type]. A struct's field of a trait
+  built 2026-11-20, lang-core-4 and generics per type]. A unique struct isn't passed
+  where a trait is wanted (P0728): a trait parameter reads its value and takes none to
+  hand on, and a unique value crosses a call only into a parameter of its own type,
+  whose function must hand it on [the compiler's call, 2026-11-20, unique into
+  generics. The alternative, moving it in and holding each copy to the move rules,
+  would make whether a call compiles depend on the function's body, not its signature,
+  and its errors would point inside a function the caller didn't write for it]. A struct's field of a trait
   that a struct offers holds any struct offering it (built 2026-11-20, lang-core-4). A
   trait as a `var`'s or a list's type, a thing kept, is built (below; 2026-11-19).
 - `extend Motions { fn … }` adds functions to a type of the host's (or a struct) within
