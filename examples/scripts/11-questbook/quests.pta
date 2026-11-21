@@ -40,7 +40,9 @@ pub struct Quest {
 // `Task` is the language's word for a paused call, so a quest's task is an entry.
 pub struct TaskEntry {
     id: string
-    was: [string] = []               // ids it had before: its count follows
+    // Ids it had before: its count follows. Optional, so a task without one costs a
+    // chapter's decoding one byte, not a list.
+    was: [string]? = none
     kind: QuestTask
 }
 
