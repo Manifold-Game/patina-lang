@@ -1238,3 +1238,91 @@ component Booth {
     assert!(h.contains("Counter.add() -> int"), "{h}");
     assert_eq!(c.stop(), 0);
 }
+
+/// Batch K: an `Area` and `wait world.fill` (the crops' test-only mason), and a mod's
+/// own function with parameter defaults (base-lib-3), which hover and show in signature
+/// help with their defaults, as a host member's do.
+#[test]
+fn areas_fills_and_parameter_defaults_complete_and_hover() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("batch-k-names");
+    let m = dir.join("patina-crops");
+    copy_test_mod("patina-crops", &m);
+    write(
+        &m,
+        "scripts/medic.pta",
+        "// Test-only (batch K's language-server check).
+component Medic {
+    var healed = 0
+
+    fn heal(amount: int, bonus: int = 5, lasting: time = 2s, note: string = \"\") {
+        healed += amount + bonus
+    }
+
+    on use(by: Player) {
+        heal(5)
+        heal(1, bonus: 2)
+    }
+}
+",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+
+    // Defaults: in the hover, the signature help and the completion's detail.
+    let t = c.open(&m.join("scripts/medic.pta"));
+    c.drain();
+    let d = c.diagnostics(&t);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let want =
+        "fn Medic.heal(amount: int, bonus: int = 5, lasting: time = 2s, note: string = \"\")";
+    let h = md(&c.hover(&t, c.pos(&t, "heal(5)", 0, 1)));
+    assert!(h.contains(want), "{h}");
+    let s = c.signature(&t, after(&c, &t, "heal(1, bonus: "));
+    assert_eq!(s["signatures"][0]["label"], want, "{s:#}");
+    assert_eq!(s["activeParameter"], 1, "{s:#}");
+    assert_eq!(
+        s["signatures"][0]["parameters"][1]["label"],
+        "bonus: int = 5"
+    );
+    edit(&mut c, &t, "        heal(5)", "        \n        heal(5)");
+    let items = c.completion(&t, after(&c, &t, "on use(by: Player) {\n        "));
+    let heal = items
+        .iter()
+        .find(|i| i["label"] == "heal")
+        .expect("heal offered");
+    assert!(
+        heal["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("lasting: time = 2s"),
+        "{heal:#}"
+    );
+
+    // An area's cases, and the fill's failure cases in its match.
+    let mason = c.open(&m.join("scripts/mason.pta"));
+    c.drain();
+    assert!(errors(&c.diagnostics(&mason)).is_empty());
+    edit(
+        &mut c,
+        &mason,
+        "        let far",
+        "        let a = Area.\n        let far",
+    );
+    let items = c.completion(&mason, after(&c, &mason, "let a = Area."));
+    let bx = items
+        .iter()
+        .find(|i| i["label"] == "box")
+        .expect("box offered");
+    assert_eq!(
+        bx["detail"], "Area.box(from: BlockPos, to: BlockPos)",
+        "{bx:#}"
+    );
+    edit(&mut c, &mason, "        let a = Area.\n", "");
+    let items = c.completion(&mason, after(&c, &mason, "            ."));
+    let got = labels(&items);
+    for want in ["refused", "conflict"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    assert_eq!(c.stop(), 0);
+}

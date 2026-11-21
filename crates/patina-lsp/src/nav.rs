@@ -107,7 +107,7 @@ fn target<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<Target<'a>> {
                     if let ExprKind::Match { scrutinee, .. } = &e.kind
                         && matched.is_none_or(|(l, _)| e.range.len() < l)
                     {
-                        matched = Some((e.range.len(), scrutinee.ty));
+                        matched = Some((e.range.len(), crate::complete::arms_type(a, scrutinee)));
                     }
                 }
                 true
@@ -524,7 +524,7 @@ fn expr_sig(
         } => {
             let c = &a.components[*component as usize];
             match c.fns.get(*func) {
-                Some(f) => (Some(fn_sig(c, f, &cx)), fn_doc(a, c, f)),
+                Some(f) => (Some(fn_sig(&a.prelude, c, f, &cx)), fn_doc(a, c, f)),
                 None => (None, None),
             }
         }
@@ -932,7 +932,12 @@ pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names) -> String {
     format!("{word} {}: {}", v.name, v.ty.name(cx))
 }
 
-pub(crate) fn fn_sig(c: &ComponentSig, f: &FnSig, cx: &dyn Names) -> String {
+pub(crate) fn fn_sig(
+    prelude: &patina_sema::HostPrelude,
+    c: &ComponentSig,
+    f: &FnSig,
+    cx: &dyn Names,
+) -> String {
     let last = f.params.len().wrapping_sub(1);
     let params: Vec<String> = f
         .params
@@ -941,7 +946,7 @@ pub(crate) fn fn_sig(c: &ComponentSig, f: &FnSig, cx: &dyn Names) -> String {
         .map(|(i, p)| match p.ty.item() {
             // Any number of values, written as they are declared: a list inside [C12].
             Some(item) if f.rest && i == last => format!("{}: ..{}", p.name, item.name(cx)),
-            _ => format!("{}: {}", p.name, p.ty.name(cx)),
+            _ => fn_param(prelude, p, format!("{}: {}", p.name, p.ty.name(cx))),
         })
         .collect();
     let mut s = format!(
@@ -1007,21 +1012,72 @@ pub(crate) fn default_text(
     prelude: &patina_sema::HostPrelude,
     p: &patina_sema::prelude::ParamSig,
 ) -> Option<String> {
+    const_text(prelude, p.default.as_ref()?, p.ty)
+}
+
+/// A default as code writes it (`""`, `0s`, `@base:stone`, `.chat`): a host
+/// parameter's, and a mod's own function's, which a call may leave out
+/// [base-lib-3: `group named: string = ""`, `for lasting: time = 0s`].
+pub(crate) fn const_text(
+    prelude: &patina_sema::HostPrelude,
+    c: &patina_sema::items::Const,
+    ty: Ty,
+) -> Option<String> {
     use patina_sema::items::Const;
-    Some(match p.default.as_ref()? {
+    let ty = match ty {
+        Ty::Opt(t) => *t,
+        t => t,
+    };
+    Some(match c {
         Const::None => "none".into(),
         Const::Bool(b) => b.to_string(),
         Const::Int(i) => i.to_string(),
+        Const::Str(s) => format!("{s:?}"),
+        Const::Asset(k) => format!("@{k}"),
+        Const::Float(bits) => {
+            let x = f64::from_bits(*bits);
+            let (x, unit) = match ty {
+                Ty::Time => (x, "s"),
+                Ty::Distance => (x, "m"),
+                Ty::Speed => (x, "m/s"),
+                Ty::Angle => (x.to_degrees(), "deg"),
+                Ty::Float => (x, ""),
+                _ => return None,
+            };
+            if unit.is_empty() && x.fract() == 0.0 && x.is_finite() {
+                format!("{x:.1}")
+            } else {
+                format!("{x}{unit}")
+            }
+        }
         Const::Enum(e, c) => format!(
             ".{}",
             prelude.enums.get(*e as usize)?.cases.get(*c as usize)?
         ),
-        Const::Case(c) => match p.ty {
+        Const::Case(c) => match ty {
             Ty::Payload(pl) => format!(".{}", pl.cases.get(*c as usize)?.0),
             _ => return None,
         },
+        Const::Empty => "[:]".into(),
         _ => return None,
     })
+}
+
+/// A mod's own function's parameter as a signature writes it, its default when it
+/// has one (`group named: string = ""` reads `named: string = ""`).
+pub(crate) fn fn_param(
+    prelude: &patina_sema::HostPrelude,
+    p: &patina_sema::items::HandlerParam,
+    text: String,
+) -> String {
+    match p
+        .default
+        .as_ref()
+        .and_then(|d| const_text(prelude, d, p.ty))
+    {
+        Some(d) => format!("{text} = {d}"),
+        None => text,
+    }
 }
 
 /// A host parameter as a signature writes it: `by: Player? = none`.
@@ -1190,7 +1246,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             .iter()
             .find(|f| written(f) && f.name_range == tok.range)
         {
-            return Some((fn_sig(c, f, &cx), fn_doc(a, c, f)));
+            return Some((fn_sig(&a.prelude, c, f, &cx), fn_doc(a, c, f)));
         }
         if let Some(e) = c.events.iter().find(|e| e.name_range == tok.range) {
             return Some((event_sig(e, &cx), member_doc(a, rel, e.name_range)));

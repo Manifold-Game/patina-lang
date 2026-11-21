@@ -804,3 +804,14 @@ fn map_literals_unique_structs_ticks_and_loot_rolls_format() {
         "unique struct Ticket {\n    seat: int\n}\n\ncomponent Booth {\n    var held: [int: Ticket] = [:]\n\n    on use(by: Player) {\n        let names = [1: \"a\", 2: \"b\"]\n        let t = Ticket(seat: 3)\n        t.destroy()\n    }\n}\n\nblock Pinata {\n    on every 20t, chance: 0.5 { block.stage = 1 }\n\n    on broken {\n        for stack in Loot.roll(@m:pinata) { world.drop(stack, at: block.position) }\n    }\n}\n",
     );
 }
+
+/// Batch K: an `Area`, `wait world.fill`'s count and failure handled by `match` (its
+/// arms' arrows lined up, the success arm's among them) and `??`, and a function's
+/// parameter defaults, spaced as any call, arm and parameter.
+#[test]
+fn areas_fills_and_parameter_defaults_format() {
+    fmt(
+        "block Mason {\n    fn pave(far:BlockPos,times:int=1,for lasting:time=2s,note:string=\"\") {\n        let a=Area.box( far,to:block.position )\n        match wait world.fill( a,with:@m:grass ) {\n            n:int=>{ block.count=n }\n            .refused( reason )=>{ block.refused=true }\n            .conflict=>{ block.refused=true }\n        }\n        let n=wait world.fill(.box(far,to:far),with:@m:stone)??0\n    }\n}\n",
+        "block Mason {\n    fn pave(far: BlockPos, times: int = 1, for lasting: time = 2s, note: string = \"\") {\n        let a = Area.box(far, to: block.position)\n        match wait world.fill(a, with: @m:grass) {\n            n: int           => { block.count = n }\n            .refused(reason) => { block.refused = true }\n            .conflict        => { block.refused = true }\n        }\n        let n = wait world.fill(.box(far, to: far), with: @m:stone) ?? 0\n    }\n}\n",
+    );
+}
