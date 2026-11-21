@@ -138,7 +138,17 @@ def irqs():
             continue
         out[f[0].rstrip(":") + " " + " ".join(f[1 + len(cols):])[-24:]] = n
     return out
-mhz = []; temps = []; s0 = stat(); i0 = irqs(); t0 = time.time()
+def on_mains():
+    # The machine on battery mid-gate (power-check only looks when a job starts): the gate measured another machine.
+    found = None
+    for d in glob.glob("/sys/class/power_supply/*"):
+        try:
+            if open(d + "/type").read().strip() == "Mains":
+                found = (found or False) or open(d + "/online").read().strip() == "1"
+        except OSError:
+            pass
+    return found
+mhz = []; temps = []; battery = 0; samples = 0; s0 = stat(); i0 = irqs(); t0 = time.time()
 while not os.path.exists(stop):
     # The fastest pinned CPU this sample: the one running the work of the gate (an idle one
     # parks at its lowest clock and says nothing about the gate).
@@ -153,6 +163,9 @@ while not os.path.exists(stop):
     t = temp()
     if t is not None:
         temps.append(t)
+    samples += 1
+    if on_mains() is False:
+        battery += 1
     time.sleep(0.1)
 s1 = stat(); i1 = irqs(); dt = max(1e-3, time.time() - t0)
 busy = [(s1[c][0] - s0[c][0]) / max(1, s1[c][1] - s0[c][1]) for c in sib if c in s0 and c in s1]
@@ -164,6 +177,8 @@ if busy:
     parts.append(f"their SMT siblings {sibs} {100 * sum(busy) / len(busy):.0f}% busy")
 if temps:
     parts.append(f"hottest {max(temps):.0f} C")
+if battery:
+    parts.append(f"ON BATTERY for {battery} of {samples} samples")
 rates = sorted(((i1[k] - i0.get(k, 0)) / dt, k) for k in i1)
 if rates:
     total = sum(r for r, _ in rates)
