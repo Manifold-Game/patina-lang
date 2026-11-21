@@ -795,6 +795,31 @@ fn d61_a_default_fills_the_call_that_leaves_it_out() {
     assert_eq!(seen(&o), [], "{:#?}", o.errors());
 }
 
+/// A parameter's default not written out is P0409, as a var's start and a setting's
+/// default are. base-lib-3 shared a request's check, so it said P0512, a request's
+/// code (batch K).
+#[test]
+fn d61_a_default_not_written_out_is_p0409() {
+    let Some(o) = probe(
+        "component D4 {
+    var n = 0
+    fn add(a: int, b: int = n, c: bool = 3) -> int { return a + b }
+    on use(user: Player) { n = add(1, b: 2, c: true) }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [("P0409", 3, "n".to_string()), ("P0409", 3, "3".to_string())],
+        "{:#?}",
+        o.errors()
+    );
+    let e = o.errors();
+    assert_eq!(e[1].message, "a parameter's default is a bool written out");
+}
+
 #[test]
 fn s12_reading_a_needed_component_s_var_says_it_is_not_built() {
     // It said "another component's state is changed only through its functions"

@@ -5466,7 +5466,7 @@ fn fn_sig(
             // (`in_group: string = ""`), filled in at the call, in this mod and in a
             // dependent alike (its surface writes the default) [base-lib-3; was
             // P0911].
-            default: p.default().and_then(|d| request_default(d, ty, cx, diags)),
+            default: p.default().and_then(|d| param_default(d, ty, cx, diags)),
         });
     }
     let ret = f
@@ -6154,8 +6154,58 @@ fn request_default(
             diags.push(Diagnostic::error(
                 "P0512",
                 d.range(),
-                format!("a default is {} written out", a_type(cx.prelude, ty)),
+                format!(
+                    "a request's default is {} written out",
+                    a_type(cx.prelude, ty)
+                ),
             ));
+            None
+        }
+    }
+}
+
+/// A function parameter's default [base-lib-3]: a value of its type written out, known
+/// before any code runs, as a var's start and a setting's default are (P0409). It is
+/// filled in at the call, in the mod and in a dependent. A request's default is
+/// [`request_default`]'s (P0512).
+fn param_default(
+    d: ast::Expr<'_>,
+    ty: Ty,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Const> {
+    let inner = match ty {
+        Ty::Opt(t) => *t,
+        t => t,
+    };
+    if let Ty::Struct(_) = inner {
+        diags.push(
+            Diagnostic::error(
+                "P0409",
+                d.range(),
+                "a struct parameter takes no default in this compiler",
+            )
+            .help("leave the default out, and pass the struct at each call"),
+        );
+        return None;
+    }
+    match written(d, Some(ty), cx.prelude, diags) {
+        Written::Value(c, t, _) if t == ty || t == inner || (t == Ty::None && ty != inner) => {
+            Some(c)
+        }
+        Written::Reported => None,
+        _ => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    d.range(),
+                    format!(
+                        "a parameter's default is {} written out",
+                        a_type(cx.prelude, ty)
+                    ),
+                )
+                .help("write the value itself, such as `0`, `true`, `\"\"` or `0s`"),
+            );
             None
         }
     }
