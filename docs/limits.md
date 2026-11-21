@@ -573,6 +573,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - A realm component hears `player_joined` on the carrier of the realm the player is
   in when the mod's data lists it for a realm's scope
   (`data/scope_components/`); `player_left` stays the world's.
+- A mod that reads one kind of data keeps its decoded entries between runs: the first
+  run at a revision decodes them, and later runs give the same list without asking the
+  engine until a data edit moves the revision (criterion 4's C06). A mod that reads two
+  or more kinds decodes each every run. The kept entries take memory for as long as
+  the mod is loaded, as much as one run's decode.
 
 ## Waiting (`wait until`, `wait first`)
 

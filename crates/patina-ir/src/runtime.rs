@@ -5,8 +5,10 @@
 //! allocates forward ([`ALLOC`]); nothing in linear memory outlives a call. The
 //! canonical ABI's `cabi_realloc` is the same allocator.
 
+use crate::build::FnBuilder;
 use crate::{
-    BinOp, Callee, Expr, Function, HEAP, HEAP_BASE, Inst, Local, MemTy, Operand, UnOp, ValTy,
+    BinOp, Callee, Expr, Function, GlobalId, HEAP, HEAP_BASE, Inst, Local, MemTy, Operand, UnOp,
+    ValTy,
 };
 
 pub const ALLOC: &str = "patina.rt.alloc";
@@ -155,6 +157,89 @@ fn alloc(name: &str) -> Function {
         Inst::Return(vec![Operand::Local(p)]),
     ];
     f
+}
+
+/// The heap of a module that keeps memory between calls (criterion 4's C06): one
+/// region of it, `[lo, hi)`, holds what the module keeps (a kind of data's decoded
+/// entries, while its revision holds), and every call's heap goes around it. The
+/// allocator bumps up to `limit`, the end of the free range it is in (the kept
+/// region's start, or memory's end), and an allocation that would cross into the
+/// kept region starts past it. No region is `lo == hi == 0`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub limit: GlobalId,
+    pub lo: GlobalId,
+    pub hi: GlobalId,
+}
+
+/// [`ALLOC`], [`ALLOC_BARE`] and [`RESET`] for a module that keeps memory
+/// ([`Kept`]), in place of [`functions`]' (they compare the end with a global where
+/// those read the memory's size).
+pub fn kept_functions(k: Kept) -> Vec<Function> {
+    vec![
+        kept_alloc(ALLOC, k),
+        kept_alloc(ALLOC_BARE, k),
+        kept_reset(k),
+    ]
+}
+
+/// The memory's size in bytes.
+fn memory_end(b: &mut FnBuilder) -> Local {
+    let pages = b.set(ValTy::I32, Expr::MemorySize);
+    b.bin32(BinOp::Shl, crate::build::l(pages), crate::build::i32c(16))
+}
+
+fn kept_alloc(name: &str, k: Kept) -> Function {
+    use crate::build::{i32c, l};
+    let g = Operand::Global;
+    let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32], vec![ValTy::I32]);
+    let (size, align) = (b.param(0), b.param(1));
+    let mask = b.bin32(BinOp::Sub, l(align), i32c(1));
+    let not = b.bin32(BinOp::Xor, l(mask), i32c(-1));
+    let up = b.bin32(BinOp::Add, g(HEAP), l(mask));
+    let p = b.bin32(BinOp::And, l(up), l(not));
+    let end = b.bin32(BinOp::Add, l(p), l(size));
+    let over = b.bin32(BinOp::GtS, l(end), g(k.limit));
+    b.if_(l(over), |b| {
+        // Below the kept region (or where it starts): start past it.
+        let below = b.bin32(BinOp::LtU, l(p), g(k.hi));
+        b.if_(l(below), |b| {
+            let up = b.bin32(BinOp::Add, g(k.hi), l(mask));
+            b.assign(p, Expr::Bin(BinOp::And, ValTy::I32, l(up), l(not)));
+            b.assign(end, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(size)));
+        });
+        // Then up to memory's end, grown when it is short.
+        let have = memory_end(b);
+        let short = b.bin32(BinOp::GtS, l(end), l(have));
+        b.if_(l(short), |b| {
+            let need = b.bin32(BinOp::Sub, l(end), l(have));
+            let need = b.bin32(BinOp::Add, l(need), i32c(0xffff));
+            let need = b.bin32(BinOp::ShrU, l(need), i32c(16));
+            let grown = b.set(ValTy::I32, Expr::MemoryGrow(l(need)));
+            let failed = b.bin32(BinOp::Eq, l(grown), i32c(-1));
+            b.if_(l(failed), |b| b.emit(Inst::Trap));
+            let now = memory_end(b);
+            b.assign(have, Expr::Op(l(now)));
+        });
+        b.emit(Inst::SetGlobal(k.limit, l(have)));
+    });
+    b.emit(Inst::SetGlobal(HEAP, l(end)));
+    b.ret(vec![l(p)]);
+    b.finish()
+}
+
+/// [`RESET`] for a module that keeps memory: the heap starts again at its base, its
+/// free range ending where the kept region starts (or at memory's end).
+fn kept_reset(k: Kept) -> Function {
+    use crate::build::{i32c, l};
+    let mut b = FnBuilder::new(RESET, vec![], vec![]);
+    b.emit(Inst::SetGlobal(HEAP, Operand::Global(HEAP_BASE)));
+    let end = memory_end(&mut b);
+    let some = b.bin32(BinOp::Ne, Operand::Global(k.lo), i32c(0));
+    b.if_(l(some), |b| b.assign(end, Expr::Op(Operand::Global(k.lo))));
+    b.emit(Inst::SetGlobal(k.limit, l(end)));
+    b.ret(vec![]);
+    b.finish()
 }
 
 /// `reset()`: drop everything the last call allocated.

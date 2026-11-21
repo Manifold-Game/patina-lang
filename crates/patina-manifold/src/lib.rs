@@ -248,7 +248,7 @@ fn data_fns(
                     .data_kinds
                     .get(k)
                     .ok_or_else(|| format!("`{n}` names no kind"))?;
-                let f = glue.data_all_fn(m, k, &kind.registry, prelude)?;
+                let f = glue.data_all_fn(m, k, &kind.registry, prelude, None)?;
                 // Ids made full, when the kind's records have any to make.
                 if calls(&f.body, world::FULL_ID) && m.function(world::FULL_ID).is_none() {
                     m.functions.push(world::full_id_fn());
@@ -3237,6 +3237,50 @@ impl Backend {
                 m.functions.push(f);
             }
         }
+        // A mod that reads one kind of data keeps its decoded entries between runs
+        // while the kind's revision holds (criterion 4's C06): its heap goes around
+        // the kept region. (A mod that reads more kinds decodes them every run.)
+        let kinds: Vec<usize> = m
+            .functions
+            .iter()
+            .filter_map(|f| f.name.strip_prefix(patina_ir::DATA_ALL)?.parse().ok())
+            .collect();
+        let keeps_memory = kinds.len() == 1;
+        if let [k] = kinds[..] {
+            let heap = runtime::Kept {
+                limit: m.global(0),
+                lo: m.global(0),
+                hi: m.global(0),
+            };
+            // The revision, the rows, their count and whether they are kept: a place
+            // of its own (data alike is shared, so it is told apart by its words).
+            let mut cell = format!("\0kept data {k}\0").into_bytes();
+            cell.resize(cell.len().next_multiple_of(8) + 24, 0);
+            let at = cell.len() as u32 - 24;
+            let cell = m.data(cell);
+            let kind = input
+                .prelude
+                .data_kinds
+                .get(k)
+                .ok_or("a kept kind of data")?;
+            let f = glue.data_all_fn(
+                &mut m,
+                k,
+                &kind.registry,
+                input.prelude,
+                Some((heap, cell, at)),
+            )?;
+            let name = f.name.clone();
+            m.functions.retain(|g| g.name != name);
+            m.functions.push(f);
+            for f in runtime::kept_functions(heap) {
+                let name = f.name.clone();
+                m.functions.retain(|g| g.name != name);
+                m.functions.push(f);
+            }
+            // The kind's revision, which the kept read asks first.
+            data_fns(&mut m, &glue, input.prelude)?;
+        }
         // A run can need more memory than a run may have (a map that grew, a long
         // list or text): the allocator says so in words, at the statement the run
         // is in, instead of a bare trap. `cabi_realloc` keeps its own, which only
@@ -3372,7 +3416,16 @@ impl Backend {
         let maps = patina_ir::maps::used(&m.functions);
         m.functions.extend(maps);
         // The list functions the code calls, and no others [lang-core-2].
-        let lists = patina_ir::lists::used(&m.functions);
+        let mut lists = patina_ir::lists::used(&m.functions);
+        // Where the heap goes around kept memory, a row goes after a list's rows only
+        // when the next allocation is there (criterion 4's C06).
+        if keeps_memory {
+            for f in &mut lists {
+                if f.name == patina_ir::lists::PUSH {
+                    *f = patina_ir::lists::kept_push();
+                }
+            }
+        }
         m.functions.extend(lists);
 
         let core = patina_wasm::assemble(&m, PRODUCER)?;
