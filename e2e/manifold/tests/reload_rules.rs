@@ -91,10 +91,7 @@ fn boot(
     for d in with {
         test = test.with_dev_mod(d);
     }
-    let booted = test
-        .with_dev_mod(players)
-        .boot()
-        .expect("the mod boots");
+    let booted = test.with_dev_mod(players).boot().expect("the mod boots");
     let mut server = booted
         .serve_with(options.development())
         .expect("a development session");

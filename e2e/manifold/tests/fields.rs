@@ -367,10 +367,7 @@ fn boot_server(dir: &Path, tmp: &Path, saves: Option<&Path>) -> Server {
     for d in support::base_packs(&["base-player"]) {
         test = test.with_dev_mod(d);
     }
-    let booted = test
-        .with_dev_mod(&players)
-        .boot()
-        .expect("the mod boots");
+    let booted = test.with_dev_mod(&players).boot().expect("the mod boots");
     let mut options = ServeOptions::default().development();
     if let Some(s) = saves {
         options = options.saves_in(s);

@@ -326,10 +326,7 @@ fn boot(tmp: &Path) -> (Session, Server) {
     for d in support::base_packs(&["base-player"]) {
         test = test.with_dev_mod(d);
     }
-    let booted = test
-        .with_dev_mod(&players)
-        .boot()
-        .expect("the mod boots");
+    let booted = test.with_dev_mod(&players).boot().expect("the mod boots");
     let server = booted
         .serve_with(ServeOptions::default().development())
         .expect("a development session");

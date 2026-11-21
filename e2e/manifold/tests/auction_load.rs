@@ -96,8 +96,9 @@ impl Run {
         let content = repo().join("tests/mods/test-patina");
         // The purse and the mail are base-items' (ladder-on-base).
         let base = support::base_packs(&["base-items"]);
-        let with: Vec<std::path::PathBuf> =
-            std::iter::once(content.clone()).chain(base.iter().cloned()).collect();
+        let with: Vec<std::path::PathBuf> = std::iter::once(content.clone())
+            .chain(base.iter().cloned())
+            .collect();
         let mut session = Session::open(&dir, &with);
         session
             .save("auction_load_bench.pta", BENCH)
@@ -106,20 +107,14 @@ impl Run {
         player_pack(
             &players,
             "patina-e2e-player",
-            &[
-                "base:coin_purse",
-                "base:coin_purse--owner",
-            ],
+            &["base:coin_purse", "base:coin_purse--owner"],
             true,
         );
         let mut test = ModTest::at(&dir).with_dev_mod(&content);
         for d in &base {
             test = test.with_dev_mod(d);
         }
-        let booted = test
-            .with_dev_mod(&players)
-            .boot()
-            .expect("the mod boots");
+        let booted = test.with_dev_mod(&players).boot().expect("the mod boots");
         let mut server = booted
             .serve_with(
                 ServeOptions::default()
