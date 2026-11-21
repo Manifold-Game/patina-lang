@@ -409,11 +409,12 @@ pub fn host(prelude: &HostPrelude) -> Key {
         component_keys: _,
         screens: _,
         key_namespaces: _,
+        text_per_reader,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
     key(&format!(
-        "{types:?}{members:?}{events:?}{globals:?}{server_assets:?}"
+        "{types:?}{members:?}{events:?}{globals:?}{server_assets:?}{text_per_reader}"
     ))
 }
 
@@ -446,6 +447,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         component_keys,
         screens,
         key_namespaces,
+        text_per_reader: _,
     } = prelude;
     // Whose the mod is, what it depends on, and whose each type is: a body's check
     // names them and resolves by them. And the screens it knows: where a close is

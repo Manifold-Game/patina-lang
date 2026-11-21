@@ -25,9 +25,9 @@ pub enum Cell {
     I64(i64),
     /// An `f64`, as its bits.
     F64(u64),
-    /// Text (a string, an asset's key, a part's name): its pointer and length
-    /// share the cell.
-    Text(String),
+    /// Text (a string, an asset's key, a part's name, a text's message): its bytes,
+    /// whose pointer and length share the cell.
+    Text(Vec<u8>),
     /// A list written out (a `let` list setting): its items, each its own cells,
     /// `stride` bytes apart in memory the run builds; where they are and how many
     /// share the cell (rung 12, decided A, 2026-11-16).
@@ -55,17 +55,21 @@ fn of_operand(o: &Operand) -> Cell {
 }
 
 /// The cells of a value of type `ty` that starts as `c`.
-pub fn cells(ty: Ty, c: &Const) -> Result<Vec<Cell>, String> {
+pub fn cells(
+    ty: Ty,
+    c: &Const,
+    text: Option<&patina_ir::text::TextForm>,
+) -> Result<Vec<Cell>, String> {
     Ok(match (ty, c) {
         // `none`: the value the type never takes, or a tag of 0 and zeros.
         (Ty::Opt(t), Const::None) if patina_ir::frame::text_like(*t) => {
-            vec![Cell::I32(0), Cell::Text(String::new())]
+            vec![Cell::I32(0), Cell::Text(Vec::new())]
         }
         (Ty::Opt(_), Const::None) => none_of(ty).iter().map(of_operand).collect(),
-        (Ty::Opt(inner), c) if inner.has_niche() => cells(*inner, c)?,
+        (Ty::Opt(inner), c) if inner.has_niche() => cells(*inner, c, text)?,
         (Ty::Opt(inner), c) => {
             let mut v = vec![Cell::I32(1)];
-            v.extend(cells(*inner, c)?);
+            v.extend(cells(*inner, c, text)?);
             v
         }
         // A case with no values of an enum whose other cases carry some.
@@ -81,7 +85,7 @@ pub fn cells(ty: Ty, c: &Const) -> Result<Vec<Cell>, String> {
         // An int, a conserved amount's mirror, a task's id, a placed thing's id.
         (t, Const::Int(n)) if stored(t) == Stored::I64 => vec![Cell::I64(*n)],
         (t, Const::Str(s) | Const::Asset(s) | Const::Part(s)) if stored(t) == Stored::Bytes => {
-            vec![Cell::Text(s.clone())]
+            vec![Cell::Text(text_bytes(t, s, text))]
         }
         // A map starts empty: no rows, anywhere [A5].
         (Ty::Map(_), Const::Empty) => vec![Cell::I32(0), Cell::I32(0)],
@@ -90,7 +94,7 @@ pub fn cells(ty: Ty, c: &Const) -> Result<Vec<Cell>, String> {
             stride: patina_ir::lower::list_stride(*item),
             items: items
                 .iter()
-                .map(|c| cells(*item, c))
+                .map(|c| cells(*item, c, text))
                 .collect::<Result<_, _>>()?,
         }],
         _ => {
@@ -99,6 +103,17 @@ pub fn cells(ty: Ty, c: &Const) -> Result<Vec<Cell>, String> {
             ));
         }
     })
+}
+
+/// The bytes of a string's, a key's or a text's starting value: text for each reader
+/// is its message, a key and no arguments [C11; screens-text-1].
+fn text_bytes(ty: Ty, s: &str, text: Option<&patina_ir::text::TextForm>) -> Vec<u8> {
+    match text {
+        Some(form) if ty == Ty::Text => {
+            patina_ir::text::literal(form, &patina_ir::text::Template::words(s))
+        }
+        _ => s.as_bytes().to_vec(),
+    }
 }
 
 /// Whether a member of type `ty` travels in the cell format (`decode_cells` and
@@ -156,7 +171,7 @@ pub fn encode(ty: Ty, cells: &[Cell], out: &mut Vec<u8>) -> Result<(), String> {
         (Stored::I32, [Cell::I32(n)]) => write_varint(u64::from(*n as u32), out),
         (Stored::Bytes, [Cell::Text(s)]) => {
             write_varint(s.len() as u64, out);
-            out.extend_from_slice(s.as_bytes());
+            out.extend_from_slice(s);
         }
         _ => return Err(bad()),
     }
@@ -194,7 +209,7 @@ fn encode_cells(ty: Ty, cells: &[Cell], k: &mut usize, out: &mut Vec<u8>) -> Res
                 return Err(short());
             };
             write_varint(s.len() as u64, out);
-            out.extend_from_slice(s.as_bytes());
+            out.extend_from_slice(s);
             *k += 1;
         }
         Ty::Struct(s) => {

@@ -1,0 +1,7 @@
+// A jar's screen: how many times it was filled, from the component kept on its cell.
+UiDocument(format_version: 1, root: Screen(
+    title: Literal("Jar"),
+    subject: Block(with: "patina-screens-text:contents--public"),
+    close_when_far: false,
+    root: Label(text: Bind("subject/patina-screens-text:contents--public.fills")),
+))

@@ -26,6 +26,10 @@ use crate::glue_ext::{CallWords, FAIL_HERE, Gives};
 
 /// `take(handle, id, slot) -> (there, held, kind, kind_len, count)`.
 pub const ITEM_TAKE: &str = "patina.item.take";
+/// `(key, len) -> (text, len)`: an item kind's name for players, the engine's verbatim
+/// message whose one argument is the kind as an item (each reader sees its name in
+/// their language) [C11; screens-text-1].
+pub const ITEM_NAME: &str = "patina.item.name";
 /// `room(handle, id, held, kind, kind_len, count) -> fits`.
 pub const ITEM_ROOM: &str = "patina.item.room";
 /// `give(handle, id, held, kind, kind_len, count) -> status`.
@@ -288,6 +292,52 @@ impl Glue<'_> {
             &words,
         )?;
         b.ret(vec![l(st[0])]);
+        Ok(b.finish())
+    }
+}
+
+impl Glue<'_> {
+    /// [`ITEM_NAME`]: `engine.plain` with its `text` an `Item` of the kind's key.
+    pub fn item_name_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let form = self
+            .text_form()
+            .ok_or("this engine has no text for each reader (`LocArg`)")?;
+        let mut head = patina_ir::text::head(&form.plain, 1);
+        head.extend(patina_ir::text::arg_head(&form.plain_arg, form.cases.item));
+        let n = head.len() as i32;
+        let head = m.data(head);
+        let mut b = FnBuilder::new(
+            ITEM_NAME,
+            vec![ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let (key, len) = (b.param(0), b.param(1));
+        let size = b.bin32(BinOp::Add, l(len), i32c(n + 5));
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(1)],
+            &[ValTy::I32],
+        )[0];
+        b.emit(Inst::Copy {
+            dst: l(buf),
+            src: Operand::Data(head),
+            len: i32c(n),
+        });
+        let p = b.bin32(BinOp::Add, l(buf), i32c(n));
+        let len64 = b.un(UnOp::ExtendU, ValTy::I32, l(len));
+        let p = b.call_fn(
+            crate::codec::VARINT_WRITE,
+            vec![l(p), l(len64)],
+            &[ValTy::I32],
+        )[0];
+        b.emit(Inst::Copy {
+            dst: l(p),
+            src: l(key),
+            len: l(len),
+        });
+        let end = b.bin32(BinOp::Add, l(p), l(len));
+        let total = b.bin32(BinOp::Sub, l(end), l(buf));
+        b.ret(vec![l(buf), l(total)]);
         Ok(b.finish())
     }
 }

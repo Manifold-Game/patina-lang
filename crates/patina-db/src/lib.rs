@@ -2032,6 +2032,9 @@ impl Db {
             names.watch_parts =
                 patina_manifold::decls::watch_parts(prelude.key_ns(mod_id), &components);
         }
+        // Text for each reader: a text value is the engine's message, its key and
+        // arguments, translated on the reader's machine [C11; screens-text-1].
+        names.text = self.backend.text_form(prelude.key_ns(mod_id));
         // Code that waits for an event: a race that resolves drops the events its
         // calls paused on [I4c]. Without one, every body is as it was.
         names.event_waits = bodies.iter().any(|(_, _, body, _)| {

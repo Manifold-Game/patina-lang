@@ -192,13 +192,23 @@ fn mods_without_creatures_are_what_main_builds() {
 /// C07 (client runs), C06 (kept data) and C08 (a negative loop item) move none of
 /// these (37,609 / 28,422, 27,837 / 20,483, 28,778 / 21,833, 74,248 / 60,777, 33,365 /
 /// 24,862, 54,831 / 44,200, 34,995 / 26,535 before).
+///
+/// screens-text-1 I2 (2026-11-21, engine `cf51a64ea5`): a text is the engine's
+/// message, a key and its arguments, translated on each reader's machine (C11). A
+/// literal is its key, shorter than most words, and text made of values carries the
+/// code that writes its arguments: the coin 63 shipped bytes fewer, the towers 2
+/// fewer (19 more in full), the auction 137 more (its prices and names are
+/// arguments). Re-set from 74,248 / 60,777, 33,365 / 24,862 and 54,831 / 44,200.
+///
+/// Batch M (2026-11-21) joins the two, each as measured above: the cost items' then the
+/// text's.
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (37_692, 28_505)),
     ("patina-belt", (27_920, 20_566)),
     ("patina-grapple", (28_861, 21_916)),
-    ("patina-towers", (74_498, 60_968)),
-    ("patina-coin", (33_520, 24_989)),
-    ("patina-auction", (54_914, 44_283)),
+    ("patina-towers", (74_517, 60_966)),
+    ("patina-coin", (33_457, 24_926)),
+    ("patina-auction", (55_091, 44_420)),
     ("patina-beltworks", (35_078, 26_618)),
 ];
 

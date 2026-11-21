@@ -5685,10 +5685,14 @@ impl Cx<'_> {
         }
         // A level of every nested call of a host function: across its arguments it
         // holds one box and their list; before and after them is out of line.
-        let Some(f) = self.host_fn_head(member, args) else {
+        let Some(mut f) = self.host_fn_head(member, args) else {
             return error_expr(range);
         };
-        let checked = self.args_with(&f.member.name, &f.params, &f.defaults, args, range);
+        let label = self.label_words(&mut f, args);
+        let mut checked = self.args_with(&f.member.name, &f.params, &f.defaults, args, range);
+        if label {
+            label_key(&mut checked);
+        }
         self.host_fn_end(receiver, f, checked, n, range, how)
     }
 
@@ -5744,6 +5748,27 @@ impl Cx<'_> {
         }));
         self.args_alone(Some(args));
         error_expr(range)
+    }
+
+    /// Words client code draws in the world, where the engine's label takes only
+    /// words (screens-text-1 ask E6): written at the call, they are checked as a
+    /// string, drawn in the mod's own language; a text value from elsewhere is
+    /// drawn as its key ([`label_key`]) [C11; screens-text-1]. Whether `f` is that
+    /// call. Out of line (call K).
+    #[inline(never)]
+    fn label_words(&mut self, f: &mut HostFn, args: &[ast::Arg<'_>]) -> bool {
+        let label = self.cx.prelude.text_per_reader
+            && f.member.target.as_deref() == Some("guest:draw.text");
+        if label
+            && args.first().and_then(|a| a.value()).is_some_and(|v| {
+                matches!(v.kind(), AK::Text(_))
+                    || matches!(v.kind(), AK::Literal(t) if t.kind == SyntaxKind::Str)
+            })
+            && let Some(p) = f.params.first_mut()
+        {
+            p.1 = Ty::Str;
+        }
+        label
     }
 
     /// A host function called with `args`: the function (a brain's memory typed by
@@ -6123,7 +6148,15 @@ impl Cx<'_> {
             self.args_alone(Some(args));
             return error_expr(range);
         };
-        let text = self.expr(v, Some(Ty::Text));
+        // Where text is a message for each reader, words written for the log are
+        // a string, never collected for translation; a text value shows its key
+        // [C11; screens-text-1].
+        let wanted = if self.cx.prelude.text_per_reader {
+            Ty::Str
+        } else {
+            Ty::Text
+        };
+        let text = self.expr(v, Some(wanted));
         if !matches!(text.ty, Ty::Text | Ty::Str) && !text.ty.is_error() {
             self.expect(&text, Ty::Text, "what `print` writes");
         }
@@ -8024,6 +8057,18 @@ impl Cx<'_> {
                 }
                 _ => None,
             });
+        // A screen about a block, opened for a player from that block's own code
+        // `on: block`: the prelude's `open_block_screen` [screens-text-1].
+        if let Some(hidden) = self.block_screen(&key, &member, args) {
+            let (params, defaults) = host_params(&hidden);
+            let checked = self.args_with(&hidden.name, &params, &defaults, args, range);
+            let f = Box::new(HostFn {
+                member: Box::new(hidden),
+                params: Vec::new(),
+                defaults: Vec::new(),
+            });
+            return self.host_fn_end(receiver, f, checked, n, range, how);
+        }
         let checked = self.args_with(&member.name, &params, &defaults, args, range);
         let Some((key, at)) = key else {
             let at = args
@@ -8054,10 +8099,19 @@ impl Cx<'_> {
         let on_team = member.target.as_deref() == Some("guest:screen.open_team");
         let client = self.component.client.is_some();
         let refusal: Option<(&'static str, String, Option<String>)> = match subject {
+            "block" if client => Some((
+                "P0869",
+                format!("`@{key}` is about a block: client code doesn't open one"),
+                None,
+            )),
             "block" => Some((
                 "P0869",
-                format!("`@{key}` is about a block, which scripts don't open screens about yet"),
-                None,
+                format!(
+                    "`@{key}` is about a block: it opens for one player from that block's own code, `on: block`"
+                ),
+                Some(format!(
+                    "`player.open_screen(@{key}, on: block)` in the block's `on use` or another of its handlers"
+                )),
             )),
             "entity" if !on_given => Some((
                 "P0866",
@@ -8110,6 +8164,36 @@ impl Cx<'_> {
             defaults: Vec::new(),
         });
         self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// The prelude's `Player.open_block_screen`, when this is `player.open_screen(@s,
+    /// on: block)` in a block's own server code and `@s` is about a block
+    /// [screens-text-1]. Anything else about a block is P0869 in [`Self::screen_open`].
+    fn block_screen(
+        &self,
+        key: &Option<(String, TextRange)>,
+        member: &crate::prelude::HostMember,
+        args: &[ast::Arg<'_>],
+    ) -> Option<crate::prelude::HostMember> {
+        let (key, _) = key.as_ref()?;
+        let about_block = self
+            .cx
+            .assets
+            .has(&format!("{key}#block"), "screen_subject");
+        let on_block = args
+            .iter()
+            .find(|a| a.label().is_some_and(|t| t.text == "on"))
+            .and_then(|a| a.value())
+            .is_some_and(|v| matches!(v.kind(), AK::Name(t) if t.text == "block"));
+        let here = self.component.is_block() && self.component.client.is_none();
+        (about_block && on_block && here && member.target.as_deref() == Some("guest:screen.open"))
+            .then(|| {
+                self.cx
+                    .prelude
+                    .member(Ty::Player, "open_block_screen")
+                    .cloned()
+            })
+            .flatten()
     }
 
     /// `soil.moisture`: a property of a block read as a type, typed from that
@@ -13610,14 +13694,33 @@ impl Cx<'_> {
     /// its name; in a `string`, a data record's trait value by its struct's name
     /// (`"{task.kind}"` is `"Collect"`), the value's identity in the data's own form
     /// [rung 13, after stage 6].
+    #[inline(never)]
     fn shown(&mut self, x: Box<Expr>, string: bool) -> Expr {
+        // Text for each reader [C11; screens-text-1]: a float, a time (a span), a
+        // moment and an action's binding are written on the reader's machine; text
+        // is never taken into a `string`.
+        let per_reader = self.cx.prelude.text_per_reader && !string;
+        let action = self.cx.prelude.asset_type("action");
         match x.ty {
+            Ty::Text if string && self.cx.prelude.text_per_reader => {
+                let range = x.range;
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0328",
+                        range,
+                        "text is words in each player's own language, so it doesn't go into a `string`",
+                    )
+                    .help("make the whole of it text: `let line: text = \"…\"`")
+                }));
+                *x
+            }
             Ty::Int | Ty::Str | Ty::Text | Ty::Error => *x,
-            // An angle in whole degrees with `°`: `90°` [rung 16].
-            Ty::Angle => angle_shown(x, string),
+            Ty::Float | Ty::Time | Ty::Moment if per_reader => *x,
+            t if per_reader && Some(t) == action => *x,
+            // An angle in whole degrees with `°`: `90°` [rung 16]. Words, in text too.
+            Ty::Angle => angle_shown(x, true),
             // A moment as its date and time in UTC, a time of day as `20:00`: the
-            // same for every reader until text is formatted for each (C11) [A8;
-            // dec:1871].
+            // same for every reader [A8; dec:1871]. Words, in text too.
             Ty::Moment | Ty::TimeOfDay => {
                 let range = x.range;
                 let op = if x.ty == Ty::Moment {
@@ -13631,7 +13734,7 @@ impl Cx<'_> {
                         s: x,
                         arg: None,
                     },
-                    ty: if string { Ty::Str } else { Ty::Text },
+                    ty: Ty::Str,
                     range,
                 }
             }
@@ -13655,11 +13758,13 @@ impl Cx<'_> {
                 }));
                 *x
             }
+            // A case by its name: words in a string; in text for each reader, the
+            // name's own message, translated too [C11; screens-text-1].
             Ty::Enum(_) => {
                 let range = x.range;
                 Expr {
                     kind: ExprKind::EnumName(x),
-                    ty: Ty::Text,
+                    ty: if per_reader { Ty::Text } else { Ty::Str },
                     range,
                 }
             }
@@ -13669,6 +13774,9 @@ impl Cx<'_> {
                 // reader [C11, M7]: an int it can show; a quantity as plain
                 // numbers of its unit; a bool by choosing the words.
                 let help = match other {
+                    Ty::Float if self.cx.prelude.text_per_reader => {
+                        "a string's words are the same for every reader: make it an int first, `{round(x)}`, or the whole of it text"
+                    }
                     Ty::Float => "make it an int first: `{round(x)}`",
                     Ty::Time => "make it a whole number of seconds first: `{round(x / 1s)}`",
                     Ty::Distance => "make it a whole number of metres first: `{round(x / 1m)}`",
@@ -13683,9 +13791,15 @@ impl Cx<'_> {
                     Diagnostic::error(
                         "P0328",
                         x.range,
-                        format!(
-                            "text shows ints, strings, enum cases, angles, moments and times of day in this compiler, but this is {what}"
-                        ),
+                        if self.cx.prelude.text_per_reader && !string {
+                            format!(
+                                "text shows ints, floats, times, strings, text, enum cases, angles, moments, times of day and actions, but this is {what}"
+                            )
+                        } else {
+                            format!(
+                                "text shows ints, strings, enum cases, angles, moments and times of day in this compiler, but this is {what}"
+                            )
+                        },
                     )
                     .help(help)
                 }));
@@ -14346,4 +14460,24 @@ pub fn deprecated_use(at: TextRange, name: &str, module: &str, why: &str) -> Dia
     } else {
         d.help(why.to_string())
     }
+}
+
+/// A label's words given as a text value: its key, where only words can go
+/// (screens-text-1 ask E6) [C11].
+#[inline(never)]
+fn label_key(checked: &mut [Expr]) {
+    let Some(w) = checked.first_mut().filter(|w| w.ty == Ty::Text) else {
+        return;
+    };
+    let at = w.range;
+    let words = std::mem::replace(w, error_expr(at));
+    *w = Expr {
+        kind: ExprKind::StrOp {
+            op: StrOp::TextKey,
+            s: Box::new(words),
+            arg: None,
+        },
+        ty: Ty::Str,
+        range: at,
+    };
 }

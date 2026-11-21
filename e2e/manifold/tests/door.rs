@@ -124,7 +124,11 @@ fn part_poses(server: &mut Server, door: u64) -> Vec<manifold_anim::part_pose::P
 /// reached it.
 fn told(server: &mut Server, client: &mut manifold_mod_test::Client, text: &str) -> usize {
     server.step_with(&mut [client], 3).unwrap();
-    client.messages().iter().filter(|m| m.text == text).count()
+    client
+        .messages()
+        .iter()
+        .filter(|m| support::is_text(&m.text, text))
+        .count()
 }
 
 /// The hinge's `open`: its base part is that one bool.

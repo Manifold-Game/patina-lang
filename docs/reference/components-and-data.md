@@ -461,8 +461,10 @@ entity, one about a team only on the team, and one about the player, the world, 
 or the experience takes no `on:`. Opening waits for the run to succeed. A mod opens its own
 screens and its dependencies'. `on screen_closed(player: Player, screen: Screen)` hears a
 screen the server opened close, on the components of what it is about. A screen about a
-block (a chest's own block component) is opened by the engine when a player uses the
-block; opening one from a script, `on:` the block, isn't built yet (P0869).
+block opens for one player from that block's own code, `player.open_screen(@game:oven,
+on: block)`: its document's `Block(with:)` names a component the mod's blocks need, by
+the engine's key (`game:heat--public`), and its `subject/…` bindings that component's
+synced vars. The block doesn't hear its screen close.
 
 ```patina mod=stall file=scripts/stall.pta
 component Stall {

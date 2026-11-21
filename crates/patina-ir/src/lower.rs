@@ -45,6 +45,10 @@ pub struct Lowered {
     pub label: (String, SrcPos),
     /// A function that waits: its wait sites, for the declarations [M4].
     pub sites_wait: Vec<WaitSite>,
+    /// The text the body makes for each reader: each template's key, its words in
+    /// the catalog's syntax and the line they are written on, for the mod's
+    /// catalog [C11; screens-text-1].
+    pub texts: Vec<(String, String, u32)>,
 }
 
 /// A wait site of a resumable function, as the engine is told it.
@@ -135,6 +139,14 @@ pub struct Names {
     /// until code reads them: a read of one first calls [`crate::ASSET_SETTING`]
     /// (criterion 4's C05). Empty: every setting is read as it is kept.
     pub kept_assets: std::collections::BTreeSet<u16>,
+    /// How the host makes `text`, when it translates text for each reader: a text
+    /// value is then the host's message, a key and its arguments [C11;
+    /// screens-text-1]. `None`: text is its words, as a string is.
+    pub text: Option<crate::text::TextForm>,
+    /// Each component's settings' names, and each host member's name by its binding:
+    /// what a value in text is named by in the catalog [C11; screens-text-1].
+    pub settings: Vec<Vec<String>>,
+    pub member_names: BTreeMap<patina_host::BindingId, String>,
 }
 
 /// Where one component's state is kept ([`Names::watch_parts`]) [I5].
@@ -297,6 +309,16 @@ impl Names {
             // Told by whoever knows the bodies: none, until then.
             event_waits: false,
             kept_assets: Default::default(),
+            // Told by the host's backend: none, until then.
+            text: None,
+            settings: components
+                .iter()
+                .map(|c| c.settings.iter().map(|s| s.name.clone()).collect())
+                .collect(),
+            member_names: prelude
+                .all_members()
+                .map(|m| (m.id, m.name.clone()))
+                .collect(),
             need_layouts: components
                 .iter()
                 .filter(|c| c.client.is_some())
@@ -720,6 +742,7 @@ fn lower_body_in(
         server_blocks: Vec::new(),
         loops: Vec::new(),
         next_label: 0,
+        texts: Vec::new(),
     };
     lw.emit(Inst::Set(
         frame,
@@ -801,6 +824,7 @@ fn lower_body_in(
         data: lw.data,
         sites: lw.sites,
         sites_wait: wait_sites,
+        texts: lw.texts,
     }
 }
 
@@ -848,6 +872,8 @@ struct Lw<'a> {
     loops: Vec<LoopLabels>,
     /// The next label a `break` or `continue` can go to.
     next_label: u32,
+    /// The text templates lowered, for [`Lowered::texts`].
+    texts: Vec<(String, String, u32)>,
 }
 
 /// Where a `break` and a `continue` of a loop go, and how many blocks were open
@@ -2823,7 +2849,7 @@ impl Lw<'_> {
             TK::OptChain { .. } => self.expr_opt_chain(e),
             TK::EnumName(..) => self.expr_enum_name(e),
             TK::TraitName(x) => self.expr_trait_name(x),
-            TK::Interp(parts) => self.interp(parts),
+            TK::Interp(parts) => self.interp(parts, e),
             TK::Start { .. } => self.expr_start(e),
             TK::Wait(..) => self.expr_wait(e),
             TK::Query { .. } => self.expr_query(e),
@@ -4275,10 +4301,16 @@ impl Lw<'_> {
         vec![self.set(ValTy::I64, Expr::Un(UnOp::F64ToI64, ValTy::F64, r))]
     }
 
+    #[inline(never)]
     fn expr_str(&mut self, e: &TE) -> Vec<Operand> {
         let (TK::Str(s) | TK::Asset(s)) = &e.kind else {
             unreachable!("`expr_str` lowers its own kind")
         };
+        // Text for each reader: its message, a key and no arguments [C11;
+        // screens-text-1].
+        if e.ty == Ty::Text && self.names.text.is_some() {
+            return self.text_literal(s, e.range);
+        }
         let len = s.len() as i32;
         let d = self.data(s.as_bytes().to_vec());
         // A block a brush's code names: its value and type, through the stroke's
@@ -4820,6 +4852,17 @@ impl Lw<'_> {
     #[inline(never)]
     fn expr_print(&mut self, level: u8, text: &TE, at: TextRange) -> Vec<Operand> {
         let mut args = self.expr(text);
+        // Text for each reader is a message: its key is what the log can show
+        // until the log takes text (screens-text-1 ask E5).
+        if text.ty == Ty::Text && self.names.text.is_some() && args.len() == 2 {
+            let (ptr, len) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::text::KEY.into()),
+                args: std::mem::take(&mut args),
+                results: vec![ptr, len],
+            });
+            args = vec![Operand::Local(ptr), Operand::Local(len)];
+        }
         let pos = self.pos(at);
         self.sites.push(pos);
         args.push(Operand::I32(self.sites.len() as i32 - 1));
@@ -4906,6 +4949,11 @@ impl Lw<'_> {
                 };
                 args.extend([Operand::I32(from), Operand::I32(to), Operand::I32(add)]);
                 call(self, rt::CASE, args, &pair)
+            }
+            // A text's key, where only words can go [C11; screens-text-1].
+            (StrOp::TextKey, _) => {
+                let args = self.expr(s);
+                call(self, crate::text::KEY, args, &pair)
             }
             // A moment or a time of day as it stands in text [A8].
             (StrOp::MomentText | StrOp::ClockText, _) => {
@@ -6336,6 +6384,7 @@ impl Lw<'_> {
         vec![]
     }
 
+    #[inline(never)]
     fn expr_enum_name(&mut self, e: &TE) -> Vec<Operand> {
         let TK::EnumName(x) = &e.kind else {
             unreachable!("`expr_enum_name` lowers its own kind")
@@ -6353,8 +6402,24 @@ impl Lw<'_> {
         let (ptr, len) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
         self.emit(Inst::Set(ptr, Expr::Op(Operand::I32(0))));
         self.emit(Inst::Set(len, Expr::Op(Operand::I32(0))));
+        // Text for each reader: each case's name is a message of the catalog, so it
+        // is translated as any text the mod writes [C11; screens-text-1].
+        let form = (e.ty == Ty::Text)
+            .then(|| self.names.text.clone())
+            .flatten();
         for (i, n) in names.iter().enumerate() {
-            let d = self.data(display_name(n).into_bytes());
+            let words = display_name(n);
+            let bytes = match &form {
+                Some(form) => {
+                    let t = crate::text::Template::words(&words);
+                    let line = self.pos(e.range).line;
+                    self.texts.push((t.key(&form.prefix), t.fluent(), line));
+                    crate::text::literal(form, &t)
+                }
+                None => words.into_bytes(),
+            };
+            let n = bytes.len() as i32;
+            let d = self.data(bytes);
             let is = self.set(
                 ValTy::I32,
                 Expr::Bin(BinOp::Eq, ValTy::I32, v[0].clone(), Operand::I32(i as i32)),
@@ -6363,7 +6428,7 @@ impl Lw<'_> {
                 is,
                 vec![
                     Inst::Set(ptr, Expr::Op(Operand::Data(d))),
-                    Inst::Set(len, Expr::Op(Operand::I32(display_name(n).len() as i32))),
+                    Inst::Set(len, Expr::Op(Operand::I32(n))),
                 ],
                 vec![],
             );
@@ -10657,8 +10722,14 @@ impl Lw<'_> {
         outs.into_iter().map(Operand::Local).collect()
     }
 
-    /// `"{n} left"`: the pieces, laid end to end in a new buffer.
-    fn interp(&mut self, parts: &[InterpPart]) -> Vec<Operand> {
+    /// `"{n} left"`: the pieces, laid end to end in a new buffer; text for each reader
+    /// is its message ([`Self::text_interp`]). Out of line, so [`Self::expr`]'s frame
+    /// is what it was (call K).
+    #[inline(never)]
+    fn interp(&mut self, parts: &[InterpPart], e: &TE) -> Vec<Operand> {
+        if e.ty == Ty::Text && self.names.text.is_some() {
+            return self.text_interp(parts, e.range);
+        }
         let mut pieces: Vec<(Operand, Operand)> = Vec::new();
         for p in parts {
             match p {
@@ -10674,6 +10745,185 @@ impl Lw<'_> {
             }
         }
         self.text_of(pieces)
+    }
+
+    /// `"{n} left"` for each reader [C11; screens-text-1]: the template's message,
+    /// its key and each value as an argument of its kind, written in a new buffer
+    /// in the host's wire form.
+    /// A text literal for each reader [C11; screens-text-1]: its message, out of line
+    /// (call K).
+    #[inline(never)]
+    fn text_literal(&mut self, s: &str, at: TextRange) -> Vec<Operand> {
+        let form = self
+            .names
+            .text
+            .clone()
+            .expect("text is made for each reader");
+        let t = crate::text::Template::words(s);
+        let bytes = crate::text::literal(&form, &t);
+        if !t.is_empty() {
+            let line = self.pos(at).line;
+            self.texts.push((t.key(&form.prefix), t.fluent(), line));
+        }
+        let n = bytes.len() as i32;
+        let d = self.data(bytes);
+        vec![Operand::Data(d), Operand::I32(n)]
+    }
+
+    #[inline(never)]
+    fn text_interp(&mut self, parts: &[InterpPart], at: TextRange) -> Vec<Operand> {
+        use crate::text::{ArgKind, Template, VARINT, ZIGZAG, arg_head, head, name_of};
+        let form = self
+            .names
+            .text
+            .clone()
+            .expect("text is made for each reader");
+        let locals = &self.body.locals;
+        let ci = self.body.component_index as usize;
+        let vars = self.names.vars.get(ci);
+        let settings = self.names.settings.get(ci);
+        let members = &self.names.member_names;
+        let namer = crate::text::Namer {
+            local: &|id| locals.get(id as usize).map(|l| l.name.clone()),
+            var: &|i| vars.and_then(|v| v.get(i).cloned()),
+            setting: &|i| settings.and_then(|v| v.get(i).cloned()),
+            member: &|b| members.get(&b).cloned(),
+        };
+        let t = Template::of(parts, |x| name_of(x, &namer));
+        let key = t.key(&form.prefix);
+        let line = self.pos(at).line;
+        self.texts.push((key.clone(), t.fluent(), line));
+        let names: Vec<String> = t.names().into_iter().map(str::to_string).collect();
+        let mut values: Vec<(ArgKind, Vec<Operand>)> = Vec::new();
+        for p in parts {
+            if let InterpPart::Value(x) = p {
+                let v = self.expr(x);
+                values.push((ArgKind::of(x.ty, &form).unwrap_or(ArgKind::Str), v));
+            }
+        }
+        // What is fixed is data; what isn't is written after it, the buffer as long
+        // as the most it can take.
+        let head = head(&key, values.len());
+        let heads: Vec<Vec<u8>> = names
+            .iter()
+            .zip(&values)
+            .map(|(n, (k, _))| arg_head(n, k.case(&form.cases)))
+            .collect();
+        let fixed: usize = head.len() + heads.iter().map(Vec::len).sum::<usize>();
+        let size = self.temp(ValTy::I32);
+        self.emit(Inst::Set(size, Expr::Op(Operand::I32(fixed as i32))));
+        for (k, v) in &values {
+            let more = match k {
+                ArgKind::Int | ArgKind::Timestamp | ArgKind::Duration => Operand::I32(10),
+                ArgKind::Float => Operand::I32(8),
+                ArgKind::Str | ArgKind::Action => self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Add, ValTy::I32, v[1].clone(), Operand::I32(5)),
+                ),
+                ArgKind::Text => v[1].clone(),
+            };
+            self.emit(Inst::Set(
+                size,
+                Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(size), more),
+            ));
+        }
+        let buf = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![Operand::Local(size), Operand::I32(1)],
+            results: vec![buf],
+        });
+        let p = self.temp(ValTy::I32);
+        self.emit(Inst::Set(p, Expr::Op(Operand::Local(buf))));
+        let put = |lw: &mut Self, bytes: Vec<u8>| {
+            let n = bytes.len() as i32;
+            let d = lw.data(bytes);
+            lw.emit(Inst::Copy {
+                dst: Operand::Local(p),
+                src: Operand::Data(d),
+                len: Operand::I32(n),
+            });
+            lw.emit(Inst::Set(
+                p,
+                Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(p), Operand::I32(n)),
+            ));
+        };
+        let call = |lw: &mut Self, f: &str, v: Operand| {
+            lw.emit(Inst::Call {
+                callee: Callee::Func(f.into()),
+                args: vec![Operand::Local(p), v],
+                results: vec![p],
+            });
+        };
+        put(self, head);
+        for (h, (k, v)) in heads.into_iter().zip(values) {
+            put(self, h);
+            match k {
+                ArgKind::Int | ArgKind::Timestamp => call(self, ZIGZAG, v[0].clone()),
+                // A time is seconds: the host's span is whole milliseconds, none
+                // below nothing.
+                ArgKind::Duration => {
+                    let ms = self.set(
+                        ValTy::F64,
+                        Expr::Bin(
+                            BinOp::Mul,
+                            ValTy::F64,
+                            v[0].clone(),
+                            Operand::F64(1000f64.to_bits()),
+                        ),
+                    );
+                    let whole = self.set(ValTy::I64, Expr::Un(UnOp::F64ToI64, ValTy::F64, ms));
+                    let neg = self.set(
+                        ValTy::I32,
+                        Expr::Bin(BinOp::LtS, ValTy::I64, whole.clone(), Operand::I64(0)),
+                    );
+                    let n = self.temp(ValTy::I64);
+                    self.emit(Inst::Set(n, Expr::Op(whole)));
+                    self.emit_if(neg, vec![Inst::Set(n, Expr::Op(Operand::I64(0)))], vec![]);
+                    call(self, VARINT, Operand::Local(n));
+                }
+                ArgKind::Float => {
+                    self.emit(Inst::Store {
+                        ty: MemTy::F64,
+                        addr: Operand::Local(p),
+                        offset: 0,
+                        value: v[0].clone(),
+                    });
+                    self.emit(Inst::Set(
+                        p,
+                        Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(p), Operand::I32(8)),
+                    ));
+                }
+                ArgKind::Str | ArgKind::Action | ArgKind::Text => {
+                    if k != ArgKind::Text {
+                        let len = self.set(
+                            ValTy::I64,
+                            Expr::Un(UnOp::ExtendU, ValTy::I32, v[1].clone()),
+                        );
+                        call(self, VARINT, len);
+                    }
+                    self.emit(Inst::Copy {
+                        dst: Operand::Local(p),
+                        src: v[0].clone(),
+                        len: v[1].clone(),
+                    });
+                    self.emit(Inst::Set(
+                        p,
+                        Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(p), v[1].clone()),
+                    ));
+                }
+            }
+        }
+        let len = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::Sub,
+                ValTy::I32,
+                Operand::Local(p),
+                Operand::Local(buf),
+            ),
+        );
+        vec![Operand::Local(buf), len]
     }
 
     /// Words as a piece of text.

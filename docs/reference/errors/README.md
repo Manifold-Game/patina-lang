@@ -309,7 +309,7 @@ under.
 | [P0866](p08.md#p0866-a-screen-about-an-entity-is-opened-without-the-entity) | error | A screen about an entity is opened without the entity | `patina-sema/check.rs` |
 | [P0867](p08.md#p0867-a-screen-not-about-an-entity-is-given-one) | error | A screen not about an entity is given one | `patina-sema/check.rs` |
 | [P0868](p08.md#p0868-a-screen-about-a-team-is-opened-for-one-player) | error | A screen about a team is opened for one player | `patina-sema/check.rs` |
-| [P0869](p08.md#p0869-a-screen-about-a-block-is-opened-from-a-script) | error | A screen about a block is opened from a script | `patina-sema/check.rs` |
+| [P0869](p08.md#p0869-a-screen-about-a-block-is-opened-anywhere-but-its-blocks-own-code) | error | A screen about a block is opened anywhere but its block's own code | `patina-sema/check.rs` |
 | [P0870](p08.md#p0870-the-screen-opened-isnt-written-out) | error | The screen opened isn't written out | `patina-sema/check.rs` |
 | [P0871](p08.md#p0871-a-teams-members-are-changed-outside-a-team-kinds-component) | error | A team's members are changed outside a team kind's component | `patina-sema/check.rs` |
 | [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs` |

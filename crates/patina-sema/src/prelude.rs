@@ -268,6 +268,11 @@ pub struct HostPrelude {
     pub case_sums: Vec<(Ty, u16, u16)>,
     /// The kinds of data file the mod declares [Q2].
     pub data_kinds: Vec<DataKindSig>,
+    /// The host translates text on each reader's machine [C11; screens-text-1]: a
+    /// text value is its message, a key and arguments, so a float, a time and a
+    /// moment in text are written for the reader, and text never goes into a
+    /// `string`. `false`: text is its words, as a string is.
+    pub text_per_reader: bool,
     /// Each component the mod's code can name (its own and its dependencies'), by
     /// name, and its key (`game:party`): a team's kind is a component, and its
     /// `manifold:team-kind` entry is keyed like it, so a component named where a

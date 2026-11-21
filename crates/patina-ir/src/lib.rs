@@ -22,6 +22,7 @@ pub mod print;
 pub mod runtime;
 pub mod strings;
 pub mod suspend;
+pub mod text;
 pub mod verify;
 
 use patina_host::BindingId;
