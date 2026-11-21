@@ -1,5 +1,5 @@
 // Beltworks' conveyor: what each conveyor stores. beltworks__conveyor.pta reads
-// and changes it as block.frozen; the engine moves things on top unless frozen.
+// and changes it as block.frozen; no engine moves things on a belt yet (backlog).
 
 Block(
     name: "beltworks:conveyor",

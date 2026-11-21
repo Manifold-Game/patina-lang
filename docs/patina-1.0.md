@@ -52,7 +52,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 5 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
+| 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 1 entry still open (the four decide-or-cut items decided by the owner, 2026-11-21); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 126 of 168 members reached (75%), 24 left out, 18 waiting; 37 of 59 events reached (63%), 11 left out, 11 waiting; 5 of 5 resources read (crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: bulk-16's item state (`Item.*`) and crossmod's `call_each`, bulk-15's `crafted`, `block_placed` and `block_broken` (E16), a team made from a script, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 7 of 12 example folders still build on stand-in scripts and prelude stand-ins | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
@@ -60,7 +60,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (351 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 153 items: 97 done, 56 not (27 of them under criterion 1).
+The checklist below holds 153 items: 100 done, 53 not (24 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -69,7 +69,7 @@ now (rung 17: `03-minigame/compare/`, on rung 1 alone), the option M2 rejected.
 
 ## 1. Every decision in decisions.md is built or explicitly cut
 
-[decisions.md](decisions.md) holds 334 decided entries and 7 still open. The items below
+[decisions.md](decisions.md) holds 334 decided entries and 1 still open (base's `Burnable` and `Powered` functions; the owner decided the other four on 2026-11-21). The items below
 are what is decided and not built yet. Each needs building, or cutting with a recorded
 decision. Studio and editor promises are under criterion 5; base library content is under
 criterion 3.
@@ -333,18 +333,25 @@ delegation") aren't in the 91.
   (O5, dec:1692-1702). FL C21 (`variants_were` is always empty, `decls.rs:873`).
 - [ ] `patina publish --strip-debug` (dec:1790-1791).
 
-**Still open in decisions.md: decide or cut** (dec:2375-2381)
-- [ ] Senses from scripts, once the engine opens sensor hooks.
-- [ ] Gizmos for brushes and blocks, not only components.
+**Still open in decisions.md: decide or cut** (dec:2794-2821)
+- [x] Senses from scripts, once the engine opens sensor hooks. Deferred past 1.0, nothing
+  reserved: decided by the owner, 2026-11-21 (the engine's design declined script sensors; a
+  timer and `brain.remember` do the job).
+- [x] Gizmos for brushes and blocks, not only components. Deferred with the Studio, P0945
+  an error for both: decided by the owner, 2026-11-21.
 - [x] Screens whose subject is a block. Decided from the code (`docs/criterion-7`): the
   block's own, opened by the engine on use, and by a script `on:` the block (not built,
   under Screens above); the engine's screen subject already takes a block cell.
 - [x] Countdowns on screen. Decided by screens-text-1 (batch M): the data is a `Moment`
   var and its look the screen's (asked, E4, under Screens above); in text a span.
-- [ ] A `pub fn` that limits which mods may call it.
+- [ ] A `pub fn` that limits which mods may call it. Decided 2026-11-21, building: `internal
+  fn`, callable by its own mod and the host only, off the published interface (the engine's
+  `callers` list, the compiler's parse, refusal and grading); named mods deferred past 1.0.
 - [x] What `on settings_changed` hands its handler: `why: SettingsChange` (lang-core-3
   I8, batch E; decided by the owner, 2026-11-20).
-- [ ] Conveyors, as an engine-backed base behaviour.
+- [x] Conveyors, as an engine-backed base behaviour. Cut from Patina 1.0, moved to the engine
+  and base backlog: decided by the owner, 2026-11-21 (example 09's comment no longer promises
+  engine motion).
 
 **Provisional calls, accepted by the owner** (2026-11-20, every one as final; the list
 reviewed for exceptions is `PROVISIONAL-CALLS.md` in the review folder)
