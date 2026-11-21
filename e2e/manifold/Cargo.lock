@@ -6104,6 +6104,8 @@ dependencies = [
  "manifold-player",
  "manifold-server",
  "manifold-server-state",
+ "manifold-ui-protocol",
+ "manifold-ui-runtime",
  "manifold-wasm-host",
  "manifold-wasm-host-core",
  "manifold-wasm-meter",
