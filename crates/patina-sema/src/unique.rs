@@ -1332,6 +1332,8 @@ impl Pass<'_> {
                 _ => fresh(e.ty),
             },
             ExprKind::None => Val::Empty,
+            // A held item's synced vars: plain values read from the player's machine.
+            ExprKind::HeldItem(_) => Val::Plain,
             ExprKind::Some(x) => self.value(x),
             ExprKind::HostCall {
                 binding,

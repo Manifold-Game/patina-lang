@@ -450,7 +450,11 @@ Limits are for each mod, each tick:
 - **Reloads:** a save that changes an item's vars (or any of the mod's item components)
   while the session runs is refused, naming each changed component; the session keeps
   the code it had until a restart.
-- **Not built yet:** traits offered by items and client code reading a held item's vars.
+- **Client code:** `me.Wand` reads the local player's first active wand and its `sync var`s
+  as their machine shows them, a snapshot where it is read (each `me.Wand` reads it
+  again). Only `me`'s items, only in client code (P0883); a plain `var` never reaches the
+  player's machine (P0884). Needs an engine with `manifold:item/held`.
+- **Not built yet:** traits offered by items.
 
 ## Items and coins (one of a kind)
 

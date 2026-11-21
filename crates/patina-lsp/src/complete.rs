@@ -410,6 +410,20 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
             ));
         }
     }
+    // The items the player at this machine holds, in client code: `me.Wand`
+    // [items-1, R12.3].
+    if ty == Ty::Player {
+        for c in a.components.iter().filter(|c| c.is_item()) {
+            out.push(Item::new(
+                c.name.clone(),
+                kind::CLASS,
+                format!(
+                    "item {}? (client code: the one this machine's player holds)",
+                    c.name
+                ),
+            ));
+        }
+    }
     dedupe(out)
 }
 

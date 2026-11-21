@@ -13,6 +13,8 @@
 //! - a wand's cast is a predicted press: the presser's machine and the server agree,
 //!   and the item's own cooldown holds a second cast for a second; its plain release
 //!   runs on the server, in the release's reaction;
+//! - client code on a player's machine reads the wand that player holds (`me.Wand`):
+//!   -1 for none, its charges once given, and the server's change of them;
 //! - a charm, one of a kind, keeps its vars through a save and a restart, and its
 //!   holder coming back into the world runs `on load`, not `on equipped`;
 //! - a save that changes an item's vars in a running session is refused, naming its
@@ -64,20 +66,28 @@ fn build() -> Built {
     let dir = tmp.path().join(MOD);
     copy_sources(MOD, &dir);
     let mut session = Session::open(&dir, &[]);
-    for file in ["lantern.pta", "candle.pta", "wand.pta", "charm.pta"] {
+    for file in [
+        "lantern.pta",
+        "candle.pta",
+        "wand.pta",
+        "charm.pta",
+        "wand_hud.pta",
+    ] {
         let src = session.file(file);
         if let Err(e) = session.save(file, &src) {
             panic!("{file} doesn't compile: {e:?}");
         }
     }
-    // The players' body carries a bag: one list section, the owner's.
+    // The players' body carries a bag (one list section, the owner's) and the wand's
+    // HUD, client code.
     let players = tmp.path().join(PLAYERS);
     player_pack(
         &players,
         PLAYERS,
-        &[&format!(
-            "\"manifold-item:container\": (layout: \"{PLAYERS}:bag\")"
-        )],
+        &[
+            &format!("\"manifold-item:container\": (layout: \"{PLAYERS}:bag\")"),
+            "patina-items:wand_hud",
+        ],
         true,
     );
     write(
@@ -505,4 +515,92 @@ fn a_save_that_changes_an_items_vars_is_refused_and_the_old_code_keeps_running()
         Some(zigzag(1).as_slice()),
         "{stacks:?}"
     );
+}
+
+/// The wand's HUD's client vars (charges, frames read) on `viewer`'s machine this frame.
+fn hud(viewer: &mut manifold_mod_test::Viewer) -> Option<Vec<i64>> {
+    viewer.frame(1.0 / 60.0);
+    let me = viewer.local_player()?;
+    viewer
+        .component(me.entity, "patina-items:wand_hud--client")
+        .map(|bytes| support::ints(&bytes))
+}
+
+/// A rule sets the charges of the wand in the bag's first slot.
+fn set_charges(server: &mut Server, charges: i64) {
+    use manifold_item::api::{ContainerRef, HostRef, ItemOp, SlotRef};
+    use manifold_server_state::items::{ItemActor, ItemOrigin, ItemRegs, ItemTxn, submit_item_txn};
+    server
+        .with_world(move |world| {
+            let regs = std::sync::Arc::clone(&world.resource::<ItemRegs>().regs);
+            let kind = manifold_item::resolve_kind_key(regs.kinds(), "patina-items:wand")
+                .expect("the wand kind");
+            let component = regs
+                .component_id("patina-items:wand--public")
+                .expect("the wand's synced part");
+            let host = world
+                .hecs_ref()
+                .query::<&manifold_item::container::HostContainer>()
+                .iter()
+                .map(|(e, _)| e)
+                .next()
+                .expect("the holder's bag");
+            let id =
+                manifold_engine::entity_identity::durable_id(world, manifold_ecs::Entity(host));
+            submit_item_txn(
+                world,
+                ItemTxn {
+                    actor: ItemActor::Rule(None),
+                    ops: vec![ItemOp::SetState {
+                        at: SlotRef::index(ContainerRef::root(HostRef::Entity(id)), 0, 0),
+                        expect_kind: kind,
+                        expect_uid: None,
+                        component,
+                        value: zigzag(charges),
+                    }],
+                    key: None,
+                    space: manifold_world::WorldSpaceId::DEFAULT,
+                    peer: None,
+                    origin: ItemOrigin::System("items-1 e2e"),
+                },
+            )
+            .map(|_| ())
+        })
+        .unwrap()
+        .expect("the write is submitted");
+}
+
+/// R12.3: client code on a player's machine reads the wand that player holds
+/// (`me.Wand`), as their machine shows it: none before it is given, its charges
+/// once given, and the server's change of them.
+#[test]
+fn client_code_reads_the_wand_its_player_holds() {
+    let _one = one();
+    let built = build();
+    let mut server = serve(&built, false);
+    let mut viewer = server
+        .join_viewer("Holder", manifold_mod_test::ViewerOptions::default())
+        .expect("a player's machine joins");
+    server
+        .step_with_viewers(&mut [], &mut [&mut viewer], 40)
+        .unwrap();
+    let charges = |viewer: &mut manifold_mod_test::Viewer| hud(viewer).map(|vars| vars[0]);
+    assert_eq!(
+        charges(&mut viewer),
+        Some(-1),
+        "no wand yet: {:?}",
+        viewer.problems()
+    );
+    give_kind(&mut server, "patina-items:wand", 1);
+    server
+        .step_with_viewers(&mut [], &mut [&mut viewer], 20)
+        .unwrap();
+    assert_eq!(charges(&mut viewer), Some(3), "{:?}", viewer.problems());
+    set_charges(&mut server, 2);
+    server
+        .step_with_viewers(&mut [], &mut [&mut viewer], 20)
+        .unwrap();
+    assert_eq!(charges(&mut viewer), Some(2), "{:?}", viewer.problems());
+    let warnings = run_warnings(&server);
+    assert!(warnings.is_empty(), "{warnings:?}");
 }

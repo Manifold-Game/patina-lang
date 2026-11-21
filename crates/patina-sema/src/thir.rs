@@ -236,6 +236,10 @@ pub enum ExprKind {
     },
     /// An enum value's case name, as players read it: `winner.name`.
     EnumName(Box<Expr>),
+    /// An item of the mod the local player holds, read on their machine by client
+    /// code (`me.Wand`), by the item's index: its synced vars as a struct, `none`
+    /// when they hold none [items-1, R12.3].
+    HeldItem(u16),
     /// A data record's trait value in a `string`: its struct's name (`"Collect"`)
     /// [rung 13, after stage 6].
     TraitName(Box<Expr>),
@@ -782,6 +786,7 @@ impl Clone for ExprKind {
             K::DataRevision { kind } => K::DataRevision { kind: *kind },
             K::EmptyList => K::EmptyList,
             K::None => K::None,
+            K::HeldItem(c) => K::HeldItem(*c),
             K::MapAll { op, var } => K::MapAll { op: *op, var: *var },
             K::EmptyMap => K::EmptyMap,
             K::Error => K::Error,
@@ -2015,6 +2020,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::OldField(_)
         | ExprKind::MapAll { .. }
         | ExprKind::EmptyMap
+        | ExprKind::HeldItem(_)
         | ExprKind::Error => {}
     }
 }

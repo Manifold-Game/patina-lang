@@ -322,6 +322,8 @@ under.
 | [P0880](p08.md#p0880-an-item-has-something-it-cant-have-yet) | error | An item has something it can't have yet | `patina-sema/items.rs` |
 | [P0881](p08.md#p0881-an-item-has-pub-or-client) | error | An item has `pub` or `client` | `patina-sema/items.rs` |
 | [P0882](p08.md#p0882-an-items-handler-waits) | error | An item's handler waits | `patina-sema/check.rs` |
+| [P0883](p08.md#p0883-an-items-held-state-read-outside-client-code) | error | An item's held state read outside client code | `patina-sema/check.rs` |
+| [P0884](p08.md#p0884-client-code-reads-an-items-plain-var) | error | Client code reads an item's plain var | `patina-sema/check.rs` |
 | [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs` |
 | [P0903](p09.md#p0903-values-of-this-kind-cant-be-compared-or-matched) | error | Values of this kind can't be compared or matched | `patina-sema/check.rs` |
 | [P0904](p09.md#p0904-only-a-function-named-by-its-name-can-be-called) | error | Only a function named by its name can be called | `patina-sema/check.rs` |

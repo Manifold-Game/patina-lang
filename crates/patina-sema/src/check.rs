@@ -792,6 +792,8 @@ enum MemberOf {
     Remote(u16),
     /// A component of the mod on an entity: `player.CoinPurse`.
     EntityComponent(u16),
+    /// An item of the mod the local player holds, in client code: `me.Wand`.
+    HeldItem(u16),
     /// An amount's op.
     Amount,
     /// An enum value's `.name`.
@@ -5667,6 +5669,11 @@ impl Cx<'_> {
             MemberOf::Place => self.vec_member(receiver, n, range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
             MemberOf::EntityComponent(ci) => remote_of(receiver, ci, range),
+            MemberOf::HeldItem(ci) => Expr {
+                kind: ExprKind::HeldItem(ci),
+                ty: Ty::opt(held_view(&self.cx.components[ci as usize])),
+                range,
+            },
             MemberOf::Amount => self.amount_op(receiver, n, call, range, how),
             MemberOf::EnumName => enum_name_of(receiver, range),
             MemberOf::Query => self.query(n, call.unwrap_or(&[]), range),
@@ -6664,6 +6671,59 @@ impl Cx<'_> {
 
     /// The mod's component named `name` (its own or a dependency's): never a
     /// struct's or an `extend`'s functions, whose holders carry their type's name.
+    /// `me.Item` (`receiver.Item` for item `ci`): the item's synced vars as the local
+    /// player's machine shows them, which only client code reads, on `me` alone
+    /// (P0883) [items-1, R12.3].
+    #[inline(never)]
+    fn held_member(&mut self, receiver: &Expr, ci: usize, n: &SyntaxToken) -> MemberOf {
+        let on_me = matches!(&receiver.kind, ExprKind::HostCall { binding, .. }
+            if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref()) == Some("guest:me"));
+        if self.component.client.is_some() && on_me {
+            return MemberOf::HeldItem(ci as u16);
+        }
+        let name = self.cx.components[ci].name.clone();
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0883",
+                n.range,
+                format!("`me.{name}` is client code's: the items the player at this machine holds"),
+            )
+            .help("an item's own code reads its vars; another player's items are theirs")
+        }));
+        MemberOf::Refused
+    }
+
+    /// P0884 when struct `s` is a held item's view (`me.Wand`) and `n` one of that
+    /// item's plain vars, which never leave the server.
+    #[inline(never)]
+    fn held_plain_var(
+        &mut self,
+        s: crate::ty::Interned<crate::ty::StructTy>,
+        n: &SyntaxToken,
+    ) -> Option<MemberOf> {
+        let item = self
+            .cx
+            .components
+            .iter()
+            .find(|c| c.is_item() && c.name == s.name)?;
+        let var = item
+            .vars
+            .iter()
+            .find(|v| v.name == n.text && v.audience == crate::items::Audience::Server)?;
+        let (item_name, var_name) = (item.name.clone(), var.name.clone());
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0884",
+                n.range,
+                format!(
+                    "`{var_name}` is a plain `var` of `{item_name}`: it never leaves the server"
+                ),
+            )
+            .help("make it `sync var` for the player's machine to see it")
+        }));
+        Some(MemberOf::Refused)
+    }
+
     fn component_named(&self, name: &str) -> Option<usize> {
         self.cx
             .components
@@ -7639,6 +7699,10 @@ impl Cx<'_> {
             if !called && let Some((index, ty)) = s.field(&n.text) {
                 return MemberOf::Field(index, ty);
             }
+            // A held item's plain var: the server's alone [items-1, R12.3].
+            if !called && let Some(m) = self.held_plain_var(s, n) {
+                return m;
+            }
             // Its own function, or one an `extend` adds to it.
             if let Some(ci) = self
                 .holder_of(Holder::Struct(receiver.ty), &n.text)
@@ -7663,6 +7727,17 @@ impl Cx<'_> {
         // A component on another entity: `player.CoinPurse.earn(1)`.
         if let Ty::Remote(ci) = receiver.ty {
             return MemberOf::Remote(ci);
+        }
+        // An item of the mod the local player holds: `me.Wand` [items-1, R12.3].
+        if receiver.ty == Ty::Player
+            && !called
+            && let Some(ci) = self
+                .cx
+                .components
+                .iter()
+                .position(|c| c.is_item() && c.name == n.text)
+        {
+            return self.held_member(receiver, ci, n);
         }
         // Another entity's component: `player.CoinPurse` [C2].
         if matches!(receiver.ty, Ty::Entity | Ty::Player)
@@ -14027,6 +14102,21 @@ fn thing_entity(thing: Box<Expr>, range: TextRange) -> Expr {
         ty: Ty::Entity,
         range,
     }
+}
+
+/// What client code reads of item `c` the local player holds (`me.Wand`): its synced
+/// vars, in their order, as a struct named after the item [items-1, R12.3].
+pub fn held_view(c: &crate::items::ComponentSig) -> Ty {
+    Ty::strukt(crate::ty::StructTy {
+        name: c.name.clone(),
+        fields: c
+            .vars
+            .iter()
+            .filter(|v| v.audience != crate::items::Audience::Server)
+            .map(|v| (v.name.clone(), v.ty))
+            .collect(),
+        unique: false,
+    })
 }
 
 /// Component `ci` on the entity `receiver`: `player.CoinPurse` [C2].

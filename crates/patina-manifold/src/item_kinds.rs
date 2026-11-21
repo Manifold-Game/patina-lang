@@ -470,6 +470,142 @@ impl Glue<'_> {
         b.finish()
     }
 
+    /// [`patina_ir::lower::held_item_name`]`(c)`: `me.<item>` in client code
+    /// [items-1, R12.3]. The local player's first active item carrying item `c`'s
+    /// component (`held.active-with`), its synced parts read as their machine shows
+    /// them (`held.state-of`) into a frame of the item over its declared starts, and
+    /// its synced vars answered as the `T?` the checker typed
+    /// ([`patina_sema::check::held_view`]): 1 and the vars, or 0 and zeros when the
+    /// player holds none or the engine refuses the read.
+    pub fn held_item_fn(
+        &self,
+        m: &mut Module,
+        c: usize,
+        frames: &[Frame<'_>],
+        prelude: &HostPrelude,
+        registries: &BTreeMap<String, String>,
+    ) -> Result<Function, String> {
+        use patina_ir::frame::{SLOT, Stored, stored};
+        let fr = &frames[c];
+        let comp = fr.component;
+        let view = patina_sema::check::held_view(comp);
+        let results = patina_ir::lower::flat(patina_sema::Ty::opt(view));
+        let mut b = FnBuilder::new(patina_ir::lower::held_item_name(c), vec![], results.clone());
+        let none: Vec<Operand> = results
+            .iter()
+            .map(|t| match t {
+                ValTy::I64 => i64c(0),
+                ValTy::F64 => Operand::F64(0),
+                ValTy::F32 => Operand::F32(0),
+                _ => i32c(0),
+            })
+            .collect();
+        let iface = format!("manifold:item/held@{}", self.resolved.version);
+        // The local player's active items carrying the item's component.
+        let (aw, aw_sig) = self.import(m, &iface, "active-with")?;
+        let ret = self.types.result_of(&iface, "active-with")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let item = self
+            .types
+            .list_element(&ok.ok_or("`held.active-with` gives nothing")?)?;
+        let (place_at, place_ty) = self.types.field(&item, "place")?;
+        let (opt_place, place_rec) = self.types.option_payload(&place_ty)?;
+        let (section_at, _) = self.types.field(&place_rec, "section")?;
+        let (index_at, _) = self.types.field(&place_rec, "index")?;
+        let (key, key_len) = Self::text(m, &format!("{}:{}", self.key_ns, snake(&comp.name)));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![key, key_len, l(rp)];
+        self.checked_read(&aw_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: aw,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| b.ret(none.clone()));
+        let at = b.load(MemTy::I32, l(rp), po);
+        let n = b.load(MemTy::I32, l(rp), po + 4);
+        let empty = b.un(UnOp::Eqz, ValTy::I32, l(n));
+        b.if_(l(empty), |b| b.ret(none.clone()));
+        let placed = b.load(MemTy::U8, l(at), place_at);
+        let unplaced = b.un(UnOp::Eqz, ValTy::I32, l(placed));
+        b.if_(l(unplaced), |b| b.ret(none.clone()));
+        let section = b.load(MemTy::U8, l(at), place_at + opt_place + section_at);
+        let index = b.load(MemTy::I32, l(at), place_at + opt_place + index_at);
+        // A frame of the item: each synced part from the stack, else its start.
+        let frame = Self::alloc(&mut b, fr.layout.size.max(SLOT), 8);
+        let defaults = item_defaults(comp, prelude, registries)?;
+        let (so, so_sig) = self.import(m, &iface, "state-of")?;
+        let so_ret = self.types.result_of(&iface, "state-of")?;
+        let (spo, sok, _) = self.types.result_payload(&so_ret)?;
+        let (opt_po, _) = self
+            .types
+            .option_payload(&sok.ok_or("`held.state-of` gives nothing")?)?;
+        for (part, default) in item_parts(comp).iter().zip(&defaults) {
+            if part.settings || part.vars.is_empty() {
+                continue;
+            }
+            let start = Operand::Data(m.data(default.clone()));
+            let sp = b.set(ValTy::I32, Expr::Op(start));
+            let sl = b.set(ValTy::I32, Expr::Op(i32c(default.len() as i32)));
+            if part.audience != Audience::Server {
+                let (pk, pkl) = Self::text(m, &part.key(self.key_ns));
+                let rp = Self::alloc(&mut b, self.types.size(&so_ret).max(16), 8);
+                let args = vec![l(section), l(index), pk, pkl, l(rp)];
+                self.checked_read(&so_sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee: so.clone(),
+                    args,
+                    results: vec![],
+                });
+                let failed = b.load(MemTy::U8, l(rp), 0);
+                let fine = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+                let some = b.load(MemTy::U8, l(rp), spo);
+                let read = b.bin32(BinOp::And, l(fine), l(some));
+                b.if_(l(read), |b| {
+                    let p = b.load(MemTy::I32, l(rp), spo + opt_po);
+                    let n = b.load(MemTy::I32, l(rp), spo + opt_po + 4);
+                    b.assign(sp, Expr::Op(l(p)));
+                    b.assign(sl, Expr::Op(l(n)));
+                });
+            }
+            b.call_fn(
+                &crate::glue::decode_name(self.key_ns, part),
+                vec![l(sp), l(sl), l(frame)],
+                &[],
+            );
+        }
+        // The answer: it is there, then each synced var's values from its slot.
+        let mut out = vec![i32c(1)];
+        for (vi, v) in comp.vars.iter().enumerate() {
+            if v.audience == Audience::Server {
+                continue;
+            }
+            let slot = fr.layout.var(vi);
+            match stored(slot.ty) {
+                Stored::I64 => out.push(l(b.load(MemTy::I64, l(frame), slot.offset))),
+                Stored::F64 => out.push(l(b.load(MemTy::F64, l(frame), slot.offset))),
+                Stored::I32 => out.push(l(b.load(MemTy::I32, l(frame), slot.offset))),
+                Stored::Bytes => {
+                    out.push(l(b.load(MemTy::I32, l(frame), slot.offset)));
+                    out.push(l(b.load(MemTy::I32, l(frame), slot.offset + 4)));
+                }
+                Stored::Cells(_) => {
+                    for (k, t) in patina_ir::lower::flat(slot.ty).into_iter().enumerate() {
+                        let mem = match t {
+                            ValTy::I64 => MemTy::I64,
+                            ValTy::F64 => MemTy::F64,
+                            _ => MemTy::I32,
+                        };
+                        out.push(l(b.load(mem, l(frame), slot.offset + SLOT * k as u32)));
+                    }
+                }
+            }
+        }
+        b.ret(out);
+        Ok(b.finish())
+    }
+
     /// The key of the item's cooldown `group` (pointer `gp`, length `gn`) in the
     /// record `rec`: `<group>#<shared>`, a cooldown on the holder's body for this
     /// item alone. Both machines know the item's `shared` identity, so a predicted

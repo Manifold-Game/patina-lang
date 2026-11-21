@@ -2649,6 +2649,24 @@ impl Backend {
                     .collect();
             }
         }
+        // `me.<item>` in client code: the item's synced vars as the local player's
+        // machine shows them [items-1, R12.3].
+        for (ci, c) in input.components.iter().enumerate() {
+            let name = patina_ir::lower::held_item_name(ci);
+            if c.is_item()
+                && m.function(&name).is_none()
+                && m.functions.iter().any(|f| calls(&f.body, &name))
+            {
+                let f = glue.held_item_fn(
+                    &mut m,
+                    ci,
+                    &frames,
+                    input.prelude,
+                    &self.resolved.asset_registries,
+                )?;
+                m.functions.push(f);
+            }
+        }
         // A match on what an entity is asks whether it is a player's body.
         if m.function(patina_ir::PLAYER_OF).is_none()
             && m.functions
