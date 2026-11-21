@@ -137,6 +137,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         drag_refused: false,
         ticks_ok: false,
         loot_at: None,
+        fill_at: None,
         start_args: false,
         brush_fix: None,
     };
@@ -531,6 +532,9 @@ struct Cx<'a> {
     /// A `for` loop's list being checked, where `Loot.roll(…)` may stand [B7;
     /// blocks-1b].
     loot_at: Option<TextRange>,
+    /// A `wait`'s operand being checked, where `world.fill(…)` may stand [B6;
+    /// world-fill].
+    fill_at: Option<TextRange>,
     /// Checking a started call's arguments, which the run works out before the
     /// task starts (`start ring(count_ropes())`).
     start_args: bool,
@@ -870,9 +874,19 @@ struct HostFn {
 pub const REQUEST_SEND: &str = "guest:client.request";
 /// `Loot.roll(table)`'s target: a loop's list, given the call's place [B7; blocks-1b].
 pub const LOOT_ROLL: &str = "guest:loot.roll";
+/// `world.fill(area, with:)`'s target: only waited [B6; world-fill].
+pub const WORLD_FILL: &str = "guest:world.fill";
 
 /// The targets of `open_screen` in the prelude start so [C5; items-screens-1].
 pub const SCREEN_OPEN: &str = "guest:screen.open";
+
+/// Whether `member` is a host call the checker takes as a form of its own:
+/// `requests.send`, `Loot.roll`, `world.fill` and `open_screen`.
+fn is_host_form(member: &crate::prelude::HostMember) -> bool {
+    member.target.as_deref().is_some_and(|t| {
+        t == REQUEST_SEND || t == LOOT_ROLL || t == WORLD_FILL || t.starts_with(SCREEN_OPEN)
+    })
+}
 
 /// What a screen is about, as the call that opens it passes it after its arguments:
 /// the place of its document's subject in this list [C5; items-screens-1].
@@ -3249,7 +3263,7 @@ impl Cx<'_> {
             AK::Binary { lhs, op, rhs } => self.or_else(lhs, op, rhs, range),
             AK::OrExit { lhs, op, exit } => self.or_exit(lhs, op, exit, range),
             AK::DotCase(name) => self.dot_case(name, expected, range),
-            AK::Wait(w) => self.wait(w, expected, range, how.statement),
+            AK::Wait(w) => self.wait(w, expected, range, how.statement, how.handled),
             AK::Start(inner) => self.start(inner, range),
             // `var out: [Quest] = []`: a list a run builds starts empty [rung 13].
             AK::List(items) if items.is_empty() && matches!(expected, Some(Ty::List(_))) => Expr {
@@ -4080,6 +4094,9 @@ impl Cx<'_> {
                 op: AmountOp::Split,
                 ..
             } => self.cx.prelude.host_ty("AmountError"),
+            ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)) => {
+                self.cx.prelude.ty("FillError")
+            }
             _ => None,
         }
     }
@@ -5152,7 +5169,8 @@ impl Cx<'_> {
             Over::Values(p) => Some(p.name.clone()),
             Over::Entity | Over::Bool | Over::Plain => None,
         }
-        .filter(|name| self.cx.prelude.is_foreign(name));
+        // An area may gain shapes later, as cases of its own [world-fill].
+        .filter(|name| self.cx.prelude.is_foreign(name) || name == "Area");
         if let (false, Over::Entity | Over::Plain) = (has_else || inner_all, over) {
             let text = subject.0;
             let any = match subject.1 {
@@ -5170,15 +5188,17 @@ impl Cx<'_> {
                 )
             }));
         } else if let (false, Some(name)) = (has_else || inner_all, theirs) {
-            let owner = self.cx.prelude.mod_of(&name).to_string();
+            let said = match name.as_str() {
+                "Area" => "an `Area` may gain shapes later, each a case of its own: this match needs `else`.".to_string(),
+                _ => format!(
+                    "`{name}` belongs to `{}`, which may add a case later: this match needs `else`.",
+                    self.cx.prelude.mod_of(&name)
+                ),
+            };
             self.report(diag(|| {
                 add_else(
-                    Diagnostic::error(
-                        "P0715",
-                        range,
-                        format!("`{name}` belongs to `{owner}`, which may add a case later: this match needs `else`."),
-                    )
-                    .help("`else => {}` says the rest do nothing"),
+                    Diagnostic::error("P0715", range, said)
+                        .help("`else => {}` says the rest do nothing"),
                 )
             }));
         } else if !has_else {
@@ -5657,24 +5677,11 @@ impl Cx<'_> {
         let Some(args) = call.filter(|_| member.kind == MemberKind::Fn) else {
             return self.host_value(receiver, member, n, call, range);
         };
-        // `requests.send(AuctionHouse.buy, …)`: its values are the request's
-        // [A7, P6; items-screens-1].
-        if member.target.as_deref() == Some(REQUEST_SEND) {
-            return self.request_send(receiver, member, n, args, range, how);
-        }
-        // `Loot.roll(@game:bloom_pick)`: a loop's list, given the call's place
-        // [B7; blocks-1b].
-        if member.target.as_deref() == Some(LOOT_ROLL) {
-            return self.loot_roll(receiver, member, n, args, range, how);
-        }
-        // `player.open_screen(@game:auction, on: house)`: what the screen is about
-        // [C5; items-screens-1].
-        if member
-            .target
-            .as_deref()
-            .is_some_and(|t| t.starts_with(SCREEN_OPEN))
-        {
-            return self.screen_open(receiver, member, n, args, range, how);
+        // The host calls checked as forms of their own go through one call site, out
+        // of line: each `return` here holds a value in this frame, a level of every
+        // nested host call (call K; batch K).
+        if is_host_form(&member) {
+            return self.host_form(receiver, member, n, args, range, how);
         }
         // A level of every nested call of a host function: across its arguments it
         // holds one box and their list; before and after them is out of line.
@@ -5683,6 +5690,60 @@ impl Cx<'_> {
         };
         let checked = self.args_with(&f.member.name, &f.params, &f.defaults, args, range);
         self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// A host call checked as a form of its own ([`is_host_form`]).
+    #[inline(never)]
+    fn host_form(
+        &mut self,
+        receiver: Box<Expr>,
+        member: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        match member.target.as_deref() {
+            // `requests.send(AuctionHouse.buy, …)`: its values are the request's
+            // [A7, P6; items-screens-1].
+            Some(REQUEST_SEND) => self.request_send(receiver, member, n, args, range, how),
+            // `Loot.roll(@game:bloom_pick)`: a loop's list, given the call's place
+            // [B7; blocks-1b].
+            Some(LOOT_ROLL) => self.loot_roll(receiver, member, n, args, range, how),
+            // `world.fill(…)` takes ticks: only waited [B6; world-fill]. Waited, it is
+            // a host call as any other.
+            Some(WORLD_FILL) => {
+                if self.fill_at.take() != Some(range) {
+                    return self.fill_not_waited(args, range);
+                }
+                let Some(f) = self.host_fn_head(member, args) else {
+                    return error_expr(range);
+                };
+                let checked = self.args_with(&f.member.name, &f.params, &f.defaults, args, range);
+                self.host_fn_end(receiver, f, checked, n, range, how)
+            }
+            // `player.open_screen(@game:auction, on: house)`: what the screen is about
+            // [C5; items-screens-1].
+            _ => self.screen_open(receiver, member, n, args, range, how),
+        }
+    }
+
+    /// `world.fill(…)` called without `wait` (P0824), its arguments checked alone. Out
+    /// of line: [`Self::host_member`] is a level of every nested host call, and the
+    /// diagnostic held there took nested calls on a value past the 1 MiB stack
+    /// (call K; batch K).
+    #[inline(never)]
+    fn fill_not_waited(&mut self, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0824",
+                range,
+                "a fill takes ticks: it is waited for, and gives how many cells changed",
+            )
+            .help("write `wait world.fill(area, with: @base:stone) ?? 0`")
+        }));
+        self.args_alone(Some(args));
+        error_expr(range)
     }
 
     /// A host function called with `args`: the function (a brain's memory typed by
@@ -7507,7 +7568,9 @@ impl Cx<'_> {
         if let Ty::Map(_) = receiver.ty {
             return MemberOf::Map;
         }
-        // A component of the world itself: `world.Waves` [M1].
+        // A component of the world itself: `world.Waves` [M1], the mod's own or a
+        // dependency's (`world.Mail`, base-items'), whose calls go through the host
+        // to the world's carrier [base-lib-3].
         if !called
             && self
                 .cx
@@ -7518,7 +7581,7 @@ impl Cx<'_> {
                 .cx
                 .components
                 .iter()
-                .position(|c| c.name == n.text && c.is_component() && c.foreign.is_none())
+                .position(|c| c.name == n.text && c.is_component())
         {
             return MemberOf::WorldComponent(ci as u16);
         }
@@ -8254,6 +8317,25 @@ impl Cx<'_> {
         // handle's drag that names no setting.
         if self.component.is_editor() && self.editor_call_refused(&receiver, &member, &args, at) {
             return error_expr(range);
+        }
+        // The host is given a struct, by its type's name; a trait value (a generic
+        // function's parameter) isn't passed to it [X3].
+        for a in &args {
+            if let Ty::Trait(t) = a.ty
+                && !matches!(a.kind, ExprKind::ToTrait { .. })
+            {
+                let tn = self.cx.prelude.trait_name(t);
+                let fname = member.name.clone();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0423",
+                        a.range,
+                        format!("`{fname}` takes a struct that offers `{tn}`, not a `{tn}` value"),
+                    )
+                    .help("pass the struct itself, where its type is known")
+                }));
+                return error_expr(range);
+            }
         }
         let missing = self.missing(&member, at);
         Expr {
@@ -9613,7 +9695,7 @@ impl Cx<'_> {
         } else {
             None
         };
-        let e = Expr {
+        let mut e = Expr {
             kind: ExprKind::Call {
                 component: t.component,
                 func: t.func,
@@ -9625,6 +9707,9 @@ impl Cx<'_> {
             ty: t.ret,
             range,
         };
+        // Given a struct for each trait parameter, a generic function's call is a
+        // call of its copy for those structs [X3; generics per type].
+        crate::instances::instantiate_call(self.cx.components, &mut e);
         // A started call's failure is `start`'s to refuse (P0812): it has nowhere
         // to go, so no handling would help.
         if !how.handled && !how.started {
@@ -9812,8 +9897,9 @@ impl Cx<'_> {
         // type) [X3]: the value is checked with no type wanted of it.
         let offered = matches!(want, Ty::Trait(_));
         let e = Box::new(self.expr(v, Some(want).filter(|_| !offered)));
+        // Nothing more is held here: this is a level of every nested call (call K).
         match want {
-            Ty::Trait(t) => self.trait_arg(e, t, want, fname, pname, out),
+            Ty::Trait(t) => self.trait_arg(e, t, want, (fname, pname, v), out),
             _ => self.arg_fits(e, want, fname, pname, out, v),
         }
     }
@@ -9908,16 +9994,48 @@ impl Cx<'_> {
         Some(v)
     }
 
-    /// A struct passed where the trait `t` is wanted.
+    /// A struct passed where the trait `t` is wanted: the function, the parameter,
+    /// and the argument as written.
     fn trait_arg(
         &mut self,
         e: Box<Expr>,
         t: u16,
         want: Ty,
-        fname: &str,
-        pname: &str,
+        (fname, pname, v): (&str, &str, ast::Expr<'_>),
         out: &mut Vec<Expr>,
     ) {
+        // A value of the trait itself (a generic function's parameter) is passed on
+        // as it is: the mod's own function called is generic too, and a copy passes
+        // it the struct [X3; generics per type]. The host takes only a struct
+        // ([`Self::host_call_of`]).
+        if e.ty == Ty::Trait(t) {
+            return out.push(*e);
+        }
+        // A unique struct isn't held as a trait: a trait parameter takes nothing to
+        // hand on, so the struct would vanish in the function (each copy of it reads
+        // its parameter), or be copied as a trait value's bytes [A6, X3; unique into
+        // generics].
+        if e.ty.is_unique()
+            && let Ty::Struct(s) = e.ty
+            && self.cx.prelude.offers(e.ty, t)
+        {
+            let tn = self.cx.prelude.trait_name(t);
+            let sn = s.name.clone();
+            let written = v.0.text().trim().to_string();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0729",
+                    e.range,
+                    format!(
+                        "`{written}` is unique, and `{fname}`'s `{pname}` is a `{tn}`: a trait parameter takes no value to hand on"
+                    ),
+                )
+                .help(format!(
+                    "call what you need on `{written}` itself, or give `{fname}` a `{sn}` parameter, which takes it and hands it on"
+                ))
+            }));
+            return out.push(error_expr(e.range));
+        }
         if !e.ty.is_error() && !self.cx.prelude.offers(e.ty, t) {
             let tn = self.cx.prelude.trait_name(t);
             let what = self.a(e.ty);
@@ -12826,9 +12944,21 @@ impl Cx<'_> {
         expected: Option<Ty>,
         range: TextRange,
         statement: bool,
+        handled: bool,
     ) -> Expr {
         let at = w.keyword().map_or(range, |k| k.range);
         self.may_wait(at, "`wait` pauses here");
+        // `wait world.fill(area, with: @kind)`: the count it changed, or its failure
+        // [B6; world-fill].
+        if let ast::WaitKind::For(Some(e)) = w.kind()
+            && let AK::Call {
+                callee: Some(callee),
+                ..
+            } = e.kind()
+            && matches!(callee.kind(), AK::Field { name: Some(n), .. } if n.text == "fill")
+        {
+            return self.fill_wait(e, w, range, handled);
+        }
         // `wait mover.arrived`: an event, its values given back [T6; I4c].
         if let ast::WaitKind::For(Some(e)) = w.kind()
             && let Some(found) = self.event_ref(e)
@@ -13132,6 +13262,54 @@ impl Cx<'_> {
             return Some(Err(()));
         }
         Some(Ok((w, gives)))
+    }
+
+    /// `wait world.fill(area, with: @kind)` [B6; world-fill]: the call checked where
+    /// it may stand, handled when the wait is. Its failure must be handled (P0703).
+    /// Out of line, so `wait`'s frame stays small (call K).
+    #[inline(never)]
+    fn fill_wait(
+        &mut self,
+        e: ast::Expr<'_>,
+        w: ast::WaitExpr<'_>,
+        range: TextRange,
+        handled: bool,
+    ) -> Expr {
+        self.fill_at = Some(e.range());
+        self.handling = true;
+        let call = self.expr(e, None);
+        self.handling = false;
+        self.fill_at = None;
+        let fills = matches!(&call.kind, ExprKind::HostCall { binding, .. }
+            if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
+                == Some(WORLD_FILL));
+        if !fills {
+            // Some other `fill`: a time is wanted, as for any `wait`.
+            if !call.ty.is_error() {
+                let what = self.a(call.ty);
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0808",
+                        call.range,
+                        format!("`wait` takes a time, but this is {what}"),
+                    )
+                    .help("wait for a time (`wait 7s`), a condition (`wait until done`) or the first of several (`wait first { … }`)")
+                }));
+            }
+            return error_expr(range);
+        }
+        let out = Expr {
+            kind: ExprKind::Wait(Box::new(Wait {
+                kind: WaitKind::Fill(Box::new(call)),
+                site: Self::site_text(w.syntax()),
+            })),
+            ty: Ty::Int,
+            range,
+        };
+        if !handled {
+            self.unhandled(&out, "world.fill");
+        }
+        out
     }
 
     /// `wait e`, perhaps `at_most: t`: what the event gives, optional when it may not

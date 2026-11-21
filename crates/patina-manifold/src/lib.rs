@@ -20,6 +20,7 @@ pub mod creature;
 pub mod data_kinds;
 pub mod decls;
 pub mod event_waits;
+pub mod fill;
 pub mod frames;
 pub mod gizmos;
 pub use patina_wasm::ship;
@@ -137,6 +138,9 @@ pub enum BodyRef {
     /// The function the compiler made for a setting or `var` a brain names as a
     /// target, by its place in `patina_sema::brains::target_getters` [H2].
     Getter(usize),
+    /// A copy of generic function `.0` for the struct types a call gives it, the
+    /// mod's `.1`th copy [X3; generics per type].
+    Instance(usize, usize),
 }
 
 /// What a module is linked from.
@@ -1152,6 +1156,27 @@ impl Backend {
                 "this engine can't wake a paused call on an event (`task_event_waits`, lang-core-3 E1): code that waits for one isn't built against it"
                     .into(),
             );
+        }
+        // Code that waits for a fill [B6; world-fill]: on an engine that fills.
+        glue.fills = m
+            .functions
+            .iter()
+            .any(|f| calls(&f.body, patina_ir::lower::FILL));
+        if glue.fills {
+            if self.bundle.description.features.get("world_fill") != Some(&true) {
+                return Err(
+                    "this engine has no fills a script waits for (`world_fill`, blocks-1 E1): `wait world.fill` isn't built against it"
+                        .into(),
+                );
+            }
+            let area = input
+                .prelude
+                .ty("Area")
+                .map(patina_ir::lower::flat)
+                .ok_or("the prelude has no `Area`")?;
+            let f = glue.fill_fn(&mut m, &area)?;
+            m.functions.push(f);
+            m.functions.push(glue.fill_done_fn());
         }
         let own = format!("{}:", input.key_ns);
         glue.realm_listed = input

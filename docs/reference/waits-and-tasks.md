@@ -16,6 +16,7 @@ studio marks it.
 | `wait door.moved, at_most: 5s` | the event is raised, or the time is up | its values, or `none` |
 | `wait first { arms }` | the first arm happens | the winning arm's value |
 | `wait f()` (a call) | the function returns | its result |
+| `wait world.fill(area, with: @kind)` | the fill is done | the count of cells changed, or its failure |
 
 Waits count play time: they stop while the game is paused, the server is off, or a
 development session holds the world. `t` counts ticks. `wait 0s` pauses for one round of

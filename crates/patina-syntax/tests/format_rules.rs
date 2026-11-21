@@ -829,3 +829,14 @@ fn x5_if_mod_formats_as_an_if() {
         &in_handler("if mod pumps {\n    uses += 1\n}"),
     );
 }
+
+/// Batch K: an `Area`, `wait world.fill`'s count and failure handled by `match` (its
+/// arms' arrows lined up, the success arm's among them) and `??`, and a function's
+/// parameter defaults, spaced as any call, arm and parameter.
+#[test]
+fn areas_fills_and_parameter_defaults_format() {
+    fmt(
+        "block Mason {\n    fn pave(far:BlockPos,times:int=1,for lasting:time=2s,note:string=\"\") {\n        let a=Area.box( far,to:block.position )\n        match wait world.fill( a,with:@m:grass ) {\n            n:int=>{ block.count=n }\n            .refused( reason )=>{ block.refused=true }\n            .conflict=>{ block.refused=true }\n        }\n        let n=wait world.fill(.box(far,to:far),with:@m:stone)??0\n    }\n}\n",
+        "block Mason {\n    fn pave(far: BlockPos, times: int = 1, for lasting: time = 2s, note: string = \"\") {\n        let a = Area.box(far, to: block.position)\n        match wait world.fill(a, with: @m:grass) {\n            n: int           => { block.count = n }\n            .refused(reason) => { block.refused = true }\n            .conflict        => { block.refused = true }\n        }\n        let n = wait world.fill(.box(far, to: far), with: @m:stone) ?? 0\n    }\n}\n",
+    );
+}

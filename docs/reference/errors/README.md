@@ -240,6 +240,7 @@ under.
 | [P0726](p07.md#p0726-a-loop-over-a-roll-stops-early-or-waits) | error | A loop over a roll stops early or waits | `patina-sema/check.rs`, `patina-sema/unique.rs` |
 | [P0727](p07.md#p0727-a-unique-value-that-is-counted-cant-be-destroyed) | error | A unique value that is counted can't be destroyed | `patina-sema/check.rs` |
 | [P0728](p07.md#p0728-lootroll-is-not-a-loops-list) | error | `Loot.roll` is not a loop's list | `patina-sema/check.rs` |
+| [P0729](p07.md#p0729-a-unique-struct-is-passed-where-a-trait-is-wanted) | error | A unique struct is passed where a trait is wanted | `patina-sema/check.rs` |
 | [P0801](p08.md#p0801-the-hosts-prelude-declares-a-type-of-a-kind-it-has-no-name-for) | error | The host's prelude declares a type of a kind it has no name for | `patina-sema/prelude.rs` |
 | [P0802](p08.md#p0802-the-hosts-prelude-names-a-type-it-doesnt-declare) | error | The host's prelude names a type it doesn't declare | `patina-sema/prelude.rs` |
 | [P0803](p08.md#p0803-a-host-function-or-field-in-the-prelude-names-no-receiver) | error | A host function or field in the prelude names no receiver | `patina-sema/prelude.rs` |
@@ -263,6 +264,7 @@ under.
 | [P0821](p08.md#p0821-a-loop-never-waits-and-never-ends) | error | A loop never waits and never ends | `patina-sema/check.rs` |
 | [P0822](p08.md#p0822-a-closure-waits) | error | A closure waits | `patina-sema/check.rs` |
 | [P0823](p08.md#p0823-the-hosts-prelude-says-a-call-needs-a-permission-when-a-parameter-it-lacks-is-given) | error | The host's prelude says a call needs a permission when a parameter it lacks is given | `patina-sema/prelude.rs` |
+| [P0824](p08.md#p0824-a-fill-isnt-waited-for) | error | A fill isn't waited for | `patina-sema/check.rs` |
 | [P0830](p08.md#p0830-only-a-press-a-release-or-a-motions-end-can-be-predicted) | error | Only a press, a release or a motion's end can be predicted | `patina-sema/items.rs` |
 | [P0831](p08.md#p0831-server---outside-a-predicted-handler) | error | `server { }` outside a predicted handler | `patina-sema/check.rs` |
 | [P0832](p08.md#p0832-predicted-code-reads-a-plain-var) | error | Predicted code reads a plain var | `patina-sema/predict.rs` |
@@ -313,7 +315,6 @@ under.
 | [P0908](p09.md#p0908--gives-a-value-or-at_most-limits-a-wait-other-than-wait-until) | error | `?.` gives a value, or `at_most:` limits a wait other than `wait until` | `patina-sema/check.rs` |
 | [P0909](p09.md#p0909-another-components-var-is-read-directly) | error | Another component's var is read directly | `patina-sema/check.rs` |
 | [P0910](p09.md#p0910-with-narrows-the-success-of-a-call-that-can-fail) | error | `with` narrows the success of a call that can fail | `patina-sema/check.rs` |
-| [P0911](p09.md#p0911-a-parameter-has-a-default) | error | A parameter has a default | `patina-sema/items.rs` |
 | [P0912](p09.md#p0912-a-query-names-no-component-trait-or-kind-of-data) | error | A query names no component, trait or kind of data | `patina-sema/check.rs` |
 | [P0913](p09.md#p0913-a-query-is-given-the-wrong-arguments) | error | A query is given the wrong arguments | `patina-sema/check.rs` |
 | [P0914](p09.md#p0914-a-closure-stands-where-a-value-goes) | error | A closure stands where a value goes | `patina-sema/check.rs` |

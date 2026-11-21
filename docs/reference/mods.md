@@ -47,11 +47,17 @@ structs, amounts and `pub var`s. A public signature must be public all the way d
   mod's own is (`p.Purse.withdraw(5) ?? return`); a crash undoes the caller's whole run
   and counts against the callee. Calls nest at most 32 deep, and a chain may come back into a
   mod already in it at most twice. Unique values (amounts, stacks) pass across such calls,
-  and using one after passing it is an error.
+  and using one after passing it is an error. A function that can fail is called and
+  handled as the mod's own (`p.CoinPurse.withdraw(2) ?? return`), when what it fails with
+  crosses; a parameter with a default may be left out, as in the mod itself. A function
+  that waits isn't called from another mod yet.
 - **Needs.** A component may `needs` a dependency's `pub` component (`needs hinge:
   Hinge`): its runs go only where the entity carries both, `hinge.toggle()` calls the
   dependency's `pub fn` on the same entity, and `on hinge.opened` hears its `pub event`.
   Client code and a block's code need only their own mod's components (P0223).
+- **World components.** `world.Mail` names a dependency's world component as
+  `world.Waves` names the mod's own; its calls go through the host to the world's
+  carrier.
 - **Vars.** A `pub var` of a `pub` component is read by other mods (`v.Vault.visits`, or
   `vault.visits` through `needs`), through a function its mod makes for it, so its
   layout stays the mod's own; an amount reads as how much it holds. Other mods never
@@ -72,7 +78,8 @@ structs, amounts and `pub var`s. A public signature must be public all the way d
   callee's body runs in a task of its own mod, from the next tick, and the caller resumes
   with what it gave back. `start`ing one, or racing one in `wait first`, isn't built.
 - **Data.** Data files may build a dependency's `pub` structs by name; its keys stay
-  addressable.
+  addressable, and its models' sockets are sockets a script names
+  (`entity.socket(@base:hand_r)`, base-humanoid's hand).
 
 Contracts between mods live in a mod both sides depend on: the base library for common
 words (`Freezable`, `Burnable`), or a contract mod (`kind = "contract"` in `mod.toml`)

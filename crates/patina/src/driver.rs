@@ -730,6 +730,28 @@ impl Session {
                     assets.extend(&file);
                 }
             }
+            // Its models' sockets, in the namespace their folder names
+            // (`assets/base/models/…`'s `hand_r` is `base:hand_r`): what
+            // `entity.socket(@base:hand_r)` names [K6; base-lib-3].
+            for p in reads.walk(&dir.join("assets"), ".model.ron") {
+                let Ok(Text::Utf8(text)) = reads.text(&p) else {
+                    continue;
+                };
+                let mut file = patina_sema::Assets::default();
+                patina_manifold::assets::add_model_sockets(&mut file, &rel(dir, &p), &text);
+                for (key, kind) in file.iter() {
+                    let entry = (key.to_string(), kind.to_string());
+                    match &stranger {
+                        Some(id) => {
+                            theirs.entry(entry).or_insert_with(|| id.clone());
+                        }
+                        None => {
+                            known.insert(entry);
+                        }
+                    }
+                }
+                assets.extend(&file);
+            }
             // Its particle effects under `assets/particles/`, by the keys their files
             // give them: what client code plays (an effect elsewhere is listed in
             // `assets.txt`) [items-screens-1].

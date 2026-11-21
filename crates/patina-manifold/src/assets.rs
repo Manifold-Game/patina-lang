@@ -260,6 +260,43 @@ pub fn add_engine(assets: &mut Assets, content: &[(String, String)]) {
     }
 }
 
+/// Add the sockets a model file declares (`path` relative to its mod,
+/// `assets/<namespace>/models/…/<name>.model.ron`): each key of its `sockets:` map,
+/// in the namespace its path names (`assets/base/models/player/default.model.ron`'s
+/// `"hand_r"` is `base:hand_r`) [K6; base-lib-3]. A file outside an `assets/<ns>/`
+/// folder names none.
+pub fn add_model_sockets(assets: &mut Assets, path: &str, text: &str) {
+    let Some(ns) = path
+        .strip_prefix("assets/")
+        .and_then(|rest| rest.split('/').next())
+        .filter(|ns| !ns.is_empty() && !ns.ends_with(".ron"))
+    else {
+        return;
+    };
+    let toks = ron::tokens(text);
+    for (i, t) in toks.iter().enumerate() {
+        // `sockets: { "name": (…), … }`: the map's own keys, one bracket in.
+        if !t.ident("sockets") || !toks.get(i + 1).is_some_and(|c| c.punct(':')) {
+            continue;
+        }
+        let Some(open) = toks.get(i + 2).filter(|b| b.punct('{')) else {
+            continue;
+        };
+        let inside = open.depth + 1;
+        for w in toks[i + 3..].windows(2) {
+            if w[0].depth < inside {
+                break;
+            }
+            if w[0].depth == inside
+                && w[1].punct(':')
+                && let Some(name) = w[0].text()
+            {
+                assets.add("socket", format!("{ns}:{name}"));
+            }
+        }
+    }
+}
+
 /// Add a mod's `assets.txt`.
 pub fn add_listed(assets: &mut Assets, text: &str) {
     assets.extend(&Assets::parse(text));
@@ -271,6 +308,33 @@ mod tests {
 
     /// A pack's block traits are the traits a brush names: the declarations', never
     /// a patch's target.
+    /// A model's sockets are sockets of its namespace, read from the `sockets:` map's
+    /// own keys: not a nested map's, not a comment's [K6; base-lib-3].
+    #[test]
+    fn a_models_sockets_are_sockets() {
+        let mut assets = patina_sema::Assets::default();
+        super::add_model_sockets(
+            &mut assets,
+            "assets/base/models/player/default.model.ron",
+            "(\n  overrides: { \"walk\": (x: 1) },\n  sockets: {\n    \"head\": (node: \"head\"),\n    // \"old\": gone\n    \"hand_r\": (node: \"rightItem\", meta: { \"inner\": 1 }),\n  },\n  events: [],\n)",
+        );
+        let got: Vec<(String, String)> = assets
+            .iter()
+            .map(|(k, kind)| (k.to_string(), kind.to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("base:hand_r".to_string(), "socket".to_string()),
+                ("base:head".to_string(), "socket".to_string()),
+            ]
+        );
+        // A file outside `assets/<namespace>/` names none.
+        let mut none = patina_sema::Assets::default();
+        super::add_model_sockets(&mut none, "assets/x.model.ron", "(sockets: { \"a\": () })");
+        assert_eq!(none.iter().count(), 0);
+    }
+
     #[test]
     fn a_packs_block_traits_are_traits() {
         let mut assets = patina_sema::Assets::default();

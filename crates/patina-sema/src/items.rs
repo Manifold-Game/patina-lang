@@ -5542,19 +5542,6 @@ fn fn_sig(
         }
         lower_name_check(pname, diags);
         param_clash(sig, named, pname, code, diags);
-        if let Some(d) = p.default() {
-            diags.push(
-                Diagnostic::error(
-                    "P0911",
-                    d.range(),
-                    "a default for a parameter isn't built in this compiler yet",
-                )
-                .help(format!(
-                    "leave it out, and pass `{}` at each call",
-                    pname.text
-                )),
-            );
-        }
         // A parameter of a mod's function takes what it is given [A6]: `look` is the
         // host prelude's word in this compiler (Q7).
         if let Some(l) = p.look() {
@@ -5634,12 +5621,11 @@ fn fn_sig(
                         .collect()
                 })
                 .unwrap_or_default(),
-            // Refused above (P0911), it is still what a call that leaves the
-            // parameter out means: the call is not also told it needs it.
-            default: p.default().and_then(|d| {
-                let mut said_above = Vec::new();
-                request_default(d, ty, cx, &mut said_above)
-            }),
+            // What a call that leaves the parameter out passes: a value written out
+            // (`in_group: string = ""`), filled in at the call, in this mod and in a
+            // dependent alike (its surface writes the default) [base-lib-3; was
+            // P0911].
+            default: p.default().and_then(|d| param_default(d, ty, cx, diags)),
         });
     }
     let ret = f
@@ -6332,6 +6318,53 @@ fn request_default(
                     a_type(cx.prelude, ty)
                 ),
             ));
+            None
+        }
+    }
+}
+
+/// A function parameter's default [base-lib-3]: a value of its type written out, known
+/// before any code runs, as a var's start and a setting's default are (P0409). It is
+/// filled in at the call, in the mod and in a dependent. A request's default is
+/// [`request_default`]'s (P0512).
+fn param_default(
+    d: ast::Expr<'_>,
+    ty: Ty,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Const> {
+    let inner = match ty {
+        Ty::Opt(t) => *t,
+        t => t,
+    };
+    if let Ty::Struct(_) = inner {
+        diags.push(
+            Diagnostic::error(
+                "P0409",
+                d.range(),
+                "a struct parameter takes no default in this compiler",
+            )
+            .help("leave the default out, and pass the struct at each call"),
+        );
+        return None;
+    }
+    match written(d, Some(ty), cx.prelude, diags) {
+        Written::Value(c, t, _) if t == ty || t == inner || (t == Ty::None && ty != inner) => {
+            Some(c)
+        }
+        Written::Reported => None,
+        _ => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    d.range(),
+                    format!(
+                        "a parameter's default is {} written out",
+                        a_type(cx.prelude, ty)
+                    ),
+                )
+                .help("write the value itself, such as `0`, `true`, `\"\"` or `0s`"),
+            );
             None
         }
     }

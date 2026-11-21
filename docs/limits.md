@@ -1,9 +1,9 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch J
-(2026-11-20: on batch I's `30347c2`, with lang-core-4, blocks-1b and criterion-5),
-against the engine's bulk-12 (`481ab72efe`) and the base library at `31c15ad`.
+to, and what a script meets at the engine's limits. As of patina-lang batch K
+(2026-11-20: on batch J's `d0f4149`, with generics per type, world-fill and base-lib-3),
+against the engine's slice on bulk-14 (`cf51a64ea5`) and the base library at `c9614c4`.
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
@@ -33,8 +33,11 @@ Each is an error today, with the code it gives.
   doesn't parse: narrow inside the loop with `if let`.
 - **A narrower type on a mod's own event** (`on health.died(by: Player)` where the event
   gives an `Entity`) is refused (P0503). A type filters the engine's events only.
-- **A default on a function's parameter** is refused (P0911). An enum case's values may
-  have defaults.
+- **A default on a function's parameter** is a value written out
+  (`fn ready_for(user: Entity, in_group: string = "")`): a call that leaves the
+  parameter out passes it, in the mod and in a dependent (its surface writes the
+  default; base-lib-3). One not written out is P0409, and a struct parameter takes no
+  default yet (P0409). An enum case's values may have defaults too.
 - **A var starts at a literal**: a number, a quantity, a bool, text, an enum case, `none`,
   `[]` or `[:]`. A struct or a worked-out value is refused (P0409): start it at `none`.
 - **Text takes in `{…}`** an int, a string, text, an angle (whole degrees), a moment, a
@@ -240,6 +243,13 @@ Limits are for each mod, each tick:
   fails the run at the line. Not built: one whose offering mod is no longer loaded
   still reads as kept, and a call on it fails at the call ("the thing is gone, or no
   longer offers it").
+- A mod's own function taking a trait that structs offer has a copy for each struct
+  type its calls give it (`Board.add#Square`), whose trait calls go straight to that
+  struct's functions. A function that waits, a call on another entity and a trait
+  value whose struct isn't known where it is passed (a field's) use the function
+  itself, which finds the struct by its name and decodes it from its bytes. A function
+  with more than one trait parameter has a copy only for a call that gives a struct for
+  each.
 - A `sync var` that names an entity (or a thing, or a list of them) is sent to
   players' machines, and each reads it as its own entity, `none` when it has none
   (the engine's E1).
@@ -410,7 +420,10 @@ Limits are for each mod, each tick:
 - Nothing is held across a `wait`: a wait ends the run.
 - A `unique struct` of plain values is kept in flight and in a map's entry, not in a
   plain `var` (P0407): nothing takes it out of one. `destroy()` spends one; one that
-  holds an item stack or coins isn't destroyed (P0727).
+  holds an item stack or coins isn't destroyed (P0727). One isn't passed where a trait
+  is wanted (P0729): a trait parameter takes no value to hand on. A struct's own
+  function reads what it is given, `self` among it, and hands nothing on (P0720): a
+  call of one leaves the value where it was.
 - A struct whose fields hold coins or item stacks is kept in flight and in a map's
   entry, not in a plain `var` or a list. In a map, each such field is in a cell of its
   own, named after the var, the key and the field (`sales/7/price`); a struct with one
@@ -451,9 +464,9 @@ Limits are for each mod, each tick:
   used after the call.
 - A dependency's function that can fail (`fails`) is called as the mod's own is: its
   failure undoes only that call and crosses as its error's value, which the caller
-  handles (`?? return`, `match`, `try`). Its error must cross; the signature the two
-  mods agree on names it, so a caller built against another error is refused at load
-  (crossmod-1).
+  handles (`p.CoinPurse.withdraw(2) ?? return`, `match`, `try`). Its error must cross;
+  the signature the two mods agree on names it, so a caller built against another error
+  is refused at load (crossmod-1, K2h).
 - A dependency's function that waits (its surface marks it `// waits`) is called where the
   caller may wait, and the caller waits with it as one task: the callee's body runs in a
   task of its own mod, starting at the next tick, and the caller resumes with what it gave
@@ -480,6 +493,8 @@ Limits are for each mod, each tick:
   runs go only where the entity carries both, `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, and `on hinge.opened` hears its `pub
   event`. Client code and a block still need only their own mod's components.
+- `world.Mail` names a dependency's world component as `world.Waves` names the mod's
+  own: its calls go through the host to the world's carrier (base-lib-3).
 - A `pub var` of a `pub` component is read by other mods (`v.Vault.visits`, or
   `vault.visits` through `needs`): the mod makes a function that reads it, whether or
   not it reads it itself, and a dependent's read is a call of that function through the
@@ -487,11 +502,10 @@ Limits are for each mod, each tick:
   mods never write it. Inside its own mod, `pub var` doesn't yet let another component
   change it (C3's opt-out): only its component does.
 - **A trait a namespaced mod declares** (base-logic's `base::Freezable`, keyed in the
-  namespace by K1) is "not its own" to the engine, which owns a trait declaration only
-  when its key's prefix is the module's id: the engine says so as a problem and ignores
-  the declaration, comparing offers with uses instead, so a shape that differs is still
-  found. Offering and finding the trait work. The owner kept the namespace key
-  (2026-11-20): the engine is to take such a declaration (an E7 follow-up).
+  namespace by K1) is that mod's since bulk-14: one mod declares a key, a second
+  declaring it is told and ignored, and a version notice names the declaring mod. A
+  trait no loaded mod declares (a data pack's stand-in) is still compared offer by use,
+  its notice naming the namespace.
 - A dependency's `pub amount` is minted only where its owner grants it (its
   `data/declarations/mint_grants.ron`) and the mod lists `item.mint-granted` under
   `[permissions] uses`; without the node the build is refused (P0472).
@@ -732,7 +746,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   engine finds when it draws; used as a value it is the pose drawn this frame. A model
   without the socket gives its root; a model not posed yet (the first frames after
   a join) draws nothing there until it is. The key's name part is the model's socket
-  name, checked against the catalog's `socket` entries.
+  name, checked against the catalog's `socket` entries and the sockets of the mod's
+  dependencies' models (`assets/**/*.model.ron`; base-lib-3).
 - `me` is the player at this machine. Before its body spawns there is none, and
   reading `me` ends that entity's frame. On a client an entity's id is this machine's
   handle (its lasting id isn't sent), so ids compare only on one machine.
@@ -884,6 +899,23 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   to come (P0726). A roll gives at most 64 stacks; it needs `item.give`. Two rolls in
   one tick at one call's place draw apart, and the roll has no entity, luck or block
   of its own: a table's conditions on those don't hold.
+- **`wait world.fill(area, with: @kind)`** fills an `Area` with a block's type's
+  default value over ticks, as `set_block` acts (the player who caused the run,
+  else the mod), in the run's world, and gives how many cells changed. It is only
+  waited (P0824), and its failure is handled where it stands: `?? value`,
+  `?? return`, or a `match` whose arms don't wait, its success named with its type
+  (`n: int => { … }`; P0703, P0811). `try` can't pass
+  it up: a function that waits can't fail (P0807). `refused(reason)` carries the
+  engine's words (`protected`'s own, else the case and its code: `other:
+  too-large`, `not-permitted: build.edit`); a refusal at the call doesn't pause.
+  At most 32,768 cells, every chunk loaded, and 64 of a mod's fills at once. It
+  needs `world_fill` and `task_event_waits` from the engine.
+- **An `Area` is a box only**, `Area.box(a, to: b)`, either corner first. A
+  `match` over one needs `else` (P0715): shapes come as cases. It is made, handed
+  to functions and matched; a var can't keep one yet (P0407), and `==` doesn't
+  compare two (P0903). A script has a
+  `BlockPos` only in a block's code or a block event; an entity's code can't name
+  one yet, so it can't fill.
 - **A block's other settings are its kind's**, read when its code runs, so a change
   to them in data reaches the code without building the mod again.
 - **A failed run of a block** is undone alone: each cell of a timer's runs (or of a

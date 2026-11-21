@@ -166,6 +166,16 @@ the run is about (`block.position`).
   ground at the place's middle; ground that can't take them fails the run, which is
   undone. A run's edits are drafts that every later run this tick sees,
   and apply together when it succeeds.
+- **Filling an area**: `wait world.fill(area, with: @kind)` fills an `Area` with the
+  type's default value over ticks, acting as `set_block` does, and gives how many cells
+  changed. It is only waited (P0824). It fails `FillError`: `.refused(reason)`, the
+  engine's words (a protection's own, else the case and its code, such as `other:
+  too-large`), or `.conflict`, another edit having changed its cells first, with nothing
+  written. Handle it where it stands: `?? 0`, `?? return`, or a `match` whose arms don't
+  wait, its success named with its type (`n: int => { … }`). `try` can't pass it up,
+  since a function that waits can't fail (P0807). A refusal at the call (a place not
+  loaded, more than 32,768 cells, 64 of the mod's fills already running) fails the wait
+  at once.
 - A run that fails is undone, and only that run: each cell a timer or `on catch_up`
   reaches runs on its own, so a failing cell leaves the others' changes standing. Cells
   past the engine's limit of reruns in a tick run in the next tick.
@@ -173,6 +183,37 @@ the run is about (`block.position`).
   the cell stops being that type.
 
 Blocks are not entities.
+
+```ron mod=paver file=assets/blocks/paver.block.ron
+Block(
+    name: "game:paver",
+    properties: [(name: "count", kind: Int(min: 0, max: 15), default: 0)],
+)
+```
+
+```ron mod=paver file=assets/blocks/slab.block.ron
+Block(
+    name: "game:slab",
+    properties: [],
+)
+```
+
+```patina mod=paver file=scripts/paver.pta uses=build.state
+block Paver {
+    fn pave() {
+        let far = block.position.above.above.north.east
+        match wait world.fill(Area.box(far, to: block.position.above), with: @game:slab) {
+            n: int           => { block.count = min(max(n, 0), 15) }
+            .refused(reason) => { block.count = 0 }
+            .conflict        => { block.count = 0 }
+        }
+    }
+
+    on placed(by: Player?) {
+        start pave()
+    }
+}
+```
 
 ```ron mod=hedge file=assets/blocks/hedge.block.ron
 Block(

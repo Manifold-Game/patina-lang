@@ -865,3 +865,27 @@ fn a_dependencys_deprecated_function_warns_and_hover_says_why() {
     assert!(md.contains("**Deprecated**: use `count`"), "{h:#}");
     assert_eq!(c.stop(), 0);
 }
+
+/// world-fill: `world.fill` hovers as a function that waits, with its failure, and
+/// a mod that waits for one has no error in the editor (the crops' test-only mason,
+/// `scripts/mason.pta`).
+#[test]
+fn a_fill_hovers_as_a_wait() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("fill-hover");
+    let m = dir.join("patina-crops");
+    copy_test_mod("patina-crops", &m);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let mason = c.open(&m.join("scripts/mason.pta"));
+    assert!(errors(&c.diagnostics(&mason)).is_empty());
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+    let at = c.pos(&mason, "fill(Area", 0, 1);
+    let h = c.hover(&mason, at);
+    let said = md(&h);
+    assert!(
+        said.contains("fn World.fill(area: Area, with: Block) -> int fails FillError"),
+        "{h:#}"
+    );
+    assert!(said.contains("// waits"), "{h:#}");
+    assert_eq!(c.stop(), 0);
+}

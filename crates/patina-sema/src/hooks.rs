@@ -262,7 +262,7 @@ fn events(
                     }
                     ExprKind::Random { .. } => Some(Act::Random),
                     ExprKind::Wait(w) => Some(match &w.kind {
-                        WaitKind::Event(_) => Act::WaitEvent,
+                        WaitKind::Event(_) | WaitKind::Fill(_) => Act::WaitEvent,
                         WaitKind::First(arms)
                             if arms.iter().any(|a| matches!(a.trigger, Trigger::Event(_))) =>
                         {

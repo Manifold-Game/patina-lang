@@ -1649,32 +1649,31 @@ fn a_tower_built_by_a_player_is_theirs() {
     r.server.shutdown().unwrap();
 
     // The same mod without `entity.others` in its `mod.toml`: it may not spawn for
-    // someone else. The run fails at the spawn, is undone, and says why.
-    let mut r = rig_as(&[], &[], &|manifest| {
-        let without = manifest.replace("\"entity.others\", ", "");
-        assert_ne!(without, manifest);
-        without
-    });
-    let builder = r.put("builder", 0.0, 3.0);
-    r.server.step(2).unwrap();
-    support::use_entity(&mut r.server, r.body, builder);
-    r.server.step(4).unwrap();
-    let notices = support::notices(&mut r.server);
-    eprintln!("a mod with no `entity.others` that spawns for a player is told: {notices:#?}");
-    assert_eq!(notices.len(), 1, "{notices:#?}");
+    // someone else. Since the build checks a mod's `[permissions] uses` against its calls
+    // (criterion-5, P0445; `world.spawn` needs `entity.others` when given an `owner:`), it
+    // isn't built: the error is at the spawn, and names the node. (Before, it was built, and
+    // the engine refused the spawn at the call; the engine's refusal is its own tests'.)
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(MOD);
+    copy_sources(MOD, &dir);
+    let toml = dir.join("mod.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    let without = text.replace("\"entity.others\", ", "");
+    assert_ne!(without, text, "the towers mod lists `entity.others`");
+    std::fs::write(&toml, without).unwrap();
+    let content = repo().join("tests/mods/test-patina");
+    let errors = Session::open(&dir, std::slice::from_ref(&content))
+        .build()
+        .err()
+        .expect("towers without `entity.others` aren't built");
+    let script = std::fs::read_to_string(dir.join("scripts/builder.pta")).unwrap();
+    let line = support::line_of(&script, "world.spawn(tower");
     assert!(
-        notices[0].contains("Builder") && notices[0].contains("scripts/builder.pta"),
-        "{notices:#?}"
+        errors
+            .iter()
+            .any(|e| e.starts_with(&format!("scripts/builder.pta:{line}:"))
+                && e.contains("P0445")
+                && e.contains("entity.others")),
+        "{errors:#?}"
     );
-    assert_eq!(
-        count(&mut r.server, "patina-towers:tower"),
-        0,
-        "nothing was built"
-    );
-    assert_eq!(
-        support::first_int(&mut r.server, builder, BUILT),
-        0,
-        "the run was undone"
-    );
-    r.server.shutdown().unwrap();
 }

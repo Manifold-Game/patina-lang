@@ -12,6 +12,7 @@ pub mod diag;
 pub mod editor;
 pub mod grade;
 pub mod hooks;
+pub mod instances;
 pub mod interface;
 pub mod items;
 pub mod permissions;

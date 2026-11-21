@@ -582,11 +582,12 @@ impl HostPrelude {
     /// can't [X4; rung 13].
     pub fn not_callable(&self, f: &crate::items::FnSig) -> Option<String> {
         // A failure crosses as its error's value, which undoes only the call
-        // [A2, X4; crossmod-1]: the error must cross too.
-        if let Some(e) = f.fails
-            && !self.crosses(e)
+        // [A2, X4; crossmod-1, K2h]: what it fails with must cross too. One that
+        // waits is called and waited on [crossmod-1 W].
+        if let Some(t) = f.fails
+            && !self.crosses(t)
         {
-            return Some("its failure can't cross between mods".into());
+            return Some("what it fails with can't cross between mods".into());
         }
         if let Some(p) = f.params.iter().find(|p| !self.travels(p.ty)) {
             return Some(format!("`{}` can't cross between mods", p.name));

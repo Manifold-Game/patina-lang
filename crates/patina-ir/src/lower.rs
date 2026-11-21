@@ -570,6 +570,16 @@ fn zero_of(t: ValTy) -> Operand {
     }
 }
 
+/// `patina.world.fill(area…, key, len) -> (status, job, words, len)`: the engine
+/// asked to fill an area with a block, as a `world.fill` acts; -1 and the job, or
+/// the `FillError` case and its words [B6; world-fill].
+pub const FILL: &str = "patina.world.fill";
+/// `patina.world.fill_done(ptr, len) -> (status, changed, words, len)`: a
+/// `FillDone` read [world-fill].
+pub const FILL_DONE: &str = "patina.world.fill_done";
+/// The engine's event a fill's end wakes its task with.
+pub const FILL_EVENT: &str = "World.fill_done";
+
 /// The parameters every handler and function takes before its own: the frame table,
 /// the entity's handle and its durable id.
 pub const HANDLER_PREFIX: [ValTy; 3] = [ValTy::I32, ValTy::I64, ValTy::I64];
@@ -4022,6 +4032,18 @@ impl Lw<'_> {
             }
             TK::HostCall { binding, .. } => self.names.fails_of(*binding).is_some(),
             _ => false,
+        }
+    }
+
+    /// What `wait world.fill(…)` fails with, when `e` is one [world-fill].
+    fn fill_fails(&self, e: &TE) -> Option<Ty> {
+        let TK::Wait(w) = &e.kind else { return None };
+        let WaitKind::Fill(call) = &w.kind else {
+            return None;
+        };
+        match &call.kind {
+            TK::HostCall { binding, .. } => self.names.fails_of(*binding),
+            _ => None,
         }
     }
 
@@ -8648,6 +8670,14 @@ impl Lw<'_> {
     /// waits, a `match` whose arms wait.
     fn site_expr(&mut self, e: &TE) -> Vec<Operand> {
         match &e.kind {
+            // A fill's failure handled where it stands [world-fill].
+            TK::OrElse { value: x, .. }
+            | TK::OrExit { value: x, .. }
+            | TK::Match { scrutinee: x, .. }
+                if suspend::is_fill_wait(x) =>
+            {
+                self.site_fill_handled(e)
+            }
             TK::Wait(..) => self.site_wait(e),
             TK::Call {
                 qualified: _,
@@ -8725,7 +8755,217 @@ impl Lw<'_> {
             }
             WaitKind::First(arms) => self.race(e, arms),
             WaitKind::Event(ev) => self.site_event(e, ev),
+            WaitKind::Fill(call) => self.site_fill(e, call),
         }
+    }
+
+    /// `wait world.fill(…) ?? d`, `?? return` or `match wait world.fill(…) { … }`:
+    /// the fill's site, then the rest as it always is [world-fill]. Out of line, so
+    /// the dispatcher's frame stays small (call K).
+    #[inline(never)]
+    fn site_fill_handled(&mut self, e: &TE) -> Vec<Operand> {
+        let (TK::OrElse { value: x, .. }
+        | TK::OrExit { value: x, .. }
+        | TK::Match { scrutinee: x, .. }) = &e.kind
+        else {
+            unreachable!("`site_fill_handled` lowers a fill's `??` or `match`")
+        };
+        // The fill's site, then the `??` or `match` on its values.
+        let v = self.site_wait(x);
+        match &e.kind {
+            TK::OrElse { .. } => self.fill_or_else(e, v),
+            TK::OrExit { .. } => self.fill_or_exit(e, v),
+            _ => self.fill_match(e, v),
+        }
+    }
+
+    /// [`Self::expr_or_else`] over a fill waited for, its values `v` given by its
+    /// site [world-fill]. A copy, so the plain path's frames stay as they were
+    /// (call K).
+    fn fill_or_else(&mut self, e: &TE, v: Vec<Operand>) -> Vec<Operand> {
+        let TK::OrElse { default, .. } = &e.kind else {
+            unreachable!("`fill_or_else` lowers a fill's `??`")
+        };
+        let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        let failed = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Ne, ValTy::I32, v[0].clone(), Operand::I32(-1)),
+        );
+        self.out.push(Vec::new());
+        let d = self.expr(default);
+        for (o, x) in outs.iter().zip(d) {
+            self.emit(Inst::Set(*o, Expr::Op(x)));
+        }
+        let then = self.out.pop().expect("the branch");
+        let otherwise = outs
+            .iter()
+            .zip(v[1..].iter())
+            .map(|(o, x)| Inst::Set(*o, Expr::Op(x.clone())))
+            .collect();
+        self.emit_if(failed, then, otherwise);
+        outs.into_iter().map(Operand::Local).collect()
+    }
+
+    /// [`Self::expr_or_exit`] over a fill waited for [world-fill].
+    fn fill_or_exit(&mut self, e: &TE, v: Vec<Operand>) -> Vec<Operand> {
+        let TK::OrExit { value, exit } = &e.kind else {
+            unreachable!("`fill_or_exit` lowers a fill's `?? return`")
+        };
+        let failed = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Ne, ValTy::I32, v[0].clone(), Operand::I32(-1)),
+        );
+        let then = self.block(std::slice::from_ref(exit));
+        self.emit_if(failed, then, vec![]);
+        // The success alone: what a failure carries is the way out's to drop.
+        let n = flat(value.ty).len();
+        v[1..1 + n].to_vec()
+    }
+
+    /// [`Self::expr_match`] over a fill waited for: its status chooses the arm, and
+    /// its failure carries `FillError`'s values [world-fill].
+    fn fill_match(&mut self, e: &TE, v: Vec<Operand>) -> Vec<Operand> {
+        let TK::Match { scrutinee, arms } = &e.kind else {
+            unreachable!("`fill_match` lowers a match over a fill")
+        };
+        let optional = Self::optional_subject(scrutinee);
+        let (sel, rest) = self.match_subject_of(scrutinee.ty, v.clone(), arms, optional, true);
+        let inside = self.inside(scrutinee, v);
+        let values = self.fill_arm_values(scrutinee, &rest, &inside);
+        let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        if arms
+            .iter()
+            .any(|a| a.guard.is_some() || !a.binds.is_empty())
+        {
+            self.match_guarded(arms, &sel, &values, &outs, optional);
+            return outs.into_iter().map(Operand::Local).collect();
+        }
+        // Arms in order, each an `if` around the ones after it.
+        let mut chain: Vec<Inst> = Vec::new();
+        for arm in arms.iter().rev() {
+            let body = self.match_arm(arm, &values, &outs);
+            chain = self.match_chain(&arm.pat, &sel, body, chain, optional);
+        }
+        self.emit_all(chain);
+        outs.into_iter().map(Operand::Local).collect()
+    }
+
+    /// [`Self::arm_values`] for a fill's failure [world-fill]: its success, then what
+    /// `FillError` carries.
+    fn fill_arm_values(&self, scrutinee: &TE, rest: &[Operand], whole: &[Operand]) -> ArmValues {
+        let n = flat(scrutinee.ty).len();
+        let cases = self.fill_fails(scrutinee).unwrap_or(scrutinee.ty);
+        (
+            cases,
+            rest[..n].to_vec(),
+            rest[n..].to_vec(),
+            whole.to_vec(),
+        )
+    }
+
+    /// `wait world.fill(area, with: @kind)` [B6; world-fill]. Starting, the mod's
+    /// glue asks the engine to fill ([`FILL`]: the area's flat values, the block's
+    /// key): a refusal is the wait's failure at once, else the job is kept and the
+    /// call pauses on `(job, World.fill_done)` (I4c's `on_event`). Resumed with that
+    /// event, its `FillDone` is the count changed or the failure ([`FILL_DONE`]); a
+    /// resume of anything else pauses again. Gives the status (-1 a success, else
+    /// the `FillError` case), the count and what the failure carries.
+    fn site_fill(&mut self, e: &TE, call: &TE) -> Vec<Operand> {
+        let k = self.site_at(e);
+        let job = self
+            .res
+            .as_ref()
+            .and_then(|r| r.hidden.get(&Hidden::FillJob(e.range.start)).copied());
+        let fails = self.fill_fails(e);
+        let mut tys = vec![ValTy::I32];
+        tys.extend(flat(e.ty));
+        tys.extend(fail_flat(fails));
+        let outs: Vec<Local> = tys.into_iter().map(|t| self.temp(t)).collect();
+        let done = self.temp(ValTy::I32);
+        self.emit(Inst::Set(done, Expr::Op(Operand::I32(0))));
+        let Some(job) = job else {
+            self.emit(Inst::Trap);
+            return outs.into_iter().map(Operand::Local).collect();
+        };
+        let key = Operand::I64(Self::event_key(FILL_EVENT));
+        let is = self.rs_is(k);
+        // -- resumed: the fill done, or something else --
+        self.out.push(Vec::new());
+        self.clear_rs();
+        self.cancel_check();
+        let (taken, ptr, len) = (
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+        );
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::TAKE_EVENT.into()),
+            args: vec![key.clone(), Operand::Local(job)],
+            results: vec![taken, ptr, len],
+        });
+        self.emit_if(
+            Operand::Local(taken),
+            vec![
+                Inst::Call {
+                    callee: Callee::Func(FILL_DONE.into()),
+                    args: vec![Operand::Local(ptr), Operand::Local(len)],
+                    results: outs.clone(),
+                },
+                Inst::Set(done, Expr::Op(Operand::I32(1))),
+            ],
+            vec![],
+        );
+        let resumed = self.out.pop().expect("the resume");
+        // -- starting: the fill asked for --
+        self.out.push(Vec::new());
+        self.plain += 1;
+        let mut args = Vec::new();
+        if let TK::HostCall { args: given, .. } = &call.kind {
+            for a in given {
+                args.extend(self.expr(a));
+            }
+        }
+        self.plain -= 1;
+        let asked = self.temp(ValTy::I64);
+        let mut results = vec![outs[0], asked];
+        results.extend(outs[2..].iter().copied());
+        self.emit(Inst::Call {
+            callee: Callee::Func(FILL.into()),
+            args,
+            results,
+        });
+        let refused = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::Ne,
+                ValTy::I32,
+                Operand::Local(outs[0]),
+                Operand::I32(-1),
+            ),
+        );
+        self.emit_if(
+            refused,
+            vec![Inst::Set(done, Expr::Op(Operand::I32(1)))],
+            vec![Inst::Set(job, Expr::Op(Operand::Local(asked)))],
+        );
+        let start = self.out.pop().expect("the start");
+        self.emit_if(is, resumed, start);
+        // -- not over: pause --
+        self.out.push(Vec::new());
+        self.wake_set(Operand::I64(-1), Operand::I32(0));
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::ON_EVENT.into()),
+            args: vec![Operand::Local(job), key],
+            results: vec![],
+        });
+        self.suspend_at(k);
+        let pause = self.out.pop().expect("the pause");
+        let not_done = self.set(
+            ValTy::I32,
+            Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(done)),
+        );
+        self.emit_if(not_done, pause, vec![]);
+        outs.into_iter().map(Operand::Local).collect()
     }
 
     /// The key the engine knows an event by: FNV-1a 64 of its name [I4c].
