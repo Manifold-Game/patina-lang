@@ -507,8 +507,8 @@ pub fn is_entry_file(dir: &str, path: &str) -> bool {
 struct Rec {
     ty: String,
     id: String,
-    /// The ids it had, from a `was: [string]` field: the questbook's convention for
-    /// a renamed id, which a `ref` to an old id names [Q7].
+    /// The ids it had, from a `was: [string]` (or `[string]?`) field: the questbook's
+    /// convention for a renamed id, which a `ref` to an old id names [Q7].
     was: Vec<String>,
     range: TextRange,
     /// How many records it is inside.
@@ -847,9 +847,16 @@ impl Cx<'_> {
             {
                 id = Some((s.clone(), v.inner()));
             }
+            // `was: ["…"]`, or `Some([…])` where it may be missing.
+            let list = match &v.value {
+                Value::Call { name, items } if name.0 == "Some" && items.len() == 1 => {
+                    &items[0].value
+                }
+                other => other,
+            };
             if fname == "was"
-                && ty == Ty::list(Ty::Str)
-                && let Value::List(items) = &v.value
+                && (ty == Ty::list(Ty::Str) || ty == Ty::opt(Ty::list(Ty::Str)))
+                && let Value::List(items) = list
             {
                 was = items
                     .iter()

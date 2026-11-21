@@ -136,10 +136,18 @@ fn chapter_retiring(quests: &[Q], retired: &[&str]) -> Vec<u8> {
                 .filter(|(t, _)| t == id)
                 .map(|(_, w)| *w)
                 .collect();
-            b = b.text(id).uint(was.len() as u64);
-            for w in was {
-                b = b.text(w);
-            }
+            // `was: [string]?`: none, or there and its ids.
+            b = b.text(id);
+            b = match was.is_empty() {
+                true => b.byte(0),
+                false => {
+                    let mut b = b.byte(1).uint(was.len() as u64);
+                    for w in was {
+                        b = b.text(w);
+                    }
+                    b
+                }
+            };
             b = b.text(kind).text(key).int(*count);
         }
         b = b.uint(q.rewards.len() as u64);

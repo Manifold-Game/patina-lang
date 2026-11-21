@@ -42,7 +42,7 @@ pub struct Quest {
 
 pub struct TaskEntry {
     id: string
-    was: [string] = []
+    was: [string]? = none
     kind: QuestTask
 }
 

@@ -157,8 +157,10 @@ pub component QuestProgress {
                 }
                 // A task renamed in its quest: its count follows from the ids it had.
                 for t in quest.tasks {
-                    for old in t.was {
-                        if let c = counts.remove("{quest.id}/{old}") { counts["{quest.id}/{t.id}"] = c }
+                    if let olds = t.was {
+                        for old in olds {
+                            if let c = counts.remove("{quest.id}/{old}") { counts["{quest.id}/{t.id}"] = c }
+                        }
                     }
                 }
                 for old in quest.was {
@@ -168,8 +170,10 @@ pub component QuestProgress {
                     if let left = unclaimed.remove(was) { unclaimed[quest.id] = left }
                     for t in quest.tasks {
                         if let c = counts.remove("{was}/{t.id}") { counts["{quest.id}/{t.id}"] = c }
-                        for old in t.was {
-                            if let c = counts.remove("{was}/{old}") { counts["{quest.id}/{t.id}"] = c }
+                        if let olds = t.was {
+                            for old in olds {
+                                if let c = counts.remove("{was}/{old}") { counts["{quest.id}/{t.id}"] = c }
+                            }
                         }
                     }
                     // Who may claim it, and who has, by player.

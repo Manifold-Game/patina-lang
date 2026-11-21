@@ -2659,8 +2659,11 @@ except where marked]:
   with `string.starts_with` and `string.after(prefix) -> string?`. The compiler gives `was` no
   special meaning.
 - **Renamed tasks and task kinds** (Q7, versioning-1). A task is renamed by the same rule:
-  `TaskEntry` declares `was: [string]`, and the questbook moves the count from each old
-  id, inside a renamed quest too. A task struct renamed in code with its old name in its
+  `TaskEntry` declares `was: [string]?`, and the questbook moves the count from each old
+  id, inside a renamed quest too. It is optional because a mod that reads more than one
+  kind of data decodes its chapters every run: a missing list is one byte, where an empty
+  one was a list decoded for every task of every open quest at each happening (46 fuel a
+  task in `questbook_load`). A task struct renamed in code with its old name in its
   `was` (`struct Gather: QuestTask was Collect`, below) is the same kind: once per data
   revision the questbook keeps a count kept under an old name (`t.kind.names`) and
   writes it under today's, so the count's hot path still compares one name. The
