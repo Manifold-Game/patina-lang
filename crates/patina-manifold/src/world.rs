@@ -30,6 +30,9 @@ pub const TEAM_JOIN: &str = "patina.host.team.join";
 pub const TEAM_LEAVE: &str = "patina.host.team.leave";
 /// `(team)`: the team ended, drafted.
 pub const TEAM_DISBAND: &str = "patina.host.team.disband";
+/// `(kind, len, has_player, peer, high, low, body, body id) -> (status, team)`: a new
+/// team's lasting id [base-lib-4, E14].
+pub const TEAM_CREATE: &str = "patina.host.team.create";
 /// The engine's `other` codes of a join it would refuse at the commit, as the
 /// prelude's `TeamError` numbers them after `gone` (0).
 const JOIN_REFUSALS: [(&str, i32); 3] = [
@@ -348,6 +351,7 @@ pub fn name_of(l: &Lowering) -> &'static str {
         Lowering::TeamOf => TEAM_OF,
         Lowering::TeamsOfKind => TEAMS_OF_KIND,
         Lowering::TeamJoin => TEAM_JOIN,
+        Lowering::TeamCreate => TEAM_CREATE,
         Lowering::TeamLeave => TEAM_LEAVE,
         Lowering::TeamDisband => TEAM_DISBAND,
         Lowering::PlayerRealm => PLAYER_REALM,
@@ -579,6 +583,7 @@ impl Glue<'_> {
             Lowering::TeamOf => self.team_of_fn(m),
             Lowering::TeamsOfKind => self.teams_of_kind_fn(m),
             Lowering::TeamJoin => self.team_join_fn(m),
+            Lowering::TeamCreate => self.team_create_fn(m),
             Lowering::TeamLeave => self.team_leave_fn(m, false),
             Lowering::TeamDisband => self.team_leave_fn(m, true),
             Lowering::PlayerRealm => self.player_realm_fn(m),
@@ -1235,6 +1240,72 @@ impl Glue<'_> {
         });
         self.refuse_unless_ok(&mut b, m, &ret, rp, "the player didn't join the team")?;
         b.ret(vec![i32c(-1)]);
+        Ok(b.finish())
+    }
+
+    /// [`TEAM_CREATE`]: `teams.create-team` of one kind, in the realm of the player
+    /// named, if one is (`world-spaces.realm-of-player`): the new team's lasting id,
+    /// status -1. A create the engine refuses fails the run [base-lib-4, E14].
+    fn team_create_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let v = &self.resolved.version;
+        let teams = format!("manifold:entity/teams@{v}");
+        let (callee, sig) = self.import(m, &teams, "create-team")?;
+        let ret = self.types.result_of(&teams, "create-team")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let spaces = format!("manifold:world/world-spaces@{v}");
+        let (realm_of, realm_sig) = self.import(m, &spaces, "realm-of-player")?;
+        let rret = self.types.result_of(&spaces, "realm-of-player")?;
+        let (rpo, _) = self.types.option_payload(&rret)?;
+        let mut b = FnBuilder::new(
+            TEAM_CREATE,
+            vec![
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+            ],
+            vec![ValTy::I32, ValTy::I64],
+        );
+        let (kp, kl, has_player, peer) = (b.param(0), b.param(1), b.param(2), b.param(3));
+        // The kinds: a list of one string, its (pointer, length).
+        let list = Self::alloc(&mut b, 8, 4);
+        b.store(MemTy::I32, l(list), 0, l(kp));
+        b.store(MemTy::I32, l(list), 4, l(kl));
+        // The realm: the player's, when one is named and is in one.
+        let rtag = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let rptr = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let rlen = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let rrp = Self::alloc(&mut b, self.types.size(&rret).max(16), 8);
+        let realm_args = vec![l(peer), l(rrp)];
+        self.checked_read(&realm_sig, &realm_args, &b)?;
+        b.if_(l(has_player), |b| {
+            b.emit(Inst::Call {
+                callee: realm_of,
+                args: realm_args.clone(),
+                results: vec![],
+            });
+            let tag = b.load(MemTy::U8, l(rrp), 0);
+            b.assign(rtag, Expr::Op(l(tag)));
+            let p = b.load(MemTy::I32, l(rrp), rpo);
+            let n = b.load(MemTy::I32, l(rrp), rpo + 4);
+            b.assign(rptr, Expr::Op(l(p)));
+            b.assign(rlen, Expr::Op(l(n)));
+        });
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(list), i32c(1), l(rtag), l(rptr), l(rlen), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the team wasn't created")?;
+        let team = b.load(MemTy::I64, l(rp), po);
+        b.ret(vec![i32c(-1), l(team)]);
         Ok(b.finish())
     }
 
