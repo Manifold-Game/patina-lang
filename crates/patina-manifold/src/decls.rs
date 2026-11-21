@@ -745,8 +745,10 @@ pub struct HandlerDecl {
     /// Entity-event kinds, as the entity interface's `event-kinds` bits (past 32
     /// since base-lib-4's E16: crafted, block-placed, block-broken).
     pub entity_kinds: u64,
-    /// Host-event kinds, as `HostEvent` variant bits (the mod's script events).
-    pub host_kinds: u32,
+    /// Host-event kinds, as `HostEvent` variant bits (the mod's script events): bits
+    /// 0 to 63 on an engine with `host_kinds_wide` (a trait's event is bit 32), 0 to
+    /// 31 before it.
+    pub host_kinds: u64,
     /// What the system hears beyond its kinds (`ScriptDecls.handler_scopes`,
     /// declarations v15). Without one the engine scopes by ownership: every script
     /// event of the mod, and entity events about entities carrying any of its
@@ -760,14 +762,25 @@ pub struct HandlerScope {
     /// Script events, by full key (`<mod>:<component>.<event>`).
     pub script_events: Vec<String>,
     /// Entity-event kinds, each for the entities carrying one component: the
-    /// component's logical name and the kinds' bits. Every kind the system
-    /// declares must be in one of these, or the engine never delivers it.
-    pub entity: Vec<(String, u32)>,
+    /// component's logical name and the kinds' bits (the engine's `u64`). Every kind
+    /// the system declares must be in one of these, or the engine never delivers it.
+    pub entity: Vec<(String, u64)>,
 }
 
-/// Where entity-event kinds start in a `HandlerDecl.kinds` mask: host-event kinds
-/// take the low half (the engine's `ENTITY_KINDS_SHIFT`).
-pub const ENTITY_KINDS_SHIFT: u32 = 32;
+/// Where entity-event kinds start in a `HandlerDecl.kinds` mask (the engine's
+/// `ENTITY_KINDS_SHIFT`): host-event kinds take the bits below. 64 on an engine
+/// with `host_kinds_wide` (declarations v17, host kinds 0 to 63), 32 before it.
+pub const ENTITY_KINDS_SHIFT_WIDE: u32 = 64;
+/// [`ENTITY_KINDS_SHIFT_WIDE`] on an engine without `host_kinds_wide`.
+pub const ENTITY_KINDS_SHIFT_NARROW: u32 = 32;
+
+/// Where `bundle`'s engine starts entity-event kinds in a handler's mask.
+pub fn entity_kinds_shift(bundle: &HostBundle) -> u32 {
+    match bundle.description.features.get("host_kinds_wide") {
+        Some(true) => ENTITY_KINDS_SHIFT_WIDE,
+        _ => ENTITY_KINDS_SHIFT_NARROW,
+    }
+}
 
 /// One wait site, as `WaitSite` is encoded: in `tasks.sites` and in a task
 /// hook's `sites`.
@@ -1494,6 +1507,20 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             ])
         })
         .collect();
+    // The mask: host kinds below the engine's shift, entity kinds from it. A host
+    // bit at or past the shift would read as an entity kind, so it is refused.
+    let shift = entity_kinds_shift(bundle);
+    if let Some(h) = input
+        .handlers
+        .iter()
+        .find(|h| u128::from(h.host_kinds) >> shift != 0)
+    {
+        return Err(format!(
+            "`{}` hears a host event past bit {}, which this engine's handler mask doesn't have (`host_kinds_wide` widens it to 64)",
+            h.system,
+            shift - 1
+        ));
+    }
     let handlers: Vec<Value> = input
         .handlers
         .iter()
@@ -1501,8 +1528,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             Value::record([
                 ("system", Value::str(h.system.clone())),
                 ("kinds", {
-                    let kinds = (u128::from(h.entity_kinds) << ENTITY_KINDS_SHIFT)
-                        | u128::from(h.host_kinds);
+                    let kinds = (u128::from(h.entity_kinds) << shift) | u128::from(h.host_kinds);
                     match u64::try_from(kinds) {
                         Ok(n) => Value::Uint(n),
                         Err(_) => Value::Uint128(kinds),
@@ -1533,7 +1559,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                         Value::list(scope.entity.iter().map(|(component, kinds)| {
                             Value::record([
                                 ("component", Value::str(component.clone())),
-                                ("kinds", Value::Uint(u64::from(*kinds))),
+                                ("kinds", Value::Uint(*kinds)),
                             ])
                         })),
                     ),

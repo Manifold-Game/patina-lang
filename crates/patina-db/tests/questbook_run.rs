@@ -2077,7 +2077,7 @@ fn a_case_that_sums_is_raised_summed_and_one_that_doesnt_plainly() {
     );
     // The entity system hears both forms of `got` (bits 25 and 31).
     let handlers = items(at(&decls, "script.handlers"));
-    let kinds: Vec<u64> = handlers.iter().map(|h| uint(at(h, "kinds"))).collect();
+    let kinds: Vec<u128> = handlers.iter().map(|h| mask(at(h, "kinds"))).collect();
     assert!(
         kinds
             .iter()
