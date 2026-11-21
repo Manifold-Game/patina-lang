@@ -48,13 +48,29 @@ pub fn base() -> PathBuf {
 /// holds, never what a build left there (see `sources`).
 fn files(name: &str, sub: &str, ext: &str) -> (PathBuf, Vec<PathBuf>) {
     let own = root().join("tests/mods").join(name);
-    let (top, dir) = if name.starts_with("base-") && !own.is_dir() {
-        (base(), base().join(name))
+    let (dir, all) = if name.starts_with("base-") && !own.is_dir() {
+        // A base pack commits what its build writes, so every file of its folder is
+        // its source.
+        fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                if e.path().is_dir() {
+                    walk(&e.path(), out);
+                } else {
+                    out.push(e.path());
+                }
+            }
+        }
+        let dir = base().join(name);
+        let mut all = Vec::new();
+        walk(&dir, &mut all);
+        all.sort();
+        (dir, all)
     } else {
-        (root(), own)
+        let all = sources::sources(&root(), &own);
+        (own, all)
     };
     let within = dir.join(sub);
-    let files = sources::sources(&top, &dir)
+    let files = all
         .into_iter()
         .filter(|p| p.starts_with(&within) && p.to_string_lossy().ends_with(ext))
         .collect();

@@ -10,7 +10,7 @@ use manifold_client_state::overlay::protocol::FrameShape;
 use manifold_mod_test::{
     DrawnShape, ModTest, Presser, PresserOptions, ServeOptions, Server, Viewer, ViewerOptions,
 };
-use support::{Session, copy_sources, player_pack, repo};
+use support::{Session, copy_sources, player_pack};
 
 const MOD: &str = "patina-grapple";
 const MARKER_PUBLIC: &str = "patina-grapple:marker--public";
