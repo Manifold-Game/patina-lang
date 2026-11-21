@@ -2183,7 +2183,7 @@ impl Backend {
         // World events (a player joined or left), to the components on the world's
         // carrier that handle them [M1].
         let mut world: Vec<tasks::WorldDispatch<'_>> = Vec::new();
-        let mut world_bits = 0u32;
+        let mut world_bits = 0u64;
         for (ci, c) in input.components.iter().enumerate() {
             for (hi, h) in c.handlers.iter().enumerate() {
                 if h.script.is_some() {
@@ -2400,7 +2400,7 @@ impl Backend {
                 .resolved
                 .block_bits
                 .ok_or("this engine delivers no block events to handlers")?;
-            let mut bits = 0u32;
+            let mut bits = 0u64;
             if block_runs
                 .iter()
                 .any(|r| r.on_use.is_some() || r.hears_changes())
@@ -2558,8 +2558,8 @@ impl Backend {
             // events by key, and each entity-event kind for the entities carrying
             // the component that handles it. The rows are built beside the kinds,
             // so a kind the system declares is always in a row.
-            let mut entity_kinds = 0u32;
-            let mut host_kinds = 0u32;
+            let mut entity_kinds = 0u64;
+            let mut host_kinds = 0u64;
             if !requests.is_empty() {
                 let bit = self
                     .resolved
@@ -2620,13 +2620,16 @@ impl Backend {
                         }
                         continue;
                     }
-                    // A trait's event is heard by the script events' bit, its key
-                    // named in the scope [crossmod-1 E1].
+                    // A trait's event is heard by `Entity.trait_event`'s bit, its key
+                    // named in the scope [crossmod-1 E1]: the script events' bit on an
+                    // engine before `host_kinds_wide`, a bit of its own (32) with it,
+                    // where the script events' bit never wakes a trait handler.
                     DispatchEvent::Trait(key) => {
                         let bit = self
                             .resolved
-                            .script_event
-                            .ok_or("this engine delivers no script events to handlers")?;
+                            .trait_event
+                            .map(|(_, bit)| bit)
+                            .ok_or("this engine delivers no trait's event to handlers")?;
                         host_kinds |= 1 << bit;
                         if !scope.script_events.contains(key) {
                             scope.script_events.push(key.clone());
@@ -2654,7 +2657,7 @@ impl Backend {
             scope.entity.sort();
             handlers.push(HandlerDecl {
                 system: SYSTEM_ENTITY.into(),
-                entity_kinds: u64::from(entity_kinds),
+                entity_kinds,
                 host_kinds,
                 scope: Some(scope),
             });
@@ -3461,7 +3464,7 @@ impl Backend {
             handlers.push(HandlerDecl {
                 system: client::SYSTEM_SYNCED.into(),
                 entity_kinds: 0,
-                host_kinds: 1 << bit.0,
+                host_kinds: 1u64 << bit.0,
                 scope: None,
             });
         }
