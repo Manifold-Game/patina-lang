@@ -340,7 +340,7 @@ fn an_items_task_runs_while_it_is_active_and_its_defer_when_it_stops() {
         rig.client
             .messages()
             .iter()
-            .filter(|m| m.text == "The candle went out.")
+            .filter(|m| support::is_text(&m.text, "The candle went out."))
             .count()
     };
     assert_eq!(told(&mut rig), 0, "it burns while it is active");
@@ -349,7 +349,21 @@ fn an_items_task_runs_while_it_is_active_and_its_defer_when_it_stops() {
         .step_with(&mut [&mut rig.client], rate / 2)
         .unwrap();
     assert!(bag(&mut rig.server).is_empty());
-    assert_eq!(told(&mut rig), 1, "its task ended and its `defer` ran");
+    let tasks = rig
+        .server
+        .read_world(manifold_server_state::guest_tasks::records)
+        .unwrap();
+    let said: Vec<String> = rig
+        .client
+        .messages()
+        .iter()
+        .map(|m| m.text.clone())
+        .collect();
+    assert_eq!(
+        told(&mut rig),
+        1,
+        "its task ended and its `defer` ran: tasks {tasks:?}, told {said:?}"
+    );
     let warnings = run_warnings(&rig.server);
     assert!(warnings.is_empty(), "{warnings:?}");
 }
@@ -400,6 +414,15 @@ fn wand(server: &mut Server) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
     )
 }
 
+/// The presser's ledger of predicted reactions, for a failure's message.
+fn ledger(presser: &Presser) -> manifold_gameplay::reaction::ReactionLedger {
+    presser
+        .world()
+        .resource::<manifold_client_state::reactions::ClientReactions>()
+        .ledger
+        .clone()
+}
+
 /// A cast: pressed for one input tick, let go at the next, and `settle` ticks more.
 fn cast(server: &mut Server, presser: &mut Presser, settle: u32) {
     presser.press(CAST).unwrap();
@@ -445,7 +468,17 @@ fn a_wands_cast_is_predicted_and_its_cooldown_is_the_items() {
         "{:?}",
         presser.divergences()
     );
-    assert_eq!(presser.ledger_len(), 0, "every press is answered");
+    // Every press was answered: each retires once its answer is a while old
+    // (the round trip's slack and `RETIRE_AFTER` past it).
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], rate)
+        .unwrap();
+    assert_eq!(
+        presser.ledger_len(),
+        0,
+        "every press is answered and retired: {:?}",
+        ledger(&presser)
+    );
     let warnings = run_warnings(&server);
     assert!(warnings.is_empty(), "{warnings:?}");
 }
@@ -480,10 +513,15 @@ fn a_wands_charge_is_spent_on_the_pressers_machine_at_once() {
         .step_with_pressers(&mut [], &mut [&mut presser], 20)
         .unwrap();
     let shown = |p: &Presser| p.shown_item_state(WAND, CHARGES);
-    assert_eq!(shown(&presser), Some(zigzag(3)), "the wand reached the presser");
+    assert_eq!(
+        shown(&presser),
+        Some(zigzag(3)),
+        "the wand reached the presser"
+    );
     presser.press(CAST).unwrap();
     assert_eq!(shown(&presser), Some(zigzag(2)), "spent at the press");
-    assert_eq!(wand(&mut server).0, Some(zigzag(3)), "the server has not played it");
+    // Its starting value, which the stack does not carry until a write.
+    assert_eq!(wand(&mut server).0, None, "the server has not played it");
     let rate = support::tick_rate(&mut server);
     server
         .step_with_pressers(&mut [], &mut [&mut presser], 1)
@@ -509,7 +547,12 @@ fn a_wands_charge_is_spent_on_the_pressers_machine_at_once() {
     server
         .step_with_pressers(&mut [], &mut [&mut presser], rate)
         .unwrap();
-    assert_eq!(presser.ledger_len(), 0, "every press is answered and retired");
+    assert_eq!(
+        presser.ledger_len(),
+        0,
+        "every press is answered and retired: {:?}",
+        ledger(&presser)
+    );
     assert_eq!(shown(&presser), Some(zigzag(2)));
     let warnings = run_warnings(&server);
     assert!(warnings.is_empty(), "{warnings:?}");

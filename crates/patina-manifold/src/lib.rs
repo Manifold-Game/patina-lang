@@ -1855,9 +1855,8 @@ impl Backend {
                 ));
             };
             // A trait only this mod can name is offered by no other mod's item.
-            let method_id = offers::crosses(input.prelude, t).then(|| {
-                offers::method_id(offers::owner(input.prelude, t), tname, fname)
-            });
+            let method_id = offers::crosses(input.prelude, t)
+                .then(|| offers::method_id(offers::owner(input.prelude, t), tname, fname));
             method_calls.extend(method_id);
             let f = glue.item_trait_thunk(&mut m, input.prelude, t, method, method_id)?;
             m.functions.push(f);
@@ -2300,7 +2299,7 @@ impl Backend {
                             c,
                             input.prelude,
                             &self.resolved.asset_registries,
-                    self.text_form(input.key_ns).as_ref(),
+                            self.text_form(input.key_ns).as_ref(),
                         )?,
                     );
                 }
@@ -3170,7 +3169,7 @@ impl Backend {
                                 c,
                                 input.prelude,
                                 &self.resolved.asset_registries,
-                    self.text_form(input.key_ns).as_ref(),
+                                self.text_form(input.key_ns).as_ref(),
                             )?
                         } else {
                             Vec::new()
@@ -3417,13 +3416,9 @@ impl Backend {
             let def = def.ok_or_else(|| format!("the block `{}` has no definition", c.name))?;
             Ok(blocks::block_offer_id(&def.key))
         };
-        for c in input
-            .components
-            .iter()
-            .filter(|c| {
-                c.is_component() || c.is_block() || c.is_item() || patina_sema::items::is_glue(c)
-            })
-        {
+        for c in input.components.iter().filter(|c| {
+            c.is_component() || c.is_block() || c.is_item() || patina_sema::items::is_glue(c)
+        }) {
             for &(t, _) in &c.offers {
                 if offers::crosses(input.prelude, t) {
                     trait_decls.push(decls::TraitDecl {
@@ -3471,7 +3466,8 @@ impl Backend {
                     &self.resolved.asset_registries,
                     self.text_form(input.key_ns).as_ref(),
                 )?;
-                let f = glue.item_offer_entry(&mut m, o, input.prelude, &frames, &kind, &defaults)?;
+                let f =
+                    glue.item_offer_entry(&mut m, o, input.prelude, &frames, &kind, &defaults)?;
                 item_offer_entries.push((id, f.name.clone()));
                 f
             } else if patina_sema::items::is_glue(o.comp) {

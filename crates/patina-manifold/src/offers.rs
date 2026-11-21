@@ -150,8 +150,7 @@ pub fn offered<'a>(
 ) -> Vec<Offered<'a>> {
     let mut out = Vec::new();
     for (ci, c) in components.iter().enumerate() {
-        if !c.is_component() && !c.is_block() && !c.is_item() && !patina_sema::items::is_glue(c)
-        {
+        if !c.is_component() && !c.is_block() && !c.is_item() && !patina_sema::items::is_glue(c) {
             continue;
         }
         for &(t, _) in &c.offers {

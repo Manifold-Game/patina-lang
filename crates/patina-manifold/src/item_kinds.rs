@@ -1233,7 +1233,11 @@ impl Glue<'_> {
             crate::wire::decode(&mut b, *ty, &outs, &mut 0, at);
             call_args.extend(outs.into_iter().map(l));
         }
-        let r = b.call_fn(&o.func.qualified, call_args, &patina_ir::lower::flat(tf.ret));
+        let r = b.call_fn(
+            &o.func.qualified,
+            call_args,
+            &patina_ir::lower::flat(tf.ret),
+        );
         self.item_close(m, &mut b, c, rec, frame, &started, None, ReadVia::Drafts)?;
         b.emit(Inst::SetGlobal(g, l(before)));
         let reply = crate::offers::reply_bytes(&mut b, tf.ret, &r);
@@ -1268,9 +1272,8 @@ impl Glue<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let at = self.types.layouts.offsets(&tys);
         let item = at[2];
-        let field = |name: &str| -> Result<u32, String> {
-            Ok(item + self.types.field(&tys[2], name)?.0)
-        };
+        let field =
+            |name: &str| -> Result<u32, String> { Ok(item + self.types.field(&tys[2], name)?.0) };
         let holder = field("holder")?;
         let holder_id = field("holder-id")?;
         let section = field("section")?;

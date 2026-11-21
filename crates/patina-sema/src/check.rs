@@ -6738,12 +6738,6 @@ impl Cx<'_> {
         error_expr(range)
     }
 
-    /// The mod's component named `name` (its own or a dependency's): never a
-    /// struct's or an `extend`'s functions, whose holders carry their type's name.
-    /// `me.Item` (`receiver.Item` for item `ci`): the item's synced vars as the local
-    /// player's machine shows them, which only client code reads, on `me` alone
-    /// (P0883) [items-1, R12.3].
-    #[inline(never)]
     /// `me.Wand`'s expression [items-1, R12.3]. Out of line: the member dispatch is
     /// on the stack at every level of a nested call (review_depth).
     #[inline(never)]
@@ -6755,6 +6749,12 @@ impl Cx<'_> {
         }
     }
 
+    /// The mod's component named `name` (its own or a dependency's): never a
+    /// struct's or an `extend`'s functions, whose holders carry their type's name.
+    /// `me.Item` (`receiver.Item` for item `ci`): the item's synced vars as the local
+    /// player's machine shows them, which only client code reads, on `me` alone
+    /// (P0883) [items-1, R12.3].
+    #[inline(never)]
     fn held_member(&mut self, receiver: &Expr, ci: usize, n: &SyntaxToken) -> MemberOf {
         let on_me = matches!(&receiver.kind, ExprKind::HostCall { binding, .. }
             if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref()) == Some("guest:me"));
@@ -10777,7 +10777,13 @@ impl Cx<'_> {
         else {
             unreachable!("told apart by `on_item_trait`")
         };
-        let Some(t) = self.cx.prelude.traits.iter().position(|x| x.name == tr.text) else {
+        let Some(t) = self
+            .cx
+            .prelude
+            .traits
+            .iter()
+            .position(|x| x.name == tr.text)
+        else {
             unreachable!("told apart by `on_item_trait`")
         };
         let t = t as u16;
