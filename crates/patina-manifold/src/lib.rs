@@ -2675,7 +2675,7 @@ impl Backend {
             .iter()
             .flat_map(|u| {
                 let id = upgrade::function_id(input.mod_id, &u.sig.name);
-                parts(u.sig)
+                upgrade::upgrade_parts(u.sig)
                     .into_iter()
                     .filter(|p| !p.settings)
                     .map(move |p| (p.local_id, id))

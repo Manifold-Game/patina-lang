@@ -68,11 +68,6 @@ fn what_an_item_may_not_have_is_said_where_it_is_written() {
             "can't keep",
         ),
         (
-            "item Torch {\n    var heat = 0\n    upgrade(old) {\n    }\n}\n",
-            "P0878",
-            "`upgrade`",
-        ),
-        (
             "component Bag {\n    var n = 0 merge .max\n}\n",
             "P0879",
             "an item's vars",
@@ -144,6 +139,25 @@ fn an_items_state_is_written_as_its_item_components_and_its_kind_carries_them() 
         .map(|p| text(at(p, "component")).to_string())
         .collect();
     assert!(!parts.iter().any(|p| p.starts_with("lantern")), "{parts:?}");
+}
+
+/// R12.1: an item's `upgrade(old)` is declared for each of its parts that keeps
+/// vars, by local name, so the engine upgrades a stack's values saved by an older
+/// release where they migrate.
+#[test]
+fn an_items_upgrade_is_declared_for_its_parts() {
+    let Some(backend) = backend() else { return };
+    if !item_engine(&backend) {
+        return;
+    }
+    let src = "item Lantern: Carried {\n    sync var fuel = 100.0\n    var lit = 0\n\n    upgrade(old) {\n        lit = 1\n    }\n}\n";
+    let linked = linked(build(&backend, &[("lantern.pta", src)]));
+    let decls = declared(&backend, &linked);
+    let upgrades: Vec<String> = items(at(&decls, "script.upgrades"))
+        .iter()
+        .map(|u| text(at(u, "component")).to_string())
+        .collect();
+    assert_eq!(upgrades, ["lantern", "lantern--public"]);
 }
 
 #[test]

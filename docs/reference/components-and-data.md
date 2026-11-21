@@ -402,9 +402,12 @@ The build writes the item's state as the mod's item components
 (`data/items/lantern.update.ron`). The kind's own file is the mod's, as a block's
 definition is.
 
+An item's `upgrade(old)` runs as a component's does: once for each part of a stack saved
+by an older release, when the stack loads. A development build's vars carry over by name
+and never run it.
+
 **Not built yet:** `on every` on an item (P0872: start a task in `on equipped`), traits
-offered by items, client code reading a held item's vars, and `upgrade` on items
-(P0878).
+offered by items, and client code reading a held item's vars.
 
 ## Things that can't be copied
 

@@ -27,7 +27,7 @@ use patina_sema::{ComponentSig, Ty};
 use patina_wasm::abi;
 
 use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
-use crate::decls::{parts, type_id};
+use crate::decls::{Part, parts, type_id};
 use crate::glue::{Frame, Glue};
 
 const SKIP: &str = "patina.upgrade.skip";
@@ -51,6 +51,16 @@ pub struct Upgrade<'a> {
 
 /// The id the engine calls a component's upgrade by: the function id of
 /// `<mod>::<Component>.upgrade` (`manifold_mod_types::calls::function_id`).
+/// The parts of `c` an upgrade answers for: an item's are its item
+/// components (R12.1), anything else's its entity parts.
+pub fn upgrade_parts(c: &ComponentSig) -> Vec<Part> {
+    if c.is_item() {
+        crate::item_kinds::item_parts(c)
+    } else {
+        parts(c)
+    }
+}
+
 pub fn function_id(mod_id: &str, component: &str) -> u64 {
     type_id(&function_name(mod_id, component))
 }
@@ -302,7 +312,7 @@ impl Glue<'_> {
         b.store(MemTy::U8, l(q), 0, i32c(0));
         b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
         let count = b.set(ValTy::I32, Expr::Op(i32c(0)));
-        for part in parts(c)
+        for part in upgrade_parts(c)
             .iter()
             .filter(|p| !p.settings && !p.vars.is_empty())
         {
