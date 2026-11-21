@@ -197,7 +197,7 @@ component Bell {
     server.step_with(&mut [&mut ada], 4).unwrap();
     assert_eq!(
         ints(&public(&mut server, gate, "patina-e2e-castle:gate--public")),
-        [2]
+        [2, 1]
     );
     let log = public(&mut server, gate, "patina-e2e-castle:gate_log--public");
     assert_eq!(ints(&log[..1]), [1], "the cooldown held it");
