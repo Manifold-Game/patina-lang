@@ -13,12 +13,19 @@ use crate::strings::{BadEscape, Sink, Unclosed, scan};
 use crate::text::TextRange;
 use crate::tree::{Builder, MAX_NESTING, SyntaxKind as K, SyntaxNode, SyntaxToken};
 
-/// A syntax error: where, and what was expected.
+/// A syntax error: where, what was expected, and its code: [`NOT_PATINA`], or
+/// [`TOO_DEEP`] for code nested deeper than [`MAX_NESTING`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyntaxError {
     pub range: TextRange,
     pub message: String,
+    pub code: &'static str,
 }
+
+/// The code of a syntax error: the text doesn't have the shape of Patina.
+pub const NOT_PATINA: &str = "P0101";
+/// The code of code nested more than [`MAX_NESTING`] levels deep.
+pub const TOO_DEEP: &str = "P0102";
 
 /// A parsed file: its tree and its syntax errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -369,10 +376,12 @@ impl Parser {
                 SyntaxError {
                     range: at(from, to),
                     message,
+                    code: NOT_PATINA,
                 }
             })
             .collect();
         let unclosed = end.unclosed.map(|(why, from)| SyntaxError {
+            code: NOT_PATINA,
             range: at(from, from + 1),
             message: match why {
                 Unclosed::Quote => "this text never ends: add the closing `\"`".to_string(),
@@ -483,6 +492,7 @@ impl Parser {
         self.errors.push(SyntaxError {
             range,
             message: message.into(),
+            code: NOT_PATINA,
         });
     }
 
@@ -610,6 +620,7 @@ impl Parser {
             };
             self.errors.push(SyntaxError {
                 range,
+                code: TOO_DEEP,
                 message: format!(
                     "this is nested more than {MAX_NESTING} levels deep: split it up, for example with a `let`"
                 ),

@@ -502,11 +502,17 @@ to the new layout, and the swap happens at a tick boundary. The compiler's part:
    coarse stamps.
 
 **Stack.** Code nests at most 256 levels (`patina_syntax::MAX_NESTING`), which the
-parser guarantees for every tree it returns. The checker and the backend's link fit 256
-levels in 1 MiB of stack in a debug build, and lowering and `patina-ir`'s passes in
-576 KiB, so no later stage has a depth error of its own. The command line runs the
-compiler on a thread whose stack the code names (`BUILD_STACK`, 1 MiB); the browser
-build sets its stack at link time.
+parser guarantees for every tree it returns (deeper code is P0102), so no later stage
+has a depth error of its own: each recurses at most that deep. Every host gives the
+compiler `patina_syntax::COMPILER_STACK` (16 MiB): the command line and the language
+server run it on a thread of that size (`BUILD_STACK`), and a wasm build of the compiler
+is linked with it (`-C link-arg=-zstack-size=16777216`; the stack comes first in
+rustc's wasm layout, so running out traps rather than writes over data). Each stage
+may use a quarter of it, `STAGE_STACK`, on the deepest code, in a debug build:
+`crates/patina-depth/tests/every_stage.rs` measures every stage on every deep shape
+against it natively, and `crates/patina-depth/probe-wasm.sh` on wasm32. Measured on
+2026-11-21, the dearest stage is the checker: 1,545 KiB on nested races in a debug build,
+930 KiB in a release build, 756 and 378 KiB on wasm32 (`specs/compiler-depth.md`).
 
 ## Error reporting
 

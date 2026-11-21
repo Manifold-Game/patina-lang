@@ -1056,7 +1056,7 @@ fn syntax_diagnostics(text: &str) -> Vec<Diagnostic> {
     patina_syntax::parse_file(text)
         .errors
         .iter()
-        .map(|e| Diagnostic::error("P0101", e.range, e.message.clone()))
+        .map(|e| Diagnostic::error(e.code, e.range, e.message.clone()))
         .collect()
 }
 

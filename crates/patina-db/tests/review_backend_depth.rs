@@ -1,5 +1,6 @@
 //! Call K for the backend: code nested as deep as the parser allows links on a
-//! 1 MiB stack in a debug build.
+//! stage's share of the compiler's stack (`STAGE_STACK`, 4 MiB; 1 MiB until 2026-11-21)
+//! in a debug build.
 //!
 //! Generated code nests up to three instructions a source level (a waiting loop is
 //! an `If` in a `Block` in a `Loop`), about 770 deep at 256 levels, and the
@@ -24,8 +25,10 @@ use patina_sema::Assets;
 use patina_syntax::MAX_NESTING;
 use review_backend_support::backend;
 
-/// The stack linking must fit in (call K).
-const STACK: usize = 1024 * 1024;
+/// The stack linking must fit in: a quarter of the stack every host gives the compiler
+/// (`patina_syntax::STAGE_STACK`, 4 MiB; 1 MiB until
+/// 2026-11-21, `specs/compiler-depth.md`).
+const STACK: usize = patina_syntax::STAGE_STACK;
 
 /// How deep the shapes nest: just under [`MAX_NESTING`], leaving the levels a body
 /// and a statement already use.

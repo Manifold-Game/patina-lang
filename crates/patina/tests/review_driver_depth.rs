@@ -169,7 +169,8 @@ fn deeper_than_the_limit_is_an_error_not_a_crash() {
         let out = patina(cmd, &folder.0, &engine);
         let text = said(&out);
         assert_eq!(out.status.code(), Some(1), "{:?}\n{text}", out.status);
-        assert!(text.contains("error[P0101]"), "{text}");
+        // Its own code since 2026-11-21 (P0101 before).
+        assert!(text.contains("error[P0102]"), "{text}");
         assert!(text.contains("nothing written"), "{text}");
     }
     assert!(!folder.0.join("deep.component.wasm").exists());
@@ -177,5 +178,12 @@ fn deeper_than_the_limit_is_an_error_not_a_crash() {
 
 #[test]
 fn the_build_thread_has_the_stack_the_stages_are_measured_against() {
-    assert_eq!(patina::driver::BUILD_STACK, 1024 * 1024);
+    // Every host's (16 MiB, 1 MiB until 2026-11-21): each stage is held to a quarter
+    // of it (`crates/patina-depth/tests/every_stage.rs`).
+    assert_eq!(patina::driver::BUILD_STACK, patina_syntax::COMPILER_STACK);
+    assert_eq!(patina_syntax::COMPILER_STACK, 16 * 1024 * 1024);
+    assert_eq!(
+        patina_syntax::STAGE_STACK * 4,
+        patina_syntax::COMPILER_STACK
+    );
 }

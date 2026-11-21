@@ -12,6 +12,7 @@ members = [
     "crates/patina-lsp",
     "crates/patina",
     "crates/patina-corpus",
+    "crates/patina-depth",
 ]
 # The engine end-to-end tests pull in the engine; they build on their own
 # (e2e/manifold/README.md).

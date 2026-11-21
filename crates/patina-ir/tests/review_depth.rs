@@ -1,5 +1,6 @@
 //! Review finding S6, lowering half (call K): code nested as deep as the parser
-//! allows lowers on a 1 MiB stack in a debug build.
+//! allows lowers on a stage's share of the compiler's stack (`STAGE_STACK`, 4 MiB; 1 MiB
+//! until 2026-11-21) in a debug build.
 //!
 //! Lowering used to overflow that stack at 30 chained `+` terms: one function held
 //! the locals of every kind of expression. Each kind of expression and statement is
@@ -20,8 +21,10 @@ use patina_interp::front::{ASSETS, Typed, typed};
 use patina_sema::Assets;
 use patina_syntax::{MAX_NESTING, parse_file};
 
-/// The stack lowering must fit in (call K, answer 3).
-const STACK: usize = 1024 * 1024;
+/// The stack lowering must fit in: a quarter of the stack every host gives the compiler
+/// (`patina_syntax::STAGE_STACK`, 4 MiB; 1 MiB until
+/// 2026-11-21, `specs/compiler-depth.md`).
+const STACK: usize = patina_syntax::STAGE_STACK;
 
 /// How deep the shapes whose levels are one per repeat nest: just under
 /// [`MAX_NESTING`], leaving the levels a body and a statement already use.

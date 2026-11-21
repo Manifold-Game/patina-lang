@@ -37,6 +37,25 @@ pub const MAX_NESTING: usize = 256;
 /// depends on this. It is for code elsewhere that recurses over raw children.
 pub const MAX_TREE_DEPTH: usize = 3 * MAX_NESTING + 16;
 
+/// The stack every host runs the compiler on, in bytes (`specs/compiler-depth.md`):
+/// the command line and the language server on a thread of this size, a wasm build of
+/// the compiler linked with it (`-C link-arg=-zstack-size=16777216`).
+///
+/// Code nests at most [`MAX_NESTING`] levels, so a stage that recurses once a level
+/// needs the levels times what a level costs it. Measured on 2026-11-21 at the deepest
+/// the parser takes (`crates/patina-depth`, `depth-probe`): at most 1,545 KiB (the
+/// checker on nested races) in a debug build natively, 930 KiB in a release build,
+/// 756 and 378 KiB on wasm32. Each stage is held to [`STAGE_STACK`], a quarter, so a
+/// level can grow two and a half times dearer before a test says so, and four times
+/// more before a debug build would overflow.
+pub const COMPILER_STACK: usize = 16 * 1024 * 1024;
+
+/// The most stack any one stage of the compiler (the parser, the checker, lowering,
+/// the backend's link, a drop) may use on the deepest code the language allows, in a
+/// debug build on any target: a quarter of [`COMPILER_STACK`]. The depth tests measure
+/// every stage against it (`crates/patina-depth/tests/every_stage.rs`).
+pub const STAGE_STACK: usize = COMPILER_STACK / 4;
+
 /// What a token or node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SyntaxKind {

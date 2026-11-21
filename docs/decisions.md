@@ -32,8 +32,20 @@ not listed here is still open.
   [decided by the owner, 2026-11-20, accepting the provisional call].
 - Code may nest 256 levels. A level is an expression, a block or an `else` branch around
   a piece of code, so each operator of a chain counts, and an interpolation counts on
-  from the text it is in. Deeper code is one error at the place it goes too deep
-  [decided under the owner's delegation, 2026-11-11; what a level is, 2026-11-12].
+  from the text it is in. Deeper code is one error at the place it goes too deep, P0102
+  [decided under the owner's delegation, 2026-11-11; what a level is, 2026-11-12; its
+  own code, 2026-11-21].
+- Every host runs the compiler on 16 MiB of stack (`patina_syntax::COMPILER_STACK`): the
+  command line and the language server on a thread of that size, a wasm build linked
+  with it. Each stage (the parser, the checker, lowering, the backend's link, a drop) may
+  use a quarter of it on the deepest code the language allows, in a debug build, which a
+  test measures for every stage and shape (`crates/patina-depth`). The nesting limit
+  stays the bound; the stack is sized to it with room to grow. Not chosen: a lower
+  limit (it would change the decided 256 and still break as levels grow dearer), and
+  making the deep passes iterative (the checker, lowering and the backend's passes
+  rewritten as loops over explicit stacks: a large rewrite that every later feature
+  would pay for, with the depth already bounded) [decided under the owner's delegation,
+  2026-11-21, `specs/compiler-depth.md`; the stack was 1 MiB, call K, until then].
 - A line that starts with `.` or `?.` continues the line above. When `x.case` fails on a
   line that began with `.`, the error says so and offers `Enum.case`
   [decided by the owner, 2026-11-11].
