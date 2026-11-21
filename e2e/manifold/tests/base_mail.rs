@@ -124,7 +124,11 @@ component Till {
         support::varint(&support::part(server, body, OWNER_PART), &mut 0)
     };
     let paid = |server: &mut manifold_mod_test::Server| {
-        ints(&support::part(server, till, &format!("{SHOP}:till--public")))
+        ints(&support::part(
+            server,
+            till,
+            &format!("{SHOP}:till--public"),
+        ))
     };
     support::use_entity(&mut server, body, till);
     server.step_with(&mut [&mut ada], 4).unwrap();

@@ -233,6 +233,7 @@ under.
 | [P0726](p07.md#p0726-a-loop-over-a-roll-stops-early-or-waits) | error | A loop over a roll stops early or waits | `patina-sema/check.rs`, `patina-sema/unique.rs` |
 | [P0727](p07.md#p0727-a-unique-value-that-is-counted-cant-be-destroyed) | error | A unique value that is counted can't be destroyed | `patina-sema/check.rs` |
 | [P0728](p07.md#p0728-lootroll-is-not-a-loops-list) | error | `Loot.roll` is not a loop's list | `patina-sema/check.rs` |
+| [P0729](p07.md#p0729-a-unique-struct-is-passed-where-a-trait-is-wanted) | error | A unique struct is passed where a trait is wanted | `patina-sema/check.rs` |
 | [P0801](p08.md#p0801-the-hosts-prelude-declares-a-type-of-a-kind-it-has-no-name-for) | error | The host's prelude declares a type of a kind it has no name for | `patina-sema/prelude.rs` |
 | [P0802](p08.md#p0802-the-hosts-prelude-names-a-type-it-doesnt-declare) | error | The host's prelude names a type it doesn't declare | `patina-sema/prelude.rs` |
 | [P0803](p08.md#p0803-a-host-function-or-field-in-the-prelude-names-no-receiver) | error | A host function or field in the prelude names no receiver | `patina-sema/prelude.rs` |

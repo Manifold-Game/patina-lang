@@ -370,6 +370,14 @@ by a number or a quantity. `.up`, `.down`, `.north`, `.south`, `.east` and `.wes
 places a metre that way from the origin. `BlockPos` is a block's cell, with `above`,
 `below`, `north` and the rest, and `+ offset`.
 
+`Area` is an area of the world: a shape and its parts. So far it is a box,
+`Area.box(a, to: b)` (or `.box(a, to: b)` where an `Area` is wanted), holding the cells
+from the smaller to the larger of each coordinate, both ends in, whichever corner comes
+first. Other shapes will come as cases of their own, so a `match` over an area has
+`else` (P0715). An area is made, handed to functions and matched; a var doesn't keep one
+yet (P0407). `wait world.fill(area, with: @kind)` fills one
+([Components and data](components-and-data.md)).
+
 ## Assets
 
 An asset literal (`@base:door_creak`) is typed by the kind the place wants: a `Sound`,

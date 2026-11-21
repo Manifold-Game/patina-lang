@@ -43,13 +43,13 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 |---|---|---|---|---|
 | 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 6 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 115 of 157 members reached (73%), 23 left out, 19 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; 3 of 5 resources read, 2 waiting (batch J, bulk-12) | the waiting names: what bulk-12 added (`entity.input`, Local actions' states, `player.teams`, `wait world.fill`), team changes, O8's worlds, item behaviour |
-| 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch: `CoinPurse` and `Coins` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (base-logic), `Health` (base-vitals), `Scoreboard` (base-teams); each used by a game in an e2e on E7 (batch I), Health's waiting on its pack's `gameplay.damage` permission; 7 of 12 example folders still build on 12 stand-in scripts and 3 prelude stand-ins | the stand-ins retired for what base now has; Effects, Sides, the team kinds, the motions, mail, Zone |
+| 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`c9614c4`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 7 of 12 example folders still build on stand-in scripts and prelude stand-ins | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
-| 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H) | completion in data files; the studio connection |
+| 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
-| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (337 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
+| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (338 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
 
-The checklist below holds 150 items: 80 done, 70 not (34 of them under criterion 1).
+The checklist below holds 150 items: 82 done, 68 not (33 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -106,8 +106,9 @@ delegation") aren't in the 91.
   (dec:1350-1355). FL C17, C19. A thing in a `var` and a list of things are built
   (lang-core-2 `09b0812`, batch D). lang-core-4: a thing as a struct's field or a map's
   value (I3), and the mod's own functions taking a trait that structs offer, called
-  with any struct offering it (I4), a copy per struct type (generics per type); which
-  traits are things is PROVISIONAL.
+  with any struct offering it (I4), a copy per struct type (generics per type `a2ebeda`,
+  batch K); which traits are things decided by the owner, 2026-11-20, accepting the
+  provisional call.
 - [ ] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
   dec:230-231, 1726-1728). lim:220-221.
 - [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9): UTC date
@@ -193,10 +194,11 @@ delegation") aren't in the 91.
 - [x] Reading another block's properties (B6, dec:934-936). FL C23. blocks-1 `70c1b1b`
   (batch F): `world.block_at(p, as: @kind)`, typed by the kind's definition, the mod's own
   or a dependency's (decided 2026-11-20).
-- [ ] `world.can_edit`, `world.break_block`, `wait world.fill` (B6, dec:945-951).
-  blocks-1 `0c9319b` (batch F): `world.can_edit` and `world.break_block`. `wait
-  world.fill`: the engine's half is in bulk-12 (blocks-1 ask E1, `world_fill`); the
-  compiler's isn't built (batch J's report).
+- [x] `world.can_edit`, `world.break_block`, `wait world.fill` (B6, dec:945-951).
+  blocks-1 `0c9319b` (batch F): `world.can_edit` and `world.break_block`. world-fill
+  `9174185` (batch K): `wait world.fill(area, with: @kind)` over an `Area`, giving the
+  count and failing `FillError` (the owner's decisions of 2026-11-20), on bulk-12's E1.
+  Not built: an `Area` kept in a var, and functions over one.
 - [x] `Loot.roll` and `world.drop` (B7, dec:972-979). blocks-1 `0c9319b` (batch F):
   `world.drop`. blocks-1b `f67719b` (batch J): `Loot.roll(@table)` as a `for` loop's list.
 - [x] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
@@ -434,7 +436,7 @@ e2e: `base_coins`, `base_logic`, `base_teams` and `base_vitals`. base-lib-3 (bas
 `patina/base-lib-3`, compiler `lang/base-lib-3`, both local) added base-vitals'
 `gameplay.damage`, the packs' shape ledgers (`.patina/shapes.txt`, written by
 `crates/patina/tests/base_release.rs`), the team kinds, `Effects`, mail, `Coins.withdraw`
-across mods (K2h), a group per `Cooldown` call (parameter defaults, P0911), models'
+across mods (K2h), a group per `Cooldown` call (parameter defaults, which P0911 refused), models'
 sockets (K6) and two provisional traits; each has an e2e (`base_effects`, `base_mail`,
 `base_teams`). The ladder still builds 7 of its 12 example folders on stand-ins
 ([ladder.md](ladder.md), "stand-ins").
@@ -444,7 +446,7 @@ sockets (K6) and two provisional traits; each has an e2e (`base_effects`, `base_
   `tests/mods/patina-frost/scripts/cooldown.pta` (copies in `patina-grapple` and
   `patina-nova`). base-lib-2 (base `97b5d0d`): in base-logic, `per: .player` and
   `.everyone`, used by a game in `base_logic` on E7 (batch I). base-lib-3: a group per
-  call (`ready_for(user, group: "dash")`; parameter defaults are built, P0911). Not yet:
+  call (`ready_for(user, group: "dash")`; parameter defaults are built, no longer P0911). Not yet:
   `per: .item` (O6), a predicted start (K3, E8).
 - [ ] `Effects` (dec:381-387). Stand-in: `tests/mods/patina-frost/scripts/effects.pta`.
   base-lib-3: in base-vitals (`p.Effects.apply(effect, for: 3s)`, on the player archetype),

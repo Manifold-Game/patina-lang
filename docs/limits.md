@@ -3,7 +3,7 @@
 What this compiler and this engine do not do yet, where a creator would expect them
 to, and what a script meets at the engine's limits. As of patina-lang batch K
 (2026-11-20: on batch J's `d0f4149`, with generics per type, world-fill and base-lib-3),
-against the engine's slice on bulk-12 (`b000ef47f8`) and the base library at `c9614c4`.
+against the engine's slice on bulk-13 (`a0fd9409b9`) and the base library at `c9614c4`.
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice

@@ -227,7 +227,9 @@ component Bell {
     let problems: Vec<String> = support::notices(&mut server)
         .into_iter()
         // base-logic's traits keyed `base::` (the engine's trait-key ask, with defects-j).
-        .filter(|p| !(p.contains("declares the trait `base::") && p.contains("which is not its own")))
+        .filter(|p| {
+            !(p.contains("declares the trait `base::") && p.contains("which is not its own"))
+        })
         .collect();
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();
