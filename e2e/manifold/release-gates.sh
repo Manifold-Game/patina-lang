@@ -37,6 +37,9 @@ GATES=(
     "C02|--test probes_server|the_cost_of_each_string_operation"
     # Needs the `enki` link (Enki's checkout) beside `engine`.
     "16|--test brushes_load|"
+    # Print only (criterion 4): what compiling each example costs (Cranelift, the
+    # engine's configuration; bench/compile-tiers adds Winch).
+    "crit4|--test compile_tiers|"
 )
 
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="taskset -c ${RELEASE_GATES_CPUS:-0-3}"
