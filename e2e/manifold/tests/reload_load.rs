@@ -47,7 +47,16 @@ const POLL_US: u64 = 500_000;
 /// `cf51a64ea5`): builds 15,195, 15,799 and 15,144 µs; reload steps 49,125, 34,985 and
 /// 34,894 µs. A reload step takes about 35 ms or about 49 ms, the two in every run, so
 /// a run's median may land on either: the measure is the higher.
-const BUILD_US: u64 = 15_799;
+/// The build re-set 2026-11-21 (batch P, the orchestrator's call under the owner's rule):
+/// 15,799 scaled by the code's share only, x 1.06 = 16,747 (gate 18,421). The cost is a
+/// decided feature's, not a compiler regression: versioning-1's rename code in the
+/// questbook's script (Q7, O5), compiled on every save, about 5%; the compiler about 1.5%
+/// at most. An A/B/C at release, pinned, the lease alone, alternating on one machine
+/// state (main `c9ad9c2`, batch P's head `76b4258`, that head with main's questbook):
+/// main 17,070 and 17,270; the head 18,179 and 18,146; the head with main's questbook
+/// 17,075 and 17,518 µs. The machine's drift since the measure (main ~3% higher than it
+/// read in batches M-O) stays inside the old headroom.
+const BUILD_US: u64 = 16_747;
 const RELOAD_US: u64 = 49_125;
 
 fn profile() -> &'static str {
