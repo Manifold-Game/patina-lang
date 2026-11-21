@@ -4,9 +4,8 @@
 //! - `a_blocks_use_opens_its_screen_for_the_player` (I1): a jar's use opens its screen
 //!   about its own cell (`player.open_screen(@…:jar, on: block)`), for the player who
 //!   used it.
-//! - `a_block_screen_draws_its_record` (I1, ignored on the engine's ask E1): the
-//!   screen reaches the player's machine, whose screen check doesn't know block
-//!   components yet.
+//! - `a_block_screen_draws_its_record` (I1): the screen reaches the player's machine,
+//!   whose screen check takes its binding of the jar's component.
 //! - `a_tell_reaches_the_player_as_the_mods_message` (I2, I3): the jar's use tells
 //!   the player three texts (words; words with a number; a countdown, a time put in
 //!   as a span), which arrive as the mod's messages, their keys those of the catalog
@@ -213,10 +212,7 @@ fn a_blocks_use_opens_its_screen_for_the_player() {
 
 /// I1 on the player's machine: the screen the server opened reaches it, about the
 /// jar's cell, and the engine's screen check takes its binding of the jar's contents.
-/// Ignored on the engine's ask E1 (`specs/screens-text-1-engine-asks.md`): the
-/// client's check builds its view from entity components alone.
 #[test]
-#[ignore = "engine ask E1: the client's screen check knows no block components (screens-text-1)"]
 fn a_block_screen_draws_its_record() {
     let mut r = rig();
     let at = r.cell(3);

@@ -847,8 +847,7 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
     component's synced vars (P0601, P0602, P0603). `sync(viewers)` stays P0406.
   - The block's record of it must be there when it opens: an earlier run of the block
     wrote the component (asked of the engine, screens-text-1 E2).
-  - A player's machine draws it once the engine's screen check knows block components
-    (E1). The block doesn't hear its screen close (E3).
+  - The block doesn't hear its screen close (asked, E3).
 - **`world.can_edit(p)`** is `false` for any refusal, a place not loaded included;
   it says nothing of why. **`world.break_block`** gives nothing back: read
   `world.block_at` before it to know what was there.
