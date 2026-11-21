@@ -7740,6 +7740,25 @@ impl Cx<'_> {
         if self.component.is_editor() && self.editor_call_refused(&receiver, &member, &args, at) {
             return error_expr(range);
         }
+        // The host is given a struct, by its type's name; a trait value (a generic
+        // function's parameter) isn't passed to it [X3].
+        for a in &args {
+            if let Ty::Trait(t) = a.ty
+                && !matches!(a.kind, ExprKind::ToTrait { .. })
+            {
+                let tn = self.cx.prelude.trait_name(t);
+                let fname = member.name.clone();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0423",
+                        a.range,
+                        format!("`{fname}` takes a struct that offers `{tn}`, not a `{tn}` value"),
+                    )
+                    .help("pass the struct itself, where its type is known")
+                }));
+                return error_expr(range);
+            }
+        }
         let missing = self.missing(&member, at);
         Expr {
             kind: ExprKind::HostCall {
@@ -9056,7 +9075,7 @@ impl Cx<'_> {
         } else {
             None
         };
-        let e = Expr {
+        let mut e = Expr {
             kind: ExprKind::Call {
                 component: t.component,
                 func: t.func,
@@ -9068,6 +9087,9 @@ impl Cx<'_> {
             ty: t.ret,
             range,
         };
+        // Given a struct for each trait parameter, a generic function's call is a
+        // call of its copy for those structs [X3; generics per type].
+        crate::instances::instantiate_call(self.cx.components, &mut e);
         if !how.handled {
             self.unhandled(&e, &t.fname);
         }
@@ -9359,6 +9381,13 @@ impl Cx<'_> {
         pname: &str,
         out: &mut Vec<Expr>,
     ) {
+        // A value of the trait itself (a generic function's parameter) is passed on
+        // as it is: the mod's own function called is generic too, and a copy passes
+        // it the struct [X3; generics per type]. The host takes only a struct
+        // ([`Self::host_call_of`]).
+        if e.ty == Ty::Trait(t) {
+            return out.push(*e);
+        }
         if !e.ty.is_error() && !self.cx.prelude.offers(e.ty, t) {
             let tn = self.cx.prelude.trait_name(t);
             let what = self.a(e.ty);

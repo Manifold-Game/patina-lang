@@ -409,8 +409,25 @@ fn lower_all(
     module.functions.extend(patina_ir::maps::functions());
     module.functions.extend(patina_ir::lists::functions());
     module.functions.extend(patina_ir::strings::functions());
+    // A mod's own generic functions: a copy for each struct type its calls give one
+    // [X3; generics per type].
+    let copies: Vec<(usize, TypedBody, bool)> = patina_sema::instances::all(
+        &components,
+        &prelude,
+        bodies.iter().map(|(_, b, _)| b),
+        &|c, f| {
+            let q = &components[usize::from(c)].fns[f].qualified;
+            bodies
+                .iter()
+                .find(|(ci, b, _)| *ci == usize::from(c) && b.qualified == *q)
+                .map(|(_, b, _)| b)
+        },
+    )
+    .into_iter()
+    .map(|(r, b)| (usize::from(r.component), b, false))
+    .collect();
     let mut out = Vec::new();
-    for (ci, typed, resumable) in bodies {
+    for (ci, typed, resumable) in bodies.into_iter().chain(copies) {
         let lowered = lower_body(&typed, &layouts[ci], &index, 0, resumable, &names);
         module.add_lowered(&lowered);
         out.push(Body {

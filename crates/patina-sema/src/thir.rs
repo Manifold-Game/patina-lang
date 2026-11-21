@@ -2217,8 +2217,23 @@ pub fn walk<'s>(stmts: &'s [Stmt], visit: &mut dyn FnMut(Node<'s>) -> bool) {
     }
 }
 
-fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
-    e.range = f(e.range);
+/// What [`visit_mut`] hands its visitor: an expression, after everything inside it,
+/// or a statement's range.
+pub enum Mut<'a> {
+    Expr(&'a mut Expr),
+    /// A `let`'s value, after it was visited, and the local it binds.
+    Let(LocalId, &'a mut Expr),
+    Range(&'a mut TextRange),
+}
+
+/// Visit every expression of `stmts` mutably, each after what is inside it (so a
+/// visitor that replaces an expression sees its insides already visited), and every
+/// statement's range.
+pub fn visit_mut(stmts: &mut [Stmt], f: &mut dyn FnMut(Mut<'_>)) {
+    map_stmts(stmts, f);
+}
+
+fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
     match &mut e.kind {
         ExprKind::Binary(_, a, b) => {
             map_expr(a, f);
@@ -2430,18 +2445,20 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         }
         _ => {}
     }
+    f(Mut::Expr(e));
 }
 
-fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
+fn map_stmts(v: &mut [Stmt], f: &mut dyn FnMut(Mut<'_>)) {
     for st in v {
         match st {
-            Stmt::Let { init, range, .. } => {
+            Stmt::Let { local, init, range } => {
                 map_expr(init, f);
-                *range = f(*range);
+                f(Mut::Let(*local, init));
+                f(Mut::Range(range));
             }
             Stmt::Assign { value, range, .. } => {
                 map_expr(value, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::If {
                 cond,
@@ -2452,20 +2469,20 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                 map_expr(cond, f);
                 map_stmts(then, f);
                 map_stmts(otherwise, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::Expr(e) => map_expr(e, f),
             Stmt::Emit { range, args, .. } => {
-                *range = f(*range);
+                f(Mut::Range(range));
                 for a in args {
                     map_expr(a, f);
                 }
             }
             Stmt::Fail { range, values, .. } => {
                 values.iter_mut().for_each(|x| map_expr(x, f));
-                *range = f(*range)
+                f(Mut::Range(range))
             }
-            Stmt::Break { range } | Stmt::Continue { range } => *range = f(*range),
+            Stmt::Break { range } | Stmt::Continue { range } => f(Mut::Range(range)),
             Stmt::While {
                 cond,
                 body,
@@ -2475,14 +2492,14 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                 map_expr(cond, f);
                 map_stmts(body, f);
                 map_stmts(step, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::For {
                 items, body, range, ..
             } => {
                 items.iter_mut().for_each(|x| map_expr(x, f));
                 map_stmts(body, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::ForIn {
                 list, body, range, ..
@@ -2495,20 +2512,20 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
             } => {
                 map_expr(list, f);
                 map_stmts(body, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::Defer { body, range }
             | Stmt::Server { body, range }
             | Stmt::ForMap { body, range, .. } => {
                 map_stmts(body, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::MapSet {
                 key, value, range, ..
             } => {
                 map_expr(key, f);
                 map_expr(value, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::IfLet {
                 value,
@@ -2520,13 +2537,13 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                 map_expr(value, f);
                 map_stmts(then, f);
                 map_stmts(otherwise, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::Return { value, range } => {
                 if let Some(v) = value {
                     map_expr(v, f);
                 }
-                *range = f(*range);
+                f(Mut::Range(range));
             }
         }
     }
@@ -2549,7 +2566,11 @@ impl TypedBody {
         for l in &mut out.locals {
             l.range = s(l.range);
         }
-        map_stmts(&mut out.stmts, &s);
+        map_stmts(&mut out.stmts, &mut |m| match m {
+            Mut::Expr(e) => e.range = s(e.range),
+            Mut::Range(r) => *r = s(*r),
+            Mut::Let(..) => {}
+        });
         out.range = s(out.range);
         out.header = s(out.header);
         out

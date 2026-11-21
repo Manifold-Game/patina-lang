@@ -336,6 +336,64 @@ struct CheckedBody {
     places: Option<Key>,
 }
 
+/// A body of the mod, as the build holds it: its component, which body, its typed
+/// code and its file.
+type Body = (usize, BodyRef, TypedBody, String);
+
+/// The copies of the mod's generic functions its calls ask for, each in its generic
+/// function's file, and the generic functions reached only through copies, which
+/// are left out [X3; generics per type].
+fn copies_of(
+    components: &[ComponentSig],
+    prelude: &HostPrelude,
+    bodies: &[Body],
+) -> (Vec<Body>, Vec<(usize, usize)>) {
+    use patina_sema::instances;
+    let generic = |c: u16, f: usize| {
+        bodies
+            .iter()
+            .find(|(ci, which, ..)| *ci == usize::from(c) && *which == BodyRef::Fn(f))
+    };
+    let made = instances::all(
+        components,
+        prelude,
+        bodies.iter().map(|(_, _, b, _)| b),
+        &|c, f| generic(c, f).map(|(_, _, b, _)| b),
+    );
+    if made.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let copies: Vec<Body> = made
+        .into_iter()
+        .enumerate()
+        .filter_map(|(k, (r, body))| {
+            let (_, _, _, file) = generic(r.component, r.func)?;
+            Some((
+                usize::from(r.component),
+                BodyRef::Instance(r.func, k),
+                body,
+                file.clone(),
+            ))
+        })
+        .collect();
+    let all: Vec<(u16, Option<usize>, &TypedBody)> = bodies
+        .iter()
+        .map(|(ci, which, b, _)| {
+            let f = match which {
+                BodyRef::Fn(fi) => Some(*fi),
+                _ => None,
+            };
+            (*ci as u16, f, b)
+        })
+        .chain(copies.iter().map(|(ci, _, b, _)| (*ci as u16, None, b)))
+        .collect();
+    let left_out = instances::left_out(components, prelude, &all)
+        .into_iter()
+        .map(|(c, f)| (usize::from(c), f))
+        .collect();
+    (copies, left_out)
+}
+
 /// Whether `d` holds a position that does not move with the body whose text is
 /// `own`: one outside it, or a label, which may point into another file.
 fn points_outside(d: &Diagnostic, own: patina_syntax::TextRange) -> bool {
@@ -1583,7 +1641,9 @@ impl Db {
                     which: match which {
                         BodyRef::Handler(h) => patina_sema::predict::Which::Handler(*h),
                         BodyRef::Fn(f) => patina_sema::predict::Which::Fn(*f),
-                        BodyRef::Upgrade | BodyRef::Getter(_) => patina_sema::predict::Which::Other,
+                        BodyRef::Upgrade | BodyRef::Getter(_) | BodyRef::Instance(..) => {
+                            patina_sema::predict::Which::Other
+                        }
                     },
                     body,
                     file,
@@ -1816,6 +1876,14 @@ impl Db {
             });
             found
         });
+        // A mod's own generic functions: a copy for each struct type its calls give
+        // one, and the function itself left out when nothing calls it as itself
+        // [X3; generics per type]. A mod with none has none.
+        let (copies, left_out) = if diagnostics.iter().any(Diagnostic::is_error) {
+            (Vec::new(), Vec::new())
+        } else {
+            copies_of(&components, &prelude, &bodies)
+        };
         // Each file's line starts, found once.
         let line_starts: Vec<Vec<u32>> = parsed
             .iter()
@@ -1825,7 +1893,10 @@ impl Db {
                     .collect()
             })
             .collect();
-        for (ci, which, body, file) in &bodies {
+        for (ci, which, body, file) in bodies.iter().chain(&copies) {
+            if matches!(which, BodyRef::Fn(fi) if left_out.contains(&(*ci, *fi))) {
+                continue;
+            }
             let file_ix = parsed.iter().position(|(p, ..)| p == file).unwrap_or(0) as u32;
             let (_, text, _) = &parsed[file_ix as usize];
             // The lines lowering names are those of the body's own text. It is

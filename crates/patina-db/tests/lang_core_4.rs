@@ -314,20 +314,137 @@ component Board {
 }
 ";
 
-/// A function of the mod's taking a trait takes any struct offering it, and each
-/// call's trait functions are its struct's (dec:1545-1551): 3 × 3 and 2 × 5.
-#[test]
-fn a_mod_s_generic_function_takes_any_struct_offering_its_trait() {
-    let Some(backend) = backend() else { return };
-    let linked = linked(build(&backend, &[("board.pta", SHAPES)]));
+/// `src`'s `Board.use` run on a scripted host, from a total of 0: the total after.
+fn board_total(linked: &patina_manifold::Linked) -> Vec<u8> {
     let mut h = Scripted::new();
     h.server = true;
     h.parts
         .insert((4, part("board")), Bytes::default().int(0).done());
-    let mut run = Run::new(&linked, h);
+    let mut run = Run::new(linked, h);
     run.dispatch("Board", "use", (4, 40), (5, 50)).unwrap();
-    let after = run.host().parts[&(4, part("board"))].clone();
-    assert_eq!(after, Bytes::default().int(19).done());
+    run.host().parts[&(4, part("board"))].clone()
+}
+
+/// Whether the module has a function of that name.
+fn has(linked: &patina_manifold::Linked, name: &str) -> bool {
+    linked.pir.function(name).is_some()
+}
+
+/// A copy calls its struct's functions directly: it neither decodes a struct from
+/// bytes nor compares a struct's name.
+fn direct(linked: &patina_manifold::Linked, name: &str) {
+    let text = patina_ir::print::function(linked.pir.function(name).unwrap());
+    for not in [patina_ir::DATA_DECODE, patina_ir::runtime::STR_EQ] {
+        assert!(!text.contains(not), "`{name}` calls `{not}`: {text}");
+    }
+}
+
+/// A function of the mod's taking a trait takes any struct offering it, and each
+/// call's trait functions are its struct's (dec:1545-1551): 3 × 3 and 2 × 5. Each
+/// struct type has its copy of the function, whose trait calls are direct
+/// (dec:1543; generics per type); nothing calls the function itself, so it is left
+/// out.
+#[test]
+fn a_mod_s_generic_function_takes_any_struct_offering_its_trait() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("board.pta", SHAPES)]));
+    assert_eq!(board_total(&linked), Bytes::default().int(19).done());
+    for copy in ["Board.add#Square", "Board.add#Rect"] {
+        assert!(has(&linked, copy), "no `{copy}`");
+        direct(&linked, copy);
+    }
+    assert!(
+        !has(&linked, "Board.add"),
+        "the generic function is left out"
+    );
+}
+
+/// A copy's own call of a generic function calls that function's copy, and a local
+/// that only holds the parameter is the struct too: 2 × (9 + 10).
+#[test]
+fn a_copy_calls_copies() {
+    let Some(backend) = backend() else { return };
+    let src = SHAPES
+        .replace(
+            "        total += s.area()\n    }\n",
+            "        let t = s\n        total += t.area()\n    }\n\n    fn twice(s: Shape) {\n        add(s)\n        add(s)\n    }\n",
+        )
+        .replace("        add(Square", "        twice(Square")
+        .replace("        add(Rect", "        twice(Rect");
+    let linked = linked(build(&backend, &[("board.pta", &src)]));
+    assert_eq!(board_total(&linked), Bytes::default().int(38).done());
+    for copy in [
+        "Board.twice#Square",
+        "Board.twice#Rect",
+        "Board.add#Square",
+        "Board.add#Rect",
+    ] {
+        assert!(has(&linked, copy), "no `{copy}`");
+        direct(&linked, copy);
+    }
+    assert!(!has(&linked, "Board.add") && !has(&linked, "Board.twice"));
+}
+
+/// A trait value passed on (a `pub` function's parameter, which other entities call
+/// with bytes) calls the generic function itself, which finds the struct by its
+/// name; a struct calls its copy, and a copy passes its struct on to a copy.
+#[test]
+fn a_trait_value_calls_the_generic_function_itself() {
+    let Some(backend) = backend() else { return };
+    let src = SHAPES
+        .replace(
+            "    on use(by) {",
+            "    pub fn relay(s: Shape) {\n        add(s)\n    }\n\n    on use(by) {",
+        )
+        .replace(
+            "        add(Rect(w: 2, h: 5))",
+            "        relay(Rect(w: 2, h: 5))",
+        );
+    let linked = linked(build(&backend, &[("board.pta", &src)]));
+    assert_eq!(board_total(&linked), Bytes::default().int(19).done());
+    // `relay` is `pub`, and calls `add` with its trait value: both stay.
+    for f in ["Board.relay", "Board.add"] {
+        assert!(has(&linked, f), "no `{f}`");
+    }
+    for copy in ["Board.relay#Rect", "Board.add#Rect", "Board.add#Square"] {
+        assert!(has(&linked, copy), "no `{copy}`");
+        direct(&linked, copy);
+    }
+    assert!(
+        !has(&linked, "Board.relay#Square"),
+        "no call gives it a `Square`"
+    );
+}
+
+/// A host function takes a struct, never a trait value.
+#[test]
+fn a_trait_value_isn_t_passed_to_the_host() {
+    let Some(backend) = backend() else { return };
+    let b = build(
+        &backend,
+        &[(
+            "mover.pta",
+            "pub struct Halt: Motion {
+    fn step(body: Body, input: StepInput) -> Step {
+        return .end(.arrived)
+    }
+}
+
+component Mover {
+    fn go(m: Motion) {
+        entity.motion.start(m)
+    }
+
+    on use(by) {
+        go(Halt())
+    }
+}
+",
+        )],
+    );
+    let (code, message) = first_error(&b);
+    assert_eq!(code, "P0423", "{:#?}", b.diagnostics);
+    assert!(message.contains("not a `Motion` value"), "{message}");
 }
 
 #[test]
