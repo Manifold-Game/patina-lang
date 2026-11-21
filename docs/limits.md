@@ -5,7 +5,8 @@ to, and what a script meets at the engine's limits. As of patina-lang batch L
 (2026-11-21: on batch K's `a34255e`, with criterion 7's language notes, crossmod-1's mods
 working together, blocks-e6's per-state looks, light and loot, and client-team's input,
 HUD values and team changes), against the engine's
-slice on bulk-14 (`cf51a64ea5`) and the base library at `c9614c4`.
+slice on bulk-14 (`cf51a64ea5`) and the base library at `7141be0` (base-lib-3's `c9614c4`
+with base-items' component rebuilt by this compiler).
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
