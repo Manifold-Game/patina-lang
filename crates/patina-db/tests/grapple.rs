@@ -31,7 +31,6 @@ fn read(rel: &str) -> String {
 
 fn assets() -> Assets {
     let mut a = Assets::parse(&read("examples/assets.txt"));
-    engine::add_base_sockets(&mut a);
     patina_manifold::assets::finish(&mut a);
     a
 }
