@@ -209,12 +209,18 @@ fn mods_without_creatures_are_what_main_builds() {
 /// `pub` trait, and its `emit thawed` raises the trait's event too (the engine's E1),
 /// for mods that offer the trait without depending on the belt: `raise-trait`'s import
 /// and the function that calls it, 718 bytes, 520 shipped. Re-set from 27,921 / 20,567.
+///
+/// Engine bulk-17 (`9d6c963cf2`, the wide handler mask, declarations v17): a handler's
+/// entity kinds sit from bit 64, not 32 (`host_kinds_wide`), so a handler mask holding an
+/// entity kind is 32 bits longer as a varint, 4 or 5 bytes by where its highest bit
+/// falls: the towers 5, the coin 4, the same shipped (74,518 / 60,967 and 33,458 / 24,927
+/// before); the other mods' masks hold host kinds only and are as they were.
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (37_693, 28_506)),
     ("patina-belt", (28_639, 21_087)),
     ("patina-grapple", (28_862, 21_917)),
-    ("patina-towers", (74_518, 60_967)),
-    ("patina-coin", (33_458, 24_927)),
+    ("patina-towers", (74_523, 60_972)),
+    ("patina-coin", (33_462, 24_931)),
     ("patina-auction", (55_092, 44_421)),
     ("patina-beltworks", (35_079, 26_619)),
 ];
