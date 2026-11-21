@@ -529,7 +529,6 @@ fn a_live_edit_reaches_the_presser() {
 /// the cue and the recharge and nothing of the block, and learns of the effects as
 /// every other machine does, by replication.
 #[test]
-#[ignore = "engine (ladder-on-base L1): in the server's predicted run, the server block's call to base-vitals' Effects.apply on the presser's own body is answered `missing`"]
 fn a_cast_slows_the_one_it_hits_on_both_machines() {
     let Rig {
         mut server,
@@ -625,7 +624,6 @@ fn a_cast_slows_the_one_it_hits_on_both_machines() {
 /// only. The test mod's staff differs from it (a count, a flag, a trace at
 /// anything), so until here the example's shape was compiled and never run.
 #[test]
-#[ignore = "engine (ladder-on-base L1): in the server's predicted run, the server block's call to base-vitals' Effects.apply on the presser's own body is answered `missing`"]
 fn the_examples_predicted_staff_runs_as_written() {
     let example = std::fs::read_to_string(
         repo().join("examples/scripts/12-frost-staff/frost_staff_predicted.pta"),

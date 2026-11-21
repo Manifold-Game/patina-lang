@@ -51,7 +51,6 @@ const BYTE_GATES: &[(&str, u64, u64, u64)] = &[
 ];
 
 #[test]
-#[ignore = "engine (ladder-on-base L2): the parity stage routes no calls between mods, and the frost staff's predicted press calls base-logic's Cooldown"]
 fn each_example_mod_publishes_with_its_browser_form() {
     let tmp = tempfile::tempdir().unwrap();
     let mut modules = Vec::new();
@@ -251,7 +250,6 @@ fn each_example_mod_publishes_with_its_browser_form() {
 }
 
 #[test]
-#[ignore = "engine (ladder-on-base L2): the parity stage routes no calls between mods, and the grapple's predicted press calls base-logic's Cooldown and base-player's pull"]
 fn a_presser_predicts_and_draws_from_the_published_grapple() {
     let tmp = tempfile::tempdir().unwrap();
     let (_, published, _) = publish(tmp.path(), &EXAMPLES[0]);
@@ -355,7 +353,6 @@ fn a_presser_predicts_and_draws_from_the_published_grapple() {
 /// returned at their aim trace, uncompared, and the frost staff's cast was refused
 /// at its first asset key.)
 #[test]
-#[ignore = "engine (ladder-on-base L2): the parity stage routes no calls between mods, and the frost staff's predicted press calls base-logic's Cooldown"]
 fn every_case_of_the_examples_is_compared_and_runs() {
     let tmp = tempfile::tempdir().unwrap();
     for example in EXAMPLES {
