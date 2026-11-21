@@ -588,9 +588,6 @@ impl HostPrelude {
         {
             return Some("its failure can't cross between mods".into());
         }
-        if f.waits {
-            return Some("it waits".into());
-        }
         if let Some(p) = f.params.iter().find(|p| !self.travels(p.ty)) {
             return Some(format!("`{}` can't cross between mods", p.name));
         }

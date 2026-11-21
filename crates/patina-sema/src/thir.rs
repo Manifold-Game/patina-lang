@@ -251,6 +251,10 @@ pub enum ExprKind {
         qualified: String,
         args: Vec<Expr>,
         fails: Option<Ty>,
+        /// A dependency's function that waits: the call's site, as a wait's name
+        /// (`mod::Component.fn()`), and the caller waits with it as one task
+        /// [X4, M3; crossmod-1 W]. None for any other.
+        waits: Option<String>,
     },
     /// `block.stage`: a property of the block this run is about, by its index in
     /// the block's definition [B2].
@@ -1072,6 +1076,7 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             qualified,
             args,
             fails,
+            waits,
         } => K::RemoteCall {
             entity: entity.clone(),
             component: *component,
@@ -1079,6 +1084,7 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             qualified: qualified.clone(),
             args: args.clone(),
             fails: *fails,
+            waits: waits.clone(),
         },
         K::AmountVar {
             op,

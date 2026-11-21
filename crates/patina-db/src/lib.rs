@@ -149,6 +149,7 @@ fn held(
                     qualified: sig.qualified.clone(),
                     args,
                     fails: None,
+                    waits: None,
                 },
                 ty: Ty::Unit,
                 range,

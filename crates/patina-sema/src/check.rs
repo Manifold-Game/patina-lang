@@ -9075,17 +9075,19 @@ impl Cx<'_> {
                         qualified: f.qualified.clone(),
                         args: Vec::new(),
                         fails: None,
+                        waits: None,
                     },
                     ty: f.ret,
                     range,
                 };
             }
         }
-        // A dependency's function that waits can't be called in this compiler yet
-        // (crossmod-1 W): said once, at the call, which is then no wait of the
-        // caller's.
+        // A dependency's function that waits, started: it would run alongside with
+        // nothing to wait on it, which a call through the host can't do yet
+        // (crossmod-1 W). Said once, at the call.
         if let Some(module) = self.cx.components[ci as usize].foreign.clone()
             && call.is_some()
+            && how.started
             && self.cx.components[ci as usize]
                 .func(&n.text)
                 .is_some_and(|(_, f)| f.waits)
@@ -9095,10 +9097,11 @@ impl Cx<'_> {
                     "P0215",
                     n.range,
                     format!(
-                        "`{}` is `{module}`'s, and another mod can't call it in this compiler: it waits",
+                        "`{}` is `{module}`'s, and starting another mod's function that waits isn't built in this compiler yet",
                         n.text
                     ),
                 )
+                .help("call it where this code may wait: the caller waits with it")
             }));
             return error_expr(range);
         }
@@ -9114,7 +9117,11 @@ impl Cx<'_> {
         else {
             return x;
         };
-        if waits.is_some() {
+        // A dependency's function that waits: the caller waits with it as one task
+        // (`call-waiting`) [X4, M3; crossmod-1 W]. The mod's own, on another
+        // entity, isn't built.
+        let foreign = self.cx.components[ci as usize].foreign.is_some();
+        if waits.is_some() && !foreign {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0804",
@@ -9172,6 +9179,7 @@ impl Cx<'_> {
                 qualified,
                 args,
                 fails,
+                waits: waits.filter(|_| foreign),
             },
             ty: x.ty,
             range,

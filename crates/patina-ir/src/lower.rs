@@ -2737,6 +2737,9 @@ impl Lw<'_> {
             TK::HostCall { missing: None, .. } => self.expr_host_call(e),
             TK::Call {
                 waits: Some(..), ..
+            }
+            | TK::RemoteCall {
+                waits: Some(..), ..
             } => self.expr_call_waits(e),
             TK::Call { .. } => self.expr_call(e),
             TK::RemoteCall { .. } => self.expr_remote_call(e),
@@ -5595,7 +5598,8 @@ impl Lw<'_> {
     }
 
     fn expr_call_waits(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::Call { waits: Some(_), .. } = &e.kind else {
+        let (TK::Call { waits: Some(_), .. } | TK::RemoteCall { waits: Some(_), .. }) = &e.kind
+        else {
             unreachable!("`expr_call_waits` lowers its own kind")
         };
         self.emit(Inst::Trap);
@@ -7074,6 +7078,13 @@ pub mod task_rt {
     pub const TAKE_EVENT: &str = "patina.task.take_event";
     /// `()`: drop the events and the entities listed so far: a race resolved [I4c].
     pub const EVENTS_CLEAR: &str = "patina.task.events_clear";
+    /// `(key i64)`: the pause also waits for the signal of that key: a dependency's
+    /// function that waits answers on it [crossmod-1 W].
+    pub const ON_SIGNAL: &str = "patina.task.on_signal";
+    /// `(key i64) -> (taken i32, ptr i32, len i32)`: whether this resume came of the
+    /// signal of that key, taken so nothing else reads it, and its payload
+    /// [crossmod-1 W].
+    pub const TAKE_SIGNAL: &str = "patina.task.take_signal";
     /// `<EVENT_TAKE><decoder>(ptr i32, len i32) -> (is it i32, values…)`: an
     /// event's record read: whether it is the event (a case of a host event), and
     /// its values' flat values [I4c]. The host backend provides one for each
@@ -8644,6 +8655,9 @@ impl Lw<'_> {
                 waits: Some(..),
                 ..
             } => self.site_call(e),
+            TK::RemoteCall {
+                waits: Some(..), ..
+            } => self.site_remote_wait(e),
             TK::Match { .. } => self.site_match(e),
             _ => self.expr(e),
         }
@@ -8940,6 +8954,106 @@ impl Lw<'_> {
                 results: vec![],
             });
         }
+    }
+
+    /// A call of a dependency's function that waits [X4, M3; crossmod-1 W]: made
+    /// through the host's `call-waiting`, which answers at once or with the signal
+    /// key the result comes on. Then the task pauses on that key, which its frame
+    /// keeps, and the resume reads the result the signal brought.
+    fn site_remote_wait(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::RemoteCall {
+            entity,
+            qualified,
+            args,
+            fails,
+            waits: Some(_),
+            ..
+        } = &e.kind
+        else {
+            unreachable!("`site_remote_wait` lowers its own kind")
+        };
+        let k = self.site_at(e);
+        let key = self
+            .res
+            .as_ref()
+            .and_then(|r| r.hidden.get(&Hidden::CallKey(e.range.start)).copied())
+            .expect("a waiting call keeps its key");
+        let outs: Vec<Local> = flat_result(e.ty, *fails)
+            .into_iter()
+            .map(|t| self.temp(t))
+            .collect();
+        let done = self.temp(ValTy::I32);
+        self.emit(Inst::Set(done, Expr::Op(Operand::I32(0))));
+        let is = self.rs_is(k);
+        // -- resumed: the signal, with the result --
+        self.out.push(Vec::new());
+        self.clear_rs();
+        self.cancel_check();
+        let (taken, ptr, len) = (
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+        );
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::TAKE_SIGNAL.into()),
+            args: vec![Operand::Local(key)],
+            results: vec![taken, ptr, len],
+        });
+        let then = vec![
+            Inst::Call {
+                callee: Callee::Func(crate::remote_answer_entry(qualified)),
+                args: vec![Operand::Local(ptr), Operand::Local(len)],
+                results: outs.clone(),
+            },
+            Inst::Set(done, Expr::Op(Operand::I32(1))),
+        ];
+        self.emit_if(Operand::Local(taken), then, vec![]);
+        let resumed = self.out.pop().expect("the resume");
+        // -- starting: the call --
+        self.out.push(Vec::new());
+        self.plain += 1;
+        let mut flat_args = self.expr(entity);
+        for a in args {
+            flat_args.extend(self.expr(a));
+        }
+        self.plain -= 1;
+        let mut guard_args = vec![Operand::Local(SELF_HANDLE), flat_args[0].clone()];
+        if self.names.framed_guards.contains(qualified) {
+            guard_args.insert(0, Operand::Local(CTX));
+        }
+        let guarded = self.frames_guard(crate::remote_guard(qualified), guard_args);
+        let (waiting, at) = (self.temp(ValTy::I32), self.temp(ValTy::I64));
+        let mut results = vec![waiting, at];
+        results.extend(outs.iter().copied());
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::remote_wait_entry(qualified)),
+            args: flat_args,
+            results,
+        });
+        self.frames_unguard(guarded);
+        self.emit_if(
+            Operand::Local(waiting),
+            vec![Inst::Set(key, Expr::Op(Operand::Local(at)))],
+            vec![Inst::Set(done, Expr::Op(Operand::I32(1)))],
+        );
+        let start = self.out.pop().expect("the start");
+        self.emit_if(is, resumed, start);
+        // -- not answered yet: pause on the key --
+        self.out.push(Vec::new());
+        self.wake_set(Operand::I64(-1), Operand::I32(0));
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::ON_SIGNAL.into()),
+            args: vec![Operand::Local(key)],
+            results: vec![],
+        });
+        self.suspend_at(k);
+        let pause = self.out.pop().expect("the pause");
+        let not_done = self.set(
+            ValTy::I32,
+            Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(done)),
+        );
+        self.emit_if(not_done, pause, vec![]);
+        outs.into_iter().map(Operand::Local).collect()
     }
 
     fn site_call(&mut self, e: &TE) -> Vec<Operand> {

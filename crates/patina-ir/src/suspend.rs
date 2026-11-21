@@ -85,6 +85,9 @@ pub enum Hidden {
     EventDue(u32),
     /// A `wait first`'s event arm `a` about an entity value: its lasting id.
     RaceEventOn(u32, u32),
+    /// A call of a dependency's function that waits: the signal key its result
+    /// comes on [X4, M3; crossmod-1 W].
+    CallKey(u32),
 }
 
 /// The compiler-made values every body has, waiting or not.
@@ -290,7 +293,9 @@ pub fn type_text(names: &Names, ty: Ty) -> String {
 /// argument, or a block of it at any depth.
 fn first_site(e: &Expr) -> Option<TextRange> {
     match &e.kind {
-        ExprKind::Wait(_) | ExprKind::Call { waits: Some(_), .. } => Some(e.range),
+        ExprKind::Wait(_)
+        | ExprKind::Call { waits: Some(_), .. }
+        | ExprKind::RemoteCall { waits: Some(_), .. } => Some(e.range),
         _ => {
             // One answer for both callbacks (an expression, a block).
             let found = std::cell::Cell::new(None);
@@ -368,6 +373,11 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
                 }),
             },
             ExprKind::Call {
+                waits: Some(_),
+                args,
+                ..
+            }
+            | ExprKind::RemoteCall {
                 waits: Some(_),
                 args,
                 ..
@@ -848,6 +858,25 @@ impl Walk<'_> {
                 }
                 self.site(name.clone(), e.range, Vec::new());
             }
+            // A dependency's function that waits: the entity it is called on and
+            // its arguments, then the site, which keeps the key the result comes
+            // on [crossmod-1 W].
+            ExprKind::RemoteCall {
+                entity,
+                waits: Some(name),
+                args,
+                ..
+            } => {
+                self.expr(entity);
+                for x in args {
+                    self.expr(x);
+                }
+                self.site(
+                    name.clone(),
+                    e.range,
+                    vec![Live::Hidden(Hidden::CallKey(e.range.start))],
+                );
+            }
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee);
                 for a in arms {
@@ -920,6 +949,7 @@ impl Walk<'_> {
             ExprKind::Local(_)
                 | ExprKind::Wait(_)
                 | ExprKind::Call { waits: Some(_), .. }
+                | ExprKind::RemoteCall { waits: Some(_), .. }
                 | ExprKind::Match { .. }
                 | ExprKind::If { .. }
                 | ExprKind::OptChain { .. }
@@ -1033,6 +1063,7 @@ pub fn analyze(body: &TypedBody, names: &Names) -> Analysis {
                 Live::Hidden(Hidden::EventOn(_)) => "event:on;".to_string(),
                 Live::Hidden(Hidden::EventDue(_)) => "event:due;".to_string(),
                 Live::Hidden(Hidden::RaceEventOn(_, a)) => format!("race event {a}:on;"),
+                Live::Hidden(Hidden::CallKey(_)) => "call:key;".to_string(),
             };
             h = fnv1a(text.as_bytes(), h);
         }

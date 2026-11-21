@@ -1136,6 +1136,11 @@ impl Backend {
             .functions
             .iter()
             .any(|f| calls(&f.body, patina_ir::lower::task_rt::ON_EVENT));
+        // Code that calls a dependency's function that waits [crossmod-1 W].
+        glue.call_waits = m
+            .functions
+            .iter()
+            .any(|f| calls(&f.body, patina_ir::lower::task_rt::ON_SIGNAL));
         if glue.events && !self.resolved.task_event_waits {
             return Err(
                 "this engine can't wake a paused call on an event (`task_event_waits`, lang-core-3 E1): code that waits for one isn't built against it"
@@ -1474,8 +1479,28 @@ impl Backend {
             let key = |a: u16| glue.amount_key(&format!("#{a}")).unwrap_or_default();
             for c in input.foreign {
                 for f in &c.fns {
+                    // One that waits, where the caller waits with it: its entry and
+                    // the reader of the result its signal brings [crossmod-1 W].
+                    let waits = patina_ir::remote_wait_entry(&f.qualified);
+                    let waited = m.function(&waits).is_none() && calling::calls(&m, &waits);
+                    if waited {
+                        let e = glue.remote_wait_entry(c, f)?;
+                        m.functions.push(e);
+                        m.functions.push(glue.remote_answer_entry(f));
+                        let guard = patina_ir::remote_guard(&f.qualified);
+                        if m.function(&guard).is_none() && calling::calls(&m, &guard) {
+                            m.functions.push(calling::remote_guard_fn(&guard, false));
+                        }
+                    }
                     let entry = patina_ir::remote_entry(&f.qualified);
                     if m.function(&entry).is_some() || !calling::calls(&m, &entry) {
+                        if waited {
+                            function_calls.push((
+                                xcalls::function_id(&f.qualified),
+                                f.qualified.clone(),
+                                xcalls::signature(input.prelude, f, &key),
+                            ));
+                        }
                         continue;
                     }
                     let e = glue.foreign_entry(c, f)?;
@@ -1501,6 +1526,11 @@ impl Backend {
         // One that can fail: its failure is an answer [crossmod-1].
         if calling::calls(&m, xcalls::XCALL_FAILING) {
             let f = glue.xcall_failing_fn(&mut m)?;
+            m.functions.push(f);
+        }
+        // One that waits [crossmod-1 W].
+        if calling::calls(&m, xcalls::CALL_WAITING) {
+            let f = glue.call_waiting_fn(&mut m)?;
             m.functions.push(f);
         }
         if glue.logs_refusals {
@@ -1828,6 +1858,13 @@ impl Backend {
                 .any(|f| races.iter().any(|r| calls(&f.body, r)))
             {
                 for f in glue.race_runtime(state) {
+                    glue::add_once(&mut m, f);
+                }
+            }
+            // Calls of a dependency's function that waits: the signals their
+            // results come on [crossmod-1 W].
+            if glue.call_waits {
+                for f in glue.signal_runtime(state) {
                     glue::add_once(&mut m, f);
                 }
             }
