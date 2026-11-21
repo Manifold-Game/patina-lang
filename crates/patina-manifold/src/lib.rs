@@ -20,6 +20,7 @@ pub mod creature;
 pub mod data_kinds;
 pub mod decls;
 pub mod event_waits;
+pub mod fill;
 pub mod frames;
 pub mod gizmos;
 pub use patina_wasm::ship;
@@ -137,6 +138,9 @@ pub enum BodyRef {
     /// The function the compiler made for a setting or `var` a brain names as a
     /// target, by its place in `patina_sema::brains::target_getters` [H2].
     Getter(usize),
+    /// A copy of generic function `.0` for the struct types a call gives it, the
+    /// mod's `.1`th copy [X3; generics per type].
+    Instance(usize, usize),
 }
 
 /// What a module is linked from.
@@ -450,9 +454,15 @@ fn relay_event(c: &ComponentSig, h: &patina_sema::items::HandlerSig) -> String {
 
 impl Backend {
     /// Whether `h` is a press or a release that is plain server code: one with
-    /// no `predicted`.
-    fn server_press(&self, h: &patina_sema::items::HandlerSig) -> bool {
-        h.predicted.is_none()
+    /// no `predicted`, of a component that isn't client code (whose presses are
+    /// this machine's own [P1, P6; client-team, E2]).
+    fn server_press(
+        &self,
+        c: &patina_sema::items::ComponentSig,
+        h: &patina_sema::items::HandlerSig,
+    ) -> bool {
+        c.client.is_none()
+            && h.predicted.is_none()
             && h.action.is_some()
             && h.script.is_none()
             && (Some(h.event_id) == self.resolved.press_event
@@ -829,7 +839,7 @@ impl Backend {
                     }
                     // A press without `predicted` is server code: its handler
                     // hears the event its relay raises (below).
-                    None if self.server_press(h) => {
+                    None if self.server_press(c, h) => {
                         DispatchEvent::Script(format!("{}:{}", input.key_ns, relay_event(c, h)))
                     }
                     None => continue,
@@ -1150,11 +1160,43 @@ impl Backend {
             .functions
             .iter()
             .any(|f| calls(&f.body, patina_ir::lower::task_rt::ON_EVENT));
+        // A `pub fn` that waits, which another mod's call waits on: its task's state
+        // [crossmod-1 W].
+        glue.serves_waits = input
+            .components
+            .iter()
+            .any(|c| c.fns.iter().any(|f| patina_sema::waiting::served(c, f)));
+        // Code that calls a dependency's function that waits [crossmod-1 W].
+        glue.call_waits = m
+            .functions
+            .iter()
+            .any(|f| calls(&f.body, patina_ir::lower::task_rt::ON_SIGNAL));
         if glue.events && !self.resolved.task_event_waits {
             return Err(
                 "this engine can't wake a paused call on an event (`task_event_waits`, lang-core-3 E1): code that waits for one isn't built against it"
                     .into(),
             );
+        }
+        // Code that waits for a fill [B6; world-fill]: on an engine that fills.
+        glue.fills = m
+            .functions
+            .iter()
+            .any(|f| calls(&f.body, patina_ir::lower::FILL));
+        if glue.fills {
+            if self.bundle.description.features.get("world_fill") != Some(&true) {
+                return Err(
+                    "this engine has no fills a script waits for (`world_fill`, blocks-1 E1): `wait world.fill` isn't built against it"
+                        .into(),
+                );
+            }
+            let area = input
+                .prelude
+                .ty("Area")
+                .map(patina_ir::lower::flat)
+                .ok_or("the prelude has no `Area`")?;
+            let f = glue.fill_fn(&mut m, &area)?;
+            m.functions.push(f);
+            m.functions.push(glue.fill_done_fn());
         }
         let own = format!("{}:", input.key_ns);
         glue.realm_listed = input
@@ -1320,6 +1362,8 @@ impl Backend {
                 let f = glue.me_fn(&mut m)?;
                 m.functions.push(f);
             }
+            // This machine's own input, as client code reads it [P1, D5; client-team].
+            add_input_fns(&mut m, &glue)?;
             for name in client::CAMERA_FNS {
                 if any(&m, name) {
                     let f = glue.camera_fn(&mut m, name)?;
@@ -1484,20 +1528,36 @@ impl Backend {
         // A dependency's function called on another entity goes through the host,
         // by its id, the component's type and its signature [X4; rung 13].
         let mut function_calls: Vec<(u64, String, u64)> = Vec::new();
-        let mut free_calls = false;
-        let mut component_calls = false;
         {
             let key = |a: u16| glue.amount_key(&format!("#{a}")).unwrap_or_default();
             for c in input.foreign {
                 for f in &c.fns {
+                    // One that waits, where the caller waits with it: its entry and
+                    // the reader of the result its signal brings [crossmod-1 W].
+                    let waits = patina_ir::remote_wait_entry(&f.qualified);
+                    let waited = m.function(&waits).is_none() && calling::calls(&m, &waits);
+                    if waited {
+                        let e = glue.remote_wait_entry(c, f)?;
+                        m.functions.push(e);
+                        m.functions.push(glue.remote_answer_entry(f));
+                        let guard = patina_ir::remote_guard(&f.qualified);
+                        if m.function(&guard).is_none() && calling::calls(&m, &guard) {
+                            m.functions.push(calling::remote_guard_fn(&guard, false));
+                        }
+                    }
                     let entry = patina_ir::remote_entry(&f.qualified);
                     if m.function(&entry).is_some() || !calling::calls(&m, &entry) {
+                        if waited {
+                            function_calls.push((
+                                xcalls::function_id(&f.qualified),
+                                f.qualified.clone(),
+                                xcalls::signature(input.prelude, f, &key),
+                            ));
+                        }
                         continue;
                     }
                     let e = glue.foreign_entry(c, f)?;
                     m.functions.push(e);
-                    free_calls |= !c.is_component();
-                    component_calls |= c.is_component();
                     // It may come back into this mod: the run's frames go to the
                     // host around it.
                     let guard = patina_ir::remote_guard(&f.qualified);
@@ -1512,13 +1572,23 @@ impl Backend {
                 }
             }
         }
-        if component_calls {
+        if calling::calls(&m, xcalls::XCALL) {
             let f = glue.xcall_fn(&mut m)?;
             m.functions.push(f);
         }
+        // One that can fail: its failure is an answer [crossmod-1].
+        if calling::calls(&m, xcalls::XCALL_FAILING) {
+            let f = glue.xcall_failing_fn(&mut m)?;
+            m.functions.push(f);
+        }
         // A dependency's `extend` function: a free function's call [K2c; base-lib-4].
-        if free_calls {
+        if calling::calls(&m, xcalls::XFREE) {
             let f = glue.xfree_fn(&mut m)?;
+            m.functions.push(f);
+        }
+        // One that waits [crossmod-1 W].
+        if calling::calls(&m, xcalls::CALL_WAITING) {
+            let f = glue.call_waiting_fn(&mut m)?;
             m.functions.push(f);
         }
         if glue.logs_refusals {
@@ -1583,8 +1653,18 @@ impl Backend {
         let finds_near = searches.iter().any(|(_, s)| *s != calling::Near::No);
         if !method_calls.is_empty() {
             // A wide thing is called by its lasting form, never by a found handle.
-            let f = glue.trait_host_call_fn(&mut m, finds_near && !wide)?;
+            let f = glue.trait_host_call_fn(&mut m, finds_near && !wide, false)?;
             m.functions.push(f);
+            // A trait's function that can fail answers its failure marked, through
+            // a host call of its own: only a mod that calls one has it [crossmod-1].
+            if thunks.iter().any(|th| {
+                input.prelude.traits[th.t as usize].fns[th.method]
+                    .fails
+                    .is_some()
+            }) {
+                let f = glue.trait_host_call_fn(&mut m, finds_near && !wide, true)?;
+                m.functions.push(f);
+            }
         }
         for th in &thunks {
             let f = if wide {
@@ -1836,6 +1916,29 @@ impl Backend {
                 .any(|f| races.iter().any(|r| calls(&f.body, r)))
             {
                 for f in glue.race_runtime(state) {
+                    glue::add_once(&mut m, f);
+                }
+            }
+            // The end of a task that answers another mod's waiting call, and the
+            // host's end of it [crossmod-1 W].
+            for c in input.components {
+                for f in c.fns.iter().filter(|f| patina_sema::waiting::served(c, f)) {
+                    let name = patina_sema::waiting::finish_entry(&f.qualified);
+                    if m.function(&name).is_none() && calling::calls(&m, &name) {
+                        m.functions.push(glue.finish_entry(f));
+                    }
+                }
+            }
+            if calling::calls(&m, xcalls::FINISH_WAITING)
+                && m.function(xcalls::FINISH_WAITING).is_none()
+            {
+                let f = glue.finish_waiting_fn(&mut m, state)?;
+                m.functions.push(f);
+            }
+            // Calls of a dependency's function that waits: the signals their
+            // results come on [crossmod-1 W].
+            if glue.call_waits {
+                for f in glue.signal_runtime(state) {
                     glue::add_once(&mut m, f);
                 }
             }
@@ -2482,7 +2585,7 @@ impl Backend {
         let mut relays: Vec<(usize, usize, patina_sema::items::HandlerSig)> = Vec::new();
         for (ci, c) in input.components.iter().enumerate() {
             for (hi, h) in c.handlers.iter().enumerate() {
-                if !self.server_press(h) || !labels.contains_key(&(ci, BodyRef::Handler(hi))) {
+                if !self.server_press(c, h) || !labels.contains_key(&(ci, BodyRef::Handler(hi))) {
                     continue;
                 }
                 let mut sig = h.clone();
@@ -2767,6 +2870,9 @@ impl Backend {
             reach(input.components, c)
         });
         let mut offer_entries: Vec<(u64, String)> = Vec::new();
+        // The entries of functions that can fail, which answer a failure marked
+        // ([`xcalls::FAILED_BIT`]) [crossmod-1].
+        let mut failing_entries: std::collections::BTreeSet<String> = Default::default();
         let mut block_offer_entries: Vec<(u64, String)> = Vec::new();
         let mut offer_decls: Vec<decls::OfferDecl> = Vec::new();
         let part_id =
@@ -2787,8 +2893,26 @@ impl Backend {
                 });
             }
         }
-        // A block type's offers are under its offer id [E7].
+        // A block type's offers are under its offer id [E7]; a glue mod's, under the
+        // dependency's component type it names [crossmod-1 G].
         let offer_id = |c: &ComponentSig| -> Result<u64, String> {
+            if let Some(patina_sema::Ty::Remote(ci)) = c.holder.self_ty()
+                && patina_sema::items::is_glue(c)
+            {
+                // The whole mod's index: the dependencies' components come after
+                // the mod's own.
+                let dep = usize::from(ci)
+                    .checked_sub(input.components.len())
+                    .and_then(|i| input.foreign.get(i))
+                    .ok_or_else(|| format!("`{}` names no dependency's component", c.name))?;
+                let module = dep.foreign.as_deref().unwrap_or_default();
+                let ns = input
+                    .prelude
+                    .key_namespaces
+                    .get(module)
+                    .map_or(module, String::as_str);
+                return Ok(xcalls::component_type(ns, &dep.name));
+            }
             if !c.is_block() {
                 return Ok(part_id(c));
             }
@@ -2799,7 +2923,7 @@ impl Backend {
         for c in input
             .components
             .iter()
-            .filter(|c| c.is_component() || c.is_block())
+            .filter(|c| c.is_component() || c.is_block() || patina_sema::items::is_glue(c))
         {
             for &(t, _) in &c.offers {
                 if offers::crosses(input.prelude, t) {
@@ -2832,17 +2956,29 @@ impl Backend {
                 let f = glue.block_offer_entry(&mut m, o, input.prelude, &frames)?;
                 block_offer_entries.push((id, f.name.clone()));
                 f
+            } else if patina_sema::items::is_glue(o.comp) {
+                let f = glue.glue_offer_entry(&mut m, o, input.prelude)?;
+                offer_entries.push((id, f.name.clone()));
+                f
             } else {
                 let f = glue.offer_entry(&mut m, &frames, o, input.prelude, access)?;
                 offer_entries.push((id, f.name.clone()));
                 f
             };
+            // One that can fail answers its failure marked [crossmod-1].
+            if tf.fails.is_some() && !o.comp.is_block() {
+                failing_entries.insert(f.name.clone());
+            }
             m.functions.push(f);
             // What it declares it reads and writes: the parts its entry loads and
             // writes back, when its code stays on its own entity; every part of
             // the mod when it can reach further (the host stages for the run what
             // its declaration says, and a read outside it fails).
             let (reads, writes) = match access {
+                // A glue mod's function holds nothing of its own on the entity: what
+                // it does to the dependency's component goes through the host, under
+                // that mod's own declarations [crossmod-1 G].
+                _ if patina_sema::items::is_glue(o.comp) => (Vec::new(), Vec::new()),
                 Some(a) if !a.reaches && !a.everything => {
                     let touch = frames::Touch::of(&frames, a);
                     let (mut reads, mut writes) = (Vec::new(), Vec::new());
@@ -2900,6 +3036,9 @@ impl Backend {
                     let access = input.access.get(&(ci, BodyRef::Fn(fi)));
                     let creach = reach(input.components, ci);
                     let e = glue.component_fn_entry(&mut m, &frames, &creach, f, access)?;
+                    if f.fails.is_some() {
+                        failing_entries.insert(e.name.clone());
+                    }
                     offer_entries.push((id, e.name.clone()));
                     m.functions.push(e);
                     let (reads, writes) = match access {
@@ -2968,6 +3107,11 @@ impl Backend {
                     });
                 }
             }
+        }
+        // A `pub fn` that waits hands its task to the host [crossmod-1 W].
+        if calling::calls(&m, xcalls::WAIT_IN) && m.function(xcalls::WAIT_IN).is_none() {
+            let f = glue.wait_in_fn(&mut m)?;
+            m.functions.push(f);
         }
         // A creature's hooks [H2 to H5]: each an entry the engine calls through
         // `plugin-calls`, declared with what it reads and writes (E1).
@@ -3154,6 +3298,80 @@ impl Backend {
                 scope: None,
             });
         }
+        // Client code's presses and releases, this machine's own, once per input
+        // tick [P1, P6; client-team, E2].
+        let press_runs: Vec<client::PressRun<'_>> = input
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.client.is_some() && c.foreign.is_none() && c.is_component())
+            .flat_map(|(ci, c)| c.handlers.iter().map(move |h| (ci, h)))
+            .filter_map(|(ci, h)| {
+                let press = Some(h.event_id) == self.resolved.press_event;
+                let release = Some(h.event_id) == self.resolved.release_event;
+                let key = h.action.clone()?;
+                (press || release).then(|| client::PressRun {
+                    component: ci,
+                    handler: h,
+                    reach: reach(input.components, ci),
+                    key,
+                    release,
+                })
+            })
+            .collect();
+        if !press_runs.is_empty() {
+            if !self
+                .bundle
+                .description
+                .features
+                .get("action_states")
+                .copied()
+                .unwrap_or(false)
+            {
+                return Err(
+                    "this engine publishes no action states to client code (`action_states`, items-screens-1's E2): client code's `on press` isn't built against it"
+                        .into(),
+                );
+            }
+            let sys = glue.input_system(&mut m, &press_runs, &frames)?;
+            client_fns.push(sys.name.clone());
+            m.functions.push(sys);
+            add_input_fns(&mut m, &glue)?;
+            let mut read: Vec<u64> = Vec::new();
+            for r in &press_runs {
+                for &c in &r.reach {
+                    for p in &frames[c].parts {
+                        if decls::part_replicates(&input.components[c], p, &replicated)
+                            || decls::client_vars_part(&input.components[c], p)
+                        {
+                            read.push(type_id(&p.key(input.key_ns)));
+                        }
+                    }
+                }
+            }
+            read.sort_unstable();
+            read.dedup();
+            let mut writes: Vec<u64> = press_runs
+                .iter()
+                .flat_map(|r| {
+                    let c = &input.components[r.component];
+                    frames[r.component]
+                        .parts
+                        .iter()
+                        .filter(move |p| decls::client_vars_part(c, p))
+                        .map(|p| type_id(&p.key(input.key_ns)))
+                })
+                .collect();
+            writes.sort_unstable();
+            writes.dedup();
+            client_systems.push(SystemDecl {
+                name: client::SYSTEM_INPUT.into(),
+                read_set: client_resources(&m, &glue)?,
+                write_set: vec![],
+                components: read,
+                writes,
+            });
+        }
         if !frame_runs.is_empty() {
             if !self
                 .bundle
@@ -3233,6 +3451,7 @@ impl Backend {
                 &pred_entries,
                 &motion_entries,
                 &offer_entries,
+                &failing_entries,
                 &hook_entries,
             )?;
         }
@@ -3469,5 +3688,39 @@ fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<
     if client::CAMERA_FNS.iter().any(|f| m.function(f).is_some()) {
         ids.push(glue.camera_view()?);
     }
+    // This machine's input: whose body, the action catalog and the tick's states
+    // [P1, D5; client-team].
+    if m.function(client::INPUT_HANDLE).is_some() {
+        let me = glue.local_player()?;
+        if !ids.contains(&me) {
+            ids.push(me);
+        }
+        ids.push(glue.client_resource("action_catalog")?);
+        ids.push(glue.client_resource("action_states")?);
+    }
     Ok(ids)
+}
+
+/// The input functions the module's calls make, each once: client code's `held`
+/// and `value`, and what they and the press system call [P1, D5; client-team].
+fn add_input_fns(m: &mut patina_ir::Module, glue: &glue::Glue<'_>) -> Result<(), String> {
+    let called = |m: &patina_ir::Module, name: &str| {
+        m.function(name).is_none() && m.functions.iter().any(|f| calls(&f.body, name))
+    };
+    if called(m, client::INPUT_HELD) {
+        m.functions.push(glue.input_held_fn());
+    }
+    if called(m, client::INPUT_VALUE) {
+        let f = glue.input_value_fn(m)?;
+        m.functions.push(f);
+    }
+    if called(m, client::INPUT_STATE) {
+        let f = glue.input_state_fn(m)?;
+        m.functions.push(f);
+    }
+    if called(m, client::INPUT_HANDLE) {
+        let f = glue.input_handle_fn(m)?;
+        m.functions.push(f);
+    }
+    Ok(())
 }

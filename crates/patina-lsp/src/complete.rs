@@ -46,6 +46,7 @@ pub mod kind {
     pub const VARIABLE: u8 = 6;
     pub const CLASS: u8 = 7;
     pub const INTERFACE: u8 = 8;
+    pub const MODULE: u8 = 9;
     pub const PROPERTY: u8 = 10;
     pub const VALUE: u8 = 12;
     pub const ENUM: u8 = 13;
@@ -92,6 +93,8 @@ pub enum Context {
     Asset { from: u32 },
     /// `on us`: an event a handler can hear.
     Event { from: u32 },
+    /// `if mod be`: one of the mod's dependencies [X5; crossmod-1 O].
+    Dependency { from: u32 },
     /// `na`: a name in scope.
     Name { from: u32 },
 }
@@ -205,7 +208,38 @@ pub fn context(text: &str, offset: u32) -> Option<Context> {
     if text[line..from].trim() == "on" {
         return Some(Context::Event { from: from as u32 });
     }
+    // `if mod ` (an `else if mod ` too): the word after `mod`.
+    let before = text[line..from].trim_end();
+    if from > line
+        && b[from - 1].is_ascii_whitespace()
+        && before.ends_with("mod")
+        && before.strip_suffix("mod").is_some_and(|r| {
+            let head = r.trim_end();
+            r.ends_with(char::is_whitespace) && (head.trim_start() == "if" || head.ends_with(" if"))
+        })
+    {
+        return Some(Context::Dependency { from: from as u32 });
+    }
     Some(Context::Name { from: from as u32 })
+}
+
+/// What `if mod` may name: each dependency under `[deps]`, an optional one first, as
+/// written in a script (`-` as `_`) [X5; crossmod-1 O]. A required one is offered too,
+/// saying its block always runs (P0623).
+pub fn dependencies(a: &Analysis) -> Vec<Item> {
+    let p = &a.prelude;
+    let mut deps: Vec<&String> = p.deps.iter().collect();
+    deps.sort_by_key(|d| (!p.optional.contains(*d), (*d).clone()));
+    deps.into_iter()
+        .map(|d| {
+            let detail = if p.optional.contains(d) {
+                format!("optional dependency `{d}`")
+            } else {
+                format!("required dependency `{d}`: always loaded, so its block always runs")
+            };
+            Item::new(d.replace('-', "_"), kind::MODULE, detail)
+        })
+        .collect()
 }
 
 /// Whether `at` is inside a `//` comment or a string literal's text on its line. The
@@ -420,8 +454,12 @@ fn fns_of(a: &Analysis, c: &ComponentSig, out: &mut Vec<Item>) {
     let cx = a.names();
     for f in c.fns.iter().filter(|f| nav::written(f)) {
         out.push(
-            Item::new(f.name.clone(), kind::METHOD, nav::fn_sig(c, f, &cx))
-                .doc(nav::fn_doc(a, c, f)),
+            Item::new(
+                f.name.clone(),
+                kind::METHOD,
+                nav::fn_sig(&a.prelude, c, f, &cx),
+            )
+            .doc(nav::fn_doc(a, c, f)),
         );
     }
 }
@@ -745,12 +783,26 @@ pub fn matched_type(a: &Analysis, rel: &str, offset: u32) -> Option<Ty> {
                 && holds(e.range, offset)
                 && best.is_none_or(|(l, _)| e.range.len() < l)
             {
-                best = Some((e.range.len(), scrutinee.ty));
+                best = Some((e.range.len(), arms_type(a, scrutinee)));
             }
             true
         });
     }
     best.map(|(_, t)| t)
+}
+
+/// The type a `match`'s `.case` arms name: what the matched call fails with, when it
+/// can fail (its success is an arm of its own, `n: int => …`), else the matched
+/// value's type [A1; world-fill's `wait world.fill(…)`].
+pub(crate) fn arms_type(a: &Analysis, scrutinee: &patina_sema::thir::Expr) -> Ty {
+    use patina_sema::thir::{ExprKind, WaitKind};
+    let fails = match &scrutinee.kind {
+        ExprKind::Call { fails, .. } | ExprKind::RemoteCall { fails, .. } => *fails,
+        ExprKind::HostCall { binding, .. } => a.prelude.binding(*binding).and_then(|m| m.fails),
+        ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)) => a.prelude.ty("FillError"),
+        _ => None,
+    };
+    fails.unwrap_or(scrutinee.ty)
 }
 
 /// The type of the local [`PROBE`] in the file `rel` of a speculative check.
@@ -1004,13 +1056,24 @@ fn str_sig(cx: &dyn Names, op: StrOp) -> Sig {
 
 fn fn_sig(a: &Analysis, c: &ComponentSig, f: &patina_sema::FnSig) -> Sig {
     let cx = a.names();
-    sig_of(
+    let tail = ret_tail(&cx, f.ret, f.fails);
+    let mut sig = sig_of(
         &cx,
         format!("fn {}.{}", c.name, f.name),
         f.params.iter().map(|p| (p.name.clone(), p.ty)).collect(),
-        ret_tail(&cx, f.ret, f.fails),
+        tail.clone(),
         nav::fn_doc(a, c, f),
-    )
+    );
+    // A parameter with a default is said with it, as a host member's is: a call may
+    // leave it out [base-lib-3].
+    if f.params.iter().any(|p| p.default.is_some()) {
+        for (p, sp) in f.params.iter().zip(sig.params.iter_mut()) {
+            sp.2 = nav::fn_param(&a.prelude, p, std::mem::take(&mut sp.2));
+        }
+        let texts: Vec<&str> = sig.params.iter().map(|p| p.2.as_str()).collect();
+        sig.label = format!("fn {}.{}({}){tail}", c.name, f.name, texts.join(", "));
+    }
+    sig
 }
 
 /// The function `name` called on no value, at `offset` of `rel`: the component's own,
@@ -1123,6 +1186,16 @@ mod tests {
         );
         assert_eq!(ctx("    give(@base:wh|"), Some(Context::Asset { from: 10 }));
         assert_eq!(ctx("    on us|"), Some(Context::Event { from: 7 }));
+        assert_eq!(
+            ctx("        if mod pu|"),
+            Some(Context::Dependency { from: 15 })
+        );
+        assert_eq!(
+            ctx("    } else if mod |"),
+            Some(Context::Dependency { from: 18 })
+        );
+        assert_eq!(ctx("    if mod|"), Some(Context::Name { from: 7 }));
+        assert_eq!(ctx("    if modx|"), Some(Context::Name { from: 7 }));
         assert_eq!(ctx("    let n = co|"), Some(Context::Name { from: 12 }));
         assert_eq!(ctx("    // player.|"), None);
         assert_eq!(ctx("    tell(\"a.|"), None);

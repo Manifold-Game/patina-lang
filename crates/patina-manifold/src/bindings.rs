@@ -291,6 +291,21 @@ pub enum Lowering {
     /// `player.team(kind)`: the engine's `teams.team-of`, the team's lasting id or
     /// 0 [M6; rung 13].
     TeamOf,
+    /// `player.teams(kind)`: the engine's `teams.teams-of-kind` [M6; client-team].
+    TeamsOfKind,
+    /// `team.join(p)`, `team.leave(p)`, `team.disband()`: the engine's drafted team
+    /// changes, which a run reads back at once [M6; client-team].
+    TeamJoin,
+    TeamLeave,
+    TeamDisband,
+    /// `input.held(@a)` (`value` false) and `input.value(@a)`: in server and
+    /// predicted code the body's played input, `entity.input-held`/`input-value`
+    /// (`func`); in client code this machine's action states
+    /// (`manifold:action_states_view`) [P1, D5; client-team].
+    Input {
+        value: bool,
+        func: (String, String),
+    },
     /// `player.realm`: the carrier of the player's realm, as an entity [O8].
     PlayerRealm,
     /// `entity.players`: a team's members (`teams.members`), or the connected
@@ -620,7 +635,11 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:stack.count"
         | "guest:player.id"
         | "guest:block.position"
-        | "guest:entity.pending" => true,
+        | "guest:entity.pending"
+        | "guest:input"
+        | "guest:player.input" => true,
+        "guest:input.held" => read_mode("manifold:entity/entity#input-held"),
+        "guest:input.value" => read_mode("manifold:entity/entity#input-value"),
         "guest:players.count" => read_mode("manifold:entity/entity#players-in"),
         "guest:position" | "guest:placed.position" | "guest:owner" | "guest:player.online" => {
             read_mode("manifold:entity/entity#read-entities")
@@ -930,6 +949,10 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some(t) if ClientMember::of_target(t).is_some() => true,
             // A screen client code opens or closes on its own machine [P6].
             Some("guest:screen.open" | "guest:screen.close") => true,
+            // This machine's own input [P1, D5; client-team].
+            Some(
+                "guest:input" | "guest:player.input" | "guest:input.held" | "guest:input.value",
+            ) => true,
             Some("guest:world.random_offset") => false,
             Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => true,
             Some(t) if t.starts_with("guest:") => false,
@@ -955,8 +978,17 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:hit.distance"
                 | "guest:model"
                 | "guest:motion"
-                | "guest:part",
+                | "guest:part"
+                | "guest:input"
+                | "guest:player.input",
             ) => Predicted::Read,
+            // The presser's own body's input, as both machines played it.
+            Some("guest:input.held") => d
+                .predicted_of("manifold:entity/entity#input-held")
+                .map_or(Predicted::Server, class),
+            Some("guest:input.value") => d
+                .predicted_of("manifold:entity/entity#input-value")
+                .map_or(Predicted::Server, class),
             Some(t)
                 if patina_ir::lower::Pure::of_target(t).is_some()
                     && t != "guest:world.random_offset" =>
@@ -1065,6 +1097,21 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:owner") => Lowering::Owner,
             Some("guest:world.carrier") => Lowering::WorldCarrier,
             Some("Player.team_of") => Lowering::TeamOf,
+            Some("Player.teams_of_kind") => Lowering::TeamsOfKind,
+            Some("Team.join") => Lowering::TeamJoin,
+            Some("Team.leave") => Lowering::TeamLeave,
+            Some("Team.disband") => Lowering::TeamDisband,
+            // An entity's input is the entity; a player's, their body [client-team].
+            Some("guest:input") => Lowering::Model,
+            Some("guest:player.input") => Lowering::Inventory,
+            Some("guest:input.held") => Lowering::Input {
+                value: false,
+                func: member_fn("Entity", "input_held")?,
+            },
+            Some("guest:input.value") => Lowering::Input {
+                value: true,
+                func: member_fn("Entity", "input_value")?,
+            },
             Some("guest:player.realm") => Lowering::PlayerRealm,
             Some("guest:entity.players") => Lowering::EntityPlayers,
             // A follower is the entity that has it.
@@ -1099,6 +1146,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:player.receive") => Lowering::PlayerReceive,
             Some("guest:stack.burn") => Lowering::StackBurn,
             Some("guest:loot.roll") => Lowering::LootRoll,
+            // Only waited (`wait world.fill(…)`): the wait's site calls it [world-fill].
+            Some("guest:world.fill") => Lowering::Lowered,
             Some("guest:model") => Lowering::Model,
             Some("guest:part") => Lowering::Part,
             Some("Inventory.count") => Lowering::InventoryHas {

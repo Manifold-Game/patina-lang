@@ -20,6 +20,10 @@ item base:bread
 item game:moon_lantern
 item game:wheat
 
+# Loot tables: what a grown nightbloom's break rolls (06-crops' definition, a state's
+# `loot`) [blocks E6].
+loot_table game:nightbloom_ripe
+
 # Sounds
 sound base:door_creak
 sound base:coin_pickup
@@ -66,6 +70,9 @@ prefab frostcraft:ice_golem
 # Input actions
 action game:grapple
 action game:cast
+
+# Sockets
+socket base:hand_r
 
 # Animation plays, by their name in a creature's graph [rung 12]
 animation game:magpie_tuck

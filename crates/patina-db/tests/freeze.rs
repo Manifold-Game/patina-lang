@@ -520,22 +520,16 @@ trait Calm { }
         .iter()
         .map(|e| (e.code, seen(&db, e).0, seen(&db, e).1, e.message.clone()))
         .collect();
+    // A component offers a trait's function that can fail (crossmod-1): only the
+    // second offer of `Calm` is refused.
     assert_eq!(
         got,
-        [
-            (
-                "P0439",
-                3,
-                "Risky".to_string(),
-                "A trait's function that can fail isn't built in this compiler yet.".to_string()
-            ),
-            (
-                "P0402",
-                7,
-                "Calm".to_string(),
-                "`Twice` already offers `Calm`".to_string()
-            ),
-        ]
+        [(
+            "P0402",
+            7,
+            "Calm".to_string(),
+            "`Twice` already offers `Calm`".to_string()
+        ),]
     );
 }
 

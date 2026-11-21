@@ -12,7 +12,8 @@
 //!   groups of the page whose `pub` surfaces it is built against.
 //!   ```` ```ron ````, ```` ```text ```` and ```` ```toml ```` blocks are checked only as
 //!   files of a group (`mod=`); a group's `mod.toml` gives its permissions, which its
-//!   calls are held against (P0445).
+//!   calls are held against (P0445), whether it is a contract mod (P0448), and which
+//!   of its dependencies are `optional = true` (P0621 to P0624).
 //! - **Every error code is in the catalogue.** The codes the compiler's sources raise
 //!   and the codes `docs/reference/errors/` explains are the same set, and the
 //!   catalogue's index (`docs/reference/errors/README.md`) is generated from both:
@@ -179,9 +180,28 @@ fn build(backend: &Arc<Backend>, ex: &Example, deps: Vec<Interface>) -> Db {
                 .unwrap_or_else(|| panic!("`{path}` is not a block's definition"));
             known.add_block(def);
         } else if path == "mod.toml" {
-            // The mod's own: its permissions, held against its calls (P0445).
+            // The mod's own: its permissions, held against its calls (P0445), and
+            // whether it is a contract mod (P0448).
             db.set_uses(patina_manifold::package::uses_of_mod_toml(text));
             db.set_manifest(Some(text.clone()));
+            db.set_contract(text.lines().any(|l| {
+                l.split('#').next().unwrap_or("").replace(' ', "") == "kind=\"contract\""
+            }));
+            // Its dependencies marked `optional = true` (P0621 to P0624).
+            let mut section = "";
+            let mut optional = std::collections::BTreeSet::new();
+            for line in text.lines() {
+                let l = line.split('#').next().unwrap_or("").trim();
+                if l.starts_with('[') {
+                    section = l;
+                } else if section == "[deps]"
+                    && let Some((id, v)) = l.split_once('=')
+                    && v.replace(' ', "").contains("optional=true")
+                {
+                    optional.insert(id.trim().trim_matches('"').to_string());
+                }
+            }
+            db.set_optional_deps(optional);
         } else if path == ".patina/shapes.txt" {
             // Given to the build ([`ledger_of`]).
         } else if path == "assets.txt" {

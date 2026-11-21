@@ -7,7 +7,8 @@
 //! And each `pub` component's `pub` functions, as signatures without bodies, each
 //! marked `// computes only` when it and everything it calls changes nothing
 //! [H3]: what a dependent's brain file may name as `Script("mod:name")`, checked
-//! there by its shape and that verdict [H2, X4].
+//! there by its shape and that verdict [H2, X4]; and `// waits` when it waits, so a
+//! dependent's call knows it must wait with it [M3].
 //! A dependent reads this text as one more file whose types are in scope
 //! ([`crate::prelude::declare_types_from`]); it never sees the dependency's trees,
 //! bodies or private items. Today the text is made from the dependency's scripts
@@ -16,10 +17,42 @@
 
 use std::collections::BTreeSet;
 
-use patina_syntax::{SyntaxNode, ast};
+use patina_syntax::{SyntaxNode, SyntaxToken, ast};
 
 /// How the surface marks a function that computes only [H3].
 pub const COMPUTES_ONLY: &str = "// computes only";
+
+/// How the surface marks a function that waits, which a dependent's call must wait
+/// for with it [M3, X4].
+pub const WAITS: &str = "// waits";
+
+/// The functions of `text` (a surface) whose line carries `mark`, by component and
+/// function name: how a dependent reads [`WAITS`] and [`COMPUTES_ONLY`] back.
+pub fn marked(text: &str, mark: &str) -> BTreeSet<(String, String)> {
+    let mut out = BTreeSet::new();
+    let mut component: Option<String> = None;
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("pub component ") {
+            component = rest
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()
+                .map(str::to_string);
+            continue;
+        }
+        if t == "}" {
+            component = None;
+            continue;
+        }
+        if let (Some(c), Some(rest)) = (&component, t.strip_prefix("pub fn "))
+            && t.contains(mark)
+            && let Some(name) = rest.split('(').next()
+        {
+            out.insert((c.clone(), name.trim().to_string()));
+        }
+    }
+    out
+}
 
 /// The `pub` surface of the mod `module`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -33,7 +66,38 @@ pub struct Interface {
     pub namespace: Option<String>,
 }
 
+/// The custom section a built component carries its mod's surface in, so a dependent
+/// builds against the component when the folder has no scripts [X6; crossmod-1 P].
+pub const SECTION: &str = "patina:interface";
+
+/// The first line of [`SECTION`]'s text, then the namespace (`-` for none).
+const SECTION_HEADER: &str = "patina-interface 1";
+
 impl Interface {
+    /// This surface as [`SECTION`] holds it: a header with its namespace, then the
+    /// text.
+    pub fn to_section(&self) -> Vec<u8> {
+        format!(
+            "{SECTION_HEADER} {}\n{}",
+            self.namespace.as_deref().unwrap_or("-"),
+            self.text
+        )
+        .into_bytes()
+    }
+
+    /// The surface of `module` from what [`SECTION`] holds; `None` for a section of
+    /// another version.
+    pub fn from_section(module: &str, data: &[u8]) -> Option<Interface> {
+        let text = std::str::from_utf8(data).ok()?;
+        let (head, rest) = text.split_once('\n')?;
+        let namespace = head.strip_prefix(SECTION_HEADER)?.trim();
+        Some(Interface {
+            module: module.to_string(),
+            text: rest.to_string(),
+            namespace: (namespace != "-").then(|| namespace.to_string()),
+        })
+    }
+
     /// The surface of a mod that declares nothing `pub` (a data pack, say).
     pub fn empty(module: &str) -> Interface {
         Interface {
@@ -65,8 +129,9 @@ impl Interface {
         module: &str,
         files: &[(&str, &str, &SyntaxNode)],
         computes: &BTreeSet<(String, String)>,
+        waits: &BTreeSet<(String, String)>,
     ) -> Interface {
-        Self::of_marked(module, files, computes, &std::collections::BTreeMap::new())
+        Self::of_marked(module, files, computes, waits, &std::collections::BTreeMap::new())
     }
 
     /// [`Interface::of`], with each function predicted code in another mod may call
@@ -76,9 +141,18 @@ impl Interface {
         module: &str,
         files: &[(&str, &str, &SyntaxNode)],
         computes: &BTreeSet<(String, String)>,
+        waits: &BTreeSet<(String, String)>,
         predictable: &std::collections::BTreeMap<(String, String), crate::items::Predictable>,
     ) -> Interface {
         let mut text = String::new();
+        // The mod's own traits that aren't `pub`: a dependent can't name them, so a
+        // component's offer of one stays off its surface.
+        let private_traits: BTreeSet<String> = files
+            .iter()
+            .filter_map(|(_, _, tree)| ast::SourceFile::cast(tree))
+            .flat_map(|sf| sf.traits().filter(|t| !t.is_pub()).collect::<Vec<_>>())
+            .filter_map(|t| t.name().map(|n| n.text.clone()))
+            .collect();
         for (_, src, tree) in files {
             let Some(sf) = ast::SourceFile::cast(tree) else {
                 continue;
@@ -101,7 +175,7 @@ impl Interface {
                 let Some(name) = s.name() else { continue };
                 // Its fields, with their defaults. What it offers and its
                 // functions are code, which stays with its mod.
-                let mut item = format!("pub struct {} {{\n", name.text);
+                let mut item = format!("{}pub struct {} {{\n", deprecated(s.syntax()), name.text);
                 for f in s.fields() {
                     item.push_str("    ");
                     item.push_str(slice(f.syntax()));
@@ -116,7 +190,7 @@ impl Interface {
             // component with neither is still on the surface: a dependent names it
             // (`with Hinge`) [K2e, K2b; base-lib-1].
             for c in sf.components() {
-                let is_pub = c.syntax().tokens().next().is_some_and(|t| t.text == "pub");
+                let is_pub = c.is_pub();
                 let Some(name) = c.name().filter(|_| is_pub && c.client().is_none()) else {
                     continue;
                 };
@@ -157,7 +231,12 @@ impl Interface {
                         slice(n).split_whitespace().collect::<Vec<_>>().join(" ")
                     };
                     let params: Vec<String> = f.params().map(|p| one_line(p.syntax())).collect();
-                    fns.push_str(&format!("    pub fn {}({})", fname.text, params.join(", ")));
+                    fns.push_str(&format!(
+                        "    {}pub fn {}({})",
+                        deprecated(f.syntax()),
+                        fname.text,
+                        params.join(", ")
+                    ));
                     if let Some(r) = f.ret() {
                         fns.push_str(&format!(" -> {}", one_line(r.syntax())));
                     }
@@ -168,12 +247,33 @@ impl Interface {
                         fns.push(' ');
                         fns.push_str(COMPUTES_ONLY);
                     }
+                    if waits.contains(&(name.text.clone(), fname.text.clone())) {
+                        fns.push(' ');
+                        fns.push_str(WAITS);
+                    }
                     fns.push_str(&format!("{{PREDICTABLE:{}:{}}}", name.text, fname.text));
                     fns.push('\n');
                 }
+                // The `pub` traits it offers: a dependent hears their events on it
+                // through `needs` (`on belt.thawed`) [X3].
+                let traits: Vec<&str> = c
+                    .traits()
+                    .into_iter()
+                    .map(|t| t.text.as_str())
+                    .filter(|t| !private_traits.contains(*t))
+                    .collect();
+                let offers = if traits.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", traits.join(", "))
+                };
                 items.push((
                     c.range().start,
-                    format!("pub component {} {{\n{fns}}}", name.text),
+                    format!(
+                        "{}pub component {}{offers} {{\n{fns}}}",
+                        deprecated(c.syntax()),
+                        name.text
+                    ),
                 ));
             }
             // An `extend` block's `pub` functions, as signatures: a dependent calls
@@ -286,4 +386,226 @@ pub fn predictable_mark(text: &str, holder: &str, fname: &str) -> crate::items::
         }
     }
     crate::items::Predictable::No
+/// `deprecated("why") ` as an item or member writes it, for a surface that writes
+/// the rest again; empty when it isn't [X6; crossmod-1 I].
+fn deprecated(node: &SyntaxNode) -> String {
+    if ast::deprecation(node).is_none() {
+        return String::new();
+    }
+    let why = node
+        .tokens()
+        .take_while(|t| t.text != ")")
+        .find(|t| t.kind == patina_syntax::SyntaxKind::Str)
+        .map_or("", |t| t.text.as_str());
+    format!("deprecated({why}) ")
+}
+
+/// What a contract mod (`kind = "contract"` in `mod.toml`) may hold: traits, enums and
+/// structs, the vocabulary two mods agree on, and no code. A component of any kind,
+/// an `extend`, an amount, a data kind, a host item or a struct's function is an error
+/// (P0448) [X2; crossmod-1]. A trait's default stays: it is compiled into each
+/// offerer.
+pub fn contract_check(tree: &SyntaxNode) -> Vec<crate::Diagnostic> {
+    use patina_syntax::SyntaxKind as K;
+    let mut out = Vec::new();
+    let refuse = |at: patina_syntax::TextRange, what: &str| {
+        crate::Diagnostic::error(
+            "P0448",
+            at,
+            format!("a contract mod holds only traits, enums and structs, not {what}"),
+        )
+        .help("a contract is what mods agree on; the code that offers or uses it goes in a mod of its own")
+    };
+    for item in tree.nodes() {
+        let what = match item.kind {
+            K::TraitItem | K::EnumItem | K::Error => continue,
+            K::StructItem => {
+                if let Some(f) = item.nodes().find(|n| n.kind == K::FnMember) {
+                    let at = f
+                        .nodes()
+                        .find(|n| n.kind == K::Name)
+                        .map_or(f.range, |n| n.range);
+                    out.push(refuse(at, "a struct's function, which is code"));
+                }
+                continue;
+            }
+            K::Component => "a component",
+            K::BlockItem => "a block",
+            K::BrushItem => "a brush",
+            K::GizmoItem => "a gizmo",
+            K::ExtendItem => "an `extend`",
+            K::AmountItem => "an amount",
+            K::DataItem => "a data kind",
+            K::HostItem => "a host item",
+            _ => continue,
+        };
+        let at = item
+            .nodes()
+            .find(|n| n.kind == K::Name)
+            .map_or(item.range, |n| n.range);
+        out.push(refuse(at, what));
+    }
+    out
+}
+
+/// P0449 where a mod's own files name a type or component its dependency marks
+/// `deprecated("…")` [X6; crossmod-1 I]. A name the mod declares itself is its own.
+/// (A deprecated function or event is warned where it is called or heard.)
+pub fn deprecated_uses(
+    prelude: &crate::prelude::HostPrelude,
+    components: &[crate::items::ComponentSig],
+    files: &[(&str, &SyntaxNode)],
+) -> Vec<(String, crate::Diagnostic)> {
+    let mut out = Vec::new();
+    if prelude.deprecated.keys().all(|k| k.contains('.')) {
+        return out;
+    }
+    fn names<'a>(node: &'a SyntaxNode, inside: bool, f: &mut dyn FnMut(&'a SyntaxToken, bool)) {
+        let inside = inside || node.kind == patina_syntax::SyntaxKind::Name;
+        for child in &node.children {
+            match child {
+                patina_syntax::SyntaxElement::Node(n) => names(n, inside, f),
+                patina_syntax::SyntaxElement::Token(t)
+                    if t.kind == patina_syntax::SyntaxKind::Ident =>
+                {
+                    f(t, inside)
+                }
+                patina_syntax::SyntaxElement::Token(_) => {}
+            }
+        }
+    }
+    let mut own = BTreeSet::new();
+    for (_, tree) in files {
+        names(tree, false, &mut |t, declared| {
+            if declared {
+                own.insert(t.text.clone());
+            }
+        });
+    }
+    let module_of = |name: &str| -> Option<String> {
+        prelude.origins.get(name).cloned().or_else(|| {
+            components
+                .iter()
+                .find(|c| c.is_component() && c.name == name)
+                .and_then(|c| c.foreign.clone())
+        })
+    };
+    for (file, tree) in files {
+        names(tree, false, &mut |t, declared| {
+            if declared || own.contains(&t.text) {
+                return;
+            }
+            if let Some(why) = prelude.deprecated.get(&t.text)
+                && let Some(module) = module_of(&t.text)
+            {
+                out.push((
+                    file.to_string(),
+                    crate::check::deprecated_use(t.range, &t.text, &module, why),
+                ));
+            }
+        });
+    }
+    out
+}
+
+/// P0621 where a mod's own files name a type or component of an optional dependency
+/// outside an `if mod` block for it [X5; crossmod-1 O]: when the mod isn't loaded the
+/// name is nothing. A component's `needs` of one is outside every block. A name the
+/// mod declares itself is its own.
+pub fn optional_uses(
+    prelude: &crate::prelude::HostPrelude,
+    components: &[crate::items::ComponentSig],
+    files: &[(&str, &SyntaxNode)],
+) -> Vec<(String, crate::Diagnostic)> {
+    let mut out = Vec::new();
+    if prelude.optional.is_empty() {
+        return out;
+    }
+    let same = |a: &str, b: &str| a == b || a.replace('-', "_") == b.replace('-', "_");
+    // Whose optional dependency's a name is.
+    let module_of = |name: &str| -> Option<String> {
+        prelude
+            .origins
+            .get(name)
+            .cloned()
+            .or_else(|| {
+                components
+                    .iter()
+                    .find(|c| c.is_component() && c.name == name)
+                    .and_then(|c| c.foreign.clone())
+            })
+            .filter(|m| prelude.optional.contains(m))
+    };
+    fn walk<'a>(
+        node: &'a SyntaxNode,
+        inside: bool,
+        scope: &mut Vec<String>,
+        f: &mut dyn FnMut(&'a SyntaxToken, bool, &[String]),
+    ) {
+        use patina_syntax::{SyntaxElement as E, SyntaxKind as K};
+        let inside = inside || node.kind == K::Name;
+        // `if mod x { … }`: its block, and nothing after it, is x's.
+        let opened = (node.kind == K::IfStmt)
+            .then(|| ast::IfStmt::cast(node).and_then(|i| i.if_mod()))
+            .flatten()
+            .map(|t| t.text.clone());
+        let mut block_seen = false;
+        for child in &node.children {
+            match child {
+                E::Node(n) => {
+                    let opens = opened.is_some() && n.kind == K::Block && !block_seen;
+                    if n.kind == K::Block {
+                        block_seen = true;
+                    }
+                    if opens {
+                        scope.push(opened.clone().unwrap_or_default());
+                    }
+                    walk(n, inside, scope, f);
+                    if opens {
+                        scope.pop();
+                    }
+                }
+                E::Token(t) if t.kind == K::Ident && node.kind != K::IfMod => f(t, inside, scope),
+                E::Token(_) => {}
+            }
+        }
+    }
+    let mut own = BTreeSet::new();
+    for (_, tree) in files {
+        walk(tree, false, &mut Vec::new(), &mut |t, declared, _| {
+            if declared {
+                own.insert(t.text.clone());
+            }
+        });
+    }
+    for (file, tree) in files {
+        walk(tree, false, &mut Vec::new(), &mut |t, declared, scope| {
+            if declared || own.contains(&t.text) {
+                return;
+            }
+            let Some(module) = module_of(&t.text) else {
+                return;
+            };
+            if scope.iter().any(|s| same(s, &module)) {
+                return;
+            }
+            out.push((
+                file.to_string(),
+                crate::Diagnostic::error(
+                    "P0621",
+                    t.range,
+                    format!(
+                        "`{}` is `{module}`'s, an optional dependency: it exists only inside `if mod {}`",
+                        t.text,
+                        module.replace('-', "_")
+                    ),
+                )
+                .help(format!(
+                    "use it inside `if mod {} {{ … }}`, which runs when `{module}` is loaded",
+                    module.replace('-', "_")
+                )),
+            ));
+        });
+    }
+    out
 }

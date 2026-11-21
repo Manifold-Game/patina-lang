@@ -169,9 +169,10 @@ not listed here is still open.
   function that takes a list of the same thing (`fn min(values: ..int)`) takes its
   arguments bare [C12]. A labelled argument binds by its label, so a call or a struct
   may leave out any parameter or field that has a default [D61.5, under C12; decided by
-  the owner, 2026-11-20, accepting the provisional call]. (Not built yet: a default on a
-  mod's function parameter, which the parser reads and the checker refuses, P0911; the
-  host's functions, struct fields and enum cases' values take defaults.)
+  the owner, 2026-11-20, accepting the provisional call]. A mod's own function's
+  parameter takes a default (`group named: string = ""`), a value written out, filled in
+  at the call in the mod and in a dependent [built 2026-11-20, base-lib-3, below]; so do
+  the host's functions, struct fields and enum cases' values.
 - Once a call has three or more labelled arguments, the formatter puts one per line, and
   labels are dimmed.
 - Calls default sensibly (`play_sound` plays from the entity).
@@ -365,7 +366,17 @@ not listed here is still open.
   beak. The rule is the same however the failure is handled, with `??`, `match` or
   `if let`; with `try` the whole function is undone anyway [decided by the owner,
   2026-11-16; amends A2's "a failure that is handled undoes only the failed call"]. A
-  run stopped by fuel metering is undone back to its last `wait`.
+  run stopped by fuel metering is undone back to its last `wait`. A paused call whose
+  stretch fails or runs out of fuel is then cancelled at that wait: it is resumed once
+  more, on a fresh grant of fuel, only to stop, so its `defer`s run, innermost first,
+  and it ends. If that resume fails too, the call is dropped and the problem says so;
+  the function's other paused calls go on [guest-runtime Q1, accepted 2026-11-10; as
+  built in the engine `cf51a64ea5`: `manifold-server-state/src/guest_tasks.rs:680-740`,
+  and the rerun at `manifold-wasm-host-core/src/orchestrator.rs:1982-1986`, which comes
+  in the same tick unless the task system has rerun eight times (`journal.rs:112`); held
+  by the engine's
+  `a_failed_resume_cancels_its_task_and_a_second_failure_drops_it` and the compiler's
+  `a_refused_pause_is_one_failed_resume_and_the_task_cleans_up`].
 - A predicted run (P2) follows the same rule on both machines. When it fails on the
   server, nothing it did happens and the presser's copy is undone; when it fails only on
   the presser's machine, nothing shows until the server's answer. No `defer` runs in
@@ -442,8 +453,28 @@ owner to confirm, with its alternative]:
   [host-api.md](host-api.md), each listed one `left out` or `waits` with why, and a test
   holds it. A "left out" row marked PROVISIONAL is reach-1's call; its alternative is to
   bind the name.
-- **Not built:** team changes from scripts and `player.teams(Party)` wait on the engine
-  (reach-1's asks E1, E2).
+- **Team changes and a player's teams of a kind** are built: see client-team, below.
+
+How client-team reached the team calls [built 2026-11-21 on the engine's reach-1 E1 and
+E2; each call below decided within the rules while the owner was away, owner to
+confirm, with its alternative]:
+- **`team.join(player)` fails with `TeamError`** (`.gone`, `.already_member`,
+  `.one_per_player`, `.too_many_teams`): the engine refuses at the call, through the
+  run's own changes, every join its commit would refuse. **`team.leave(player)` and
+  `team.disband()` give nothing**: a team that is gone is nothing to leave or end, and
+  any other refusal fails the run. The alternative: all three failing with `TeamError`.
+- **Only a team kind's component changes a team's members** (M6's "only its components
+  change it"): the code of a component whose key is a declared team kind (P0871). The
+  alternative: only the components on the team's own entity, which the build can't know.
+- **No `needs "team.manage"` mark**: an experience's game modules hold the node by
+  default, so the build doesn't ask `mod.toml` for it; another mod's run is refused by
+  the engine at the call. The alternative: mark it, and every game module lists it.
+- **`player.teams(Party)`** is every team of the kind the player is on, in join order,
+  a realm-scoped kind's in every realm (`teams-of-kind`). Every team of any kind
+  (`Player.teams`) is left out: no decision asks it.
+- **Making a team from a script isn't built**: `Team.create` gives nothing, and no
+  script hears `Team.created`, so the code that made a team could never name it. The
+  alternative: bind it with `on team_created(team:)` heard on the world's carrier.
 
 ## Networking and UI
 
@@ -529,6 +560,14 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   about a block isn't opened from scripts (P0869). A dependency's screen needs no `pub`.
   `close_screen` gives nothing back. The alternatives: a screen chosen at run time and
   checked by the engine; `pub` on screens; `close_screen` saying whether one was open.
+- **A screen about a block** (a chest's own block component) is the block's: the engine
+  opens it when a player uses the block, and a script will open it `on:` the block, as
+  one about an entity `on:` the entity. Not built yet (P0869): the engine already takes a
+  block cell as a screen's subject (engine `cf51a64ea5`:
+  `manifold-wasm-abi/wit/ui/screens.wit` `screen-subject.block`, passed on by
+  `manifold-server-state/src/script_host/screens_port.rs:42`) [decided 2026-11-20 from
+  the code, writing criterion 7's notes, closing the still-open item; the alternative:
+  only the engine opens a block's screen, on use].
 - **`on screen_closed(player:, screen:)`** is heard on what the screen is about: an entity's
   or a team's screen by its lasting id, a world's screen on the world's carrier (by the
   mod's own knowledge of its screens), anything else on the player's body. The
@@ -557,9 +596,31 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   file's key; `camera.shake(strength:, for:, rate:, at:, within:)` is 15 Hz and 16 m when
   none, scaled by the player's own setting. Each is P0860 in server code. The
   alternative: client sounds by a call of their own.
-- **Not built:** item behaviour (O6, the engine's asks E5-E8), HUD values client code sets
-  (E1), Local action states (E2) and `entity.input` (E3). `requests.send` is checked on a
-  scripted host, not end to end, until the test harness sends what client code asks (E4).
+- **Not built:** item behaviour (O6, the engine's asks E5-E8). HUD values, Local actions
+  and `entity.input` are built (client-team, below), and `requests.send` runs end to end.
+
+How client-team built input and HUD values [built 2026-11-21 on the engine's
+items-screens-1 E1 to E4; each call below decided within the rules while the owner was
+away, owner to confirm, with its alternative]:
+- **A HUD value is a client component's var** [P6, D7]: kept on the entity on each
+  machine, so a HUD layer or a screen there binds it as it binds a synced var
+  (`Bind("me/game:scope.zooms")`), and the screen check accepts it. No new word. The
+  alternative: `hud var`, so only the vars marked so bind.
+- **Client code hears this machine's presses** [P1, P6]: `on press(@a)` and
+  `on release(@a)` in a client component, Local and Simulation actions alike, on the
+  player's own body, once per input tick: a client tick's system of its own, reading the
+  engine's action states. They are given nothing (P0517), are never predicted (P0516),
+  and can't draw (they set a var `on frame` draws). The alternative: run them in the
+  frame system, which would keep the last input tick it acted on in a var of its own.
+- **`me.input.held(@a)` and `me.input.value(@a)`** in client code read this machine's
+  own action states; another player's or entity's input reads nothing held. The
+  alternative: refuse `input` in client code on anything but `me`.
+- **`entity.input.held(@a)` and `entity.input.value(@a)`** in server and predicted code
+  read what the server played for the body this tick (the presser's own body in
+  predicted code). `player.input` is their body's. `value` is a `Vec3`, each axis -1 to
+  1 of a metre. A Local action outside client code is P0514, and a button's value
+  P0515. The alternatives: a value of plain numbers; a button's value as the engine
+  gives it, 1 when held.
 
 ## Time and waiting
 
@@ -585,6 +646,26 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   paused game does [M2]. Code that schedules a later call instead (`after(7s, then: f)`)
   is refused with an explanation of M2: code waits where it stands (P0861) [built
   2026-11-19, rung 17; decided by the owner, 2026-11-20, accepting the provisional call].
+- A paused call waits with its owner. While the owner is away (unloaded, its player
+  offline, its mod not running) nothing of it runs and play time goes on; going away
+  cancels nothing, so no `defer` runs. Back after its time, the call wakes once, at the
+  first tick it is back, and doesn't catch up: its next wait counts from then. An event
+  raised while it was away isn't seen. `on every` keeps its place in its interval: back
+  after its time, it runs at the first whole interval after now, never twice to make up
+  [guest-runtime Q6, accepted 2026-11-10; as built in the engine `cf51a64ea5`, in
+  `manifold-server-state/src/`: a due tick at or before now wakes the task
+  (`guest_tasks.rs:1280-1281`; `WokeBy::Time`'s `due` is earlier than now after an
+  unload, `manifold-mod-types/src/tasks.rs:204-205`), an unloaded owner's tasks wait in
+  its record (`guest_tasks.rs:59-66`), a mod not running leaves its records untouched
+  (`guest_tasks.rs:1347-1349`), timers keep their place (`entity_timers.rs:31-36`,
+  `keep_place` in `manifold-mod-types/src/timers.rs:140-150`); a wait's next due tick is
+  now plus its time (`patina-ir/src/lower.rs` `site_wait`); held by the engine's block
+  task test that loads a cell back after its due tick (`block_tasks/tests.rs:262-288`)].
+- A `wait first` that wakes late finds every time arm whose time passed has happened, and
+  the first written of them wins, as any tie does (O4), not the one due first [decided
+  2026-11-20 as built (`patina-ir/src/lower.rs` `race_check`, "among arms that have
+  happened, the first written wins"), writing criterion 7's notes; the alternative: the
+  arm due first wins, which needs the race to compare due ticks when it resumes].
 - Calling a function that waits makes the caller wait. `start f()` runs it alongside
   instead and returns a `Task` you can keep and `cancel()`. A component's tasks stop when
   it, or its entity, goes away [M3].
@@ -595,8 +676,10 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   it as one task. Cancelling the task, or removing the component it belongs to, stops
   every part of it; so does removing the component a waiting call is running in, since
   the call can't finish without it. Each mod's `defer`s run, innermost first [M3; agreed
-  with the mod-calls engine spec, 2026-11-09]. (Not built yet: calling another mod's
-  `pub fn` that waits, P0215, or a waiting function of another entity's component, P0804.)
+  with the mod-calls engine spec, 2026-11-09]. (Built since crossmod-1 W: calling another
+  mod's `pub fn` that waits where the caller may wait. Not built yet: `start`ing one,
+  P0215; one as an arm of `wait first`, P0809; a waiting function of another entity's
+  component, P0804.)
 - `wait until condition` pauses until the condition is true. It is rechecked only when
   something it reads changes. Anything the engine can't track is checked once a tick, and
   the studio shows the cost per handler (from the engine's cost ledger, not per entity).
@@ -926,16 +1009,43 @@ accepting the provisional call, with its alternative]:
   parameter; a trait only components or blocks offer is a thing. The alternative (the
   spec's): a trait offered by both stays a thing.
 - **A mod's own generic functions** (`fn add(s: Shape)` takes any struct offering `Shape`;
-  one that doesn't is P0423) are built as the host's trait parameters are: the value is
+  one that doesn't is P0423) were built as the host's trait parameters are: the value is
   the struct's name and its bytes, and each trait call branches on the name. The owner
-  decided per-type copies (2026-11-20), keeping the static dispatch above: a copy of the
-  function per struct, which replaces the branch in a follow-up. A `pub fn` taking a
-  trait value can't be called by another mod, and the compiler says so.
+  decided per-type copies (2026-11-20), and generics per type built them: a copy per
+  struct type a call gives (`Board.add#Square`), its trait calls going straight to the
+  struct's function. The branch stays only where no struct type is known at the call (a
+  trait value passed on, a `pub fn`'s entry, a function that waits), and the function
+  itself is left out of the module when nothing calls it so. A `pub fn` taking a trait
+  value can't be called by another mod, and the compiler says so.
 - **An amount as a struct's field, and several stacks** (`struct Sale { price: Coins, item:
   ItemStack, extra: ItemStack }`): kept in flight and in a map's entry, each unique field
   in a cell of its own (`sales/7/price`), one of the entity's 256; a struct with one keeps
   the entry's cell (`sales/7`), so saves are unchanged. Not in a plain `var` or a list.
   The alternative: in a plain `var` too.
+
+How generics per type built the owner's per-type copies [built 2026-11-20; the copies are
+the owner's decision of 2026-11-20; each other call below decided by the owner,
+2026-11-20, accepting the provisional call, with its alternative]:
+- **A copy per struct type a call gives** (`Board.add#Square`), made from the generic
+  function's checked body, not checked again; a trait call in it is the struct's own
+  function, called directly, and a `let` that only holds the parameter is the struct too.
+  A copy's call of a generic function calls that function's copy. No limit on copies is
+  set: they are named by the mod's own struct types, and no struct is generic.
+- **The function itself stays only for a call with no struct type**: a trait value passed
+  on, a `pub fn`'s entry, a function that waits (a `start` too). It is left out of the
+  module when nothing calls it so. The alternative: always kept.
+- **A function with two trait parameters has a copy only for a call that gives a struct
+  for each**; another call uses the function itself. The alternative: partial copies.
+- **A trait value may be passed where the same trait is wanted** (it was P0423), so one
+  generic function calls another (`twice(s)` calling `add(s)`). The alternative: refused,
+  with no nested generic functions. A trait value passed to a host function stays P0423,
+  in words of its own: the host needs the struct's name.
+- **A unique struct isn't passed where a trait is wanted** (P0729), as the traits
+  paragraph says. The alternative: moved in, each copy held to the move rules.
+- **A struct's own function reads its parameters, `self` among them**: a call leaves the
+  value where it was, and handing one on inside is P0720. `extend` functions keep the
+  move rules, since they may change things. The alternative: parameters taken, as
+  before, which made a unique struct's trait function uncallable (P0706).
 
 ## Counting
 
@@ -1076,12 +1186,12 @@ owner, 2026-11-20, accepting the provisional call]:
   properties. Scripts read and change them as `block.stage`, typed from the definition
   (`0..4`), and the checker keeps them in range. A `var` inside a `block` is an error whose
   quick fix adds the property to the definition. The engine allows 256 values per property
-  and 4,096 combinations per block type [B2]. (Not built yet: today only collision and
-  `Boxes` shapes switch on a property. Every state of a type has the type's model, light
-  and drops, so a crop's stages look alike until the engine builds per-state ones
-  [2026-11-15].)
+  and 4,096 combinations per block type [B2]. A state's model, light and loot table switch
+  on its properties too, in the definition (the engine's E6, in bulk-12; the compiler
+  checks their `when`s since blocks-e6, below).
 - The compiler reads four fields of a block's definition: `name`, `properties`,
-  `settings` and `traits`. Every other field is the engine's to check. The definition is
+  `settings` and `traits`, and of `states` and the model's parts only each `when` and a
+  state's loot table (blocks-e6). Every other field is the engine's to check. The definition is
   found by the type's name in snake case (`block Nightbloom` is `…:nightbloom`) among the
   mod's definitions (`data/declarations/blocks.ron`). A block's settings are read from
   its type when it runs, once for a batch of runs, so a data patch reaches the running
@@ -1173,8 +1283,10 @@ owner, 2026-11-20, accepting the provisional call]:
   `.busy`). An edit that passes is drafted: this run and every later run this tick see it,
   and all of a run's drafts apply as one engine transaction at the tick's edit step, with
   undo records and the change log. A failed run's drafts are dropped. `world.can_edit(pos,
-  by:)` asks without editing; `wait world.fill(area, with:)` is for edits that span
-  ticks [B6].
+  by:)` asks without editing; `wait world.fill(area, with: @kind)` is for edits that span
+  ticks: it fills an `Area`, gives the count of cells it changed, and fails `FillError`
+  [B6; the `Area` and the count with `fails` decided by the owner, 2026-11-20; built
+  2026-11-20, world-fill, below].
 - Since 2026-11-16 the engine checks at the call everything that could refuse a run's
   edit later, and applies the run's edits with the run, before its component writes
   stand, with no review queue. A later run this tick may build on an earlier run's edit:
@@ -1248,10 +1360,10 @@ How blocks-1 built these [built 2026-11-20; each call below decided by the owner
   it is read through `if let` or `?? return`.
 - **A record's cells past the engine's 8 reruns in a tick** run in the next tick, rather
   than being dropped for that tick, as the whole record was before.
-- **Not built yet:** `wait world.fill` (the engine's half, E1, is in bulk-12; the
-  compiler's isn't built) and items held in a block component (E3(c)). Ticks, an interval
-  following its setting, `Loot.roll` and `needs` on a block are blocks-1b's (below);
-  per-state looks, light and drops are data the engine reads (E6).
+- **Not built yet:** items held in a block component (E3(c)). Ticks, an interval
+  following its setting, `Loot.roll` and `needs` on a block are blocks-1b's, and `wait
+  world.fill` is world-fill's (below); per-state looks, light and drops are data the
+  engine reads (E6), whose `when`s the compiler checks (blocks-e6, below).
 
 How blocks-1b built ticks, timers following a setting, `Loot.roll` and a block's `needs`
 [built 2026-11-20 on the engine's blocks-1 asks E2-E5; each call below decided by the
@@ -1278,8 +1390,46 @@ owner, 2026-11-20, accepting the provisional call, with its alternative]:
   wait (P0456). The alternatives: a record read and written at each use; the last values
   in `on broken`; limits widened as the engine's block components grow.
 
+How world-fill built the `Area` type and `wait world.fill` [built 2026-11-20 on the
+engine's E1 (bulk-12); the `Area` type, its box and the count with `fails` are the owner's
+decisions of 2026-11-20; each other call below decided by the owner, 2026-11-20, accepting
+the provisional call, with its alternative]:
+- **`Area` is a prelude enum of shapes**, `enum Area { box(from: BlockPos, to: BlockPos) }`,
+  so zones, selections and brushes can share it later. A new shape is a new case, added
+  at the end. The alternative: an opaque host type with members, which needs a new
+  representation in the IR, the codecs and the declarations before it can be kept or sent.
+- **A box is written `Area.box(a, to: b)`** (or `.box(a, to: b)` where an `Area` is
+  wanted), either corner first, both ends in: labelled after the first value as every call
+  is. The alternative: `Area.box(a, b)`, an exception to the labelling rule.
+- **A `match` over an `Area` needs `else`** (P0715), so a shape added later breaks no code.
+  The alternative: exhaustive matches, which break when a shape is added.
+- **`world.fill` is only waited** (P0824): `wait world.fill(area, with: @kind)`. The
+  alternative: a call that gives the job, for a later `wait`, which would put job ids into
+  the language.
+- **The wait gives the count of cells changed and fails `FillError { refused(reason),
+  conflict }`**, handled where it stands: `??`, `?? return`, or a `match` whose arms don't
+  wait, its success named with its type (`n: int => { … }`). `try` doesn't pass it up: a
+  function that waits can't fail (P0807). The alternative: passing it up with `try`, which
+  would first need that rule changed.
+- **A refusal at the call is `refused`**, the same failure as one when the fill validates,
+  and the call doesn't pause. The alternative: failing the run at the call, as `world.drop`
+  does.
+- **`refused`'s words:** `protected` says the protection's own words; another case with a
+  code says `case: code` (`other: too-large`, `not-permitted: build.edit`); a case with
+  nothing says its name. The alternative: a case of `FillError` per engine refusal, tying
+  the language to the engine's list.
+- **A fill acts as `set_block` does**: the player who caused the run, else the mod, in the
+  run's world; the block is its type's default value. The alternative: always as the mod.
+- **A shape the engine can't fill is refused at the call in words.** No such shape exists
+  yet. The alternative: refused by the checker.
+- Not built: keeping an `Area` in a var, syncing or sending it (a var holds no enum with
+  values and no `BlockPos` yet, P0407; `==` doesn't compare two, P0903), which is one
+  change for every such enum; functions over an `Area` (`contains`, `cells`, `bounds`);
+  a zone's, selection's or stroke's `area`.
+
 Decided by the owner, 2026-11-20 (blocks-1's engine asks E3 and E6), where the language
-meets them; none is built yet:
+meets them; the E6 items are built (the engine's bulk-12, the compiler's blocks-e6, below),
+E3's items held in a block component are not:
 - **A block component may hold items** (item cells in the engine's ledger). On a break,
   `on broken` sees the contents first and may move them; the engine then drops whatever
   the ledger says is still held, so nothing is lost or made twice.
@@ -1290,6 +1440,37 @@ meets them; none is built yet:
 - A block's looks and light per state are data and change no language: one model with
   parts per state (`when` on its elements) by default, a whole model for a state a type
   opts into, and light per state first.
+
+How blocks-e6 built per-state looks, light and loot [built 2026-11-20 on the engine's E6,
+in bulk-12; each call below decided under the owner's delegation, with its alternative]:
+- **No syntax**: a block's looks, light and loot per state stay its definition's; a script
+  changes a property and the engine draws, lights and drops what the definition gives
+  that value (the owner's call above). The alternative: a script-side declaration
+  (`look when stage == 4 { light 7 }`), data in code and a declaration channel to the
+  engine.
+- **A state's `when`, and a model part's, are checked at their line** (P0625): a
+  property the definition doesn't declare (with the closest), a value it doesn't take, a
+  number where the engine reads a string (a fix quotes it), a `when` naming nothing. The
+  alternative: left wholly to the engine, which refuses the whole type at load with no
+  place in the file.
+- **Only a definition a script is typed from is checked**, as its other fields are (P0461,
+  P0462, P0477). The alternative: every definition the mod lists, a validator for data
+  that runs no code.
+- **A state's loot table is checked against the catalog** (P0615), as a data file's
+  asset key is. The alternative: the engine's data stage, at load.
+- **The rest of a state stays the engine's**: light values, models, textures, the
+  shape-kind rule. The alternative: the loader's rules mirrored, two copies that drift.
+- **The hover on a property lists the states and parts that switch on it.** The
+  alternative: a hover inside the definition, which the language server doesn't read
+  (no declared data kind); not built.
+- **The corpus's `nightbloom.block.ron` is in the engine's form** (a cross per stage,
+  light and a loot table at 4), not the design's (`models`, `light`, `drops`).
+- **The e2e is a test-only glowcap in `patina-crops`**, broken grown as a hit breaks
+  (`submit_cell_break`); its script's own break is an ignored test, since the engine
+  refuses a script's break that yields a stack (bulk-15). The alternative: a test mod of
+  its own, a second rig.
+- Not built: a hover or completion inside a block definition; a script's break with
+  drops, until bulk-15.
 
 ## Creatures
 
@@ -1573,7 +1754,17 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   player, the press's input tick and the handler, and then counts its calls; `now()` is
   an error. Maths functions compile to the engine's deterministic versions (bit-identical
   on native and browser); every collection and query has a fixed order. The studio
-  compares predicted runs on both sides and shows where they diverged. The same rules
+  compares predicted runs on both sides and shows where they diverged: the first effect
+  that differs, in the engine's journal order, not the source's. A run's synced writes
+  come first (component by component in type-id order, each component's changed vars in
+  declaration order, once each with the last value; a var put back counts for nothing),
+  then its cooldowns, motions, cues and tags in the order the code made them, so the
+  effect named can be a line below the first line that differed [as built in the
+  engine `cf51a64ea5`: `manifold-host-core/src/predicted.rs:486-530` writes the staged
+  synced changes, `:563-603` replays the buffered calls,
+  `manifold-wasm-host-core/src/capability/script.rs:2189-2197` buffers a cooldown;
+  pinned by the compiler's `e2e/manifold/tests/frost.rs`, where `casts += 1` is effect
+  0 below the cooldown it started]. The same rules
   keep server code repeatable for replays; only `now()` and client code may differ per
   machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09].
 
@@ -1708,18 +1899,22 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   vocabulary (Freezable, Burnable, Powered…), or a contract mod (`kind = "contract"` in
   `mod.toml`) holding only traits, events, enums and structs. The engine provides the
   mechanism, the base library the vocabulary. The studio and registry show who offers and
-  uses each contract [X2].
+  uses each contract [X2]. (Built since crossmod-1: a contract mod's build checks it holds
+  only traits, enums and structs, P0448, and writes its surface and no component. Not
+  built yet: publishing one, refused until the engine loads the contract kind, E3.)
 - A `trait` lists functions and events, no state. Defaults may use only the trait's own
   functions. Trait functions can't `wait` (use `start`) and may `fail` if the trait says
   so. Components and blocks offer traits with `: Freezable, Burnable` and must have every
   function with exactly its types; the studio stubs missing ones [X3]. (Not built yet: a
-  component or a block offering a trait function that `fails`, P0439; a struct may.)
+  block offering a trait function that `fails`, P0439; a struct may, and a component may
+  since crossmod-1 T.)
 - A trait is used wherever a component works: queries, `with`, `entity.Freezable?`, as a
   type, and its events. Only what it promises can be called, plus `.position` and
   `.entity` / `.block` [X3].
 - A glue mod that depends on both can `extend beltworks.Conveyor: Freezable { … }`, using
   only the other mod's pub surface. Each type offers a trait once per server; clashes are
-  refused at load [X3].
+  refused at load [X3]. (Built since crossmod-1: the glue's offer. Not built yet: the
+  clash refused; the engine keeps the first offer, E5.)
 - Built for blocks 2026-11-16. `world.all(Freezable, within:, of:)` finds blocks and
   entities in one search, nearest first, at any distance the region query takes (up to
   256 m), and costs nothing for chunks that hold no offering block. A thing found is
@@ -1737,8 +1932,20 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   type is a trait (`motion: Motion`) takes any struct offering it, and the call is made
   for the struct's type (the host's `entity.motion.start` gets the struct's name and its
   value as bytes; each struct offering `Motion` gets its own step entry) [decided under
-  the owner's delegation, 2026-11-11]. A mod's own functions take one too, and a trait
-  structs offer is a field's or a map value's type (lang-core-4, below). A
+  the owner's delegation, 2026-11-11]. A mod's own function taking one has a copy for
+  each struct type it is called with (`Board.add#Square`), and a trait call in a copy
+  goes straight to the struct's function, keeping the promise above. A trait value
+  whose struct isn't known where it is passed (a field's) calls the function itself,
+  which finds the struct by its name [per-type copies decided by the owner, 2026-11-20;
+  built 2026-11-20, lang-core-4 and generics per type]. A unique struct isn't passed
+  where a trait is wanted (P0729): a trait parameter reads its value and takes none to
+  hand on, and a unique value crosses a call only into a parameter of its own type,
+  whose function must hand it on [generics per type, built 2026-11-20; decided by the
+  owner, 2026-11-20, accepting the provisional call. The alternative, moving it in and
+  holding each copy to the move rules, would make whether a call compiles depend on the
+  function's body, not its signature, and its errors would point inside a function the
+  caller didn't write for it]. A trait structs offer is a struct's field's or a map
+  value's type, holding any struct offering it (lang-core-4, below). A
   trait as a `var`'s or a list's type, a thing kept, is built (below; 2026-11-19).
 - `extend Motions { fn … }` adds functions to a type of the host's (or a struct) within
   a mod: inside, the value is `self` and the type's functions are called bare
@@ -1788,15 +1995,21 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   installed at an incompatible version (reported in the log and studio), the block and
   anything needing it are skipped. Optional data patches apply only when it is present;
   an installed optional dependency loads first. Glue mods suit deep integration [X5].
-  (Not built yet: optional dependencies and `if mod`, P0101.)
+  (Built since crossmod-1, the compiler's half: `if mod x { … } else { … }` is checked
+  against the dependency's surface, its names exist only inside (P0621). Not built yet:
+  the run, which waits on the engine saying whether a mod is loaded (E2), so the build
+  stops at an optional dependency's `if mod` (P0624); optional data patches.)
 - Each release publishes its interface (everything `pub` with its types, trait contracts,
   event parameters and public data keys), written by the compiler. The studio grades
   changes against the last release as breaking, compatible or internal, and publishing
   refuses a version number that understates them. Servers check dependents at load and
   refuse with a clear message (an optional dependency counts as absent), never failing
   mid-game. `deprecated("…")` keeps old items working with a warning until the next
-  major version; renamed data keys can carry an alias [X6]. (Not built yet: grading a
-  release's changes, and `deprecated("…")`, P0101.)
+  major version; renamed data keys can carry an alias [X6]. (Built since crossmod-1:
+  `patina publish` grades the release against the last one's interface and refuses a
+  version that understates it; `deprecated("…")` warns a dependent's use, P0449. Not
+  built yet: renamed data keys' aliases, the engine's data registry's; `deprecated` on a
+  struct's field or a trait's function.)
 - The interface also says what each `pub fn` does: what it reads and changes, whether it
   waits or fails, whether it computes only, and whether it is safe in predicted code (P3).
   A dependent's package lists what it uses from each provider, so the check at load is
@@ -1895,13 +2108,16 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
 - A trait's default function is compiled into each offerer that leaves it out, as that
   component's own function, and is checked once, in the trait, against the trait alone.
   A trait's events are the offerer's own, heard inside the offerer's mod; hearing one
-  through the trait from another mod is not built. A component or a block offering a
-  trait function that `fails` is not built (P0439); a struct may [decided under the
-  owner's delegation, 2026-11-14; what is built corrected to the compiler, 2026-11-20].
+  through the trait from another mod waits on the engine (crossmod-1's E1); through a
+  dependency's component a mod `needs`, it is heard (crossmod-1). A block offering a
+  trait function that `fails` is not built (P0439); a struct and a component may
+  (crossmod-1 T) [decided under the owner's delegation, 2026-11-14; what is built
+  corrected to the compiler, 2026-11-20 and at batch L].
 - A mod is built against the `pub` surface of each mod it lists under `[deps]` and nothing
   else of it. The surface is one value (the mod's `pub` enums, structs' fields and traits,
-  defaults included), made today from the dependency's scripts and meant to be read from a
-  built package later. `[deps]` decides what exists: a mod not listed gives nothing, and
+  defaults included), made from the dependency's scripts, or, for a dependency given as a
+  built component's folder (`mod.toml` and the component, no `scripts/`), from the
+  component's `patina:interface` section (crossmod-1 P; a `.mod` not yet). `[deps]` decides what exists: a mod not listed gives nothing, and
   naming its type is "frostcraft doesn't depend on beltworks." `mod.Type` names a
   dependency's type (not built yet, P0609). A mod's own names win over a dependency's; a
   name two dependencies share is an error where it is used. A match on another mod's enum
@@ -1911,6 +2127,65 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
 - Predicted code may not ask the world (`world.all` goes in `server { }`) or call
   through a trait, a call the mod's own switch would settle included, in this compiler
   [decided under the owner's delegation, 2026-11-14].
+
+How crossmod-1 built mods working together [built 2026-11-20 and 21, against the slice;
+each call below decided under the owner's delegation, with its alternative; the engine
+asks E1-E6 in the crossmod-1 engine asks]:
+- **The surface says more** (D0): a function that waits is marked `// waits`, a type's
+  offered traits (`: Traits`) and `optional` stay on it, and `extend T: Trait` is read.
+  A `pub event` handler is checked against `[deps]` (D). Lists and maps of what crosses
+  cross a call to a `pub fn` (V).
+- **A call between mods that can fail** (F): the callee answers the host's `failed` with
+  its error's value, so the host undoes that call alone and the caller handles it as its
+  own mod's (`?? return`, `match`, `try`); its error must cross. What it fails with is
+  part of the function's signature, so a provider built before F is refused at load until
+  rebuilt: base-items' `CoinPurse.withdraw` was (base `7141be0`, batch L).
+- **A failing trait function on a thing** (T) crosses as F's failure does, and a
+  component may offer one (P0439 narrowed to block types, whose cell export has no
+  failure to answer). The failing host call is its own function, emitted only by a mod
+  that calls one, so every pin keeps its bytes. `x.T?` and `with T` wait on the engine
+  (E6). The alternative: `entity.offering` over every carrier, filtered here, a cost per
+  use that grows with the world.
+- **A contract mod** (K) holds traits, enums and structs (P0448), builds its surface and
+  no component, and its publish is refused naming the engine's contract kind (E3).
+- **A release is graded at publish** (I): the same version published again is the same
+  release only if its interface grades internal (the alternative, refusing any version
+  not above the last, would need a bump to repack); newly marking something `deprecated`
+  grades compatible and removing a deprecated item stays breaking (the alternative,
+  internal, hides the signal semver guides count as minor); `deprecated("…")` stands on
+  the item's or member's line or the line before, and a dependent's use of the type,
+  component, function or event warns (P0449), not yet on a struct field or a trait
+  function (the alternative, `@deprecated`, isn't what the decision writes).
+- **A glue holder's `self` is the dependency's component on the entity** (G), reached
+  through the host as a `needs` is; its offer is declared under the dependency's
+  component type; its function declares no reads or writes of its own; the trait's
+  events stay the component's to raise. The alternative: `self` as the entity, with
+  `self.Pump.f()`, wordier, where `extend` gives `self` the extended type everywhere
+  else.
+- **`if mod x { … } else { … }` is an `if` whose condition is a dependency** (O), as
+  `if let` is, standing where a statement does: an optional dependency's names outside
+  its block are P0621 (a `needs` line included), a mod not in `[deps]` P0622, a required
+  one warns (P0623) and builds with its block always run, and an optional one stops the
+  build at the `if mod` (P0624) until the engine says whether a mod is loaded (E2). The
+  alternatives: the block compiled as never run until E2, which would ship code that
+  silently never runs (no stand-in probe, which would need the optional mod to export a
+  function); a member-level `if mod`, left out until a mod needs one.
+- **The surface rides in the component** (P, `patina:interface`) only when the mod has a
+  `pub` surface and the build is to ship (`--ship`, publish), so a development build
+  keeps every byte pin; a dependency folder with no `scripts/` is read from its
+  component. The alternative: a separate file in the package, which the packer, not the
+  compiler, decides on. Reading a `.mod` needs a zip reader (the orchestrator's Q1).
+- **A call between mods that waits** (W): the callee answers from a task of its own mod,
+  a wrapper the compiler adds per waiting `pub fn` (`F~begin` starts `F~waits`, which
+  calls the function and hands the result to `finish-waiting`), so its body before its
+  first wait runs at the next tick's recheck, not inside the caller's run; the caller
+  calls `call-waiting`, pauses on the key and reads the result when woken. Only a mod
+  that serves or makes such a call has the larger task state, so every other mod builds
+  byte for byte as before. A started one is P0215 and one racing in `wait first` P0809,
+  with their own words.
+- Not built: `call-each` and bulk reads (E4); a trait's event heard from a mod that
+  offers it without depending on it (E1); offer clashes refused (E5); a list or a map of
+  entities, in an optional, an enum's case, an event's values or a trait's call.
 
 How base-lib-1 built the base library's first code [built 2026-11-20; the owner's base-lib-1
 answers decided L4 and L5, 2026-11-20; each other call below PROVISIONAL, owner to confirm,
@@ -1926,9 +2201,10 @@ with its alternative]:
   it), reading "`<trait's mod>::<Trait>`" above as the mod's namespace. The trait
   vocabulary lives in `base-logic` [the owner's L5]. The alternative: a trait keyed by its
   pack's id, which the pack could then never leave. The owner kept the namespace
-  (2026-11-20): the engine must take a trait declaration under the module's declared
-  namespace (an E7 follow-up). On bulk-11 it still owns one only by the module's id, so
-  base-logic's `base::Freezable` is said to be "not its own" and ignored until then.
+  (2026-11-20): the engine takes a trait declaration under the module's declared
+  namespace (built in the engine's bulk-14, lane-4), one declaring mod per key, and a
+  version notice names that mod (E13). base-logic owns `base::Freezable`, `Burnable` and
+  `Powered` (batch K's base_logic and freeze e2e, no problem said).
 - **A component may `needs` a dependency's `pub` component** (`needs hinge: Hinge`): its
   runs go only where the entity carries both; `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, with a mod call's checks; `on
@@ -1956,8 +2232,9 @@ PROVISIONAL, owner to confirm, with its alternative]:
   K2g base's `Scoreboard` needs (`award(points, to: Team)`, `leader() -> Team?`): a placed
   value by its lasting id; a `T?` whose `T` has a value it never takes (a team's 0) as
   that `T`, any other as a byte saying whether it is there and then its value. The
-  alternative: every `T?` with its byte. Lists, maps and trait values don't cross yet,
-  nor does a call that can fail (K2h).
+  alternative: every `T?` with its byte. Lists and maps of what crosses cross a call
+  to a `pub fn` since crossmod-1 V; trait values don't cross yet; a call that can fail
+  does since base-lib-3 (below), in crossmod-1 F's form.
 - **`Vitals` is a host part over the engine's damage receiver**, as `PathFollower` is over
   a path: a component `needs vitals: Vitals` and hears `on vitals.died(by: Entity?)`,
   `on vitals.damaged(amount: float, by: Entity?, left: float)` and
@@ -1973,6 +2250,33 @@ PROVISIONAL, owner to confirm, with its alternative]:
   pack; with base-lib-1's `CoinPurse`, `Coins` and `Freezable`. A cooldown a base pack
   starts for a game counts against that pack's 32 per body, shared by every game that
   uses it (engine ask E12, open).
+
+How base-lib-3 built the base library's next behaviour [built 2026-11-20; each call below
+decided by the owner, 2026-11-20, accepting the provisional call, with its alternative]:
+- **A dependency's function that can fail is called from another mod** as one of the
+  mod's own is (`p.CoinPurse.withdraw(2) ?? return`, a `match`), and a failure undoes
+  only the callee's run. (Built twice, by crossmod-1 F and base-lib-3 K2h; at their merge
+  F's form is kept: the callee answers the host's `failed` with its error's value, rather
+  than K2h's status byte inside an ordinary reply.) What it fails with must cross, or the
+  function isn't callable from another mod, and the compiler says why. The alternative: a
+  failure across mods failing the caller's run too.
+- **A parameter's default is a value written out** (`""`, `0s`, `.everyone`; P0409
+  otherwise, batch K), filled in at the call, in the mod and in a dependent, whose build reads it
+  from the dependency's surface. A call leaves out any labelled parameter with one. The
+  alternative: any expression, worked out by the callee at each call.
+- **`world.X` names a dependency's world component** as well as the mod's own
+  (`world.Mail`, base-items'): its calls go through the host to the world's carrier, as a
+  dependency's component's calls do. The alternative: the mod's own only.
+- **A build learns sockets from a dependency's models** (`assets/**/*.model.ron`), and the
+  ladder from the base packs', so `@base:hand_r` is base-humanoid's socket and the
+  examples' stand-in socket line is gone. The alternative: sockets only from the catalog.
+- **Base `c9614c4`** adds the team kinds `base:party`, `base:guild` and `base:side` (with
+  `Party`, `Guild` and `Side`), `Effects.apply(effect, for length: time)` in base-vitals,
+  `Mail` in base-items (a world component a game names), `Coins.withdraw` across mods, a
+  group per `Cooldown` call (`ready_for(user, group named: string = "")`), base-vitals'
+  `gameplay.damage`, and each code pack's `.patina/shapes.txt`. Its `Burnable` and
+  `Powered` traits' functions are base-lib-3's guess (L5 names the traits, not their
+  functions): still open, below, since a trait's shape is part of every offerer's key.
 
 ## Editor code
 
@@ -2273,8 +2577,18 @@ except where marked]:
   `holder` whoever holds it. Settings are per kind, with their values in the item kind's
   definition (`settings: { … }`) as for blocks (B1); `var`s are per stack, compiled into
   one of the engine's item components, so they save with the stack, travel through chests
-  and trades, decide whether stacks merge, and follow the save rules (O5) [O6]. (Not
-  built yet: `item` doesn't parse, P0101.)
+  and trades (nothing resets on a trade), and follow the save rules (O5) [O6]. A
+  stackable item has vars too: the engine's stack identity leaves script state out, so
+  stacks still merge and split by their kind and data, and items-1's spec says what a
+  merged stack's vars are, what each half of a split gets, what "this stack" is for a
+  folded carried entry, and how tasks and `per: item` cooldowns attach to a stack
+  [decided by the owner, 2026-11-20, items-1 Q1, against the spec's recommendation of
+  vars on unique items only]. `sync(owner) var` works on items: item components gain an
+  Owner audience, the holder only [decided by the owner, 2026-11-20, items-1 Q3]. An
+  item's state is declared as an engine data file; an item's id comes later, as an
+  opaque `ItemId` (equality and a map key, never an int); `upgrade` in an item is refused
+  until a game needs it [decided by the owner, 2026-11-20, accepting items-1's
+  recommendations Q2, Q4, Q5, Q10]. (Not built yet: `item` doesn't parse, P0101.)
 - An item's handlers run only while it is active: in an equipment slot its definition
   lists (both hands by default, as the engine's grants; armour, rings, trinkets in slots
   the experience or library declares in data), or anywhere in the holder's inventory if
@@ -2283,11 +2597,16 @@ except where marked]:
   `on equipped(slot:)` and `item.slot` say which slot. Passive stats stay data (grants
   and modifiers). Items have no `on every`;
   they `start` tasks while equipped, cancelled on unequip. `on equipped` and
-  `on unequipped` set up and tear down. Input reaches the held item as well as the
+  `on unequipped` set up and tear down, and only a real equip or unequip runs them, not
+  a load or a logout; a game wanting a load hook has `on load` on items [decided by the
+  owner, 2026-11-20, items-1 Q9]. The engine's batch item hooks and script handlers
+  both stay, the engine saying which one answers a use [decided by the owner, 2026-11-20,
+  accepting items-1's recommendation Q6]. Input reaches the held item as well as the
   player's components, and an item's handlers can be predicted. Predicted code may read
   the held item's synced vars; changing them goes in `server { }` for now, and the
   compiler reports a predicted item var write with a fix that wraps it. Items can offer
-  traits. Looks, icon, grip and stack size stay data [O6; item vars in predicted code
+  traits, and client code may read a held item's synced vars for a HUD, both later
+  [decided by the owner, 2026-11-20, accepting items-1's recommendations Q7, Q8]. Looks, icon, grip and stack size stay data [O6; item vars in predicted code
   agreed with the script-host-predicted engine spec, 2026-11-09].
 - `inventory.take(slot)` lifts a slot's stack; the engine gives the bag's layout and the
   kind of what was lifted. `inventory.give(stack)` puts the stack in the bag and fails
@@ -2302,7 +2621,9 @@ except where marked]:
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
-  `group`, `ready_for(user)` and `start_for(user)`. A cooldown with `per: player` or
+  `group`, `ready_for(user)` and `start_for(user)`; a call may name its own group
+  (`ready_for(user, group: "dash")`, `start_for(user, group: "dash", for: 60s)`) beside the
+  component's [base-lib-3, built 2026-11-20, on parameter defaults]. A cooldown with `per: player` or
   `per: item` is predictable; one with `per: everyone` is started in `server { }` (P3).
 - Respawning belongs to spawners, not to the things they spawn [C10].
 
@@ -2332,10 +2653,12 @@ except where marked]:
 
 - Senses from scripts, once the engine opens sensor hooks.
 - Gizmos for brushes and blocks, not only components.
-- Screens whose subject is a block (a chest's own block component), not an entity.
 - Countdowns on screen ("ends in 3 h"); a `Moment` shows as a date and time for now.
 - Letting a `pub fn` limit which mods may call it (the engine already passes the caller).
 - Conveyors, as an engine-backed base behaviour.
+- The functions of base's `Burnable` and `Powered` (base-lib-3's guess: `ignite(duration)`,
+  `is_burning()`, `extinguished`; `power(on)`, `is_powered()`, `power_changed(on)`), to
+  decide before base publishes, since a trait's shape is part of every offerer's key.
 
 Where this record and the compiler disagreed, found writing the language reference
 (reference-1, 2026-11-20, against `a66a36c`; rechecked at batch G): the stale lines here
@@ -2346,9 +2669,9 @@ is decided here and refused by the compiler is a rule still to build, marked "no
 yet" beside its decision: `pub var`'s opt-out inside its mod; `.Component?`; reading
 another component's var; any
 value in text, and formatting for each reader; `import`, type aliases,
-`item`, `deprecated`, optional dependencies and `if mod`; a component's or a block's
+`item`; running an optional dependency's `if mod` (the engine's E2); a block's
 trait function that `fails`; a mod's type named like an engine enum whose cases carry
 values; a typed loop binding; qualifying a clashing name; a narrower
-type on a mod's own event; another mod's or another entity's waiting function; a
-parameter's default; times in ticks outside a block timer. Functions and constants outside a component are open
+type on a mod's own event; another entity's waiting function, and another mod's
+started or raced; times in ticks outside a block timer; an `Area` kept in a var. Functions and constants outside a component are open
 questions (grammar.md), not decisions.

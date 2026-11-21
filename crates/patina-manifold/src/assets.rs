@@ -71,6 +71,24 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
         for t in ron::field_strings(&toks, "key") {
             assets.add("action", t.text().unwrap_or_default());
         }
+        // Each action's scope and kind, by its key, from the fields that stand in
+        // its entry: a Local action is client code's alone, and a button has no
+        // value to read [P1, D5; client-team].
+        let mut key: Option<&str> = None;
+        for w in toks
+            .windows(3)
+            .filter(|w| ron::in_entry(&w[0]) && w[1].punct(':'))
+        {
+            if w[0].ident("key") {
+                key = w[2].text();
+            } else if let Some(k) = key {
+                if w[0].ident("scope") && w[2].ident("Local") {
+                    assets.add("action_local", k);
+                } else if w[0].ident("kind") && w[2].ident("Button") {
+                    assets.add("action_button", k);
+                }
+            }
+        }
         return;
     }
     let mut parts = path.split('/');

@@ -251,6 +251,10 @@ pub enum ExprKind {
         qualified: String,
         args: Vec<Expr>,
         fails: Option<Ty>,
+        /// A dependency's function that waits: the call's site, as a wait's name
+        /// (`mod::Component.fn()`), and the caller waits with it as one task
+        /// [X4, M3; crossmod-1 W]. None for any other.
+        waits: Option<String>,
     },
     /// `block.stage`: a property of the block this run is about, by its index in
     /// the block's definition [B2].
@@ -378,6 +382,9 @@ pub enum ExprKind {
         method: usize,
         name: String,
         args: Vec<Expr>,
+        /// What it fails with, when the trait's function can fail and the thing is
+        /// another entity's (its failure crosses as its error's value; crossmod-1).
+        fails: Option<Ty>,
     },
     /// The entity a thing is on: `thing.entity` [X3].
     ThingEntity(Box<Expr>),
@@ -1073,6 +1080,7 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             qualified,
             args,
             fails,
+            waits,
         } => K::RemoteCall {
             entity: entity.clone(),
             component: *component,
@@ -1080,6 +1088,7 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             qualified: qualified.clone(),
             args: args.clone(),
             fails: *fails,
+            waits: waits.clone(),
         },
         K::AmountVar {
             op,
@@ -1185,12 +1194,14 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             method,
             name,
             args,
+            fails,
         } => K::TraitCall {
             thing: thing.clone(),
             trait_id: *trait_id,
             method: *method,
             name: name.clone(),
             args: args.clone(),
+            fails: *fails,
         },
         _ => unreachable!("not one of these"),
     }
@@ -1276,6 +1287,10 @@ pub enum WaitKind {
     /// `wait mover.arrived`, `wait foe.Health.died`: an event about an entity, its
     /// values given back [T6; lang-core-3 I4c].
     Event(Box<EventWait>),
+    /// `wait world.fill(area, with: @kind)`: the host's fill (its `HostCall`, the
+    /// area and the block), the count of cells it changed given back, or its
+    /// failure [B6; world-fill].
+    Fill(Box<Expr>),
 }
 
 /// An event a call waits on (`wait e`, or an arm `e => …` of `wait first`) [T6;
@@ -1980,6 +1995,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         }
         ExprKind::Wait(w) => match &w.kind {
             WaitKind::Time(x) | WaitKind::Until(x) => ex(x),
+            WaitKind::Fill(call) => ex(call),
             WaitKind::Event(ev) => {
                 ev.on.iter().chain(&ev.limit).for_each(&mut *ex);
             }
@@ -2236,8 +2252,23 @@ pub fn walk<'s>(stmts: &'s [Stmt], visit: &mut dyn FnMut(Node<'s>) -> bool) {
     }
 }
 
-fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
-    e.range = f(e.range);
+/// What [`visit_mut`] hands its visitor: an expression, after everything inside it,
+/// or a statement's range.
+pub enum Mut<'a> {
+    Expr(&'a mut Expr),
+    /// A `let`'s value, after it was visited, and the local it binds.
+    Let(LocalId, &'a mut Expr),
+    Range(&'a mut TextRange),
+}
+
+/// Visit every expression of `stmts` mutably, each after what is inside it (so a
+/// visitor that replaces an expression sees its insides already visited), and every
+/// statement's range.
+pub fn visit_mut(stmts: &mut [Stmt], f: &mut dyn FnMut(Mut<'_>)) {
+    map_stmts(stmts, f);
+}
+
+fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
     match &mut e.kind {
         ExprKind::Binary(_, a, b) => {
             map_expr(a, f);
@@ -2367,6 +2398,7 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         }
         ExprKind::Wait(w) => match &mut w.kind {
             WaitKind::Time(x) | WaitKind::Until(x) => map_expr(x, f),
+            WaitKind::Fill(call) => map_expr(call, f),
             WaitKind::Event(ev) => {
                 for x in ev.on.iter_mut().chain(&mut ev.limit) {
                     map_expr(x, f);
@@ -2453,18 +2485,20 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         }
         _ => {}
     }
+    f(Mut::Expr(e));
 }
 
-fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
+fn map_stmts(v: &mut [Stmt], f: &mut dyn FnMut(Mut<'_>)) {
     for st in v {
         match st {
-            Stmt::Let { init, range, .. } => {
+            Stmt::Let { local, init, range } => {
                 map_expr(init, f);
-                *range = f(*range);
+                f(Mut::Let(*local, init));
+                f(Mut::Range(range));
             }
             Stmt::Assign { value, range, .. } => {
                 map_expr(value, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::If {
                 cond,
@@ -2475,20 +2509,20 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                 map_expr(cond, f);
                 map_stmts(then, f);
                 map_stmts(otherwise, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::Expr(e) => map_expr(e, f),
             Stmt::Emit { range, args, .. } => {
-                *range = f(*range);
+                f(Mut::Range(range));
                 for a in args {
                     map_expr(a, f);
                 }
             }
             Stmt::Fail { range, values, .. } => {
                 values.iter_mut().for_each(|x| map_expr(x, f));
-                *range = f(*range)
+                f(Mut::Range(range))
             }
-            Stmt::Break { range } | Stmt::Continue { range } => *range = f(*range),
+            Stmt::Break { range } | Stmt::Continue { range } => f(Mut::Range(range)),
             Stmt::While {
                 cond,
                 body,
@@ -2498,14 +2532,14 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                 map_expr(cond, f);
                 map_stmts(body, f);
                 map_stmts(step, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::For {
                 items, body, range, ..
             } => {
                 items.iter_mut().for_each(|x| map_expr(x, f));
                 map_stmts(body, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::ForIn {
                 list, body, range, ..
@@ -2518,20 +2552,20 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
             } => {
                 map_expr(list, f);
                 map_stmts(body, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::Defer { body, range }
             | Stmt::Server { body, range }
             | Stmt::ForMap { body, range, .. } => {
                 map_stmts(body, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::MapSet {
                 key, value, range, ..
             } => {
                 map_expr(key, f);
                 map_expr(value, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::IfLet {
                 value,
@@ -2543,13 +2577,13 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                 map_expr(value, f);
                 map_stmts(then, f);
                 map_stmts(otherwise, f);
-                *range = f(*range);
+                f(Mut::Range(range));
             }
             Stmt::Return { value, range } => {
                 if let Some(v) = value {
                     map_expr(v, f);
                 }
-                *range = f(*range);
+                f(Mut::Range(range));
             }
         }
     }
@@ -2572,7 +2606,11 @@ impl TypedBody {
         for l in &mut out.locals {
             l.range = s(l.range);
         }
-        map_stmts(&mut out.stmts, &s);
+        map_stmts(&mut out.stmts, &mut |m| match m {
+            Mut::Expr(e) => e.range = s(e.range),
+            Mut::Range(r) => *r = s(*r),
+            Mut::Let(..) => {}
+        });
         out.range = s(out.range);
         out.header = s(out.header);
         out

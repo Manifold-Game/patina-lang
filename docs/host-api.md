@@ -28,7 +28,8 @@ already reached most of it, and the script-host-access layer (engine spec
 | `Entity.look_at`, part turns (the door's hinge), `Entity.socket` | ops `Face`, `TurnPart`; `model-pose.frame-of` |
 | `World.players` (all), what a player aims at | `entity.players`, `entity.aim-of` |
 | Server `on press` and `on release` (not predicted) | bridged resource `manifold:played_input_view` |
-| `World.block_at` (committed state), `World.fill` | `block-read.get-block`; `block-transaction.submit` |
+| `World.block_at` (committed state) | `block-read.get-block` |
+| `wait world.fill(area, with:)` | `world-edit.fill`; `tasks.pause-on` on its job until `World.fill_done` |
 | Rays against physics bodies | `physics.raycast`, `shape-cast`, `overlap` |
 | `Player.receive`, `Container.put`, count | `containers.submit`, `containers.count` |
 | `play_sound` from the server | `sound-events.emit` |
@@ -226,12 +227,14 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Client.draw_frame` | A client component's `on frame` drawing [P6]. |
 | `Data.entries`, `revision` | `data.all(Chapter)`, and knowing when a kind changed [Q1]. |
 | `Diagnostics.enter`, `leave`, `failing`, `print`, `report` | Every run's frame, its failure, `print`, and a fault in client code [D11]. |
+| `Entity.apply_effect_for` | `entity.apply_effect(effect, for: 3s)`, and base's `Effects.apply(e, for:)`: the `ApplyEffectFor` op the glue writes for an effect given a time (reach-1); its own member since bulk-14 (base-lib-1's ask E9). |
 | `Entity.asset_id`, `asset_key` | An asset named or read as a setting: `@base:stone`, `world.set_block(at, to:)`, `block.near`. |
 | `Entity.call_on` | A call on a thing found by `world.all(Trait, within:, of:)`, or on a cell [X3]. |
 | `Entity.check_ops` | Every entity op, checked at the call before it is submitted [A2]. |
 | `Entity.emit` | `emit` of a `sync` event [C9]. |
 | `Entity.face` | `entity.look_at(at)` [H6]. |
 | `Entity.frame_of` | `entity.socket(@…)` in client code [P6]. |
+| `Entity.input_held`, `input_value` | `entity.input.held(@a)` and `entity.input.value(@a)` (and `player.input`'s) in server and predicted code; client code's reads are this machine's own action states [P1, D5; client-team]. |
 | `Entity.offering`, `offering_near` | `world.all(Component)`, `world.all(Trait, within:, of:)` [dec:1459-1461]. |
 | `Entity.play` | `entity.play_animation(@…)` [H6]. |
 | `Entity.raise`, `raise_summed` | `emit` of an event, summed when its value says so [T7; rung 13]. |
@@ -249,6 +252,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Screen.open`, `open_for`, `open_local`, `close`, `close_local`, `is_open` | `player.open_screen(@s, on:)`, `team.open_screen`, `world.open_screen` (`open_for`), `me.open_screen` and `me.close_screen` in client code (`open_local`, `close_local`), `close_screen`, `has_screen_open` [C5; items-screens-1]. |
 | `Team.members` | `entity.players` on a team's entity [M6]. |
 | `World.block_at`, `set_block`, `break_block`, `can_edit`, `count_near` | `world.block_at`, `is_empty`, `set_block`, `break_block`, `can_edit`, `block.near` [B6]. |
+| `World.fill` | `wait world.fill(area, with: @kind)`: the area's box filled over ticks, the task paused on the job until `World.fill_done`, given the count changed or failing `FillError` [B6; world-fill]. |
 | `World.component_at`, `set_component` | A block's `needs`: the component's record on the cell, read when a run starts and written back when it changed [B3; blocks-1b]. |
 | `World.now`, `tick`, `tick_rate`, `sun`, `random` | `now()`, `wait`, `on every`, `world.clock`, `random` [A8, T5]. |
 | `World.player_by_id`, `player_by_peer`, `player_of` | A player kept across a `wait`, or handed by an event (feature `player_lookup`). |
@@ -272,6 +276,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `frame_clock` | `dt` and `on frame(dt:)` in client code [P6]. |
 | `local_player` | `me` in client code [P6]. |
 | `camera_view` | `camera` in client code: its `position`, `forward`, `up` and `fov` [P6; reach-1]. |
+| `action_catalog`, `action_states` | Client code's `on press(@a)` and `on release(@a)`, once per input tick, and `me.input.held(@a)` and `.value(@a)`: an action's view handle found by its key in the catalog, its bits and value in the tick's states [P1, P6; client-team]. |
 
 ## Not reached
 
@@ -290,15 +295,14 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Block.sim_clock` | left out | Time away reaches block code as `on catch_up(missed:, away:)` (B5). PROVISIONAL, reach-1. |
 | `Client.stop_cue` | waits | Stopping a cue client code played (P6): items-screens-1 plays a cue on this machine and keeps no cue to stop; no decided form names one. |
 | `Data.entry` | left out | Code reads a kind's files with `data.all(Chapter)` (dec:1795-1796); no decision reads one by key. PROVISIONAL, reach-1. |
-| `Entity.input_held`, `input_value` | waits | `entity.input.held(…)` and `.value(…)` (P1): an action's state on a player's body this tick; in the engine since bulk-12 (items-screens-1's ask E3, `entity_input`), not bound yet. |
 | `Entity.motion` | left out | No decision reads which motion runs: `on entity.motion.ended(why:)` says when one ends, and the engine answers a kind's key, which no Patina value is. PROVISIONAL, reach-1. |
 | `Entity.play_effect`, `stop_effect` | left out | No decision plays a particle cue from server code: client code plays local effects (P6, dec:1292-1293), and `host.json`'s assets have no particle kind, so a script couldn't name one checked. PROVISIONAL, reach-1. |
+| `Entity.remove_effect` | waits | Ending an effect early: no form is decided (base-lib-1's spec 3.2: no `remove`); the engine's member since bulk-14 (base-lib-1's ask E9). |
+| `Entity.stat` | waits | An entity's final value of one stat (a `stat` asset), a resource stat's current value; server code only (predicted code reads one in `server { }`). In the engine since bulk-14 (base-lib-3's ask E10), not bound yet: base-vitals' `Health` reads its current value through it (base-lib-4). |
 | `Player.allied` | left out | Which teams are allied is the team kinds' data; no decision asks it of a script. PROVISIONAL, reach-1. |
-| `Player.teams` | waits | `player.teams(Party)` (M6): the player's teams of one kind are `Player.teams_of_kind` since bulk-12 (reach-1's ask E2); neither is bound yet. |
-| `Player.teams_of_kind` | waits | `player.teams(Party)` (M6): a player's teams of one kind, through the run's own joins and leaves; in the engine since bulk-12 (reach-1's ask E2), not bound yet. |
+| `Player.teams` | left out | Every team of any kind: no decision asks it. `player.teams(Party)` (M6) is `Player.teams_of_kind`, bound (client-team). |
 | `Reaction.has_tag`, `set_tag` | waits | Predicted code may change tags on its own body (P3, dec:1261-1262), but no decision spells setting a tag; `entity.has_tag` reads one through `Entity.has_tag`. |
-| `Team.create`, `join`, `leave`, `disband` | waits | Changing teams from a team kind's code (M6, dec:384-394): the engine reads a run's own team changes back since bulk-12 (reach-1's ask E1, `team_drafts_read_back`); the compiler doesn't bind them yet. |
-| `World.fill` | waits | `wait world.fill(area, with:)` (B6): a box filled over ticks, a task waiting on its job (`World.fill_done`); in the engine since bulk-12 (blocks-1's ask E1, `world_fill`); the compiler's half isn't built (batch J's report). |
+| `Team.create` | waits | A team made from a script (M6): `create` gives nothing and no script hears `Team.created`, so the code that made a team could never name it; it waits on a decision on who hears a team made (client-team). `join`, `leave` and `disband` are bound. |
 | `World.info`, `send_entity`, `send_player`, `open`, `reopen`, `close`, `of_kind` | waits | Worlds opened at runtime and reached through `experience.worlds(kind)` (O8, dec:109-113): experience components aren't built. |
 | `World.downtime` | left out | How long the server was off is `now()` against a kept `Moment` (dec:477-485); code that was away is handed `away:` in `on catch_up`. PROVISIONAL, reach-1. |
 | `World.seed` | left out | Randomness is `random`, seeded by the engine (dec:962-963); predicted code never sees the terrain seed (dec:1359-1360). |
@@ -326,9 +330,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 
 ### Resources
 
-| Resource | Status | Why |
-|---|---|---|
-| `action_catalog`, `action_states` | waits | A Local action's state in client code (P6): items-screens-1's ask E2, in the engine since bulk-12 (`action_states`); client code doesn't read them yet. |
+Every resource `host.json` publishes is reached (client-team).
 
 ## Checking the corpus against the host
 

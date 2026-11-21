@@ -125,13 +125,13 @@ fn what_is_handed_over_is_gone() {
     assert!(found[0].1.contains("coins"), "{found:?}");
 }
 
-/// A dependency's function that can fail is called from another mod [K2h;
-/// base-lib-3]: its status crosses as the failure's case (-1 for success), then its
-/// success's values. On the scripted host: a refusal (`not_enough`) takes the `??`
-/// way out and deposits nothing (a failure undoes only the callee: the caller's
+/// A dependency's function that can fail is called from another mod [crossmod-1 F,
+/// K2h]: a failure is the host's `failed`, with the error's bytes, and the host
+/// undoes that call alone; a success is its result's bytes. On the scripted host: a
+/// refusal (`not_enough`) takes the `??` way out and deposits nothing (the caller's
 /// `tried` stays); a success hands the coins on to `deposit`.
 #[test]
-fn a_dependencys_function_that_can_fail_is_called() {
+fn a_dependencys_function_that_can_fail_is_called_and_its_failure_handled() {
     use patina_interp::scripted::Scripted;
     use patina_wasm::abi::Types;
     use std::cell::RefCell;
@@ -160,12 +160,17 @@ fn a_dependencys_function_that_can_fail_is_called() {
     let t = Types::new(&backend.resolve);
     let v = &backend.resolved.version;
     let calls = format!("manifold:interop/calls@{v}");
-    let (call_po, _, _) = t
+    let (call_po, _, call_err) = t
         .result_payload(&t.result_of(&calls, "call").unwrap())
         .unwrap();
+    // A failure is the host's `failed`, with the error's bytes: the host undoes
+    // that call alone [crossmod-1].
+    let call_err = call_err.unwrap();
+    let failed_case = t.case(&call_err, "failed").unwrap();
+    let failed_at = call_po + t.variant_payload(&call_err).unwrap();
     let withdraw = patina_manifold::xcalls::function_id("cash::CoinPurse.withdraw");
     let deposit = patina_manifold::xcalls::function_id("cash::CoinPurse.deposit");
-    let run = |answer: Vec<u8>| {
+    let run = |answer: Result<Vec<u8>, Vec<u8>>| {
         let called = Rc::new(RefCell::new(Vec::new()));
         let mut h = Scripted::new();
         h.parts
@@ -185,13 +190,24 @@ fn a_dependencys_function_that_can_fail_is_called() {
             let reply = if function == withdraw {
                 answer.clone()
             } else {
-                vec![]
+                Ok(vec![])
             };
             let rp = args[args.len() - 1].i32() as u32;
-            let at = cx.alloc(&reply);
-            cx.u8(rp, 0);
-            cx.u32(rp + call_po, at);
-            cx.u32(rp + call_po + 4, reply.len() as u32);
+            match reply {
+                Ok(bytes) => {
+                    let at = cx.alloc(&bytes);
+                    cx.u8(rp, 0);
+                    cx.u32(rp + call_po, at);
+                    cx.u32(rp + call_po + 4, bytes.len() as u32);
+                }
+                Err(bytes) => {
+                    let at = cx.alloc(&bytes);
+                    cx.u8(rp, 1);
+                    cx.u8(rp + call_po, failed_case as u8);
+                    cx.u32(rp + failed_at, at);
+                    cx.u32(rp + failed_at + 4, bytes.len() as u32);
+                }
+            }
             Ok(vec![])
         });
         // The caller opens a nested run for the call, and folds or undoes it.
@@ -209,16 +225,17 @@ fn a_dependencys_function_that_can_fail_is_called() {
         let payer = run.host().parts[&(2, part("payer"))].clone();
         (called.borrow().clone(), payer)
     };
-    // Refused: `not_enough` (case 0); no deposit; the way out taken.
-    let (called, payer) = run(vec![0]);
+    // Refused: `failed`, the error's case `not_enough` (0); no deposit; the way
+    // out taken.
+    let (called, payer) = run(Err(vec![0]));
     assert_eq!(
         called,
         [(withdraw, vec![4])],
         "withdraw 2, and nothing else"
     );
     assert_eq!(payer, vec![2, 0], "tried once, nothing taken");
-    // Taken: -1 (as a u32 varint), then the coins' held handle, 9.
-    let (called, payer) = run(vec![0xff, 0xff, 0xff, 0xff, 0x0f, 9]);
+    // Taken: the coins' held handle, 9, as its success's bytes.
+    let (called, payer) = run(Ok(vec![9]));
     assert_eq!(called, [(withdraw, vec![4]), (deposit, vec![9])]);
     assert_eq!(payer, vec![2, 2], "tried and taken");
 }
@@ -258,12 +275,15 @@ fn caller_and_callee_agree_on_the_function() {
         .iter()
         .find(|f| text(at(f, "name")) == "cash::CoinPurse.deposit")
         .unwrap_or_else(|| panic!("the purse offers deposit: {functions:?}"));
-    // A function that can fail is offered too, since its failure crosses (K2h;
-    // base-lib-3).
-    assert!(
-        functions
-            .iter()
-            .any(|f| text(at(f, "name")) == "cash::CoinPurse.withdraw")
+    // A function that can fail is offered too, its failure answered as its error's
+    // bytes [crossmod-1]; its signature names what it fails with.
+    let withdraw = functions
+        .iter()
+        .find(|f| text(at(f, "name")) == "cash::CoinPurse.withdraw")
+        .unwrap_or_else(|| panic!("the purse offers withdraw: {functions:?}"));
+    assert_ne!(
+        uint(at(withdraw, "signature")),
+        uint(at(deposit, "signature"))
     );
     let caller = linked(payer(&backend, PAYER, &["item.mint-granted"]));
     let declared_by_caller = declared(&backend, &caller);
