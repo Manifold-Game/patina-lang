@@ -894,6 +894,59 @@ fn a_dependencys_deprecated_function_warns_and_hover_says_why() {
     assert_eq!(c.stop(), 0);
 }
 
+/// `if mod ` completes the mod's dependencies, an optional one first, a required one
+/// saying its block always runs (P0623) [X5; crossmod-1 O, batch L].
+#[test]
+fn if_mod_completes_the_dependencies() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("if-mod-complete");
+    for id in ["pumps", "ledger"] {
+        write(&dir, &format!("{id}/mod.toml"), &a_manifest(id, ""));
+    }
+    write(
+        &dir,
+        "pumps/scripts/pump.pta",
+        "pub component Pump {\n    var primed = false\n}\n",
+    );
+    write(
+        &dir,
+        "ledger/scripts/ledger.pta",
+        "pub component Ledger {\n    var held = 0\n}\n",
+    );
+    write(
+        &dir,
+        "game/mod.toml",
+        &a_manifest(
+            "game",
+            "pumps = { version = \"^0.1\", optional = true }\nledger = \"^0.1\"\n",
+        ),
+    );
+    write(
+        &dir,
+        "game/scripts/station.pta",
+        "component Station {\n    var uses = 0\n\n    on use(by: Player) {\n        if mod pu {\n            uses += 1\n        }\n    }\n}\n",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let u = c.open(&dir.join("game/scripts/station.pta"));
+    let at = c.pos(&u, "if mod pu", 0, 9);
+    let items = c.completion(&u, at);
+    let got: Vec<(String, String)> = items
+        .iter()
+        .map(|i| {
+            (
+                i["label"].as_str().unwrap_or("").to_string(),
+                i["detail"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(got.len(), 2, "{got:#?}");
+    assert_eq!(got[0].0, "pumps", "the optional one first: {got:#?}");
+    assert!(got[0].1.contains("optional"), "{got:#?}");
+    assert_eq!(got[1].0, "ledger", "{got:#?}");
+    assert!(got[1].1.contains("always runs"), "{got:#?}");
+    assert_eq!(c.stop(), 0);
+}
+
 /// world-fill: `world.fill` hovers as a function that waits, with its failure, and
 /// a mod that waits for one has no error in the editor (the crops' test-only mason,
 /// `scripts/mason.pta`).

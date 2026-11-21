@@ -46,6 +46,7 @@ pub mod kind {
     pub const VARIABLE: u8 = 6;
     pub const CLASS: u8 = 7;
     pub const INTERFACE: u8 = 8;
+    pub const MODULE: u8 = 9;
     pub const PROPERTY: u8 = 10;
     pub const VALUE: u8 = 12;
     pub const ENUM: u8 = 13;
@@ -92,6 +93,8 @@ pub enum Context {
     Asset { from: u32 },
     /// `on us`: an event a handler can hear.
     Event { from: u32 },
+    /// `if mod be`: one of the mod's dependencies [X5; crossmod-1 O].
+    Dependency { from: u32 },
     /// `na`: a name in scope.
     Name { from: u32 },
 }
@@ -205,7 +208,38 @@ pub fn context(text: &str, offset: u32) -> Option<Context> {
     if text[line..from].trim() == "on" {
         return Some(Context::Event { from: from as u32 });
     }
+    // `if mod ` (an `else if mod ` too): the word after `mod`.
+    let before = text[line..from].trim_end();
+    if from > line
+        && b[from - 1].is_ascii_whitespace()
+        && before.ends_with("mod")
+        && before.strip_suffix("mod").is_some_and(|r| {
+            let head = r.trim_end();
+            r.ends_with(char::is_whitespace) && (head.trim_start() == "if" || head.ends_with(" if"))
+        })
+    {
+        return Some(Context::Dependency { from: from as u32 });
+    }
     Some(Context::Name { from: from as u32 })
+}
+
+/// What `if mod` may name: each dependency under `[deps]`, an optional one first, as
+/// written in a script (`-` as `_`) [X5; crossmod-1 O]. A required one is offered too,
+/// saying its block always runs (P0623).
+pub fn dependencies(a: &Analysis) -> Vec<Item> {
+    let p = &a.prelude;
+    let mut deps: Vec<&String> = p.deps.iter().collect();
+    deps.sort_by_key(|d| (!p.optional.contains(*d), (*d).clone()));
+    deps.into_iter()
+        .map(|d| {
+            let detail = if p.optional.contains(d) {
+                format!("optional dependency `{d}`")
+            } else {
+                format!("required dependency `{d}`: always loaded, so its block always runs")
+            };
+            Item::new(d.replace('-', "_"), kind::MODULE, detail)
+        })
+        .collect()
 }
 
 /// Whether `at` is inside a `//` comment or a string literal's text on its line. The
@@ -1152,6 +1186,16 @@ mod tests {
         );
         assert_eq!(ctx("    give(@base:wh|"), Some(Context::Asset { from: 10 }));
         assert_eq!(ctx("    on us|"), Some(Context::Event { from: 7 }));
+        assert_eq!(
+            ctx("        if mod pu|"),
+            Some(Context::Dependency { from: 15 })
+        );
+        assert_eq!(
+            ctx("    } else if mod |"),
+            Some(Context::Dependency { from: 18 })
+        );
+        assert_eq!(ctx("    if mod|"), Some(Context::Name { from: 7 }));
+        assert_eq!(ctx("    if modx|"), Some(Context::Name { from: 7 }));
         assert_eq!(ctx("    let n = co|"), Some(Context::Name { from: 12 }));
         assert_eq!(ctx("    // player.|"), None);
         assert_eq!(ctx("    tell(\"a.|"), None);

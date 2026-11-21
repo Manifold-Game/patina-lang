@@ -901,6 +901,7 @@ impl Server {
                 (from, complete::assets(&a, kind.as_deref()))
             }
             Context::Event { from } => (from, complete::events(&a, &rel, offset)),
+            Context::Dependency { from } => (from, complete::dependencies(&a)),
             Context::Name { from } => (from, complete::names(&a, &rel, offset)),
         };
         let range =
