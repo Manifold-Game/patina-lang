@@ -190,6 +190,10 @@ under.
 | [P0511](p05.md#p0511-an-event-carries-a-value-of-a-type-it-cant-send) | error | An event carries a value of a type it can't send | `patina-sema/items.rs` |
 | [P0512](p05.md#p0512-a-requests-value-is-of-a-kind-a-request-cant-carry) | error | A request's value is of a kind a request can't carry | `patina-sema/items.rs` |
 | [P0513](p05.md#p0513-a-requests-first-value-isnt-the-player-who-sent-it) | error | A request's first value isn't the player who sent it | `patina-sema/items.rs` |
+| [P0514](p05.md#p0514-a-local-action-is-heard-outside-client-code) | error | A Local action is heard outside client code | `patina-sema/items.rs` |
+| [P0515](p05.md#p0515-a-buttons-value-is-read) | error | A button's value is read | `patina-sema/check.rs` |
+| [P0516](p05.md#p0516-client-codes-press-is-marked-predicted) | error | Client code's press is marked `predicted` | `patina-sema/items.rs` |
+| [P0517](p05.md#p0517-client-codes-release-names-how-long-it-was-held) | error | Client code's release names how long it was held | `patina-sema/items.rs` |
 | [P0601](p06.md#p0601-there-is-no-asset-or-no-component-by-that-name) | error | There is no asset, or no component, by that name | `patina-manifold/screens.rs`, `patina-sema/items.rs` |
 | [P0602](p06.md#p0602-a-screen-names-a-var-the-component-doesnt-have) | error | A screen names a var the component doesn't have | `patina-manifold/screens.rs`, `patina-sema/items.rs` |
 | [P0603](p06.md#p0603-a-screen-shows-a-var-that-isnt-sync) | error | A screen shows a var that isn't `sync` | `patina-manifold/screens.rs` |
@@ -202,7 +206,7 @@ under.
 | [P0612](p06.md#p0612-a-data-file-writes-a-field-the-struct-doesnt-have) | error | A data file writes a field the struct doesn't have | `patina-sema/data.rs` |
 | [P0613](p06.md#p0613-a-data-file-leaves-out-a-field-the-struct-needs) | error | A data file leaves out a field the struct needs | `patina-sema/data.rs` |
 | [P0614](p06.md#p0614-a-traits-field-is-filled-by-a-struct-that-doesnt-offer-the-trait) | error | A trait's field is filled by a struct that doesn't offer the trait | `patina-sema/data.rs` |
-| [P0615](p06.md#p0615-a-data-file-names-an-asset-key-that-doesnt-exist) | error | A data file names an asset key that doesn't exist | `patina-sema/data.rs` |
+| [P0615](p06.md#p0615-a-data-file-names-an-asset-key-that-doesnt-exist) | error | A data file names an asset key that doesn't exist | `patina-sema/blocks.rs`, `patina-sema/data.rs` |
 | [P0616](p06.md#p0616-an-entrys-id-isnt-in-the-mods-namespace-or-two-entries-share-it) | error | An entry's id isn't in the mod's namespace, or two entries share it | `patina-sema/data.rs` |
 | [P0617](p06.md#p0617-two-records-in-one-list-have-the-same-id) | error | Two records in one list have the same id | `patina-sema/data.rs` |
 | [P0618](p06.md#p0618-a-ref-names-a-record-that-doesnt-exist) | error | A `ref` names a record that doesn't exist | `patina-sema/data.rs` |
@@ -212,6 +216,7 @@ under.
 | [P0622](p06.md#p0622-if-mod-names-a-mod-that-isnt-a-dependency) | error | `if mod` names a mod that isn't a dependency | `patina-sema/check.rs` |
 | [P0623](p06.md#p0623-if-mod-names-a-required-dependency) | warning | `if mod` names a required dependency | `patina-sema/check.rs` |
 | [P0624](p06.md#p0624-if-mod-cant-run-in-this-compiler-yet) | error | `if mod` can't run in this compiler yet | `patina-sema/check.rs` |
+| [P0625](p06.md#p0625-a-blocks-state-names-a-property-or-value-its-definition-doesnt-declare) | error | A block's state names a property or value its definition doesn't declare | `patina-sema/blocks.rs` |
 | [P0701](p07.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/items.rs` |
 | [P0702](p07.md#p0702-a-function-fails-with-something-other-than-an-enum) | error | A function fails with something other than an enum | `patina-sema/items.rs` |
 | [P0703](p07.md#p0703-a-call-that-can-fail-isnt-handled) | error | A call that can fail isn't handled | `patina-sema/check.rs` |
@@ -306,6 +311,7 @@ under.
 | [P0868](p08.md#p0868-a-screen-about-a-team-is-opened-for-one-player) | error | A screen about a team is opened for one player | `patina-sema/check.rs` |
 | [P0869](p08.md#p0869-a-screen-about-a-block-is-opened-from-a-script) | error | A screen about a block is opened from a script | `patina-sema/check.rs` |
 | [P0870](p08.md#p0870-the-screen-opened-isnt-written-out) | error | The screen opened isn't written out | `patina-sema/check.rs` |
+| [P0871](p08.md#p0871-a-teams-members-are-changed-outside-a-team-kinds-component) | error | A team's members are changed outside a team kind's component | `patina-sema/check.rs` |
 | [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs` |
 | [P0903](p09.md#p0903-values-of-this-kind-cant-be-compared-or-matched) | error | Values of this kind can't be compared or matched | `patina-sema/check.rs` |
 | [P0904](p09.md#p0904-only-a-function-named-by-its-name-can-be-called) | error | Only a function named by its name can be called | `patina-sema/check.rs` |
