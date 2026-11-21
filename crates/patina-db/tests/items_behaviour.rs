@@ -836,9 +836,10 @@ fn an_item_offers_a_trait_on_its_stacks_through_its_own_export() {
     let mut h = Scripted::new();
     h.on("manifold:core/diagnostics#enter", |_, _| Ok(vec![]));
     h.on("manifold:core/diagnostics#leave", |_, _| Ok(vec![]));
-    h.on("manifold:ecs/resource-bundle#[resource-drop]resource-bundle-handle", |_, _| {
-        Ok(vec![])
-    });
+    h.on(
+        "manifold:ecs/resource-bundle#[resource-drop]resource-bundle-handle",
+        |_, _| Ok(vec![]),
+    );
     let reads: Rc<RefCell<Vec<String>>> = Rc::default();
     let read_keys = Rc::clone(&reads);
     h.on("manifold:item/amounts#read-state", move |cx, args| {
@@ -902,7 +903,9 @@ fn an_item_offers_a_trait_on_its_stacks_through_its_own_export() {
         .find(|e| e.name.ends_with("#call-on-item"))
         .map(|e| e.func.clone())
         .expect("the export");
-    let reply = run.call(&export, &[Val::I32(CALL as i32)]).expect("the call runs");
+    let reply = run
+        .call(&export, &[Val::I32(CALL as i32)])
+        .expect("the call runs");
     assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
     assert_eq!(
         run.m.mem.read(reply[0].i32() as u32, 1).unwrap(),
@@ -913,7 +916,10 @@ fn an_item_offers_a_trait_on_its_stacks_through_its_own_export() {
     assert_eq!(*reads.borrow(), ["game:lamp--public"]);
     assert_eq!(
         writes.borrow().clone(),
-        vec![("game:lamp--public".to_string(), Bytes::default().int(2).done())],
+        vec![(
+            "game:lamp--public".to_string(),
+            Bytes::default().int(2).done()
+        )],
         "`lit` written back, at the stack's place"
     );
 }

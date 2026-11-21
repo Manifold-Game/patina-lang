@@ -1600,7 +1600,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     Value::record([
                         ("system", Value::str(h.system.clone())),
                         ("component", Value::str(component.clone())),
-                        ("kinds", Value::Uint(u64::from(*kinds))),
+                        ("kinds", Value::Uint(*kinds)),
                     ])
                 })
             })

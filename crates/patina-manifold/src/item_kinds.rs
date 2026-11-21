@@ -324,6 +324,7 @@ pub fn item_defaults(
     c: &ComponentSig,
     prelude: &HostPrelude,
     registries: &BTreeMap<String, String>,
+    text: Option<&patina_ir::text::TextForm>,
 ) -> Result<Vec<Vec<u8>>, String> {
     item_parts(c)
         .iter()
@@ -331,7 +332,7 @@ pub fn item_defaults(
             if part.settings || part.vars.is_empty() {
                 Ok(Vec::new())
             } else {
-                crate::decls::default_bytes(c, part, prelude, registries)
+                crate::decls::default_bytes(c, part, prelude, registries, text)
             }
         })
         .collect()
@@ -540,7 +541,7 @@ impl Glue<'_> {
         let index = b.load(MemTy::I32, l(at), place_at + opt_place + index_at);
         // A frame of the item: each synced part from the stack, else its start.
         let frame = Self::alloc(&mut b, fr.layout.size.max(SLOT), 8);
-        let defaults = item_defaults(comp, prelude, registries)?;
+        let defaults = item_defaults(comp, prelude, registries, self.text_form().as_ref())?;
         let (so, so_sig) = self.import(m, &iface, "state-of")?;
         let so_ret = self.types.result_of(&iface, "state-of")?;
         let (spo, sok, _) = self.types.result_payload(&so_ret)?;
@@ -1062,7 +1063,7 @@ impl Glue<'_> {
         // A holder that is gone: no stack to run for.
         let gone = b.un(UnOp::Eqz, ValTy::I32, l(has_place));
         b.if_(l(gone), |b| b.ret(vec![]));
-        let defaults = item_defaults(c, prelude, registries)?;
+        let defaults = item_defaults(c, prelude, registries, self.text_form().as_ref())?;
         let mut failure = Ok(());
         let mut each = |b: &mut FnBuilder,
                         which: Option<(&patina_sema::items::HandlerSig, u32)>,
@@ -1232,7 +1233,11 @@ impl Glue<'_> {
             crate::wire::decode(&mut b, *ty, &outs, &mut 0, at);
             call_args.extend(outs.into_iter().map(l));
         }
-        let r = b.call_fn(&o.func.qualified, call_args, &patina_ir::lower::flat(tf.ret));
+        let r = b.call_fn(
+            &o.func.qualified,
+            call_args,
+            &patina_ir::lower::flat(tf.ret),
+        );
         self.item_close(m, &mut b, c, rec, frame, &started, None, ReadVia::Drafts)?;
         b.emit(Inst::SetGlobal(g, l(before)));
         let reply = crate::offers::reply_bytes(&mut b, tf.ret, &r);
@@ -1267,9 +1272,8 @@ impl Glue<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let at = self.types.layouts.offsets(&tys);
         let item = at[2];
-        let field = |name: &str| -> Result<u32, String> {
-            Ok(item + self.types.field(&tys[2], name)?.0)
-        };
+        let field =
+            |name: &str| -> Result<u32, String> { Ok(item + self.types.field(&tys[2], name)?.0) };
         let holder = field("holder")?;
         let holder_id = field("holder-id")?;
         let section = field("section")?;
@@ -1391,11 +1395,28 @@ impl Glue<'_> {
             vec![i32c(fr.layout.size.max(8) as i32)],
             &[ValTy::I32],
         )[0];
+        let text = self.text_form();
         for (i, var) in c.vars.iter().enumerate() {
-            Self::store_start(b, m, frame, fr.layout.var(i).offset, var.ty, &var.init)?;
+            Self::store_start(
+                b,
+                m,
+                frame,
+                fr.layout.var(i).offset,
+                var.ty,
+                &var.init,
+                text.as_ref(),
+            )?;
         }
         for (i, s) in c.settings.iter().enumerate() {
-            Self::store_start(b, m, frame, fr.layout.setting(i).offset, s.ty, &s.init)?;
+            Self::store_start(
+                b,
+                m,
+                frame,
+                fr.layout.setting(i).offset,
+                s.ty,
+                &s.init,
+                text.as_ref(),
+            )?;
         }
         if !c.settings.is_empty() {
             self.item_settings_into(m, b, fr, kind, frame)?;
