@@ -1,19 +1,21 @@
-// The block's definition: what each block stores, and how it looks.
-// nightbloom.pta reads and changes the stage as block.stage.
+// The block's definition: what each block stores, and how each stage looks, lights
+// and drops. nightbloom.pta reads and changes the stage as block.stage; nothing in
+// it says a look.
 
 Block(
     name: "game:nightbloom",
+    is_solid: false,
     render_pass: Cutout,
     properties: [
         (name: "stage", kind: Int(min: 0, max: 4), default: 0),
     ],
-    models: [
-        (model: "game:nightbloom_bud",   when: (props: {"stage": "0"})),
-        (model: "game:nightbloom_young", when: (props: {"stage": "1"})),
-        (model: "game:nightbloom_young", when: (props: {"stage": "2"})),
-        (model: "game:nightbloom_shut",  when: (props: {"stage": "3"})),
-        (model: "game:nightbloom_open",  when: (props: {"stage": "4"})),
+    shape: Cross((texture: "game:block/nightbloom_bud")),
+    states: [
+        (when: (props: {"stage": "1"}), shape: Some(Cross((texture: "game:block/nightbloom_young")))),
+        (when: (props: {"stage": "2"}), shape: Some(Cross((texture: "game:block/nightbloom_young")))),
+        (when: (props: {"stage": "3"}), shape: Some(Cross((texture: "game:block/nightbloom_shut")))),
+        (when: (props: {"stage": "4"}), shape: Some(Cross((texture: "game:block/nightbloom_open"))),
+         light_level: Some(7), light_color: Some("#9DB8FF"), loot: Some("game:nightbloom_ripe")),
     ],
-    light: [(level: 7, when: (props: {"stage": "4"}))],
-    drops: [(item: "game:nightbloom", count: 1)],
+    textures: All("game:block/nightbloom_bud"),
 )

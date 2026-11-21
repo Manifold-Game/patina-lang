@@ -808,9 +808,12 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   the build of a mod folder says so first (P0445).
 - **`world.set_block` in a run a player caused** (a block's `on use`, or an
   `on placed`, `on broken` or `on neighbour_changed` whose `by` is a player) acts as
-  that player: the mod needs `build.act-as-player`, and the player's own rights and
+  that player: the mod needs `build.act-as-player` and `build.edit` in its `uses` (the
+  edit is lent the mod's nodes as well as the player's), and the player's own rights and
   the protections they pass are checked. In any other run it acts as the mod. So do
-  `world.break_block` and `world.can_edit` without `by:`.
+  `world.break_block` and `world.can_edit` without `by:`. The build doesn't ask for
+  either node, since who caused a run is known only when it runs: a run that lacks one
+  fails at the call, in the engine's words.
 - **`world.can_edit(p)`** is `false` for any refusal, a place not loaded included;
   it says nothing of why. **`world.break_block`** gives nothing back: read
   `world.block_at` before it to know what was there.
@@ -841,9 +844,21 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   broken` reads the starting values; what `on broken` changes in it is not kept. Items kept in it, dropping on a break, wait on
   the engine (blocks-1 E3(c)). A change of its vars' types needs its persist version
   to rise, as an entity's part does (O5).
-- **In the game a block's stages look the same:** a definition gives one look and one
-  light to every state of a type until the engine draws states apart (E14). A
-  nightbloom grows, but a player sees it only by using it.
+- **A block's looks, light and loot per state** are its definition's `states` and its
+  model's parts' `when`s (blocks E6). No script says them.
+  - **Checked by the compiler:** that each `when` names the definition's properties and
+    values they take (P0621), and that a state's `loot` names a known table (P0615).
+    This is done only for a definition a script is typed from. A definition with no
+    script is the engine's alone, and a mistake in it shows when the game loads.
+  - **Checked by the engine,** when it loads: the rest of a state. Light is at most 15, and
+    only for a type whose light is `light_level` and `light_color`. A state's model is only
+    for a type whose shape is a model or a cross, and its textures only for a cube or boxes.
+    No value may be left with nothing drawn. The engine refuses the whole type.
+  - **What a state can't change:** a type's kind of shape, its render pass and its
+    solidity. Faces, flicker and glow strength stay the type's.
+  - **Where it shows:** the hover on `block.stage` lists the states and parts that switch
+    on it. Nothing in the editor reads the definition itself (no hover or completion
+    there).
 - **A block's timer follows its setting** when its interval is the setting times or
   over a number (`~grow_time`, `grow_time / 2`, `stages * 20t`): a data patch or a
   live edit of the definition's `grow_time` changes how often it runs. An interval

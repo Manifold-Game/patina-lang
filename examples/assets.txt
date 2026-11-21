@@ -20,6 +20,10 @@ item base:bread
 item game:moon_lantern
 item game:wheat
 
+# Loot tables: what a grown nightbloom's break rolls (06-crops' definition, a state's
+# `loot`) [blocks E6].
+loot_table game:nightbloom_ripe
+
 # Sounds
 sound base:door_creak
 sound base:coin_pickup

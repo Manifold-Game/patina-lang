@@ -1,16 +1,17 @@
 //! Blocks [B1, B2]: what the checker knows of a block's definition.
 //!
 //! A block type's state lives in its definition, not in its script: the
-//! `properties` of its data file, where its collision (and, once the engine has
-//! them, its models and light) already switch on them. A script reads and changes
-//! them as `block.stage`, typed from the definition. Its settings' values are the
-//! definition's too (`settings: { … }`), checked against the script's
-//! declarations.
+//! `properties` of its data file, where its collision, looks, light and loot
+//! switch on them (`states: [(when: (props: {…}), …)]` and a model's parts' `when`,
+//! blocks E6). A script reads and changes them as `block.stage`, typed from the
+//! definition. Its settings' values are the definition's too (`settings: { … }`),
+//! checked against the script's declarations.
 //!
 //! The host's backend reads the files (`patina_manifold::block_defs`): this holds
 //! only what it found, so the checker needs no file format. Of a definition the
-//! checker reads four fields, `name`, `properties`, `settings` and `traits`; the
-//! engine is the authority on everything else in the file.
+//! checker reads `name`, `properties`, `settings`, `traits`, and the `when`s and
+//! loot tables of its states and its model's parts; the engine is the authority on
+//! everything else in the file.
 
 use patina_syntax::ast::{self, ExprKind};
 use patina_syntax::{SyntaxKind, SyntaxToken, TextRange};
@@ -206,6 +207,98 @@ pub struct BlockDef {
     pub settings: Vec<SettingValue>,
     /// The traits it gives the type, by key (`manifold:usable`).
     pub traits: Vec<String>,
+    /// Its per-state overrides, `states: [(when: (props: {…}), …)]`, in order
+    /// [B2; blocks E6].
+    pub states: Vec<StateDef>,
+    /// The `when` of each element of its model, and of each state's model, that has
+    /// one: parts drawn only on some values [blocks E6.1].
+    pub parts: Vec<When>,
+}
+
+/// The values a state or a model's part applies to: `when: (props: {"stage": "4"})`
+/// [blocks E6].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct When {
+    /// Each property it names, with its value, in the order written.
+    pub props: Vec<WhenProp>,
+    /// Where the `when` is written: its name, to its value's closing bracket.
+    pub range: TextRange,
+}
+
+/// One `"stage": "4"` of a [`When`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WhenProp {
+    pub name: String,
+    pub name_range: TextRange,
+    /// The value as text (a string's, without its quotes), or `None` when it is
+    /// written as something other than a string.
+    pub value: Option<String>,
+    /// The value as written (a number's digits), and where.
+    pub written: String,
+    pub value_range: TextRange,
+}
+
+/// One of a definition's `states`: what applies to the values its `when` names
+/// [blocks E6]. Only what the hover says and the checker reads is kept; the
+/// engine reads the rest.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct StateDef {
+    pub when: When,
+    /// `light_level: Some(7)`, as written.
+    pub light_level: Option<String>,
+    /// `light_color: Some("#9DB8FF")`.
+    pub light_color: Option<String>,
+    /// Whether it gives those values a whole model of their own (`shape: Some(…)`).
+    pub shape: bool,
+    /// Whether it gives those values textures of their own (`textures: Some(…)`).
+    pub textures: bool,
+    /// The loot table a break of those values rolls (`loot: Some("game:ripe")`), and
+    /// where its key is written.
+    pub loot: Option<(String, TextRange)>,
+}
+
+impl When {
+    /// How a message or a hover names the values: `stage 4, lit true`.
+    pub fn words(&self) -> String {
+        self.props
+            .iter()
+            .map(|p| format!("{} {}", p.name, p.value.as_deref().unwrap_or(&p.written)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// Whether it names property `name`.
+    pub fn names(&self, name: &str) -> bool {
+        self.props.iter().any(|p| p.name == name)
+    }
+}
+
+impl StateDef {
+    /// What it changes, as a hover says it: `light 7 #9DB8FF, its own model, loot
+    /// game:ripe`.
+    pub fn changes(&self) -> String {
+        let mut out = Vec::new();
+        match (&self.light_level, &self.light_color) {
+            (Some(l), Some(c)) => out.push(format!("light {l} `{c}`")),
+            (Some(l), None) => out.push(format!("light {l}")),
+            (None, Some(c)) => out.push(format!("light `{c}`")),
+            (None, None) => {}
+        }
+        if self.shape {
+            out.push("its own model".into());
+        }
+        if self.textures {
+            out.push("its own textures".into());
+        }
+        if let Some((t, _)) = &self.loot {
+            out.push(format!("loot `{t}`"));
+        }
+        if out.is_empty() {
+            "nothing the compiler reads".into()
+        } else {
+            out.join(", ")
+        }
+    }
 }
 
 impl BlockDef {
@@ -263,6 +356,19 @@ impl PropKind {
             PropKind::Bool => "bool".into(),
             PropKind::Int { min, max } => format!("{min}..{max}"),
             PropKind::Enum(cases) => cases.join(", "),
+        }
+    }
+
+    /// The values it takes, as a sentence ends with them: `a whole number from 0 to
+    /// 4`, `true or false`, `one of "red", "green"`.
+    pub fn values(&self) -> String {
+        match self {
+            PropKind::Bool => "`true` or `false`".into(),
+            PropKind::Int { min, max } => format!("a whole number from {min} to {max}"),
+            PropKind::Enum(cases) => {
+                let quoted: Vec<String> = cases.iter().map(|c| format!("`{c}`")).collect();
+                format!("one of {}", quoted.join(", "))
+            }
         }
     }
 }
@@ -373,6 +479,134 @@ pub fn check_block(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
             ),
             Some(_) => {}
         }
+    }
+}
+
+/// What a block's definition says per state, checked where a script is typed from
+/// it [B2; blocks E6]: each `when`, of a state or of a part of its model, names
+/// properties of the definition and values they take (P0621), and each state's
+/// loot table is one the mod or its dependencies declare (P0615). The rest of a
+/// state (its light, model, textures) is the engine's to check, at load.
+pub fn check_states(
+    sig: &ComponentSig,
+    assets: &crate::items::Assets,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let Some(def) = sig.block.as_ref().and_then(|b| b.def.as_ref()) else {
+        return;
+    };
+    for s in &def.states {
+        check_when(def, &s.when, true, diags);
+        let Some((key, at)) = &s.loot else { continue };
+        if assets.has(key, "loot_table") {
+            continue;
+        }
+        let near =
+            crate::items::closest(key, assets.keys().filter(|k| assets.has(k, "loot_table")));
+        let mut d = Diagnostic::error("P0615", *at, format!("there is no loot_table `{key}`"))
+            .in_file(&def.file);
+        d = match near {
+            Some(c) => d
+                .help(format!("did you mean `{c}`?"))
+                .fix(format!("Use `{c}`"), *at, c.to_string()),
+            None => d.help(
+                "a state's `loot` names a loot table the mod or its dependencies declare (`data/loot_tables/`)",
+            ),
+        };
+        diags.push(d);
+    }
+    for w in &def.parts {
+        check_when(def, w, false, diags);
+    }
+}
+
+/// P0621: what is wrong with `w` against `def`'s properties, said at each part of
+/// it. `state` says whether it is a state's (or a part's of a model).
+fn check_when(def: &BlockDef, w: &When, state: bool, diags: &mut Vec<Diagnostic>) {
+    if w.props.is_empty() {
+        let said = if state {
+            "this state names no property, so it would apply to every value: give the type itself what every value takes"
+        } else {
+            "this part's `when` names no property: a part drawn on every value needs no `when`"
+        };
+        diags.push(
+            Diagnostic::error("P0621", w.range, said)
+                .help("name a property and a value: `when: (props: {\"stage\": \"4\"})`")
+                .in_file(&def.file),
+        );
+        return;
+    }
+    for p in &w.props {
+        let Some((_, prop)) = def.prop(&p.name) else {
+            let names: Vec<String> = def
+                .properties
+                .iter()
+                .map(|q| format!("`{}`", q.name))
+                .collect();
+            let has = if names.is_empty() {
+                "it declares none".to_string()
+            } else {
+                format!("its properties are {}", names.join(", "))
+            };
+            let mut d = Diagnostic::error(
+                "P0621",
+                p.name_range,
+                format!("`{}` is not a property of `{}`: {has}", p.name, def.key),
+            )
+            .in_file(&def.file);
+            if let Some(c) =
+                crate::items::closest(&p.name, def.properties.iter().map(|q| q.name.as_str()))
+            {
+                d = d.help(format!("did you mean `{c}`?")).fix(
+                    format!("Use `{c}`"),
+                    p.name_range,
+                    c.to_string(),
+                );
+            }
+            diags.push(d);
+            continue;
+        };
+        match &p.value {
+            // `"stage": 4`: the engine reads each value as a string.
+            None => diags.push(
+                Diagnostic::error(
+                    "P0621",
+                    p.value_range,
+                    format!(
+                        "a `when` writes each value as a string: `\"{}\"`, not `{}`",
+                        p.written, p.written
+                    ),
+                )
+                .fix(
+                    "Write it as a string",
+                    p.value_range,
+                    format!("\"{}\"", p.written),
+                )
+                .in_file(&def.file),
+            ),
+            Some(v) if !takes(&prop.kind, v) => diags.push(
+                Diagnostic::error(
+                    "P0621",
+                    p.value_range,
+                    format!(
+                        "`{v}` is not a value of `{}`, which is {}",
+                        p.name,
+                        prop.kind.values()
+                    ),
+                )
+                .in_file(&def.file),
+            ),
+            Some(_) => {}
+        }
+    }
+}
+
+/// Whether a property of kind `kind` takes the value `v`, as a `when` writes it.
+fn takes(kind: &PropKind, v: &str) -> bool {
+    match kind {
+        PropKind::Bool => v == "true" || v == "false",
+        PropKind::Int { min, max } => v.parse::<i64>().is_ok_and(|n| (*min..=*max).contains(&n)),
+        PropKind::Enum(cases) => cases.iter().any(|c| c == v),
     }
 }
 

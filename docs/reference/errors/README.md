@@ -199,12 +199,13 @@ under.
 | [P0612](p06.md#p0612-a-data-file-writes-a-field-the-struct-doesnt-have) | error | A data file writes a field the struct doesn't have | `patina-sema/data.rs` |
 | [P0613](p06.md#p0613-a-data-file-leaves-out-a-field-the-struct-needs) | error | A data file leaves out a field the struct needs | `patina-sema/data.rs` |
 | [P0614](p06.md#p0614-a-traits-field-is-filled-by-a-struct-that-doesnt-offer-the-trait) | error | A trait's field is filled by a struct that doesn't offer the trait | `patina-sema/data.rs` |
-| [P0615](p06.md#p0615-a-data-file-names-an-asset-key-that-doesnt-exist) | error | A data file names an asset key that doesn't exist | `patina-sema/data.rs` |
+| [P0615](p06.md#p0615-a-data-file-names-an-asset-key-that-doesnt-exist) | error | A data file names an asset key that doesn't exist | `patina-sema/blocks.rs`, `patina-sema/data.rs` |
 | [P0616](p06.md#p0616-an-entrys-id-isnt-in-the-mods-namespace-or-two-entries-share-it) | error | An entry's id isn't in the mod's namespace, or two entries share it | `patina-sema/data.rs` |
 | [P0617](p06.md#p0617-two-records-in-one-list-have-the-same-id) | error | Two records in one list have the same id | `patina-sema/data.rs` |
 | [P0618](p06.md#p0618-a-ref-names-a-record-that-doesnt-exist) | error | A `ref` names a record that doesn't exist | `patina-sema/data.rs` |
 | [P0619](p06.md#p0619-records-name-each-other-in-a-circle) | error | Records name each other in a circle | `patina-sema/data.rs` |
 | [P0620](p06.md#p0620-an-id-holds-) | error | An id holds `/` | `patina-sema/data.rs` |
+| [P0621](p06.md#p0621-a-blocks-state-names-a-property-or-value-its-definition-doesnt-declare) | error | A block's state names a property or value its definition doesn't declare | `patina-sema/blocks.rs` |
 | [P0701](p07.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/items.rs` |
 | [P0702](p07.md#p0702-a-function-fails-with-something-other-than-an-enum) | error | A function fails with something other than an enum | `patina-sema/items.rs` |
 | [P0703](p07.md#p0703-a-call-that-can-fail-isnt-handled) | error | A call that can fail isn't handled | `patina-sema/check.rs` |

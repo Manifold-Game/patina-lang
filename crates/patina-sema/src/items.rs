@@ -2327,6 +2327,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         }
         if sig.is_block() {
             crate::blocks::check_block(&sig, &mut out.diagnostics);
+            crate::blocks::check_states(&sig, cx.assets, &mut out.diagnostics);
         }
         if let Some(first) = out.components.iter().find(|c| c.name == sig.name) {
             out.diagnostics.push(

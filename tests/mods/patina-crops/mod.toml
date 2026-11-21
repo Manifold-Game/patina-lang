@@ -21,9 +21,11 @@ data_format = 1
 dir = "assets"
 
 # Changing a bloom's stage writes a block value that is not its type's default
-# (`build.state`); picking mints petals (`item.give`).
+# (`build.state`); picking mints petals (`item.give`). The test-only glowcap's use
+# breaks it, an edit made as the player who used it, lent the mod's nodes as well as
+# the player's (`build.act-as-player`, `build.edit`).
 [permissions]
-uses = ["build.state", "item.give"]
+uses = ["build.state", "item.give", "build.act-as-player", "build.edit"]
 
 # Patina modules keep nothing in their own memory between calls.
 [runtime]

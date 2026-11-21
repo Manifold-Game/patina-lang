@@ -1144,6 +1144,8 @@ mod tests {
             needs_comma: false,
             settings: vec![],
             traits: vec![],
+            states: vec![],
+            parts: vec![],
         });
         let t = patina_interp::front::typed(&src, &assets);
         let errors: Vec<_> = t.diagnostics.iter().filter(|d| d.is_error()).collect();
