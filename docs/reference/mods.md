@@ -66,8 +66,11 @@ structs, amounts and `pub var`s. A public signature must be public all the way d
   places, `Entity`, a `Team` or another placed thing (by its lasting id), a `T?` of any
   of these, and `pub` enums and structs of those. A call to a `pub fn` also carries lists
   and maps of those, each side building its own. Not yet: lists or maps of entities, a
-  list in an optional, trait values, lists in an event or a trait's call, and a call that
-  waits.
+  list in an optional, trait values, and lists in an event or a trait's call.
+- **Waiting.** A dependency's function that waits (its surface marks it `// waits`) is
+  called where the caller may wait, and the caller waits with it as one task: the
+  callee's body runs in a task of its own mod, from the next tick, and the caller resumes
+  with what it gave back. `start`ing one, or racing one in `wait first`, isn't built.
 - **Data.** Data files may build a dependency's `pub` structs by name; its keys stay
   addressable.
 

@@ -50,8 +50,13 @@ pub(crate) const SIGNAL_KEY: u32 = 736;
 const WOKE_SIGNAL: u32 = 744;
 const WOKE_SIGNAL_PTR: u32 = 752;
 const WOKE_SIGNAL_LEN: u32 = 756;
-/// The state's size with the signals.
-pub(crate) const STATE_WITH_SIGNALS: u32 = 760;
+/// In a mod that answers another mod's call of a function that waits [crossmod-1
+/// W]: the task being resumed, and whether its code ended it (`finish-waiting`),
+/// so the task system does not `finish` it too.
+pub(crate) const CURRENT_TASK: u32 = 760;
+pub(crate) const ENDED: u32 = 768;
+/// The state's size with the signals and the waiting calls.
+pub(crate) const STATE_WITH_SIGNALS: u32 = 776;
 
 fn st(b: &mut FnBuilder, g: GlobalId) -> Local {
     b.set(ValTy::I32, Expr::Op(Operand::Global(g)))

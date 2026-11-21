@@ -13197,6 +13197,17 @@ impl Cx<'_> {
         match (&x.kind, x.ty) {
             (_, Ty::Time) => Trigger::Time(x),
             (ExprKind::Call { waits: Some(_), .. }, _) => Trigger::Call(x),
+            // Another mod's function that waits answers on a signal of its own task,
+            // which a race doesn't wait on yet [crossmod-1 W].
+            (ExprKind::RemoteCall { waits: Some(_), .. }, _) => {
+                self.report(diag(|| Diagnostic::error(
+                    "P0809",
+                    x.range,
+                    "another mod's function that waits can't be an arm of `wait first` in this compiler yet",
+                )
+                .help("call it before or after the race: the caller waits with it")));
+                Trigger::Time(error_expr(x.range))
+            }
             (_, Ty::Error) => Trigger::Time(x),
             _ => {
                 self.report(diag(|| Diagnostic::error(

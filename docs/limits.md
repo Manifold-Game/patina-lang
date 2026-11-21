@@ -454,8 +454,11 @@ Limits are for each mod, each tick:
   handles (`?? return`, `match`, `try`). Its error must cross; the signature the two
   mods agree on names it, so a caller built against another error is refused at load
   (crossmod-1).
-- A dependency's function that waits can't be called yet (P0215, "it waits"): its
-  surface marks it `// waits`, so this is said where the call is, not at load.
+- A dependency's function that waits (its surface marks it `// waits`) is called where the
+  caller may wait, and the caller waits with it as one task: the callee's body runs in a
+  task of its own mod, starting at the next tick, and the caller resumes with what it gave
+  back (crossmod-1 W). Not yet: `start`ing one (P0215), one inside `wait first`, and one
+  that fails (a function that waits can't fail anyway).
 - A text crosses; so do a team or another placed thing (by its lasting id), a `T?` of
   anything that crosses (base-lib-2, K2g), and, in a call to a `pub fn`, a list or a map
   of what crosses (each side builds its own rows; crossmod-1). Not yet: a list or a map

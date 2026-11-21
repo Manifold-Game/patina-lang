@@ -245,8 +245,8 @@ delegation") aren't in the 91.
   Not yet: lists, maps and traits across a call, and a call that fails or waits.
   crossmod-1: a call that fails (its failure crosses as its error's value and undoes
   only the call; the signature names the error), and lists and maps across a call to a
-  `pub fn`. A waiting function is said at the call (P0215; the surface marks it
-  `// waits`). Not yet: a call that waits, lists of entities, trait values.
+  `pub fn`; and a call that waits (W: the caller waits with the callee's task). Not yet:
+  lists of entities, trait values, a started or raced call that waits.
 - [ ] Each release's interface graded against the last (breaking, compatible, internal),
   a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,
   dec:1417-1423). crossmod-1: grading at `patina publish` (`.patina/interface.pta`) and

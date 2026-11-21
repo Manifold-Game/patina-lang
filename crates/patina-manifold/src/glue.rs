@@ -74,6 +74,10 @@ pub struct Glue<'a> {
     /// ([`crate::event_waits::SIGNAL_KEY`]), and a pause carries its signal. A mod
     /// with none has the code it always had.
     pub call_waits: bool,
+    /// The mod answers another mod's call of a function that waits
+    /// ([`patina_sema::waiting`]) [crossmod-1 W]: the task state holds the task
+    /// being resumed and whether its code ended it.
+    pub serves_waits: bool,
     /// The mod's components its data lists for a realm's scope, by their snake
     /// names: they hear `player_joined` on the player's realm's carrier [O8].
     pub realm_listed: BTreeSet<String>,
@@ -342,6 +346,7 @@ impl<'a> Glue<'a> {
             watches: false,
             events: false,
             call_waits: false,
+            serves_waits: false,
             realm_listed: BTreeSet::new(),
             pred_global: bundle_global,
             part_states: false,

@@ -1136,6 +1136,12 @@ impl Backend {
             .functions
             .iter()
             .any(|f| calls(&f.body, patina_ir::lower::task_rt::ON_EVENT));
+        // A `pub fn` that waits, which another mod's call waits on: its task's state
+        // [crossmod-1 W].
+        glue.serves_waits = input
+            .components
+            .iter()
+            .any(|c| c.fns.iter().any(|f| patina_sema::waiting::served(c, f)));
         // Code that calls a dependency's function that waits [crossmod-1 W].
         glue.call_waits = m
             .functions
@@ -1860,6 +1866,22 @@ impl Backend {
                 for f in glue.race_runtime(state) {
                     glue::add_once(&mut m, f);
                 }
+            }
+            // The end of a task that answers another mod's waiting call, and the
+            // host's end of it [crossmod-1 W].
+            for c in input.components {
+                for f in c.fns.iter().filter(|f| patina_sema::waiting::served(c, f)) {
+                    let name = patina_sema::waiting::finish_entry(&f.qualified);
+                    if m.function(&name).is_none() && calling::calls(&m, &name) {
+                        m.functions.push(glue.finish_entry(f));
+                    }
+                }
+            }
+            if calling::calls(&m, xcalls::FINISH_WAITING)
+                && m.function(xcalls::FINISH_WAITING).is_none()
+            {
+                let f = glue.finish_waiting_fn(&mut m, state)?;
+                m.functions.push(f);
             }
             // Calls of a dependency's function that waits: the signals their
             // results come on [crossmod-1 W].
@@ -2997,6 +3019,11 @@ impl Backend {
                     });
                 }
             }
+        }
+        // A `pub fn` that waits hands its task to the host [crossmod-1 W].
+        if calling::calls(&m, xcalls::WAIT_IN) && m.function(xcalls::WAIT_IN).is_none() {
+            let f = glue.wait_in_fn(&mut m)?;
+            m.functions.push(f);
         }
         // A creature's hooks [H2 to H5]: each an entry the engine calls through
         // `plugin-calls`, declared with what it reads and writes (E1).

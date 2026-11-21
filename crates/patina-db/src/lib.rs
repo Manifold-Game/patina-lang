@@ -1662,6 +1662,24 @@ impl Db {
             let file = components[ci].file.clone();
             bodies.push((ci, BodyRef::Getter(k), body, file));
         }
+        // Another mod's call of a function that waits: the task that answers it,
+        // started and ended by functions the compiler makes [X4, M3; crossmod-1 W].
+        let checked: Vec<(usize, usize, TypedBody)> = bodies
+            .iter()
+            .filter_map(|(ci, which, body, _)| match which {
+                BodyRef::Fn(fi) => Some((*ci, *fi, body.clone())),
+                _ => None,
+            })
+            .collect();
+        for (ci, fi, body) in patina_sema::waiting::add(&mut components, &|ci, fi| {
+            checked
+                .iter()
+                .find(|(c, f, _)| *c == ci && *f == fi)
+                .map(|(_, _, b)| b.clone())
+        }) {
+            let file = components[ci].file.clone();
+            bodies.push((ci, BodyRef::Fn(fi), body, file));
+        }
         // Predicted code: what it may do outside `server { }`, and where it makes the
         // effects the engine compares [P2, P3].
         let texts: BTreeMap<String, String> = parsed

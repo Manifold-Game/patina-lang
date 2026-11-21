@@ -85,9 +85,12 @@ pub fn callable(prelude: &HostPrelude, c: &ComponentSig, f: &FnSig) -> bool {
         Some(_) => false,
     };
     // A function that waits is answered from a task of its own, ended with
-    // `finish-waiting` (crossmod-1 W, the callee's half): until that entry is
-    // built, it isn't offered.
-    f.public && getter_ok && f.held.is_none() && !f.waits && prelude.not_callable(f).is_none()
+    // `finish-waiting` ([`patina_sema::waiting`]).
+    f.public
+        && getter_ok
+        && f.held.is_none()
+        && (!f.waits || patina_sema::waiting::served(c, f))
+        && prelude.not_callable(f).is_none()
 }
 
 impl Glue<'_> {
@@ -372,6 +375,22 @@ impl Glue<'_> {
             wire::decode(&mut b, param.ty, &outs, &mut k, p);
             call_args.extend(outs.into_iter().map(l));
         }
+        // One that waits answers from a task of its own: started, handed to the
+        // host, and nothing answered yet; the task's end gives the caller its
+        // result [X4, M3; crossmod-1 W].
+        if f.waits {
+            let task = b.call_fn(
+                &patina_sema::waiting::begin_name(&f.qualified),
+                call_args,
+                &[ValTy::I64],
+            )[0];
+            if touch.writes_any(reach) {
+                self.flush_touched(&mut b, reach, &touch, ctx);
+            }
+            b.call_fn(WAIT_IN, vec![l(task)], &[]);
+            b.ret(vec![i32c(8), i32c(0)]);
+            return Ok(b.finish());
+        }
         let results = flat_result(f.ret, f.fails);
         let r = b.call_fn(&f.qualified, call_args, &results);
         if touch.writes_any(reach) {
@@ -647,6 +666,123 @@ impl Glue<'_> {
         let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
         decode_answer(&mut b, f.ret, f.fails, p, len, &outs);
         b.ret(outs.into_iter().map(l).collect());
+        b.finish()
+    }
+}
+
+/// `(task i64)`: `calls.wait-in`: the call another mod made continues in `task`
+/// [crossmod-1 W]. A refusal fails the run, in the host's words.
+pub const WAIT_IN: &str = "patina.host.wait_in";
+/// `(failed i32, ptr i32, len i32)`: `calls.finish-waiting` for the task being
+/// resumed, with the call's result (or its failure's) bytes; the task is then over,
+/// so the task system doesn't `finish` it [crossmod-1 W].
+pub const FINISH_WAITING: &str = "patina.host.finish_waiting";
+
+impl Glue<'_> {
+    /// An answer of type `result<_, string>` at `rp` that is an error fails the run
+    /// here, saying `what` and the host's words.
+    fn refuse_text(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        ret: &wit_parser::Type,
+        rp: Local,
+        what: &str,
+    ) -> Result<(), String> {
+        let (po, _, _) = self.types.result_payload(ret)?;
+        let words = format!("{what}: ");
+        let (wp, wl) = (m.data(words.as_bytes().to_vec()), words.len() as i32);
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            let hp = b.load(MemTy::I32, l(rp), po);
+            let hl = b.load(MemTy::I32, l(rp), po + 4);
+            b.call_fn(
+                crate::glue_ext::FAIL_JOINED,
+                vec![Operand::Data(wp), i32c(wl), i32c(0), i32c(0), l(hp), l(hl)],
+                &[],
+            );
+        });
+        Ok(())
+    }
+
+    /// [`WAIT_IN`].
+    pub fn wait_in_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:interop/calls@{}", self.resolved.version);
+        let (call, sig) = self.import(m, &iface, "wait-in")?;
+        let ret = self.types.result_of(&iface, "wait-in")?;
+        let mut b = FnBuilder::new(WAIT_IN, vec![ValTy::I64], vec![]);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(b.param(0)), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        self.refuse_text(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the call another mod made could not wait",
+        )?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`FINISH_WAITING`], reading the task from the task state at `state`.
+    pub fn finish_waiting_fn(
+        &self,
+        m: &mut Module,
+        state: patina_ir::GlobalId,
+    ) -> Result<Function, String> {
+        let iface = format!("manifold:interop/calls@{}", self.resolved.version);
+        let (call, sig) = self.import(m, &iface, "finish-waiting")?;
+        let ret = self.types.result_of(&iface, "finish-waiting")?;
+        let mut b = FnBuilder::new(
+            FINISH_WAITING,
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![],
+        );
+        let s = b.set(ValTy::I32, Expr::Op(Operand::Global(state)));
+        let task = b.load(MemTy::I64, l(s), crate::event_waits::CURRENT_TASK);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(task), l(b.param(0)), l(b.param(1)), l(b.param(2)), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        self.refuse_text(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the call another mod made could not end",
+        )?;
+        b.store(MemTy::I32, l(s), crate::event_waits::ENDED, i32c(1));
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// `patina.waits.finish.<Component>.<fn>(ctx, handle, id, results…)`: the end of
+    /// the task that answers another mod's call of `f`, with its result
+    /// ([`patina_sema::waiting`]) [crossmod-1 W].
+    pub fn finish_entry(&self, f: &FnSig) -> Function {
+        let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64];
+        params.extend(flat(f.ret));
+        let mut b = FnBuilder::new(
+            patina_sema::waiting::finish_entry(&f.qualified),
+            params.clone(),
+            vec![],
+        );
+        let r: Vec<Local> = (3..params.len()).map(|i| b.param(i)).collect();
+        let reply = crate::offers::reply_bytes(&mut b, f.ret, &r);
+        let mut args = vec![i32c(0)];
+        args.extend(reply);
+        b.call_fn(FINISH_WAITING, args, &[]);
+        b.ret(vec![]);
         b.finish()
     }
 }

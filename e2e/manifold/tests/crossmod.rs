@@ -489,6 +489,130 @@ pub component Vault: Stocked {
     server.shutdown().unwrap();
 }
 
+const KILN: &str = "patina-e2e-kiln";
+
+/// crossmod-1 W: a dependency's `pub fn` that waits, and the caller waiting with it
+/// as one task: the callee's body runs in a task of its own mod, and the caller
+/// resumes with what it gave back.
+#[test]
+fn a_call_between_mods_waits_with_the_callee() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let kiln = tmp.path().join(KILN);
+    a_mod(
+        &kiln,
+        KILN,
+        "",
+        "pub component Kiln {
+    sync var heat = 0
+    sync var fired = 0
+
+    pub fn fire(to: int) -> int {
+        fired += 1
+        wait 1s
+        heat = to
+        return heat * 2
+    }
+}
+",
+    );
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{KILN} = \"^0.1\"\n"),
+        "component Poker {
+    needs kiln: Kiln
+    sync var got = 0
+    sync var after = 0
+
+    on use(user: Entity) {
+        got = kiln.fire(5)
+        after += 1
+    }
+}
+",
+    );
+    Session::open(&kiln, &[]).build().expect("the kiln builds");
+    Session::open(&poker, std::slice::from_ref(&kiln))
+        .build()
+        .expect("the poker builds against it");
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[], false);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{POKER}:poker\": (),
+        \"{POKER}:poker--public\": (),
+        \"{KILN}:kiln\": (),
+        \"{KILN}:kiln--public\": (),
+    }})
+"
+        ),
+    );
+    let booted = ModTest::at(&poker)
+        .with_dev_mod(&kiln)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the two mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    let parts = |server: &mut _| {
+        (
+            ints(&support::part(
+                server,
+                rig,
+                &format!("{POKER}:poker--public"),
+            )),
+            ints(&support::part(server, rig, &format!("{KILN}:kiln--public"))),
+        )
+    };
+    support::use_entity(&mut server, body, rig);
+    // A few ticks in: the kiln's task has begun and waits; the poker waits on it.
+    server.step_with(&mut [&mut ada], 6).unwrap();
+    let (poker_vars, kiln_vars) = parts(&mut server);
+    let problems = support::notices(&mut server);
+    assert_eq!(
+        (poker_vars.clone(), kiln_vars.clone()),
+        (vec![0, 0], vec![0, 1]),
+        "while the kiln waits: {problems:#?}"
+    );
+    // Past its second (40 ticks a second): the kiln went on, and the poker resumed
+    // with what it gave back.
+    server.step_with(&mut [&mut ada], 70).unwrap();
+    let (poker_vars, kiln_vars) = parts(&mut server);
+    let problems = support::notices(&mut server);
+    let seen = format!("poker {poker_vars:?}, kiln {kiln_vars:?}, problems {problems:#?}");
+    assert_eq!(kiln_vars, [5, 1], "the kiln after its wait; {seen}");
+    assert_eq!(
+        poker_vars,
+        [10, 1],
+        "the poker resumed with the result; {seen}"
+    );
+    assert!(problems.is_empty(), "no problem: {seen}");
+    server.shutdown().unwrap();
+}
+
 // ---- What waits on the engine (specs/crossmod-1-engine-asks.md) ------------------------
 
 /// Boot `main` with `others` and the player pack, spawn a rig of `components`, use

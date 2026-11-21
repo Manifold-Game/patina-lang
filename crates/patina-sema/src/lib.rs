@@ -21,6 +21,7 @@ pub mod ranges;
 pub mod thir;
 pub mod ty;
 pub mod unique;
+pub mod waiting;
 
 pub use check::{BodySyntax, CheckCx, Checked, check_body, check_handler};
 pub use diag::{Diagnostic, Edit, Fix, Severity};

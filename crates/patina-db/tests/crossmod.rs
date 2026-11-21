@@ -90,26 +90,83 @@ fn d0_the_surface_marks_what_waits_and_says_what_a_component_offers() {
     );
 }
 
+/// A provider whose `pub fn` waits and gives a value back [crossmod-1 W].
+const KILN: &str = "pub component Kiln {
+    var heat = 0
+
+    pub fn fire(to: int) -> int {
+        wait 1s
+        heat = to
+        return heat
+    }
+}
+";
+
 #[test]
-fn d0_a_dependencys_function_that_waits_is_refused_at_the_call() {
+fn w_a_dependencys_function_that_waits_is_offered_and_waited_on() {
     let Some(backend) = backend() else { return };
-    let s = belts(&backend, BELTS);
-    let b = dependent(
+    // The provider offers it: the host runs its entry, which answers from a task.
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/kiln.pta", KILN.to_string());
+    let b = db.build("kiln", &Default::default());
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let linked = b.linked.expect("it links");
+    let decls = declared(&backend, &linked);
+    let functions = items(at(&decls, "calls.functions"));
+    assert!(
+        functions
+            .iter()
+            .any(|f| text(at(f, "name")) == "kiln::Kiln.fire"),
+        "{functions:?}"
+    );
+    let surface = db.interface("kiln");
+    assert!(
+        surface
+            .text
+            .contains("pub fn fire(to: int) -> int // waits"),
+        "{}",
+        surface.text
+    );
+    // The dependent's call waits with it, where its code may wait.
+    let d = dependent(
         &backend,
-        "component Operator {
-    needs belt: Conveyor
+        "component Potter {
+    needs kiln: Kiln
+    var got = 0
 
     on use(by: Player) {
-        belt.slow_down()
+        got = kiln.fire(5)
     }
 }
 ",
-        vec![s],
+        vec![surface.clone()],
     );
-    let e = errors(&b);
+    assert!(errors(&d).is_empty(), "{:#?}", errors(&d));
+    let linked = d.linked.expect("it links");
+    let uses = items(at(&declared(&backend, &linked), "calls.uses")).to_vec();
+    assert!(
+        uses.iter()
+            .any(|u| text(at(u, "name")) == "kiln::Kiln.fire"),
+        "{uses:?}"
+    );
+    // Started, nothing would wait on it: not built (P0215).
+    let d = dependent(
+        &backend,
+        "component Potter {
+    needs kiln: Kiln
+
+    on use(by: Player) {
+        start kiln.fire(5)
+    }
+}
+",
+        vec![surface],
+    );
+    let e = errors(&d);
     assert!(
         e.iter()
-            .any(|(c, m)| *c == "P0215" && m.contains("slow_down") && m.contains("waits")),
+            .any(|(c, m)| *c == "P0215" && m.contains("starting")),
         "{e:#?}"
     );
 }
