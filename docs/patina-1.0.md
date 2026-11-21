@@ -440,8 +440,9 @@ built the compiler halves K2d (a setting typed by a dependency's component), K7 
 realm.<event>` from a dependency, `realm.report(player, …)`), K2c (a dependency's `extend`
 functions, run as it) and K3 (predictable marks on a surface), then `Zone` (base-logic), the
 happenings stream (a new base-quests pack) and the motions `Pull`, `Tether` and `Dash`
-(base-player, now a code pack), each with an e2e (`base_zone`, `base_happenings`,
-`base_motions`). The ladder still builds 7 of its 12 example folders on stand-ins
+(base-player, now a code pack), each with an e2e: `base_zone` passes; `base_happenings` and
+`base_motions` boot but their effect doesn't arrive, unexplained, and are ignored with what is
+known (base-lib-4's report). The ladder still builds 7 of its 12 example folders on stand-ins
 ([ladder.md](ladder.md), "stand-ins"): each waits on something named below.
 
 **Behaviour to write in Patina**
