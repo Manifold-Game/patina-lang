@@ -9003,6 +9003,27 @@ impl Cx<'_> {
                 };
             }
         }
+        // A dependency's function that waits can't be called in this compiler yet
+        // (crossmod-1 W): said once, at the call, which is then no wait of the
+        // caller's.
+        if let Some(module) = self.cx.components[ci as usize].foreign.clone()
+            && call.is_some()
+            && self.cx.components[ci as usize]
+                .func(&n.text)
+                .is_some_and(|(_, f)| f.waits)
+        {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0215",
+                    n.range,
+                    format!(
+                        "`{}` is `{module}`'s, and another mod can't call it in this compiler: it waits",
+                        n.text
+                    ),
+                )
+            }));
+            return error_expr(range);
+        }
         let x = self.component_call(ci, n, call, range, how);
         let ExprKind::Call {
             component,
@@ -9055,6 +9076,15 @@ impl Cx<'_> {
                     ),
                 )
             }));
+        }
+        // One its mod marks `deprecated("…")`: it works, and goes in the mod's next
+        // major version [X6; crossmod-1 I].
+        if let Some(module) = self.cx.components[ci as usize].foreign.clone() {
+            let c = self.cx.components[ci as usize].name.clone();
+            if let Some(why) = self.cx.prelude.deprecated.get(&format!("{c}.{}", n.text)) {
+                let why = why.clone();
+                self.report(diag(|| deprecated_use(n.range, &n.text, &module, &why)));
+            }
         }
         Expr {
             kind: ExprKind::RemoteCall {
@@ -13953,4 +13983,18 @@ fn cell_edit(at: TextRange) -> Diagnostic {
     .help(
         "It runs on thousands of cells at once, in any order, so it can't change anything itself.",
     )
+}
+
+/// P0449: a use of what a dependency marks `deprecated("why")` [X6; crossmod-1 I].
+pub fn deprecated_use(at: TextRange, name: &str, module: &str, why: &str) -> Diagnostic {
+    let d = Diagnostic::warning(
+        "P0449",
+        at,
+        format!("`{name}` is deprecated in `{module}`: it goes in that mod's next major version"),
+    );
+    if why.is_empty() {
+        d
+    } else {
+        d.help(why.to_string())
+    }
 }

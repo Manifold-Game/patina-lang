@@ -179,9 +179,13 @@ fn build(backend: &Arc<Backend>, ex: &Example, deps: Vec<Interface>) -> Db {
                 .unwrap_or_else(|| panic!("`{path}` is not a block's definition"));
             known.add_block(def);
         } else if path == "mod.toml" {
-            // The mod's own: its permissions, held against its calls (P0445).
+            // The mod's own: its permissions, held against its calls (P0445), and
+            // whether it is a contract mod (P0448).
             db.set_uses(patina_manifold::package::uses_of_mod_toml(text));
             db.set_manifest(Some(text.clone()));
+            db.set_contract(text.lines().any(|l| {
+                l.split('#').next().unwrap_or("").replace(' ', "") == "kind=\"contract\""
+            }));
         } else if path == ".patina/shapes.txt" {
             // Given to the build ([`ledger_of`]).
         } else if path == "assets.txt" {

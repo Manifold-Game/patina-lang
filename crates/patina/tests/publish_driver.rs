@@ -22,6 +22,7 @@ use review_driver_support::{backend, edit, open, snapshot};
 const LEDGER: &str = "mod/.patina/shapes.txt";
 const COMPONENT: &str = "mod/patina_frost.component.wasm";
 const ARCHIVE: &str = "mod/patina-frost.mod";
+const INTERFACE: &str = "mod/.patina/interface.pta";
 
 /// The version the folder's component declares for `part`, and whether it is a
 /// draft.
@@ -128,7 +129,8 @@ fn a_publish_builds_to_ship_and_its_archive_is_the_packers() {
             "mod/contract.toml",
             "mod/patina_frost.component.wasm",
             "mod/patina-frost.mod",
-            "mod/.patina/shapes.txt"
+            "mod/.patina/shapes.txt",
+            "mod/.patina/interface.pta"
         ]
     );
     let asked = packer.asked.borrow();
@@ -286,6 +288,61 @@ fn d09_a_publish_records_its_drafts_and_a_refused_one_records_nothing() {
     );
     assert!(s.build(true, false).unwrap().built);
     assert_eq!(declared(&disk, "effects--public"), (3, true));
+}
+
+/// X6 (crossmod-1 I): each release's `pub` surface is graded against the last
+/// one's, and a version that understates the change is refused before anything
+/// is packed. The released surface is kept in `.patina/interface.pta`.
+#[test]
+fn x6_a_release_whose_version_understates_its_change_is_refused() {
+    let Some(backend) = backend() else { return };
+    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    disk.put(
+        "mod/scripts/tally.pta",
+        "pub component Tally {\n    var n = 0\n\n    pub fn count() -> int {\n        return n\n    }\n}\n"
+            .to_string(),
+    );
+    let packer = FakePacker::new(&disk, &backend);
+    let p = s.publish(&packer).unwrap();
+    assert!(p.archive.is_some(), "{}", p.summary);
+    let kept = String::from_utf8(disk.get(INTERFACE).unwrap()).unwrap();
+    assert!(kept.starts_with("// version 0.1.0\n"), "{kept}");
+    assert!(kept.contains("pub fn count("), "{kept}");
+
+    // A function a dependent may call made private, at the same version: refused,
+    // the surface kept as it was released, and nothing handed to the packer.
+    edit(
+        &disk,
+        "mod/scripts/tally.pta",
+        "    pub fn count(",
+        "    fn count(",
+    );
+    let p = s.publish(&packer).unwrap();
+    assert_eq!(p.archive, None);
+    assert!(
+        p.summary.contains("0.1.0 after 0.1.0") && p.summary.contains("count"),
+        "{}",
+        p.summary
+    );
+    assert_eq!(packer.asked.borrow().len(), 1, "the packer was not asked");
+    assert_eq!(
+        String::from_utf8(disk.get(INTERFACE).unwrap()).unwrap(),
+        kept
+    );
+
+    // Below 1.0 a minor release may break: 0.2.0 publishes, and is what the next
+    // is graded against.
+    edit(
+        &disk,
+        "mod/mod.toml",
+        "version = \"0.1.0\"",
+        "version = \"0.2.0\"",
+    );
+    let p = s.publish(&packer).unwrap();
+    assert!(p.archive.is_some(), "{}", p.summary);
+    let kept = String::from_utf8(disk.get(INTERFACE).unwrap()).unwrap();
+    assert!(kept.starts_with("// version 0.2.0\n"), "{kept}");
+    assert!(!kept.contains("count"), "{kept}");
 }
 
 /// D09: a ledger that can't be written takes the archive with it, so no shipped

@@ -152,3 +152,61 @@ fn or_else_after_a_wait_is_what_the_wait_gives() {
         .collect();
     assert_eq!(left_is_wait, [true, true, true, false]);
 }
+
+/// crossmod-1 I (X6): `deprecated("why")` before an item or a member, on its line or
+/// the one before, is read into what it marks, which stays `pub`.
+#[test]
+fn x6_deprecated_marks_the_item_or_member_after_it() {
+    let src = "deprecated(\"use `Lack`\") pub enum Short { empty }
+
+deprecated(\"use `Stock`\")
+pub component Ledger {
+    deprecated(\"use `count`\") pub fn tally() -> int => 1
+    deprecated() pub event emptied()
+    deprecated(\"gone soon\")
+    pub var held = 0
+}
+";
+    let p = clean(src);
+    let sf = ast::SourceFile::cast(&p.tree).unwrap();
+    let e = sf.enums().next().unwrap();
+    assert!(e.is_pub());
+    assert_eq!(ast::deprecation(e.syntax()).as_deref(), Some("use `Lack`"));
+    let c = sf.components().next().unwrap();
+    assert!(c.is_pub());
+    assert_eq!(ast::deprecation(c.syntax()).as_deref(), Some("use `Stock`"));
+    let marks: Vec<(bool, Option<String>)> = c
+        .members()
+        .map(|m| {
+            let node = match m {
+                ast::Member::Fn(f) => f.syntax(),
+                ast::Member::Event(e) => e.syntax(),
+                ast::Member::Var(v) => v.syntax(),
+                _ => unreachable!(),
+            };
+            (ast::has_pub(node), ast::deprecation(node))
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            (true, Some("use `count`".to_string())),
+            (true, Some(String::new())),
+            (true, Some("gone soon".to_string())),
+        ]
+    );
+    // Unmarked, nothing is read as one.
+    let plain = clean("pub enum Short { empty }\n");
+    let sf = ast::SourceFile::cast(&plain.tree).unwrap();
+    assert_eq!(ast::deprecation(sf.enums().next().unwrap().syntax()), None);
+}
+
+#[test]
+fn x6_deprecated_without_its_closing_paren_is_an_error() {
+    let p = parse_file("deprecated(\"why\" pub enum Short { empty }\n");
+    assert!(!p.errors.is_empty());
+    assert_eq!(
+        p.tree.text(),
+        "deprecated(\"why\" pub enum Short { empty }\n"
+    );
+}

@@ -28,6 +28,15 @@ use crate::wire;
 /// `calls.call` on a `component` target.
 pub const XCALL: &str = "patina.host.xcall";
 
+/// [`XCALL`] for a function that can fail: `-> (failed, bytes, len)`, the bytes its
+/// error's when it failed (`call-error::failed`), and only that call undone
+/// [A2, X4; crossmod-1].
+pub const XCALL_FAILING: &str = "patina.host.xcall_failing";
+
+/// How an entry answers a failure to the `plugin-calls` dispatch: its length with
+/// this bit set, which the dispatch answers as `failed(bytes)` [crossmod-1].
+pub const FAILED_BIT: i32 = i32::MIN;
+
 /// A dependency's component's type id: its base part's, `<namespace>:<component>`,
 /// in the namespace the dependency keys things in (its id unless its `mod.toml`
 /// names another) [K1].
@@ -53,8 +62,13 @@ pub fn signature(prelude: &HostPrelude, f: &FnSig, amount: &dyn Fn(u16) -> Strin
     };
     let params: Vec<String> = f.params.iter().map(|p| spell(p.ty)).collect();
     let name = f.qualified.rsplit('.').next().unwrap_or(&f.qualified);
+    // What it fails with is part of it: a caller built against another error is
+    // refused at load [crossmod-1]. One that can't fail is spelled as before.
+    let fails = f
+        .fails
+        .map_or(String::new(), |e| format!(" fails {}", spell(e)));
     type_id(&format!(
-        "fn {name}({})->{}",
+        "fn {name}({})->{}{fails}",
         params.join(","),
         spell(f.ret)
     ))
@@ -125,6 +139,70 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`XCALL_FAILING`]: [`XCALL`], with `failed(bytes)` an answer, not a refusal:
+    /// the callee's failure, as its error's bytes.
+    pub fn xcall_failing_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:interop/calls@{}", self.resolved.version);
+        let (call, sig) = self.import(m, &iface, "call")?;
+        let ret = self.types.result_of(&iface, "call")?;
+        let (po, _, err) = self.types.result_payload(&ret)?;
+        let err = err.ok_or("calls.call has no error type")?;
+        let vp = self.types.variant_payload(&err)?;
+        let target = self.types.param_of(&iface, "call", "target")?;
+        let component = self.types.case(&target, "component")?;
+        let mut b = FnBuilder::new(
+            XCALL_FAILING,
+            vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+        );
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![
+            i32c(component as i32),
+            l(b.param(0)),
+            l(b.param(1)),
+            l(b.param(2)),
+            l(b.param(3)),
+            l(b.param(4)),
+            l(rp),
+        ];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        // `missing` and `unavailable` fail the run here; `failed` is the callee's.
+        self.refuse_read_but(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "a call to another mod's function",
+            &["failed"],
+        )?;
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let bytes = b.local(ValTy::I32);
+        let len = b.local(ValTy::I32);
+        b.if_else(
+            l(failed),
+            |b| {
+                let at = po + vp;
+                let x = b.load(MemTy::I32, l(rp), at);
+                let n = b.load(MemTy::I32, l(rp), at + 4);
+                b.assign(bytes, Expr::Op(l(x)));
+                b.assign(len, Expr::Op(l(n)));
+            },
+            |b| {
+                let x = b.load(MemTy::I32, l(rp), po);
+                let n = b.load(MemTy::I32, l(rp), po + 4);
+                b.assign(bytes, Expr::Op(l(x)));
+                b.assign(len, Expr::Op(l(n)));
+            },
+        );
+        b.ret(vec![l(failed), l(bytes), l(len)]);
+        Ok(b.finish())
+    }
+
     /// `patina.remote.<mod>::<Component>.<fn>(handle, id, params…) -> results`: a
     /// dependency's function on another entity, through the host.
     pub fn foreign_entry(&self, c: &ComponentSig, f: &FnSig) -> Result<Function, String> {
@@ -153,7 +231,7 @@ impl Glue<'_> {
         let mut fixed = 0;
         let mut k = 0;
         for p in &f.params {
-            fixed += wire::room(p.ty, &locals, &mut k, &mut texts);
+            fixed += wire::sized(&mut b, p.ty, &locals, &mut k, &mut texts);
         }
         let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
         for text in texts {
@@ -170,20 +248,45 @@ impl Glue<'_> {
             wire::encode(&mut b, p.ty, &locals, &mut k, q);
         }
         let len = b.bin32(BinOp::Sub, l(q), l(buf));
-        let r = b.call_fn(
-            XCALL,
-            vec![
-                l(handle),
-                i64c(component_type(module, &c.name) as i64),
-                i64c(function_id(&f.qualified) as i64),
-                l(buf),
-                l(len),
-            ],
-            &[ValTy::I32, ValTy::I32],
-        );
-        let p = b.set(ValTy::I32, Expr::Op(l(r[0])));
+        let call_args = vec![
+            l(handle),
+            i64c(component_type(module, &c.name) as i64),
+            i64c(function_id(&f.qualified) as i64),
+            l(buf),
+            l(len),
+        ];
         let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
-        wire::decode(&mut b, f.ret, &outs, &mut 0, p);
+        let Some(err) = f.fails else {
+            let r = b.call_fn(XCALL, call_args, &[ValTy::I32, ValTy::I32]);
+            let p = b.set(ValTy::I32, Expr::Op(l(r[0])));
+            wire::decode(&mut b, f.ret, &outs, &mut 0, p);
+            b.ret(outs.into_iter().map(l).collect());
+            return Ok(b.finish());
+        };
+        // One that can fail answers as a call that fails does here: its status
+        // (-1 for the success), its success's values, then what its error's case
+        // carries ([`flat_result`]).
+        let r = b.call_fn(
+            XCALL_FAILING,
+            call_args,
+            &[ValTy::I32, ValTy::I32, ValTy::I32],
+        );
+        let p = b.set(ValTy::I32, Expr::Op(l(r[1])));
+        let n = flat(f.ret).len();
+        b.if_else(
+            l(r[0]),
+            |b| {
+                // The error's value: its case, then (for a case that carries
+                // values) every case's values, as the error enum's flat values are.
+                let mut err_outs = vec![outs[0]];
+                err_outs.extend(&outs[1 + n..]);
+                wire::decode(b, err, &err_outs, &mut 0, p);
+            },
+            |b| {
+                b.assign(outs[0], Expr::Op(i32c(-1)));
+                wire::decode(b, f.ret, &outs[1..1 + n], &mut 0, p);
+            },
+        );
         b.ret(outs.into_iter().map(l).collect());
         Ok(b.finish())
     }
@@ -266,13 +369,39 @@ impl Glue<'_> {
             wire::decode(&mut b, param.ty, &outs, &mut k, p);
             call_args.extend(outs.into_iter().map(l));
         }
-        let results = flat(f.ret);
+        let results = flat_result(f.ret, f.fails);
         let r = b.call_fn(&f.qualified, call_args, &results);
         if touch.writes_any(reach) {
             self.flush_touched(&mut b, reach, &touch, ctx);
         }
-        let reply = crate::offers::reply_bytes(&mut b, f.ret, &r);
-        b.ret(reply.to_vec());
+        let Some(err) = f.fails else {
+            let reply = crate::offers::reply_bytes(&mut b, f.ret, &r);
+            b.ret(reply.to_vec());
+            return Ok(b.finish());
+        };
+        // A failure answers its error's value, its length marked with
+        // [`FAILED_BIT`]: the host undoes this call alone and hands the caller the
+        // bytes (`failed`) [A2; crossmod-1].
+        let n = flat(f.ret).len();
+        let (out, out_len) = (b.local(ValTy::I32), b.local(ValTy::I32));
+        let ok = b.bin32(BinOp::Eq, l(r[0]), i32c(-1));
+        b.if_else(
+            l(ok),
+            |b| {
+                let reply = crate::offers::reply_bytes(b, f.ret, &r[1..1 + n]);
+                b.assign(out, Expr::Op(reply[0].clone()));
+                b.assign(out_len, Expr::Op(reply[1].clone()));
+            },
+            |b| {
+                let mut vals = vec![r[0]];
+                vals.extend(&r[1 + n..]);
+                let reply = crate::offers::reply_bytes(b, err, &vals);
+                b.assign(out, Expr::Op(reply[0].clone()));
+                let marked = b.bin32(BinOp::Or, reply[1].clone(), i32c(FAILED_BIT));
+                b.assign(out_len, Expr::Op(l(marked)));
+            },
+        );
+        b.ret(vec![l(out), l(out_len)]);
         Ok(b.finish())
     }
 }

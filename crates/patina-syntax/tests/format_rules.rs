@@ -804,3 +804,17 @@ fn map_literals_unique_structs_ticks_and_loot_rolls_format() {
         "unique struct Ticket {\n    seat: int\n}\n\ncomponent Booth {\n    var held: [int: Ticket] = [:]\n\n    on use(by: Player) {\n        let names = [1: \"a\", 2: \"b\"]\n        let t = Ticket(seat: 3)\n        t.destroy()\n    }\n}\n\nblock Pinata {\n    on every 20t, chance: 0.5 { block.stage = 1 }\n\n    on broken {\n        for stack in Loot.roll(@m:pinata) { world.drop(stack, at: block.position) }\n    }\n}\n",
     );
 }
+
+// ---- crossmod-1 I: `deprecated("…")` -------------------------------------------------
+
+#[test]
+fn x6_deprecated_keeps_its_line_and_its_place() {
+    same("deprecated(\"use `Lack`\") pub enum Short { empty }\n");
+    same(
+        "deprecated(\"use `Stock`\")\npub component Ledger {\n    deprecated(\"use `count`\") pub fn tally() -> int => 1\n}\n",
+    );
+    fmt(
+        "deprecated( \"why\" )   pub enum Short { empty }\n",
+        "deprecated(\"why\") pub enum Short { empty }\n",
+    );
+}

@@ -239,6 +239,10 @@ pub struct HostPrelude {
     pub origins: std::collections::BTreeMap<String, String>,
     /// The mod's own types that are `pub`: its dependents see them [X4].
     pub publics: std::collections::BTreeSet<String>,
+    /// What a dependency's surface marks `deprecated("…")`, with its words: a type
+    /// or component by its name, a component's member as `Component.member`. A use
+    /// of one is a warning, P0449 [X6; crossmod-1 I].
+    pub deprecated: std::collections::BTreeMap<String, String>,
     /// A name two dependencies both declare, with the two mods: neither is in
     /// scope, and using the name is an error where it is used [X1].
     pub clashes: Vec<(String, String, String)>,
@@ -538,15 +542,25 @@ impl HostPrelude {
             | Ty::Unit
             | Ty::Error => true,
             Ty::Struct(s) => s.fields.iter().all(|(_, t)| self.crosses(*t)),
-            Ty::Payload(p) => p
-                .cases
-                .iter()
-                .all(|(_, fields)| fields.iter().all(|(_, t)| self.crosses(*t))),
+            Ty::Payload(p) => p.cases.iter().all(|(_, fields)| {
+                fields
+                    .iter()
+                    .all(|(_, t)| self.crosses(*t) && !holds_rows(*t))
+            }),
             // A placed thing or a team, by its lasting id [K2g; base-lib-2].
             Ty::Host(h) => matches!(h.repr, Repr::Point | Repr::Placed),
             // An optional of what crosses: whether it is there, then its value
-            // [K2g; base-lib-2].
-            Ty::Opt(t) => self.crosses(*t),
+            // [K2g; base-lib-2]. Not of a list or a map, yet.
+            Ty::Opt(t) => self.crosses(*t) && !holds_rows(*t),
+            // A list or a map of what crosses, each side building its own rows
+            // [crossmod-1]. Not of entities, whose rows are wider, yet.
+            Ty::List(t) => self.crosses(*t) && !holds_entity(*t),
+            Ty::Map(kv) => {
+                self.crosses(kv.0)
+                    && self.crosses(kv.1)
+                    && !holds_entity(kv.0)
+                    && !holds_entity(kv.1)
+            }
             _ => false,
         }
     }
@@ -564,8 +578,12 @@ impl HostPrelude {
     /// Why another mod can't call `f`, a `pub fn` of a `pub` component, if it
     /// can't [X4; rung 13].
     pub fn not_callable(&self, f: &crate::items::FnSig) -> Option<String> {
-        if f.fails.is_some() {
-            return Some("it can fail, and a failure doesn't cross between mods yet".into());
+        // A failure crosses as its error's value, which undoes only the call
+        // [A2, X4; crossmod-1]: the error must cross too.
+        if let Some(e) = f.fails
+            && !self.crosses(e)
+        {
+            return Some("its failure can't cross between mods".into());
         }
         if f.waits {
             return Some("it waits".into());
@@ -591,6 +609,9 @@ impl HostPrelude {
                     .all(|(_, fields)| fields.iter().all(|(_, t)| self.carries(*t)));
             }
             Ty::Opt(t) => return self.carries(*t),
+            // An event's raise and a trait's call don't carry a list or a map yet:
+            // only a call to a `pub fn` does [crossmod-1].
+            Ty::List(_) | Ty::Map(_) => return false,
             _ => {}
         }
         self.crosses(ty) || ty == Ty::Player || matches!(ty, Ty::Host(h) if h.repr == Repr::Asset)
@@ -1529,6 +1550,9 @@ pub fn declare_types_from(
             continue;
         };
         let origin = origin_of(file);
+        if origin.is_some() {
+            deprecations(sf, &mut prelude.deprecated);
+        }
         let named = sf
             .enums()
             .filter_map(|e| Some((e.name()?, e.is_pub())))
@@ -1972,6 +1996,80 @@ fn field_default(
                 .help("write the value itself: a number with its unit, `none` or an enum case"),
             );
             None
+        }
+    }
+}
+
+/// Whether a value of `ty` holds a list or a map.
+fn holds_rows(ty: Ty) -> bool {
+    match ty {
+        Ty::List(_) | Ty::Map(_) => true,
+        Ty::Opt(t) => holds_rows(*t),
+        Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_rows(*t)),
+        Ty::Payload(p) => p
+            .cases
+            .iter()
+            .any(|(_, fields)| fields.iter().any(|(_, t)| holds_rows(*t))),
+        _ => false,
+    }
+}
+
+/// Whether a value of `ty` holds an entity (a list's row of one is wider than its
+/// flat values).
+fn holds_entity(ty: Ty) -> bool {
+    match ty {
+        Ty::Entity | Ty::Thing(_) => true,
+        Ty::Opt(t) | Ty::List(t) => holds_entity(*t),
+        Ty::Map(kv) => holds_entity(kv.0) || holds_entity(kv.1),
+        Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_entity(*t)),
+        Ty::Payload(p) => p
+            .cases
+            .iter()
+            .any(|(_, fields)| fields.iter().any(|(_, t)| holds_entity(*t))),
+        _ => false,
+    }
+}
+
+/// A dependency's surface's `deprecated("…")` items and members, into `out`
+/// [X6; crossmod-1 I].
+pub(crate) fn deprecations(
+    sf: ast::SourceFile<'_>,
+    out: &mut std::collections::BTreeMap<String, String>,
+) {
+    let mut put = |node: &patina_syntax::SyntaxNode, name: Option<&patina_syntax::SyntaxToken>| {
+        if let (Some(n), Some(why)) = (name, ast::deprecation(node)) {
+            out.insert(n.text.clone(), why);
+        }
+    };
+    for e in sf.enums() {
+        put(e.syntax(), e.name());
+    }
+    for s in sf.structs() {
+        put(s.syntax(), s.name());
+    }
+    for t in sf.traits() {
+        put(t.syntax(), t.name());
+    }
+    for a in sf.amounts() {
+        put(a.syntax(), a.name());
+    }
+    for c in sf.components() {
+        let Some(name) = c.name() else { continue };
+        if let Some(why) = ast::deprecation(c.syntax()) {
+            out.insert(name.text.clone(), why);
+        }
+        for m in c.members() {
+            let member = match m {
+                ast::Member::Fn(f) => f.name().map(|n| (f.syntax(), n)),
+                ast::Member::Event(e) => e.name().map(|n| (e.syntax(), n)),
+                ast::Member::Var(v) => v.name().map(|n| (v.syntax(), n)),
+                _ => None,
+            };
+            if let Some((node, n)) = member
+                && let Some(why) = ast::deprecation(node)
+            {
+                out.insert(format!("{}.{}", name.text, n.text), why);
+            }
         }
     }
 }

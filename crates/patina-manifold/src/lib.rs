@@ -1494,8 +1494,13 @@ impl Backend {
                 }
             }
         }
-        if !function_calls.is_empty() {
+        if calling::calls(&m, xcalls::XCALL) {
             let f = glue.xcall_fn(&mut m)?;
+            m.functions.push(f);
+        }
+        // One that can fail: its failure is an answer [crossmod-1].
+        if calling::calls(&m, xcalls::XCALL_FAILING) {
+            let f = glue.xcall_failing_fn(&mut m)?;
             m.functions.push(f);
         }
         if glue.logs_refusals {
@@ -2744,6 +2749,9 @@ impl Backend {
             reach(input.components, c)
         });
         let mut offer_entries: Vec<(u64, String)> = Vec::new();
+        // The entries of functions that can fail, which answer a failure marked
+        // ([`xcalls::FAILED_BIT`]) [crossmod-1].
+        let mut failing_entries: std::collections::BTreeSet<String> = Default::default();
         let mut block_offer_entries: Vec<(u64, String)> = Vec::new();
         let mut offer_decls: Vec<decls::OfferDecl> = Vec::new();
         let part_id =
@@ -2764,8 +2772,26 @@ impl Backend {
                 });
             }
         }
-        // A block type's offers are under its offer id [E7].
+        // A block type's offers are under its offer id [E7]; a glue mod's, under the
+        // dependency's component type it names [crossmod-1 G].
         let offer_id = |c: &ComponentSig| -> Result<u64, String> {
+            if let Some(patina_sema::Ty::Remote(ci)) = c.holder.self_ty()
+                && patina_sema::items::is_glue(c)
+            {
+                // The whole mod's index: the dependencies' components come after
+                // the mod's own.
+                let dep = usize::from(ci)
+                    .checked_sub(input.components.len())
+                    .and_then(|i| input.foreign.get(i))
+                    .ok_or_else(|| format!("`{}` names no dependency's component", c.name))?;
+                let module = dep.foreign.as_deref().unwrap_or_default();
+                let ns = input
+                    .prelude
+                    .key_namespaces
+                    .get(module)
+                    .map_or(module, String::as_str);
+                return Ok(xcalls::component_type(ns, &dep.name));
+            }
             if !c.is_block() {
                 return Ok(part_id(c));
             }
@@ -2776,7 +2802,7 @@ impl Backend {
         for c in input
             .components
             .iter()
-            .filter(|c| c.is_component() || c.is_block())
+            .filter(|c| c.is_component() || c.is_block() || patina_sema::items::is_glue(c))
         {
             for &(t, _) in &c.offers {
                 if offers::crosses(input.prelude, t) {
@@ -2809,6 +2835,10 @@ impl Backend {
                 let f = glue.block_offer_entry(&mut m, o, input.prelude, &frames)?;
                 block_offer_entries.push((id, f.name.clone()));
                 f
+            } else if patina_sema::items::is_glue(o.comp) {
+                let f = glue.glue_offer_entry(&mut m, o, input.prelude)?;
+                offer_entries.push((id, f.name.clone()));
+                f
             } else {
                 let f = glue.offer_entry(&mut m, &frames, o, input.prelude, access)?;
                 offer_entries.push((id, f.name.clone()));
@@ -2820,6 +2850,10 @@ impl Backend {
             // the mod when it can reach further (the host stages for the run what
             // its declaration says, and a read outside it fails).
             let (reads, writes) = match access {
+                // A glue mod's function holds nothing of its own on the entity: what
+                // it does to the dependency's component goes through the host, under
+                // that mod's own declarations [crossmod-1 G].
+                _ if patina_sema::items::is_glue(o.comp) => (Vec::new(), Vec::new()),
                 Some(a) if !a.reaches && !a.everything => {
                     let touch = frames::Touch::of(&frames, a);
                     let (mut reads, mut writes) = (Vec::new(), Vec::new());
@@ -2877,6 +2911,9 @@ impl Backend {
                     let access = input.access.get(&(ci, BodyRef::Fn(fi)));
                     let creach = reach(input.components, ci);
                     let e = glue.component_fn_entry(&mut m, &frames, &creach, f, access)?;
+                    if f.fails.is_some() {
+                        failing_entries.insert(e.name.clone());
+                    }
                     offer_entries.push((id, e.name.clone()));
                     m.functions.push(e);
                     let (reads, writes) = match access {
@@ -3174,6 +3211,7 @@ impl Backend {
                 &pred_entries,
                 &motion_entries,
                 &offer_entries,
+                &failing_entries,
                 &hook_entries,
             )?;
         }

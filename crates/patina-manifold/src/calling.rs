@@ -812,7 +812,7 @@ impl Glue<'_> {
         let mut fixed = 0;
         let mut k = 0;
         for (ty, _) in &args {
-            fixed += wire::room(*ty, &locals, &mut k, &mut texts);
+            fixed += wire::sized(&mut b, *ty, &locals, &mut k, &mut texts);
         }
         let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
         for text in texts {
@@ -1107,7 +1107,7 @@ impl Glue<'_> {
         let mut fixed = 0;
         let mut k = 0;
         for ty in &args {
-            fixed += wire::room(*ty, &values, &mut k, &mut texts);
+            fixed += wire::sized(&mut b, *ty, &values, &mut k, &mut texts);
         }
         let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
         for text in texts {

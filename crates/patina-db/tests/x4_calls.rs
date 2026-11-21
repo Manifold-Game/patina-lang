@@ -126,7 +126,7 @@ fn what_is_handed_over_is_gone() {
 }
 
 #[test]
-fn a_dependencys_function_that_can_fail_is_not_called_yet() {
+fn a_dependencys_function_that_can_fail_is_called_and_its_failure_handled() {
     let Some(backend) = backend() else { return };
     let b = payer(
         &backend,
@@ -139,12 +139,10 @@ fn a_dependencys_function_that_can_fail_is_not_called_yet() {
 ",
         &["item.mint-granted"],
     );
+    // Its failure crosses as its error's value, which `??` handles [crossmod-1].
     let found = errors(&b);
-    assert!(
-        found.iter().any(|(c, m)| *c == "P0215"
-            && m == "`withdraw` is `cash`'s, and another mod can't call it in this compiler: it can fail, and a failure doesn't cross between mods yet"),
-        "{found:?}"
-    );
+    assert!(found.is_empty(), "{found:?}");
+    assert!(b.linked.is_some(), "it links");
 }
 
 /// A component may need a dependency's (K2a, base-lib-1; once P0223), but another
@@ -182,11 +180,15 @@ fn caller_and_callee_agree_on_the_function() {
         .iter()
         .find(|f| text(at(f, "name")) == "cash::CoinPurse.deposit")
         .unwrap_or_else(|| panic!("the purse offers deposit: {functions:?}"));
-    // A function that can fail is not offered.
-    assert!(
-        functions
-            .iter()
-            .all(|f| text(at(f, "name")) != "cash::CoinPurse.withdraw")
+    // A function that can fail is offered too, its failure answered as its error's
+    // bytes [crossmod-1]; its signature names what it fails with.
+    let withdraw = functions
+        .iter()
+        .find(|f| text(at(f, "name")) == "cash::CoinPurse.withdraw")
+        .unwrap_or_else(|| panic!("the purse offers withdraw: {functions:?}"));
+    assert_ne!(
+        uint(at(withdraw, "signature")),
+        uint(at(deposit, "signature"))
     );
     let caller = linked(payer(&backend, PAYER, &["item.mint-granted"]));
     let declared_by_caller = declared(&backend, &caller);
@@ -435,8 +437,21 @@ fn what_a_call_between_mods_costs_in_bytes() {
     let two = shipped(&payer_with(
         "        user.CoinPurse.tip(1)\n        user.CoinPurse.thank(1)\n",
     ));
+    // The three that can't fail (deposit, tip, thank), as the gate was measured:
+    // `withdraw`, which can, is offered too since crossmod-1, and kept out here.
+    let without_withdraw = CASH.replace(
+        "    pub fn withdraw(amount: int) -> Gold fails AmountError {
+        let taken = try balance.split(amount)
+        return taken
+    }
+",
+        "",
+    );
+    assert_ne!(without_withdraw, CASH);
     let offering = {
-        let (mut db, _) = cash(&backend);
+        let mut db = Db::new(Arc::clone(&backend));
+        db.set_assets(assets());
+        db.set_file("scripts/cash.pta", without_withdraw.clone());
         shipped(
             &db.build("cash", &Default::default())
                 .linked
@@ -448,7 +463,7 @@ fn what_a_call_between_mods_costs_in_bytes() {
         db.set_assets(assets());
         db.set_file(
             "scripts/cash.pta",
-            CASH.replace("pub component CoinPurse", "component CoinPurse"),
+            without_withdraw.replace("pub component CoinPurse", "component CoinPurse"),
         );
         shipped(
             &db.build("cash", &Default::default())

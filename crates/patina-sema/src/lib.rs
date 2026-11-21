@@ -10,6 +10,7 @@ pub mod client;
 pub mod data;
 pub mod diag;
 pub mod editor;
+pub mod grade;
 pub mod hooks;
 pub mod interface;
 pub mod items;
