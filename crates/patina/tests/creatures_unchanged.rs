@@ -204,10 +204,16 @@ fn mods_without_creatures_are_what_main_builds() {
 /// text's. Then engine bulk-16 (`e4bd64faca`): the declarations end with `item_scopes`
 /// (an item component's handler scopes, added to v16 in place), which a mod with none
 /// writes as an empty list: one byte each, the same shipped.
+///
+/// base-lib-4 (2026-11-20, K2c), merged into ladder-on-base: a `pub fn` of an `extend` on an entity's type is
+/// a free function other mods call, declared and exported: the grapple's `extend
+/// Motions { pub fn pull }`, 481 bytes more (454 shipped; 28,778 / 21,833 before).
+/// Every other mod is byte for byte as it was. Then its motion's step reads the
+/// body's gravity (E1): 38 bytes more (38 shipped; 29,259 / 22,287 before).
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (37_693, 28_506)),
     ("patina-belt", (27_921, 20_567)),
-    ("patina-grapple", (28_862, 21_917)),
+    ("patina-grapple", (29_381, 22_409)),
     ("patina-towers", (74_518, 60_967)),
     ("patina-coin", (33_458, 24_927)),
     ("patina-auction", (55_092, 44_421)),

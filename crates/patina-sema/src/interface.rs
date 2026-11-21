@@ -113,6 +113,12 @@ impl Interface {
         format!("deps/{}.pta", self.module)
     }
 
+    /// Whether `path` is a dependency's surface ([`Interface::path`]), whose
+    /// functions are signatures: their code stays with their mod.
+    pub fn is_surface(path: &str) -> bool {
+        path.starts_with("deps/")
+    }
+
     /// The surface of `module`, from its scripts: each `(path, text, tree)`, in
     /// path order. Positions and private items leave no trace in it, so an edit
     /// that changes nothing `pub` gives the same surface. `computes` are the
@@ -124,6 +130,25 @@ impl Interface {
         files: &[(&str, &str, &SyntaxNode)],
         computes: &BTreeSet<(String, String)>,
         waits: &BTreeSet<(String, String)>,
+    ) -> Interface {
+        Self::of_marked(
+            module,
+            files,
+            computes,
+            waits,
+            &std::collections::BTreeMap::new(),
+        )
+    }
+
+    /// [`Interface::of`], with each function predicted code in another mod may call
+    /// marked after its signature (`// predicted`), by holder and function name
+    /// [K3; base-lib-4].
+    pub fn of_marked(
+        module: &str,
+        files: &[(&str, &str, &SyntaxNode)],
+        computes: &BTreeSet<(String, String)>,
+        waits: &BTreeSet<(String, String)>,
+        predictable: &std::collections::BTreeMap<(String, String), crate::items::Predictable>,
     ) -> Interface {
         let mut text = String::new();
         // The mod's own traits that aren't `pub`: a dependent can't name them, so a
@@ -232,6 +257,7 @@ impl Interface {
                         fns.push(' ');
                         fns.push_str(WAITS);
                     }
+                    fns.push_str(&format!("{{PREDICTABLE:{}:{}}}", name.text, fname.text));
                     fns.push('\n');
                 }
                 // The `pub` traits it offers: a dependent hears their events on it
@@ -256,6 +282,42 @@ impl Interface {
                     ),
                 ));
             }
+            // An `extend` block's `pub` functions, as signatures: a dependent calls
+            // them on its own values, and they run as their mod (base's motion
+            // shortcuts, `entity.motion.pull(…)`) [K2c; base-lib-4, Q8].
+            for e in sf.extends() {
+                let path: Vec<&str> = e.path().iter().map(|t| t.text.as_str()).collect();
+                if path.is_empty() {
+                    continue;
+                }
+                let one_line = |n: &SyntaxNode| -> String {
+                    slice(n).split_whitespace().collect::<Vec<_>>().join(" ")
+                };
+                let mut fns = String::new();
+                for m in e.members() {
+                    let ast::Member::Fn(f) = m else { continue };
+                    let Some(fname) = f.name().filter(|_| f.is_pub()) else {
+                        continue;
+                    };
+                    let params: Vec<String> = f.params().map(|p| one_line(p.syntax())).collect();
+                    fns.push_str(&format!("    pub fn {}({})", fname.text, params.join(", ")));
+                    if let Some(r) = f.ret() {
+                        fns.push_str(&format!(" -> {}", one_line(r.syntax())));
+                    }
+                    if let Some(r) = f.fails() {
+                        fns.push_str(&format!(" fails {}", one_line(r.syntax())));
+                    }
+                    let holder = path.last().copied().unwrap_or_default();
+                    fns.push_str(&format!("{{PREDICTABLE:{holder}:{}}}", fname.text));
+                    fns.push('\n');
+                }
+                if !fns.is_empty() {
+                    items.push((
+                        e.range().start,
+                        format!("extend {} {{\n{fns}}}", path.join(".")),
+                    ));
+                }
+            }
             items.sort_by_key(|(at, _)| *at);
             for (_, item) in items {
                 text.push_str(&item);
@@ -264,7 +326,7 @@ impl Interface {
         }
         Interface {
             module: module.to_string(),
-            text,
+            text: fill_marks(&text, predictable),
             namespace: None,
         }
     }
@@ -277,6 +339,59 @@ impl Interface {
             .map(str::to_string);
         self
     }
+}
+
+/// The surface's places for predictable marks (`{PREDICTABLE:<holder>:<fn>}`), each
+/// filled with its function's mark, or removed.
+fn fill_marks(
+    text: &str,
+    marks: &std::collections::BTreeMap<(String, String), crate::items::Predictable>,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("{PREDICTABLE:") {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at + "{PREDICTABLE:".len()..];
+        let Some(end) = tail.find('}') else {
+            rest = tail;
+            break;
+        };
+        let (holder, fname) = tail[..end].split_once(':').unwrap_or(("", ""));
+        if let Some(mark) = marks
+            .get(&(holder.to_string(), fname.to_string()))
+            .and_then(|p| p.mark())
+        {
+            out.push(' ');
+            out.push_str(mark);
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// What a dependency's surface says of predicted code calling `holder`'s function
+/// `fname` (`pub component Holder { … }` or `extend Holder { … }`) [K3; base-lib-4].
+pub fn predictable_mark(text: &str, holder: &str, fname: &str) -> crate::items::Predictable {
+    let mut inside = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t == format!("pub component {holder} {{")
+            || t == format!("extend {holder} {{")
+            || (t.starts_with("extend ") && t.ends_with(&format!(".{holder} {{")))
+        {
+            inside = true;
+            continue;
+        }
+        if t == "}" {
+            inside = false;
+            continue;
+        }
+        if inside && t.starts_with(&format!("pub fn {fname}(")) {
+            return crate::items::Predictable::of_line(t);
+        }
+    }
+    crate::items::Predictable::No
 }
 
 /// `deprecated("why") ` as an item or member writes it, for a surface that writes

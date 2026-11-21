@@ -170,6 +170,9 @@ pub struct LinkInput<'a> {
     /// The dependencies' `pub` components the mod's code calls through the host,
     /// their functions named `<mod>::<Component>.<fn>` [X4; rung 13].
     pub foreign: &'a [ComponentSig],
+    /// The mod's functions predicted code in another mod may call, by qualified
+    /// name: declared so to the engine [K3; base-lib-4].
+    pub predictable: &'a std::collections::BTreeSet<String>,
     /// The host prelude with the mod's own enums after its own.
     pub prelude: &'a HostPrelude,
     /// Where predicted handlers' code makes the effects the engine compares (the
@@ -791,14 +794,25 @@ impl Backend {
                     .map(move |e| (c.name.clone(), e.name.clone()))
             })
             .collect();
+        // The events whose raises may sum: the mod's own, and its dependencies'
+        // (keyed in their namespaces), whose handlers here hear summed raises too
+        // (`realm.happened` of base's stream) [base-lib-4].
         glue.summed_keys = input
             .components
             .iter()
-            .flat_map(|c| {
+            .map(|c| (c, input.key_ns))
+            .chain(input.foreign.iter().filter(|c| c.is_component()).map(|c| {
+                let ns = c
+                    .foreign
+                    .as_deref()
+                    .map_or(input.key_ns, |m| input.prelude.key_ns(m));
+                (c, ns)
+            }))
+            .flat_map(|(c, ns)| {
                 c.events
                     .iter()
                     .filter(|e| e.params.iter().any(|(_, t)| input.prelude.sums(*t)))
-                    .map(move |e| format!("{}:{}.{}", input.key_ns, decls::snake(&c.name), e.name))
+                    .map(move |e| format!("{ns}:{}.{}", decls::snake(&c.name), e.name))
             })
             .collect();
         glue.blocks = input
@@ -1676,6 +1690,11 @@ impl Backend {
         // One that can fail: its failure is an answer [crossmod-1].
         if calling::calls(&m, xcalls::XCALL_FAILING) {
             let f = glue.xcall_failing_fn(&mut m)?;
+            m.functions.push(f);
+        }
+        // A dependency's `extend` function: a free function's call [K2c; base-lib-4].
+        if calling::calls(&m, xcalls::XFREE) {
+            let f = glue.xfree_fn(&mut m)?;
             m.functions.push(f);
         }
         // One that waits [crossmod-1 W].
@@ -3159,7 +3178,43 @@ impl Backend {
                         signature: xcalls::signature(input.prelude, f, &key),
                         reads,
                         writes,
-                        predicted: false,
+                        predicted: input.predictable.contains(&f.qualified),
+                        domains: true,
+                    });
+                }
+            }
+        }
+        // The `pub fn`s of the mod's `extend` blocks on an entity's type: what a
+        // dependent calls as a free function, its receiver first, running as this
+        // mod (base's motion shortcuts) [K2c; base-lib-4, Q8].
+        {
+            let key = |a: u16| glue.amount_key(&format!("#{a}")).unwrap_or_default();
+            for c in input.components.iter() {
+                let patina_sema::items::Holder::Extend(ty) = c.holder else {
+                    continue;
+                };
+                let on_entity = matches!(ty, patina_sema::Ty::Entity)
+                    || matches!(ty, patina_sema::Ty::Host(h) if h.repr == patina_sema::Repr::Entity);
+                if !on_entity {
+                    continue;
+                }
+                for f in &c.fns {
+                    let id = offers::function_id(input.mod_id, &f.qualified);
+                    if !xcalls::callable(input.prelude, c, f)
+                        || functions.iter().any(|d| d.id == id)
+                    {
+                        continue;
+                    }
+                    let e = glue.free_fn_entry(f)?;
+                    offer_entries.push((id, e.name.clone()));
+                    m.functions.push(e);
+                    functions.push(decls::FunctionDecl {
+                        id,
+                        name: offers::function_name(input.mod_id, &f.qualified),
+                        signature: xcalls::signature(input.prelude, f, &key),
+                        reads: all_parts.clone(),
+                        writes: all_writes.clone(),
+                        predicted: input.predictable.contains(&f.qualified),
                         domains: true,
                     });
                 }

@@ -155,7 +155,7 @@ fn check(src: &str) -> usize {
         })
         .collect();
     let texts: BTreeMap<String, String> = [("scripts/t.pta".to_string(), src.to_string())].into();
-    let (d, _) = patina_sema::predict::check(&items.components, &p, "game", &ins, &texts);
+    let (d, _, _) = patina_sema::predict::check(&items.components, &p, "game", &ins, &texts);
     errors + d.len()
 }
 

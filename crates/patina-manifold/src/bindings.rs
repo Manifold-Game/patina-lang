@@ -298,6 +298,9 @@ pub enum Lowering {
     TeamJoin,
     TeamLeave,
     TeamDisband,
+    /// `world.create_team(kind, in_realm_of:)`: the engine's `teams.create-team`,
+    /// the new team's lasting id [base-lib-4, E14].
+    TeamCreate,
     /// `input.held(@a)` (`value` false) and `input.value(@a)`: in server and
     /// predicted code the body's played input, `entity.input-held`/`input-value`
     /// (`func`); in client code this machine's action states
@@ -1101,6 +1104,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("Team.join") => Lowering::TeamJoin,
             Some("Team.leave") => Lowering::TeamLeave,
             Some("Team.disband") => Lowering::TeamDisband,
+            Some("Team.create") => Lowering::TeamCreate,
             // An entity's input is the entity; a player's, their body [client-team].
             Some("guest:input") => Lowering::Model,
             Some("guest:player.input") => Lowering::Inventory,

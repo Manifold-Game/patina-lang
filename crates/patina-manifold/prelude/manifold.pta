@@ -241,6 +241,7 @@ struct Body {
 struct StepInput {
     dt: time
     step: int
+    gravity: float        // the body's gravity this step, metres a second squared, downward
 }
 
 // Why a motion ended.
@@ -364,6 +365,12 @@ host fn Team.join(player: Player) fails TeamError = "Team.join"
 host fn Team.leave(player: Player) = "Team.leave"
 // End the team, every member leaving: nothing when it is gone already.
 host fn Team.disband() = "Team.disband"
+// A new team of `kind`: a realm's (the realm `in_realm_of` is in, for a kind scoped to a
+// realm), else the experience's. Its lasting id is reserved at the call; the team
+// exists from the next tick, and this run doesn't see it, so a join waits for a later
+// run. A create the commit would refuse fails the run at the call (an unknown kind, a
+// realm the kind's scope doesn't take) [base-lib-4, the engine's E14].
+host fn World.create_team(kind: TeamKind, in_realm_of: Player? = none) -> Team fails TeamError = "Team.create"
 
 // A player joined a team, or left one: heard by the components of the carrier of
 // the realm the player is in (a player who isn't here is heard by none) [Q4; rung 13].

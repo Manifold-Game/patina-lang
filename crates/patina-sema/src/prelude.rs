@@ -576,11 +576,13 @@ impl HostPrelude {
     /// What a `pub fn` of a `pub` component may take and give in a call from
     /// another mod [X4; rung 13]: what crosses, a player, an asset by its key, and
     /// a unique amount, which the callee holds from then on.
+    ///
+    /// Structs, cases and optionals holding assets and players travel too, as an
+    /// event carries them (`until: .released(@game:grapple)`) [K2g; base-lib-4].
+    /// A list or a map of what crosses travels too, in a call to a `pub fn`, which an
+    /// event's raise doesn't carry yet [crossmod-1 V].
     pub fn travels(&self, ty: Ty) -> bool {
-        self.crosses(ty)
-            || ty == Ty::Player
-            || matches!(ty, Ty::Amount(_))
-            || matches!(ty, Ty::Host(h) if h.repr == Repr::Asset)
+        self.crosses(ty) || self.carries(ty) || matches!(ty, Ty::Amount(_))
     }
 
     /// Why another mod can't call `f`, a `pub fn` of a `pub` component, if it
@@ -594,7 +596,14 @@ impl HostPrelude {
         {
             return Some("what it fails with can't cross between mods".into());
         }
-        if let Some(p) = f.params.iter().find(|p| !self.travels(p.ty)) {
+        // An `extend` function's `self` is its receiver, which the call carries as
+        // an entity [K2c; base-lib-4].
+        if let Some(p) = f
+            .params
+            .iter()
+            .filter(|p| p.name != "self")
+            .find(|p| !self.travels(p.ty))
+        {
             return Some(format!("`{}` can't cross between mods", p.name));
         }
         (!self.travels(f.ret) && f.ret != Ty::Unit)

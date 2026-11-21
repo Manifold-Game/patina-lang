@@ -54,8 +54,10 @@ fn every_base_pack_boots_and_carries_what_the_examples_name() {
         // base-items' currency, in Patina: its amount's kind, generated in the
         // base namespace (K1).
         ("manifold:amount-kind", "base:coins"),
-        // base-creatures: the magpie's follow (example 07), its LOD and awareness.
+        // base-creatures: the magpie's follow and flee (example 07; flee on the
+        // engine's E4), its LOD and awareness.
         ("manifold-ai:state-tree", "base:follow"),
+        ("manifold-ai:state-tree", "base:flee"),
         ("manifold-ai:lod-profile", "base:ambient_creature"),
         ("manifold-ai:awareness-profile", "base:creature"),
     ];

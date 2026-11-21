@@ -870,6 +870,7 @@ impl<'a> Glue<'a> {
                 | Lowering::TeamJoin
                 | Lowering::TeamLeave
                 | Lowering::TeamDisband
+                | Lowering::TeamCreate
                 | Lowering::PlayerRealm
                 | Lowering::EntityPlayers
                 | Lowering::PathFollow
@@ -1394,6 +1395,7 @@ impl<'a> Glue<'a> {
                         | Lowering::TeamJoin
                         | Lowering::TeamLeave
                         | Lowering::TeamDisband
+                        | Lowering::TeamCreate
                         | Lowering::PlayerRealm
                         | Lowering::EntityPlayers
                         | Lowering::PathFollow

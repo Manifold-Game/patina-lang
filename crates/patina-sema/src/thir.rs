@@ -358,6 +358,8 @@ pub enum ExprKind {
     },
     /// A place's length or direction.
     VecOp(VecOp, Box<Expr>),
+    /// `v.dot(w)`, `v.without(along: w)`: a Vec3 with another [K14; base-lib-4].
+    VecWith(VecWith, Box<Expr>, Box<Expr>),
     /// A struct passed where a trait is wanted (a host function's `motion:
     /// Motion`): its type's name (snake case) and the value [X3].
     ToTrait {
@@ -799,6 +801,7 @@ impl Clone for ExprKind {
             | K::ToFloat(_)
             | K::Some(_)
             | K::VecOp(..)
+            | K::VecWith(..)
             | K::ThingEntity(_)
             | K::Count(_)
             | K::ListDraw { .. }
@@ -871,6 +874,7 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::ToFloat(x) => K::ToFloat(x.clone()),
         K::Some(x) => K::Some(x.clone()),
         K::VecOp(op, x) => K::VecOp(*op, x.clone()),
+        K::VecWith(op, a, b) => K::VecWith(*op, a.clone(), b.clone()),
         K::ThingEntity(x) => K::ThingEntity(x.clone()),
         K::Count(x) => K::Count(x.clone()),
         K::ListDraw { list, index } => K::ListDraw {
@@ -1234,6 +1238,16 @@ pub enum VecOp {
     Length,
     /// `v.normal`: the same direction, one metre long (none long when it is zero).
     Normal,
+}
+
+/// A Vec3 with another [K14; base-lib-4].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VecWith {
+    /// `v.dot(w)`: the sum of their coordinates' products, a plain number.
+    Dot,
+    /// `v.without(along: w)`: `v` less its part along `w` (all of `v` when `w` is
+    /// zero): a swing that doesn't stretch a rope.
+    Without,
 }
 
 /// How `round`, `floor` and `ceil` make a whole number [B8].
@@ -1913,6 +1927,10 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
             ex(entity);
             args.iter().for_each(&mut *ex);
         }
+        ExprKind::VecWith(_, a, b) => {
+            ex(a);
+            ex(b);
+        }
         ExprKind::AddComponent { entity, .. } => ex(entity),
         ExprKind::Print { text, .. } => ex(text),
         ExprKind::StrOp { s, arg, .. } => {
@@ -2085,6 +2103,7 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
             | K::Some(_)
             | K::Field { .. }
             | K::VecOp(..)
+            | K::VecWith(..)
             | K::StrOp { .. }
             | K::Interp(_)
             | K::OptOr { .. }
@@ -2353,6 +2372,10 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         | ExprKind::CaseField { value: x, .. }
         | ExprKind::Has { value: x, .. }
         | ExprKind::RandomIn(x) => map_expr(x, f),
+        ExprKind::VecWith(_, a, b) => {
+            map_expr(a, f);
+            map_expr(b, f);
+        }
         ExprKind::RangeOf { from, to, step, .. } => {
             map_expr(from, f);
             map_expr(to, f);
