@@ -1944,8 +1944,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   `mod.toml`) holding only traits, events, enums and structs. The engine provides the
   mechanism, the base library the vocabulary. The studio and registry show who offers and
   uses each contract [X2]. (Built since crossmod-1: a contract mod's build checks it holds
-  only traits, enums and structs, P0448, and writes its surface and no component. Not
-  built yet: publishing one, refused until the engine loads the contract kind, E3.)
+  only traits, enums and structs, P0448, and writes its surface and no component; since
+  crossmod-unignore, on the engine's E3 (bulk-16), it publishes, packed with no code.)
 - A `trait` lists functions and events, no state. Defaults may use only the trait's own
   functions. Trait functions can't `wait` (use `start`) and may `fail` if the trait says
   so. Components and blocks offer traits with `: Freezable, Burnable` and must have every
@@ -2040,9 +2040,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   anything needing it are skipped. Optional data patches apply only when it is present;
   an installed optional dependency loads first. Glue mods suit deep integration [X5].
   (Built since crossmod-1, the compiler's half: `if mod x { … } else { … }` is checked
-  against the dependency's surface, its names exist only inside (P0621). Not built yet:
-  the run, which waits on the engine saying whether a mod is loaded (E2), so the build
-  stops at an optional dependency's `if mod` (P0624); optional data patches.)
+  against the dependency's surface, its names exist only inside (P0621); since
+  crossmod-unignore it runs, asking the engine whether the mod loaded (`calls.is-loaded`,
+  E2, bulk-16). Not built yet: optional data patches.)
 - Each release publishes its interface (everything `pub` with its types, trait contracts,
   event parameters and public data keys), written by the compiler. The studio grades
   changes against the last release as breaking, compatible or internal, and publishing
@@ -2151,9 +2151,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   `Entity`, and `pub` enums and structs of those [decided under the owner's delegation, 2026-11-14].
 - A trait's default function is compiled into each offerer that leaves it out, as that
   component's own function, and is checked once, in the trait, against the trait alone.
-  A trait's events are the offerer's own, heard inside the offerer's mod; hearing one
-  through the trait from another mod waits on the engine (crossmod-1's E1); through a
-  dependency's component a mod `needs`, it is heard (crossmod-1). A block offering a
+  A trait's events are the offerer's own, heard inside the offerer's mod; through a
+  dependency's component a mod `needs`, it is heard (crossmod-1); and through the trait
+  from a mod that doesn't depend on the offerer, `on Freezable.thawed(thing: Freezable)`
+  (crossmod-unignore, on the engine's E1). A block offering a
   trait function that `fails` is not built (P0439); a struct and a component may
   (crossmod-1 T) [decided under the owner's delegation, 2026-11-14; what is built
   corrected to the compiler, 2026-11-20 and at batch L].
@@ -2190,11 +2191,12 @@ asks E1-E6 in the crossmod-1 engine asks]:
 - **A failing trait function on a thing** (T) crosses as F's failure does, and a
   component may offer one (P0439 narrowed to block types, whose cell export has no
   failure to answer). The failing host call is its own function, emitted only by a mod
-  that calls one, so every pin keeps its bytes. `x.T?` and `with T` wait on the engine
-  (E6). The alternative: `entity.offering` over every carrier, filtered here, a cost per
+  that calls one, so every pin keeps its bytes. `x.T?` waited on the engine (E6; built
+  since crossmod-unignore, below). The alternative: `entity.offering` over every carrier, filtered here, a cost per
   use that grows with the world.
 - **A contract mod** (K) holds traits, enums and structs (P0448), builds its surface and
-  no component, and its publish is refused naming the engine's contract kind (E3).
+  no component; its publish was refused naming the engine's contract kind (E3) until
+  crossmod-unignore (below).
 - **A release is graded at publish** (I): the same version published again is the same
   release only if its interface grades internal (the alternative, refusing any version
   not above the last, would need a bump to repack); newly marking something `deprecated`
@@ -2212,8 +2214,9 @@ asks E1-E6 in the crossmod-1 engine asks]:
 - **`if mod x { … } else { … }` is an `if` whose condition is a dependency** (O), as
   `if let` is, standing where a statement does: an optional dependency's names outside
   its block are P0621 (a `needs` line included), a mod not in `[deps]` P0622, a required
-  one warns (P0623) and builds with its block always run, and an optional one stops the
-  build at the `if mod` (P0624) until the engine says whether a mod is loaded (E2). The
+  one warns (P0623) and builds with its block always run, and an optional one stopped the
+  build at the `if mod` (P0624, retired by crossmod-unignore) until the engine said
+  whether a mod is loaded (E2). The
   alternatives: the block compiled as never run until E2, which would ship code that
   silently never runs (no stand-in probe, which would need the optional mod to export a
   function); a member-level `if mod`, left out until a mod needs one.
@@ -2230,9 +2233,33 @@ asks E1-E6 in the crossmod-1 engine asks]:
   that serves or makes such a call has the larger task state, so every other mod builds
   byte for byte as before. A started one is P0215 and one racing in `wait first` P0809,
   with their own words.
-- Not built: `call-each` and bulk reads (E4); a trait's event heard from a mod that
-  offers it without depending on it (E1); offer clashes refused (E5); a list or a map of
-  entities, in an optional, an enum's case, an event's values or a trait's call.
+- Not built: `call-each` and bulk reads (E4); offer clashes refused (E5); a list or a map
+  of entities, in an optional, an enum's case, an event's values or a trait's call.
+
+How crossmod-unignore built crossmod-1's engine-backed halves [built 2026-11-21 on the
+engine's bulk-16; each call below decided under the owner's delegation, with its
+alternative]:
+- **`if mod x` asks the engine once whether `x` loaded** (`calls.is-loaded`, E2, refused
+  in predicted code); P0624 is retired, and a required dependency's `if mod` warns
+  (P0623) and runs. The alternative: a probe call into the optional mod, a host call per
+  check and an export the optional mod would need.
+- **A contract mod publishes its interface, packed with no code** (E3,
+  `Packer::pack_contract`).
+- **`entity.Trait?` asks `entity.offering-on`** (E6): the entity's one offering component,
+  the lower type id first; a trait only the mod can name, or a name that is no trait, is
+  P0229. The alternative: `entity.offering` over every carrier, a cost per use that grows
+  with the world.
+- **A component offering a crossing trait raises the trait's event with each `emit`**,
+  beside the component's own event (`raise-trait`, E1), and `on Trait.event(thing:
+  Trait)` hears it: run on the entity that raised it, given the thing, carrying no
+  values; client code can't hear one (P0853). The alternatives: a separate `emit` for
+  the trait's event, which an offerer could forget; values on a trait's event, which its
+  shape would have to carry for every offerer.
+- **The trait event shares bit 25 with script events** until the engine's wide handler
+  mask gives it a bit of its own; a system gets trait-event records only when its scope
+  names the key, so older mods never see one. Each new import is gated on its engine
+  feature (`mod_loaded`, `offering_on`, `trait_events`) with a plain refusal; on an
+  engine without `trait_events`, `emit` raises the component's event only.
 
 How base-lib-1 built the base library's first code [built 2026-11-20; the owner's base-lib-1
 answers decided L4 and L5, 2026-11-20; each other call below PROVISIONAL, owner to confirm,
