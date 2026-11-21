@@ -61,34 +61,43 @@ const WINDOW: u32 = 2_400;
 /// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
 /// lower of its pin and that run's measure, so no gate rose (the compiler's
 /// optimiser, integer checks, map index and inlining).
+/// Re-set by perf/cost-items (2026-11-21, engine `cf51a64ea5`, release, pinned): each
+/// the lower of its pin and that run's measure, so no gate rose (criterion 4's cost
+/// items: an item setting's key fetched when code reads it, into the module's answer area; the compare eight bytes at a time).
 const RUNS: [(&str, u64); 7] = [
-    ("a score call (shininess, a dull drop)", 2_944),
-    ("on given (the lift, put_or_drop, remember, emit)", 3_016),
-    ("a target call (nest, a setting's entity)", 2_489),
+    ("a score call (shininess, a dull drop)", 2_797),
+    ("on given (the lift, put_or_drop, remember, emit)", 2_469),
+    ("a target call (nest, a setting's entity)", 1_913),
     (
         "a task's start to its wait (held, look_at, a play, the wait)",
-        4_376,
+        3_805,
     ),
-    ("a task's resume to done (take, put, emit)", 4_736),
-    ("a stop at the wait (its defer)", 3_731),
-    ("a score call (shininess, the favourite)", 3_374),
+    ("a task's resume to done (take, put, emit)", 4_122),
+    ("a stop at the wait (its defer)", 3_155),
+    ("a score call (shininess, the favourite)", 2_203),
 ];
 /// The stealing case over the window, as measured against `97dc000041` (two runs,
 /// the same): magpies, the hooks' fuel, their work units.
 /// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
 /// lower of its pin and that run's measure, so no gate rose (the compiler's
 /// optimiser, integer checks, map index and inlining).
+/// Re-set by perf/cost-items (2026-11-21, engine `cf51a64ea5`, release, pinned): each
+/// the lower of its pin and that run's measure, so no gate rose (criterion 4's cost
+/// items: as the runs above).
 const STEALING: [(usize, u64, u64); 3] = [
-    (1, 3_341_526, 5_316),
-    (100, 27_555_826, 43_263),
-    (1_000, 118_836_778, 182_671),
+    (1, 2_550_784, 4_024),
+    (100, 21_106_497, 32_799),
+    (1_000, 90_632_014, 139_803),
 ];
 /// The idle case over the window, as measured: magpies, the hooks' fuel, their
 /// work units.
+/// Re-set by perf/cost-items (2026-11-21, engine `cf51a64ea5`, release, pinned): each
+/// the lower of its pin and that run's measure, so no gate rose (criterion 4's cost
+/// items: as the runs above; the work units as they were).
 const IDLE: [(usize, u64, u64); 3] = [
-    (1, 176_640, 240),
-    (100, 16_030_080, 21_780),
-    (1_000, 135_531_360, 182_400),
+    (1, 167_820, 240),
+    (100, 15_229_665, 21_780),
+    (1_000, 128_828_160, 182_400),
 ];
 
 fn profile() -> &'static str {

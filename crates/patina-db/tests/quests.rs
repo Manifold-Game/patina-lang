@@ -354,10 +354,14 @@ const DATA_GATES: &[(&str, i64, i64)] = &[
         856,
         0,
     ),
-    // 1,581 / 234 (engine 243a56ed20)
+    // 1,581 / 234 (engine 243a56ed20). perf/cost-items (2026-11-21): 1,890 / 219: a
+    // mod that reads one kind of data keeps its decoded entries between runs while
+    // the kind's revision holds (criterion 4's C06), 413 bytes more at the first read
+    // (the revision asked and compared, the kept region recorded, and the allocator
+    // that goes around it); re-gated at the measure and a tenth.
     (
         "a data kind read (`Data.entries` and its decoder; a further struct)",
-        1_739,
+        2_079,
         257,
     ),
 ];

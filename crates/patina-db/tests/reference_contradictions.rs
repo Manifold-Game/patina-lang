@@ -274,26 +274,20 @@ fn p0328_says_what_text_takes_and_how_to_show_the_rest() {
         .iter()
         .map(|e| (e.code, e.line, e.help.as_str()))
         .collect();
+    // A float and a time are written for each reader now (C11; screens-text-1): a
+    // bool still isn't.
     assert_eq!(
         got,
-        [
-            ("P0328", 7, "make it an int first: `{round(x)}`"),
-            (
-                "P0328",
-                8,
-                "make it a whole number of seconds first: `{round(x / 1s)}`"
-            ),
-            (
-                "P0328",
-                9,
-                "choose the words with the value: `if x { … } else { … }`"
-            )
-        ],
+        [(
+            "P0328",
+            9,
+            "choose the words with the value: `if x { … } else { … }`"
+        )],
         "{e:#?}"
     );
     assert_eq!(
         e[0].message,
-        "text shows ints, strings, enum cases, angles, moments and times of day in this compiler, but this is a float"
+        "text shows ints, floats, times, strings, text, enum cases, angles, moments, times of day and actions, but this is a bool"
     );
 }
 

@@ -2015,6 +2015,9 @@ impl Db {
         let mut waiting: BTreeMap<u32, String> = BTreeMap::new();
         // The names lowering spells types with: part of what a lowered body is.
         let mut names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
+        // The asset settings the backend keeps as their dense ids until code reads
+        // one (criterion 4's C05).
+        names.kept_assets = self.backend.kept_asset_types();
         // A mod's things are wide when it can need a block's lasting form: a
         // waiting function keeps one across its `wait`, or one of its own blocks
         // offers a trait it searches, which it must call directly with the cell
@@ -2076,6 +2079,9 @@ impl Db {
             names.watch_parts =
                 patina_manifold::decls::watch_parts(prelude.key_ns(mod_id), &components);
         }
+        // Text for each reader: a text value is the engine's message, its key and
+        // arguments, translated on the reader's machine [C11; screens-text-1].
+        names.text = self.backend.text_form(prelude.key_ns(mod_id));
         // Code that waits for an event: a race that resolves drops the events its
         // calls paused on [I4c]. Without one, every body is as it was.
         names.event_waits = bodies.iter().any(|(_, _, body, _)| {

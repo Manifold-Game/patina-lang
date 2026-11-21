@@ -181,19 +181,43 @@ fn mods_without_creatures_are_what_main_builds() {
 /// nova 17 fewer, the belt 18, the beltworks 9
 /// (37,626 / 28,439, 27,855 / 20,501, 35,004 / 26,544 before); every other mod is
 /// byte for byte as it was.
-/// base-lib-4 (2026-11-20, K2c): a `pub fn` of an `extend` on an entity's type is
-/// a free function other mods call, declared and exported: the grapple's `extend
-/// Motions { pub fn pull }`, 481 bytes more (454 shipped; 28,778 / 21,833 before).
-/// Every other mod is byte for byte as it was. Then its motion's step reads the
-/// body's gravity (E1): 38 bytes more (38 shipped; 29,259 / 22,287 before).
+/// perf/cost-items (2026-11-21, engine `cf51a64ea5`), each cost item alone:
+/// - C05, an asset setting kept as its id until code reads it: the towers 167 more
+///   (108 shipped) and the coin 72 (44), the mods with an asset setting (a resolver a
+///   form read, its check at each read, and the decoder keeping the id; less the key
+///   glue's allocation, now the module's answer area);
+/// - C04, the write-back's compare eight bytes at a time, then four: 83 in every mod,
+///   the same shipped.
+///
+/// C07 (client runs), C06 (kept data) and C08 (a negative loop item) move none of
+/// these (37,609 / 28,422, 27,837 / 20,483, 28,778 / 21,833, 74,248 / 60,777, 33,365 /
+/// 24,862, 54,831 / 44,200, 34,995 / 26,535 before).
+///
+/// screens-text-1 I2 (2026-11-21, engine `cf51a64ea5`): a text is the engine's
+/// message, a key and its arguments, translated on each reader's machine (C11). A
+/// literal is its key, shorter than most words, and text made of values carries the
+/// code that writes its arguments: the coin 63 shipped bytes fewer, the towers 2
+/// fewer (19 more in full), the auction 137 more (its prices and names are
+/// arguments). Re-set from 74,248 / 60,777, 33,365 / 24,862 and 54,831 / 44,200.
+///
+/// Batch M (2026-11-21) joins the two, each as measured above: the cost items' then the
+/// text's. Then engine bulk-16 (`e4bd64faca`): the declarations end with `item_scopes`
+/// (an item component's handler scopes, added to v16 in place), which a mod with none
+/// writes as an empty list: one byte each, the same shipped.
+///
+/// base-lib-4 (2026-11-21, K2c): a `pub fn` of an `extend` on an entity's type is a
+/// free function other mods call, declared and exported: the grapple's `extend
+/// Motions { pub fn pull }`, 481 bytes more (454 shipped); then its motion's step
+/// reads the body's gravity (E1), 38 more (38 shipped). Every other mod is byte for
+/// byte as it was (28,862 / 21,917 before).
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (37_609, 28_422)),
-    ("patina-belt", (27_837, 20_483)),
-    ("patina-grapple", (29_297, 22_325)),
-    ("patina-towers", (74_248, 60_777)),
-    ("patina-coin", (33_365, 24_862)),
-    ("patina-auction", (54_831, 44_200)),
-    ("patina-beltworks", (34_995, 26_535)),
+    ("patina-nova", (37_693, 28_506)),
+    ("patina-belt", (27_921, 20_567)),
+    ("patina-grapple", (29_381, 22_409)),
+    ("patina-towers", (74_518, 60_967)),
+    ("patina-coin", (33_458, 24_927)),
+    ("patina-auction", (55_092, 44_421)),
+    ("patina-beltworks", (35_079, 26_619)),
 ];
 
 /// The mods gated rather than pinned: at most these bytes (component, shipped). Batch

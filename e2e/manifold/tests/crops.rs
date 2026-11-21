@@ -41,9 +41,8 @@
 //!   grows it a stage (`block.stage += 1`), and its definition's `states` and its
 //!   model's parts give each stage its light (stage 2 glows), its look (a spore's
 //!   whole model at 0, the cap a part drawn only at 2) and its loot (a grown one's
-//!   break rolls its table). `a_scripts_break_rolls_the_states_loot_table` (ignored)
-//!   breaks it through its script's `world.break_block`, which the engine refuses
-//!   `malformed` while it can't plan a script break's yield.
+//!   break rolls its table). `a_scripts_break_rolls_the_states_loot_table` breaks it
+//!   through its script's `world.break_block` (the engine's fix, bulk-15).
 //! - `a_timer_in_ticks_runs_every_so_many_ticks` (blocks-1b, E4): the test-only
 //!   tally's `on every 2t` runs about every second tick.
 //! - `a_broken_pinata_drops_its_loot_tables_stacks` (blocks-1b, E2): the test-only
@@ -1111,13 +1110,10 @@ fn a_break_rolls_the_states_loot_table() {
 }
 
 /// blocks E6.2 through a script: a use of a grown glowcap breaks it
-/// (`world.break_block`, as the player who used it), which rolls its state's table.
-/// The engine refuses the break `other: malformed`: a script's break whose yield is
-/// any stack fails when its yield is planned (`script_host/port.rs`, the guest
-/// break's `amounts::plan_yield`), and its own tests break only without drops. Run it
-/// once the engine plans a script break's yield.
+/// (`world.break_block`, as the player who used it), which rolls its state's table:
+/// three dew, and no glowcap. The engine plans a script break's yield since bulk-15
+/// (`a4e4da8646`); before, it refused the break `other: malformed`.
 #[test]
-#[ignore = "engine: a script's world.break_block whose break yields a stack is refused `other: malformed` (merge-bulk cf51a64ea5)"]
 fn a_scripts_break_rolls_the_states_loot_table() {
     let mut r = rig();
     let at = r.cell(5);

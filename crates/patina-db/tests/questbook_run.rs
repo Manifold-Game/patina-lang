@@ -1104,6 +1104,45 @@ fn a_player_arriving_with_seeds_is_credited_and_the_sixth_completes() {
     assert_eq!(progress(&mut run, ANNE.body), want);
 }
 
+/// A kind of data's entries are decoded once a revision (criterion 4's C06): runs at
+/// the revision they were decoded at read what the first one kept, without asking
+/// the engine, and a data edit's revision is read anew.
+#[test]
+fn a_chapter_is_decoded_once_a_revision() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    let entries = |run: &mut Run<'_>| {
+        run.host()
+            .asked("manifold:storage/data-kinds#entries")
+            .len()
+    };
+    arrive(&mut run, &world, &backend);
+    assert_eq!(entries(&mut run), 1, "the first run decodes the chapter");
+    for _ in 0..3 {
+        happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 1));
+    }
+    assert_eq!(
+        entries(&mut run),
+        1,
+        "at its revision, the runs after read what it kept"
+    );
+    let want = rows(Bytes::default(), &[(FIRST, 3)]);
+    let want = tallies(want, &[("game:harvest/first_seeds/seeds", 3, "Collect")]);
+    let want = rows(rows(rows(want, &[]), &[]), &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+    // A data edit: the next run asks again.
+    let quests = harvest();
+    edit(&world, &quests);
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 1));
+    assert_eq!(entries(&mut run), 2, "a new revision is decoded anew");
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 1));
+    assert_eq!(entries(&mut run), 2);
+    // (What a run reads after an edit is the edit tests' below, which go through
+    // the same kept decode.)
+}
+
 #[test]
 fn a_first_kill_counts_once() {
     let Some(backend) = backend() else { return };
@@ -2038,7 +2077,7 @@ fn a_case_that_sums_is_raised_summed_and_one_that_doesnt_plainly() {
     );
     // The entity system hears both forms of `got` (bits 25 and 31).
     let handlers = items(at(&decls, "script.handlers"));
-    let kinds: Vec<u64> = handlers.iter().map(|h| uint(at(h, "kinds"))).collect();
+    let kinds: Vec<u128> = handlers.iter().map(|h| mask(at(h, "kinds"))).collect();
     assert!(
         kinds
             .iter()

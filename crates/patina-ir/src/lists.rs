@@ -86,6 +86,17 @@ pub fn used(fns: &[Function]) -> Vec<Function> {
 }
 
 fn push() -> Function {
+    push_fn(false)
+}
+
+/// [`PUSH`] in a module that keeps memory between calls ([`runtime::Kept`]): there
+/// the heap's next allocation may start past the kept region, so a row is put after
+/// the rows only when the allocation is where they end (criterion 4's C06).
+pub fn kept_push() -> Function {
+    push_fn(true)
+}
+
+fn push_fn(kept: bool) -> Function {
     let mut b = FnBuilder::new(PUSH, vec![ValTy::I32; 3], vec![ValTy::I32]);
     let (rows, n, stride) = (b.param(0), b.param(1), b.param(2));
     let used = b.bin32(BinOp::Mul, l(n), l(stride));
@@ -95,8 +106,13 @@ fn push() -> Function {
     let grows = b.bin32(BinOp::And, l(some), l(top));
     // At the heap's end: the next row is the next allocation.
     b.if_(l(grows), |b| {
-        b.call_fn(runtime::ALLOC, vec![l(stride), i32c(8)], &[ValTy::I32]);
-        b.ret(vec![l(rows)]);
+        let at = b.call_fn(runtime::ALLOC, vec![l(stride), i32c(8)], &[ValTy::I32])[0];
+        if kept {
+            let after = b.bin32(BinOp::Eq, l(at), l(end));
+            b.if_(l(after), |b| b.ret(vec![l(rows)]));
+        } else {
+            b.ret(vec![l(rows)]);
+        }
     });
     let bytes = b.bin32(BinOp::Add, l(used), l(stride));
     let new = b.call_fn(runtime::ALLOC, vec![l(bytes), i32c(8)], &[ValTy::I32])[0];

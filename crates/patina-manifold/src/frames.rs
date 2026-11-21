@@ -133,16 +133,24 @@ impl Touch {
         }
     }
 
-    /// What a client frame run touches [P6; rung 14]: every part of its component
-    /// and of what it needs (the ones this machine does not have read as absent),
-    /// and it writes only its component's vars, this machine's own (E5).
-    pub fn client(frames: &[Frame<'_>], reach: &[usize]) -> Touch {
+    /// What a client run touches [P6; rung 14]: the parts of its component and of
+    /// what it needs that its body reads, by its summary `access` (the ones this
+    /// machine does not have read as absent), and it may change only its
+    /// component's vars, this machine's own (E5), when the body writes one. With no
+    /// summary, every part of each, and its vars (criterion 4's C07: a client run
+    /// read every part whether its body did or not, 774 fuel for an empty one).
+    pub fn client(
+        frames: &[Frame<'_>],
+        reach: &[usize],
+        access: Option<&patina_sema::access::Access>,
+    ) -> Touch {
         let mut t = Touch {
             loads: vec![0; frames.len()],
             writes: vec![0; frames.len()],
         };
+        let touched = access.map(|a| Touch::of(frames, a));
         for &c in reach {
-            t.loads[c] = u32::MAX;
+            t.loads[c] = touched.as_ref().map_or(u32::MAX, |x| x.loads[c]);
         }
         // The client component's own vars, this machine's (E5).
         if let Some(&own) = reach.first() {
@@ -150,6 +158,9 @@ impl Touch {
                 if crate::decls::client_vars_part(frames[own].component, part) {
                     t.writes[own] |= 1u32 << k;
                 }
+            }
+            if let Some(x) = &touched {
+                t.writes[own] &= x.writes[own];
             }
         }
         t
@@ -463,11 +474,30 @@ impl Glue<'_> {
         let ctx = b.param(0);
         let frame = b.call_fn(NEW, vec![i32c(fr.layout.size.max(8) as i32)], &[ValTy::I32])[0];
         // Each frame starts at its declared values, then takes what the entity holds.
+        let text = self.text_form();
         for (i, var) in fr.component.vars.iter().enumerate() {
-            Self::store_start(&mut b, m, frame, fr.layout.var(i).offset, var.ty, &var.init)?;
+            Self::store_start(
+                &mut b,
+                m,
+                frame,
+                fr.layout.var(i).offset,
+                var.ty,
+                &var.init,
+                text.as_ref(),
+            )?;
         }
+        // A text setting is its words, as data may write them: shown as written,
+        // a message once read [C11; screens-text-1].
         for (i, s) in fr.component.settings.iter().enumerate() {
-            Self::store_start(&mut b, m, frame, fr.layout.setting(i).offset, s.ty, &s.init)?;
+            Self::store_start(
+                &mut b,
+                m,
+                frame,
+                fr.layout.setting(i).offset,
+                s.ty,
+                &s.init,
+                None,
+            )?;
         }
         let entity = b.load(MemTy::I64, l(ctx), lay.entity());
         let bundle = b.load(MemTy::I32, l(ctx), lay.bundle());
@@ -513,6 +543,19 @@ impl Glue<'_> {
             b.store(MemTy::I32, l(ctx), at, l(has));
             b.store(MemTy::I32, l(ctx), at + 4, l(ptr));
             b.store(MemTy::I32, l(ctx), at + 8, l(len));
+        }
+        if text.is_some() {
+            for (i, s) in fr.component.settings.iter().enumerate() {
+                if s.ty != patina_sema::Ty::Text {
+                    continue;
+                }
+                let at = fr.layout.setting(i).offset;
+                let p = b.load(MemTy::I32, l(frame), at);
+                let n = b.load(MemTy::I32, l(frame), at + 4);
+                let made = b.call_fn(patina_ir::text::PLAIN, vec![l(p), l(n)], &[ValTy::I32; 2]);
+                b.store(MemTy::I32, l(frame), at, l(made[0]));
+                b.store(MemTy::I32, l(frame), at + 4, l(made[1]));
+            }
         }
         b.store(MemTy::I32, l(ctx), ctx_offset(c as u16), l(frame));
         b.ret(vec![]);
