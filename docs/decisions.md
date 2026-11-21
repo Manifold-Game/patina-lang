@@ -1511,11 +1511,10 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
 - **The corpus's `nightbloom.block.ron` is in the engine's form** (a cross per stage,
   light and a loot table at 4), not the design's (`models`, `light`, `drops`).
 - **The e2e is a test-only glowcap in `patina-crops`**, broken grown as a hit breaks
-  (`submit_cell_break`); its script's own break is an ignored test, since the engine
-  refuses a script's break that yields a stack (bulk-15). The alternative: a test mod of
-  its own, a second rig.
-- Not built: a hover or completion inside a block definition; a script's break with
-  drops, until bulk-15.
+  (`submit_cell_break`); its script's own break was an ignored test until the engine
+  planned a script break's yield (bulk-15; it runs since screens-text-1 `044d30c`). The
+  alternative: a test mod of its own, a second rig.
+- Not built: a hover or completion inside a block definition.
 
 ## Creatures
 

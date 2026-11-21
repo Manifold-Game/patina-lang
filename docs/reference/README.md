@@ -39,7 +39,7 @@ is [limits.md](../limits.md).
 ## Status
 
 The reference describes patina-lang batch M (2026-11-21), against Manifold's host as the
-engine's slice gives it (bulk-15, `a4e4da8646`). Batch M adds screens-text-1's block
+engine's slice gives it (bulk-16, `e4bd64faca`). Batch M adds screens-text-1's block
 screens and text for each reader, and criterion 4's cost items, to batch L, which merged
 criterion 7's language notes (late wakes, a failed resume, a divergence's effect order),
 crossmod-1's mods working together (contract and glue mods, `if mod`, `deprecated`,
