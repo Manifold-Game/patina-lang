@@ -167,3 +167,134 @@ component Flag {{
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();
 }
+
+/// base-teams' team kinds (base-lib-3): `base:party`, `base:guild` and `base:side`,
+/// each keyed like its component (`Party`, `Guild`, `Side` in base-teams' scripts), so a
+/// game names the component where a `TeamKind` is wanted and gets the base kind
+/// (`user.team(Party)`). The test puts ada in a party; a use counts the user's party,
+/// and no side.
+#[test]
+fn a_game_finds_its_players_base_party() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let game = tmp.path().join(MATCH);
+    write(
+        &game,
+        "mod.toml",
+        &format!(
+            "[package]
+id = \"{MATCH}\"
+name = \"{MATCH}\"
+display_name = \"{MATCH}\"
+version = \"0.1.0\"
+sdk = \"0.2\"
+side = \"both\"
+kind = \"game-module\"
+wasm = \"match.component.wasm\"
+data_format = 1
+
+[deps]
+base-teams = \"^0.1\"
+
+[runtime]
+memory = \"scratch\"
+"
+        ),
+    );
+    write(
+        &game,
+        "scripts/roster.pta",
+        "// Who the user plays with: their party, and their side.
+component Roster {
+    sync var in_party = 0
+    sync var on_side = 0
+    on use(user: Player) {
+        if let p = user.team(Party) { in_party += 1 }
+        if let s = user.team(Side) { on_side += 1 }
+    }
+}
+",
+    );
+    let base = base_packs(&["base-teams"]);
+    Session::open(&game, &base)
+        .build()
+        .expect("the roster builds against base-teams");
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[], false);
+    write(
+        &players,
+        "data/archetypes/roster.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:roster\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{MATCH}:roster\": (),
+        \"{MATCH}:roster--public\": (),
+    }})
+"
+        ),
+    );
+    let mut test = ModTest::at(&game);
+    for dir in &base {
+        test = test.with_dev_mod(dir);
+    }
+    let booted = test
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the roster and base-teams boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let player = ada.player_id().expect("accepted");
+    let mut body = None;
+    for _ in 0..400 {
+        body = support::body_of(&mut server, player);
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let uuid = server
+        .with_world(move |world| {
+            world
+                .resource::<manifold_server_state::connection_set::ConnectionSet>()
+                .iter()
+                .find(|e| e.player_id == player)
+                .map(|e| e.persistent_uuid.0)
+        })
+        .unwrap()
+        .expect("connected");
+    // A party (base's kind), with ada in it.
+    let made = server
+        .with_world(move |world| {
+            let team = manifold_engine::teams::create(
+                world,
+                &["base:party"],
+                manifold_engine::teams::TeamScope::Experience,
+            )
+            .map_err(|e| format!("{e:?}"))?;
+            manifold_engine::teams::join(world, team, uuid, 0).map_err(|e| format!("{e:?}"))?;
+            Ok::<_, String>(team.to_bits())
+        })
+        .unwrap();
+    made.expect("a base party with ada");
+    let at = support::position(&mut server, body);
+    let roster = support::spawn(&mut server, &format!("{PACK}:roster"), at);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    support::use_entity(&mut server, body, roster);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    assert_eq!(
+        ints(&support::part(
+            &mut server,
+            roster,
+            &format!("{MATCH}:roster--public")
+        )),
+        [1, 0],
+        "ada's party found by base's kind; she is on no side"
+    );
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}

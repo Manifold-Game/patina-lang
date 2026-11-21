@@ -450,7 +450,8 @@ fn the_base_librarys_freezable_is_the_trait_both_mods_share() {
         [1],
         "and its `thawed` was heard"
     );
-    r.no_problems_but("declares the trait `base::Freezable`, which is not its own");
+    // base-logic's traits (Freezable, and its Burnable and Powered): the same words.
+    r.no_problems_but("declares the trait `base::");
     r.server.shutdown().unwrap();
 }
 
