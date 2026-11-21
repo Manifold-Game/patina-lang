@@ -578,9 +578,17 @@ known (base-lib-4's report). The ladder still builds 7 of its 12 example folders
   the dependent's namespace), a trait-typed field takes the pack's offering structs and
   the dependent's own, and the dependent writes those structs in its `data_kinds.ron`
   (offering `base::QuestTask`) and offers their trait functions by struct offer id for
-  `calls.call-struct` (`crates/patina-db/tests/quests_dependents.rs`). Waits on the
-  library's side, its code calling a dependent's struct (E19: the engine writes one in
-  the library's data with no length), and on which key a code pack's screen has (E17).
+  `calls.call-struct` (`crates/patina-db/tests/quests_dependents.rs`). base-lib-4 (base
+  base-quests 0.1.2): the questbook is base's: `Questbook` (a realm component a game lists),
+  `QuestProgress` on every player's body (a party's on its team's entity), `Chapter` and its
+  records, the tasks `Collect` and `Kill`, the rewards `Items` and `CoinReward` (base's
+  `Coins`, earned into the player's `CoinPurse`: ladder ask A4); in `base_questbook` a game's
+  chapter of base's tasks opens in ada's book when she arrives and a told kill completes it.
+  A component another mod's data lists for a realm hears `player_joined` there (the glue
+  sends a join to the realm's carrier and the world's, and each runs it only if it carries
+  the component). Not yet: a game's own task or reward kind running in base's code (E19:
+  the engine writes a dependent's struct in the library's data with no length), claiming
+  in an e2e, the questbook's screen (no `.ui.ron`; K8) and titles as `text` (K9).
 - [ ] `Freezable` and the base vocabulary of traits (X2). Today
   `tests/mods/base-standins/scripts/freezable.pta` and the example's `base__freezable.pta`.
   base-lib-1 `c299fc4` (batch H): `Freezable` in `base-logic` (base `68b9c86`, the owner's

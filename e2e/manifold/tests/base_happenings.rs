@@ -17,24 +17,6 @@ use support::{Session, base_packs, home, ints, player_pack, write};
 const TALLY: &str = "patina-e2e-tally";
 const PACK: &str = "patina-e2e-tally-things";
 
-/// The default realm's carrier.
-fn realm_carrier(server: &mut manifold_mod_test::Server) -> u64 {
-    server
-        .with_world(|world| {
-            world
-                .hecs_ref()
-                .query::<&manifold_ecs::Tracked<manifold_engine::scope_carrier::ScopeCarrier>>()
-                .iter()
-                .find(|(_, c)| {
-                    c.get().0
-                        == manifold_engine::scope_carrier::Scope::Realm("manifold:default".into())
-                })
-                .map(|(e, _)| manifold_ecs::Entity(e).to_bits())
-        })
-        .unwrap()
-        .expect("the default realm has a carrier")
-}
-
 #[test]
 fn a_game_hears_and_reports_to_base_happenings() {
     home();
@@ -190,7 +172,7 @@ component Visitor {
     server.step_with(&mut [&mut ada], 2).unwrap();
     support::use_entity(&mut server, body, visitor);
     server.step_with(&mut [&mut ada], 4).unwrap();
-    let carrier = realm_carrier(&mut server);
+    let carrier = support::realm_carrier(&mut server);
     let has_stream = support::part_or_none(&mut server, carrier, "base:happenings").is_some();
     eprintln!("the carrier carries base:happenings: {has_stream}");
     let after_report = ints(&support::part(
