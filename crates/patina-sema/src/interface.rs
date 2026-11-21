@@ -131,7 +131,13 @@ impl Interface {
         computes: &BTreeSet<(String, String)>,
         waits: &BTreeSet<(String, String)>,
     ) -> Interface {
-        Self::of_marked(module, files, computes, waits, &std::collections::BTreeMap::new())
+        Self::of_marked(
+            module,
+            files,
+            computes,
+            waits,
+            &std::collections::BTreeMap::new(),
+        )
     }
 
     /// [`Interface::of`], with each function predicted code in another mod may call
@@ -386,6 +392,8 @@ pub fn predictable_mark(text: &str, holder: &str, fname: &str) -> crate::items::
         }
     }
     crate::items::Predictable::No
+}
+
 /// `deprecated("why") ` as an item or member writes it, for a surface that writes
 /// the rest again; empty when it isn't [X6; crossmod-1 I].
 fn deprecated(node: &SyntaxNode) -> String {

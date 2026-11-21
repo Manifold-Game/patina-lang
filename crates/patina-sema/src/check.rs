@@ -8883,7 +8883,10 @@ impl Cx<'_> {
             || matches!(receiver.ty, Ty::Host(h) if h.repr == crate::ty::Repr::Entity);
         let f = &self.cx.components[ci].fns[target.func];
         let why = if f.fails.is_some() {
-            Some("it can fail, and a failing `extend` function isn't called from another mod yet".to_string())
+            Some(
+                "it can fail, and a failing `extend` function isn't called from another mod yet"
+                    .to_string(),
+            )
         } else if on_entity || receiver.ty.is_error() {
             self.cx.prelude.not_callable(f)
         } else {
