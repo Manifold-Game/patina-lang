@@ -77,16 +77,17 @@ fn what_an_item_may_not_have_is_said_where_it_is_written() {
             "P0878",
             "an item's vars",
         ),
-        (
-            "item Torch: Freezable {\n}\n",
-            "P0879",
-            "no traits",
-        ),
+        ("item Torch: Freezable {\n}\n", "P0879", "no traits"),
         ("pub item Torch {\n}\n", "P0880", "no `pub`"),
         (
             "item Torch {\n    on equipped {\n        entity.despawn()\n    }\n}\n",
             "P0465",
             "`holder`",
+        ),
+        (
+            "item Torch {\n    var heat = 0\n    on equipped(slot: Slot) {\n        wait 1s\n        heat += 1\n    }\n}\n",
+            "P0881",
+            "an item's handler doesn't wait",
         ),
     ] {
         let b = build(&backend, &[("torch.pta", src)]);
@@ -157,7 +158,14 @@ fn the_entity_system_hears_its_items_stacks_through_an_item_scope() {
     assert_eq!(scopes.len(), 1, "{scopes:?}");
     assert_eq!(text(at(&scopes[0], "system")), "entity_events");
     assert_eq!(text(at(&scopes[0], "component")), "game:lantern");
-    let bit = |name: &str| backend.bundle.description.event("Entity", name).unwrap().bit;
+    let bit = |name: &str| {
+        backend
+            .bundle
+            .description
+            .event("Entity", name)
+            .unwrap()
+            .bit
+    };
     assert_eq!(
         uint(at(&scopes[0], "kinds")),
         (1u64 << bit("equipped")) | (1u64 << bit("unequipped"))
@@ -169,6 +177,16 @@ fn the_entity_system_hears_its_items_stacks_through_an_item_scope() {
 /// One `HostEvent::Entity` record carrying `EntityEvent::ItemActive` for a lantern
 /// in hotbar slot 2 of entity 4 (lasting id 40).
 fn activity(backend: &patina_manifold::Backend, equipped: bool, cause: u64) -> Vec<u8> {
+    activity_of(backend, "game:lantern", equipped, cause)
+}
+
+/// [`activity`] for a stack of kind `kind`.
+fn activity_of(
+    backend: &patina_manifold::Backend,
+    kind: &str,
+    equipped: bool,
+    cause: u64,
+) -> Vec<u8> {
     let schemas = &backend.bundle.schemas;
     let entity = schemas.variant("HostEvent", "Entity").unwrap().index;
     let active = schemas.variant("EntityEvent", "ItemActive").unwrap().index;
@@ -178,8 +196,8 @@ fn activity(backend: &patina_manifold::Backend, equipped: bool, cause: u64) -> V
     varint(40, &mut ev); // and lasting id
     ev.push(u8::from(equipped));
     varint(1, &mut ev); // slot: Carried
-    varint(12, &mut ev);
-    ev.extend(b"game:lantern");
+    varint(kind.len() as u64, &mut ev);
+    ev.extend(kind.as_bytes());
     ev.push(0); // no uid
     varint(3, &mut ev); // count
     varint(cause, &mut ev);
@@ -225,9 +243,7 @@ fn run_activity(equipped: bool, cause: u64) -> Option<(Writes, Vec<String>)> {
         assert_eq!(args[0].i64(), 4, "the holder");
         assert_eq!(args[1].i32(), 0, "the section");
         assert_eq!(args[2].i32(), 2, "the index");
-        read_keys
-            .borrow_mut()
-            .push(cx.text(args[3], args[4]));
+        read_keys.borrow_mut().push(cx.text(args[3], args[4]));
         let rp = args[5].i32() as u32;
         for k in 0..3 {
             cx.u64(rp + 8 * k, 0);
@@ -240,7 +256,9 @@ fn run_activity(equipped: bool, cause: u64) -> Option<(Writes, Vec<String>)> {
         assert_eq!(cx.text(args[3], args[4]), "game:lantern", "the kind it saw");
         assert_eq!(args[5].i32(), 0, "no uid");
         let key = cx.text(args[7], args[8]);
-        written.borrow_mut().push((key, cx.bytes(args[9], args[10])));
+        written
+            .borrow_mut()
+            .push((key, cx.bytes(args[9], args[10])));
         ok(cx, args)
     });
     let mut run = Run::new(&linked, h);
@@ -286,6 +304,273 @@ fn an_unequip_runs_on_unequipped_and_a_load_or_an_unload_runs_neither() {
     // A load (cause 1) with no `on load`, and an unload (cause 2): nothing runs.
     for (equipped, cause) in [(true, 1), (false, 2)] {
         let (writes, reads) = run_activity(equipped, cause).expect("an engine");
-        assert!(writes.borrow().is_empty() && reads.is_empty(), "cause {cause}");
+        assert!(
+            writes.borrow().is_empty() && reads.is_empty(),
+            "cause {cause}"
+        );
     }
+}
+
+/// A function an item starts may wait: its task belongs to the item, owned on its
+/// holder (lasting id 40) by the item component's type id xor the item's lasting
+/// identity (77) [items-1, I-E5].
+#[test]
+fn an_items_started_function_is_a_task_the_item_owns() {
+    let Some(backend) = backend() else { return };
+    if backend.bundle.description.features.get("item_tasks") != Some(&true) {
+        return;
+    }
+    let candle = "item Candle: Carried {
+    var burnt = 0
+    on equipped(slot: Slot) {
+        start burn()
+    }
+    fn burn() {
+        defer { world.tell(\"out\") }
+        while true {
+            wait 1s
+            burnt += 1
+        }
+    }
+}
+";
+    let linked = linked(build(&backend, &[("candle.pta", candle)]));
+    let rec = activity_of(&backend, "game:candle", true, 0);
+    let mut h = Scripted::new();
+    h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    h.on("manifold:core/journal#begin", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:core/journal#commit", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:core/diagnostics#enter", |_, _| Ok(vec![]));
+    h.on("manifold:core/diagnostics#leave", |_, _| Ok(vec![]));
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&rec);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, rec.len() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#read-state", |cx, args| {
+        let rp = args[5].i32() as u32;
+        for k in 0..3 {
+            cx.u64(rp + 8 * k, 0);
+        }
+        Ok(vec![])
+    });
+    let spawned: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
+    let seen = Rc::clone(&spawned);
+    h.on("manifold:core/tasks#start", move |cx, args| {
+        seen.borrow_mut().push(cx.bytes(args[0], args[1]));
+        ok(cx, args)
+    });
+    let mut run = Run::new(&linked, h);
+    run.call("patina.sys.entity", &[Val::I32(1)]).unwrap();
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+    let spawned = spawned.borrow();
+    assert_eq!(spawned.len(), 1, "one task started");
+    // `TaskSpawn { owner: TaskOwner { entity, component }, .. }`, varints.
+    let mut p = 0;
+    let mut varint_at = || {
+        let mut v = 0u64;
+        let mut shift = 0;
+        loop {
+            let b = spawned[0][p];
+            p += 1;
+            v |= u64::from(b & 0x7f) << shift;
+            if b & 0x80 == 0 {
+                return v;
+            }
+            shift += 7;
+        }
+    };
+    assert_eq!(varint_at(), 40, "owned on its holder");
+    assert_eq!(
+        varint_at(),
+        patina_manifold::decls::type_id("game:candle") ^ 77,
+        "by the item's component and its lasting identity"
+    );
+}
+
+// ---- a predicted press -----------------------------------------------------------
+
+const TORCH: &str = "item Torch: Carried {
+    sync var fuel = 10.0
+    var lit = 0
+    predicted on press(@game:cast) {
+        if fuel > 0.0 {
+            server {
+                fuel -= 1.0
+                lit += 1
+            }
+        }
+    }
+}
+";
+
+/// A `ReactionCallWire` for body `entity` naming the `ordinal`th active item.
+fn item_press(server: bool, entity: u64, ordinal: u8) -> Vec<u8> {
+    let mut out = reaction(server, entity, Trigger::Press);
+    // `item: Option<u8>` follows input_tick, seq, server, player and entity, each
+    // a varint or a byte; `reaction` writes none there.
+    let mut at = 0;
+    for _ in 0..2 {
+        while out[at] & 0x80 != 0 {
+            at += 1;
+        }
+        at += 1;
+    }
+    at += 1; // server
+    for _ in 0..2 {
+        while out[at] & 0x80 != 0 {
+            at += 1;
+        }
+        at += 1;
+    }
+    assert_eq!(out[at], 0, "no item");
+    out.splice(at..=at, [1, ordinal]);
+    out
+}
+
+/// One `amounts.active-item` in its canonical form: a carried torch in section 0,
+/// slot 2, with the server's identity when `identity` is some.
+fn torch_entry(cx: &mut patina_interp::scripted::Cx<'_>, identity: Option<u64>) -> u32 {
+    let kind = cx.alloc(b"game:torch");
+    let mut rec = vec![0u8; 80];
+    rec[0..4].copy_from_slice(&kind.to_le_bytes());
+    rec[4..8].copy_from_slice(&10u32.to_le_bytes());
+    // uid: none (8); count (24); slot: none, carried (28).
+    rec[24..28].copy_from_slice(&1u32.to_le_bytes());
+    // place: some { section 0, index 2 } (40, payload at 44).
+    rec[40] = 1;
+    rec[44] = 0;
+    rec[48..52].copy_from_slice(&2u32.to_le_bytes());
+    rec[56..64].copy_from_slice(&5u64.to_le_bytes()); // shared
+    if let Some(id) = identity {
+        rec[64] = 1;
+        rec[72..80].copy_from_slice(&id.to_le_bytes());
+    }
+    cx.alloc(&rec)
+}
+
+/// The press on the machine `server` names: the state keys read (and by which
+/// call), and the writes kept.
+fn press_torch(server: bool) -> Option<(Vec<(String, String)>, Writes)> {
+    let backend = backend()?;
+    if backend.bundle.description.features.get("item_predicted") != Some(&true) {
+        return None;
+    }
+    let linked = linked(build(&backend, &[("torch.pta", TORCH)]));
+    let mut h = Scripted::new();
+    h.server = server;
+    h.on("manifold:core/diagnostics#enter", |_, _| Ok(vec![]));
+    h.on("manifold:core/diagnostics#leave", |_, _| Ok(vec![]));
+    h.on("manifold:entity/entity#ref-of", |cx, args| {
+        // ok(some({ entity: 4, id: 40 })).
+        let rp = args[1].i32() as u32;
+        cx.u64(rp, 0);
+        cx.u64(rp + 8, 1);
+        cx.u64(rp + 16, 4);
+        cx.u64(rp + 24, 40);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#active-with", move |cx, args| {
+        assert_eq!(args[0].i64(), 4, "the presser's body");
+        assert_eq!(cx.text(args[1], args[2]), "game:torch");
+        let e = torch_entry(cx, server.then_some(77));
+        let rp = args[3].i32() as u32;
+        cx.u64(rp, 0);
+        cx.u32(rp + 8, e);
+        cx.u32(rp + 12, 1);
+        Ok(vec![])
+    });
+    let reads: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
+    for call in ["read-state", "state-of"] {
+        let seen = Rc::clone(&reads);
+        h.on(&format!("manifold:item/amounts#{call}"), move |cx, args| {
+            assert_eq!((args[1].i32(), args[2].i32()), (0, 2), "the torch's slot");
+            seen.borrow_mut()
+                .push((call.to_string(), cx.text(args[3], args[4])));
+            let rp = args[5].i32() as u32;
+            for k in 0..3 {
+                cx.u64(rp + 8 * k, 0);
+            }
+            Ok(vec![])
+        });
+    }
+    let writes: Writes = Rc::default();
+    let written = Rc::clone(&writes);
+    h.on("manifold:item/amounts#write-state", move |cx, args| {
+        let key = cx.text(args[7], args[8]);
+        written
+            .borrow_mut()
+            .push((key, cx.bytes(args[9], args[10])));
+        ok(cx, args)
+    });
+    let mut run = Run::new(&linked, h);
+    let bytes = item_press(server, 4, 0);
+    let input = 3u32 << 20;
+    run.m.mem.ensure(input + bytes.len() as u32 + 8);
+    run.m.mem.write(input, &bytes).unwrap();
+    run.m.host.predicted = true;
+    run.call(
+        "patina.predicted.Torch.press@game:cast",
+        &[
+            Val::I32(1),
+            Val::I32(input as i32),
+            Val::I32(bytes.len() as i32),
+        ],
+    )
+    .expect("the press runs");
+    run.m.host.predicted = false;
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+    let reads = reads.borrow().clone();
+    Some((reads, writes))
+}
+
+#[test]
+fn a_predicted_press_reads_the_items_synced_state_on_both_machines() {
+    // The presser's machine: its synced part as it shows it; the server's own part
+    // is not read there, and nothing is written.
+    let Some((reads, writes)) = press_torch(false) else {
+        return;
+    };
+    assert_eq!(
+        reads,
+        vec![("state-of".to_string(), "game:torch--public".to_string())]
+    );
+    assert!(writes.borrow().is_empty(), "{:?}", writes.borrow());
+    // The server: both parts through its drafts, and what `server { }` changed kept.
+    let (reads, writes) = press_torch(true).expect("an engine");
+    assert_eq!(
+        reads,
+        vec![
+            ("read-state".to_string(), "game:torch".to_string()),
+            ("read-state".to_string(), "game:torch--public".to_string()),
+        ]
+    );
+    let mut got = writes.borrow().clone();
+    got.sort();
+    assert_eq!(
+        got,
+        vec![
+            ("game:torch".to_string(), Bytes::default().int(1).done()),
+            (
+                "game:torch--public".to_string(),
+                Bytes::default().float(9.0).done()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_predicted_item_write_outside_server_is_refused() {
+    let Some(backend) = backend() else { return };
+    let src = "item Torch {\n    sync var fuel = 10.0\n    predicted on press(@game:cast) {\n        fuel -= 1.0\n    }\n}\n";
+    let b = build(&backend, &[("torch.pta", src)]);
+    let (code, msg) = first_error(&b);
+    assert_eq!(code, "P0875", "{msg}");
+    let plain = "item Torch {\n    on press(@game:cast) {\n    }\n}\n";
+    let b = build(&backend, &[("torch.pta", plain)]);
+    let (code, msg) = first_error(&b);
+    assert_eq!(code, "P0872", "{msg}");
+    assert!(msg.contains("predicted"), "{msg}");
 }

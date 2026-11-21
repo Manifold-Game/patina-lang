@@ -301,12 +301,13 @@ under.
 | [P0872](p08.md#p0872-an-item-hears-an-event-that-isnt-its-own) | error | An item hears an event that isn't its own | `patina-sema/items.rs` |
 | [P0873](p08.md#p0873-a-merge-rule-that-isnt-one-or-a-numbers-on-something-else) | error | A merge rule that isn't one, or a number's on something else | `patina-sema/items.rs` |
 | [P0874](p08.md#p0874-a-var-that-decides-merging-isnt-seen-by-the-players-machine) | error | A var that decides merging isn't seen by the player's machine | `patina-sema/items.rs` |
+| [P0875](p08.md#p0875-predicted-code-changes-an-items-var-outside-server--) | error | Predicted code changes an item's var outside `server { }` | `patina-sema/predict.rs` |
 | [P0876](p08.md#p0876-a-stack-cant-keep-a-value-of-this-type) | error | A stack can't keep a value of this type | `patina-sema/items.rs` |
 | [P0877](p08.md#p0877-an-item-has-upgrade) | error | An item has `upgrade` | `patina-sema/items.rs` |
 | [P0878](p08.md#p0878-a-merge-rule-on-a-components-var) | error | A merge rule on a component's var | `patina-sema/items.rs` |
 | [P0879](p08.md#p0879-an-item-has-something-it-cant-have-yet) | error | An item has something it can't have yet | `patina-sema/items.rs` |
 | [P0880](p08.md#p0880-an-item-has-pub-or-client) | error | An item has `pub` or `client` | `patina-sema/items.rs` |
-| [P0881](p08.md#p0881-an-items-code-waits-or-starts-a-task) | error | An item's code waits or starts a task | `patina-sema/check.rs` |
+| [P0881](p08.md#p0881-an-items-handler-waits) | error | An item's handler waits | `patina-sema/check.rs` |
 | [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs` |
 | [P0903](p09.md#p0903-values-of-this-kind-cant-be-compared-or-matched) | error | Values of this kind can't be compared or matched | `patina-sema/check.rs` |
 | [P0904](p09.md#p0904-only-a-function-named-by-its-name-can-be-called) | error | Only a function named by its name can be called | `patina-sema/check.rs` |

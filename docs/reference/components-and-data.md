@@ -289,15 +289,45 @@ item Lantern: Carried {
   logout runs nothing, and its vars are still there at the next load.
 - What a var can hold: numbers, quantities, text, enums, places, assets, records and
   lists of them (P0876).
+- A function it `start`s may wait: the task belongs to the item and is cancelled when
+  the item stops being active, so its `defer` runs (its vars are gone by then). Its
+  handlers don't wait in their own code (P0881).
+- `predicted on press(@…)` and `on release` run for each of the presser's active items
+  carrying it, on both machines. They read its synced vars as the player's machine
+  shows them, and change its vars only inside `server { }` (P0875).
+
+```patina
+item Candle: Carried {
+    sync var wax = 10.0
+    var burnt = 0
+
+    on equipped(slot: Slot) {
+        start burn()
+    }
+    fn burn() {
+        defer { world.tell("The candle went out.") }
+        while wax > 0.0 {
+            wait 1s
+            burnt += 1
+            wax -= 0.1
+        }
+    }
+    predicted on press(@game:cast) {
+        if wax > 1.0 {
+            server { wax -= 1.0 }
+        }
+    }
+}
+```
 
 The build writes the item's state as the mod's item components
 (`data/item_components/lantern.ron`) and the patch that lists them on its kind
 (`data/items/lantern.update.ron`). The kind's own file is the mod's, as a block's
 definition is.
 
-**Not built yet:** `on every` on an item (P0871; a task started in `on equipped`,
-which ends on unequip, is the decided form, and isn't built either), predicted handlers
-on items, `per: item` cooldowns, traits offered by items, and `upgrade` on items (P0877).
+**Not built yet:** `on every` on an item (P0871: start a task in `on equipped`), a plain
+`on press` on an item (P0872), `per: item` cooldowns, traits offered by items, and
+`upgrade` on items (P0877).
 
 ## Things that can't be copied
 

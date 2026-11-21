@@ -1904,20 +1904,19 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     Diagnostic::error(
                         "P0879",
                         t.range,
-                        format!("an item offers no traits in this compiler yet: `{}`", t.text),
+                        format!(
+                            "an item offers no traits in this compiler yet: `{}`",
+                            t.text
+                        ),
                     )
                     .help("`Carried` is the one word an item takes after its name"),
                 );
             }
             if let Some(m) = comp.item.and_then(|i| i.modifier()) {
                 out.diagnostics.push(
-                    Diagnostic::error(
-                        "P0880",
-                        m.range,
-                        format!("an item takes no `{}`", m.text),
-                    )
-                    .help("an item's code runs on the server, for its kind's stacks")
-                    .fix(format!("Remove {}", m.text), m.range, String::new()),
+                    Diagnostic::error("P0880", m.range, format!("an item takes no `{}`", m.text))
+                        .help("an item's code runs on the server, for its kind's stacks")
+                        .fix(format!("Remove {}", m.text), m.range, String::new()),
                 );
             }
         }
@@ -5772,7 +5771,30 @@ fn handler_sig(
             );
             return None;
         }
-        if prelude.event(&format!("Item.{heard}")).is_none() {
+        // A press or a release of an action is heard by the item it is pressed for,
+        // as a predicted handler; a plain one would need its relay to name the item,
+        // which isn't built yet [items-1, I-E5].
+        if matches!(heard.as_str(), "press" | "release") && h.predicted().is_none() {
+            diags.push(
+                Diagnostic::error(
+                    "P0872",
+                    h.event_range(),
+                    format!(
+                        "an item hears `on {heard}` only as a predicted handler in this compiler"
+                    ),
+                )
+                .help("write `predicted on press(@…)` and do the server's part inside `server { }`")
+                .fix(
+                    "Add predicted",
+                    TextRange::empty(h.keyword().map_or(h.event_range().start, |k| k.range.start)),
+                    "predicted ".to_string(),
+                ),
+            );
+            return None;
+        }
+        if !matches!(heard.as_str(), "press" | "release")
+            && prelude.event(&format!("Item.{heard}")).is_none()
+        {
             let known: Vec<&str> = prelude
                 .events
                 .iter()
@@ -6017,7 +6039,7 @@ fn handler_sig(
     // never hears a block's.
     let found = if sig.is_block() {
         prelude.event(&format!("Block.{event_name}"))
-    } else if sig.is_item() {
+    } else if sig.is_item() && !matches!(event_name.as_str(), "press" | "release") {
         prelude.event(&format!("Item.{event_name}"))
     } else if event_name.starts_with("Block.") || event_name.starts_with("Item.") {
         None
@@ -6550,14 +6572,18 @@ fn item_member(member: Member<'_>) -> Diagnostic {
         Member::Event(e) => ("events of its own", e.syntax().range),
         _ => ("this", TextRange::default()),
     };
-    Diagnostic::error("P0879", at, format!("an item has no {what} in this compiler yet"))
-        .help("an item keeps vars and settings, and hears `equipped`, `unequipped` and `load`")
+    Diagnostic::error(
+        "P0879",
+        at,
+        format!("an item has no {what} in this compiler yet"),
+    )
+    .help("an item keeps vars and settings, and hears `equipped`, `unequipped` and `load`")
 }
 
 /// Whether an item var of type `ty` can be kept on a stack (as an item field type):
 /// numbers, quantities, text, enums, places, assets, records and collections of them;
 /// never an entity, a player, a held value or a task [items-1, P0876].
-pub fn item_keepable(ty: Ty, prelude: &HostPrelude) -> bool {
+pub fn item_keepable(ty: Ty) -> bool {
     use crate::ty::Repr;
     match ty {
         Ty::Int
@@ -6574,14 +6600,14 @@ pub fn item_keepable(ty: Ty, prelude: &HostPrelude) -> bool {
         | Ty::Enum(_)
         | Ty::Error => true,
         Ty::Host(h) => matches!(h.repr, Repr::Asset | Repr::Point | Repr::BlockPos),
-        Ty::Opt(inner) | Ty::List(inner) => item_keepable(*inner, prelude),
-        Ty::Map(kv) => item_keepable(kv.0, prelude) && item_keepable(kv.1, prelude),
-        Ty::Struct(st) => st.fields.iter().all(|(_, t)| item_keepable(*t, prelude)),
+        Ty::Opt(inner) | Ty::List(inner) => item_keepable(*inner),
+        Ty::Map(kv) => item_keepable(kv.0) && item_keepable(kv.1),
+        Ty::Struct(st) => st.fields.iter().all(|(_, t)| item_keepable(*t)),
         Ty::Payload(p) => p
             .cases
             .iter()
             .flat_map(|c| c.1.iter())
-            .all(|(_, t)| item_keepable(*t, prelude)),
+            .all(|(_, t)| item_keepable(*t)),
         _ => false,
     }
 }
@@ -6611,7 +6637,7 @@ fn item_var(
     prelude: &HostPrelude,
     diags: &mut Vec<Diagnostic>,
 ) -> MergeRule {
-    if !item_keepable(var.ty, prelude) {
+    if !item_keepable(var.ty) {
         diags.push(
             Diagnostic::error(
                 "P0876",
@@ -6638,7 +6664,9 @@ fn item_var(
             let mut d = Diagnostic::error(
                 "P0873",
                 word.range,
-                format!("there is no merge rule `.{other}`: `.keep`, `.mean`, `.min`, `.max` or `.equal`"),
+                format!(
+                    "there is no merge rule `.{other}`: `.keep`, `.mean`, `.min`, `.max` or `.equal`"
+                ),
             );
             if let Some(c) = closest(other, ["keep", "mean", "min", "max", "equal"].into_iter()) {
                 d = d.fix(format!("change it to `.{c}`"), word.range, c.to_string());

@@ -41,7 +41,10 @@ fn an_item_reads_as_a_component_does() {
     let item = items[0];
     assert_eq!(item.name().unwrap().text, "Lantern");
     assert_eq!(
-        item.traits().iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
+        item.traits()
+            .iter()
+            .map(|t| t.text.as_str())
+            .collect::<Vec<_>>(),
         ["Carried"]
     );
     let vars: Vec<_> = item
@@ -62,7 +65,11 @@ fn an_item_reads_as_a_component_does() {
     assert_eq!(vars[1].was().len(), 1);
     assert_eq!(vars[2].was().len(), 1);
     assert_eq!(
-        p.tree.descendants().iter().filter(|n| n.kind == K::ItemItem).count(),
+        p.tree
+            .descendants()
+            .iter()
+            .filter(|n| n.kind == K::ItemItem)
+            .count(),
         1
     );
 }
@@ -78,15 +85,21 @@ fn item_stays_a_name_and_merge_a_method() {
 ";
     let p = clean(src);
     assert_eq!(
-        p.tree.descendants().iter().filter(|n| n.kind == K::ItemItem).count(),
+        p.tree
+            .descendants()
+            .iter()
+            .filter(|n| n.kind == K::ItemItem)
+            .count(),
         0
     );
     // `merge` after a dot is a call, not a clause.
-    clean("component Purse {
+    clean(
+        "component Purse {
     var n = 0
     on use(other) {
         n = a.merge(b)
     }
 }
-");
+",
+    );
 }

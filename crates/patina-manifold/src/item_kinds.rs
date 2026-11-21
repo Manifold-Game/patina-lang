@@ -25,10 +25,10 @@
 
 use std::collections::BTreeMap;
 
+use patina_sema::Audience;
 use patina_sema::items::{ComponentSig, Const, MergeRule};
 use patina_sema::prelude::HostPrelude;
 use patina_sema::ty::{Repr, Ty};
-use patina_sema::Audience;
 
 use crate::decls::{Part, snake};
 
@@ -125,9 +125,7 @@ pub fn field_type(
         }
         Ty::Int | Ty::Moment | Ty::TimeOfDay | Ty::Opt(_) => "I64".into(),
         Ty::Bool => "Bool".into(),
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
-            "F64".into()
-        }
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => "F64".into(),
         Ty::Str => "String(max_graphemes: 256)".into(),
         Ty::List(item) => format!(
             "List(of: {}, max: 256)",
@@ -319,6 +317,62 @@ use crate::glue_ext::FAIL_HERE;
 /// | [`REC_HAS_UID`], [`REC_UID`] | a Unique stack's uid | `u32`, `u64` |
 /// | [`REC_COUNT`] | how many items it holds | `u32` |
 /// | [`REC_SLOT`] | `Slot`'s case, and an equipment slot's key (pointer, length) | `u32` each |
+/// | [`REC_IDENTITY`] | the item's lasting identity (what its tasks are owned by) | `u64` |
+/// Each part's starting bytes, in [`item_parts`]' order (empty for settings and
+/// parts with no vars).
+pub fn item_defaults(
+    c: &ComponentSig,
+    prelude: &HostPrelude,
+    registries: &BTreeMap<String, String>,
+) -> Result<Vec<Vec<u8>>, String> {
+    item_parts(c)
+        .iter()
+        .map(|part| {
+            if part.settings || part.vars.is_empty() {
+                Ok(Vec::new())
+            } else {
+                crate::decls::default_bytes(c, part, prelude, registries)
+            }
+        })
+        .collect()
+}
+
+/// The parts an item's run read, by their index in [`item_parts`], each with the
+/// bytes it started from (pointer, length).
+pub(crate) type StartedParts = Vec<(usize, (Local, Local))>;
+
+/// How a run reads and writes its item's parts [items-1].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadVia {
+    /// A server run's: `amounts.read-state` through the tick's drafts, and
+    /// `write-state`.
+    Drafts,
+    /// A predicted run's: on the server in a server block of its own (`read-state`,
+    /// `write-state`); on the presser's machine its synced parts as it shows them
+    /// (`amounts.state-of`), the server's own part its starting values, and nothing
+    /// written (the machine's run is a prediction; the server's writes come back).
+    Predicted,
+}
+
+/// Where `amounts.active-item`'s fields are in its canonical form: each field's
+/// offset, an `option`'s payload offsets, and the record's size.
+pub(crate) struct ActiveItemFields {
+    pub size: u32,
+    pub kind: u32,
+    pub uid: u32,
+    pub count: u32,
+    pub slot: u32,
+    pub place: u32,
+    pub identity: u32,
+    /// An `option<u64>`'s payload offset (`uid`, `identity`).
+    pub opt_u64: u32,
+    /// An `option<string>`'s payload offset (`slot`).
+    pub opt_str: u32,
+    /// `place`'s section and index, from the option's start.
+    pub place_section: u32,
+    pub place_index: u32,
+}
+
 pub const REC_HOLDER: u32 = 0;
 pub const REC_HOLDER_ID: u32 = 8;
 pub const REC_SECTION: u32 = 16;
@@ -329,7 +383,8 @@ pub const REC_UID: u32 = 40;
 pub const REC_COUNT: u32 = 48;
 pub const REC_SLOT: u32 = 52;
 /// The record's size.
-pub const REC_SIZE: u32 = 72;
+pub const REC_IDENTITY: u32 = 72;
+pub const REC_SIZE: u32 = 80;
 
 /// `count() -> int`: the run's stack's count.
 pub const ITEM_COUNT: &str = "patina.item.count";
@@ -362,7 +417,10 @@ const AMOUNT_WORDS: [(&str, &str); 3] = [
 impl Glue<'_> {
     /// The item global: the record of the stack the run is about, 0 outside one.
     pub(crate) fn item_global(&self, m: &mut Module) -> patina_ir::GlobalId {
-        *self.item_rec.borrow_mut().get_or_insert_with(|| m.global(0))
+        *self
+            .item_rec
+            .borrow_mut()
+            .get_or_insert_with(|| m.global(0))
     }
 
     /// [`ITEM_COUNT`].
@@ -402,6 +460,7 @@ impl Glue<'_> {
     /// One part of the run's stack's state (`amounts.read-state`), else the part's
     /// declared starting values: the bytes, decoded into `frame`. Gives the bytes the
     /// run started from.
+    #[allow(clippy::too_many_arguments)]
     fn item_read_part(
         &self,
         m: &mut Module,
@@ -410,9 +469,15 @@ impl Glue<'_> {
         default: &[u8],
         rec: Local,
         frame: Local,
+        found: Option<Local>,
+        via: ReadVia,
     ) -> Result<(Local, Local), String> {
         let iface = self.amounts_if();
         let (read, sig) = self.import(m, &iface, "read-state")?;
+        let shown = match via {
+            ReadVia::Predicted => Some(self.import(m, &iface, "state-of")?.0),
+            ReadVia::Drafts => None,
+        };
         let ret = self.types.result_of(&iface, "read-state")?;
         let (po, ok, _) = self.types.result_payload(&ret)?;
         let (opt_po, _) = self
@@ -425,33 +490,74 @@ impl Glue<'_> {
         let index = b.load(MemTy::I32, l(rec), REC_INDEX);
         let args = vec![l(holder), l(section), l(index), key, key_len, l(rp)];
         self.checked_read(&sig, &args, b)?;
-        b.emit(Inst::Call {
-            callee: read,
-            args,
-            results: vec![],
-        });
-        self.refuse_saying(
-            b,
-            m,
-            &ret,
-            rp,
-            "the item's state was not read from its stack",
-            &[],
-            &AMOUNT_WORDS,
-        )?;
         let (def, def_len) = (
             Operand::Data(m.data(default.to_vec())),
             i32c(default.len() as i32),
         );
         let sp = b.set(ValTy::I32, Expr::Op(def));
         let sl = b.set(ValTy::I32, Expr::Op(def_len));
-        let some = b.load(MemTy::U8, l(rp), po);
-        b.if_(l(some), |b| {
-            let p = b.load(MemTy::I32, l(rp), po + opt_po);
-            let n = b.load(MemTy::I32, l(rp), po + opt_po + 4);
-            b.assign(sp, Expr::Op(l(p)));
-            b.assign(sl, Expr::Op(l(n)));
+        // Not found (a task's item that stopped being active): its starting values.
+        let go = match found {
+            Some(f) => l(f),
+            None => i32c(1),
+        };
+        let mut failed = Ok(());
+        b.if_(go, |b| {
+            match &shown {
+                None => b.emit(Inst::Call {
+                    callee: read,
+                    args,
+                    results: vec![],
+                }),
+                // On the server, in a block of its own; on the presser's machine its
+                // synced parts as it shows them, the server's own its starting values.
+                Some(state_of) => {
+                    let on_server =
+                        b.call_fn(patina_ir::lower::SERVER_BEGIN, vec![], &[ValTy::I32])[0];
+                    b.if_else(
+                        l(on_server),
+                        |b| {
+                            b.emit(Inst::Call {
+                                callee: read.clone(),
+                                args: args.clone(),
+                                results: vec![],
+                            });
+                            b.call_fn(patina_ir::lower::SERVER_END, vec![], &[]);
+                        },
+                        |b| {
+                            if part.audience == Audience::Server {
+                                // Nothing read: an ok of none.
+                                b.store(MemTy::I32, l(rp), 0, i32c(0));
+                                b.store(MemTy::I32, l(rp), po, i32c(0));
+                            } else {
+                                b.emit(Inst::Call {
+                                    callee: state_of.clone(),
+                                    args: args.clone(),
+                                    results: vec![],
+                                });
+                            }
+                        },
+                    );
+                }
+            }
+            failed = self.refuse_saying(
+                b,
+                m,
+                &ret,
+                rp,
+                "the item's state was not read from its stack",
+                &[],
+                &AMOUNT_WORDS,
+            );
+            let some = b.load(MemTy::U8, l(rp), po);
+            b.if_(l(some), |b| {
+                let p = b.load(MemTy::I32, l(rp), po + opt_po);
+                let n = b.load(MemTy::I32, l(rp), po + opt_po + 4);
+                b.assign(sp, Expr::Op(l(p)));
+                b.assign(sl, Expr::Op(l(n)));
+            });
         });
+        failed?;
         b.call_fn(
             &crate::glue::decode_name(self.key_ns, part),
             vec![l(sp), l(sl), l(frame)],
@@ -463,6 +569,7 @@ impl Glue<'_> {
     /// One part written back to the run's stack when it differs from what the run
     /// started from (`amounts.write-state`, checked at the call, applied when the
     /// run commits).
+    #[allow(clippy::too_many_arguments)]
     fn item_write_part(
         &self,
         m: &mut Module,
@@ -471,6 +578,8 @@ impl Glue<'_> {
         rec: Local,
         frame: Local,
         started: (Local, Local),
+        found: Option<Local>,
+        via: ReadVia,
     ) -> Result<(), String> {
         let iface = self.amounts_if();
         let (write, sig) = self.import(m, &iface, "write-state")?;
@@ -489,6 +598,11 @@ impl Glue<'_> {
             &[ValTy::I32],
         )[0];
         let changed = b.un(UnOp::Eqz, ValTy::I32, l(same));
+        // A task's item that stopped being active keeps nothing.
+        let changed = match found {
+            Some(f) => b.bin32(BinOp::And, l(changed), l(f)),
+            None => changed,
+        };
         let (key, key_len) = Self::text(m, &part.key(self.key_ns));
         let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
         let holder = b.load(MemTy::I64, l(rec), REC_HOLDER);
@@ -504,20 +618,33 @@ impl Glue<'_> {
         self.checked_read(&sig, &args, b)?;
         let mut failed = Ok(());
         b.if_(l(changed), |b| {
-            b.emit(Inst::Call {
-                callee: write.clone(),
-                args,
-                results: vec![],
+            // A predicted run writes on the server, in a block of its own.
+            let on_server = match via {
+                ReadVia::Predicted => {
+                    Some(b.call_fn(patina_ir::lower::SERVER_BEGIN, vec![], &[ValTy::I32])[0])
+                }
+                ReadVia::Drafts => None,
+            };
+            let go = on_server.map_or(i32c(1), l);
+            b.if_(go, |b| {
+                b.emit(Inst::Call {
+                    callee: write.clone(),
+                    args,
+                    results: vec![],
+                });
+                failed = self.refuse_saying(
+                    b,
+                    m,
+                    &ret,
+                    rp,
+                    "the item's state was not kept on its stack",
+                    &[],
+                    &AMOUNT_WORDS,
+                );
+                if on_server.is_some() {
+                    b.call_fn(patina_ir::lower::SERVER_END, vec![], &[]);
+                }
             });
-            failed = self.refuse_saying(
-                b,
-                m,
-                &ret,
-                rp,
-                "the item's state was not kept on its stack",
-                &[],
-                &AMOUNT_WORDS,
-            );
         });
         failed
     }
@@ -663,6 +790,7 @@ impl Glue<'_> {
             ValTy::I32, // has place
             ValTy::I32, // section
             ValTy::I32, // index
+            ValTy::I64, // identity
         ];
         params.shrink_to_fit();
         let mut b = FnBuilder::new(dispatch_name(run.component), params, vec![]);
@@ -670,24 +798,18 @@ impl Glue<'_> {
         let (bundle, holder, holder_id, equipped, cause) =
             (p(&b, 0), p(&b, 1), p(&b, 2), p(&b, 3), p(&b, 4));
         let (slot_case, slot_p, slot_n) = (p(&b, 5), p(&b, 6), p(&b, 7));
-        let (kind_p, kind_n, has_uid, uid, count) = (p(&b, 8), p(&b, 9), p(&b, 10), p(&b, 11), p(&b, 12));
+        let (kind_p, kind_n, has_uid, uid, count) =
+            (p(&b, 8), p(&b, 9), p(&b, 10), p(&b, 11), p(&b, 12));
         let (has_place, section, index) = (p(&b, 13), p(&b, 14), p(&b, 15));
+        let identity = p(&b, 16);
         // A holder that is gone: no stack to run for.
         let gone = b.un(UnOp::Eqz, ValTy::I32, l(has_place));
         b.if_(l(gone), |b| b.ret(vec![]));
-        let parts = item_parts(c);
-        let defaults: Vec<Vec<u8>> = parts
-            .iter()
-            .map(|part| {
-                if part.settings || part.vars.is_empty() {
-                    Ok(Vec::new())
-                } else {
-                    crate::decls::default_bytes(c, part, prelude, registries)
-                }
-            })
-            .collect::<Result<_, String>>()?;
+        let defaults = item_defaults(c, prelude, registries)?;
         let mut failure = Ok(());
-        let mut each = |b: &mut FnBuilder, which: Option<(&patina_sema::items::HandlerSig, u32)>, when: Operand| {
+        let mut each = |b: &mut FnBuilder,
+                        which: Option<(&patina_sema::items::HandlerSig, u32)>,
+                        when: Operand| {
             let Some((h, label)) = which else { return };
             b.if_(when, |b| {
                 b.call(begin.clone(), vec![], &[ValTy::I32]);
@@ -710,60 +832,35 @@ impl Glue<'_> {
                 b.store(MemTy::I32, l(rec), REC_SLOT, l(slot_case));
                 b.store(MemTy::I32, l(rec), REC_SLOT + 4, l(slot_p));
                 b.store(MemTy::I32, l(rec), REC_SLOT + 8, l(slot_n));
+                b.store(MemTy::I64, l(rec), REC_IDENTITY, l(identity));
                 let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
                 b.emit(Inst::SetGlobal(g, l(rec)));
-                // The run's frame table, with the item's frame: its state from
-                // its stack, its settings from its kind.
-                let ctx = b.call_fn(crate::frames::TABLE, vec![l(holder), l(bundle)], &[ValTy::I32])[0];
-                let frame = b.call_fn(
-                    crate::frames::NEW,
-                    vec![i32c(fr.layout.size.max(8) as i32)],
-                    &[ValTy::I32],
-                )[0];
-                for (i, var) in c.vars.iter().enumerate() {
-                    if let Err(e) =
-                        Self::store_start(b, m, frame, fr.layout.var(i).offset, var.ty, &var.init)
-                    {
-                        failure = Err(e);
+                match self.item_open(
+                    m,
+                    b,
+                    run.component,
+                    fr,
+                    &run.kind,
+                    rec,
+                    holder,
+                    bundle,
+                    &defaults,
+                    None,
+                    ReadVia::Drafts,
+                ) {
+                    Ok((ctx, frame, started)) => {
+                        let mut args = vec![l(ctx), l(holder), l(holder_id)];
+                        if !h.params.is_empty() {
+                            args.extend([l(slot_case), l(slot_p), l(slot_n)]);
+                        }
+                        b.call_fn(&h.qualified, args, &[]);
+                        if let Err(e) =
+                            self.item_close(m, b, c, rec, frame, &started, None, ReadVia::Drafts)
+                        {
+                            failure = Err(e);
+                        }
                     }
-                }
-                for (i, s) in c.settings.iter().enumerate() {
-                    if let Err(e) =
-                        Self::store_start(b, m, frame, fr.layout.setting(i).offset, s.ty, &s.init)
-                    {
-                        failure = Err(e);
-                    }
-                }
-                if !c.settings.is_empty()
-                    && let Err(e) = self.item_settings_into(m, b, fr, &run.kind, frame)
-                {
-                    failure = Err(e);
-                }
-                let mut started = Vec::new();
-                for (part, default) in parts.iter().zip(&defaults) {
-                    if part.settings || part.vars.is_empty() {
-                        continue;
-                    }
-                    match self.item_read_part(m, b, part, default, rec, frame) {
-                        Ok(s) => started.push((part, s)),
-                        Err(e) => failure = Err(e),
-                    }
-                }
-                b.store(
-                    MemTy::I32,
-                    l(ctx),
-                    patina_ir::lower::ctx_offset(run.component as u16),
-                    l(frame),
-                );
-                let mut args = vec![l(ctx), l(holder), l(holder_id)];
-                if !h.params.is_empty() {
-                    args.extend([l(slot_case), l(slot_p), l(slot_n)]);
-                }
-                b.call_fn(&h.qualified, args, &[]);
-                for (part, s) in started {
-                    if let Err(e) = self.item_write_part(m, b, part, rec, frame, s) {
-                        failure = Err(e);
-                    }
+                    Err(e) => failure = Err(e),
                 }
                 b.emit(Inst::SetGlobal(g, l(before)));
                 b.emit(Inst::Call {
@@ -788,8 +885,272 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// The item's frame for a run on the stack the record `rec` names: a frame table
+    /// for `holder` with the item's frame at its place, its vars from the stack
+    /// (`amounts.read-state`; with `found` false, their starting values), its
+    /// settings from kind `kind`. The table, the frame, and each part read with the
+    /// bytes it started from, for [`Self::item_close`].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn item_open(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        component: usize,
+        fr: &Frame<'_>,
+        kind: &str,
+        rec: Local,
+        holder: Local,
+        bundle: Local,
+        defaults: &[Vec<u8>],
+        found: Option<Local>,
+        via: ReadVia,
+    ) -> Result<(Local, Local, StartedParts), String> {
+        let c = fr.component;
+        let ctx = b.call_fn(
+            crate::frames::TABLE,
+            vec![l(holder), l(bundle)],
+            &[ValTy::I32],
+        )[0];
+        let frame = b.call_fn(
+            crate::frames::NEW,
+            vec![i32c(fr.layout.size.max(8) as i32)],
+            &[ValTy::I32],
+        )[0];
+        for (i, var) in c.vars.iter().enumerate() {
+            Self::store_start(b, m, frame, fr.layout.var(i).offset, var.ty, &var.init)?;
+        }
+        for (i, s) in c.settings.iter().enumerate() {
+            Self::store_start(b, m, frame, fr.layout.setting(i).offset, s.ty, &s.init)?;
+        }
+        if !c.settings.is_empty() {
+            self.item_settings_into(m, b, fr, kind, frame)?;
+        }
+        let mut started = Vec::new();
+        for (pi, (part, default)) in item_parts(c).iter().zip(defaults).enumerate() {
+            if part.settings || part.vars.is_empty() {
+                continue;
+            }
+            started.push((
+                pi,
+                self.item_read_part(m, b, part, default, rec, frame, found, via)?,
+            ));
+        }
+        b.store(
+            MemTy::I32,
+            l(ctx),
+            patina_ir::lower::ctx_offset(component as u16),
+            l(frame),
+        );
+        Ok((ctx, frame, started))
+    }
+
+    /// The parts a run changed written back to its stack ([`Self::item_open`]'s).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn item_close(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        c: &ComponentSig,
+        rec: Local,
+        frame: Local,
+        started: &[(usize, (Local, Local))],
+        found: Option<Local>,
+        via: ReadVia,
+    ) -> Result<(), String> {
+        let parts = item_parts(c);
+        for (pi, s) in started {
+            self.item_write_part(m, b, &parts[*pi], rec, frame, *s, found, via)?;
+        }
+        Ok(())
+    }
+
+    /// The active item of the entity with handle `holder` (lasting id `holder_id`)
+    /// whose lasting identity is `identity`, among those of kind `kind`'s item
+    /// component (`amounts.active-with`), into the record `rec`; whether one was
+    /// found [items-1, I-E5].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn item_find(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        kind: &str,
+        holder: Local,
+        holder_id: Local,
+        identity: Local,
+        rec: Local,
+    ) -> Result<Local, String> {
+        let list = self.active_with(m, b, kind, holder)?;
+        let found = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let n = b.load(MemTy::I32, l(list), 4);
+        let at = b.load(MemTy::I32, l(list), 0);
+        let size = self.active_item_size()? as i32;
+        let mut failure = Ok(());
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let off = b.bin32(BinOp::Mul, l(i), i32c(size));
+            let e = b.bin32(BinOp::Add, l(at), l(off));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            match self.active_item_fields() {
+                Ok(f) => {
+                    let has = b.load(MemTy::U8, l(e), f.identity);
+                    let id = b.load(MemTy::I64, l(e), f.identity + f.opt_u64);
+                    let same = b.bin64(BinOp::Eq, l(id), l(identity));
+                    let hit = b.bin32(BinOp::And, l(has), l(same));
+                    let placed = b.load(MemTy::U8, l(e), f.place);
+                    let hit = b.bin32(BinOp::And, l(hit), l(placed));
+                    b.if_(l(hit), |b| {
+                        self.active_item_into_rec(b, &f, e, holder, holder_id, rec);
+                        b.store(MemTy::I64, l(rec), REC_IDENTITY, l(identity));
+                        b.assign(found, Expr::Op(i32c(1)));
+                        b.emit(Inst::Br(2));
+                    });
+                }
+                Err(err) => failure = Err(err),
+            }
+            b.emit(Inst::Br(0));
+        });
+        failure?;
+        Ok(found)
+    }
+
+    /// `amounts.active-with(holder, kind)`: the list's (pointer, length) pair, at the
+    /// returned address. A refusal fails the run in its words.
+    pub(crate) fn active_with(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        kind: &str,
+        holder: Local,
+    ) -> Result<Local, String> {
+        let iface = self.amounts_if();
+        let (f, sig) = self.import(m, &iface, "active-with")?;
+        let ret = self.types.result_of(&iface, "active-with")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let (key, key_len) = Self::text(m, kind);
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(holder), key, key_len, l(rp)];
+        self.checked_read(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: f,
+            args,
+            results: vec![],
+        });
+        self.refuse_saying(
+            b,
+            m,
+            &ret,
+            rp,
+            "the holder's active items were not read",
+            &[],
+            &AMOUNT_WORDS,
+        )?;
+        Ok(b.bin32(BinOp::Add, l(rp), i32c(po as i32)))
+    }
+
+    /// Where `amounts.active-item`'s fields are, by the contract's types.
+    fn active_item_fields(&self) -> Result<ActiveItemFields, String> {
+        let iface = self.amounts_if();
+        let ret = self.types.result_of(&iface, "active-with")?;
+        let (_, ok, _) = self.types.result_payload(&ret)?;
+        let item = self
+            .types
+            .list_element(&ok.ok_or("`amounts.active-with` gives nothing")?)?;
+        let (kind, _) = self.types.field(&item, "kind")?;
+        let (uid, uid_ty) = self.types.field(&item, "uid")?;
+        let (count, _) = self.types.field(&item, "count")?;
+        let (slot, slot_ty) = self.types.field(&item, "slot")?;
+        let (place, place_ty) = self.types.field(&item, "place")?;
+        let (identity, _) = self.types.field(&item, "identity")?;
+        let (opt_u64, _) = self.types.option_payload(&uid_ty)?;
+        let (opt_str, _) = self.types.option_payload(&slot_ty)?;
+        let (opt_place, place_rec) = self.types.option_payload(&place_ty)?;
+        let (section, _) = self.types.field(&place_rec, "section")?;
+        let (index, _) = self.types.field(&place_rec, "index")?;
+        Ok(ActiveItemFields {
+            size: self.types.size(&item),
+            kind,
+            uid,
+            count,
+            slot,
+            place,
+            identity,
+            opt_u64,
+            opt_str,
+            place_section: opt_place + section,
+            place_index: opt_place + index,
+        })
+    }
+
+    fn active_item_size(&self) -> Result<u32, String> {
+        Ok(self.active_item_fields()?.size)
+    }
+
+    /// The `ordinal`th entry of the list at `list` (`amounts.active-with`'s) into the
+    /// record `rec`, its lasting identity with it when the machine knows it.
+    pub(crate) fn active_item_at(
+        &self,
+        b: &mut FnBuilder,
+        list: Local,
+        ordinal: Local,
+        holder: Local,
+        holder_id: Local,
+        rec: Local,
+    ) -> Result<(), String> {
+        let f = self.active_item_fields()?;
+        let at = b.load(MemTy::I32, l(list), 0);
+        let off = b.bin32(BinOp::Mul, l(ordinal), i32c(f.size as i32));
+        let e = b.bin32(BinOp::Add, l(at), l(off));
+        self.active_item_into_rec(b, &f, e, holder, holder_id, rec);
+        let has = b.load(MemTy::U8, l(e), f.identity);
+        b.if_(l(has), |b| {
+            let id = b.load(MemTy::I64, l(e), f.identity + f.opt_u64);
+            b.store(MemTy::I64, l(rec), REC_IDENTITY, l(id));
+        });
+        Ok(())
+    }
+
+    /// The active item at `e` into the record `rec`, for the holder with handle
+    /// `holder` and lasting id `holder_id`.
+    fn active_item_into_rec(
+        &self,
+        b: &mut FnBuilder,
+        f: &ActiveItemFields,
+        e: Local,
+        holder: Local,
+        holder_id: Local,
+        rec: Local,
+    ) {
+        b.store(MemTy::I64, l(rec), REC_HOLDER, l(holder));
+        b.store(MemTy::I64, l(rec), REC_HOLDER_ID, l(holder_id));
+        let section = b.load(MemTy::U8, l(e), f.place + f.place_section);
+        let index = b.load(MemTy::I32, l(e), f.place + f.place_index);
+        b.store(MemTy::I32, l(rec), REC_SECTION, l(section));
+        b.store(MemTy::I32, l(rec), REC_INDEX, l(index));
+        let kp = b.load(MemTy::I32, l(e), f.kind);
+        let kn = b.load(MemTy::I32, l(e), f.kind + 4);
+        b.store(MemTy::I32, l(rec), REC_KIND, l(kp));
+        b.store(MemTy::I32, l(rec), REC_KIND + 4, l(kn));
+        let has_uid = b.load(MemTy::U8, l(e), f.uid);
+        let uid = b.load(MemTy::I64, l(e), f.uid + f.opt_u64);
+        b.store(MemTy::I32, l(rec), REC_HAS_UID, l(has_uid));
+        b.store(MemTy::I64, l(rec), REC_UID, l(uid));
+        let count = b.load(MemTy::I32, l(e), f.count);
+        b.store(MemTy::I32, l(rec), REC_COUNT, l(count));
+        // `Slot`: 0 `equipment(key)`, 1 `carried` (no equipment slot's key).
+        let equipped = b.load(MemTy::U8, l(e), f.slot);
+        let case = b.un(UnOp::Eqz, ValTy::I32, l(equipped));
+        let sp = b.load(MemTy::I32, l(e), f.slot + f.opt_str);
+        let sn = b.load(MemTy::I32, l(e), f.slot + f.opt_str + 4);
+        b.store(MemTy::I32, l(rec), REC_SLOT, l(case));
+        b.store(MemTy::I32, l(rec), REC_SLOT + 4, l(sp));
+        b.store(MemTy::I32, l(rec), REC_SLOT + 8, l(sn));
+    }
+
     /// An `EntityEvent::ItemActive` record at `p`: its fields read, and the dispatch
     /// of the item whose kind it is run [items-1].
+    #[allow(clippy::too_many_arguments)]
     pub fn item_active_event(
         &self,
         b: &mut FnBuilder,
@@ -820,6 +1181,7 @@ impl Glue<'_> {
         let mut count = None;
         let mut cause = None;
         let mut place = None;
+        let mut identity = None;
         for f in fields {
             match (f.name.as_str(), &f.ty) {
                 ("holder", STy::Ref(r)) => {
@@ -874,6 +1236,7 @@ impl Glue<'_> {
                     });
                     place = Some((has, section, index));
                 }
+                ("identity", _) => identity = Some(read_varint(b, p)),
                 _ => skips.skip(b, &f.ty, p),
             }
         }
@@ -886,7 +1249,10 @@ impl Glue<'_> {
             Some(count),
             Some(cause),
             Some(place),
-        ) = (holder, equipped, slot, item, uid, count, cause, place)
+            Some(identity),
+        ) = (
+            holder, equipped, slot, item, uid, count, cause, place, identity,
+        )
         else {
             return Err("an item's activity lacks one of its fields (update the backend)".into());
         };
@@ -916,6 +1282,7 @@ impl Glue<'_> {
                         l(place.0),
                         l(place.1),
                         l(place.2),
+                        l(identity),
                     ],
                     &[],
                 );

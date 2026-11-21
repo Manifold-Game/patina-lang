@@ -388,6 +388,10 @@ pub struct Resolved {
     /// The engine runs items' code (`features.item_scopes`, items-1): item scopes,
     /// `EntityEvent::ItemActive` and `amounts.read-state` / `write-state`.
     pub item_scopes: bool,
+    /// The engine keeps tasks an item owns and answers `amounts.active-with` and
+    /// `state-of` (`features.item_tasks`, `item_predicted`; items-1, I-E5).
+    pub item_tasks: bool,
+    pub item_predicted: bool,
     /// `Entity.equipped`'s and `Entity.unequipped`'s bits in the entity channel's
     /// kinds: what an item scope hears (0 on an engine without them).
     pub equipped_bit: u32,
@@ -1491,6 +1495,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         client,
         interacted_bit: interacted.bit,
         item_scopes: d.features.get("item_scopes") == Some(&true),
+        item_tasks: d.features.get("item_tasks") == Some(&true),
+        item_predicted: d.features.get("item_predicted") == Some(&true),
         equipped_bit: d.event("Entity", "equipped").map_or(0, |e| e.bit),
         unequipped_bit: d.event("Entity", "unequipped").map_or(0, |e| e.bit),
         interacted_variant: variant.index,

@@ -1129,6 +1129,9 @@ pub struct PredictedDecl {
     pub writes: Vec<String>,
     /// `FrostStaff.on press(@game:cast)`.
     pub name: String,
+    /// An item's handler: `target` is its item component's key, and the handler
+    /// runs for each of the presser's active items carrying it [items-1, I-E5].
+    pub item: bool,
 }
 
 /// The data files declaring the mod's amount types (`data/amount_kinds/coins.ron`
@@ -1655,28 +1658,55 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ),
                     (
                         "kind_settings",
-                        Value::list(input.block_kinds.iter().map(|(key, ci)| (key.clone(), *ci, "manifold:block")).chain(
-                            // An item's settings are its kind's [O6; items-1].
-                            input.components.iter().enumerate().filter(|(_, c)| c.is_item() && !c.settings.is_empty()).map(|(ci, c)| {
-                                (format!("{}:{}", input.prelude.key_ns(input.mod_id), snake(&c.name)), ci, "manifold:item-kind")
-                            }),
-                        ).map(|(key, ci, registry)| {
-                            let c = &input.components[ci];
-                            Value::record([
-                                ("registry", Value::str(registry)),
-                                ("kind", Value::str(key.clone())),
-                                (
-                                    "settings",
-                                    Value::list(c.settings.iter().enumerate().map(|(i, s)| {
-                                        Value::record([
-                                            ("name", Value::str(s.name.clone())),
-                                            ("meta", setting_meta(c, i, input)),
-                                            ("value", Value::str(crate::blocks::ron_text(&s.init))),
-                                        ])
-                                    })),
-                                ),
-                            ])
-                        })),
+                        Value::list(
+                            input
+                                .block_kinds
+                                .iter()
+                                .map(|(key, ci)| (key.clone(), *ci, "manifold:block"))
+                                .chain(
+                                    // An item's settings are its kind's [O6; items-1].
+                                    input
+                                        .components
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|(_, c)| c.is_item() && !c.settings.is_empty())
+                                        .map(|(ci, c)| {
+                                            (
+                                                format!(
+                                                    "{}:{}",
+                                                    input.prelude.key_ns(input.mod_id),
+                                                    snake(&c.name)
+                                                ),
+                                                ci,
+                                                "manifold:item-kind",
+                                            )
+                                        }),
+                                )
+                                .map(|(key, ci, registry)| {
+                                    let c = &input.components[ci];
+                                    Value::record([
+                                        ("registry", Value::str(registry)),
+                                        ("kind", Value::str(key.clone())),
+                                        (
+                                            "settings",
+                                            Value::list(c.settings.iter().enumerate().map(
+                                                |(i, s)| {
+                                                    Value::record([
+                                                        ("name", Value::str(s.name.clone())),
+                                                        ("meta", setting_meta(c, i, input)),
+                                                        (
+                                                            "value",
+                                                            Value::str(crate::blocks::ron_text(
+                                                                &s.init,
+                                                            )),
+                                                        ),
+                                                    ])
+                                                },
+                                            )),
+                                        ),
+                                    ])
+                                }),
+                        ),
                     ),
                     (
                         "block_catch_ups",
@@ -1778,7 +1808,10 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                                 ("function", Value::Uint(p.function)),
                                 (
                                     "target",
-                                    Value::variant("Component", Value::str(p.target.clone())),
+                                    Value::variant(
+                                        if p.item { "Item" } else { "Component" },
+                                        Value::str(p.target.clone()),
+                                    ),
                                 ),
                                 (
                                     "trigger",
