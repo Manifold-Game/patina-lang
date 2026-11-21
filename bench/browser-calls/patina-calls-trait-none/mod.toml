@@ -1,0 +1,18 @@
+# The call bench's caller (bench/browser-calls/README.md): each turn calls nothing: the trait loop alone, what the trait callers are measured against.
+[package]
+id = "patina-calls-trait-none"
+name = "patina-calls-trait-none"
+display_name = "Patina call bench: patina-calls-trait-none"
+version = "0.1.0"
+sdk = "0.2"
+side = "server-only"
+kind = "game-module"
+wasm = "patina_calls_trait_none.component.wasm"
+data_format = 1
+
+[deps]
+patina-callee = "^0.1"
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

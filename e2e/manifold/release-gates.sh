@@ -43,8 +43,10 @@ GATES=(
     "crit4|--test reload_load|"
     "crit4|--test browser_reload|"
     # Print only (criterion 4): what compiling each example costs (Cranelift, the
-    # engine's configuration; bench/compile-tiers adds Winch).
+    # engine's configuration; bench/compile-tiers adds Winch), and what a call between
+    # two Patina mods costs natively (bench/browser-calls has the browser's).
     "crit4|--test compile_tiers|"
+    "crit4|--test call_costs|"
 )
 
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="taskset -c ${RELEASE_GATES_CPUS:-0-3}"

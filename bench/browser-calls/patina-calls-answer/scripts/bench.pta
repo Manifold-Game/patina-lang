@@ -1,0 +1,30 @@
+// The call bench (bench/browser-calls/README.md): each turn calls the callee's function that answers.
+// A world component: every second, a loop of 2,000 turns over the player who joined
+// last. Its mod's timer row in the cost ledger is this loop's alone. One call costs
+// this loop less patina-calls-none's, over 2,000.
+component Bench {
+    var who: Player? = none
+    var result = 0
+    var runs = 0
+
+    on player_joined(player: Player) {
+        who = player
+        print("bench: a player joined")
+    }
+
+    on every 1s {
+        var sum = 0
+        if let p: Player with Tally = who {
+            for i in 1..2000 {
+                sum += p.Tally.read() + i
+            }
+        }
+        result = sum
+        runs += 1
+        // Once, on the fifth run: whether the loop ran (its sum, 2001000 or more) or found no player
+        // with a tally (0).
+        if runs == 5 {
+            print("bench: {sum}")
+        }
+    }
+}
