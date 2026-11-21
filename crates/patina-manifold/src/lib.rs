@@ -700,14 +700,25 @@ impl Backend {
                     .map(move |e| (c.name.clone(), e.name.clone()))
             })
             .collect();
+        // The events whose raises may sum: the mod's own, and its dependencies'
+        // (keyed in their namespaces), whose handlers here hear summed raises too
+        // (`realm.happened` of base's stream) [base-lib-4].
         glue.summed_keys = input
             .components
             .iter()
-            .flat_map(|c| {
+            .map(|c| (c, input.key_ns))
+            .chain(input.foreign.iter().filter(|c| c.is_component()).map(|c| {
+                let ns = c
+                    .foreign
+                    .as_deref()
+                    .map_or(input.key_ns, |m| input.prelude.key_ns(m));
+                (c, ns)
+            }))
+            .flat_map(|(c, ns)| {
                 c.events
                     .iter()
                     .filter(|e| e.params.iter().any(|(_, t)| input.prelude.sums(*t)))
-                    .map(move |e| format!("{}:{}.{}", input.key_ns, decls::snake(&c.name), e.name))
+                    .map(move |e| format!("{ns}:{}.{}", decls::snake(&c.name), e.name))
             })
             .collect();
         glue.blocks = input

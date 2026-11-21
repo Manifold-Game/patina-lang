@@ -75,7 +75,7 @@ impl Glue<'_> {
         let end = b.bin32(BinOp::Add, l(args), l(len));
         let p = b.set(ValTy::I32, Expr::Op(l(args)));
         // MotionStepCall { params, position [f64; 3], velocity [f32; 3], on_ground,
-        // yaw, pitch, move_axis [f32; 2], look [f32; 2], tick, step, dt }.
+        // yaw, pitch, move_axis [f32; 2], look [f32; 2], tick, step, dt, gravity }.
         let n = read_varint32(&mut b, p);
         let params = b.set(ValTy::I32, Expr::Op(l(p)));
         b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
@@ -104,6 +104,17 @@ impl Glue<'_> {
             let v = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
             b.assign(dt, Expr::Op(l(v)));
         });
+        // The body's gravity, m/s² downward, after `dt`: while a motion runs the
+        // engine suspends gravity, so a motion that arcs falls by it itself; an
+        // engine from before it sends none (no fall) [base-lib-1 E1; base-lib-4].
+        let gravity = b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits())));
+        let after_g = b.bin32(BinOp::Add, l(p), i32c(8));
+        let has_g = b.bin32(BinOp::GeU, l(end), l(after_g));
+        b.if_(l(has_g), |b| {
+            let bits = b.load(MemTy::I32, l(p), 4);
+            let v = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
+            b.assign(gravity, Expr::Op(l(v)));
+        });
         // The struct: its fields from the start's bytes, through a scratch frame.
         let cells = patina_ir::frame::cells(k.ty).max(1);
         let scratch = Self::alloc(&mut b, cells * patina_ir::frame::SLOT, 8);
@@ -122,6 +133,7 @@ impl Glue<'_> {
         call_args.extend(body);
         call_args.push(l(dt));
         call_args.push(l(step));
+        call_args.push(l(gravity));
         // Step: its case, `keep`'s velocity, `end`'s reason.
         let r = b.call_fn(
             &k.step,

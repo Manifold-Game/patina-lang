@@ -126,7 +126,8 @@ fn the_grapple_links_with_its_motion() {
     assert!(has("patina.predicted.Grapple.press@game:grapple"));
     assert!(has("patina.predicted.Grapple.entity.motion.ended"));
     // `Pull.step` takes the struct's flat values: toward (three floats) and speed,
-    // after the body's seven and the step's two, and gives a `Step`: its case,
+    // after the body's seven and the step's three (its length, its number and the
+    // body's gravity, E1; base-lib-4), and gives a `Step`: its case,
     // `keep`'s velocity and `end`'s reason.
     let step = pir
         .functions
@@ -137,7 +138,7 @@ fn the_grapple_links_with_its_motion() {
     assert_eq!(
         step.params,
         vec![
-            I32, I64, I64, F64, F64, F64, F64, F64, F64, F64, F64, F64, F64, I32, F64, I64
+            I32, I64, I64, F64, F64, F64, F64, F64, F64, F64, F64, F64, F64, I32, F64, I64, F64
         ]
     );
     assert_eq!(step.results, vec![I32, F64, F64, F64, I32]);
@@ -411,10 +412,11 @@ fn the_cost_of_a_motion_in_code() {
     // the declarations list them (the engine's E1), 70 bytes, and the shape the
     // component carries marks each and gives its version, 40 more.
     // base-lib-4 (25,631 and 14,545 before, K2c): `pub fn pull` of `extend Motions`
-    // is a free function a dependent calls, its entry and declaration, 435 bytes.
+    // is a free function a dependent calls, its entry and declaration, 435 bytes;
+    // then the step reads the body's gravity (E1), 38 more (26,066 and 14,980 before).
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (26_066, 14_980),
+        (26_104, 15_018),
         "the grapple"
     );
     let s1 = sizes(&one.core);

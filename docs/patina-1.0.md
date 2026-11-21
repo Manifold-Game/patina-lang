@@ -480,8 +480,10 @@ known (base-lib-4's report). The ladder still builds 7 of its 12 example folders
   `Tether` and `Dash` with `entity.motion.pull`, `tether` and `dash` in base-player, which a
   game calls through K2c (run as base-player) and, on its own body, in predicted code (K3;
   the engine's side is E8); a game dashes a player in `base_motions`. Tether swings as the
-  decided sketch does (`velocity.without(along:)`, K14, built). Not yet: `Leap` and `Launch`
-  (gravity in a step, E1), a game starting base's struct itself (K1c).
+  decided sketch does (`velocity.without(along:)`, K14, built). `Leap` and `Launch` arc on the
+  body's gravity, which a step now reads (`input.gravity`, the engine's E1; `motion_step`
+  tests the decoding), with shortcuts `leap(toward:, for:)` and `launch(velocity)`; their shapes
+  are PROVISIONAL. Not yet: a game starting base's struct itself (K1c).
 - [ ] `Health`, `Button` and mail. Stand-ins: `patina-towers/scripts/health.pta`,
   `patina-towers/scripts/button.pta`, `patina-auction/scripts/mail.pta`. base-lib-2:
   `Button` in base-logic (`97b5d0d`, used in `base_logic` on E7); `Health` in base-vitals
@@ -519,8 +521,9 @@ known (base-lib-4's report). The ladder still builds 7 of its 12 example folders
   awareness profile, `Carrier` and four item kinds (B01). In base since base-lib-1 (base
   `be40da9`): `base:follow` (base-creatures), the LOD and awareness profile, and the item
   kinds (base-items' `treasure.ron`); `Carrier` stays an engine-backed host part and
-  leaves this criterion (the owner's L6). `base:flee` waits on E4, a state-tree flee task
-  (`base-lib-1-engine-asks.md`).
+  leaves this criterion (the owner's L6). base-lib-4: `base:flee` in base-creatures on the
+  engine's E4 flee task, running from what last hurt the creature (`base_packs` checks it).
+  The magpie's stand-ins stay for its e2e.
 - [x] Message styles `base:title`, `subtitle`, `hint` (dec:489-491; B03). base-lib-1
   (base `be40da9`, batch H): in `base-player`, which `base_packs` boots and checks.
 - [x] A placeable `base:logic/path` (B04); `base:hand_r` on the humanoid model (B05).

@@ -224,6 +224,7 @@ struct Body {
 struct StepInput {
     dt: time
     step: int
+    gravity: float        // the body's gravity this step, metres a second squared, downward
 }
 
 // Why a motion ended.
