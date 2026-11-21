@@ -2568,10 +2568,10 @@ except where marked]:
   special meaning.
 - **Renamed tasks and task kinds** (Q7, versioning-1). A task is renamed by the same rule:
   `TaskEntry` declares `was: [string]?`, and the questbook moves the count from each old
-  id, inside a renamed quest too. It is optional for fuel: where a chapter is decoded, a
-  missing list is one byte, where an empty one was a list decoded for every task (a
-  varint read and an allocation). `questbook_load`'s counts call went from 439 fuel to
-  485 with an empty list, and is 448 with an optional one. A task struct renamed in code with its old name in its
+  id, inside a renamed quest too. It is optional for fuel: with an empty list every task
+  of an open quest cost a steady happening 46 fuel more (`questbook_load`'s counts call,
+  439 to 485), with an optional one 9 (448), the three cells `hear` loads. The chapter
+  isn't decoded in those runs; what the other 37 were is not pinned. A task struct renamed in code with its old name in its
   `was` (`struct Gather: QuestTask was Collect`, below) is the same kind: once per data
   revision the questbook keeps a count kept under an old name (`t.kind.names`) and
   writes it under today's, so the count's hot path still compares one name. The
