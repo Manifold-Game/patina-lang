@@ -1965,14 +1965,25 @@ impl Backend {
             m.functions.push(f);
         }
         for name in &component_queries {
+            // The mod's own, or a dependency's, keyed in its namespace
+            // (`base:health`) [ladder-on-base C3].
             let Some(c) = input
                 .components
                 .iter()
+                .chain(input.foreign)
                 .find(|c| c.is_component() && c.name == *name)
             else {
                 return Err(format!("a body asks for `{name}`, which is no component"));
             };
-            let f = Glue::query_component_fn(&mut m, name, part_id(c));
+            let id = match &c.foreign {
+                Some(module) => type_id(&format!(
+                    "{}:{}",
+                    input.prelude.key_ns(module),
+                    decls::snake(&c.name)
+                )),
+                None => part_id(c),
+            };
+            let f = Glue::query_component_fn(&mut m, name, id);
             m.functions.push(f);
         }
         // A trait asked of one entity, or whose event a handler hears: used, so the

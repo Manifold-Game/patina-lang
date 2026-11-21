@@ -6504,11 +6504,13 @@ impl Cx<'_> {
         {
             return Some(QueryOf::Trait(t as u16));
         }
+        // The mod's own component, or a dependency's `pub` one: the engine finds what
+        // carries it by its part, whichever mod placed it [ladder-on-base C3].
         if let Some(c) = self
             .cx
             .components
             .iter()
-            .position(|c| c.name == name.text && c.is_component() && c.foreign.is_none())
+            .position(|c| c.name == name.text && c.is_component())
         {
             return Some(QueryOf::Component(c as u16));
         }
