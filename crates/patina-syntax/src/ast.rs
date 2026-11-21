@@ -1221,6 +1221,12 @@ pub enum ExprKind<'a> {
         base: Option<Expr<'a>>,
         name: Option<&'a SyntaxToken>,
     },
+    /// `entity.Freezable?`: the thing of that kind on the entity, or none
+    /// [C2, X3; crossmod-1 T].
+    Asked {
+        base: Option<Expr<'a>>,
+        name: Option<&'a SyntaxToken>,
+    },
     Call {
         callee: Option<Expr<'a>>,
         args: Vec<Arg<'a>>,
@@ -1347,9 +1353,16 @@ impl<'a> Expr<'a> {
                         _ => {}
                     }
                 }
-                ExprKind::Field {
-                    base: sub().next(),
-                    name,
+                if n.tokens().any(|t| t.text == "?") {
+                    ExprKind::Asked {
+                        base: sub().next(),
+                        name,
+                    }
+                } else {
+                    ExprKind::Field {
+                        base: sub().next(),
+                        name,
+                    }
                 }
             }
             K::CallExpr => ExprKind::Call {

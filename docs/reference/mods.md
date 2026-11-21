@@ -30,10 +30,9 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
   a compatible change.
 - A dependency marked `optional = true` (`pumps = { version = "^0.1", optional = true }`)
   may be missing. Its names exist only inside `if mod pumps { … } else { … }`, whose block
-  runs when it is loaded (P0621); a component can't `needs` one of its components. The
-  block is checked against its surface, but whether the mod is loaded is the engine's to
-  say, which it doesn't yet, so the build stops at `if mod` (P0624). Naming a required
-  dependency there is a warning, since its block always runs (P0623).
+  runs when it is loaded, as the engine says for the load (P0621); a component can't
+  `needs` one of its components. The block is checked against its surface. Naming a
+  required dependency there is a warning, since its block always runs (P0623).
 
 ## What crosses between mods
 
@@ -84,9 +83,11 @@ structs, amounts and `pub var`s. A public signature must be public all the way d
 Contracts between mods live in a mod both sides depend on: the base library for common
 words (`Freezable`, `Burnable`), or a contract mod (`kind = "contract"` in `mod.toml`)
 holding only traits, enums and structs (a trait's events and defaults included, a struct's
-functions not: a contract ships no code, P0448). A contract mod builds no component, and
-dependents build against its scripts. Publishing one waits for the engine to load the
-contract kind.
+functions not: a contract ships no code, P0448). A contract mod builds no component: its
+package holds its surface (`interface.pta`), which dependents build against as they would
+against its scripts, and `patina publish` packs it as a mod without code. It loads only so
+that a dependency on it resolves; its `mod.toml` names no `wasm`, `[runtime]` or
+`[permissions]`.
 
 In the examples below, the first group is the mod `base` and the second a mod that lists
 it under `[deps]`:

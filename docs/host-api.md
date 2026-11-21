@@ -252,6 +252,8 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Screen.open`, `open_for`, `open_local`, `close`, `close_local`, `is_open` | `player.open_screen(@s, on:)`, `team.open_screen`, `world.open_screen` (`open_for`), `me.open_screen` and `me.close_screen` in client code (`open_local`, `close_local`), `close_screen`, `has_screen_open` [C5; items-screens-1]. |
 | `Team.members` | `entity.players` on a team's entity [M6]. |
 | `World.block_at`, `set_block`, `break_block`, `can_edit`, `count_near` | `world.block_at`, `is_empty`, `set_block`, `break_block`, `can_edit`, `block.near` [B6]. |
+| `Entity.offering_on` | `entity.Trait?`: the entity's offering component for a `pub` trait, as a thing, or none [C2, X3; crossmod-1 T, the engine's E6]. |
+| `Mods.loaded` | `if mod name { … }`: whether an optional dependency loaded, as the engine says for the load [X5; crossmod-1 O, the engine's E2]. |
 | `World.fill` | `wait world.fill(area, with: @kind)`: the area's box filled over ticks, the task paused on the job until `World.fill_done`, given the count changed or failing `FillError` [B6; world-fill]. |
 | `World.component_at`, `set_component` | A block's `needs`: the component's record on the cell, read when a run starts and written back when it changed [B3; blocks-1b]. |
 | `World.now`, `tick`, `tick_rate`, `sun`, `random` | `now()`, `wait`, `on every`, `world.clock`, `random` [A8, T5]. |

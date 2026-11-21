@@ -474,6 +474,18 @@ pub const FLUSH_FRAMES: &str = "patina.frames.flush";
 pub const RELOAD_FRAMES: &str = "patina.frames.reload";
 /// The entry the host backend provides for calling component function `f` of the
 /// mod on another entity: `patina.remote.CoinPurse.earn(handle, id, params…)`.
+/// `(id ptr, id len) -> bool`: whether the dependency with that id loaded
+/// (`calls.is-loaded`), which `if mod` asks [crossmod-1 O, the engine's E2].
+pub const MOD_LOADED: &str = "patina.host.mod_loaded";
+
+/// The entry the host backend provides for `entity.Trait?` of trait `t` (by its index
+/// in the prelude's traits): `(handle i64) -> (found i32, thing…)`, the first
+/// offering component the engine names for the entity (`entity.offering-on`)
+/// [crossmod-1 T, the engine's E6].
+pub fn thing_on_entry(t: u16) -> String {
+    format!("patina.thing_on.{t}")
+}
+
 pub fn remote_entry(qualified: &str) -> String {
     format!("patina.remote.{qualified}")
 }

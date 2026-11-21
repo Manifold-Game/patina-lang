@@ -239,19 +239,19 @@ delegation") aren't in the 91.
   component (D13, D15; batch C `de98448`).
 
 **Mods working together**
-- [ ] Contract mods, `kind = "contract"` (X2, dec:1350-1354). No compiler support found.
-  crossmod-1: the compiler's half: such a mod holds traits, enums and structs only
-  (P0448), builds no component, and dependents build against its scripts. Publishing one
-  waits on the engine's contract kind (crossmod-1's E3).
+- [x] Contract mods, `kind = "contract"` (X2, dec:1350-1354). crossmod-1: traits, enums
+  and structs only (P0448), no component, its surface in the package (`interface.pta`),
+  published as a mod without code on the engine's contract kind (E3); a dependent loads
+  against it (e2e).
 - [ ] Traits: events heard through a trait from another mod; trait functions that
   `fail`; `entity.Freezable?` and `with Freezable` (X3, dec:1355-1361, 1484-1488). FL C15.
 - [ ] Glue mods: `extend beltworks.Conveyor: Freezable { … }` (X3, dec:1362-1364). FL C15.
   crossmod-1: built (the offer is declared under the dependency's component type, its
   entry loads no frame, `self` reaches the component through the host); the e2e is
   `e2e/manifold/tests/crossmod.rs`. Clashing offers: engine ask E5.
-- [ ] Optional dependencies and `if mod beltworks { … }` (X5, dec:1411-1416). FL C15, s8 §10.
-  crossmod-1: the compiler half is built (parse, format, the names scoped to the block,
-  P0621-P0624); running it waits on engine ask E2.
+- [x] Optional dependencies and `if mod beltworks { … }` (X5, dec:1411-1416). FL C15, s8 §10.
+  crossmod-1: parsed, formatted, the names scoped to the block (P0621-P0623), run on the
+  engine's `is-loaded` (E2); its e2e passes.
 - [ ] Cross-mod calls that fail or wait, or carry lists, maps, text, optionals or traits;
   a dependency's component in `needs`; reading its `pub var`s (X4). FL C14, lim:249-254.
   base-lib-1 `13a946d`, `3321634` (batch H): a dependency's `pub` component in `needs`,

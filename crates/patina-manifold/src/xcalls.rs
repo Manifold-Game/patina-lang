@@ -786,3 +786,27 @@ impl Glue<'_> {
         b.finish()
     }
 }
+
+impl Glue<'_> {
+    /// [`patina_ir::MOD_LOADED`]: `calls.is-loaded`, whether the dependency with that
+    /// id loaded, which `if mod` asks [crossmod-1 O, the engine's E2].
+    pub fn mod_loaded_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:interop/calls@{}", self.resolved.version);
+        let (call, sig) = self.import(m, &iface, "is-loaded")?;
+        let mut b = FnBuilder::new(
+            patina_ir::MOD_LOADED,
+            vec![ValTy::I32, ValTy::I32],
+            vec![ValTy::I32],
+        );
+        let args = vec![l(b.param(0)), l(b.param(1))];
+        self.checked_read(&sig, &args, &b)?;
+        let loaded = b.local(ValTy::I32);
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![loaded],
+        });
+        b.ret(vec![l(loaded)]);
+        Ok(b.finish())
+    }
+}

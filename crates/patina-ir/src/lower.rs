@@ -2685,6 +2685,17 @@ impl Lw<'_> {
             TK::Int(n) => vec![Operand::I64(*n)],
             TK::Float(b) => vec![Operand::F64(*b)],
             TK::Bool(b) => vec![Operand::I32(i32::from(*b))],
+            // Asked of the engine, which answers for the load [crossmod-1 O, E2].
+            TK::ModLoaded(id) => {
+                let (d, n) = self.words(id);
+                let loaded = self.temp(ValTy::I32);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(crate::MOD_LOADED.into()),
+                    args: vec![d, n],
+                    results: vec![loaded],
+                });
+                vec![Operand::Local(loaded)]
+            }
             TK::Str(..) | TK::Asset(..) => self.expr_str(e),
             TK::EnumCase(_, case) => vec![Operand::I32(i32::from(*case))],
             TK::StructLit { .. } => self.expr_struct_lit(e),
@@ -2774,6 +2785,37 @@ impl Lw<'_> {
             TK::ThingEntity(thing) => {
                 let v = self.expr(thing);
                 v[..2].to_vec()
+            }
+            // The engine's answer for one entity: whether it has one, then the
+            // thing [crossmod-1 T, the engine's E6].
+            TK::ThingOn(entity, t) => {
+                let v = self.expr(entity);
+                // A player's body is its entity: its handle after its peer and id.
+                let handle = if entity.ty == Ty::Player {
+                    v[3].clone()
+                } else {
+                    v[0].clone()
+                };
+                let found = self.temp(ValTy::I32);
+                let thing: Vec<Local> = flat(Ty::Thing(*t))
+                    .into_iter()
+                    .map(|ty| self.temp(ty))
+                    .collect();
+                let mut results = vec![found];
+                results.extend(thing.iter().copied());
+                self.emit(Inst::Call {
+                    callee: Callee::Func(crate::thing_on_entry(*t)),
+                    args: vec![handle],
+                    results,
+                });
+                let vals: Vec<Operand> = thing.into_iter().map(Operand::Local).collect();
+                if Ty::Thing(*t).has_niche() {
+                    vals
+                } else {
+                    let mut out = vec![Operand::Local(found)];
+                    out.extend(vals);
+                    out
+                }
             }
             // A list is where it is and how many it holds.
             TK::Count(list) => {
