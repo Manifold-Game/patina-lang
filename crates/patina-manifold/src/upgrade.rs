@@ -389,6 +389,7 @@ impl Glue<'_> {
     /// an upgrade [O5], a predicted handler [P2], a motion's step [P4], or a
     /// function one of the mod's components offers for a trait, which the host
     /// runs for another mod's call [X3].
+    #[allow(clippy::too_many_arguments)]
     pub fn calls_export(
         &self,
         m: &mut Module,
@@ -396,6 +397,7 @@ impl Glue<'_> {
         predicted: &[(u64, String)],
         answering: &[(u64, String)],
         offered: &[(u64, String)],
+        failing: &std::collections::BTreeSet<String>,
         hooks: &[(u64, String)],
     ) -> Result<(), String> {
         let v = &self.resolved.version;
@@ -418,6 +420,10 @@ impl Glue<'_> {
         // One arm a function, and the call leaves at the arm that is its own: a
         // call from another mod does not pay for every function the mod has.
         let found = b.set(ValTy::I32, Expr::Op(i32c(1)));
+        // A function that can fail answers a failure with its length marked
+        // ([`crate::xcalls::FAILED_BIT`]): the reply says `failed` [crossmod-1].
+        // Only a mod that offers one carries the test.
+        let marked = (!failing.is_empty()).then(|| b.set(ValTy::I32, Expr::Op(i32c(0))));
         let entity = b.param(5);
         b.block_(|b| {
             for u in ups {
@@ -445,7 +451,17 @@ impl Glue<'_> {
                         &[ValTy::I32, ValTy::I32],
                     );
                     b.assign(out, Expr::Op(l(r[0])));
-                    b.assign(out_len, Expr::Op(l(r[1])));
+                    match marked.filter(|_| failing.contains(entry)) {
+                        Some(marked) => {
+                            let failed = b.bin32(BinOp::LtS, l(r[1]), i32c(0));
+                            b.assign(marked, Expr::Op(l(failed)));
+                            b.assign(
+                                out_len,
+                                Expr::Bin(BinOp::And, ValTy::I32, l(r[1]), i32c(i32::MAX)),
+                            );
+                        }
+                        None => b.assign(out_len, Expr::Op(l(r[1]))),
+                    }
                     b.emit(Inst::Br(1));
                 });
             }
@@ -506,6 +522,12 @@ impl Glue<'_> {
         // In one fixed place: the host reads it as the call returns.
         let rp = Self::answer_area(m, 16);
         let failed = b.un(UnOp::Eqz, ValTy::I32, l(found));
+        if let Some(marked) = marked {
+            b.assign(
+                failed,
+                Expr::Bin(BinOp::Or, ValTy::I32, l(failed), l(marked)),
+            );
+        }
         b.store(MemTy::U8, rp.clone(), 0, l(failed));
         b.store(MemTy::I32, rp.clone(), 4, l(out));
         b.store(MemTy::I32, rp.clone(), 8, l(out_len));

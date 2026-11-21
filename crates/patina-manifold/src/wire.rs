@@ -8,7 +8,9 @@
 //! bool one byte, an enum's case a varint (followed, for a case with values, by
 //! that case's values and no other's), text its length and bytes, a struct its
 //! fields in order, a place three floats, and an entity its handle and its lasting
-//! id as two varints.
+//! id as two varints. A list is postcard's sequence (its length, then each item) and
+//! a map a sequence of its entries in order, each its key then its value; each side
+//! builds its own rows from them [crossmod-1].
 //!
 //! Only what a `pub` trait's functions may take and give is here
 //! (`HostPrelude::crosses`), and what a component's event may carry besides
@@ -16,11 +18,12 @@
 //! checker refuses the rest where it is written.
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::frame::SLOT;
 use patina_ir::lower::flat;
-use patina_ir::{BinOp, Expr, Inst, Local, MemTy, UnOp, ValTy};
+use patina_ir::{BinOp, Expr, Inst, Local, MemTy, UnOp, ValTy, runtime};
 use patina_sema::{Repr, Ty};
 
-use crate::codec::{VARINT_WRITE, read_varint};
+use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
 
 fn advance(b: &mut FnBuilder, p: Local, by: i32) {
     b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(by)));
@@ -212,6 +215,28 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             put_varint(b, p, l(vals[*k]));
             *k += 1;
         }
+        // A list: its length, then each item; a map: its length, then each entry's
+        // key and value, in the order they were put in [crossmod-1].
+        Ty::List(item) => {
+            let (rows, n) = (vals[*k], vals[*k + 1]);
+            *k += 2;
+            let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+            put_varint(b, p, l(n64));
+            each_row(b, &[*item], rows, n, |b, parts| {
+                encode(b, *item, &parts[0], &mut 0, p);
+            });
+        }
+        Ty::Map(kv) => {
+            let (key, value) = (kv.0, kv.1);
+            let (rows, n) = (vals[*k], vals[*k + 1]);
+            *k += 2;
+            let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+            put_varint(b, p, l(n64));
+            each_row(b, &[key, value], rows, n, |b, parts| {
+                encode(b, key, &parts[0], &mut 0, p);
+                encode(b, value, &parts[1], &mut 0, p);
+            });
+        }
         Ty::Opt(t) if t.has_niche() => encode(b, *t, vals, k, p),
         // A byte saying whether it is there, then its value when it is [K2g].
         Ty::Opt(t) => {
@@ -329,6 +354,44 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             b.assign(outs[*k], Expr::Op(l(v)));
             *k += 1;
         }
+        // A list and a map into rows of this side's own [crossmod-1].
+        Ty::List(item) => {
+            let n = read_varint32(b, p);
+            let stride = row_width(&[*item]) as i32;
+            let bytes = b.bin32(BinOp::Mul, l(n), i32c(stride));
+            let rows = b.call_fn(runtime::ALLOC, vec![l(bytes), i32c(8)], &[ValTy::I32])[0];
+            fill_rows(b, &[*item], rows, n, p);
+            b.assign(outs[*k], Expr::Op(l(rows)));
+            b.assign(outs[*k + 1], Expr::Op(l(n)));
+            *k += 2;
+        }
+        Ty::Map(kv) => {
+            use patina_ir::maps::{CAP_AT, HEADER, INDEX_AT, LOW_AT, READ_AT, TABLE_AT};
+            let parts = [kv.0, kv.1];
+            let n = read_varint32(b, p);
+            let rows = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            let some = b.bin32(BinOp::Ne, l(n), i32c(0));
+            b.if_(l(some), |b| {
+                // Rows after their header, as a map nested in a value keeps them
+                // (`codec::decode_nested_map`): room for as many as there are, none
+                // read, none changed, no index yet.
+                let stride = row_width(&parts) as i32;
+                let bytes = b.bin32(BinOp::Mul, l(n), i32c(stride));
+                let size = b.bin32(BinOp::Add, l(bytes), i32c(HEADER));
+                let base = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+                b.store(MemTy::I32, l(base), CAP_AT, l(n));
+                b.store(MemTy::I32, l(base), READ_AT, i32c(0));
+                b.store(MemTy::I32, l(base), LOW_AT, i32c(0));
+                b.store(MemTy::I32, l(base), TABLE_AT, i32c(0));
+                b.store(MemTy::I64, l(base), INDEX_AT, i64c(0));
+                let first = b.bin32(BinOp::Add, l(base), i32c(HEADER));
+                b.assign(rows, Expr::Op(l(first)));
+                fill_rows(b, &parts, first, n, p);
+            });
+            b.assign(outs[*k], Expr::Op(l(rows)));
+            b.assign(outs[*k + 1], Expr::Op(l(n)));
+            *k += 2;
+        }
         Ty::Opt(t) if t.has_niche() => decode(b, *t, outs, k, p),
         Ty::Opt(t) => {
             let v = b.load(MemTy::U8, l(p), 0);
@@ -345,6 +408,135 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
         }
         other => *k += flat(other).len(),
     }
+}
+
+/// The bytes a value of `ty` takes on the wire: the fixed part, as [`room`] gives
+/// it, and, pushed to `extra`, locals holding what is known only when it runs (a
+/// text's length, a list's or a map's items, worked out by a loop) [crossmod-1].
+pub fn sized(
+    b: &mut FnBuilder,
+    ty: Ty,
+    vals: &[Local],
+    k: &mut usize,
+    extra: &mut Vec<Local>,
+) -> i32 {
+    match ty {
+        Ty::List(item) => {
+            let (rows, n) = (vals[*k], vals[*k + 1]);
+            *k += 2;
+            extra.push(rows_bytes(b, &[*item], rows, n));
+            5
+        }
+        Ty::Map(kv) => {
+            let (rows, n) = (vals[*k], vals[*k + 1]);
+            *k += 2;
+            extra.push(rows_bytes(b, &[kv.0, kv.1], rows, n));
+            5
+        }
+        Ty::Struct(s) => s
+            .fields
+            .iter()
+            .map(|(_, t)| sized(b, *t, vals, k, extra))
+            .sum(),
+        other => room(other, vals, k, extra),
+    }
+}
+
+/// How wide a row of `parts` is: each part's flat values, eight bytes each, as a
+/// list's item or a map's key and value are kept ([`patina_ir::lower::list_stride`],
+/// [`patina_ir::lower::map_stride`]; the checker keeps an entity, whose row is wider,
+/// out of what crosses in one).
+fn row_width(parts: &[Ty]) -> u32 {
+    parts.iter().map(|t| SLOT * flat(*t).len() as u32).sum()
+}
+
+fn mem_of(t: ValTy) -> MemTy {
+    match t {
+        ValTy::I32 => MemTy::I32,
+        // A flat value is never an `f32` (only a host call's argument is).
+        ValTy::F64 | ValTy::F32 => MemTy::F64,
+        ValTy::I64 => MemTy::I64,
+    }
+}
+
+/// For each of the `n` rows of `parts` at `rows`: each part's flat values read into
+/// locals of their own, handed to `f`.
+fn each_row(
+    b: &mut FnBuilder,
+    parts: &[Ty],
+    rows: Local,
+    n: Local,
+    mut f: impl FnMut(&mut FnBuilder, &[Vec<Local>]),
+) {
+    let stride = row_width(parts) as i32;
+    let row = b.set(ValTy::I32, Expr::Op(l(rows)));
+    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let mut at = 0;
+        let mut read = Vec::with_capacity(parts.len());
+        for part in parts {
+            let mut locals = Vec::new();
+            for t in flat(*part) {
+                locals.push(b.load(mem_of(t), l(row), at));
+                at += SLOT;
+            }
+            read.push(locals);
+        }
+        f(b, &read);
+        b.assign(row, Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+}
+
+/// Read `n` rows of `parts` from the wire at `p` into the rows at `rows`. A slot
+/// holding less than eight bytes is zeroed first, as a map's key is compared whole.
+fn fill_rows(b: &mut FnBuilder, parts: &[Ty], rows: Local, n: Local, p: Local) {
+    let stride = row_width(parts) as i32;
+    let row = b.set(ValTy::I32, Expr::Op(l(rows)));
+    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let mut at = 0;
+        for part in parts {
+            let types = flat(*part);
+            let outs: Vec<Local> = types.iter().map(|t| b.local(*t)).collect();
+            decode(b, *part, &outs, &mut 0, p);
+            for (t, v) in types.iter().zip(&outs) {
+                if *t != ValTy::I64 && *t != ValTy::F64 {
+                    b.store(MemTy::I64, l(row), at, i64c(0));
+                }
+                b.store(mem_of(*t), l(row), at, l(*v));
+                at += SLOT;
+            }
+        }
+        b.assign(row, Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+}
+
+/// The bytes `n` rows of `parts` take on the wire: each part's, worked out row by
+/// row ([`sized`]), and five for the count.
+fn rows_bytes(b: &mut FnBuilder, parts: &[Ty], rows: Local, n: Local) -> Local {
+    let size = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    each_row(b, parts, rows, n, |b, read| {
+        for (part, locals) in parts.iter().zip(read) {
+            let mut extra = Vec::new();
+            let fixed = sized(b, *part, locals, &mut 0, &mut extra);
+            b.assign(
+                size,
+                Expr::Bin(BinOp::Add, ValTy::I32, l(size), i32c(fixed)),
+            );
+            for x in extra {
+                b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(x)));
+            }
+        }
+    });
+    size
 }
 
 /// Each case's summed value, by its place among the case's values (`None`: the
@@ -479,6 +671,8 @@ pub fn spell(ty: Ty, prelude: &patina_sema::HostPrelude) -> String {
         },
         Ty::Host(h) => prelude.type_name(h.id),
         Ty::Opt(t) => format!("{}?", spell(*t, prelude)),
+        Ty::List(t) => format!("[{}]", spell(*t, prelude)),
+        Ty::Map(kv) => format!("[{}:{}]", spell(kv.0, prelude), spell(kv.1, prelude)),
         other => other.to_string(),
     }
 }

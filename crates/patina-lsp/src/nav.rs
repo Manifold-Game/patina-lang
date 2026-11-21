@@ -107,7 +107,7 @@ fn target<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<Target<'a>> {
                     if let ExprKind::Match { scrutinee, .. } = &e.kind
                         && matched.is_none_or(|(l, _)| e.range.len() < l)
                     {
-                        matched = Some((e.range.len(), scrutinee.ty));
+                        matched = Some((e.range.len(), crate::complete::arms_type(a, scrutinee)));
                     }
                 }
                 true
@@ -386,6 +386,11 @@ pub fn hover(
                 out.markdown.push_str(&doc);
             }
             origin(a, e.ty, version_of, &mut out.markdown);
+            // A dependency's function its mod marks `deprecated("…")` [X6].
+            if let ExprKind::RemoteCall { qualified, .. } = &e.kind {
+                let key = qualified.rsplit("::").next().unwrap_or(qualified);
+                deprecated_note(a, key, &mut out.markdown);
+            }
         }
         Some(Target::Name(tok)) => {
             out.range = tok.range;
@@ -398,6 +403,7 @@ pub fn hover(
             if let Some(m) = a.prelude.origins.get(&tok.text) {
                 from_mod(m, version_of, &mut out.markdown);
             }
+            deprecated_note(a, &tok.text, &mut out.markdown);
         }
         Some(Target::Case(ty, tok)) => {
             out.range = tok.range;
@@ -454,6 +460,18 @@ fn origin(
     };
     if let Some(m) = module {
         from_mod(&m, version_of, md);
+    }
+}
+
+/// "Deprecated: …", for what a dependency marks `deprecated("…")`: a type or
+/// component by its name, a member as `Component.member` [X6; crossmod-1 I].
+fn deprecated_note(a: &Analysis, key: &str, md: &mut String) {
+    if let Some(why) = a.prelude.deprecated.get(key) {
+        md.push_str("\n\n**Deprecated**");
+        if !why.is_empty() {
+            md.push_str(": ");
+            md.push_str(why);
+        }
     }
 }
 
@@ -524,7 +542,7 @@ fn expr_sig(
         } => {
             let c = &a.components[*component as usize];
             match c.fns.get(*func) {
-                Some(f) => (Some(fn_sig(c, f, &cx)), fn_doc(a, c, f)),
+                Some(f) => (Some(fn_sig(&a.prelude, c, f, &cx)), fn_doc(a, c, f)),
                 None => (None, None),
             }
         }
@@ -555,6 +573,12 @@ fn expr_sig(
         }
         // `soil.moisture`: a property of a block read as a type [B6; blocks-1].
         ExprKind::BlockOf { key, name, .. } => block_of_sig(a, key, name, e.ty),
+        // `block.stage`: the run's own block's property, and what its definition
+        // gives each value: light, looks, loot [B2; blocks E6].
+        ExprKind::BlockProp(i) => match comp.block.as_ref().and_then(|b| b.def.as_ref()) {
+            Some(def) => block_prop_sig(def, *i as usize, e.ty, &cx),
+            None => (None, None),
+        },
         ExprKind::TraitCall {
             trait_id, method, ..
         } => {
@@ -937,7 +961,12 @@ pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names) -> String {
     format!("{word} {}: {}", v.name, v.ty.name(cx))
 }
 
-pub(crate) fn fn_sig(c: &ComponentSig, f: &FnSig, cx: &dyn Names) -> String {
+pub(crate) fn fn_sig(
+    prelude: &patina_sema::HostPrelude,
+    c: &ComponentSig,
+    f: &FnSig,
+    cx: &dyn Names,
+) -> String {
     let last = f.params.len().wrapping_sub(1);
     let params: Vec<String> = f
         .params
@@ -946,7 +975,7 @@ pub(crate) fn fn_sig(c: &ComponentSig, f: &FnSig, cx: &dyn Names) -> String {
         .map(|(i, p)| match p.ty.item() {
             // Any number of values, written as they are declared: a list inside [C12].
             Some(item) if f.rest && i == last => format!("{}: ..{}", p.name, item.name(cx)),
-            _ => format!("{}: {}", p.name, p.ty.name(cx)),
+            _ => fn_param(prelude, p, format!("{}: {}", p.name, p.ty.name(cx))),
         })
         .collect();
     let mut s = format!(
@@ -1010,6 +1039,58 @@ pub(crate) fn block_of_sig(
     )
 }
 
+/// What `block.<name>` is, property `i` of the run's block's definition `def`: its
+/// type, its values, and each state and part of its model that switches on it, as
+/// the definition gives them [B2; blocks E6]:
+///
+/// ```text
+/// A property of `game:glowcap`, from 0 to 2 (glowcap.block.ron).
+///
+/// Per state:
+/// - `stage 0`: its own model
+/// - `stage 2`: light 10 `#40C0FF`, loot `game:glowcap`
+///
+/// 1 part of its model is drawn only on some of its values.
+/// ```
+pub(crate) fn block_prop_sig(
+    def: &patina_sema::blocks::BlockDef,
+    i: usize,
+    ty: Ty,
+    cx: &dyn Names,
+) -> (Option<String>, Option<String>) {
+    let Some(p) = def.properties.get(i) else {
+        return (None, None);
+    };
+    let sig = format!("block.{}: {}", p.name, ty.name(cx));
+    let values = match &p.kind {
+        patina_sema::blocks::PropKind::Int { min, max } => format!(", from {min} to {max}"),
+        patina_sema::blocks::PropKind::Bool => String::new(),
+        patina_sema::blocks::PropKind::Enum(cases) => format!(", one of {}", cases.join(", ")),
+    };
+    let mut doc = format!("A property of `{}`{values} ({}).", def.key, def.file_name());
+    let states: Vec<String> = def
+        .states
+        .iter()
+        .filter(|s| s.when.names(&p.name))
+        .map(|s| format!("- `{}`: {}", s.when.words(), s.changes()))
+        .collect();
+    if !states.is_empty() {
+        doc.push_str("\n\nPer state:\n");
+        doc.push_str(&states.join("\n"));
+    }
+    let parts = def.parts.iter().filter(|w| w.names(&p.name)).count();
+    if parts > 0 {
+        let (n, are) = match parts {
+            1 => ("1 part".to_string(), "is"),
+            n => (format!("{n} parts"), "are"),
+        };
+        doc.push_str(&format!(
+            "\n\n{n} of its model {are} drawn only on some of its values."
+        ));
+    }
+    (Some(sig), Some(doc))
+}
+
 /// A host parameter's default as the prelude writes it (`none`, `true`, `.chat`), when
 /// it has one: a call may leave the parameter out [blocks-1: `by: Player? = none`,
 /// `drops: bool = true`].
@@ -1017,21 +1098,72 @@ pub(crate) fn default_text(
     prelude: &patina_sema::HostPrelude,
     p: &patina_sema::prelude::ParamSig,
 ) -> Option<String> {
+    const_text(prelude, p.default.as_ref()?, p.ty)
+}
+
+/// A default as code writes it (`""`, `0s`, `@base:stone`, `.chat`): a host
+/// parameter's, and a mod's own function's, which a call may leave out
+/// [base-lib-3: `group named: string = ""`, `for lasting: time = 0s`].
+pub(crate) fn const_text(
+    prelude: &patina_sema::HostPrelude,
+    c: &patina_sema::items::Const,
+    ty: Ty,
+) -> Option<String> {
     use patina_sema::items::Const;
-    Some(match p.default.as_ref()? {
+    let ty = match ty {
+        Ty::Opt(t) => *t,
+        t => t,
+    };
+    Some(match c {
         Const::None => "none".into(),
         Const::Bool(b) => b.to_string(),
         Const::Int(i) => i.to_string(),
+        Const::Str(s) => format!("{s:?}"),
+        Const::Asset(k) => format!("@{k}"),
+        Const::Float(bits) => {
+            let x = f64::from_bits(*bits);
+            let (x, unit) = match ty {
+                Ty::Time => (x, "s"),
+                Ty::Distance => (x, "m"),
+                Ty::Speed => (x, "m/s"),
+                Ty::Angle => (x.to_degrees(), "deg"),
+                Ty::Float => (x, ""),
+                _ => return None,
+            };
+            if unit.is_empty() && x.fract() == 0.0 && x.is_finite() {
+                format!("{x:.1}")
+            } else {
+                format!("{x}{unit}")
+            }
+        }
         Const::Enum(e, c) => format!(
             ".{}",
             prelude.enums.get(*e as usize)?.cases.get(*c as usize)?
         ),
-        Const::Case(c) => match p.ty {
+        Const::Case(c) => match ty {
             Ty::Payload(pl) => format!(".{}", pl.cases.get(*c as usize)?.0),
             _ => return None,
         },
+        Const::Empty => "[:]".into(),
         _ => return None,
     })
+}
+
+/// A mod's own function's parameter as a signature writes it, its default when it
+/// has one (`group named: string = ""` reads `named: string = ""`).
+pub(crate) fn fn_param(
+    prelude: &patina_sema::HostPrelude,
+    p: &patina_sema::items::HandlerParam,
+    text: String,
+) -> String {
+    match p
+        .default
+        .as_ref()
+        .and_then(|d| const_text(prelude, d, p.ty))
+    {
+        Some(d) => format!("{text} = {d}"),
+        None => text,
+    }
 }
 
 /// A host parameter as a signature writes it: `by: Player? = none`.
@@ -1074,6 +1206,11 @@ pub(crate) fn host_sig(
             }
             if let Some(e) = m.fails {
                 s.push_str(&format!(" fails {}", e.name(cx)));
+            }
+            // A fill is only waited, as a function that waits is marked [M2;
+            // world-fill].
+            if m.target.as_deref() == Some(patina_sema::check::WORLD_FILL) {
+                s.push_str("  // waits: `wait world.fill(…)`");
             }
             s
         }
@@ -1195,7 +1332,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             .iter()
             .find(|f| written(f) && f.name_range == tok.range)
         {
-            return Some((fn_sig(c, f, &cx), fn_doc(a, c, f)));
+            return Some((fn_sig(&a.prelude, c, f, &cx), fn_doc(a, c, f)));
         }
         if let Some(e) = c.events.iter().find(|e| e.name_range == tok.range) {
             return Some((event_sig(e, &cx), member_doc(a, rel, e.name_range)));

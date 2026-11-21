@@ -158,6 +158,9 @@ struct Parser {
     /// The head of a `wait first` arm, or a match arm's `where`, is being read:
     /// `name =>` there is the arm, not a closure.
     arm_head: bool,
+    /// A `deprecated("…")` read before an item or a member: the node that starts next
+    /// starts before it [X6; crossmod-1 I].
+    marked: Option<crate::tree::Checkpoint>,
 }
 
 /// The brackets the parser is waiting to close, set aside while it reads a `{ … }`.
@@ -183,6 +186,7 @@ impl Parser {
             quiet_line: false,
             piece,
             arm_head: false,
+            marked: None,
         }
     }
 
@@ -417,7 +421,34 @@ impl Parser {
 
     fn start(&mut self, kind: K) {
         self.flush_trivia();
-        self.builder.start(kind);
+        match self.marked.take() {
+            Some(cp) => self.builder.start_at(cp, kind),
+            None => self.builder.start(kind),
+        }
+    }
+
+    /// `deprecated("why")` before an item or a member, on its line or the one before
+    /// [X6; crossmod-1 I]: read into the node of what it marks, which starts next.
+    fn deprecation(&mut self) {
+        if !(self.at("deprecated") && self.peek_nth(1).is_some_and(|t| t.text == "(")) {
+            return;
+        }
+        let cp = self.checkpoint();
+        self.bump();
+        self.bump();
+        if self.at_kind(K::Str) {
+            self.bump();
+        } else if !self.at(")") {
+            let found = self.found();
+            self.error_here(format!(
+                "expected why it is deprecated, as a string, found {found}"
+            ));
+        }
+        self.expect(")");
+        while self.at_newline() {
+            self.bump();
+        }
+        self.marked = Some(cp);
     }
 
     fn finish(&mut self) {
@@ -701,10 +732,12 @@ impl Parser {
 
     fn file(&mut self) {
         loop {
+            self.marked = None;
             self.skip_newlines();
             if self.at_eof() {
                 return;
             }
+            self.deprecation();
             let modified = |p: &mut Self, word: &str| {
                 p.at(word)
                     || ((p.at("pub") || p.at("client"))
@@ -990,6 +1023,12 @@ impl Parser {
     }
 
     fn member(&mut self) {
+        self.deprecation();
+        self.member_marked();
+        self.marked = None;
+    }
+
+    fn member_marked(&mut self) {
         if ((self.at("sync") || self.at("var")) && !self.sync_event_ahead()) || self.pub_var_ahead()
         {
             self.var_member();
@@ -1705,6 +1744,16 @@ impl Parser {
             }
             self.expect("=");
             self.expr();
+            self.finish();
+        } else if self.at("mod")
+            && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident)
+            && self.peek_nth(2).is_some_and(|t| t.text == "{")
+        {
+            // `if mod beltworks { … }`: runs when the optional dependency is loaded
+            // [X5; crossmod-1 O]. `mod` is no keyword: anywhere else it is a name.
+            self.start(K::IfMod);
+            self.bump();
+            self.bump();
             self.finish();
         } else {
             self.expr();

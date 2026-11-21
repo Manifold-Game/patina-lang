@@ -72,6 +72,8 @@ fn assets() -> Assets {
         needs_comma: false,
         settings: Vec::new(),
         traits: vec!["manifold:usable".into()],
+        states: Vec::new(),
+        parts: Vec::new(),
     });
     a
 }
@@ -307,6 +309,8 @@ fn a_belt_freezes_and_thaws_by_itself() {
         needs_comma: false,
         settings: Vec::new(),
         traits: Vec::new(),
+        states: Vec::new(),
+        parts: Vec::new(),
     });
     let checked = check_with(BELT, &a);
     let errors: Vec<_> = checked

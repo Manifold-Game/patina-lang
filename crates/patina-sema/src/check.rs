@@ -137,6 +137,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         drag_refused: false,
         ticks_ok: false,
         loot_at: None,
+        fill_at: None,
         start_args: false,
         brush_fix: None,
     };
@@ -531,6 +532,9 @@ struct Cx<'a> {
     /// A `for` loop's list being checked, where `Loot.roll(…)` may stand [B7;
     /// blocks-1b].
     loot_at: Option<TextRange>,
+    /// A `wait`'s operand being checked, where `world.fill(…)` may stand [B6;
+    /// world-fill].
+    fill_at: Option<TextRange>,
     /// Checking a started call's arguments, which the run works out before the
     /// task starts (`start ring(count_ropes())`).
     start_args: bool,
@@ -870,9 +874,19 @@ struct HostFn {
 pub const REQUEST_SEND: &str = "guest:client.request";
 /// `Loot.roll(table)`'s target: a loop's list, given the call's place [B7; blocks-1b].
 pub const LOOT_ROLL: &str = "guest:loot.roll";
+/// `world.fill(area, with:)`'s target: only waited [B6; world-fill].
+pub const WORLD_FILL: &str = "guest:world.fill";
 
 /// The targets of `open_screen` in the prelude start so [C5; items-screens-1].
 pub const SCREEN_OPEN: &str = "guest:screen.open";
+
+/// Whether `member` is a host call the checker takes as a form of its own:
+/// `requests.send`, `Loot.roll`, `world.fill` and `open_screen`.
+fn is_host_form(member: &crate::prelude::HostMember) -> bool {
+    member.target.as_deref().is_some_and(|t| {
+        t == REQUEST_SEND || t == LOOT_ROLL || t == WORLD_FILL || t.starts_with(SCREEN_OPEN)
+    })
+}
 
 /// What a screen is about, as the call that opens it passes it after its arguments:
 /// the place of its document's subject in this list [C5; items-screens-1].
@@ -1676,7 +1690,9 @@ impl Cx<'_> {
                     {
                         ends = true
                     }
-                    ExprKind::RemoteCall { fails, .. } if fails.is_some() || !vars.is_empty() => {
+                    ExprKind::RemoteCall { fails, .. } | ExprKind::TraitCall { fails, .. }
+                        if fails.is_some() || !vars.is_empty() =>
+                    {
                         ends = true
                     }
                     ExprKind::TraitCall { .. } | ExprKind::Start { .. } if !vars.is_empty() => {
@@ -2283,6 +2299,9 @@ impl Cx<'_> {
         if let Some((name, value)) = i.let_binding() {
             return self.if_let_stmt(i, name, value, range);
         }
+        if let Some(m) = i.if_mod() {
+            return self.if_mod_stmt(i, m, range);
+        }
         let cond = match i.cond() {
             Some(c) => self.expr(c, Some(Ty::Bool)),
             None => error_expr(range),
@@ -2292,6 +2311,68 @@ impl Cx<'_> {
         let otherwise = self.else_stmts(i.else_branch());
         Stmt::If {
             cond,
+            then,
+            otherwise,
+            range,
+        }
+    }
+
+    /// `if mod beltworks { … } else { … }` [X5; crossmod-1 O]: its block uses the
+    /// optional dependency's names, which exist nowhere else
+    /// ([`crate::interface::optional_uses`]). Whether the mod is loaded is the
+    /// engine's to say, which it can't yet (crossmod-1's E2): the blocks are checked
+    /// and the build stops at the `if mod` (P0624). A required dependency is always
+    /// there: its block always runs (P0623).
+    fn if_mod_stmt(&mut self, i: ast::IfStmt<'_>, m: &SyntaxToken, range: TextRange) -> Stmt {
+        let prelude = self.cx.prelude;
+        let dep = prelude
+            .deps
+            .iter()
+            .find(|d| **d == m.text || d.replace('-', "_") == m.text)
+            .cloned();
+        let always = match dep {
+            None => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0622",
+                        m.range,
+                        format!("`{}` isn't a dependency of this mod", m.text),
+                    )
+                    .help("`if mod` names an optional dependency: list it under `[deps]` in `mod.toml` with `optional = true`")
+                }));
+                false
+            }
+            Some(d) if !prelude.optional.contains(&d) => {
+                self.report(diag(|| {
+                    Diagnostic::warning(
+                        "P0623",
+                        m.range,
+                        format!("`{d}` is a required dependency, so it is always loaded and the block always runs"),
+                    )
+                    .help(format!("mark it `optional = true` under `[deps]`, or take the block out of `if mod {}`", m.text))
+                }));
+                true
+            }
+            Some(d) => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0624",
+                        m.range,
+                        format!("whether `{d}` is loaded can't be asked in this compiler yet, so `if mod` can't run"),
+                    )
+                    .help("the engine doesn't say yet whether a mod is loaded: until it does, depend on the mod without `optional`")
+                }));
+                false
+            }
+        };
+        let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
+        let otherwise = self.else_stmts(i.else_branch());
+        Stmt::If {
+            cond: Expr {
+                kind: ExprKind::Bool(always),
+                ty: Ty::Bool,
+                range: m.range,
+            },
             then,
             otherwise,
             range,
@@ -3182,7 +3263,7 @@ impl Cx<'_> {
             AK::Binary { lhs, op, rhs } => self.or_else(lhs, op, rhs, range),
             AK::OrExit { lhs, op, exit } => self.or_exit(lhs, op, exit, range),
             AK::DotCase(name) => self.dot_case(name, expected, range),
-            AK::Wait(w) => self.wait(w, expected, range, how.statement),
+            AK::Wait(w) => self.wait(w, expected, range, how.statement, how.handled),
             AK::Start(inner) => self.start(inner, range),
             // `var out: [Quest] = []`: a list a run builds starts empty [rung 13].
             AK::List(items) if items.is_empty() && matches!(expected, Some(Ty::List(_))) => Expr {
@@ -4003,7 +4084,9 @@ impl Cx<'_> {
     /// asking it for more than it holds ends the run at the line (Q1).
     fn fails_of(&self, e: &Expr) -> Option<Ty> {
         match &e.kind {
-            ExprKind::Call { fails, .. } | ExprKind::RemoteCall { fails, .. } => *fails,
+            ExprKind::Call { fails, .. }
+            | ExprKind::RemoteCall { fails, .. }
+            | ExprKind::TraitCall { fails, .. } => *fails,
             ExprKind::HostCall { binding, .. } => {
                 self.cx.prelude.binding(*binding).and_then(|m| m.fails)
             }
@@ -4011,6 +4094,9 @@ impl Cx<'_> {
                 op: AmountOp::Split,
                 ..
             } => self.cx.prelude.host_ty("AmountError"),
+            ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)) => {
+                self.cx.prelude.ty("FillError")
+            }
             _ => None,
         }
     }
@@ -5083,7 +5169,8 @@ impl Cx<'_> {
             Over::Values(p) => Some(p.name.clone()),
             Over::Entity | Over::Bool | Over::Plain => None,
         }
-        .filter(|name| self.cx.prelude.is_foreign(name));
+        // An area may gain shapes later, as cases of its own [world-fill].
+        .filter(|name| self.cx.prelude.is_foreign(name) || name == "Area");
         if let (false, Over::Entity | Over::Plain) = (has_else || inner_all, over) {
             let text = subject.0;
             let any = match subject.1 {
@@ -5101,15 +5188,17 @@ impl Cx<'_> {
                 )
             }));
         } else if let (false, Some(name)) = (has_else || inner_all, theirs) {
-            let owner = self.cx.prelude.mod_of(&name).to_string();
+            let said = match name.as_str() {
+                "Area" => "an `Area` may gain shapes later, each a case of its own: this match needs `else`.".to_string(),
+                _ => format!(
+                    "`{name}` belongs to `{}`, which may add a case later: this match needs `else`.",
+                    self.cx.prelude.mod_of(&name)
+                ),
+            };
             self.report(diag(|| {
                 add_else(
-                    Diagnostic::error(
-                        "P0715",
-                        range,
-                        format!("`{name}` belongs to `{owner}`, which may add a case later: this match needs `else`."),
-                    )
-                    .help("`else => {}` says the rest do nothing"),
+                    Diagnostic::error("P0715", range, said)
+                        .help("`else => {}` says the rest do nothing"),
                 )
             }));
         } else if !has_else {
@@ -5554,7 +5643,7 @@ impl Cx<'_> {
                 self.rung13_member(m, n, receiver, call, range)
             }
             // Each in a function of its own (call K).
-            MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range),
+            MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range, how),
             MemberOf::ThingEntity => thing_entity(receiver, range),
             MemberOf::OfThingEntity(member) => {
                 self.of_thing_entity(receiver, member, n, call, range)
@@ -5588,24 +5677,11 @@ impl Cx<'_> {
         let Some(args) = call.filter(|_| member.kind == MemberKind::Fn) else {
             return self.host_value(receiver, member, n, call, range);
         };
-        // `requests.send(AuctionHouse.buy, …)`: its values are the request's
-        // [A7, P6; items-screens-1].
-        if member.target.as_deref() == Some(REQUEST_SEND) {
-            return self.request_send(receiver, member, n, args, range, how);
-        }
-        // `Loot.roll(@game:bloom_pick)`: a loop's list, given the call's place
-        // [B7; blocks-1b].
-        if member.target.as_deref() == Some(LOOT_ROLL) {
-            return self.loot_roll(receiver, member, n, args, range, how);
-        }
-        // `player.open_screen(@game:auction, on: house)`: what the screen is about
-        // [C5; items-screens-1].
-        if member
-            .target
-            .as_deref()
-            .is_some_and(|t| t.starts_with(SCREEN_OPEN))
-        {
-            return self.screen_open(receiver, member, n, args, range, how);
+        // The host calls checked as forms of their own go through one call site, out
+        // of line: each `return` here holds a value in this frame, a level of every
+        // nested host call (call K; batch K).
+        if is_host_form(&member) {
+            return self.host_form(receiver, member, n, args, range, how);
         }
         // A level of every nested call of a host function: across its arguments it
         // holds one box and their list; before and after them is out of line.
@@ -5618,6 +5694,60 @@ impl Cx<'_> {
             label_key(&mut checked);
         }
         self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// A host call checked as a form of its own ([`is_host_form`]).
+    #[inline(never)]
+    fn host_form(
+        &mut self,
+        receiver: Box<Expr>,
+        member: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        match member.target.as_deref() {
+            // `requests.send(AuctionHouse.buy, …)`: its values are the request's
+            // [A7, P6; items-screens-1].
+            Some(REQUEST_SEND) => self.request_send(receiver, member, n, args, range, how),
+            // `Loot.roll(@game:bloom_pick)`: a loop's list, given the call's place
+            // [B7; blocks-1b].
+            Some(LOOT_ROLL) => self.loot_roll(receiver, member, n, args, range, how),
+            // `world.fill(…)` takes ticks: only waited [B6; world-fill]. Waited, it is
+            // a host call as any other.
+            Some(WORLD_FILL) => {
+                if self.fill_at.take() != Some(range) {
+                    return self.fill_not_waited(args, range);
+                }
+                let Some(f) = self.host_fn_head(member, args) else {
+                    return error_expr(range);
+                };
+                let checked = self.args_with(&f.member.name, &f.params, &f.defaults, args, range);
+                self.host_fn_end(receiver, f, checked, n, range, how)
+            }
+            // `player.open_screen(@game:auction, on: house)`: what the screen is about
+            // [C5; items-screens-1].
+            _ => self.screen_open(receiver, member, n, args, range, how),
+        }
+    }
+
+    /// `world.fill(…)` called without `wait` (P0824), its arguments checked alone. Out
+    /// of line: [`Self::host_member`] is a level of every nested host call, and the
+    /// diagnostic held there took nested calls on a value past the 1 MiB stack
+    /// (call K; batch K).
+    #[inline(never)]
+    fn fill_not_waited(&mut self, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0824",
+                range,
+                "a fill takes ticks: it is waited for, and gives how many cells changed",
+            )
+            .help("write `wait world.fill(area, with: @base:stone) ?? 0`")
+        }));
+        self.args_alone(Some(args));
+        error_expr(range)
     }
 
     /// Words client code draws in the world, where the engine's label takes only
@@ -5679,6 +5809,15 @@ impl Cx<'_> {
         how: How,
     ) -> Expr {
         let member = f.member;
+        // A team's members change only in a team kind's code [M6; client-team]: here,
+        // after the arguments, not in `host_member`, whose frame is a level of every
+        // nested host call (batch K's review_depth; batch L).
+        if matches!(
+            member.target.as_deref(),
+            Some("Team.join" | "Team.leave" | "Team.disband")
+        ) {
+            self.team_change(&member.name, n.range);
+        }
         let fails = member.fails.is_some();
         let e = self.host_call_of(receiver, member, checked, n.range, range);
         // A host function that can fail is handled as a mod's is [A1].
@@ -5709,22 +5848,31 @@ impl Cx<'_> {
         mi: usize,
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
+        how: How,
     ) -> Expr {
         let tr = &self.cx.prelude.traits[t as usize];
         let f = tr.fns[mi].clone();
         let name = format!("{}.{}", tr.name, f.name);
         let args = self.args(&f.name, &f.params, call.unwrap_or(&[]), range);
-        Expr {
+        // On a thing, a failure crosses as its error's value (crossmod-1), and is
+        // handled as a mod's own call's is (P0703).
+        let fails = f.fails.filter(|_| matches!(thing.ty, Ty::Thing(_)));
+        let e = Expr {
             kind: ExprKind::TraitCall {
                 thing,
                 trait_id: t,
                 method: mi,
                 name,
                 args,
+                fails,
             },
             ty: f.ret,
             range,
+        };
+        if fails.is_some() && !how.handled {
+            self.unhandled(&e, &f.name);
         }
+        e
     }
 
     /// `world.all(What)`, `world.all(What, within: distance, of: place)`: what is
@@ -7462,7 +7610,9 @@ impl Cx<'_> {
         if let Ty::Map(_) = receiver.ty {
             return MemberOf::Map;
         }
-        // A component of the world itself: `world.Waves` [M1].
+        // A component of the world itself: `world.Waves` [M1], the mod's own or a
+        // dependency's (`world.Mail`, base-items'), whose calls go through the host
+        // to the world's carrier [base-lib-3].
         if !called
             && self
                 .cx
@@ -7473,7 +7623,7 @@ impl Cx<'_> {
                 .cx
                 .components
                 .iter()
-                .position(|c| c.name == n.text && c.is_component() && c.foreign.is_none())
+                .position(|c| c.name == n.text && c.is_component())
         {
             return MemberOf::WorldComponent(ci as u16);
         }
@@ -8260,6 +8410,25 @@ impl Cx<'_> {
         // handle's drag that names no setting.
         if self.component.is_editor() && self.editor_call_refused(&receiver, &member, &args, at) {
             return error_expr(range);
+        }
+        // The host is given a struct, by its type's name; a trait value (a generic
+        // function's parameter) isn't passed to it [X3].
+        for a in &args {
+            if let Ty::Trait(t) = a.ty
+                && !matches!(a.kind, ExprKind::ToTrait { .. })
+            {
+                let tn = self.cx.prelude.trait_name(t);
+                let fname = member.name.clone();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0423",
+                        a.range,
+                        format!("`{fname}` takes a struct that offers `{tn}`, not a `{tn}` value"),
+                    )
+                    .help("pass the struct itself, where its type is known")
+                }));
+                return error_expr(range);
+            }
         }
         let missing = self.missing(&member, at);
         Expr {
@@ -9081,11 +9250,35 @@ impl Cx<'_> {
                         qualified: f.qualified.clone(),
                         args: Vec::new(),
                         fails: None,
+                        waits: None,
                     },
                     ty: f.ret,
                     range,
                 };
             }
+        }
+        // A dependency's function that waits, started: it would run alongside with
+        // nothing to wait on it, which a call through the host can't do yet
+        // (crossmod-1 W). Said once, at the call.
+        if let Some(module) = self.cx.components[ci as usize].foreign.clone()
+            && call.is_some()
+            && how.started
+            && self.cx.components[ci as usize]
+                .func(&n.text)
+                .is_some_and(|(_, f)| f.waits)
+        {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0215",
+                    n.range,
+                    format!(
+                        "`{}` is `{module}`'s, and starting another mod's function that waits isn't built in this compiler yet",
+                        n.text
+                    ),
+                )
+                .help("call it where this code may wait: the caller waits with it")
+            }));
+            return error_expr(range);
         }
         let x = self.component_call(ci, n, call, range, how);
         let ExprKind::Call {
@@ -9099,7 +9292,11 @@ impl Cx<'_> {
         else {
             return x;
         };
-        if waits.is_some() {
+        // A dependency's function that waits: the caller waits with it as one task
+        // (`call-waiting`) [X4, M3; crossmod-1 W]. The mod's own, on another
+        // entity, isn't built.
+        let foreign = self.cx.components[ci as usize].foreign.is_some();
+        if waits.is_some() && !foreign {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0804",
@@ -9140,6 +9337,15 @@ impl Cx<'_> {
                 )
             }));
         }
+        // One its mod marks `deprecated("…")`: it works, and goes in the mod's next
+        // major version [X6; crossmod-1 I].
+        if let Some(module) = self.cx.components[ci as usize].foreign.clone() {
+            let c = self.cx.components[ci as usize].name.clone();
+            if let Some(why) = self.cx.prelude.deprecated.get(&format!("{c}.{}", n.text)) {
+                let why = why.clone();
+                self.report(diag(|| deprecated_use(n.range, &n.text, &module, &why)));
+            }
+        }
         Expr {
             kind: ExprKind::RemoteCall {
                 entity: receiver,
@@ -9148,6 +9354,7 @@ impl Cx<'_> {
                 qualified,
                 args,
                 fails,
+                waits: waits.filter(|_| foreign),
             },
             ty: x.ty,
             range,
@@ -9581,7 +9788,7 @@ impl Cx<'_> {
         } else {
             None
         };
-        let e = Expr {
+        let mut e = Expr {
             kind: ExprKind::Call {
                 component: t.component,
                 func: t.func,
@@ -9593,6 +9800,9 @@ impl Cx<'_> {
             ty: t.ret,
             range,
         };
+        // Given a struct for each trait parameter, a generic function's call is a
+        // call of its copy for those structs [X3; generics per type].
+        crate::instances::instantiate_call(self.cx.components, &mut e);
         // A started call's failure is `start`'s to refuse (P0812): it has nowhere
         // to go, so no handling would help.
         if !how.handled && !how.started {
@@ -9780,8 +9990,9 @@ impl Cx<'_> {
         // type) [X3]: the value is checked with no type wanted of it.
         let offered = matches!(want, Ty::Trait(_));
         let e = Box::new(self.expr(v, Some(want).filter(|_| !offered)));
+        // Nothing more is held here: this is a level of every nested call (call K).
         match want {
-            Ty::Trait(t) => self.trait_arg(e, t, want, fname, pname, out),
+            Ty::Trait(t) => self.trait_arg(e, t, want, (fname, pname, v), out),
             _ => self.arg_fits(e, want, fname, pname, out, v),
         }
     }
@@ -9876,16 +10087,48 @@ impl Cx<'_> {
         Some(v)
     }
 
-    /// A struct passed where the trait `t` is wanted.
+    /// A struct passed where the trait `t` is wanted: the function, the parameter,
+    /// and the argument as written.
     fn trait_arg(
         &mut self,
         e: Box<Expr>,
         t: u16,
         want: Ty,
-        fname: &str,
-        pname: &str,
+        (fname, pname, v): (&str, &str, ast::Expr<'_>),
         out: &mut Vec<Expr>,
     ) {
+        // A value of the trait itself (a generic function's parameter) is passed on
+        // as it is: the mod's own function called is generic too, and a copy passes
+        // it the struct [X3; generics per type]. The host takes only a struct
+        // ([`Self::host_call_of`]).
+        if e.ty == Ty::Trait(t) {
+            return out.push(*e);
+        }
+        // A unique struct isn't held as a trait: a trait parameter takes nothing to
+        // hand on, so the struct would vanish in the function (each copy of it reads
+        // its parameter), or be copied as a trait value's bytes [A6, X3; unique into
+        // generics].
+        if e.ty.is_unique()
+            && let Ty::Struct(s) = e.ty
+            && self.cx.prelude.offers(e.ty, t)
+        {
+            let tn = self.cx.prelude.trait_name(t);
+            let sn = s.name.clone();
+            let written = v.0.text().trim().to_string();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0729",
+                    e.range,
+                    format!(
+                        "`{written}` is unique, and `{fname}`'s `{pname}` is a `{tn}`: a trait parameter takes no value to hand on"
+                    ),
+                )
+                .help(format!(
+                    "call what you need on `{written}` itself, or give `{fname}` a `{sn}` parameter, which takes it and hands it on"
+                ))
+            }));
+            return out.push(error_expr(e.range));
+        }
         if !e.ty.is_error() && !self.cx.prelude.offers(e.ty, t) {
             let tn = self.cx.prelude.trait_name(t);
             let what = self.a(e.ty);
@@ -11488,6 +11731,7 @@ impl Cx<'_> {
     fn host_precheck(&mut self, member: &crate::prelude::HostMember, args: &[ast::Arg<'_>]) {
         match member.target.as_deref() {
             Some("guest:block.near") => self.near_within(args),
+            Some(t @ ("guest:input.held" | "guest:input.value")) => self.input_action(t, args),
             Some(t @ ("guest:world.set_block" | "guest:world.break_block"))
                 if self.component.is_brush() =>
             {
@@ -11534,6 +11778,70 @@ impl Cx<'_> {
                 self.drag_refused = true;
             }
             _ => {}
+        }
+    }
+
+    /// `team.join(p)`, `team.leave(p)` and `team.disband()` [M6; client-team]:
+    /// membership is the team's own state, so only its components change it: the
+    /// code of a component that is a team kind, its key declared in the mod's
+    /// `data/team_kinds/` (P0871).
+    #[inline(never)]
+    fn team_change(&mut self, name: &str, at: TextRange) {
+        let prelude = self.cx.prelude;
+        let key = format!(
+            "{}:{}",
+            prelude.key_ns(&prelude.module),
+            crate::predict::snake(&self.component.name)
+        );
+        if self.component.is_component() && self.cx.assets.has(&key, "team_kind") {
+            return;
+        }
+        let comp = self.component.name.clone();
+        let name = name.to_string();
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0871",
+                at,
+                format!(
+                    "`{name}` changes a team's members, which only a team kind's component does, and `{comp}` isn't one"
+                ),
+            )
+            .help(format!(
+                "declare `{key}` in `data/team_kinds/` to make `{comp}` a kind of team, or have that kind's component do it"
+            ))
+        }));
+    }
+
+    /// `input.held(@a)` and `input.value(@a)` [P1, D5; client-team]: a Local action is
+    /// client code's alone (P0514), and a button has no value to read (P0515). An
+    /// action whose declaration says neither is let through.
+    fn input_action(&mut self, target: &str, args: &[ast::Arg<'_>]) {
+        let Some((key, at)) = args
+            .first()
+            .and_then(|a| a.value())
+            .and_then(|v| match v.kind() {
+                AK::Literal(t) if t.kind == SyntaxKind::Asset => {
+                    Some((t.text.trim_start_matches('@').to_string(), t.range))
+                }
+                _ => None,
+            })
+        else {
+            return;
+        };
+        let value = target == "guest:input.value";
+        if self.component.client.is_none() && self.cx.assets.has(&key, "action_local") {
+            let what = if value { "input.value" } else { "input.held" };
+            self.report(diag(|| crate::items::local_action(at, &key, what)));
+        }
+        if value && self.cx.assets.has(&key, "action_button") {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0515",
+                    at,
+                    format!("`@{key}` is a button: it has no value, only whether it is held"),
+                )
+                .help(format!("write `input.held(@{key})`; `value` reads an axis"))
+            }));
         }
     }
 
@@ -12794,9 +13102,21 @@ impl Cx<'_> {
         expected: Option<Ty>,
         range: TextRange,
         statement: bool,
+        handled: bool,
     ) -> Expr {
         let at = w.keyword().map_or(range, |k| k.range);
         self.may_wait(at, "`wait` pauses here");
+        // `wait world.fill(area, with: @kind)`: the count it changed, or its failure
+        // [B6; world-fill].
+        if let ast::WaitKind::For(Some(e)) = w.kind()
+            && let AK::Call {
+                callee: Some(callee),
+                ..
+            } = e.kind()
+            && matches!(callee.kind(), AK::Field { name: Some(n), .. } if n.text == "fill")
+        {
+            return self.fill_wait(e, w, range, handled);
+        }
         // `wait mover.arrived`: an event, its values given back [T6; I4c].
         if let ast::WaitKind::For(Some(e)) = w.kind()
             && let Some(found) = self.event_ref(e)
@@ -13102,6 +13422,54 @@ impl Cx<'_> {
         Some(Ok((w, gives)))
     }
 
+    /// `wait world.fill(area, with: @kind)` [B6; world-fill]: the call checked where
+    /// it may stand, handled when the wait is. Its failure must be handled (P0703).
+    /// Out of line, so `wait`'s frame stays small (call K).
+    #[inline(never)]
+    fn fill_wait(
+        &mut self,
+        e: ast::Expr<'_>,
+        w: ast::WaitExpr<'_>,
+        range: TextRange,
+        handled: bool,
+    ) -> Expr {
+        self.fill_at = Some(e.range());
+        self.handling = true;
+        let call = self.expr(e, None);
+        self.handling = false;
+        self.fill_at = None;
+        let fills = matches!(&call.kind, ExprKind::HostCall { binding, .. }
+            if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
+                == Some(WORLD_FILL));
+        if !fills {
+            // Some other `fill`: a time is wanted, as for any `wait`.
+            if !call.ty.is_error() {
+                let what = self.a(call.ty);
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0808",
+                        call.range,
+                        format!("`wait` takes a time, but this is {what}"),
+                    )
+                    .help("wait for a time (`wait 7s`), a condition (`wait until done`) or the first of several (`wait first { … }`)")
+                }));
+            }
+            return error_expr(range);
+        }
+        let out = Expr {
+            kind: ExprKind::Wait(Box::new(Wait {
+                kind: WaitKind::Fill(Box::new(call)),
+                site: Self::site_text(w.syntax()),
+            })),
+            ty: Ty::Int,
+            range,
+        };
+        if !handled {
+            self.unhandled(&out, "world.fill");
+        }
+        out
+    }
+
     /// `wait e`, perhaps `at_most: t`: what the event gives, optional when it may not
     /// come (an entity value that can go away, or a time limit), `bool` for an event
     /// with no values [T6; I4c].
@@ -13165,6 +13533,17 @@ impl Cx<'_> {
         match (&x.kind, x.ty) {
             (_, Ty::Time) => Trigger::Time(x),
             (ExprKind::Call { waits: Some(_), .. }, _) => Trigger::Call(x),
+            // Another mod's function that waits answers on a signal of its own task,
+            // which a race doesn't wait on yet [crossmod-1 W].
+            (ExprKind::RemoteCall { waits: Some(_), .. }, _) => {
+                self.report(diag(|| Diagnostic::error(
+                    "P0809",
+                    x.range,
+                    "another mod's function that waits can't be an arm of `wait first` in this compiler yet",
+                )
+                .help("call it before or after the race: the caller waits with it")));
+                Trigger::Time(error_expr(x.range))
+            }
             (_, Ty::Error) => Trigger::Time(x),
             _ => {
                 self.report(diag(|| Diagnostic::error(
@@ -14067,6 +14446,20 @@ fn cell_edit(at: TextRange) -> Diagnostic {
     .help(
         "It runs on thousands of cells at once, in any order, so it can't change anything itself.",
     )
+}
+
+/// P0449: a use of what a dependency marks `deprecated("why")` [X6; crossmod-1 I].
+pub fn deprecated_use(at: TextRange, name: &str, module: &str, why: &str) -> Diagnostic {
+    let d = Diagnostic::warning(
+        "P0449",
+        at,
+        format!("`{name}` is deprecated in `{module}`: it goes in that mod's next major version"),
+    );
+    if why.is_empty() {
+        d
+    } else {
+        d.help(why.to_string())
+    }
 }
 
 /// A label's words given as a text value: its key, where only words can go

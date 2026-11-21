@@ -16,6 +16,7 @@ studio marks it.
 | `wait door.moved, at_most: 5s` | the event is raised, or the time is up | its values, or `none` |
 | `wait first { arms }` | the first arm happens | the winning arm's value |
 | `wait f()` (a call) | the function returns | its result |
+| `wait world.fill(area, with: @kind)` | the fill is done | the count of cells changed, or its failure |
 
 Waits count play time: they stop while the game is paused, the server is off, or a
 development session holds the world. `t` counts ticks. `wait 0s` pauses for one round of
@@ -207,6 +208,39 @@ component Round {
 A handler or a timer whose code waits runs that code as a task its event starts, in the
 same way: its first lines run in the task system, not inside the event's run.
 
+## When a resume fails
+
+A paused call runs in stretches: from its start to its first wait, then from one wait to
+the next. When a stretch fails or runs out of fuel, it is undone back to where it began,
+and the call is cancelled there: it runs once more, on a fresh grant of fuel, only to
+stop. The `defer`s it had reached run, innermost function first, and the call ends. That last run comes in the same tick, unless
+the mod's task system has already run again eight times in that tick for failures; then
+it comes in the next. If the last run fails too, the call is dropped without the rest of
+its `defer`s, and the problem says the call is gone. Other paused calls of the same
+function go on.
+
+```patina
+component Kiln {
+    let turns = 1000
+    sync var firing = false
+    sync var fired = 0
+
+    on use(by: Player) {
+        firing = true
+        defer { firing = false }
+        wait 10s
+        var n = 0
+        while n < turns {
+            n += 1
+        }
+        fired += 1
+    }
+}
+```
+
+If `turns` is set so high that the loop runs out of fuel, `fired` stays as it was, and
+the cancelled call's `defer` puts `firing` back to `false`.
+
 ## Paused calls through saves and edits
 
 A paused call is saved with the world, with the locals it still needs, and carries on
@@ -226,6 +260,45 @@ An edit to a script keeps paused calls going where it can:
 A wait is named by what it says (`wait 7s`, the call it waits for), so edits elsewhere
 keep it. Changing what a wait says, or adding or removing a wait that says the same
 thing as another in its function, is an edit to that wait.
+
+### Away, then back
+
+A paused call waits with the thing it belongs to. While that thing is away (its chunk
+unloaded, its player offline, its mod not running), nothing of it runs and play time goes
+on. Going away stops nothing, so no `defer` runs. When the thing is back after the call's
+time has passed, the call wakes once, at the first tick it is back. It doesn't catch up,
+and its next wait counts from then. An event raised while it was away isn't seen: the
+call goes on waiting.
+
+In a `wait first` that wakes late, every time arm whose time has passed has happened, and
+the first written of them wins, not the one that was due first. A timer (`on every`)
+doesn't catch up either: back after its time, it runs at its next place in its interval,
+never twice to make up.
+
+```patina
+component Oven {
+    sync var loaves = 0
+    sync var burnt = false
+
+    on use(by: Player) {
+        while loaves < 12 {
+            wait 5min
+            loaves += 1
+        }
+    }
+
+    pub fn tend() {
+        let late = wait first {
+            30min => true
+            5min  => false
+        }
+        burnt = late
+    }
+}
+```
+
+An oven away for an hour bakes one loaf when it's back, not twelve. A `tend` that wakes
+late finds both arms' times passed, and the first written wins: `burnt` is `true`.
 
 ### `on load`
 

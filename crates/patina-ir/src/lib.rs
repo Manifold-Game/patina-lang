@@ -478,6 +478,18 @@ pub const RELOAD_FRAMES: &str = "patina.frames.reload";
 pub fn remote_entry(qualified: &str) -> String {
     format!("patina.remote.{qualified}")
 }
+/// The entry the host backend provides for a call of a dependency's function that
+/// waits [crossmod-1 W]: `(handle i64, id i64, params…) -> (waiting i32, key i64,
+/// results…)`, its results as [`lower::flat_result`] lays them out. It answers at
+/// once (`waiting` 0) or with the signal key the result comes on.
+pub fn remote_wait_entry(qualified: &str) -> String {
+    format!("patina.remote_wait.{qualified}")
+}
+/// The entry that reads the result a waiting call's signal brought (a
+/// `CallResult`'s bytes): `(ptr i32, len i32) -> results…` [crossmod-1 W].
+pub fn remote_answer_entry(qualified: &str) -> String {
+    format!("patina.remote_answer.{qualified}")
+}
 /// Whether a call of [`remote_entry`] from a run on one entity onto another needs
 /// the run's frames written back before it and read again after:
 /// `patina.guard.remote.CoinPurse.earn(own handle, target's handle) -> bool`. The

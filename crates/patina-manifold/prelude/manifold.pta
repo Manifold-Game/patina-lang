@@ -84,6 +84,23 @@ host fn Entity.play_sound(sound: Sound) = "Entity.play_sound"
 // Whether the entity carries the gameplay tag, or one of its descendants.
 host fn Entity.has_tag(tag: Tag) -> bool = "Entity.has_tag"
 
+// What a player is pressing, read this tick: `entity.input.held(@game:charge)` on a
+// player's body [P1, D5; client-team]. In server code it is the input the server
+// played for the body this tick (nothing held for a body no player controls); in
+// predicted code the presser's own body's, as both machines played it. In client
+// code it is this machine's own: a Local action too, and nothing for another
+// player's body. A Local action is client code's alone.
+host type Input: entity
+host let Entity.input: Input = "guest:input"
+// The player's body's input.
+host let Player.input: Input = "guest:player.input"
+// Whether the action is held this tick: a press held for its whole tick, an axis off
+// its rest.
+host fn Input.held(action: Action) -> bool = "guest:input.held"
+// An axis action's value this tick: one axis in `x`, a stick's two in `x` and `y`
+// (each -1 to 1 of a metre; a delta axis its whole steps).
+host fn Input.value(action: Action) -> Vec3 = "guest:input.value"
+
 // Where the entity is: its feet, in its world.
 host let Entity.position: Vec3 = "guest:position"
 
@@ -326,6 +343,27 @@ host type Team: placed
 
 // The team of `kind` the player is on, if any.
 host fn Player.team(kind: TeamKind) -> Team? = "Player.team_of"
+
+// Every team of `kind` the player is on, in the order they joined (a realm-scoped
+// kind's in every realm), through the run's own joins and leaves [M6; client-team].
+host fn Player.teams(kind: TeamKind) -> [Team] = "Player.teams_of_kind"
+
+// Why a join was refused at the call, through the run's own changes: the team is
+// gone (disbanded, this run included), the player is on it already, they are on
+// another team of a kind that allows one per player, or on as many teams as a player
+// may be [M6; client-team].
+enum TeamError { gone, already_member, one_per_player, too_many_teams }
+
+// Membership is the team's own state, so only a team kind's component changes it
+// (one whose key is declared in the mod's `data/team_kinds/`). Each change is
+// drafted like a block edit: this run and every later run this tick see it, and a
+// failed run undoes it. A mod that isn't a game module needs `team.manage` granted
+// [M6; client-team].
+host fn Team.join(player: Player) fails TeamError = "Team.join"
+// Take the player off the team: nothing when they aren't on it, or it is gone.
+host fn Team.leave(player: Player) = "Team.leave"
+// End the team, every member leaving: nothing when it is gone already.
+host fn Team.disband() = "Team.disband"
 
 // A player joined a team, or left one: heard by the components of the carrier of
 // the realm the player is in (a player who isn't here is heard by none) [Q4; rung 13].
@@ -904,6 +942,24 @@ host type Loot: unit
 // on: `for stack in Loot.roll(@game:bloom_pick) { player.receive(stack) }`. It needs
 // `item.give` [B7].
 host fn Loot.roll(table: LootTable) -> [ItemStack] = "guest:loot.roll"
+
+// ---- Areas and fills [B6; world-fill] -------------------------------------------------
+
+// An area of the world: a shape and its parts. Only boxes so far; other shapes come
+// as cases of their own, so a `match` over an area has `else`. A box holds the cells
+// from the smaller to the larger of each coordinate, both ends in, whichever corner
+// is written first: `Area.box(a, to: b)`.
+enum Area { box(from: BlockPos, to: BlockPos) }
+
+// Why a fill failed: the engine refused it, saying why (a protection, a place not
+// loaded, too many cells, too many fills at once), or another edit changed its cells
+// first, and nothing was written.
+enum FillError { refused(reason: string), conflict }
+
+// Fill an area with a block, over ticks: written `wait world.fill(area, with: @kind)`,
+// it gives how many cells changed once the fill is done. It acts as `set_block` does:
+// the player who caused the run, else the mod [B6].
+host fn World.fill(area: Area, with: Block) -> int fails FillError = "guest:world.fill"
 
 // ---- A screen about a block [C5; screens-text-1] -----------------------------------------
 // (After every binding before it, so each keeps its place.)

@@ -190,6 +190,9 @@ pub enum SyntaxKind {
     ServerStmt,
     /// `let name = value` after `if`: `if let team = hill.only_team(Side) { … }` [F1].
     IfLet,
+    /// `mod name` after `if`: `if mod beltworks { … }`, which runs when an optional
+    /// dependency is loaded [X5; crossmod-1 O].
+    IfMod,
     /// `wait 7s`, `wait until c`, `wait first { … }` [M2, O4].
     WaitExpr,
     /// One arm of `wait first`: `until c => …`, `7s => …`, `call() => …`.

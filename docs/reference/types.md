@@ -308,8 +308,12 @@ structs, components and blocks offer. All three are declared in [Items](items.md
   struct offers holds any struct offering it instead (a data record's).
 - A parameter whose type is a trait that structs offer takes any struct offering it
   (`fn add(s: Shape)` called with a `Square` or a `Rect`): inside, only what the trait
-  promises is called on it, and each call is its struct's own function. A trait no
-  struct offers is a thing there. Another mod can't call such a function.
+  promises is called on it, and each call is its struct's own function. The function
+  has a copy for each struct type it is called with, so a call on the parameter goes
+  straight to that struct's function, as a call on a struct value does. A trait value
+  whose struct isn't known where it is passed (a field's) is found by its struct's name
+  instead. A trait no struct offers is a thing there. Another mod can't call such a
+  function.
 
 ```patina
 enum Phase { waiting, playing, done }
@@ -351,6 +355,15 @@ thing is said by its components: `Entity with Health` is an entity that carries
 - A reference to an entity is its lasting id: a reference kept in a `var` becomes `none`
   when the thing goes, and a player kept in a var or a map is kept by id while offline.
 - `==` compares entities by their lasting ids, and assets by their keys.
+- A team is a group of players with components of its own; a component named where a
+  kind of team is wanted is its key (`Party` is `game:party`, declared in the mod's
+  `data/team_kinds/`). `player.team(Party)` is the player's team of that kind, if any,
+  and `player.teams(Party)` every team of the kind they are on, in the order they
+  joined. Only a team kind's own component changes a team's members (P0871):
+  `team.join(player)` fails with `TeamError` (`.gone`, `.already_member`,
+  `.one_per_player`, `.too_many_teams`); `team.leave(player)` and `team.disband()` do
+  nothing to a team that is gone. Each change is drafted: the run reads it back at once,
+  and a failed run undoes it.
 
 ```patina
 component Counter {
@@ -385,6 +398,14 @@ component Button {
 by a number or a quantity. `.up`, `.down`, `.north`, `.south`, `.east` and `.west` are
 places a metre that way from the origin. `BlockPos` is a block's cell, with `above`,
 `below`, `north` and the rest, and `+ offset`.
+
+`Area` is an area of the world: a shape and its parts. So far it is a box,
+`Area.box(a, to: b)` (or `.box(a, to: b)` where an `Area` is wanted), holding the cells
+from the smaller to the larger of each coordinate, both ends in, whichever corner comes
+first. Other shapes will come as cases of their own, so a `match` over an area has
+`else` (P0715). An area is made, handed to functions and matched; a var doesn't keep one
+yet (P0407). `wait world.fill(area, with: @kind)` fills one
+([Components and data](components-and-data.md)).
 
 ## Assets
 

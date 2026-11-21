@@ -1,6 +1,8 @@
 //! Screens and HUD layers checked against the scripts (decisions, "Networking and
 //! UI"; screens-from-scripts §1.5): a binding that names this mod's component and var
-//! must name a real one, and only `sync` state reaches a screen.
+//! must name a real one, and only `sync` state reaches a screen. A client component's
+//! var is each machine's own, kept on the entity there, so this machine's screens and
+//! HUD layers show it too (`Bind("me/game:zoom.level")`) [P6; client-team, E1].
 //!
 //! The binding grammar is the engine's (`[subject "/"] component ("." field)*`, and
 //! `all(<component>, …)` list sources); this check reads the paths a `.ui.ron` file
@@ -171,7 +173,8 @@ pub fn check<'t>(
                 Diagnostic::error("P0602", range, format!("`{}` has no var `{var}`", c.name))
                     .in_file(path),
             ),
-            Some((_, v)) if v.audience == Audience::Server => {
+            // Client code's vars are on this machine: its HUD shows them.
+            Some((_, v)) if v.audience == Audience::Server && c.client.is_none() => {
                 let mut d = Diagnostic::error(
                     "P0603",
                     range,
@@ -233,6 +236,7 @@ mod tests {
             public: false,
             foreign: None,
             gizmo_for: None,
+            glue_for: None,
         }
     }
 
@@ -273,6 +277,16 @@ mod tests {
         let mut fixed = SCRIPT.to_string();
         fixed.insert_str(edit.range.start as usize, &edit.insert);
         assert!(fixed.contains("    sync var clicks: int = 0\n"), "{fixed}");
+    }
+
+    /// A client component's var is this machine's own: a HUD layer here binds it
+    /// [P6; client-team, E1].
+    #[test]
+    fn a_client_var_binds_on_its_machine() {
+        let mut c = counter(Audience::Server);
+        c.client = Some(TextRange::default());
+        let hud = HUD.replace("e/patina-counter", "me/patina-counter");
+        assert!(check("ui.ron", &hud, "patina-counter", &[c], &|_| None).is_empty());
     }
 
     #[test]

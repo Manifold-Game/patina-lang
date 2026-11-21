@@ -121,13 +121,13 @@ impl Glue<'_> {
         format!("manifold:world/block-values@{}", self.resolved.version)
     }
 
-    fn edit_if(&self) -> String {
+    pub(crate) fn edit_if(&self) -> String {
         format!("manifold:world/world-edit@{}", self.resolved.version)
     }
 
     /// One `block-values` call: `args`, then the answer's place. A refusal fails
     /// the run in words. Gives the answer's address and where its value is.
-    fn value_call(
+    pub(crate) fn value_call(
         &self,
         m: &mut Module,
         b: &mut FnBuilder,
@@ -1323,7 +1323,7 @@ impl Glue<'_> {
     /// Who the run's edits act as (`world-edit.actor`'s case and a player's
     /// connection and durable id): the player who caused the run, else the mod
     /// [B6].
-    fn run_actor(
+    pub(crate) fn run_actor(
         &self,
         m: &mut Module,
         b: &mut FnBuilder,

@@ -726,6 +726,34 @@ fn a_strings_operations_hover_with_their_signatures_and_words() {
     assert_eq!(c.stop(), 0);
 }
 
+/// blocks E6: a block's property hovers with what its definition gives each value
+/// (the crops' test-only glowcap, `assets/blocks/glowcap.ron`): the state that gives
+/// stage 0 its own model, the one that lights stage 2 and gives it a loot table, and
+/// the part of its model drawn only on some stages.
+#[test]
+fn a_block_property_hovers_with_its_states() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("block-states-hover");
+    let m = dir.join("patina-crops");
+    copy_test_mod("patina-crops", &m);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let glowcap = c.open(&m.join("scripts/glowcap.pta"));
+    assert!(errors(&c.diagnostics(&glowcap)).is_empty());
+    let at = c.pos(&glowcap, "block.stage == 2", 0, 7);
+    let h = c.hover(&glowcap, at);
+    let said = h["contents"]["value"].as_str().unwrap_or("").to_string();
+    for want in [
+        "block.stage: int",
+        "A property of `patina-crops:glowcap`, from 0 to 2 (glowcap.ron).",
+        "- `stage 0`: its own model",
+        "- `stage 2`: light 10 `#40C0FF`, loot `patina-crops:glowcap`",
+        "1 part of its model is drawn only on some of its values.",
+    ] {
+        assert!(said.contains(want), "{want} in {h:#}");
+    }
+    assert_eq!(c.stop(), 0);
+}
+
 #[test]
 fn the_code_in_text_hovers_goes_to_its_names_and_completes() {
     // FL C33: a `{…}` of text is in the syntax tree where it stands, so the server
@@ -818,5 +846,127 @@ fn a_data_file_being_typed_completes_fields_structs_and_keys() {
         !got.contains(&"frostcraft:ice_golem".to_string()),
         "{got:?}"
     );
+    assert_eq!(c.stop(), 0);
+}
+
+/// A `mod.toml` for a test mod `id`, depending on `deps` (`name = "^0.1"` lines).
+fn a_manifest(id: &str, deps: &str) -> String {
+    format!(
+        "[package]\nid = \"{id}\"\nname = \"{id}\"\ndisplay_name = \"{id}\"\nversion = \"0.1.0\"\n\
+         sdk = \"0.2\"\nside = \"both\"\nkind = \"game-module\"\nwasm = \"{}.component.wasm\"\n\
+         data_format = 1\n\n[deps]\n{deps}\n[runtime]\nmemory = \"scratch\"\n",
+        id.replace('-', "_")
+    )
+}
+
+/// What a dependency marks `deprecated("…")`: its use is a warning, and hover says
+/// why [X6; crossmod-1 I].
+#[test]
+fn a_dependencys_deprecated_function_warns_and_hover_says_why() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("deprecated");
+    write(&dir, "ledger/mod.toml", &a_manifest("ledger", ""));
+    write(
+        &dir,
+        "ledger/scripts/ledger.pta",
+        "pub component Ledger {\n    var held = 0\n\n    deprecated(\"use `count`\") pub fn tally() -> int {\n        return held\n    }\n\n    pub fn count() -> int {\n        return held\n    }\n}\n",
+    );
+    write(
+        &dir,
+        "game/mod.toml",
+        &a_manifest("game", "ledger = \"^0.1\"\n"),
+    );
+    write(
+        &dir,
+        "game/scripts/clerk.pta",
+        "component Clerk {\n    needs ledger: Ledger\n    var got = 0\n\n    on use(by: Player) {\n        got = ledger.tally()\n    }\n}\n",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let u = c.open(&dir.join("game/scripts/clerk.pta"));
+    let d = c.diagnostics_until(&u, |d| d.iter().any(|x| x["code"] == "P0449"));
+    let w = d.iter().find(|x| x["code"] == "P0449").unwrap();
+    assert_eq!(w["severity"], 2, "a warning: {w:#}");
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let at = c.pos(&u, "tally()", 0, 2);
+    let h = c.hover(&u, at);
+    let md = h["contents"]["value"].as_str().unwrap_or("").to_string();
+    assert!(md.contains("**Deprecated**: use `count`"), "{h:#}");
+    assert_eq!(c.stop(), 0);
+}
+
+/// `if mod ` completes the mod's dependencies, an optional one first, a required one
+/// saying its block always runs (P0623) [X5; crossmod-1 O, batch L].
+#[test]
+fn if_mod_completes_the_dependencies() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("if-mod-complete");
+    for id in ["pumps", "ledger"] {
+        write(&dir, &format!("{id}/mod.toml"), &a_manifest(id, ""));
+    }
+    write(
+        &dir,
+        "pumps/scripts/pump.pta",
+        "pub component Pump {\n    var primed = false\n}\n",
+    );
+    write(
+        &dir,
+        "ledger/scripts/ledger.pta",
+        "pub component Ledger {\n    var held = 0\n}\n",
+    );
+    write(
+        &dir,
+        "game/mod.toml",
+        &a_manifest(
+            "game",
+            "pumps = { version = \"^0.1\", optional = true }\nledger = \"^0.1\"\n",
+        ),
+    );
+    write(
+        &dir,
+        "game/scripts/station.pta",
+        "component Station {\n    var uses = 0\n\n    on use(by: Player) {\n        if mod pu {\n            uses += 1\n        }\n    }\n}\n",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let u = c.open(&dir.join("game/scripts/station.pta"));
+    let at = c.pos(&u, "if mod pu", 0, 9);
+    let items = c.completion(&u, at);
+    let got: Vec<(String, String)> = items
+        .iter()
+        .map(|i| {
+            (
+                i["label"].as_str().unwrap_or("").to_string(),
+                i["detail"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(got.len(), 2, "{got:#?}");
+    assert_eq!(got[0].0, "pumps", "the optional one first: {got:#?}");
+    assert!(got[0].1.contains("optional"), "{got:#?}");
+    assert_eq!(got[1].0, "ledger", "{got:#?}");
+    assert!(got[1].1.contains("always runs"), "{got:#?}");
+    assert_eq!(c.stop(), 0);
+}
+
+/// world-fill: `world.fill` hovers as a function that waits, with its failure, and
+/// a mod that waits for one has no error in the editor (the crops' test-only mason,
+/// `scripts/mason.pta`).
+#[test]
+fn a_fill_hovers_as_a_wait() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("fill-hover");
+    let m = dir.join("patina-crops");
+    copy_test_mod("patina-crops", &m);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let mason = c.open(&m.join("scripts/mason.pta"));
+    assert!(errors(&c.diagnostics(&mason)).is_empty());
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+    let at = c.pos(&mason, "fill(Area", 0, 1);
+    let h = c.hover(&mason, at);
+    let said = md(&h);
+    assert!(
+        said.contains("fn World.fill(area: Area, with: Block) -> int fails FillError"),
+        "{h:#}"
+    );
+    assert!(said.contains("// waits"), "{h:#}");
     assert_eq!(c.stop(), 0);
 }

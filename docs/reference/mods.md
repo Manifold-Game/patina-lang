@@ -28,6 +28,12 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
   doesn't list declares is an error where it is named.
 - A `match` on another mod's enum always needs `else`, so adding a case to a `pub enum` is
   a compatible change.
+- A dependency marked `optional = true` (`pumps = { version = "^0.1", optional = true }`)
+  may be missing. Its names exist only inside `if mod pumps { … } else { … }`, whose block
+  runs when it is loaded (P0621); a component can't `needs` one of its components. The
+  block is checked against its surface, but whether the mod is loaded is the engine's to
+  say, which it doesn't yet, so the build stops at `if mod` (P0624). Naming a required
+  dependency there is a warning, since its block always runs (P0623).
 
 ## What crosses between mods
 
@@ -37,31 +43,50 @@ structs, amounts and `pub var`s. A public signature must be public all the way d
 
 - **Calls.** `by.Purse.add(1)` calls another mod's `pub fn` on a `pub` component. The call
   runs as that mod, under its permissions, inside the caller's run and on its fuel. A
-  failure it reports undoes only that call; a crash undoes the caller's whole run and
-  counts against the callee. Calls nest at most 32 deep, and a chain may come back into a
+  `fails` function's failure undoes only that call and is the caller's to handle, as a
+  mod's own is (`p.Purse.withdraw(5) ?? return`); a crash undoes the caller's whole run
+  and counts against the callee. Calls nest at most 32 deep, and a chain may come back into a
   mod already in it at most twice. Unique values (amounts, stacks) pass across such calls,
-  and using one after passing it is an error.
+  and using one after passing it is an error. A function that can fail is called and
+  handled as the mod's own (`p.CoinPurse.withdraw(2) ?? return`), when what it fails with
+  crosses; a parameter with a default may be left out, as in the mod itself. A function
+  that waits isn't called from another mod yet.
 - **Needs.** A component may `needs` a dependency's `pub` component (`needs hinge:
   Hinge`): its runs go only where the entity carries both, `hinge.toggle()` calls the
   dependency's `pub fn` on the same entity, and `on hinge.opened` hears its `pub event`.
   Client code and a block's code need only their own mod's components (P0223).
+- **World components.** `world.Mail` names a dependency's world component as
+  `world.Waves` names the mod's own; its calls go through the host to the world's
+  carrier.
 - **Vars.** A `pub var` of a `pub` component is read by other mods (`v.Vault.visits`, or
   `vault.visits` through `needs`), through a function its mod makes for it, so its
   layout stays the mod's own; an amount reads as how much it holds. Other mods never
   write it.
-- **Events.** A `pub event` reaches handlers in mods that depend on its raiser.
+- **Events.** A `pub event` reaches handlers in mods that depend on its raiser, and so do
+  the events of the `pub` traits a dependency's component offers (`on belt.thawed`, through
+  `needs`). Hearing a trait's event from a mod that offers it, without depending on that
+  mod, is not built yet.
 - **Traits.** A `pub trait` in one mod can be offered by components, blocks and structs of
   any mod that depends on it, and `world.all(Trait)` finds things of every loaded mod
   that offers it. Values cross as plain values and quantities, `bool`, `string`, `text`,
   places, `Entity`, a `Team` or another placed thing (by its lasting id), a `T?` of any
-  of these, and `pub` enums and structs of those. Lists, maps and trait values don't
-  cross yet, nor does a call that can fail.
+  of these, and `pub` enums and structs of those. A call to a `pub fn` also carries lists
+  and maps of those, each side building its own. Not yet: lists or maps of entities, a
+  list in an optional, trait values, and lists in an event or a trait's call.
+- **Waiting.** A dependency's function that waits (its surface marks it `// waits`) is
+  called where the caller may wait, and the caller waits with it as one task: the
+  callee's body runs in a task of its own mod, from the next tick, and the caller resumes
+  with what it gave back. `start`ing one, or racing one in `wait first`, isn't built.
 - **Data.** Data files may build a dependency's `pub` structs by name; its keys stay
-  addressable.
+  addressable, and its models' sockets are sockets a script names
+  (`entity.socket(@base:hand_r)`, base-humanoid's hand).
 
 Contracts between mods live in a mod both sides depend on: the base library for common
 words (`Freezable`, `Burnable`), or a contract mod (`kind = "contract"` in `mod.toml`)
-holding only traits, events, enums and structs.
+holding only traits, enums and structs (a trait's events and defaults included, a struct's
+functions not: a contract ships no code, P0448). A contract mod builds no component, and
+dependents build against its scripts. Publishing one waits for the engine to load the
+contract kind.
 
 In the examples below, the first group is the mod `base` and the second a mod that lists
 it under `[deps]`:
@@ -110,8 +135,20 @@ component FrostStaff {
 
 ## Extending another mod's type
 
-A glue mod that depends on two others can add a function to a type, `extend Type { … }`,
-using only their `pub` surfaces ([Items](items.md#extending-a-type)).
+A **glue mod** depends on two others and makes them work together, using only their `pub`
+surfaces. `extend Pump: Watched { … }` offers a trait for a dependency's `pub component`:
+a search by the trait (`world.all(Watched)`) finds the component, and a call of the trait's
+function on it runs the glue's. Its name may be qualified by its mod (`pumps.Pump`).
+
+Inside, `self` is the component on the entity, as a needed one is: its `pub` functions are
+called and its `pub var`s read through the host, and nothing of it can be written, which
+stays its own mod's. The glue holds nothing on the entity. It writes every function of the
+trait it offers that has no default, as a component does (P0425). The trait's events are
+the component's own to raise, so a glue doesn't raise them.
+
+A name no dependency gives a `pub component` is P0424, and a mod's own component offers
+its traits where it is declared. When two mods offer one trait for one component type, the
+engine keeps the first and says so.
 
 ## Permissions
 
@@ -133,7 +170,42 @@ and event values. A trait's identity comes from its source (its mod, its name an
 shape of its functions), never a position, so mods built separately agree on it, and a mod
 built against another shape of a trait is never called with values it can't read.
 
-**Not built yet:** `import`, to rename a dependency's name; optional dependencies and
-`if mod name { … }`; `deprecated("…")`; grading a release's changes against the last one
-as breaking, compatible or internal; hearing a trait's
-events from another mod. Still open: letting a `pub fn` limit which mods may call it.
+A component built to ship (`patina build --ship`, `patina publish`) carries the interface
+(its `patina:interface` section), so a dependency given as a folder with its `mod.toml`
+and that component, and no `scripts/`, is built against as its scripts would be. Building against a `.mod` archive isn't built yet.
+
+`patina publish` grades each release's interface against the last release's, which it
+keeps in `.patina/interface.pta` with the version it went out as:
+
+- **breaking:** something a dependent may use is gone or changed: a `pub` item, a
+  function's signature or its marks, an enum's case, a struct's field, a trait's
+  function, or a trait function or struct field added with no default;
+- **compatible:** only additions, or something newly marked `deprecated("…")`;
+- **internal:** the interface is the same.
+
+A version that understates the grade is refused before anything is packed: breaking
+needs a new major version, compatible a new minor one (below 1.0, a new minor and a new
+patch). The same version packed again is the same release only if its interface is.
+
+`deprecated("why")` before an item or a member (on its line or the one before) keeps it
+working, on the interface with its words, until the mod's next major version. A
+dependent that names it, calls it or hears it gets a warning, P0449, with those words.
+
+```patina
+pub component Bank {
+    var held = 0
+
+    deprecated("use `put`") pub fn deposit(n: int) {
+        held += n
+    }
+
+    pub fn put(n: int) {
+        held += n
+    }
+}
+```
+
+**Not built yet:** `import`, to rename a dependency's name; running an `if mod` block,
+which waits for the engine; `deprecated("…")` on a struct's field or a trait's function;
+aliases for renamed data keys, which the engine's data registry keeps; hearing a trait's
+events from a mod this one doesn't depend on, which waits for the engine. Still open: letting a `pub fn` limit which mods may call it.
