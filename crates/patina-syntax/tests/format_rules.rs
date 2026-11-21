@@ -817,3 +817,50 @@ fn an_item_and_its_merge_rules_format_as_written() {
         "item Lantern {\n    sync var fuel = 100.0 merge .mean\n}\n",
     );
 }
+
+// ---- crossmod-1 I: `deprecated("…")` -------------------------------------------------
+
+#[test]
+fn x6_deprecated_keeps_its_line_and_its_place() {
+    same("deprecated(\"use `Lack`\") pub enum Short { empty }\n");
+    same(
+        "deprecated(\"use `Stock`\")\npub component Ledger {\n    deprecated(\"use `count`\") pub fn tally() -> int => 1\n}\n",
+    );
+    fmt(
+        "deprecated( \"why\" )   pub enum Short { empty }\n",
+        "deprecated(\"why\") pub enum Short { empty }\n",
+    );
+}
+
+#[test]
+fn x5_if_mod_formats_as_an_if() {
+    same(&in_handler(
+        "if mod pumps {\n    uses += 1\n} else {\n    uses = 0\n}",
+    ));
+    fmt(
+        &in_handler("if   mod  pumps{\n    uses += 1\n}"),
+        &in_handler("if mod pumps {\n    uses += 1\n}"),
+    );
+}
+
+/// Batch K: an `Area`, `wait world.fill`'s count and failure handled by `match` (its
+/// arms' arrows lined up, the success arm's among them) and `??`, and a function's
+/// parameter defaults, spaced as any call, arm and parameter.
+#[test]
+fn areas_fills_and_parameter_defaults_format() {
+    fmt(
+        "block Mason {\n    fn pave(far:BlockPos,times:int=1,for lasting:time=2s,note:string=\"\") {\n        let a=Area.box( far,to:block.position )\n        match wait world.fill( a,with:@m:grass ) {\n            n:int=>{ block.count=n }\n            .refused( reason )=>{ block.refused=true }\n            .conflict=>{ block.refused=true }\n        }\n        let n=wait world.fill(.box(far,to:far),with:@m:stone)??0\n    }\n}\n",
+        "block Mason {\n    fn pave(far: BlockPos, times: int = 1, for lasting: time = 2s, note: string = \"\") {\n        let a = Area.box(far, to: block.position)\n        match wait world.fill(a, with: @m:grass) {\n            n: int           => { block.count = n }\n            .refused(reason) => { block.refused = true }\n            .conflict        => { block.refused = true }\n        }\n        let n = wait world.fill(.box(far, to: far), with: @m:stone) ?? 0\n    }\n}\n",
+    );
+}
+
+/// client-team's syntax [P1, P6, M6]: client code's `on press`, a body's input read, and
+/// a team's changes with a `match` on the join, spaced as any handler, call and arm are
+/// (its arrows aligned, rule R2).
+#[test]
+fn client_presses_input_reads_and_team_changes_format() {
+    fmt(
+        "client component Scope {\n    var zooms=0\n\n    on press( @m:zoom ) { zooms+=1 }\n\n    on frame {\n        if me.input.held( @m:zoom ) { zooms+=0 }\n    }\n}\n\ncomponent Party {\n    on request shuffle(player:Player) {\n        let x=entity.input.value(@m:steer).x/1m\n        if let t=player.team( Party ) {\n            t.leave( player )\n            match t.join(player) {\n                .already_member=>{ }\n                else=>{}\n            }\n            t.disband( )\n        }\n    }\n}\n",
+        "client component Scope {\n    var zooms = 0\n\n    on press(@m:zoom) { zooms += 1 }\n\n    on frame {\n        if me.input.held(@m:zoom) { zooms += 0 }\n    }\n}\n\ncomponent Party {\n    on request shuffle(player: Player) {\n        let x = entity.input.value(@m:steer).x / 1m\n        if let t = player.team(Party) {\n            t.leave(player)\n            match t.join(player) {\n                .already_member => {}\n                else            => {}\n            }\n            t.disband()\n        }\n    }\n}\n",
+    );
+}

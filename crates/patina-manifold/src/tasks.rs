@@ -91,12 +91,13 @@ impl Glue<'_> {
     /// woken and none listed, in a mod that waits for events [I4c]. The two
     /// don't overlap: the watches end at 312, the events start at 320.
     pub(crate) fn alloc_state(&self, b: &mut FnBuilder) -> Local {
-        if !self.watches && !self.events {
+        if !self.watches && !self.events && !self.call_waits && !self.serves_waits {
             return Self::alloc(b, STATE_SIZE as u32, 8);
         }
-        let size = match self.events {
-            true => crate::event_waits::STATE_WITH_EVENTS,
-            false => (WATCHES_AT + 16 * MAX_WATCHES) as u32,
+        let size = match (self.call_waits || self.serves_waits, self.events) {
+            (true, _) => crate::event_waits::STATE_WITH_SIGNALS,
+            (false, true) => crate::event_waits::STATE_WITH_EVENTS,
+            (false, false) => (WATCHES_AT + 16 * MAX_WATCHES) as u32,
         };
         let s = Self::alloc(b, size, 8);
         if self.watches {
@@ -107,12 +108,23 @@ impl Glue<'_> {
             b.store(MemTy::I32, l(s), crate::event_waits::EVENTS, i32c(0));
             b.store(MemTy::I32, l(s), crate::event_waits::GONES, i32c(0));
         }
+        if self.call_waits {
+            b.store(MemTy::I64, l(s), crate::event_waits::SIGNAL_KEY, i64c(0));
+        }
+        if self.serves_waits {
+            b.store(MemTy::I32, l(s), crate::event_waits::ENDED, i32c(0));
+        }
         s
     }
 
     /// A due task's `WokeBy`, read: whether it was cancelled ([`read_woke`]; in a
     /// mod that waits for events, the event too [I4c]).
     fn woke(&self, b: &mut FnBuilder, p: Local, s: Local) -> Local {
+        // A signal a waiting call's result came on, kept for its site
+        // [crossmod-1 W]; the reading below goes past it as before.
+        if self.call_waits {
+            self.read_woke_signal(b, p, s);
+        }
         if self.events {
             self.read_woke_events(b, p, s)
         } else {
@@ -687,6 +699,11 @@ impl Glue<'_> {
             let comp = read_varint(b, p);
             let (inp, nframes) = read_stack(b, p);
             let cancelled = self.woke(b, p, s);
+            // The task, for a waiting call's end; not ended yet [crossmod-1 W].
+            if self.serves_waits {
+                b.store(MemTy::I64, l(s), crate::event_waits::CURRENT_TASK, l(task));
+                b.store(MemTy::I32, l(s), crate::event_waits::ENDED, i32c(0));
+            }
             let outp = begin_resume(b, s, inp, nframes, cancelled);
             // The owner's live handle; a task whose owner is gone ends.
             let rr = Self::alloc(b, self.types.size(&resolve_ret).max(16), 8);
@@ -940,6 +957,10 @@ impl Glue<'_> {
             |b| {
                 let n = b.load(MemTy::I32, l(s), 16);
                 let size = b.set(ValTy::I32, Expr::Op(i32c(32)));
+                if self.call_waits {
+                    // A signal: its count and its key, varints of at most 11 bytes.
+                    b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), i32c(11)));
+                }
                 if self.watches {
                     // Two varints of at most 10 bytes a watch, and its count.
                     let w = b.load(MemTy::I32, l(s), WATCH_COUNT);
@@ -1011,9 +1032,14 @@ impl Glue<'_> {
                 b.store(MemTy::U8, l(q), 0, l(has));
                 b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
                 b.if_(l(has), |b| w(b, l(at)));
-                // No signals [I4c].
-                b.store(MemTy::U8, l(q), 0, i32c(0));
-                b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                // The signal a waiting call's result comes on [crossmod-1 W]; else
+                // no signals [I4c].
+                if self.call_waits {
+                    crate::event_waits::write_signals(b, s, q);
+                } else {
+                    b.store(MemTy::U8, l(q), 0, i32c(0));
+                    b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                }
                 // The entities whose going ends it, in a mod that waits for
                 // events [I4c]; else none.
                 if self.events {
@@ -1095,11 +1121,23 @@ impl Glue<'_> {
                 if let Err(e) = self.checked_read(finish_sig, &args, b) {
                     inner2 = Err(e);
                 }
-                b.emit(Inst::Call {
+                let call = Inst::Call {
                     callee: finish.clone(),
                     args,
                     results: vec![],
-                });
+                };
+                // A task its code ended (`finish-waiting`) is over already
+                // [crossmod-1 W].
+                if self.serves_waits {
+                    let ended = b.load(MemTy::I32, l(s), crate::event_waits::ENDED);
+                    b.if_else(
+                        l(ended),
+                        |b| b.store(MemTy::U8, l(rp), 0, i32c(0)),
+                        |b| b.emit(call),
+                    );
+                } else {
+                    b.emit(call);
+                }
             },
         );
         // A pause the engine refuses is the engine's to report: it has

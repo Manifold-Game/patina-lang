@@ -70,7 +70,7 @@ pub fn shape(prelude: &HostPrelude, t: u16) -> String {
 }
 
 fn signature_text(prelude: &HostPrelude, f: &patina_sema::prelude::TraitFn) -> String {
-    format!(
+    let mut text = format!(
         "fn {}({})->{}",
         f.name,
         f.params
@@ -79,7 +79,14 @@ fn signature_text(prelude: &HostPrelude, f: &patina_sema::prelude::TraitFn) -> S
             .collect::<Vec<_>>()
             .join(","),
         wire::spell(f.ret, prelude)
-    )
+    );
+    // What it fails with, only when it can: a caller built against another error,
+    // or none, reads a failure's bytes wrong, so the two must disagree [crossmod-1].
+    // A function that can't fail keeps the text, and every shape its bytes.
+    if let Some(e) = f.fails {
+        text.push_str(&format!(" fails {}", wire::spell(e, prelude)));
+    }
+    text
 }
 
 /// What a function's `FunctionDecl.signature` is: a hash of what it takes and
@@ -143,7 +150,7 @@ pub fn offered<'a>(
 ) -> Vec<Offered<'a>> {
     let mut out = Vec::new();
     for (ci, c) in components.iter().enumerate() {
-        if !c.is_component() && !c.is_block() {
+        if !c.is_component() && !c.is_block() && !patina_sema::items::is_glue(c) {
             continue;
         }
         for &(t, _) in &c.offers {
@@ -264,13 +271,52 @@ impl Glue<'_> {
             wire::decode(&mut b, *ty, &outs, &mut k, p);
             call_args.extend(outs.into_iter().map(l));
         }
-        let results = flat(tf.ret);
+        let results = patina_ir::lower::flat_result(tf.ret, tf.fails);
         let r = b.call_fn(&o.func.qualified, call_args, &results);
         // A function that changes nothing has nothing to write back.
         if touch.writes_any(&o.reach) {
             self.flush_touched(&mut b, &o.reach, &touch, ctx);
         }
-        let reply = reply_bytes(&mut b, tf.ret, &r);
+        let reply = crate::xcalls::answer_bytes(&mut b, tf.ret, tf.fails, &r);
+        b.ret(reply.to_vec());
+        Ok(b.finish())
+    }
+}
+
+impl Glue<'_> {
+    /// `patina.offer.<Component>.<fn>(bundle, entity, args, len) -> (reply, len)`
+    /// for a glue mod's function, offered for a dependency's component
+    /// [X3; crossmod-1 G]: run as a component's offered function is, with no frame
+    /// to load or write back (the component is the dependency's, reached through
+    /// the host), the entity handed to it as `self`.
+    pub fn glue_offer_entry(
+        &self,
+        m: &mut Module,
+        o: &Offered<'_>,
+        prelude: &HostPrelude,
+    ) -> Result<Function, String> {
+        let tf = &prelude.traits[o.trait_id as usize].fns[o.method];
+        let mut b = FnBuilder::new(
+            entry_name(&o.func.qualified),
+            vec![ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let (bundle, entity, args) = (b.param(0), b.param(1), b.param(2));
+        b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        self.no_timer_runs(&mut b);
+        let id = self.lasting_id(m, &mut b, l(entity))?;
+        let p = b.set(ValTy::I32, Expr::Op(l(args)));
+        // No frame table: the glue holds nothing of its own on the entity.
+        let mut call_args = vec![i32c(0), l(entity), l(id), l(entity), l(id)];
+        for (_, ty) in &tf.params {
+            let outs: Vec<patina_ir::Local> = flat(*ty).into_iter().map(|t| b.local(t)).collect();
+            let mut k = 0;
+            wire::decode(&mut b, *ty, &outs, &mut k, p);
+            call_args.extend(outs.into_iter().map(l));
+        }
+        let results = patina_ir::lower::flat_result(tf.ret, tf.fails);
+        let r = b.call_fn(&o.func.qualified, call_args, &results);
+        let reply = crate::xcalls::answer_bytes(&mut b, tf.ret, tf.fails, &r);
         b.ret(reply.to_vec());
         Ok(b.finish())
     }
@@ -287,7 +333,7 @@ pub(crate) fn reply_bytes(
         return [i32c(8), i32c(0)];
     }
     let mut texts = Vec::new();
-    let fixed = wire::room(ret, r, &mut 0, &mut texts);
+    let fixed = wire::sized(b, ret, r, &mut 0, &mut texts);
     let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
     for t in texts {
         b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(t)));

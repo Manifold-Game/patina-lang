@@ -123,6 +123,21 @@ the run is about (`block.position`).
   to the definition. Changing a property needs `build.state` in the mod's `uses`.
 - **Settings** belong to the type: their values live in the definition's `settings: { … }`
   and fall back to the script's defaults.
+- **Looks, light and loot per state** are the definition's, and no script says them. A
+  definition's `states: [(when: (props: {"stage": "3"}), …)]` gives the values its `when`
+  names:
+  - their own light (`light_level: Some(7)`, `light_color: Some("#40C0FF")`);
+  - their own model (`shape: Some(Model(…))`, for a type whose shape is a model or a cross),
+    or their own textures (`textures: Some(…)`, for a cube);
+  - the loot table a break of them rolls (`loot: Some("game:glowcap_ripe")`), in place of
+    the type's one item.
+
+  A part of a model may take a `when` too, and is drawn only on those values. A script
+  changes the property, and the block looks, lights and drops as its new value says.
+  - Each `when` names properties of the definition, and a value each takes, as a string
+    (P0625).
+  - A state's `loot` names a table the mod knows (P0615).
+  - The hover on `block.stage` lists the states that switch on it.
 - **Timers** take four forms: `on every 2s` exactly; `on every ~8min`, a chance each tick
   averaging that; `on every 1s, chance: 0.05`, a roll each second; and
   `on every 6min..10min`, a random wait. A block's timer may count in ticks
@@ -166,6 +181,16 @@ the run is about (`block.position`).
   ground at the place's middle; ground that can't take them fails the run, which is
   undone. A run's edits are drafts that every later run this tick sees,
   and apply together when it succeeds.
+- **Filling an area**: `wait world.fill(area, with: @kind)` fills an `Area` with the
+  type's default value over ticks, acting as `set_block` does, and gives how many cells
+  changed. It is only waited (P0824). It fails `FillError`: `.refused(reason)`, the
+  engine's words (a protection's own, else the case and its code, such as `other:
+  too-large`), or `.conflict`, another edit having changed its cells first, with nothing
+  written. Handle it where it stands: `?? 0`, `?? return`, or a `match` whose arms don't
+  wait, its success named with its type (`n: int => { … }`). `try` can't pass it up,
+  since a function that waits can't fail (P0807). A refusal at the call (a place not
+  loaded, more than 32,768 cells, 64 of the mod's fills already running) fails the wait
+  at once.
 - A run that fails is undone, and only that run: each cell a timer or `on catch_up`
   reaches runs on its own, so a failing cell leaves the others' changes standing. Cells
   past the engine's limit of reruns in a tick run in the next tick.
@@ -173,6 +198,37 @@ the run is about (`block.position`).
   the cell stops being that type.
 
 Blocks are not entities.
+
+```ron mod=paver file=assets/blocks/paver.block.ron
+Block(
+    name: "game:paver",
+    properties: [(name: "count", kind: Int(min: 0, max: 15), default: 0)],
+)
+```
+
+```ron mod=paver file=assets/blocks/slab.block.ron
+Block(
+    name: "game:slab",
+    properties: [],
+)
+```
+
+```patina mod=paver file=scripts/paver.pta uses=build.state
+block Paver {
+    fn pave() {
+        let far = block.position.above.above.north.east
+        match wait world.fill(Area.box(far, to: block.position.above), with: @game:slab) {
+            n: int           => { block.count = min(max(n, 0), 15) }
+            .refused(reason) => { block.count = 0 }
+            .conflict        => { block.count = 0 }
+        }
+    }
+
+    on placed(by: Player?) {
+        start pave()
+    }
+}
+```
 
 ```ron mod=hedge file=assets/blocks/hedge.block.ron
 Block(
@@ -219,6 +275,21 @@ Block(
     properties: [(name: "stage", kind: Int(min: 0, max: 3), default: 0)],
     settings: { "grow_time": 300.0 },
     traits: { "manifold:usable": true },
+    states: [
+        (when: (props: {"stage": "3"}), light_level: Some(7), light_color: Some("#40C0FF"),
+         loot: Some("game:glowcap_ripe")),
+    ],
+)
+```
+
+```ron mod=bloom file=data/loot_tables/glowcap_ripe.ron
+LootTable(
+    id: "game:glowcap_ripe",
+    pools: [
+        Pool(rolls: Const(1), entries: [
+            Item(item: "game:night_petal", functions: [SetCount(Const(3))]),
+        ]),
+    ],
 )
 ```
 
@@ -288,13 +359,13 @@ item Lantern: Carried {
   stops, and `on load(slot:)` when its holder comes into the world holding it. A
   logout runs nothing, and its vars are still there at the next load.
 - What a var can hold: numbers, quantities, text, enums, places, assets, records and
-  lists of them (P0876).
+  lists of them (P0877).
 - A function it `start`s may wait: the task belongs to the item and is cancelled when
   the item stops being active, so its `defer` runs (its vars are gone by then). Its
-  handlers don't wait in their own code (P0881).
+  handlers don't wait in their own code (P0882).
 - `predicted on press(@…)` and `on release` run for each of the presser's active items
   carrying it, on both machines. They read its synced vars as the player's machine
-  shows them, and change its vars only inside `server { }` (P0875). A plain `on press`
+  shows them, and change its vars only inside `server { }` (P0876). A plain `on press`
   is server code: it runs on the server, in the press's own reaction, for that stack.
 - `item.cooldown_ready("zap")` and `item.start_cooldown("zap", for: 2s)` are a reaction
   cooldown on the holder for this item alone: two stacks of one kind and the same data
@@ -331,9 +402,9 @@ The build writes the item's state as the mod's item components
 (`data/items/lantern.update.ron`). The kind's own file is the mod's, as a block's
 definition is.
 
-**Not built yet:** `on every` on an item (P0871: start a task in `on equipped`), traits
+**Not built yet:** `on every` on an item (P0872: start a task in `on equipped`), traits
 offered by items, client code reading a held item's vars, and `upgrade` on items
-(P0877).
+(P0878).
 
 ## Things that can't be copied
 
@@ -467,7 +538,9 @@ path that says whose state it is (`me/game:quest_progress.open`, an entity in a 
 can list the entities with a component (`all(game:counter, first: 4)`). The compiler
 checks each binding against the scripts: a wrong component or var is an error in the
 screen file, and binding a var that isn't synced is an error whose quick fix adds `sync`
-to the var. Scripts never push to a screen; the screen follows the state. A player's screen reaches
+to the var. A `client component`'s vars are each machine's own, kept on the entity there,
+so a HUD layer or a screen on that machine binds them too (`me/game:scope.zooms`): they
+show what client code counts on that machine and never reach the server. Scripts never push to a screen; the screen follows the state. A player's screen reaches
 the server only through [requests](events.md#requests).
 
 A script opens a screen for a player with `player.open_screen(@game:board)`, for each
@@ -478,7 +551,8 @@ entity, one about a team only on the team, and one about the player, the world, 
 or the experience takes no `on:`. Opening waits for the run to succeed. A mod opens its own
 screens and its dependencies'. `on screen_closed(player: Player, screen: Screen)` hears a
 screen the server opened close, on the components of what it is about. A screen about a
-block (a chest's own block component) isn't opened from scripts, which is still open.
+block (a chest's own block component) is opened by the engine when a player uses the
+block; opening one from a script, `on:` the block, isn't built yet (P0869).
 
 ```patina mod=stall file=scripts/stall.pta
 component Stall {

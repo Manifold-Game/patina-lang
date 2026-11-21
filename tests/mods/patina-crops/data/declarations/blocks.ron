@@ -3,10 +3,12 @@
     "blocks/nightbloom.ron",
     "blocks/water.ron",
     "blocks/grass.ron",
+    "blocks/glowcap.ron",
     "blocks/ticker.ron",
     "blocks/watcher.ron",
     "blocks/breaker.ron",
     "blocks/tally.ron",
     "blocks/pinata.ron",
     "blocks/keeper.ron",
+    "blocks/mason.ron",
 ]

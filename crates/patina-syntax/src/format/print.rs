@@ -189,6 +189,8 @@ fn spaced(f: &Flat, a: &Tok, b: &Tok) -> bool {
             {
                 return false;
             }
+            // `deprecated("why")` before an item or a member [X6].
+            "(" if a.kind == K::Ident && a.text == "deprecated" => return false,
             // An index touches what it indexes (`listings[id]`).
             "[" if pb == K::ArgList => return false,
             "}" => return !a.is("{"),

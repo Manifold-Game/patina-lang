@@ -125,26 +125,119 @@ fn what_is_handed_over_is_gone() {
     assert!(found[0].1.contains("coins"), "{found:?}");
 }
 
+/// A dependency's function that can fail is called from another mod [crossmod-1 F,
+/// K2h]: a failure is the host's `failed`, with the error's bytes, and the host
+/// undoes that call alone; a success is its result's bytes. On the scripted host: a
+/// refusal (`not_enough`) takes the `??` way out and deposits nothing (the caller's
+/// `tried` stays); a success hands the coins on to `deposit`.
 #[test]
-fn a_dependencys_function_that_can_fail_is_not_called_yet() {
+fn a_dependencys_function_that_can_fail_is_called_and_its_failure_handled() {
+    use patina_interp::scripted::Scripted;
+    use patina_wasm::abi::Types;
+    use std::cell::RefCell;
+    use std::rc::Rc;
     let Some(backend) = backend() else { return };
     let b = payer(
         &backend,
         "component Payer {
-    on use(user: Player with CoinPurse) {
-        let g = user.CoinPurse.withdraw(2) ?? return
-        user.CoinPurse.deposit(g)
+    var tried = 0
+    var taken = 0
+    on use(user: Entity) {
+        if let p: Entity with CoinPurse = user {
+            tried += 1
+            let g = p.CoinPurse.withdraw(2) ?? return
+            taken += 1
+            p.CoinPurse.deposit(g)
+        }
     }
 }
 ",
-        &["item.mint-granted"],
+        &[],
     );
-    let found = errors(&b);
-    assert!(
-        found.iter().any(|(c, m)| *c == "P0215"
-            && m == "`withdraw` is `cash`'s, and another mod can't call it in this compiler: it can fail, and a failure doesn't cross between mods yet"),
-        "{found:?}"
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let caller = b.linked.expect("the payer links");
+    let decls = declared(&backend, &caller);
+    let t = Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let calls = format!("manifold:interop/calls@{v}");
+    let (call_po, _, call_err) = t
+        .result_payload(&t.result_of(&calls, "call").unwrap())
+        .unwrap();
+    // A failure is the host's `failed`, with the error's bytes: the host undoes
+    // that call alone [crossmod-1].
+    let call_err = call_err.unwrap();
+    let failed_case = t.case(&call_err, "failed").unwrap();
+    let failed_at = call_po + t.variant_payload(&call_err).unwrap();
+    let withdraw = patina_manifold::xcalls::function_id("cash::CoinPurse.withdraw");
+    let deposit = patina_manifold::xcalls::function_id("cash::CoinPurse.deposit");
+    let run = |answer: Result<Vec<u8>, Vec<u8>>| {
+        let called = Rc::new(RefCell::new(Vec::new()));
+        let mut h = Scripted::new();
+        h.parts
+            .insert((2, part("payer")), default_of(&decls, "payer"));
+        h.parts.insert(
+            (
+                4,
+                patina_manifold::xcalls::component_type("cash", "CoinPurse"),
+            ),
+            Vec::new(),
+        );
+        let c = Rc::clone(&called);
+        h.on("manifold:interop/calls#call", move |cx, args| {
+            let function = args[3].i64() as u64;
+            let sent = cx.bytes(args[4], args[5]);
+            c.borrow_mut().push((function, sent));
+            let reply = if function == withdraw {
+                answer.clone()
+            } else {
+                Ok(vec![])
+            };
+            let rp = args[args.len() - 1].i32() as u32;
+            match reply {
+                Ok(bytes) => {
+                    let at = cx.alloc(&bytes);
+                    cx.u8(rp, 0);
+                    cx.u32(rp + call_po, at);
+                    cx.u32(rp + call_po + 4, bytes.len() as u32);
+                }
+                Err(bytes) => {
+                    let at = cx.alloc(&bytes);
+                    cx.u8(rp, 1);
+                    cx.u8(rp + call_po, failed_case as u8);
+                    cx.u32(rp + failed_at, at);
+                    cx.u32(rp + failed_at + 4, bytes.len() as u32);
+                }
+            }
+            Ok(vec![])
+        });
+        // The caller opens a nested run for the call, and folds or undoes it.
+        h.on("manifold:core/journal#begin", |_, _| {
+            Ok(vec![patina_interp::Val::I32(1)])
+        });
+        for import in [
+            "manifold:core/journal#commit",
+            "manifold:core/journal#rollback",
+        ] {
+            h.on(import, |_, _| Ok(vec![patina_interp::Val::I32(1)]));
+        }
+        let mut run = Run::new(&caller, h);
+        run.dispatch("Payer", "use", (2, 20), (4, 40)).unwrap();
+        let payer = run.host().parts[&(2, part("payer"))].clone();
+        (called.borrow().clone(), payer)
+    };
+    // Refused: `failed`, the error's case `not_enough` (0); no deposit; the way
+    // out taken.
+    let (called, payer) = run(Err(vec![0]));
+    assert_eq!(
+        called,
+        [(withdraw, vec![4])],
+        "withdraw 2, and nothing else"
     );
+    assert_eq!(payer, vec![2, 0], "tried once, nothing taken");
+    // Taken: the coins' held handle, 9, as its success's bytes.
+    let (called, payer) = run(Ok(vec![9]));
+    assert_eq!(called, [(withdraw, vec![4]), (deposit, vec![9])]);
+    assert_eq!(payer, vec![2, 2], "tried and taken");
 }
 
 /// A component may need a dependency's (K2a, base-lib-1; once P0223), but another
@@ -182,11 +275,15 @@ fn caller_and_callee_agree_on_the_function() {
         .iter()
         .find(|f| text(at(f, "name")) == "cash::CoinPurse.deposit")
         .unwrap_or_else(|| panic!("the purse offers deposit: {functions:?}"));
-    // A function that can fail is not offered.
-    assert!(
-        functions
-            .iter()
-            .all(|f| text(at(f, "name")) != "cash::CoinPurse.withdraw")
+    // A function that can fail is offered too, its failure answered as its error's
+    // bytes [crossmod-1]; its signature names what it fails with.
+    let withdraw = functions
+        .iter()
+        .find(|f| text(at(f, "name")) == "cash::CoinPurse.withdraw")
+        .unwrap_or_else(|| panic!("the purse offers withdraw: {functions:?}"));
+    assert_ne!(
+        uint(at(withdraw, "signature")),
+        uint(at(deposit, "signature"))
     );
     let caller = linked(payer(&backend, PAYER, &["item.mint-granted"]));
     let declared_by_caller = declared(&backend, &caller);
@@ -435,8 +532,22 @@ fn what_a_call_between_mods_costs_in_bytes() {
     let two = shipped(&payer_with(
         "        user.CoinPurse.tip(1)\n        user.CoinPurse.thank(1)\n",
     ));
+    // The three that crossed when this was measured (deposit, tip, thank): since
+    // K2h (base-lib-3) `withdraw` is offered too, so the purse is measured without
+    // it, like for like.
+    let three = CASH.replace(
+        "    pub fn withdraw(amount: int) -> Gold fails AmountError {
+        let taken = try balance.split(amount)
+        return taken
+    }
+",
+        "",
+    );
+    assert_ne!(three, CASH);
     let offering = {
-        let (mut db, _) = cash(&backend);
+        let mut db = Db::new(Arc::clone(&backend));
+        db.set_assets(assets());
+        db.set_file("scripts/cash.pta", three.clone());
         shipped(
             &db.build("cash", &Default::default())
                 .linked
@@ -448,7 +559,7 @@ fn what_a_call_between_mods_costs_in_bytes() {
         db.set_assets(assets());
         db.set_file(
             "scripts/cash.pta",
-            CASH.replace("pub component CoinPurse", "component CoinPurse"),
+            three.replace("pub component CoinPurse", "component CoinPurse"),
         );
         shipped(
             &db.build("cash", &Default::default())
@@ -893,4 +1004,72 @@ fn a_pub_fn_of_a_team_is_no_hook() {
     );
     let b = db.build("scores", &Default::default());
     assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+}
+
+/// A parameter's default (base-lib-3; was P0911): a dependent's call that leaves it
+/// out passes the default its surface writes, and one that gives it passes that.
+#[test]
+fn a_dependencys_default_fills_the_call() {
+    use patina_interp::scripted::Scripted;
+    use patina_wasm::abi::Types;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/pinger.pta",
+        "pub component Pinger {\n    var heard = 0\n    pub fn ping(n: int = 7) { heard += n }\n}\n"
+            .to_string(),
+    );
+    let b = db.build("pings", &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let surface = db.interface("pings");
+    assert!(
+        surface.text.contains("pub fn ping(n: int = 7)"),
+        "{}",
+        surface.text
+    );
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/caller.pta",
+        "component Caller {\n    on use(user: Entity) {\n        if let p: Entity with Pinger = user {\n            p.Pinger.ping()\n            p.Pinger.ping(n: 2)\n        }\n    }\n}\n"
+            .to_string(),
+    );
+    db.set_interfaces(vec![surface]);
+    let b = db.build(MOD, &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let caller = b.linked.expect("the caller links");
+    let decls = declared(&backend, &caller);
+    let t = Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let calls = format!("manifold:interop/calls@{v}");
+    let (call_po, _, _) = t
+        .result_payload(&t.result_of(&calls, "call").unwrap())
+        .unwrap();
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    h.parts
+        .insert((2, part("caller")), default_of(&decls, "caller"));
+    h.parts.insert(
+        (
+            4,
+            patina_manifold::xcalls::component_type("pings", "Pinger"),
+        ),
+        Vec::new(),
+    );
+    let s = Rc::clone(&sent);
+    h.on("manifold:interop/calls#call", move |cx, args| {
+        s.borrow_mut().push(cx.bytes(args[4], args[5]));
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + call_po, 0);
+        cx.u32(rp + call_po + 4, 0);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&caller, h);
+    run.dispatch("Caller", "use", (2, 20), (4, 40)).unwrap();
+    // 7 (zigzag 14) when left out, then 2 (zigzag 4).
+    assert_eq!(sent.borrow().as_slice(), [vec![14], vec![4]]);
 }

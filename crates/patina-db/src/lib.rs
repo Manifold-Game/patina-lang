@@ -149,6 +149,7 @@ fn held(
                     qualified: sig.qualified.clone(),
                     args,
                     fails: None,
+                    waits: None,
                 },
                 ty: Ty::Unit,
                 range,
@@ -334,6 +335,64 @@ struct CheckedBody {
     /// position and the body's start when it ran. It is reused only while those are
     /// the same, since moving such a position with the body would be wrong.
     places: Option<Key>,
+}
+
+/// A body of the mod, as the build holds it: its component, which body, its typed
+/// code and its file.
+type Body = (usize, BodyRef, TypedBody, String);
+
+/// The copies of the mod's generic functions its calls ask for, each in its generic
+/// function's file, and the generic functions reached only through copies, which
+/// are left out [X3; generics per type].
+fn copies_of(
+    components: &[ComponentSig],
+    prelude: &HostPrelude,
+    bodies: &[Body],
+) -> (Vec<Body>, Vec<(usize, usize)>) {
+    use patina_sema::instances;
+    let generic = |c: u16, f: usize| {
+        bodies
+            .iter()
+            .find(|(ci, which, ..)| *ci == usize::from(c) && *which == BodyRef::Fn(f))
+    };
+    let made = instances::all(
+        components,
+        prelude,
+        bodies.iter().map(|(_, _, b, _)| b),
+        &|c, f| generic(c, f).map(|(_, _, b, _)| b),
+    );
+    if made.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let copies: Vec<Body> = made
+        .into_iter()
+        .enumerate()
+        .filter_map(|(k, (r, body))| {
+            let (_, _, _, file) = generic(r.component, r.func)?;
+            Some((
+                usize::from(r.component),
+                BodyRef::Instance(r.func, k),
+                body,
+                file.clone(),
+            ))
+        })
+        .collect();
+    let all: Vec<(u16, Option<usize>, &TypedBody)> = bodies
+        .iter()
+        .map(|(ci, which, b, _)| {
+            let f = match which {
+                BodyRef::Fn(fi) => Some(*fi),
+                _ => None,
+            };
+            (*ci as u16, f, b)
+        })
+        .chain(copies.iter().map(|(ci, _, b, _)| (*ci as u16, None, b)))
+        .collect();
+    let left_out = instances::left_out(components, prelude, &all)
+        .into_iter()
+        .map(|(c, f)| (usize::from(c), f))
+        .collect();
+    (copies, left_out)
 }
 
 /// Whether `d` holds a position that does not move with the body whose text is
@@ -546,6 +605,14 @@ pub struct Db {
     /// The last build's functions that compute only, by component and function
     /// name [H3]: what the mod's surface marks ([`Db::interface`]).
     computes_only: BTreeSet<(String, String)>,
+    /// The mod's own functions that wait, by component and name: marked on its
+    /// surface (`// waits`) [M3, X4].
+    waiting: BTreeSet<(String, String)>,
+    /// The dependencies `mod.toml` marks `optional = true`, by id [X5].
+    optional_deps: BTreeSet<String>,
+    /// A contract mod (its `kind` is contract): traits, enums and structs, no
+    /// code [X2].
+    contract: bool,
     /// The build stops once the mod is checked, before lowering: a surface's
     /// check.
     check_only: bool,
@@ -599,6 +666,9 @@ impl Db {
             verify: std::env::var_os("PATINA_VERIFY_REUSE").is_some_and(|v| v == "1"),
             interfaces: BTreeMap::new(),
             computes_only: BTreeSet::new(),
+            waiting: BTreeSet::new(),
+            optional_deps: BTreeSet::new(),
+            contract: false,
             check_only: false,
             brain_names: BTreeMap::new(),
             keep_analysis: false,
@@ -658,14 +728,23 @@ impl Db {
     /// declarations and nothing of their bodies, but for which functions compute
     /// only [H3]: that needs the mod checked, a check that stops before lowering.
     /// A mod with an error says no function computes only.
+    /// Whether any of the mod's files could declare something `pub`: without the
+    /// word, its surface is empty, and [`Db::interface`]'s check is not needed.
+    pub fn may_be_public(&self) -> bool {
+        self.files.values().any(|t| t.contains("pub "))
+    }
+
     pub fn interface(&mut self, mod_id: &str) -> Interface {
         self.check_only = true;
         let checked = self.build(mod_id, &ShapeLedger::default());
         self.check_only = false;
-        let computes = if checked.has_errors() {
-            BTreeSet::new()
+        let (computes, waits) = if checked.has_errors() {
+            (BTreeSet::new(), BTreeSet::new())
         } else {
-            std::mem::take(&mut self.computes_only)
+            (
+                std::mem::take(&mut self.computes_only),
+                std::mem::take(&mut self.waiting),
+            )
         };
         let mut stats = Stats::default();
         let paths: Vec<String> = self.files.keys().cloned().collect();
@@ -681,7 +760,7 @@ impl Db {
             .iter()
             .map(|(path, text, parse)| (path.as_str(), text.as_str(), &parse.tree))
             .collect();
-        Interface::of(mod_id, &files, &computes).in_namespace(self.namespace.as_deref())
+        Interface::of(mod_id, &files, &computes, &waits).in_namespace(self.namespace.as_deref())
     }
 
     /// Check the database's own reuse: every result a build takes from a cache is
@@ -734,6 +813,18 @@ impl Db {
     /// uses`), declared with the mod.
     pub fn set_uses(&mut self, uses: Vec<String>) {
         self.uses = uses;
+    }
+
+    /// The dependencies `mod.toml` marks `optional = true`, by id: their names exist
+    /// only inside `if mod` [X5].
+    pub fn set_optional_deps(&mut self, ids: BTreeSet<String>) {
+        self.optional_deps = ids;
+    }
+
+    /// Whether the mod is a contract mod (`kind = "contract"`): it may hold only
+    /// traits, enums and structs (P0448) [X2].
+    pub fn set_contract(&mut self, contract: bool) {
+        self.contract = contract;
     }
 
     /// The mod's `mod.toml` as written. A build that has it holds the mod's calls
@@ -930,6 +1021,7 @@ impl Db {
             .map(|(key, about)| (key.to_string(), about.to_string()))
             .collect();
         prelude.deps = self.interfaces.keys().cloned().collect();
+        prelude.optional = self.optional_deps.clone();
         // Where the mod and each dependency key what they declare [K1].
         prelude.key_namespaces = self
             .interfaces
@@ -1051,6 +1143,11 @@ impl Db {
                 diagnostics
                     .push(Diagnostic::error("P0101", e.range, e.message.clone()).in_file(path));
             }
+            if self.contract {
+                for d in patina_sema::interface::contract_check(&parse.tree) {
+                    diagnostics.push(d.in_file(path));
+                }
+            }
             let items = self.file_items(path, &text, &parse, &amounts, &prelude, types_shape);
             diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.or_file(path)));
             for a in &items.amounts {
@@ -1101,13 +1198,27 @@ impl Db {
                 .iter()
                 .filter(|c| c.is_component() && c.public)
             {
-                if components.iter().any(|x| x.name == c.name) {
+                // A glue mod's holder for it shares its name [crossmod-1 G].
+                if components
+                    .iter()
+                    .any(|x| x.name == c.name && x.glue_for.is_none())
+                {
                     continue;
                 }
                 let mut c = c.clone();
                 c.foreign = Some(module.clone());
+                // What it offers is its own mod's to declare and answer: the
+                // dependent keeps only the offered traits' events, heard on it
+                // through `needs` like its own `pub event`s [X3].
+                c.offers.clear();
+                // A function its surface marks `// waits` waits, so a call to it
+                // waits with it (M3) or is refused where that isn't built (P0215).
+                let waits = patina_sema::interface::marked(text, patina_sema::interface::WAITS);
                 for f in &mut c.fns {
                     f.qualified = format!("{module}::{}", f.qualified);
+                    // As its own wait: what `mark_waits` starts from.
+                    f.waits_itself = waits.contains(&(c.name.clone(), f.name.clone()));
+                    f.waits = f.waits_itself;
                 }
                 components.push(c);
             }
@@ -1119,6 +1230,11 @@ impl Db {
             parsed.push((path, text, parse));
         }
 
+        // A glue mod's `extend dep.Component: Trait`, on the dependency's component
+        // [X3; crossmod-1 G].
+        for (file, d) in patina_sema::items::glue_targets(&prelude, &mut components) {
+            diagnostics.push(d.in_file(&file));
+        }
         // What each component leaves to its traits' defaults is its own function,
         // with the trait's code [X3].
         patina_sema::items::offered_defaults(&prelude, &mut components);
@@ -1144,6 +1260,29 @@ impl Db {
             &prelude,
             &mut components,
         );
+        // An optional dependency's names outside `if mod` [X5; crossmod-1 O].
+        for (file, d) in patina_sema::interface::optional_uses(
+            &prelude,
+            &components,
+            &parsed[..own_files]
+                .iter()
+                .map(|(path, _, parse)| (path.as_str(), &parse.tree))
+                .collect::<Vec<_>>(),
+        ) {
+            diagnostics.push(d.in_file(&file));
+        }
+        // What a dependency marks `deprecated("…")`, named in the mod's own files
+        // [X6; crossmod-1 I].
+        for (file, d) in patina_sema::interface::deprecated_uses(
+            &prelude,
+            &components,
+            &parsed[..own_files]
+                .iter()
+                .map(|(path, _, parse)| (path.as_str(), &parse.tree))
+                .collect::<Vec<_>>(),
+        ) {
+            diagnostics.push(d.in_file(&file));
+        }
         // What only the whole mod can say: each struct and component has what its
         // traits promise [X3], and no two declarations make one engine key.
         for (file, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
@@ -1595,6 +1734,24 @@ impl Db {
             let file = components[ci].file.clone();
             bodies.push((ci, BodyRef::Getter(k), body, file));
         }
+        // Another mod's call of a function that waits: the task that answers it,
+        // started and ended by functions the compiler makes [X4, M3; crossmod-1 W].
+        let checked: Vec<(usize, usize, TypedBody)> = bodies
+            .iter()
+            .filter_map(|(ci, which, body, _)| match which {
+                BodyRef::Fn(fi) => Some((*ci, *fi, body.clone())),
+                _ => None,
+            })
+            .collect();
+        for (ci, fi, body) in patina_sema::waiting::add(&mut components, &|ci, fi| {
+            checked
+                .iter()
+                .find(|(c, f, _)| *c == ci && *f == fi)
+                .map(|(_, _, b)| b.clone())
+        }) {
+            let file = components[ci].file.clone();
+            bodies.push((ci, BodyRef::Fn(fi), body, file));
+        }
         // Predicted code: what it may do outside `server { }`, and where it makes the
         // effects the engine compares [P2, P3].
         let texts: BTreeMap<String, String> = parsed
@@ -1630,7 +1787,9 @@ impl Db {
                     which: match which {
                         BodyRef::Handler(h) => patina_sema::predict::Which::Handler(*h),
                         BodyRef::Fn(f) => patina_sema::predict::Which::Fn(*f),
-                        BodyRef::Upgrade | BodyRef::Getter(_) => patina_sema::predict::Which::Other,
+                        BodyRef::Upgrade | BodyRef::Getter(_) | BodyRef::Instance(..) => {
+                            patina_sema::predict::Which::Other
+                        }
                     },
                     body,
                     file,
@@ -1693,6 +1852,16 @@ impl Db {
             patina_sema::hooks::check(&components, &prelude, &ins, &texts, remote)
         };
         diagnostics.extend(hooks.diagnostics);
+        self.waiting = components
+            .iter()
+            .filter(|c| c.foreign.is_none())
+            .flat_map(|c| {
+                c.fns
+                    .iter()
+                    .filter(|f| f.public && f.waits)
+                    .map(|f| (c.name.clone(), f.name.clone()))
+            })
+            .collect();
         self.computes_only = hooks
             .computes_only
             .iter()
@@ -1884,7 +2053,7 @@ impl Db {
                     && let ExprKind::Wait(w) = &e.kind
                 {
                     found |= match &w.kind {
-                        WaitKind::Event(_) => true,
+                        WaitKind::Event(_) | WaitKind::Fill(_) => true,
                         WaitKind::First(arms) => {
                             arms.iter().any(|a| matches!(a.trigger, Trigger::Event(_)))
                         }
@@ -1895,6 +2064,14 @@ impl Db {
             });
             found
         });
+        // A mod's own generic functions: a copy for each struct type its calls give
+        // one, and the function itself left out when nothing calls it as itself
+        // [X3; generics per type]. A mod with none has none.
+        let (copies, left_out) = if diagnostics.iter().any(Diagnostic::is_error) {
+            (Vec::new(), Vec::new())
+        } else {
+            copies_of(&components, &prelude, &bodies)
+        };
         // Each file's line starts, found once.
         let line_starts: Vec<Vec<u32>> = parsed
             .iter()
@@ -1904,7 +2081,10 @@ impl Db {
                     .collect()
             })
             .collect();
-        for (ci, which, body, file) in &bodies {
+        for (ci, which, body, file) in bodies.iter().chain(&copies) {
+            if matches!(which, BodyRef::Fn(fi) if left_out.contains(&(*ci, *fi))) {
+                continue;
+            }
             let file_ix = parsed.iter().position(|(p, ..)| p == file).unwrap_or(0) as u32;
             let (_, text, _) = &parsed[file_ix as usize];
             // The lines lowering names are those of the body's own text. It is

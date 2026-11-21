@@ -35,6 +35,15 @@
 //! - `a_failing_cell_is_undone_alone` (blocks-1, the engine's D06): of two cells
 //!   of a timer that runs every tick, so they come in one record, the one on water
 //!   fails each tick and the other counts on; the failure is said once.
+//! - `a_states_light_follows_the_property_its_script_changes`,
+//!   `a_states_looks_follow_the_property_its_script_changes` and
+//!   `a_break_rolls_the_states_loot_table` (blocks E6): the test-only glowcap's use
+//!   grows it a stage (`block.stage += 1`), and its definition's `states` and its
+//!   model's parts give each stage its light (stage 2 glows), its look (a spore's
+//!   whole model at 0, the cap a part drawn only at 2) and its loot (a grown one's
+//!   break rolls its table). `a_scripts_break_rolls_the_states_loot_table` (ignored)
+//!   breaks it through its script's `world.break_block`, which the engine refuses
+//!   `malformed` while it can't plan a script break's yield.
 //! - `a_timer_in_ticks_runs_every_so_many_ticks` (blocks-1b, E4): the test-only
 //!   tally's `on every 2t` runs about every second tick.
 //! - `a_broken_pinata_drops_its_loot_tables_stacks` (blocks-1b, E2): the test-only
@@ -43,6 +52,11 @@
 //! - `a_needed_component_is_kept_on_the_cell` (blocks-1b, E3b): the test-only
 //!   keeper's `needs counter: Counter` is a record on its cell, which its timer's runs
 //!   count on in turn, and which goes with the block when it breaks.
+//! - `a_fill_is_waited_for_and_gives_its_count` (world-fill): the test-only mason's
+//!   `wait world.fill` fills the box above it with grass over ticks, and its task
+//!   wakes with the count changed.
+//! - `a_refused_fill_fails_its_wait` (world-fill): a claim over the box refuses the
+//!   fill, its wait fails `refused`, and nothing is written.
 //! - `a_setting_changed_in_data_reaches_the_built_script`: the block's definition
 //!   edited, its `petal` another item kind, and the mod not built again: after a
 //!   restart a pick gives that kind. A block's settings are its kind's, read when it
@@ -71,12 +85,14 @@ const PACK: &str = "patina-e2e-crops";
 const BLOOM: &str = "patina-crops:nightbloom";
 const WATER: &str = "patina-crops:water";
 const GRASS: &str = "patina-crops:grass";
+const GLOWCAP: &str = "patina-crops:glowcap";
 const TICKER: &str = "patina-crops:ticker";
 const WATCHER: &str = "patina-crops:watcher";
 const BREAKER: &str = "patina-crops:breaker";
 const TALLY: &str = "patina-crops:tally";
 const PINATA: &str = "patina-crops:pinata";
 const KEEPER: &str = "patina-crops:keeper";
+const MASON: &str = "patina-crops:mason";
 const PETAL: &str = "patina-crops:night_petal";
 const DEW: &str = "patina-crops:dew";
 /// The player's bag: one slot, which any mod may put into (a pick's `receive`).
@@ -288,6 +304,80 @@ impl Rig {
                 registry.prop_text(value, name)
             })
             .unwrap()
+    }
+
+    /// The value the cell at `pos` holds, and what the engine's registry gives it:
+    /// `f(registry, value)` [blocks E6].
+    fn value_of<T: Send + 'static>(
+        &mut self,
+        pos: [i32; 3],
+        f: impl FnOnce(&BlockRegistry, manifold_world::BlockId) -> T + Send + 'static,
+    ) -> T {
+        self.server
+            .with_world(move |world| {
+                let registry = {
+                    let resources = world.resources_ref();
+                    Arc::clone(&*resources.get::<Arc<BlockRegistry>>())
+                };
+                let value = manifold_server_state::script_edit::block_at(
+                    world,
+                    WorldSpaceId::DEFAULT,
+                    BlockPos::new(pos[0], pos[1], pos[2]),
+                )
+                .expect("a block there");
+                f(&registry, value)
+            })
+            .unwrap()
+    }
+
+    /// The light the cell at `pos` gives: its value's emission, a level per colour
+    /// channel (0 to 15) [blocks E6.3].
+    fn light(&mut self, pos: [i32; 3]) -> [u8; 3] {
+        self.value_of(pos, |registry, value| {
+            registry.get(value).expect("a known value").light_emission
+        })
+    }
+
+    /// The textures of the model the cell at `pos` draws, its value's, in order
+    /// [blocks E6.1].
+    fn looks(&mut self, pos: [i32; 3]) -> Vec<String> {
+        self.value_of(pos, |registry, value| {
+            registry
+                .cooked_model(value)
+                .expect("a model")
+                .textures
+                .clone()
+        })
+    }
+
+    /// The engine breaks the cell at `pos` as a hit's break does, outside a use
+    /// (`submit_cell_break`, as an engine rule), its yield dropping [blocks E6.2].
+    fn break_cell(&mut self, pos: [i32; 3]) {
+        let submitted = self
+            .server
+            .with_world(move |world| {
+                use manifold_server_state::items::use_::{CellBreaker, submit_cell_break};
+                let at = BlockPos::new(pos[0], pos[1], pos[2]);
+                let now =
+                    manifold_server_state::script_edit::block_at(world, WorldSpaceId::DEFAULT, at)
+                        .expect("a block there");
+                let by = CellBreaker::Rule("patina-e2e");
+                submit_cell_break(world, by, WorldSpaceId::DEFAULT, at, now, true)
+            })
+            .unwrap();
+        assert!(submitted, "the break was submitted");
+        self.step(4);
+        assert_eq!(
+            self.server.block_at(pos).unwrap().as_deref(),
+            Some("manifold:air"),
+            "broken"
+        );
+    }
+
+    /// The player uses the glowcap at `pos`, and the run is let happen.
+    fn grow_glowcap(&mut self, pos: [i32; 3]) {
+        self.use_block(pos);
+        self.step(4);
     }
 
     fn stage(&mut self, pos: [i32; 3]) -> i64 {
@@ -927,6 +1017,127 @@ fn a_failing_cell_is_undone_alone() {
     r.server.shutdown().unwrap();
 }
 
+/// blocks E6.3: the test-only glowcap (`scripts/glowcap.pta`) grows a stage at each
+/// use, and its definition lights stage 2 (`light_level: Some(10)`, `#40C0FF`, in a
+/// state), not 0 or 1. The light is the engine's for the value the script left.
+#[test]
+fn a_states_light_follows_the_property_its_script_changes() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, GLOWCAP);
+    assert_eq!(r.light(at), [0, 0, 0], "a spore gives no light");
+    r.grow_glowcap(at);
+    assert_eq!(r.prop(at, "stage").as_deref(), Some("1"));
+    assert_eq!(r.light(at), [0, 0, 0], "a stem gives no light");
+    r.grow_glowcap(at);
+    assert_eq!(r.prop(at, "stage").as_deref(), Some("2"));
+    let [red, green, blue] = r.light(at);
+    assert_eq!(
+        blue, 10,
+        "grown, it glows at its state's level: {red} {green} {blue}"
+    );
+    assert!(
+        red < green && green < blue,
+        "in its state's colour, #40C0FF: {red} {green} {blue}"
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// blocks E6.1: the glowcap's look follows its stage. At 0 it draws its state's
+/// whole model (the spore, the opt-in); at 1 the type's model, the stem; at 2 the
+/// type's model with the cap, a part drawn only on stage 2 (the default).
+#[test]
+fn a_states_looks_follow_the_property_its_script_changes() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, GLOWCAP);
+    assert_eq!(r.looks(at), ["patina-crops:block/spore"], "a spore");
+    r.grow_glowcap(at);
+    assert_eq!(r.looks(at), ["patina-crops:block/stem"], "a stem");
+    r.grow_glowcap(at);
+    assert_eq!(
+        r.looks(at),
+        ["patina-crops:block/stem", "patina-crops:block/cap"],
+        "a stem and its cap"
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// blocks E6.2: a break rolls the loot table of the state broken. The glowcap's uses
+/// grow it (`block.stage += 1`), and the engine breaks it as a hit's break does,
+/// outside a use (`submit_cell_break`), its yield dropping onto the ground as the
+/// break's loot (`manifold:block_break`). At stage 1 no state names a table, and the
+/// type's one item drops: a glowcap. At stage 2 its state's table
+/// (`patina-crops:glowcap`) drops in its place: three dew, and no glowcap.
+#[test]
+fn a_break_rolls_the_states_loot_table() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, GLOWCAP);
+    r.grow_glowcap(at);
+    assert_eq!(r.prop(at, "stage").as_deref(), Some("1"));
+    r.break_cell(at);
+    let dropped = |r: &mut Rig| -> Vec<(String, u64)> {
+        r.minted()
+            .into_iter()
+            .map(|(kind, count, source)| {
+                assert!(
+                    source.contains("Loot") && source.contains("manifold:block_break"),
+                    "a break's loot: {source}"
+                );
+                (kind, count)
+            })
+            .collect()
+    };
+    assert_eq!(
+        dropped(&mut r),
+        [(GLOWCAP.to_string(), 1)],
+        "a stem drops the type's one item"
+    );
+    r.put(at, GLOWCAP);
+    r.grow_glowcap(at);
+    r.grow_glowcap(at);
+    assert_eq!(r.prop(at, "stage").as_deref(), Some("2"));
+    r.break_cell(at);
+    assert_eq!(
+        dropped(&mut r),
+        [(GLOWCAP.to_string(), 1), (DEW.to_string(), 3)],
+        "grown, its state's table drops in the type's item's place"
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// blocks E6.2 through a script: a use of a grown glowcap breaks it
+/// (`world.break_block`, as the player who used it), which rolls its state's table.
+/// The engine refuses the break `other: malformed`: a script's break whose yield is
+/// any stack fails when its yield is planned (`script_host/port.rs`, the guest
+/// break's `amounts::plan_yield`), and its own tests break only without drops. Run it
+/// once the engine plans a script break's yield.
+#[test]
+#[ignore = "engine: a script's world.break_block whose break yields a stack is refused `other: malformed` (merge-bulk cf51a64ea5)"]
+fn a_scripts_break_rolls_the_states_loot_table() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, GLOWCAP);
+    r.grow_glowcap(at);
+    r.grow_glowcap(at);
+    r.grow_glowcap(at);
+    let problems = support::notices(&mut r.server);
+    assert_eq!(
+        r.server.block_at(at).unwrap().as_deref(),
+        Some("manifold:air"),
+        "broken: {problems:#?}"
+    );
+    let minted = r.minted();
+    assert_eq!(minted.len(), 1, "the state's table's stack: {minted:#?}");
+    assert_eq!((minted[0].0.as_str(), minted[0].1), (DEW, 3));
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
 /// blocks-1b, E4: the test-only tally (`scripts/tally.pta`) counts on every 2 ticks:
 /// a block timer counted in ticks is the engine's count of them.
 #[test]
@@ -988,5 +1199,106 @@ fn a_needed_component_is_kept_on_the_cell() {
         "a new record: {again} (after {n})"
     );
     r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// The box a mason at `at` fills: the two cells above it, and those one east and one
+/// north of them (`scripts/mason.pta`).
+fn mason_box(at: [i32; 3]) -> Vec<[i32; 3]> {
+    let [x, y, z] = at;
+    let mut out = Vec::new();
+    for dx in 0..=1 {
+        for dy in 1..=2 {
+            for dz in -1..=0 {
+                out.push([x + dx, y + dy, z + dz]);
+            }
+        }
+    }
+    out
+}
+
+/// world-fill: placed, the test-only mason (`scripts/mason.pta`) starts a task that
+/// waits for `world.fill` of the box above it with grass. The fill applies over
+/// ticks through the engine's transactions; the task wakes with how many cells it
+/// changed (8) and shows it.
+#[test]
+fn a_fill_is_waited_for_and_gives_its_count() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, MASON);
+    r.step(10);
+    for pos in mason_box(at) {
+        assert_eq!(
+            r.server.block_at(pos).unwrap().as_deref(),
+            Some(GRASS),
+            "filled at {pos:?}"
+        );
+    }
+    assert_eq!(
+        r.prop(at, "count").as_deref(),
+        Some("8"),
+        "woken with its count"
+    );
+    assert_eq!(r.prop(at, "refused").as_deref(), Some("false"));
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// world-fill: another mod's claim covers the box, so the engine refuses the fill
+/// at the call; the mason's wait fails `refused`, its `match` says so, and no cell
+/// is written.
+#[test]
+fn a_refused_fill_fails_its_wait() {
+    let mut r = rig();
+    let at = r.cell(7);
+    let [x, y, z] = at;
+    r.server
+        .with_world(move |world| {
+            use manifold_mod_types::contract::{BlockBox, BlockPos as Cell, VolumeRef};
+            use manifold_server_state::protections::Protections;
+            let claim = manifold_wasm_host_core::capability::protections::GuestProtection {
+                volume: VolumeRef::World(*WorldSpaceId::DEFAULT.as_bytes()),
+                boxes: vec![BlockBox::new(
+                    Cell {
+                        x,
+                        y: y + 1,
+                        z: z - 1,
+                    },
+                    Cell {
+                        x: x + 1,
+                        y: y + 2,
+                        z,
+                    },
+                )],
+                node: "patina-e2e-crops.claim".into(),
+                reason: manifold_l10n_types::LocalizedText {
+                    key: "patina-e2e-crops.claim".into(),
+                    args: Vec::new(),
+                },
+            };
+            if !world.contains_resource::<Protections>() {
+                world.insert_resource(Protections::default());
+            }
+            world
+                .resource_mut::<Protections>()
+                .set("patina-e2e-crops", vec![claim], |_| true)
+                .unwrap();
+        })
+        .unwrap();
+    r.put(at, MASON);
+    r.step(10);
+    assert_eq!(
+        r.prop(at, "refused").as_deref(),
+        Some("true"),
+        "the wait failed"
+    );
+    assert_eq!(r.prop(at, "count").as_deref(), Some("0"));
+    for pos in mason_box(at) {
+        assert_ne!(
+            r.server.block_at(pos).unwrap().as_deref(),
+            Some(GRASS),
+            "nothing written at {pos:?}"
+        );
+    }
     r.server.shutdown().unwrap();
 }

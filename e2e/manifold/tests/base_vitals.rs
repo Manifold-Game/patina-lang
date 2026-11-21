@@ -10,9 +10,8 @@
 //! 20, then 12, then 4, and the third use kills it, which the dummy hears as Health's
 //! `died`, by the user.
 //!
-//! Ignored while base-vitals lacks the `gameplay.damage` permission its `Health.hurt`
-//! needs (the engine checks each damage op against the mod's declared `uses`); run with
-//! `--ignored` against a base whose base-vitals lists it and was rebuilt.
+//! base-vitals lists the `gameplay.damage` permission `Health.hurt` needs (the engine
+//! checks each damage op against the mod's declared `uses`; base-lib-3).
 
 mod support;
 
@@ -23,9 +22,6 @@ const ARENA: &str = "patina-e2e-arena";
 const PACK: &str = "patina-e2e-arena-things";
 
 #[test]
-#[ignore = "base-vitals (base 31c15ad) doesn't list `gameplay.damage` in its \
-            `[permissions] uses`, so the engine refuses Health's damage op; passes \
-            against base-vitals built with it (batch I's report)"]
 fn a_game_hurts_and_hears_base_vitals_health() {
     home();
     let tmp = tempfile::tempdir().unwrap();

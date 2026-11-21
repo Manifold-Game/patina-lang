@@ -119,6 +119,10 @@ pub fn fail_joined_fn() -> Function {
 }
 pub const SUBMIT_CHECKED: &str = "patina.host.submit_checked";
 pub const HAS_TAG: &str = "patina.host.entity.has_tag";
+/// `(handle, id, key, len) -> held`: `entity.input-held` [P1, D5; client-team].
+pub const INPUT_HELD: &str = "patina.host.entity.input_held";
+/// `(handle, id, key, len) -> (x, y, z)`: `entity.input-value` [P1, D5; client-team].
+pub const INPUT_VALUE: &str = "patina.host.entity.input_value";
 pub const DESPAWN: &str = "patina.host.entity.despawn";
 /// `damage(handle, id, amount, kind, len, has_by, by_handle, by_id)` [reach-1].
 pub const DAMAGE: &str = "patina.host.entity.damage";
@@ -866,6 +870,54 @@ impl Glue<'_> {
         });
         let v = b.load(MemTy::U8, l(rp), po);
         b.ret(vec![l(v)]);
+        Ok(b.finish())
+    }
+
+    /// [`INPUT_HELD`] (`value` false) or [`INPUT_VALUE`]: what the body's player
+    /// holds this tick, as the server played it (in a predicted run, the presser's
+    /// own body as both machines played it). A refusal (an action that is no
+    /// Simulation action, an entity with no such handle) fails the run, with the
+    /// engine's code [P1, D5; client-team].
+    pub fn input_fn(
+        &self,
+        m: &mut Module,
+        value: bool,
+        func: &(String, String),
+    ) -> Result<Function, String> {
+        let (callee, sig) = self.import(m, &func.0, &func.1)?;
+        let ret = self.types.result_of(&func.0, &func.1)?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let (name, results) = match value {
+            false => (INPUT_HELD, vec![ValTy::I32]),
+            true => (INPUT_VALUE, vec![ValTy::F64; 3]),
+        };
+        let mut b = FnBuilder::new(
+            name,
+            vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+            results,
+        );
+        let (handle, key, len) = (b.param(0), b.param(2), b.param(3));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(handle), l(key), l(len), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the player's input was not read")?;
+        if value {
+            let v: Vec<Operand> = (0..3u32)
+                .map(|k| {
+                    let bits = b.load(MemTy::I32, l(rp), po + 4 * k);
+                    l(b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits)))
+                })
+                .collect();
+            b.ret(v);
+        } else {
+            let held = b.load(MemTy::U8, l(rp), po);
+            b.ret(vec![l(held)]);
+        }
         Ok(b.finish())
     }
 

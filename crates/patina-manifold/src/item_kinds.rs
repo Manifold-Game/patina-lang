@@ -146,7 +146,7 @@ pub fn field_type(
         ),
         other => {
             return Err(format!(
-                "an item var can't keep {other:?} (the checker says so first: P0876)"
+                "an item var can't keep {other:?} (the checker says so first: P0877)"
             ));
         }
     })

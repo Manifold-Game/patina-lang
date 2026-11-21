@@ -167,6 +167,61 @@ pub fn namespace_of_mod_toml(text: &str) -> Option<String> {
     None
 }
 
+/// The `pub` surface the component in `dir` carries, when it carries one
+/// ([`patina_sema::interface::SECTION`]) [X6; crossmod-1 P].
+fn carried_surface(
+    reads: &Reads<'_>,
+    dir: &Path,
+    toml: &str,
+    id: &str,
+) -> Option<patina_sema::Interface> {
+    let wasm = package_of_mod_toml(toml)
+        .1
+        .unwrap_or_else(|| format!("{}.component.wasm", id.replace('-', "_")));
+    let bytes = reads.bytes(&dir.join(&wasm)).ok()??;
+    let data = patina_manifold::package::custom_section(&bytes, patina_sema::interface::SECTION)?;
+    patina_sema::Interface::from_section(id, &data)
+}
+
+/// `[package]`'s `version` from a `mod.toml`'s text, when it names one.
+pub fn version_of_mod_toml(text: &str) -> Option<String> {
+    package_value(text, "version")
+}
+
+/// `[package]`'s `kind` from a `mod.toml`'s text (`game-module`, `contract`), when it
+/// names one.
+pub fn kind_of_mod_toml(text: &str) -> Option<String> {
+    package_value(text, "kind")
+}
+
+/// The value of `[package]`'s `key` in a `mod.toml`'s text: the quoted text, or the
+/// bare word before a comment.
+fn package_value(text: &str, key: &str) -> Option<String> {
+    let mut section = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            section = line.trim_matches(['[', ']']).to_string();
+            continue;
+        }
+        if section != "package" {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=')
+            && k.trim() == key
+        {
+            let v = v.trim();
+            return Some(
+                match v.strip_prefix('"').and_then(|rest| rest.split_once('"')) {
+                    Some((quoted, _)) => quoted.to_string(),
+                    None => v.split('#').next().unwrap_or("").trim().to_string(),
+                },
+            );
+        }
+    }
+    None
+}
+
 /// `[deps]` of a `mod.toml`'s text: each dependency's id, and whether it is
 /// `optional = true`. An entry is `id = "^0.1"`, `id = { version = "^0.1", optional
 /// = true }`, or a table of its own (`[deps.id]`).
@@ -369,6 +424,8 @@ pub struct Session {
     /// The mods `mod.toml` lists under `[deps]`, by id: the ones whose assets its
     /// scripts may name.
     pub deps: BTreeSet<String>,
+    /// A contract mod (`kind = "contract"`): it builds no component [X2].
+    pub contract: bool,
     pub db: Db,
     /// The scripts and screens the database holds, by path in the mod.
     held: BTreeSet<String>,
@@ -424,6 +481,7 @@ impl Session {
                 wasm: String::new(),
             },
             deps: BTreeSet::new(),
+            contract: false,
             db,
             held: BTreeSet::new(),
             record: Record::new(),
@@ -441,6 +499,12 @@ impl Session {
 
     pub fn ledger_path(&self) -> PathBuf {
         self.m.dir.join(".patina/shapes.txt")
+    }
+
+    /// The last release's `pub` surface, which the next is graded against [X6]:
+    /// `.patina/interface.pta`, its first line the version it was released as.
+    pub fn interface_path(&self) -> PathBuf {
+        self.m.dir.join(".patina/interface.pta")
     }
 
     pub fn component_path(&self) -> PathBuf {
@@ -474,10 +538,18 @@ impl Session {
         let id = id.ok_or_else(|| format!("{}: no [package] id", path.display()))?;
         self.m.wasm = wasm.unwrap_or_else(|| format!("{}.component.wasm", id.replace('-', "_")));
         self.m.id = id;
-        self.deps = deps_of_mod_toml(&text)
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
+        let deps = deps_of_mod_toml(&text);
+        // Which are `optional = true`: their names exist only inside `if mod` [X5].
+        self.db.set_optional_deps(
+            deps.iter()
+                .filter(|(_, optional)| *optional)
+                .map(|(id, _)| id.clone())
+                .collect(),
+        );
+        self.deps = deps.into_iter().map(|(id, _)| id).collect();
+        // A contract mod: traits, enums and structs, and no component [X2].
+        self.contract = kind_of_mod_toml(&text).as_deref() == Some("contract");
+        self.db.set_contract(self.contract);
         self.db
             .set_uses(patina_manifold::package::uses_of_mod_toml(&text));
         // What a permission's quick fix edits (P0445).
@@ -658,6 +730,28 @@ impl Session {
                     assets.extend(&file);
                 }
             }
+            // Its models' sockets, in the namespace their folder names
+            // (`assets/base/models/…`'s `hand_r` is `base:hand_r`): what
+            // `entity.socket(@base:hand_r)` names [K6; base-lib-3].
+            for p in reads.walk(&dir.join("assets"), ".model.ron") {
+                let Ok(Text::Utf8(text)) = reads.text(&p) else {
+                    continue;
+                };
+                let mut file = patina_sema::Assets::default();
+                patina_manifold::assets::add_model_sockets(&mut file, &rel(dir, &p), &text);
+                for (key, kind) in file.iter() {
+                    let entry = (key.to_string(), kind.to_string());
+                    match &stranger {
+                        Some(id) => {
+                            theirs.entry(entry).or_insert_with(|| id.clone());
+                        }
+                        None => {
+                            known.insert(entry);
+                        }
+                    }
+                }
+                assets.extend(&file);
+            }
             // Its particle effects under `assets/particles/`, by the keys their files
             // give them: what client code plays (an effect elsewhere is listed in
             // `assets.txt`) [items-screens-1].
@@ -742,6 +836,15 @@ impl Session {
             if id == self.m.id || !self.deps.contains(&id) {
                 continue;
             }
+            // A built dependency with no scripts: its surface is the one its
+            // component carries [X6; crossmod-1 P]. A folder with neither (a data
+            // pack) is read as before, its namespace with it [K1].
+            if reads.walk(&dir.join("scripts"), ".pta").is_empty()
+                && let Some(surface) = carried_surface(reads, dir, &toml, &id)
+            {
+                surfaces.insert(id.clone(), surface);
+                continue;
+            }
             // The dependency, checked as a mod of its own; it sees the other
             // folders given, but never itself or this mod, so a loop of
             // dependencies ends.
@@ -776,9 +879,18 @@ impl Session {
                 .iter()
                 .map(|(path, text, parse)| (path.as_str(), text.as_str(), &parse.tree))
                 .collect();
+            // Its namespace too, as its own session would give it [K1].
+            let namespace = reads
+                .text(&dir.join("mod.toml"))
+                .ok()
+                .and_then(|t| match t {
+                    Text::Utf8(t) => namespace_of_mod_toml(&t),
+                    _ => None,
+                });
             surfaces.insert(
                 id.clone(),
-                patina_sema::Interface::of(&id, &files, &BTreeSet::new()),
+                patina_sema::Interface::of(&id, &files, &BTreeSet::new(), &BTreeSet::new())
+                    .in_namespace(namespace.as_deref()),
             );
         }
         self.db.set_interfaces(surfaces.into_values().collect());
@@ -919,7 +1031,11 @@ impl Session {
     /// ([`with_extends`]), then the component. In that order the engine's watch
     /// (which follows the component) never reads a component whose summary or
     /// manifest is not there yet. The shape ledger is a publish's to write (D09).
-    fn write_package(&self, linked: &patina_manifold::Linked) -> Result<(), String> {
+    fn write_package(
+        &self,
+        linked: &patina_manifold::Linked,
+        surface: Option<&patina_sema::Interface>,
+    ) -> Result<(), String> {
         // Data the scripts declare (`pub amount Coins` is an amount kind).
         for (rel, text) in &linked.data_files {
             self.write(&self.m.dir.join(rel), text.as_bytes())?;
@@ -936,18 +1052,31 @@ impl Session {
             .and_then(|b| String::from_utf8(b).ok())
             .ok_or_else(|| format!("{}: could not be read again", manifest.display()))?;
         self.write(&manifest, with_extends(&text, &linked.extends).as_bytes())?;
-        self.write(&self.component_path(), &self.packaged(linked)?)
+        self.write(&self.component_path(), &self.packaged(linked, surface)?)
     }
 
     /// The component as this session writes it: as built, or without its names
-    /// when it is to be shipped.
-    fn packaged(&self, linked: &patina_manifold::Linked) -> Result<Vec<u8>, String> {
-        if self.ship {
+    /// when it is to be shipped; with the mod's `pub` surface, when it has one
+    /// ([`patina_sema::interface::SECTION`]).
+    fn packaged(
+        &self,
+        linked: &patina_manifold::Linked,
+        surface: Option<&patina_sema::Interface>,
+    ) -> Result<Vec<u8>, String> {
+        let component = if self.ship {
             patina_manifold::ship::without_names(&linked.component)
-                .map_err(|e| format!("the built component could not be read back: {e}"))
+                .map_err(|e| format!("the built component could not be read back: {e}"))?
         } else {
-            Ok(linked.component.clone())
-        }
+            linked.component.clone()
+        };
+        Ok(match surface {
+            Some(s) => patina_manifold::package::with_custom_section(
+                component,
+                patina_sema::interface::SECTION,
+                &s.to_section(),
+            ),
+            None => component,
+        })
     }
 
     /// The delivery archive `patina publish` gives: `<id>.mod` beside `mod.toml`, where
@@ -973,6 +1102,15 @@ impl Session {
     /// where a release's versions are known (the folder's component or archive
     /// carries them) is refused before anything is built (Q9).
     pub fn publish(&mut self, packer: &dyn Packer) -> Result<Publication, String> {
+        // The engine loads no contract mod yet: nothing to pack (engine ask E3).
+        let disk = Rc::clone(&self.disk);
+        self.read_mod(&Reads::new(&*disk))?;
+        if self.contract {
+            return Err(format!(
+                "`{}` is a contract mod, which the engine can't load yet: dependents build against its scripts, and publishing waits for the engine's contract kind",
+                self.m.id
+            ));
+        }
         let version = &self.db.backend.resolved.version;
         let want = publish::track_of(version).ok_or_else(|| {
             format!("the host bundle's contract version {version} names no SDK track")
@@ -1005,6 +1143,25 @@ impl Session {
                 packer: Vec::new(),
                 archive: None,
             });
+        }
+        // The interface graded against the last release's: a version that
+        // understates the change is refused [X6; crossmod-1].
+        let surface = self.db.interface(&id);
+        let released = self.mod_version();
+        if let Some((last, text)) = self.last_interface()
+            && let Some(version) = &released
+        {
+            let graded = patina_sema::grade::grade(&text, &surface.text);
+            if let Some(why) = patina_sema::grade::understated(&last, version, &graded) {
+                return Ok(Publication {
+                    summary: format!(
+                        "patina: {id} {version} after {last}: {why}; nothing published"
+                    ),
+                    build,
+                    packer: Vec::new(),
+                    archive: None,
+                });
+            }
         }
         let archive = self.archive_path();
         let before = self.disk.stamp(&archive);
@@ -1043,7 +1200,10 @@ impl Session {
         };
         // The release's rows, written once its archive is (D09).
         let (summary, archive) = match archive {
-            Some(archive) => match self.record_release() {
+            Some(archive) => match self
+                .record_release()
+                .and_then(|()| self.record_interface(&surface.text, released.as_deref()))
+            {
                 Ok(()) => (summary, Some(archive)),
                 Err(e) => {
                     let gone = match self.disk.delete(&archive) {
@@ -1069,6 +1229,31 @@ impl Session {
             archive,
             summary,
         })
+    }
+
+    /// The mod's version, as its `mod.toml` names it.
+    fn mod_version(&self) -> Option<String> {
+        let text = self.disk.read(&self.m.dir.join("mod.toml")).ok()?;
+        version_of_mod_toml(&String::from_utf8(text).ok()?)
+    }
+
+    /// The last release's version and surface, from [`Session::interface_path`].
+    fn last_interface(&self) -> Option<(String, String)> {
+        let text = String::from_utf8(self.disk.read(&self.interface_path()).ok()?).ok()?;
+        let (first, rest) = text.split_once('\n')?;
+        let version = first.strip_prefix("// version ")?.trim().to_string();
+        Some((version, rest.to_string()))
+    }
+
+    /// Write the released surface, what the next release is graded against [X6].
+    fn record_interface(&self, surface: &str, version: Option<&str>) -> Result<(), String> {
+        let Some(version) = version else {
+            return Ok(());
+        };
+        self.write(
+            &self.interface_path(),
+            format!("// version {version}\n{surface}").as_bytes(),
+        )
     }
 
     /// Write the ledger with the published build's drafts recorded (D09).
@@ -1249,7 +1434,21 @@ impl Session {
             out.pir = Some(pir);
         }
         self.recorded = Some(build.ledger.clone());
-        if write && let Err(e) = self.write_package(linked) {
+        // A shipped component carries the mod's surface, for a dependent built
+        // against the package alone [X6; crossmod-1 P]. A development build is the
+        // game's, beside its scripts, and keeps its bytes.
+        let surface = if self.ship && self.db.may_be_public() {
+            Some(self.db.interface(&self.m.id))
+        } else {
+            None
+        };
+        let surface = surface.filter(|s| !s.text.trim().is_empty());
+        // A contract mod has no code to load: its surface is what dependents read,
+        // from its scripts [X2; crossmod-1].
+        if write
+            && !self.contract
+            && let Err(e) = self.write_package(linked, surface.as_ref())
+        {
             // The game did not get this build: the next save is compared with the
             // one it has.
             self.db.set_running(running);
@@ -1257,7 +1456,7 @@ impl Session {
         }
         let s = build.stats;
         out.built = true;
-        let component = self.packaged(linked)?;
+        let component = self.packaged(linked, surface.as_ref())?;
         let size = component.len();
         out.component = Some(component);
         out.summary = format!(

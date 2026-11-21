@@ -278,6 +278,7 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         public,
         foreign,
         gizmo_for,
+        glue_for,
     } = c;
     // An item's merge rules and `Carried` [items-1]: said only for an item.
     if let Some(item) = item {
@@ -290,6 +291,16 @@ fn component(c: &ComponentSig, s: &mut Sides) {
     if let Some((target, at)) = gizmo_for {
         s.what(target);
         s.place(at);
+    }
+    // A glue mod's dependency component and the traits it offers for it
+    // [crossmod-1 G]: said only for a glue.
+    if let Some(g) = glue_for {
+        s.what(&(
+            &g.name,
+            &g.module,
+            g.traits.iter().map(|(t, _)| t).collect::<Vec<_>>(),
+        ));
+        s.place(&(g.at, g.traits.iter().map(|(_, at)| *at).collect::<Vec<_>>()));
     }
     // What brain files name of it: which brains are its, and each hook's place
     // and shape [H2].
@@ -388,9 +399,11 @@ pub fn host(prelude: &HostPrelude) -> Key {
         // What a mod's build adds: none of the host's own.
         module: _,
         deps: _,
+        optional: _,
         amount_names: _,
         origins: _,
         publics: _,
+        deprecated: _,
         clashes: _,
         shadowed: _,
         host_enums: _,
@@ -425,9 +438,11 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         server_assets: _,
         module,
         deps,
+        optional,
         amount_names,
         origins,
         publics,
+        deprecated,
         clashes,
         shadowed,
         host_enums: _,
@@ -441,13 +456,15 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
     // Whose the mod is, what it depends on, and whose each type is: a body's check
     // names them and resolves by them. And the screens it knows: where a close is
     // heard [items-screens-1]. Where each keys what it declares is in every key a
-    // body's code holds [K1].
+    // body's code holds [K1]. What a dependency deprecates: a body's call of it
+    // is a warning [X6].
     s.what(&(
         module,
-        deps,
+        (deps, optional),
         amount_names,
         origins,
         publics,
+        deprecated,
         clashes,
         shadowed,
         component_keys,

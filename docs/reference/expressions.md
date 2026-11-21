@@ -86,9 +86,10 @@ A call's first argument is bare and the rest are labelled with their parameters'
 `hinge.turn(axis, to: 90deg, over: 0.4s)`. Any word can be a label (`for: 5s`). The first
 argument may say its parameter's name when that reads better
 (`aim.trace(within: 20m, hits: .blocks)`); any other label on it is an error. Labelled
-arguments are given in order. A host function's parameter with a default may be left out
-(`edit.place(tree, at: spot)`); a mod's own functions have no defaults yet. A function
-that takes `..T` takes its arguments bare: `min(3, 8, 1)`.
+arguments are given in order. A parameter with a default may be left out, a host
+function's (`edit.place(tree, at: spot)`) or a mod's (`fn ready_for(user: Entity,
+in_group: string = "")`, called `recharge.ready_for(caster)`); a default is a value written
+out. A function that takes `..T` takes its arguments bare: `min(3, 8, 1)`.
 
 A function of the component is called bare (`flip()`); a `needs` name's, through it
 (`hinge.toggle()`); another entity's component's, through the entity

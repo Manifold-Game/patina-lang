@@ -68,6 +68,19 @@ pub struct Glue<'a> {
     /// fields ([`crate::event_waits`]), and a pause with events is `pause-on`. A
     /// mod with none has the code it always had.
     pub events: bool,
+    /// Code of the mod calls a dependency's function that waits
+    /// (`task_rt::ON_SIGNAL`) [crossmod-1 W]: the task state holds the signal its
+    /// pause waits on and the one a resume came of after the events' room
+    /// ([`crate::event_waits::SIGNAL_KEY`]), and a pause carries its signal. A mod
+    /// with none has the code it always had.
+    pub call_waits: bool,
+    /// The mod answers another mod's call of a function that waits
+    /// ([`patina_sema::waiting`]) [crossmod-1 W]: the task state holds the task
+    /// being resumed and whether its code ended it.
+    pub serves_waits: bool,
+    /// Code of the mod waits for a fill (`wait world.fill`): a woken `FillDone` is
+    /// kept by its job [world-fill]. A mod with none has the code it always had.
+    pub fills: bool,
     /// The mod's components its data lists for a realm's scope, by their snake
     /// names: they hear `player_joined` on the player's realm's carrier [O8].
     pub realm_listed: BTreeSet<String>,
@@ -337,6 +350,9 @@ impl<'a> Glue<'a> {
             logs_refusals: false,
             watches: false,
             events: false,
+            call_waits: false,
+            serves_waits: false,
+            fills: false,
             realm_listed: BTreeSet::new(),
             pred_global: bundle_global,
             part_states: false,
@@ -809,6 +825,10 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.has_tag(m, func)?
                 }
+                Lowering::Input { value, func } => {
+                    used.fail = true;
+                    self.input_fn(m, *value, func)?
+                }
                 Lowering::Despawn { op, target_entity } => {
                     used.submit = true;
                     self.despawn(*op, *target_entity)
@@ -849,6 +869,10 @@ impl<'a> Glue<'a> {
                 Lowering::PlacedPosition
                 | Lowering::WorldCarrier
                 | Lowering::TeamOf
+                | Lowering::TeamsOfKind
+                | Lowering::TeamJoin
+                | Lowering::TeamLeave
+                | Lowering::TeamDisband
                 | Lowering::PlayerRealm
                 | Lowering::EntityPlayers
                 | Lowering::PathFollow
@@ -1280,6 +1304,24 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::glue_ext::HAS_TAG, args, results));
                         }
+                        // The input: the entity, then the action's key. Client code
+                        // reads this machine's own; the rest, the body's played
+                        // input [P1, D5; client-team].
+                        Lowering::Input { value, .. } if self.in_client.get() => {
+                            let name = match value {
+                                true => crate::client::INPUT_VALUE,
+                                false => crate::client::INPUT_HELD,
+                            };
+                            out.push(call(name, args, results));
+                        }
+                        Lowering::Input { value, .. } => {
+                            needed.insert(binding);
+                            let name = match value {
+                                true => crate::glue_ext::INPUT_VALUE,
+                                false => crate::glue_ext::INPUT_HELD,
+                            };
+                            out.push(call(name, args, results));
+                        }
                         Lowering::Despawn { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::glue_ext::DESPAWN, args, results));
@@ -1375,6 +1417,10 @@ impl<'a> Glue<'a> {
                         Lowering::PlacedPosition
                         | Lowering::WorldCarrier
                         | Lowering::TeamOf
+                        | Lowering::TeamsOfKind
+                        | Lowering::TeamJoin
+                        | Lowering::TeamLeave
+                        | Lowering::TeamDisband
                         | Lowering::PlayerRealm
                         | Lowering::EntityPlayers
                         | Lowering::PathFollow

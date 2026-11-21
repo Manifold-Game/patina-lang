@@ -1,9 +1,12 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch J
-(2026-11-20: on batch I's `30347c2`, with lang-core-4, blocks-1b and criterion-5),
-against the engine's bulk-12 (`481ab72efe`) and the base library at `31c15ad`.
+to, and what a script meets at the engine's limits. As of patina-lang batch L
+(2026-11-21: on batch K's `a34255e`, with criterion 7's language notes, crossmod-1's mods
+working together, blocks-e6's per-state looks, light and loot, and client-team's input,
+HUD values and team changes), against the engine's
+slice on bulk-14 (`cf51a64ea5`) and the base library at `7141be0` (base-lib-3's `c9614c4`
+with base-items' component rebuilt by this compiler).
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
@@ -15,9 +18,11 @@ Syntax and features [decisions.md](decisions.md) settles that this compiler does
 Each is an error today, with the code it gives.
 
 - **Declarations:** `import` (renaming a dependency's name), type aliases
-  (`type Critter = Entity with Health`), `deprecated("…")`, optional dependencies with
-  `if mod name { … }`, and functions or constants outside a component. None of them
-  parses (P0101).
+  (`type Critter = Entity with Health`), and functions or constants outside a component.
+  None of them parses (P0101).
+- **`if mod name { … }`** parses and is checked against the optional dependency's surface
+  (its names exist only inside, P0621), and the build stops at it (P0624) until the engine
+  can say whether a mod is loaded (crossmod-1's E2).
 - **`pub var`'s opt-out inside its mod** isn't built: another component of the mod still
   can't change it, only its own component does. (Other mods read a `pub var`: see
   "Mods working together".)
@@ -30,8 +35,11 @@ Each is an error today, with the code it gives.
   doesn't parse: narrow inside the loop with `if let`.
 - **A narrower type on a mod's own event** (`on health.died(by: Player)` where the event
   gives an `Entity`) is refused (P0503). A type filters the engine's events only.
-- **A default on a function's parameter** is refused (P0911). An enum case's values may
-  have defaults.
+- **A default on a function's parameter** is a value written out
+  (`fn ready_for(user: Entity, in_group: string = "")`): a call that leaves the
+  parameter out passes it, in the mod and in a dependent (its surface writes the
+  default; base-lib-3). One not written out is P0409, and a struct parameter takes no
+  default yet (P0409). An enum case's values may have defaults too.
 - **A var starts at a literal**: a number, a quantity, a bool, text, an enum case, `none`,
   `[]` or `[:]`. A struct or a worked-out value is refused (P0409): start it at `none`.
 - **Text takes in `{…}`** an int, a string, text, an angle (whole degrees), a moment, a
@@ -40,8 +48,8 @@ Each is an error today, with the code it gives.
   `{…}` in a setting's value isn't filled in (P0479).
 - **A name two dependencies share** is in scope from neither (P0609); naming which one
   (`beltworks.Conveyor`) isn't built.
-- **A trait function that `fails`** is offered by a struct only; a component offering one
-  is refused (P0439).
+- **A trait function that `fails`** is offered by a struct or a component (its failure
+  crosses as its error's value, crossmod-1); a block type offering one is refused (P0439).
 - **A block's `needs` of a component that hears events, has settings, raises events or
   waits**, or holds an optional, a struct, a map, an asset or a place, is refused
   (P0456): the component a block needs keeps plain vars on its cell (blocks-1b).
@@ -237,6 +245,13 @@ Limits are for each mod, each tick:
   fails the run at the line. Not built: one whose offering mod is no longer loaded
   still reads as kept, and a call on it fails at the call ("the thing is gone, or no
   longer offers it").
+- A mod's own function taking a trait that structs offer has a copy for each struct
+  type its calls give it (`Board.add#Square`), whose trait calls go straight to that
+  struct's functions. A function that waits, a call on another entity and a trait
+  value whose struct isn't known where it is passed (a field's) use the function
+  itself, which finds the struct by its name and decodes it from its bytes. A function
+  with more than one trait parameter has a copy only for a call that gives a struct for
+  each.
 - A `sync var` that names an entity (or a thing, or a list of them) is sent to
   players' machines, and each reads it as its own entity, `none` when it has none
   (the engine's E1).
@@ -412,24 +427,24 @@ Limits are for each mod, each tick:
   cancelled when the item stops being active (an unequip, its last stack leaving, the
   holder gone), so its `defer` runs. That cancelled resume's item is gone: its vars read
   their starting values there and nothing it changes is kept. An item's handler doesn't
-  wait in its own code (P0881): `start` a function that does. Needs an engine with item
+  wait in its own code (P0882): `start` a function that does. Needs an engine with item
   tasks (`features.item_tasks`).
 - **Predicted handlers:** `predicted on press(@…)` and `on release` run for each of the
   presser's active items carrying the item, on the player's machine and on the server.
   Outside `server { }` they read the item's synced vars as the player's machine shows
   them; a plain `var` is read only inside `server { }` (P0832), and every var is changed
-  only there (P0875), where the server keeps it. Needs `features.item_predicted`.
+  only there (P0876), where the server keeps it. Needs `features.item_predicted`.
 - **Plain presses:** an item's `on press` / `on release` without `predicted` is server
   code. It runs on the server alone, in the press's own reaction (the same tick, not a
   tick later as a component's does), for the stack the press names, and keeps what it
-  changes. It doesn't wait (P0881); a function it `start`s may.
+  changes. It doesn't wait (P0882); a function it `start`s may.
 - **Cooldowns:** `item.cooldown_ready(group)` and `item.start_cooldown(group, for:)` are
   a reaction cooldown on the holder's body, keyed `<group>#<the item's identity in this
   session>`: two stacks of one kind and the same data share one, two Unique items never
   do, and they count toward the mod's cooldowns on that body. They aren't saved. A task
   whose item is gone reads its cooldowns as ready and starts none.
 - **Not built yet:** traits offered by items, client code reading a held item's vars,
-  and `upgrade` on items (P0877).
+  and `upgrade` on items (P0878).
 
 ## Items and coins (one of a kind)
 
@@ -451,7 +466,10 @@ Limits are for each mod, each tick:
 - Nothing is held across a `wait`: a wait ends the run.
 - A `unique struct` of plain values is kept in flight and in a map's entry, not in a
   plain `var` (P0407): nothing takes it out of one. `destroy()` spends one; one that
-  holds an item stack or coins isn't destroyed (P0727).
+  holds an item stack or coins isn't destroyed (P0727). One isn't passed where a trait
+  is wanted (P0729): a trait parameter takes no value to hand on. A struct's own
+  function reads what it is given, `self` among it, and hands nothing on (P0720): a
+  call of one leaves the value where it was.
 - A struct whose fields hold coins or item stacks is kept in flight and in a map's
   entry, not in a plain `var` or a list. In a map, each such field is in a cell of its
   own, named after the var, the key and the field (`sales/7/price`); a struct with one
@@ -490,16 +508,39 @@ Limits are for each mod, each tick:
   The call goes through the host and runs as the dependency's mod, under its
   permissions; what it is handed (an amount too) is its own from then on, and can't be
   used after the call.
-- A dependency's function that can fail (`fails`), or that waits, can't be called
-  from another mod yet: "`withdraw` is `cash`'s, and another mod can't call it in this
-  compiler: it can fail, and a failure doesn't cross between mods yet". Nor can one
-  that takes or gives a list, a map or a trait's value. A text crosses; so do a team
-  or another placed thing (by its lasting id) and a `T?` of anything that crosses
-  (base-lib-2, K2g).
+- A dependency's function that can fail (`fails`) is called as the mod's own is: its
+  failure undoes only that call and crosses as its error's value, which the caller
+  handles (`p.CoinPurse.withdraw(2) ?? return`, `match`, `try`). Its error must cross;
+  the signature the two mods agree on names it, so a caller built against another error
+  is refused at load (crossmod-1, K2h).
+- A dependency's function that waits (its surface marks it `// waits`) is called where the
+  caller may wait, and the caller waits with it as one task: the callee's body runs in a
+  task of its own mod, starting at the next tick, and the caller resumes with what it gave
+  back (crossmod-1 W). Not yet: `start`ing one (P0215), one inside `wait first`, and one
+  that fails (a function that waits can't fail anyway).
+- A text crosses; so do a team or another placed thing (by its lasting id), a `T?` of
+  anything that crosses (base-lib-2, K2g), and, in a call to a `pub fn`, a list or a map
+  of what crosses (each side builds its own rows; crossmod-1). Not yet: a list or a map
+  of entities, a list or a map in an optional or an enum's case, a trait's value, and a
+  list or a map in an event's values or a trait's call.
+- The events of a `pub` trait a dependency's component offers are heard through `needs`
+  (`on belt.thawed`), as its `pub event`s are. Hearing a trait's event from a mod that
+  offers it, without depending on that mod, waits on the engine (crossmod-1's E1).
+- A contract mod (`kind = "contract"`) holds traits, enums and structs only (P0448), builds
+  no component, and can't be published until the engine loads the contract kind (E3).
+- A glue mod's `extend Pump: Watched { … }` offers a trait for a dependency's `pub
+  component` (crossmod-1). Its functions reach the component through the host only; the
+  trait's events stay the component's to raise; a trait function with a default it doesn't
+  write runs the trait's default against the component's surface. Two mods offering one
+  trait for one component type: the engine keeps the first (E5).
+- `deprecated("…")` marks an item or a member; a dependent's use is a warning (P0449). Not
+  yet on a struct's field or a trait's function.
 - A component may `needs` a dependency's `pub` component (`needs hinge: Hinge`): its
   runs go only where the entity carries both, `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, and `on hinge.opened` hears its `pub
   event`. Client code and a block still need only their own mod's components.
+- `world.Mail` names a dependency's world component as `world.Waves` names the mod's
+  own: its calls go through the host to the world's carrier (base-lib-3).
 - A `pub var` of a `pub` component is read by other mods (`v.Vault.visits`, or
   `vault.visits` through `needs`): the mod makes a function that reads it, whether or
   not it reads it itself, and a dependent's read is a call of that function through the
@@ -507,11 +548,10 @@ Limits are for each mod, each tick:
   mods never write it. Inside its own mod, `pub var` doesn't yet let another component
   change it (C3's opt-out): only its component does.
 - **A trait a namespaced mod declares** (base-logic's `base::Freezable`, keyed in the
-  namespace by K1) is "not its own" to the engine, which owns a trait declaration only
-  when its key's prefix is the module's id: the engine says so as a problem and ignores
-  the declaration, comparing offers with uses instead, so a shape that differs is still
-  found. Offering and finding the trait work. The owner kept the namespace key
-  (2026-11-20): the engine is to take such a declaration (an E7 follow-up).
+  namespace by K1) is that mod's since bulk-14: one mod declares a key, a second
+  declaring it is told and ignored, and a version notice names the declaring mod. A
+  trait no loaded mod declares (a data pack's stand-in) is still compared offer by use,
+  its notice naming the namespace.
 - A dependency's `pub amount` is minted only where its owner grants it (its
   `data/declarations/mint_grants.ron`) and the mod lists `item.mint-granted` under
   `[permissions] uses`; without the node the build is refused (P0472).
@@ -724,10 +764,22 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 ## Client code (rung 14)
 
 - A `client component` runs on every native client that sees its entity, never on the
-  server. It hears `on frame` (with `dt` or without) and the `sync` events of what it
-  needs (below), and nothing else: no `on start` or `on stop`,
-  no Local actions (engine E2). A mod's
-  client components run in one frame system, in source order.
+  server. It hears `on frame` (with `dt` or without), the `sync` events of what it
+  needs (below) and this machine's own presses (below), and nothing else: no `on start`
+  or `on stop`. A mod's client components run in one frame system, in source order.
+- It hears `on press(@a)` and `on release(@a)` for the key this machine's player
+  pressed, Local actions and Simulation ones alike, once per input tick, on the player's
+  own body only, from the engine's action states (`action_states`, `action_catalog`;
+  items-screens-1's E2). They run in a client tick system of their own, in source
+  order, with the body's frames opened as an `on frame`'s are: they can't draw (a press
+  comes once) and set a var `on frame` draws. They are given nothing: a release's
+  `held` is P0517, and `predicted` is P0516. Two presses of one key in one tick are
+  heard as one.
+- `me.input.held(@a)` (a key held this tick, an axis off its rest) and
+  `me.input.value(@a)` (an axis's value) read this machine's own action states, as
+  they stood at the last input tick; another player's or entity's input reads nothing
+  held. Each read finds the action by its key in the catalog (a reload that adds an
+  action renumbers them), so it costs a walk of the session's action keys.
 - It reads its settings, the `sync` vars of what it `needs`, its `entity`, `dt` and
   `me`. A need's server-only var is refused (P0856), and so is a `sync(owner)` or
   `sync(viewers)` one (P0855): most machines don't have it, and reading one only its
@@ -752,12 +804,17 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   engine finds when it draws; used as a value it is the pose drawn this frame. A model
   without the socket gives its root; a model not posed yet (the first frames after
   a join) draws nothing there until it is. The key's name part is the model's socket
-  name, checked against the catalog's `socket` entries.
+  name, checked against the catalog's `socket` entries and the sockets of the mod's
+  dependencies' models (`assets/**/*.model.ron`; base-lib-3).
 - `me` is the player at this machine. Before its body spawns there is none, and
   reading `me` ends that entity's frame. On a client an entity's id is this machine's
   handle (its lasting id isn't sent), so ids compare only on one machine.
 - A client component's `var`s are each machine's own, kept on the entity there and
-  gone when it leaves view; they are never synced or saved (a `sync var` is P0857).
+  gone when it leaves view; they are never synced or saved (a `sync var` is P0857). A
+  HUD layer or a screen on that machine binds them with a subject
+  (`Bind("me/game:scope.zooms")`; the engine's E1, `hud_client_parts`). A var a press
+  or a `sync` event sets shows in that frame; one `on frame` sets shows the next frame
+  (the hosts draw the HUD before they walk the frame systems).
 - A fault in one entity's `on frame` is a problem in that machine's script log with
   its line; that entity's shapes and var changes for the frame are dropped, and the
   others draw.
@@ -827,6 +884,38 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   them, or reaching their components or their bag, finds them first. One who is away
   is still who they are: `online` is false, and their bag and purse can't be reached.
 
+## Input (`entity.input`)
+
+- `entity.input.held(@a)` and `entity.input.value(@a)` in server code read what the
+  server played for the body this tick (`Entity.input_held`, `input_value`; the
+  engine's E3): its last played step, a press held for its whole tick, nothing for a
+  body no player controls or that has sent no input yet. `player.input` is their
+  body's. In predicted code they read the presser's own body, as both machines played
+  the reaction's input tick; another entity is P0845.
+- The action must be a Simulation action: a Local one is P0514, and so is `on press`
+  of one in server code. A button's `value` is P0515. An action the session doesn't
+  declare fails the run (`unknown-action`).
+- `value` is a `Vec3`: one axis in `x`, a stick's two in `x` and `y`, each -1 to 1 of
+  a metre (`.x / 1m` for the number), a delta axis its whole steps.
+
+## Teams
+
+- `player.team(Kind)` is the player's team of the kind in their realm, and
+  `player.teams(Kind)` every team of the kind they are on, in the order they joined (a
+  realm-scoped kind's in every realm), each through the run's own changes.
+- `team.join(player)`, `team.leave(player)` and `team.disband()` compile only in a
+  component that is a kind of team, its key declared in the mod's `data/team_kinds/`
+  (P0871). Each is drafted (reach-1's E1, `team_drafts_read_back`): this run and every
+  later run this tick read it back, and a failed run undoes it. A join the commit
+  would refuse fails at the call with `TeamError`: `.gone` (disbanded, this run
+  included), `.already_member`, `.one_per_player`, `.too_many_teams`. A leave of a
+  player who isn't on the team, and a leave or disband of a team that is gone, do
+  nothing. A mod that isn't a game module is refused by the engine unless the operator
+  grants it `team.manage`; the run fails.
+- Making a team from a script isn't built: `Team.create` gives nothing, and no script
+  hears `Team.created`, so the code that made a team could never name it. A team kind's
+  code reaches teams made by the experience's own tools.
+
 ## Motions and aim
 
 - A motion's values must fit the engine's 64 bytes at their largest (P0851): a number
@@ -852,9 +941,12 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   the build of a mod folder says so first (P0445).
 - **`world.set_block` in a run a player caused** (a block's `on use`, or an
   `on placed`, `on broken` or `on neighbour_changed` whose `by` is a player) acts as
-  that player: the mod needs `build.act-as-player`, and the player's own rights and
+  that player: the mod needs `build.act-as-player` and `build.edit` in its `uses` (the
+  edit is lent the mod's nodes as well as the player's), and the player's own rights and
   the protections they pass are checked. In any other run it acts as the mod. So do
-  `world.break_block` and `world.can_edit` without `by:`.
+  `world.break_block` and `world.can_edit` without `by:`. The build doesn't ask for
+  either node, since who caused a run is known only when it runs: a run that lacks one
+  fails at the call, in the engine's words.
 - **`world.can_edit(p)`** is `false` for any refusal, a place not loaded included;
   it says nothing of why. **`world.break_block`** gives nothing back: read
   `world.block_at` before it to know what was there.
@@ -885,9 +977,21 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   broken` reads the starting values; what `on broken` changes in it is not kept. Items kept in it, dropping on a break, wait on
   the engine (blocks-1 E3(c)). A change of its vars' types needs its persist version
   to rise, as an entity's part does (O5).
-- **In the game a block's stages look the same:** a definition gives one look and one
-  light to every state of a type until the engine draws states apart (E14). A
-  nightbloom grows, but a player sees it only by using it.
+- **A block's looks, light and loot per state** are its definition's `states` and its
+  model's parts' `when`s (blocks E6). No script says them.
+  - **Checked by the compiler:** that each `when` names the definition's properties and
+    values they take (P0625), and that a state's `loot` names a known table (P0615).
+    This is done only for a definition a script is typed from. A definition with no
+    script is the engine's alone, and a mistake in it shows when the game loads.
+  - **Checked by the engine,** when it loads: the rest of a state. Light is at most 15, and
+    only for a type whose light is `light_level` and `light_color`. A state's model is only
+    for a type whose shape is a model or a cross, and its textures only for a cube or boxes.
+    No value may be left with nothing drawn. The engine refuses the whole type.
+  - **What a state can't change:** a type's kind of shape, its render pass and its
+    solidity. Faces, flicker and glow strength stay the type's.
+  - **Where it shows:** the hover on `block.stage` lists the states and parts that switch
+    on it. Nothing in the editor reads the definition itself (no hover or completion
+    there).
 - **A block's timer follows its setting** when its interval is the setting times or
   over a number (`~grow_time`, `grow_time / 2`, `stages * 20t`): a data patch or a
   live edit of the definition's `grow_time` changes how often it runs. An interval
@@ -904,6 +1008,23 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   to come (P0726). A roll gives at most 64 stacks; it needs `item.give`. Two rolls in
   one tick at one call's place draw apart, and the roll has no entity, luck or block
   of its own: a table's conditions on those don't hold.
+- **`wait world.fill(area, with: @kind)`** fills an `Area` with a block's type's
+  default value over ticks, as `set_block` acts (the player who caused the run,
+  else the mod), in the run's world, and gives how many cells changed. It is only
+  waited (P0824), and its failure is handled where it stands: `?? value`,
+  `?? return`, or a `match` whose arms don't wait, its success named with its type
+  (`n: int => { … }`; P0703, P0811). `try` can't pass
+  it up: a function that waits can't fail (P0807). `refused(reason)` carries the
+  engine's words (`protected`'s own, else the case and its code: `other:
+  too-large`, `not-permitted: build.edit`); a refusal at the call doesn't pause.
+  At most 32,768 cells, every chunk loaded, and 64 of a mod's fills at once. It
+  needs `world_fill` and `task_event_waits` from the engine.
+- **An `Area` is a box only**, `Area.box(a, to: b)`, either corner first. A
+  `match` over one needs `else` (P0715): shapes come as cases. It is made, handed
+  to functions and matched; a var can't keep one yet (P0407), and `==` doesn't
+  compare two (P0903). A script has a
+  `BlockPos` only in a block's code or a block event; an entity's code can't name
+  one yet, so it can't fill.
 - **A block's other settings are its kind's**, read when its code runs, so a change
   to them in data reaches the code without building the mod again.
 - **A failed run of a block** is undone alone: each cell of a timer's runs (or of a

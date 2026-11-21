@@ -1046,7 +1046,7 @@ pub fn check(
                         let v = &comp.vars[i];
                         out.push(wrap_fix(
                             Diagnostic::error(
-                                "P0875",
+                                "P0876",
                                 at,
                                 format!(
                                     "predicted code can't change `{}` here: an item's vars are its stack's, which the server keeps",

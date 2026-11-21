@@ -176,7 +176,7 @@ fn bare_block(body: &SyntaxNode) -> Option<Bare<'_>> {
         K::IfStmt
             if stmt
                 .nodes()
-                .all(|n| !matches!(n.kind, K::ElseBranch | K::IfLet)) =>
+                .all(|n| !matches!(n.kind, K::ElseBranch | K::IfLet | K::IfMod)) =>
         {
             Some(K::IfExpr)
         }

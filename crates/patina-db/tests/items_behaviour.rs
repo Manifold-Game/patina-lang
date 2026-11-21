@@ -39,46 +39,46 @@ fn what_an_item_may_not_have_is_said_where_it_is_written() {
     for (src, code, says) in [
         (
             "item Torch {\n    on every 1s {\n    }\n}\n",
-            "P0871",
+            "P0872",
             "no `on every`",
         ),
         (
             "item Torch {\n    on use(other) {\n    }\n}\n",
-            "P0872",
+            "P0873",
             "its own events",
         ),
         (
             "item Torch {\n    var name = \"x\" merge .mean\n}\n",
-            "P0873",
+            "P0874",
             "merge numbers",
         ),
         (
             "item Torch {\n    var heat = 1 merge .equal\n}\n",
-            "P0874",
+            "P0875",
             "make it `sync var`",
         ),
         (
             "item Torch {\n    var lit = 0 merge .avg\n}\n",
-            "P0873",
+            "P0874",
             "no merge rule",
         ),
         (
             "item Torch {\n    var owner: Entity? = none\n}\n",
-            "P0876",
+            "P0877",
             "can't keep",
         ),
         (
             "item Torch {\n    var heat = 0\n    upgrade(old) {\n    }\n}\n",
-            "P0877",
+            "P0878",
             "`upgrade`",
         ),
         (
             "component Bag {\n    var n = 0 merge .max\n}\n",
-            "P0878",
+            "P0879",
             "an item's vars",
         ),
-        ("item Torch: Freezable {\n}\n", "P0879", "no traits"),
-        ("pub item Torch {\n}\n", "P0880", "no `pub`"),
+        ("item Torch: Freezable {\n}\n", "P0880", "no traits"),
+        ("pub item Torch {\n}\n", "P0881", "no `pub`"),
         (
             "item Torch {\n    on equipped {\n        entity.despawn()\n    }\n}\n",
             "P0465",
@@ -86,7 +86,7 @@ fn what_an_item_may_not_have_is_said_where_it_is_written() {
         ),
         (
             "item Torch {\n    var heat = 0\n    on equipped(slot: Slot) {\n        wait 1s\n        heat += 1\n    }\n}\n",
-            "P0881",
+            "P0882",
             "an item's handler doesn't wait",
         ),
     ] {
@@ -598,7 +598,7 @@ fn a_predicted_item_write_outside_server_is_refused() {
     let src = "item Torch {\n    sync var fuel = 10.0\n    predicted on press(@game:cast) {\n        fuel -= 1.0\n    }\n}\n";
     let b = build(&backend, &[("torch.pta", src)]);
     let (code, msg) = first_error(&b);
-    assert_eq!(code, "P0875", "{msg}");
+    assert_eq!(code, "P0876", "{msg}");
 }
 
 /// R8: an item's plain `on press` is server code. It runs in the press's own

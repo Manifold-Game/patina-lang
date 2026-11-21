@@ -809,6 +809,22 @@ pub struct ComponentSig {
     /// settings and vars are the gizmo's to read, copied in for the whole mod by
     /// [`crate::editor::gizmo_targets`]. None for anything else.
     pub gizmo_for: Option<(String, TextRange)>,
+    /// A glue mod's `extend dep.Component: Trait { … }`: the dependency's component
+    /// it adds functions to, and offers the traits for [X3; crossmod-1 G]. Its
+    /// holder is `Extend(Remote(c))` once [`glue_targets`] finds the component.
+    pub glue_for: Option<Glue>,
+}
+
+/// What a glue mod's `extend` names [X3; crossmod-1 G].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Glue {
+    /// The component's name, and where it is written.
+    pub name: String,
+    pub at: TextRange,
+    /// The dependency it is qualified by (`beltworks` of `beltworks.Conveyor`).
+    pub module: Option<String>,
+    /// The traits it offers for that component, as written.
+    pub traits: Vec<(String, TextRange)>,
 }
 
 impl ComponentSig {
@@ -1200,7 +1216,7 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
             continue;
         };
         for c in sf.components() {
-            let is_pub = c.syntax().tokens().next().is_some_and(|t| t.text == "pub");
+            let is_pub = c.is_pub();
             let Some(name) = c.name().filter(|_| is_pub) else {
                 continue;
             };
@@ -1777,7 +1793,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             holder: Holder::Component,
             gizmo_for: None,
             keyword: None,
-            public: c.syntax().tokens().next().is_some_and(|t| t.text == "pub"),
+            public: c.is_pub(),
         })
         .chain(sf.blocks().map(|b| Runs {
             name: b.name(),
@@ -1890,6 +1906,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             public: comp.public,
             foreign: None,
             gizmo_for: comp.gizmo_for.clone(),
+            glue_for: None,
         };
         // An item's `Carried` is no trait: where it is active [O6; items-1]. An
         // item offers no traits yet, takes no `pub` or `client`.
@@ -1902,7 +1919,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             for t in traits.drain(..) {
                 out.diagnostics.push(
                     Diagnostic::error(
-                        "P0879",
+                        "P0880",
                         t.range,
                         format!(
                             "an item offers no traits in this compiler yet: `{}`",
@@ -1914,7 +1931,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             }
             if let Some(m) = comp.item.and_then(|i| i.modifier()) {
                 out.diagnostics.push(
-                    Diagnostic::error("P0880", m.range, format!("an item takes no `{}`", m.text))
+                    Diagnostic::error("P0881", m.range, format!("an item takes no `{}`", m.text))
                         .help("an item's code runs on the server, for its kind's stacks")
                         .fix(format!("Remove {}", m.text), m.range, String::new()),
                 );
@@ -2001,7 +2018,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 Member::Upgrade(u) if sig.is_item() => {
                     out.diagnostics.push(
                         Diagnostic::error(
-                            "P0877",
+                            "P0878",
                             u.keyword().map_or(sig.name_range, |k| k.range),
                             "`upgrade` is not supported on items yet: an item's vars carry over by name",
                         )
@@ -2023,7 +2040,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 .push(item_var(v, &var, cx.prelude, &mut out.diagnostics));
                         } else if let Some(at) = v.merge_clause() {
                             out.diagnostics.push(
-                                Diagnostic::error("P0878", at, "`merge` is for an item's vars")
+                                Diagnostic::error("P0879", at, "`merge` is for an item's vars")
                                     .help("it says what a stack merged from two holds")
                                     .fix("Remove the merge rule", at, String::new()),
                             );
@@ -2461,6 +2478,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         }
         if sig.is_block() {
             crate::blocks::check_block(&sig, &mut out.diagnostics);
+            crate::blocks::check_states(&sig, cx.assets, &mut out.diagnostics);
         }
         if let Some(first) = out.components.iter().find(|c| c.name == sig.name) {
             out.diagnostics.push(
@@ -2494,7 +2512,10 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
     // What `extend` adds to a type: every block of one type in the file is one
     // holder, its functions in the order written (so `extend Motions` may be
     // written as often as reads well).
-    let mut holders = holders;
+    let mut holders: Vec<(&SyntaxToken, Holder, Vec<Member<'_>>, Option<Glue>)> = holders
+        .into_iter()
+        .map(|(n, h, m)| (n, h, m, None))
+        .collect();
     for e in sf.extends() {
         let path = e.path();
         let Some(name) = path.last().copied() else {
@@ -2504,7 +2525,38 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             Some(ty @ (Ty::Host(_) | Ty::Struct(_) | Ty::Entity | Ty::Player)) => {
                 Holder::Extend(ty)
             }
-            Some(_) | None => {
+            // No type: a dependency's component, which a glue mod extends, found for
+            // the whole mod by [`glue_targets`] [X3; crossmod-1 G]. Every block that
+            // names one component is one holder.
+            None => {
+                let module = (path.len() > 1).then(|| path[0].text.clone());
+                let traits: Vec<(String, TextRange)> = e
+                    .traits()
+                    .iter()
+                    .map(|t| (t.text.clone(), t.range))
+                    .collect();
+                match holders.iter_mut().find(|(n, _, _, g)| {
+                    n.text == name.text && g.as_ref().is_some_and(|g| g.module == module)
+                }) {
+                    Some((_, _, members, Some(g))) => {
+                        members.extend(e.members());
+                        g.traits.extend(traits);
+                    }
+                    _ => holders.push((
+                        name,
+                        Holder::Extend(Ty::Error),
+                        e.members().collect(),
+                        Some(Glue {
+                            name: name.text.clone(),
+                            at: name.range,
+                            module,
+                            traits,
+                        }),
+                    )),
+                }
+                continue;
+            }
+            Some(_) => {
                 out.diagnostics.push(Diagnostic::error(
                     "P0424",
                     name.range,
@@ -2513,12 +2565,27 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 continue;
             }
         };
-        match holders.iter_mut().find(|(_, h, _)| *h == holder) {
-            Some((_, _, members)) => members.extend(e.members()),
-            None => holders.push((name, holder, e.members().collect::<Vec<_>>())),
+        // `extend T: Trait`: a type offers its traits where it is declared. Only a glue
+        // mod's `extend dep.Component: Trait` offers one for another mod's type [X3].
+        if let Some(first) = e.traits().first() {
+            out.diagnostics.push(
+                Diagnostic::error(
+                    "P0447",
+                    first.range,
+                    format!(
+                        "`{}` offers its traits where it is declared: `extend` here adds functions only",
+                        name.text
+                    ),
+                )
+                .help("a glue mod offers a trait for a dependency's component: `extend beltworks.Conveyor: Freezable { … }`"),
+            );
+        }
+        match holders.iter_mut().find(|(_, h, _, _)| *h == holder) {
+            Some((_, _, members, _)) => members.extend(e.members()),
+            None => holders.push((name, holder, e.members().collect::<Vec<_>>(), None)),
         }
     }
-    for (name, holder, members) in holders {
+    for (name, holder, members, glue) in holders {
         let mut sig = ComponentSig {
             name: name.text.clone(),
             name_range: name.range,
@@ -2541,6 +2608,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             public: false,
             foreign: None,
             gizmo_for: None,
+            glue_for: None,
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
         let mut named: Vec<(String, TextRange)> = members
@@ -2600,11 +2668,80 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 sig.fns.push(fs);
             }
         }
+        sig.glue_for = glue;
         out.components.push(sig);
     }
     // Error nodes at the item level were reported by the parser.
     let _ = SyntaxKind::Error;
     out
+}
+
+/// Each glue mod's `extend dep.Component: Trait { … }` [X3; crossmod-1 G]: the
+/// dependency's `pub` component it names, which its functions' `self` is (its `pub`
+/// functions and vars, through the host, as a needed one's are), and the traits it
+/// offers for that component's type. A name no dependency gives a `pub` component
+/// is P0424, and the mod's own component offers its traits where it is declared.
+pub fn glue_targets(
+    prelude: &HostPrelude,
+    components: &mut [ComponentSig],
+) -> Vec<(String, Diagnostic)> {
+    let mut out = Vec::new();
+    for gi in 0..components.len() {
+        let Some(glue) = components[gi].glue_for.clone() else {
+            continue;
+        };
+        let file = components[gi].file.clone();
+        // A dependency's id may hold `-`, which a name writes `_`.
+        let of_module = |c: &ComponentSig| {
+            glue.module.as_ref().is_none_or(|m| {
+                c.foreign
+                    .as_ref()
+                    .is_some_and(|f| f == m || f.replace('-', "_") == *m)
+            })
+        };
+        let found = components.iter().position(|c| {
+            c.is_component() && c.foreign.is_some() && c.name == glue.name && of_module(c)
+        });
+        let Some(ci) = found else {
+            let own = components
+                .iter()
+                .any(|c| c.name == glue.name && c.runs() && c.foreign.is_none());
+            let what = match &glue.module {
+                _ if own => format!(
+                    "`{}` is this mod's own component: it declares its functions and offers its traits where it is declared",
+                    glue.name
+                ),
+                Some(m) => format!("`{m}` gives no `pub component {}`", glue.name),
+                None => format!("there is no type `{}` to extend here", glue.name),
+            };
+            out.push((file, Diagnostic::error("P0424", glue.at, what)));
+            continue;
+        };
+        let ty = Ty::Remote(ci as u16);
+        let c = &mut components[gi];
+        c.holder = Holder::Extend(ty);
+        for f in &mut c.fns {
+            if let Some(me) = f.params.first_mut().filter(|p| p.name == "self") {
+                me.ty = ty;
+            }
+        }
+        for (t, at) in &glue.traits {
+            match prelude.traits.iter().position(|x| x.name == *t) {
+                Some(i) => c.offers.push((i as u16, *at)),
+                None => out.push((
+                    file.clone(),
+                    Diagnostic::error("P0421", *at, format!("there is no trait `{t}`")),
+                )),
+            }
+        }
+    }
+    out
+}
+
+/// Whether `c` is a glue mod's holder for a dependency's component that was found:
+/// what offers its traits for that component's type [X3; crossmod-1 G].
+pub fn is_glue(c: &ComponentSig) -> bool {
+    c.glue_for.is_some() && matches!(c.holder, Holder::Extend(Ty::Remote(_)))
 }
 
 /// What only the whole mod can say of its declarations: each struct has what its
@@ -3081,6 +3218,14 @@ fn needs_and_events(
                 continue;
             };
             if of.events.iter().any(|e| e.name == *event) {
+                if let Some(module) = &of.foreign
+                    && let Some(why) = prelude.deprecated.get(&format!("{owner}.{event}"))
+                {
+                    out.push((
+                        c.file.clone(),
+                        crate::check::deprecated_use(h.event_range, event, module, why),
+                    ));
+                }
                 continue;
             }
             let known: Vec<&str> = of.events.iter().map(|e| e.name.as_str()).collect();
@@ -3200,6 +3345,18 @@ pub fn check_traits(
             at: c.name_range,
             holder: Some(c),
             skip: 0,
+            traits: c.offers.iter().map(|(t, _)| *t).collect(),
+        });
+    }
+    // A glue mod's, for a dependency's component: its functions take `self` first
+    // [crossmod-1 G].
+    for c in components.iter().filter(|c| is_glue(c)) {
+        offerers.push(Offerer {
+            name: &c.name,
+            file: &c.file,
+            at: c.name_range,
+            holder: Some(c),
+            skip: 1,
             traits: c.offers.iter().map(|(t, _)| *t).collect(),
         });
     }
@@ -3346,8 +3503,10 @@ pub fn check_traits(
             ));
         }
     }
-    // What this compiler does not build of a trait a component offers.
-    for c in components.iter().filter(|c| c.runs()) {
+    // What this compiler does not build of a trait a block type offers: a
+    // component's failing function answers its failure (crossmod-1); a block's
+    // runs on its cell through its own export, which has no failure to answer.
+    for c in components.iter().filter(|c| c.is_block()) {
         for &(t, at) in &c.offers {
             let Some(tr) = prelude.traits.get(t as usize) else {
                 continue;
@@ -3358,10 +3517,10 @@ pub fn check_traits(
                     Diagnostic::error(
                         "P0439",
                         at,
-                        "A trait's function that can fail isn't built in this compiler yet.",
+                        "A block type offering a trait's function that can fail isn't built in this compiler yet.",
                     )
                     .help(format!(
-                        "`{}` has a function that `fails`, so a component can't offer it yet; a struct can.",
+                        "`{}` has a function that `fails`, so a block type can't offer it yet; a component or a struct can.",
                         tr.name
                     )),
                 ));
@@ -3380,7 +3539,7 @@ pub fn check_traits(
 pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) {
     for c in components
         .iter_mut()
-        .filter(|c| c.runs() || matches!(c.holder, Holder::Struct(_)))
+        .filter(|c| c.runs() || matches!(c.holder, Holder::Struct(_)) || is_glue(c))
     {
         // A struct's traits are the prelude's record of it.
         let offers = match c.holder {
@@ -3403,9 +3562,10 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                     continue;
                 }
                 let qualified = format!("{}.{}", c.name, tf.name);
-                // A struct's function is handed the struct first, as `self`.
+                // A struct's function is handed the struct first, as `self`; a glue
+                // mod's, the dependency's component.
                 let me = match c.holder {
-                    Holder::Struct(ty) => Some(("self".to_string(), ty)),
+                    Holder::Struct(ty) | Holder::Extend(ty) => Some(("self".to_string(), ty)),
                     _ => None,
                 };
                 c.fns.push(FnSig {
@@ -3595,6 +3755,17 @@ fn snake_name(name: &str) -> String {
 
 /// Client code hears `on frame` and the `sync` events of what it needs, and nothing
 /// else [P6; rung 14; dec: `sync` events].
+/// A Local action named outside client code (P0514): the server never hears it
+/// [P1, D5; client-team].
+pub fn local_action(range: TextRange, action: &str, what: &str) -> Diagnostic {
+    Diagnostic::error(
+        "P0514",
+        range,
+        format!("`@{action}` is a Local action: only client code hears it, so `{what}` can't"),
+    )
+    .help("handle it in a `client component` (`on press(@…)`, `me.input.held(@…)`), or declare the action `scope: Simulation` for the server to hear it")
+}
+
 fn client_hears(range: TextRange, event: &str) -> Diagnostic {
     Diagnostic::error(
         "P0853",
@@ -5518,19 +5689,6 @@ fn fn_sig(
         }
         lower_name_check(pname, diags);
         param_clash(sig, named, pname, code, diags);
-        if let Some(d) = p.default() {
-            diags.push(
-                Diagnostic::error(
-                    "P0911",
-                    d.range(),
-                    "a default for a parameter isn't built in this compiler yet",
-                )
-                .help(format!(
-                    "leave it out, and pass `{}` at each call",
-                    pname.text
-                )),
-            );
-        }
         // A parameter of a mod's function takes what it is given [A6]: `look` is the
         // host prelude's word in this compiler (Q7).
         if let Some(l) = p.look() {
@@ -5610,12 +5768,11 @@ fn fn_sig(
                         .collect()
                 })
                 .unwrap_or_default(),
-            // Refused above (P0911), it is still what a call that leaves the
-            // parameter out means: the call is not also told it needs it.
-            default: p.default().and_then(|d| {
-                let mut said_above = Vec::new();
-                request_default(d, ty, cx, &mut said_above)
-            }),
+            // What a call that leaves the parameter out passes: a value written out
+            // (`in_group: string = ""`), filled in at the call, in this mod and in a
+            // dependent alike (its surface writes the default) [base-lib-3; was
+            // P0911].
+            default: p.default().and_then(|d| param_default(d, ty, cx, diags)),
         });
     }
     let ret = f
@@ -5763,7 +5920,7 @@ fn handler_sig(
         if heard == "every" {
             diags.push(
                 Diagnostic::error(
-                    "P0871",
+                    "P0872",
                     h.event_range(),
                     "items have no `on every`: `start` a task in `on equipped`, and it ends on unequip",
                 )
@@ -5783,7 +5940,7 @@ fn handler_sig(
                 .filter_map(|e| e.name.strip_prefix("Item."))
                 .collect();
             let mut d = Diagnostic::error(
-                "P0872",
+                "P0873",
                 h.event_range(),
                 format!("an item hears only its own events: `on {heard}` is not one"),
             )
@@ -6245,7 +6402,9 @@ fn handler_sig(
     // default [P2]: it runs once, on the server, for the body of the player who
     // pressed. A release's handler is given how long the key was held, as the
     // predicted one is: its relay passes it on [items-screens-1].
-    // Client code hears the frame; the frame is client code's [P6].
+    // Client code hears the frame; the frame is client code's [P6]. It hears this
+    // machine's own presses too, once per input tick: a Local action's, and a
+    // Simulation one's as the player pressed it here [P1, D5; client-team, E2].
     match (sig.client.is_some(), event_name.as_str()) {
         (false, "frame") => diags.push(
             Diagnostic::error(
@@ -6256,8 +6415,46 @@ fn handler_sig(
             .help("put it in a `client component`, which only changes how things look"),
         ),
         (true, "frame") => {}
+        (true, "press" | "release") => {
+            if let Some(p) = predicted {
+                diags.push(
+                    Diagnostic::error(
+                        "P0516",
+                        p,
+                        format!(
+                            "client code's `on {event_name}` is this machine's own: nothing is predicted for the server"
+                        ),
+                    )
+                    .help("a press the server hears too is a server component's `predicted on press`"),
+                );
+            }
+            if let Some(held) = params.first() {
+                diags.push(
+                    Diagnostic::error(
+                        "P0517",
+                        held.name_range,
+                        format!(
+                            "client code's `on {event_name}` is given no `{}`: it hears the edge of this machine's input tick",
+                            held.name
+                        ),
+                    )
+                    .help("count the frames it is held in `on frame` with `me.input.held(@…)`"),
+                );
+                for p in &mut params {
+                    p.ty = Ty::Error;
+                }
+            }
+        }
         (true, _) => diags.push(client_hears(range, &event_name)),
         _ => {}
+    }
+    // A Local action is client code's alone (dec:1243-1244) [P1; client-team].
+    if sig.client.is_none()
+        && let Some(a) = action
+            .as_deref()
+            .filter(|a| cx.assets.has(a, "action_local"))
+    {
+        diags.push(local_action(range, a, &format!("on {event_name}")));
     }
     let qualified = match &action {
         Some(a) => format!("{component}.{event_name}@{a}"),
@@ -6353,6 +6550,53 @@ fn request_default(
                     a_type(cx.prelude, ty)
                 ),
             ));
+            None
+        }
+    }
+}
+
+/// A function parameter's default [base-lib-3]: a value of its type written out, known
+/// before any code runs, as a var's start and a setting's default are (P0409). It is
+/// filled in at the call, in the mod and in a dependent. A request's default is
+/// [`request_default`]'s (P0512).
+fn param_default(
+    d: ast::Expr<'_>,
+    ty: Ty,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Const> {
+    let inner = match ty {
+        Ty::Opt(t) => *t,
+        t => t,
+    };
+    if let Ty::Struct(_) = inner {
+        diags.push(
+            Diagnostic::error(
+                "P0409",
+                d.range(),
+                "a struct parameter takes no default in this compiler",
+            )
+            .help("leave the default out, and pass the struct at each call"),
+        );
+        return None;
+    }
+    match written(d, Some(ty), cx.prelude, diags) {
+        Written::Value(c, t, _) if t == ty || t == inner || (t == Ty::None && ty != inner) => {
+            Some(c)
+        }
+        Written::Reported => None,
+        _ => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    d.range(),
+                    format!(
+                        "a parameter's default is {} written out",
+                        a_type(cx.prelude, ty)
+                    ),
+                )
+                .help("write the value itself, such as `0`, `true`, `\"\"` or `0s`"),
+            );
             None
         }
     }
@@ -6555,7 +6799,7 @@ fn item_member(member: Member<'_>) -> Diagnostic {
         _ => ("this", TextRange::default()),
     };
     Diagnostic::error(
-        "P0879",
+        "P0880",
         at,
         format!("an item has no {what} in this compiler yet"),
     )
@@ -6564,7 +6808,7 @@ fn item_member(member: Member<'_>) -> Diagnostic {
 
 /// Whether an item var of type `ty` can be kept on a stack (as an item field type):
 /// numbers, quantities, text, enums, places, assets, records and collections of them;
-/// never an entity, a player, a held value or a task [items-1, P0876].
+/// never an entity, a player, a held value or a task [items-1, P0877].
 pub fn item_keepable(ty: Ty) -> bool {
     use crate::ty::Repr;
     match ty {
@@ -6612,7 +6856,7 @@ fn item_number(ty: Ty) -> bool {
 }
 
 /// An item var's merge rule, checked [items-1, R2], and its type checked as one a
-/// stack keeps [P0876].
+/// stack keeps [P0877].
 fn item_var(
     v: ast::VarMember<'_>,
     var: &VarSig,
@@ -6622,7 +6866,7 @@ fn item_var(
     if !item_keepable(var.ty) {
         diags.push(
             Diagnostic::error(
-                "P0876",
+                "P0877",
                 v.ty().map_or(var.name_range, |t| t.range()),
                 format!(
                     "a stack can't keep {}: an item var holds numbers, text, enums, places, \
@@ -6644,7 +6888,7 @@ fn item_var(
         "equal" => MergeRule::Equal,
         other => {
             let mut d = Diagnostic::error(
-                "P0873",
+                "P0874",
                 word.range,
                 format!(
                     "there is no merge rule `.{other}`: `.keep`, `.mean`, `.min`, `.max` or `.equal`"
@@ -6660,7 +6904,7 @@ fn item_var(
     if matches!(rule, MergeRule::Mean | MergeRule::Min | MergeRule::Max) && !item_number(var.ty) {
         diags.push(
             Diagnostic::error(
-                "P0873",
+                "P0874",
                 word.range,
                 format!(
                     "`.mean`, `.min` and `.max` merge numbers; `{}` is {}",
@@ -6674,7 +6918,7 @@ fn item_var(
     if rule == MergeRule::Equal && var.audience == Audience::Server {
         diags.push(
             Diagnostic::error(
-                "P0874",
+                "P0875",
                 word.range,
                 format!(
                     "`.equal` makes `{}` decide whether stacks merge, so the player's machine \

@@ -1,0 +1,13 @@
+// Test-only (blocks E6): a use grows the glowcap a stage, and a use when it is grown
+// breaks it. Its looks, light and loot at each stage are its definition's
+// (assets/blocks/glowcap.ron): nothing here says them.
+
+block Glowcap {
+    on use(player: Player) {
+        if block.stage == 2 {
+            world.break_block(block.position) ?? return
+            return
+        }
+        block.stage += 1
+    }
+}

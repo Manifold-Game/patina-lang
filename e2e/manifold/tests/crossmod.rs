@@ -1,0 +1,889 @@
+//! crossmod-1 end to end: calls between mods that carry lists and maps, a call that
+//! fails (only it undone, its error the caller's to handle), and a dependency's
+//! component's trait event heard through `needs`.
+//!
+//! Two mods: the provider (`patina-e2e-vault`, a `pub component Vault` offering a
+//! trait with an event) and the game's (`patina-e2e-clerk`, which depends on it: a
+//! `Clerk` that calls the vault when used and hears its trait's event).
+//!
+//! A trait's function that can fail, offered by one mod and called through the trait
+//! by another: its failure crosses as its error's value (crossmod-1 T).
+//!
+//! And a glue mod (crossmod-1 G): `patina-e2e-glue` offers the vault's trait for
+//! `patina-e2e-pump`'s component, and a fourth mod's search by the trait finds the
+//! pump through it.
+
+mod support;
+
+use manifold_mod_test::{ModTest, ServeOptions};
+use support::{Session, home, ints, player_pack, write};
+
+const VAULT: &str = "patina-e2e-vault";
+const CLERK: &str = "patina-e2e-clerk";
+const PACK: &str = "patina-e2e-vault-holders";
+const PUMP: &str = "patina-e2e-pump";
+const GLUE: &str = "patina-e2e-glue";
+const POKER: &str = "patina-e2e-poker";
+
+fn a_mod(dir: &std::path::Path, id: &str, deps: &str, script: &str) {
+    write(
+        dir,
+        "mod.toml",
+        &format!(
+            "[package]
+id = \"{id}\"
+name = \"{id}\"
+display_name = \"{id}\"
+version = \"0.1.0\"
+sdk = \"0.2\"
+side = \"both\"
+kind = \"game-module\"
+wasm = \"{}.component.wasm\"
+data_format = 1
+
+[deps]
+{deps}
+[runtime]
+memory = \"scratch\"
+",
+            id.replace('-', "_")
+        ),
+    );
+    write(dir, "scripts/main.pta", script);
+}
+
+#[test]
+fn a_call_between_mods_fails_carries_lists_and_its_trait_event_is_heard() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join(VAULT);
+    a_mod(
+        &vault,
+        VAULT,
+        "",
+        "pub enum Short { empty, few(left: int) }
+
+pub trait Watched {
+    fn poke()
+    event changed()
+}
+
+pub component Vault: Watched {
+    sync var stock = 3
+    sync var taken = 0
+
+    fn poke() {
+        emit changed
+    }
+
+    pub fn take(n: int) -> int fails Short {
+        taken += 1
+        if n > stock {
+            fail .few(stock)
+        }
+        stock -= n
+        emit changed
+        return n
+    }
+
+    pub fn tally(of: [int]) -> [string: int] {
+        var out: [string: int] = [:]
+        var sum = 0
+        for x in of {
+            sum += x
+        }
+        out[\"sum\"] = sum
+        out[\"count\"] = of.count
+        return out
+    }
+}
+",
+    );
+    let clerk = tmp.path().join(CLERK);
+    a_mod(
+        &clerk,
+        CLERK,
+        &format!("{VAULT} = \"^0.1\"\n"),
+        "component Clerk {
+    needs vault: Vault
+    sync var got = 0
+    sync var short = 0
+    sync var sum = 0
+    sync var changes = 0
+
+    on use(user: Entity) {
+        got = vault.take(2) ?? -1
+        match vault.take(9) {
+            n: int => { got += n }
+            .few(left) => { short = left }
+            else => { short = -1 }
+        }
+        let t = vault.tally([4, 5, 6])
+        sum = t[\"sum\", or: 0] * 10 + t[\"count\", or: 0]
+    }
+
+    on vault.changed {
+        changes += 1
+    }
+}
+",
+    );
+    Session::open(&vault, &[])
+        .build()
+        .expect("the vault builds");
+    Session::open(&clerk, std::slice::from_ref(&vault))
+        .build()
+        .expect("the clerk builds against it");
+
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[], false);
+    write(
+        &players,
+        "data/archetypes/desk.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:desk\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{CLERK}:clerk\": (),
+        \"{CLERK}:clerk--public\": (),
+        \"{VAULT}:vault\": (),
+        \"{VAULT}:vault--public\": (),
+    }})
+"
+        ),
+    );
+
+    let booted = ModTest::at(&clerk)
+        .with_dev_mod(&vault)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the two mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let desk = support::spawn(&mut server, &format!("{PACK}:desk"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+
+    support::use_entity(&mut server, body, desk);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    // The vault: the first take went through (3 - 2 = 1 left, one take counted);
+    // the second failed, and its `taken += 1` was undone with it.
+    let vault_vars = ints(&support::part(
+        &mut server,
+        desk,
+        &format!("{VAULT}:vault--public"),
+    ));
+    assert_eq!(
+        vault_vars,
+        [1, 1],
+        "stock and taken: only the failed call undone"
+    );
+    // The clerk: got the first, read the failure's `left`, read the tally, and heard
+    // the trait's event the successful take raised.
+    let clerk_vars = ints(&support::part(
+        &mut server,
+        desk,
+        &format!("{CLERK}:clerk--public"),
+    ));
+    assert_eq!(
+        clerk_vars,
+        [2, 1, 153, 1],
+        "got, short, sum and count, and the trait event heard once"
+    );
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}
+
+const VAULT_SCRIPT: &str = "pub trait Watched {
+    fn poke()
+    event changed()
+}
+
+pub component Vault: Watched {
+    sync var pokes = 0
+
+    fn poke() {
+        pokes += 1
+    }
+}
+";
+
+#[test]
+fn a_glue_mod_offers_a_trait_for_another_mods_component() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join(VAULT);
+    a_mod(&vault, VAULT, "", VAULT_SCRIPT);
+    let pump = tmp.path().join(PUMP);
+    a_mod(
+        &pump,
+        PUMP,
+        "",
+        "pub component Pump {
+    pub sync var rate = 1
+
+    pub fn set_rate(r: int) {
+        rate = r
+    }
+}
+",
+    );
+    // The glue depends on both, and offers the vault's trait for the pump.
+    let glue = tmp.path().join(GLUE);
+    a_mod(
+        &glue,
+        GLUE,
+        &format!("{VAULT} = \"^0.1\"\n{PUMP} = \"^0.1\"\n"),
+        "extend Pump: Watched {
+    fn poke() {
+        self.set_rate(self.rate + 6)
+    }
+}
+",
+    );
+    // The poker knows only the trait.
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{VAULT} = \"^0.1\"\n"),
+        "component Poker {
+    sync var found = 0
+
+    on use(user: Entity) {
+        for w in world.all(Watched) {
+            found += 1
+            w.poke()
+        }
+    }
+}
+",
+    );
+    Session::open(&vault, &[])
+        .build()
+        .expect("the vault builds");
+    Session::open(&pump, &[]).build().expect("the pump builds");
+    Session::open(&glue, &[vault.clone(), pump.clone()])
+        .build()
+        .expect("the glue builds against both");
+    Session::open(&poker, std::slice::from_ref(&vault))
+        .build()
+        .expect("the poker builds against the vault");
+
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[], false);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{POKER}:poker\": (),
+        \"{POKER}:poker--public\": (),
+        \"{VAULT}:vault\": (),
+        \"{VAULT}:vault--public\": (),
+        \"{PUMP}:pump\": (),
+        \"{PUMP}:pump--public\": (),
+    }})
+"
+        ),
+    );
+
+    let booted = ModTest::at(&poker)
+        .with_dev_mod(&vault)
+        .with_dev_mod(&pump)
+        .with_dev_mod(&glue)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the four mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    // The search found the vault (its own offer) and the pump (the glue's), and
+    // poked each.
+    let poker_vars = ints(&support::part(
+        &mut server,
+        rig,
+        &format!("{POKER}:poker--public"),
+    ));
+    assert_eq!(poker_vars, [2], "the vault and the pump found by the trait");
+    let vault_vars = ints(&support::part(
+        &mut server,
+        rig,
+        &format!("{VAULT}:vault--public"),
+    ));
+    assert_eq!(vault_vars, [1], "the vault's own offer ran");
+    let pump_vars = ints(&support::part(
+        &mut server,
+        rig,
+        &format!("{PUMP}:pump--public"),
+    ));
+    assert_eq!(
+        pump_vars,
+        [7],
+        "the glue's offer ran on the pump, through its surface"
+    );
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}
+
+#[test]
+fn a_trait_function_that_fails_crosses_its_failure() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join(VAULT);
+    a_mod(
+        &vault,
+        VAULT,
+        "",
+        "pub enum Short { few(left: int) }
+
+pub trait Stocked {
+    fn draw(n: int) -> int fails Short
+}
+
+pub component Vault: Stocked {
+    sync var stock = 3
+    sync var draws = 0
+
+    fn draw(n: int) -> int fails Short {
+        draws += 1
+        if n > stock {
+            fail .few(stock)
+        }
+        stock -= n
+        return n
+    }
+}
+",
+    );
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{VAULT} = \"^0.1\"\n"),
+        "component Poker {
+    sync var got = 0
+    sync var left = 0
+
+    on use(user: Entity) {
+        for s in world.all(Stocked) {
+            got += s.draw(2) ?? -1
+            match s.draw(5) {
+                n: int => { got += n }
+                .few(n) => { left = n }
+                else => {}
+            }
+        }
+    }
+}
+",
+    );
+    Session::open(&vault, &[])
+        .build()
+        .expect("the vault builds");
+    Session::open(&poker, std::slice::from_ref(&vault))
+        .build()
+        .expect("the poker builds against the vault");
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[], false);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{POKER}:poker\": (),
+        \"{POKER}:poker--public\": (),
+        \"{VAULT}:vault\": (),
+        \"{VAULT}:vault--public\": (),
+    }})
+"
+        ),
+    );
+    let booted = ModTest::at(&poker)
+        .with_dev_mod(&vault)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the two mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    // The first draw went through (3 - 2 = 1 left); the second failed, its
+    // `draws += 1` undone with it, and the poker read what was left.
+    let vault_vars = ints(&support::part(
+        &mut server,
+        rig,
+        &format!("{VAULT}:vault--public"),
+    ));
+    let poker_vars = ints(&support::part(
+        &mut server,
+        rig,
+        &format!("{POKER}:poker--public"),
+    ));
+    let problems = support::notices(&mut server);
+    let seen = format!("vault {vault_vars:?}, poker {poker_vars:?}, problems {problems:#?}");
+    assert_eq!(
+        vault_vars,
+        [1, 1],
+        "stock and draws: only the failed call undone; {seen}"
+    );
+    assert_eq!(
+        poker_vars,
+        [2, 1],
+        "got the first draw, and the failure's `left`; {seen}"
+    );
+    assert!(problems.is_empty(), "no problem: {seen}");
+    server.shutdown().unwrap();
+}
+
+const KILN: &str = "patina-e2e-kiln";
+
+/// crossmod-1 W: a dependency's `pub fn` that waits, and the caller waiting with it
+/// as one task: the callee's body runs in a task of its own mod, and the caller
+/// resumes with what it gave back.
+#[test]
+fn a_call_between_mods_waits_with_the_callee() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let kiln = tmp.path().join(KILN);
+    a_mod(
+        &kiln,
+        KILN,
+        "",
+        "pub component Kiln {
+    sync var heat = 0
+    sync var fired = 0
+
+    pub fn fire(to: int) -> int {
+        fired += 1
+        wait 1s
+        heat = to
+        return heat * 2
+    }
+}
+",
+    );
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{KILN} = \"^0.1\"\n"),
+        "component Poker {
+    needs kiln: Kiln
+    sync var got = 0
+    sync var after = 0
+
+    on use(user: Entity) {
+        got = kiln.fire(5)
+        after += 1
+    }
+}
+",
+    );
+    Session::open(&kiln, &[]).build().expect("the kiln builds");
+    Session::open(&poker, std::slice::from_ref(&kiln))
+        .build()
+        .expect("the poker builds against it");
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[], false);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{POKER}:poker\": (),
+        \"{POKER}:poker--public\": (),
+        \"{KILN}:kiln\": (),
+        \"{KILN}:kiln--public\": (),
+    }})
+"
+        ),
+    );
+    let booted = ModTest::at(&poker)
+        .with_dev_mod(&kiln)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the two mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    let parts = |server: &mut _| {
+        (
+            ints(&support::part(
+                server,
+                rig,
+                &format!("{POKER}:poker--public"),
+            )),
+            ints(&support::part(server, rig, &format!("{KILN}:kiln--public"))),
+        )
+    };
+    support::use_entity(&mut server, body, rig);
+    // A few ticks in: the kiln's task has begun and waits; the poker waits on it.
+    server.step_with(&mut [&mut ada], 6).unwrap();
+    let (poker_vars, kiln_vars) = parts(&mut server);
+    let problems = support::notices(&mut server);
+    assert_eq!(
+        (poker_vars.clone(), kiln_vars.clone()),
+        (vec![0, 0], vec![0, 1]),
+        "while the kiln waits: {problems:#?}"
+    );
+    // Past its second (40 ticks a second): the kiln went on, and the poker resumed
+    // with what it gave back.
+    server.step_with(&mut [&mut ada], 70).unwrap();
+    let (poker_vars, kiln_vars) = parts(&mut server);
+    let problems = support::notices(&mut server);
+    let seen = format!("poker {poker_vars:?}, kiln {kiln_vars:?}, problems {problems:#?}");
+    assert_eq!(kiln_vars, [5, 1], "the kiln after its wait; {seen}");
+    assert_eq!(
+        poker_vars,
+        [10, 1],
+        "the poker resumed with the result; {seen}"
+    );
+    assert!(problems.is_empty(), "no problem: {seen}");
+    server.shutdown().unwrap();
+}
+
+// ---- What waits on the engine (specs/crossmod-1-engine-asks.md) ------------------------
+
+/// Boot `main` with `others` and the player pack, spawn a rig of `components`, use
+/// it once and give each part in `read`'s ints.
+fn used_once(
+    tmp: &std::path::Path,
+    main: &std::path::Path,
+    others: &[&std::path::Path],
+    components: &[&str],
+    read: &[&str],
+) -> Vec<Vec<i64>> {
+    let players = tmp.join(PACK);
+    player_pack(&players, PACK, &[], false);
+    let mut parts = String::from("        \"manifold-sim:position\": (),\n");
+    for c in components {
+        parts.push_str(&format!("        \"{c}\": (),\n"));
+    }
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,\n    components: {{\n{parts}    }})\n"
+        ),
+    );
+    let mut test = ModTest::at(main);
+    for o in others {
+        test = test.with_dev_mod(o);
+    }
+    let booted = test.with_dev_mod(&players).boot().expect("the mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    let out = read
+        .iter()
+        .map(|p| ints(&support::part(&mut server, rig, p)))
+        .collect();
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+    out
+}
+
+#[test]
+#[ignore = "engine ask E2 (crossmod-1): a guest can't ask whether a mod is loaded"]
+fn an_if_mod_block_runs_only_when_the_mod_is_there() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let pump = tmp.path().join(PUMP);
+    a_mod(
+        &pump,
+        PUMP,
+        "",
+        "pub component Pump {\n    sync var rate = 1\n}\n",
+    );
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{PUMP} = {{ version = \"^0.1\", optional = true }}\n"),
+        "component Poker {
+    sync var uses = 0
+
+    on use(user: Entity) {
+        if mod patina_e2e_pump {
+            uses += 1
+        } else {
+            uses = -1
+        }
+    }
+}
+",
+    );
+    Session::open(&pump, &[]).build().expect("the pump builds");
+    Session::open(&poker, std::slice::from_ref(&pump))
+        .build()
+        .expect("the poker builds against it");
+    let part = format!("{POKER}:poker--public");
+    let poker_parts = [format!("{POKER}:poker"), part.clone()];
+    let parts: Vec<&str> = poker_parts.iter().map(String::as_str).collect();
+    let without = used_once(tmp.path(), &poker, &[], &parts, &[&part]);
+    assert_eq!(without, [vec![-1]], "the block skipped without the pump");
+    let with = used_once(tmp.path(), &poker, &[&pump], &parts, &[&part]);
+    assert_eq!(with, [vec![1]], "the block run with it");
+}
+
+#[test]
+#[ignore = "engine ask E1 (crossmod-1): a trait's event reaches only the raiser's dependents"]
+fn a_trait_event_is_heard_from_a_mod_not_depended_on() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join(VAULT);
+    a_mod(&vault, VAULT, "", VAULT_SCRIPT);
+    // The pump's mod offers the vault's trait, and raises its event.
+    let pump = tmp.path().join(PUMP);
+    a_mod(
+        &pump,
+        PUMP,
+        &format!("{VAULT} = \"^0.1\"\n"),
+        "pub component Pump: Watched {
+    sync var pokes = 0
+
+    fn poke() {
+        pokes += 1
+        emit changed
+    }
+}
+",
+    );
+    // The poker depends on the trait's mod only, and hears the trait's event from
+    // whatever offers it.
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{VAULT} = \"^0.1\"\n"),
+        "component Poker {
+    sync var heard = 0
+
+    on use(user: Entity) {
+        for w in world.all(Watched) {
+            w.poke()
+        }
+    }
+
+    on Watched.changed(thing: Watched) {
+        heard += 1
+    }
+}
+",
+    );
+    Session::open(&vault, &[])
+        .build()
+        .expect("the vault builds");
+    Session::open(&pump, std::slice::from_ref(&vault))
+        .build()
+        .expect("the pump builds");
+    Session::open(&poker, std::slice::from_ref(&vault))
+        .build()
+        .expect("the poker builds");
+    let part = format!("{POKER}:poker--public");
+    let names = [
+        format!("{POKER}:poker"),
+        part.clone(),
+        format!("{PUMP}:pump"),
+        format!("{PUMP}:pump--public"),
+    ];
+    let parts: Vec<&str> = names.iter().map(String::as_str).collect();
+    let got = used_once(tmp.path(), &poker, &[&vault, &pump], &parts, &[&part]);
+    assert_eq!(
+        got,
+        [vec![1]],
+        "the pump's raise heard by a mod not depending on it"
+    );
+}
+
+#[test]
+#[ignore = "engine ask E3 (crossmod-1): the loader has no contract mod kind"]
+fn a_contract_mod_publishes_and_a_dependent_loads() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    // The contract: a trait and nothing that runs.
+    let vocab = tmp.path().join("patina-e2e-vocab");
+    a_mod(
+        &vocab,
+        "patina-e2e-vocab",
+        "",
+        "pub trait Pokeable {\n    fn poke()\n}\n",
+    );
+    let toml = std::fs::read_to_string(vocab.join("mod.toml"))
+        .unwrap()
+        .replace("kind = \"game-module\"", "kind = \"contract\"");
+    write(&vocab, "mod.toml", &toml);
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        "patina-e2e-vocab = \"^0.1\"\n",
+        "component Poker: Pokeable {
+    sync var pokes = 0
+
+    fn poke() {
+        pokes += 1
+    }
+
+    on use(user: Entity) {
+        for p in world.all(Pokeable) {
+            p.poke()
+        }
+    }
+}
+",
+    );
+    Session::open(&vocab, &[])
+        .build()
+        .expect("the contract builds");
+    Session::open(&poker, std::slice::from_ref(&vocab))
+        .build()
+        .expect("the poker builds against it");
+    let part = format!("{POKER}:poker--public");
+    let names = [format!("{POKER}:poker"), part.clone()];
+    let parts: Vec<&str> = names.iter().map(String::as_str).collect();
+    let got = used_once(tmp.path(), &poker, &[&vocab], &parts, &[&part]);
+    assert_eq!(
+        got,
+        [vec![1]],
+        "a dependent of the contract loads and offers it"
+    );
+}
+
+#[test]
+#[ignore = "engine ask E6 (crossmod-1): which offering component one entity carries can't be asked"]
+fn a_trait_is_asked_of_one_entity() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join(VAULT);
+    a_mod(&vault, VAULT, "", VAULT_SCRIPT);
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{VAULT} = \"^0.1\"\n"),
+        "component Poker {
+    sync var asked = 0
+
+    on use(user: Entity) {
+        if let w = entity.Watched? {
+            asked += 1
+            w.poke()
+        }
+    }
+}
+",
+    );
+    Session::open(&vault, &[])
+        .build()
+        .expect("the vault builds");
+    Session::open(&poker, std::slice::from_ref(&vault))
+        .build()
+        .expect("the poker builds");
+    let (p, v) = (
+        format!("{POKER}:poker--public"),
+        format!("{VAULT}:vault--public"),
+    );
+    let names = [
+        format!("{POKER}:poker"),
+        p.clone(),
+        format!("{VAULT}:vault"),
+        v.clone(),
+    ];
+    let parts: Vec<&str> = names.iter().map(String::as_str).collect();
+    let got = used_once(tmp.path(), &poker, &[&vault], &parts, &[&p, &v]);
+    assert_eq!(
+        got,
+        [vec![1], vec![1]],
+        "the rig's vault asked for and poked"
+    );
+}

@@ -75,6 +75,51 @@ fn name_token(node: &SyntaxNode) -> Option<&SyntaxToken> {
     node.node(K::Name).and_then(|n| n.token_kind(K::Ident))
 }
 
+/// Whether an item's or member's modifiers, before its word, hold `pub`, a
+/// `deprecated("…")` among them read past [X6].
+pub fn has_pub(node: &SyntaxNode) -> bool {
+    let mut tokens = node.tokens().filter(|t| t.kind != K::Newline);
+    while let Some(t) = tokens.next() {
+        match t.text.as_str() {
+            "pub" => return true,
+            "unique" | "client" => {}
+            "deprecated" => {
+                for t in tokens.by_ref() {
+                    if t.text == ")" {
+                        break;
+                    }
+                }
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// `deprecated("why")` before an item or a member: its words (none written: empty)
+/// [X6; crossmod-1 I].
+pub fn deprecation(node: &SyntaxNode) -> Option<String> {
+    let mut tokens = node.tokens().filter(|t| t.kind != K::Newline);
+    while let Some(t) = tokens.next() {
+        match t.text.as_str() {
+            "pub" | "unique" | "client" => {}
+            "deprecated" => {
+                let mut why = String::new();
+                for t in tokens.by_ref() {
+                    if t.kind == K::Str {
+                        why = string_value(t);
+                    } else if t.text == ")" {
+                        break;
+                    }
+                }
+                return Some(why);
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 impl<'a> SourceFile<'a> {
     pub fn components(self) -> impl Iterator<Item = Component<'a>> {
         self.0.nodes().filter_map(Component::cast)
@@ -143,7 +188,7 @@ impl<'a> StructItem<'a> {
         name_token(self.0)
     }
     pub fn is_pub(self) -> bool {
-        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+        has_pub(self.0)
     }
     /// `unique struct Ticket`: a value of it can't be copied, only handed over, and
     /// can't vanish [A6; lang-core-4].
@@ -183,7 +228,7 @@ impl<'a> TraitItem<'a> {
         name_token(self.0)
     }
     pub fn is_pub(self) -> bool {
-        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+        has_pub(self.0)
     }
     pub fn fns(self) -> impl Iterator<Item = FnMember<'a>> {
         self.0.nodes().filter_map(FnMember::cast)
@@ -215,7 +260,7 @@ impl<'a> AmountItem<'a> {
         name_token(self.0)
     }
     pub fn is_pub(self) -> bool {
-        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+        has_pub(self.0)
     }
 }
 
@@ -225,7 +270,7 @@ impl<'a> DataItem<'a> {
         name_token(self.0)
     }
     pub fn is_pub(self) -> bool {
-        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+        has_pub(self.0)
     }
     /// The folder, as written (quotes included).
     pub fn folder(self) -> Option<&'a SyntaxToken> {
@@ -392,7 +437,7 @@ impl<'a> EnumItem<'a> {
     }
     /// `pub enum`: other mods see it too [X4].
     pub fn is_pub(self) -> bool {
-        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+        has_pub(self.0)
     }
     pub fn cases(self) -> impl Iterator<Item = EnumCase<'a>> {
         self.0.nodes().filter_map(EnumCase::cast)
@@ -539,7 +584,7 @@ impl<'a> EventMember<'a> {
             .flat_map(|l| l.nodes().filter_map(Param::cast))
     }
     pub fn is_pub(self) -> bool {
-        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+        has_pub(self.0)
     }
     /// `sync event`, `sync(owner) event`: its raises reach players' machines too
     /// [C9].
@@ -562,7 +607,7 @@ impl<'a> FnMember<'a> {
         name_token(self.0)
     }
     pub fn is_pub(self) -> bool {
-        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+        has_pub(self.0)
     }
     pub fn keyword(self) -> Option<&'a SyntaxToken> {
         self.0.tokens().next()
@@ -656,6 +701,10 @@ pub enum ElseExpr<'a> {
 }
 
 impl<'a> Component<'a> {
+    /// `pub component`: dependents name it [X4].
+    pub fn is_pub(self) -> bool {
+        has_pub(self.0)
+    }
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
     }
@@ -820,7 +869,7 @@ impl<'a> VarMember<'a> {
     }
     /// `pub var load = 0`: other mods read it [C3, X4].
     pub fn is_pub(self) -> bool {
-        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+        has_pub(self.0)
     }
     pub fn sync(self) -> Option<SyncSpec> {
         let node = self.0.node(K::SyncModifier)?;
@@ -1143,6 +1192,16 @@ impl<'a> IfStmt<'a> {
     pub fn let_binding(self) -> Option<(Option<&'a SyntaxToken>, Option<Expr<'a>>)> {
         let b = self.0.node(K::IfLet)?;
         Some((name_token(b), b.nodes().find_map(Expr::cast)))
+    }
+    /// `if mod beltworks`: the optional dependency's id as written (`_` for `-`)
+    /// [X5; crossmod-1 O].
+    pub fn if_mod(self) -> Option<&'a SyntaxToken> {
+        // After the word `mod`, itself a name.
+        self.0
+            .node(K::IfMod)?
+            .tokens()
+            .filter(|t| t.kind == K::Ident)
+            .nth(1)
     }
     /// The type `if let name: Type = value` narrows to [F2].
     pub fn let_type(self) -> Option<TypeRef<'a>> {

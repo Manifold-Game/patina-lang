@@ -22,7 +22,9 @@
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::task_rt;
-use patina_ir::{BinOp, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, ValTy};
+use patina_ir::{
+    BinOp, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
+};
 use patina_sema::ComponentSig;
 
 use crate::codec::{Skips, read_varint, read_varint32};
@@ -43,12 +45,72 @@ pub(crate) const GONES_AT: i32 = 608;
 pub(crate) const MAX_LIST: i32 = 16;
 /// The state's size with all of it.
 pub(crate) const STATE_WITH_EVENTS: u32 = 736;
+/// In a mod that calls a dependency's function that waits [crossmod-1 W], after
+/// all that: the signal key the pause waits on (0 for none), the one this resume
+/// came of (0 for none; taken by its site), and where its payload is.
+pub(crate) const SIGNAL_KEY: u32 = 736;
+const WOKE_SIGNAL: u32 = 744;
+const WOKE_SIGNAL_PTR: u32 = 752;
+const WOKE_SIGNAL_LEN: u32 = 756;
+/// In a mod that answers another mod's call of a function that waits [crossmod-1
+/// W]: the task being resumed, and whether its code ended it (`finish-waiting`),
+/// so the task system does not `finish` it too.
+pub(crate) const CURRENT_TASK: u32 = 760;
+pub(crate) const ENDED: u32 = 768;
+/// The state's size with the signals and the waiting calls.
+pub(crate) const STATE_WITH_SIGNALS: u32 = 776;
 
 fn st(b: &mut FnBuilder, g: GlobalId) -> Local {
     b.set(ValTy::I32, Expr::Op(Operand::Global(g)))
 }
 
 impl Glue<'_> {
+    /// The runtime of a call to a dependency's function that waits: `on_signal`
+    /// and `take_signal` ([`task_rt`]) [crossmod-1 W].
+    pub fn signal_runtime(&self, state: GlobalId) -> Vec<Function> {
+        let mut b = FnBuilder::new(task_rt::ON_SIGNAL, vec![ValTy::I64], vec![]);
+        let s = st(&mut b, state);
+        b.store(MemTy::I64, l(s), SIGNAL_KEY, l(b.param(0)));
+        b.ret(vec![]);
+        let on = b.finish();
+        let mut b = FnBuilder::new(
+            task_rt::TAKE_SIGNAL,
+            vec![ValTy::I64],
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+        );
+        let s = st(&mut b, state);
+        let woke = b.load(MemTy::I64, l(s), WOKE_SIGNAL);
+        let same = b.bin64(BinOp::Eq, l(woke), l(b.param(0)));
+        let some = b.bin64(BinOp::Ne, l(woke), i64c(0));
+        let taken = b.bin32(BinOp::And, l(same), l(some));
+        b.if_(l(taken), |b| {
+            b.store(MemTy::I64, l(s), WOKE_SIGNAL, i64c(0));
+            let p = b.load(MemTy::I32, l(s), WOKE_SIGNAL_PTR);
+            let n = b.load(MemTy::I32, l(s), WOKE_SIGNAL_LEN);
+            b.ret(vec![i32c(1), l(p), l(n)]);
+        });
+        b.ret(vec![i32c(0), i32c(0), i32c(0)]);
+        vec![on, b.finish()]
+    }
+
+    /// A due task's wake, in a mod that calls a dependency's function that waits:
+    /// the signal it came of, and its payload, kept for the site that waits on it;
+    /// no signal waited on yet [crossmod-1 W]. `p` is not moved.
+    pub(crate) fn read_woke_signal(&self, b: &mut FnBuilder, p: Local, s: Local) {
+        b.store(MemTy::I64, l(s), SIGNAL_KEY, i64c(0));
+        b.store(MemTy::I64, l(s), WOKE_SIGNAL, i64c(0));
+        let q = b.set(ValTy::I32, Expr::Op(l(p)));
+        let tag = read_varint32(b, q);
+        let is_signal = b.bin32(BinOp::Eq, l(tag), i32c(2));
+        b.if_(l(is_signal), |b| {
+            let key = read_varint(b, q);
+            let n = read_varint32(b, q);
+            b.store(MemTy::I64, l(s), WOKE_SIGNAL, l(key));
+            b.store(MemTy::I32, l(s), WOKE_SIGNAL_PTR, l(q));
+            b.store(MemTy::I32, l(s), WOKE_SIGNAL_LEN, l(n));
+        });
+    }
+
     /// The runtime of event waits: `on_event`, `gone_on`, `take_event` and
     /// `events_clear` ([`task_rt`]).
     pub fn event_runtime(&self, m: &mut Module, state: GlobalId) -> Vec<Function> {
@@ -155,34 +217,59 @@ impl Glue<'_> {
             let key = read_varint(b, p);
             let n = read_varint32(b, p);
             let end = b.bin32(BinOp::Add, l(p), l(n));
-            // The record: `HostEventRecord { tick, event }`.
-            let q = b.set(ValTy::I32, Expr::Op(l(p)));
-            read_varint(b, q);
-            let variant = read_varint32(b, q);
-            b.store(MemTy::I64, l(s), WOKE_ID, i64c(0));
-            b.store(MemTy::I32, l(s), WOKE_PTR, i32c(0));
-            b.store(MemTy::I32, l(s), WOKE_LEN, i32c(0));
-            // A raise: `{ entity, id, key, args, … }`, summed or not.
-            for v in [script, summed].into_iter().flatten() {
-                let is = b.bin32(BinOp::Eq, l(variant), i32c(v as i32));
-                b.if_(l(is), |b| {
-                    read_varint(b, q);
-                    let id = read_varint(b, q);
-                    b.store(MemTy::I64, l(s), WOKE_ID, l(id));
-                    let kn = read_varint32(b, q);
-                    b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), l(kn)));
-                    let an = read_varint32(b, q);
-                    b.store(MemTy::I32, l(s), WOKE_PTR, l(q));
-                    b.store(MemTy::I32, l(s), WOKE_LEN, l(an));
+            // A fill's end is no host event: its payload is a `FillDone`, whose job
+            // is the lasting id its pause named [world-fill].
+            let record = if self.fills {
+                let fill_key = patina_host::fnv1a(
+                    patina_ir::lower::FILL_EVENT.as_bytes(),
+                    patina_host::FNV_OFFSET,
+                ) as i64;
+                let is_fill = b.bin64(BinOp::Eq, l(key), i64c(fill_key));
+                b.if_(l(is_fill), |b| {
+                    let q = b.set(ValTy::I32, Expr::Op(l(p)));
+                    let job = read_varint(b, q);
+                    b.store(MemTy::I64, l(s), WOKE_ID, l(job));
+                    b.store(MemTy::I32, l(s), WOKE_PTR, l(p));
+                    b.store(MemTy::I32, l(s), WOKE_LEN, l(n));
                 });
+                Some(b.un(UnOp::Eqz, ValTy::I32, l(is_fill)))
+            } else {
+                None
+            };
+            let parse = |b: &mut FnBuilder| {
+                // The record: `HostEventRecord { tick, event }`.
+                let q = b.set(ValTy::I32, Expr::Op(l(p)));
+                read_varint(b, q);
+                let variant = read_varint32(b, q);
+                b.store(MemTy::I64, l(s), WOKE_ID, i64c(0));
+                b.store(MemTy::I32, l(s), WOKE_PTR, i32c(0));
+                b.store(MemTy::I32, l(s), WOKE_LEN, i32c(0));
+                // A raise: `{ entity, id, key, args, … }`, summed or not.
+                for v in [script, summed].into_iter().flatten() {
+                    let is = b.bin32(BinOp::Eq, l(variant), i32c(v as i32));
+                    b.if_(l(is), |b| {
+                        read_varint(b, q);
+                        let id = read_varint(b, q);
+                        b.store(MemTy::I64, l(s), WOKE_ID, l(id));
+                        let kn = read_varint32(b, q);
+                        b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), l(kn)));
+                        let an = read_varint32(b, q);
+                        b.store(MemTy::I32, l(s), WOKE_PTR, l(q));
+                        b.store(MemTy::I32, l(s), WOKE_LEN, l(an));
+                    });
+                }
+                // An entity event: its bytes.
+                let is = b.bin32(BinOp::Eq, l(variant), i32c(entity as i32));
+                b.if_(l(is), |b| {
+                    let en = read_varint32(b, q);
+                    b.store(MemTy::I32, l(s), WOKE_PTR, l(q));
+                    b.store(MemTy::I32, l(s), WOKE_LEN, l(en));
+                });
+            };
+            match record {
+                Some(not_fill) => b.if_(l(not_fill), |b| parse(b)),
+                None => parse(b),
             }
-            // An entity event: its bytes.
-            let is = b.bin32(BinOp::Eq, l(variant), i32c(entity as i32));
-            b.if_(l(is), |b| {
-                let en = read_varint32(b, q);
-                b.store(MemTy::I32, l(s), WOKE_PTR, l(q));
-                b.store(MemTy::I32, l(s), WOKE_LEN, l(en));
-            });
             b.store(MemTy::I64, l(s), WOKE_KEY, l(key));
             b.assign(p, Expr::Op(l(end)));
         });
@@ -298,6 +385,22 @@ impl Glue<'_> {
 
 /// A settle step's pause in a mod that waits for events: the `gone` list, written
 /// where `TaskWake` has it, at `q` (advancing it).
+/// A pause's `signals` in a mod that calls a dependency's function that waits: the
+/// key its site waits on, or none, then none for the next pause [crossmod-1 W].
+pub(crate) fn write_signals(b: &mut FnBuilder, s: Local, q: Local) {
+    let k = b.load(MemTy::I64, l(s), SIGNAL_KEY);
+    let some = b.bin64(BinOp::Ne, l(k), i64c(0));
+    b.if_else(
+        l(some),
+        |b| {
+            put(b, q, i64c(1));
+            put(b, q, l(k));
+        },
+        |b| put(b, q, i64c(0)),
+    );
+    b.store(MemTy::I64, l(s), SIGNAL_KEY, i64c(0));
+}
+
 pub(crate) fn write_gones(b: &mut FnBuilder, s: Local, q: Local) {
     let n = b.load(MemTy::I32, l(s), GONES);
     let n64 = b.un(patina_ir::UnOp::ExtendU, ValTy::I32, l(n));
