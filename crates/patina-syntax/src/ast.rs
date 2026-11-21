@@ -604,6 +604,16 @@ impl<'a> FnMember<'a> {
     pub fn is_pub(self) -> bool {
         has_pub(self.0)
     }
+    /// `internal fn`: every component of its mod may call it, and no other mod.
+    pub fn internal(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .tokens()
+            .take_while(|t| t.text != "fn")
+            .find(|t| t.kind == K::Ident && t.text == "internal")
+    }
+    pub fn is_internal(self) -> bool {
+        self.internal().is_some()
+    }
     pub fn keyword(self) -> Option<&'a SyntaxToken> {
         self.0.tokens().next()
     }

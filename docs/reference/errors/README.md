@@ -54,6 +54,7 @@ under.
 | [P0226](p02.md#p0226-a-value-the-engine-is-only-told-is-read) | error | A value the engine is only told is read | `patina-sema/check.rs` |
 | [P0227](p02.md#p0227-a-value-the-engine-is-only-told-is-changed-with-) | error | A value the engine is only told is changed with `+=` | `patina-sema/check.rs` |
 | [P0229](p02.md#p0229-name-asks-for-something-other-than-a-pub-traits-thing-on-an-entity) | error | `.Name?` asks for something other than a `pub` trait's thing on an entity | `patina-sema/check.rs` |
+| [P0230](p02.md#p0230-a-mod-calls-a-dependencys-internal-fn) | error | A mod calls a dependency's `internal fn` | `patina-sema/check.rs` |
 | [P0301](p03.md#p0301-the-value-is-not-the-type-wanted) | error | The value is not the type wanted | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0302](p03.md#p0302-a-number-or-time-of-day-is-out-of-range) | error | A number or time of day is out of range | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0303](p03.md#p0303-a-let-keeps-a-call-that-gives-nothing) | error | A `let` keeps a call that gives nothing | `patina-sema/check.rs` |
@@ -111,6 +112,7 @@ under.
 | [P0426](p04.md#p0426-an-offered-function-differs-from-its-traits) | error | An offered function differs from its trait's | `patina-sema/items.rs` |
 | [P0427](p04.md#p0427-a-struct-offering-an-engine-trait-holds-what-the-engine-cant-carry) | error | A struct offering an engine trait holds what the engine can't carry | `patina-sema/items.rs` |
 | [P0428](p04.md#p0428-an-offered-function-returns-another-type-than-its-traits) | error | An offered function returns another type than its trait's | `patina-sema/items.rs` |
+| [P0429](p04.md#p0429-a-traits-function-is-marked-internal) | error | A trait's function is marked `internal` | `patina-sema/items.rs` |
 | [P0430](p04.md#p0430-a-struct-values-argument-doesnt-name-its-field) | error | A struct value's argument doesn't name its field | `patina-sema/check.rs` |
 | [P0431](p04.md#p0431-a-struct-value-names-a-field-the-struct-doesnt-have) | error | A struct value names a field the struct doesn't have | `patina-sema/check.rs` |
 | [P0432](p04.md#p0432-a-struct-value-gives-one-field-twice) | error | A struct value gives one field twice | `patina-sema/check.rs` |

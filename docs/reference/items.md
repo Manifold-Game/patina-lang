@@ -109,8 +109,8 @@ players' machines. See [Events](events.md).
 ## Functions
 
 ```text
-pub? fn name(parameters) -> Result fails Error acts? { body }
-pub? fn name(parameters) -> Result => expression
+(pub | internal)? fn name(parameters) -> Result fails Error acts? { body }
+(pub | internal)? fn name(parameters) -> Result => expression
 ```
 
 - **Parameters** are `name: Type`. A call gives its first argument bare and labels the
@@ -125,6 +125,25 @@ pub? fn name(parameters) -> Result => expression
 - `=> expression` is a one-line body whose value is the result.
 - `pub fn` can be called by other components, other mods and the wiring panel; a plain
   `fn` only from its own component.
+- `internal fn` can be called by every component of its own mod and by the engine, and
+  by no other mod: another mod's call is an error when it is built (P0230) and refused
+  by the engine when it runs. Its mod's surface names it but doesn't declare it, so a
+  released `pub fn` made `internal` is a breaking change ([Mods](mods.md#versions)).
+  `internal` is a word of the language only before `fn`. A function that is a trait's
+  can't be `internal` (P0429): any mod that names the trait calls it through the trait.
+
+```patina
+pub component Happenings {
+    var told = 0
+
+    // Its own mod's components report what happened; no other mod forges it.
+    internal fn tell(what: string) {
+        told += 1
+    }
+
+    pub fn count() -> int => told
+}
+```
 
 ```patina
 enum BuyError { too_poor, sold_out }

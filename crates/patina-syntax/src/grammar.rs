@@ -1070,6 +1070,7 @@ impl Parser {
             self.finish();
         } else if self.at("fn")
             || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
+            || self.internal_fn_ahead()
         {
             self.fn_member();
         } else {
@@ -1080,9 +1081,28 @@ impl Parser {
         }
     }
 
+    /// `internal fn` ahead, or `pub internal fn`: a component's function every
+    /// component of its mod may call, and no other mod (`internal` is a keyword only
+    /// before `fn`, as `deprecated(…)` is before an item).
+    fn internal_fn_ahead(&mut self) -> bool {
+        let at = usize::from(self.at("pub"));
+        self.peek_nth(at).is_some_and(|t| t.text == "internal")
+            && self.peek_nth(at + 1).is_some_and(|t| t.text == "fn")
+    }
+
     fn fn_member(&mut self) {
         self.start(K::FnMember);
-        self.eat("pub");
+        let public = self.eat("pub");
+        // `internal fn`: its mod's components may call it, no other mod.
+        if self.at("internal") && self.peek_nth(1).is_some_and(|t| t.text == "fn") {
+            if public {
+                self.error_here(
+                    "a function is `pub` or `internal`, not both: `internal fn` is called by every component of its mod and by no other mod"
+                        .to_string(),
+                );
+            }
+            self.bump();
+        }
         self.bump();
         self.declared_name();
         if self.at("(") {

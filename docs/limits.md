@@ -501,6 +501,12 @@ Limits are for each mod, each tick:
   trait for one component type: the engine keeps the first (E5).
 - `deprecated("…")` marks an item or a member; a dependent's use is a warning (P0449). Not
   yet on a struct's field or a trait's function.
+- An `internal fn` is called by every component of its mod and by the engine, and by no
+  other mod: a dependent naming it is P0230, and the engine refuses another mod's call on
+  every route (declarations v18, `internal_fns`). A trait's function can't be one (P0429).
+  On an engine without `internal_fns` it isn't declared, so the engine can't call it
+  either (an AI brain naming it, say). Its own mod only, for now: naming other mods it
+  admits is past 1.0.
 - A component may `needs` a dependency's `pub` component (`needs hinge: Hinge`): its
   runs go only where the entity carries both, `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, and `on hinge.opened` hears its `pub

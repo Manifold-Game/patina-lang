@@ -91,8 +91,10 @@ needs        = 'needs' name ':' type NL ;
 event        = 'pub'? sync? 'event' name [ '(' params ')' ] NL ;
 upgrade      = 'upgrade' '(' name ')' block ;
 
-function     = 'pub'? 'fn' name '(' params? ')' [ '->' type ] [ 'fails' type ] [ 'acts' ]
-               ( block | '=>' expr NL | NL ) ;
+function     = ( 'pub' | 'internal' )? 'fn' name '(' params? ')' [ '->' type ] [ 'fails' type ]
+               [ 'acts' ] ( block | '=>' expr NL | NL ) ;
+(* `internal`: a keyword only before `fn`; every component of the mod calls it, no    *)
+(* other mod does, and the published surface names it only.                            *)
 params       = param { ',' param } [ ',' ] ;
 param        = [ 'sum' ] name [ name ] ':' [ '..' ] type [ '=' expr ] ;
 (* `for length: time`: a label that is a reserved word, then the name the body reads. *)

@@ -9348,7 +9348,9 @@ impl Cx<'_> {
                 )
             }));
         }
-        if !self.cx.components[ci as usize].fns[func].public {
+        let callee = &self.cx.components[ci as usize].fns[func];
+        // An `internal fn` is its mod's components' to call, as a `pub fn` is.
+        if !callee.public && !callee.internal {
             let c = self.cx.components[ci as usize].name.clone();
             self.report(diag(|| {
                 Diagnostic::error(
@@ -9699,6 +9701,27 @@ impl Cx<'_> {
             )));
             return Lookup::Done(Box::new(error_expr(range)));
         }
+        // A dependency's `internal fn`: its own mod's components call it, no other
+        // mod does, and the engine refuses one that tries.
+        if let Some(module) = &comp.foreign
+            && comp.internal_fns.contains(&n.text)
+        {
+            let (c, module) = (comp.name.clone(), module.clone());
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0230",
+                    n.range,
+                    format!(
+                        "`{c}.{}` is internal to `{module}`: only its own mod's components call it",
+                        n.text
+                    ),
+                )
+                .help(format!(
+                    "ask `{module}` for a `pub fn` that does what you need"
+                ))
+            }));
+            return Lookup::Done(Box::new(error_expr(range)));
+        }
         let Some((fi, f)) = comp.func(&n.text) else {
             let known = comp
                 .fns
@@ -9720,7 +9743,8 @@ impl Cx<'_> {
             self.diags.push(d);
             return Lookup::Unknown;
         };
-        if !f.public && ci != self.comp_index {
+        // An `internal fn` is its mod's components' to call, as a `pub fn` is.
+        if !f.public && !f.internal && ci != self.comp_index {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0214",
@@ -9728,7 +9752,7 @@ impl Cx<'_> {
                     format!("`{}` is private to `{}`", n.text, comp.name),
                 )
                 .label_in(&comp.file, f.name_range, "declared here")
-                .help("mark it `pub fn` so other components can call it")
+                .help("mark it `pub fn` so other components can call it, or `internal fn` so only this mod's can")
             }));
         }
         self.whole_numbers = f.mints.as_ref().map(|m| format!("{m} are whole numbers."));

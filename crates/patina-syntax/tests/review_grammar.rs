@@ -211,6 +211,57 @@ fn x6_deprecated_without_its_closing_paren_is_an_error() {
     );
 }
 
+/// `internal fn` (the owner, 2026-11-21): `internal` is a keyword only before `fn`,
+/// where it takes `pub`'s place; anywhere else it is a name.
+#[test]
+fn internal_is_a_keyword_only_before_fn() {
+    let src = "pub component Happenings {
+    var internal = 0
+
+    internal fn tell(n: int) {
+        internal += n
+    }
+
+    deprecated(\"use `tell`\") internal fn say() {
+        tell(internal)
+    }
+
+    pub fn count() -> int => internal
+}
+";
+    let p = clean(src);
+    let sf = ast::SourceFile::cast(&p.tree).unwrap();
+    let c = sf.components().next().unwrap();
+    let fns: Vec<(String, bool, bool)> = c
+        .members()
+        .filter_map(|m| match m {
+            ast::Member::Fn(f) => {
+                Some((f.name().unwrap().text.clone(), f.is_internal(), f.is_pub()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        fns,
+        [
+            ("tell".to_string(), true, false),
+            ("say".to_string(), true, false),
+            ("count".to_string(), false, true),
+        ]
+    );
+    // `pub` and `internal` together is an error, and the source is kept.
+    let both = "component C {\n    pub internal fn tell() {\n    }\n}\n";
+    let p = parse_file(both);
+    assert_eq!(p.tree.text(), both);
+    assert!(
+        p.errors
+            .iter()
+            .any(|e| e.message.contains("`pub` or `internal`")),
+        "{:?}",
+        p.errors
+    );
+}
+
 /// crossmod-1 O (X5): `if mod name { … } else { … }` is an `if` whose condition is a
 /// dependency; `mod` is a name anywhere else.
 #[test]

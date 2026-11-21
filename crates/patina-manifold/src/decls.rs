@@ -1110,6 +1110,9 @@ pub struct FunctionDecl {
     pub writes: Vec<u64>,
     /// Safe in predicted code (a predicted handler is).
     pub predicted: bool,
+    /// The other mods that may call it (`FunctionDecl::callers`, declarations v18):
+    /// none, any dependent; an empty list, its own mod alone (`internal fn`).
+    pub callers: Option<Vec<String>>,
     /// It runs with the platform domains a system of the mod has ([`domains`]): a
     /// predicted handler, whose `server { }` blocks have an ordinary handler's
     /// powers. A function the engine calls compute-only (an upgrade, a motion's
@@ -1617,6 +1620,12 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             .is_ok_and(|fields| fields.iter().any(|f| f.name == name))
     };
     let (hook_component, hook_sites) = (hook_has("component"), hook_has("sites"));
+    // A function's callers (declarations v18): an engine before them has no such
+    // field, and every function it is told of is open.
+    let has_callers = bundle
+        .schemas
+        .fields("FunctionDecl")
+        .is_ok_and(|fields| fields.iter().any(|f| f.name == "callers"));
     let mut value = Value::record([
         ("format_version", Value::Uint(u64::from(version))),
         (
@@ -1860,7 +1869,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                         "functions",
                         Value::list(input.functions.iter().map(|f| {
                             let ids = |v: &[u64]| Value::list(v.iter().map(|x| Value::Uint(*x)));
-                            Value::record([
+                            let mut fields = vec![
                                 ("id", Value::Uint(f.id)),
                                 ("name", Value::str(f.name.clone())),
                                 ("signature", Value::Uint(f.signature)),
@@ -1882,7 +1891,21 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                                     },
                                 ),
                                 ("predicted", Value::Bool(f.predicted)),
-                            ])
+                            ];
+                            // A function's callers (declarations v18): an engine
+                            // before them has no such field.
+                            if has_callers {
+                                fields.push((
+                                    "callers",
+                                    match &f.callers {
+                                        None => Value::none(),
+                                        Some(names) => Value::some(Value::list(
+                                            names.iter().map(|n| Value::str(n.clone())),
+                                        )),
+                                    },
+                                ));
+                            }
+                            Value::record(fields)
                         })),
                     ),
                     (

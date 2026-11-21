@@ -341,7 +341,9 @@ delegation") aren't in the 91.
   under Screens above); the engine's screen subject already takes a block cell.
 - [x] Countdowns on screen. Decided by screens-text-1 (batch M): the data is a `Moment`
   var and its look the screen's (asked, E4, under Screens above); in text a span.
-- [ ] A `pub fn` that limits which mods may call it.
+- [x] A `pub fn` that limits which mods may call it. Decided by the owner (2026-11-21,
+  decide-or-cut item 3) and built (`lang/internal-fn`, on the engine's `internal_fns`):
+  `internal fn`, its own mod's and the engine's to call; naming other mods is past 1.0.
 - [x] What `on settings_changed` hands its handler: `why: SettingsChange` (lang-core-3
   I8, batch E; decided by the owner, 2026-11-20).
 - [ ] Conveyors, as an engine-backed base behaviour.

@@ -980,7 +980,13 @@ pub(crate) fn fn_sig(
         .collect();
     let mut s = format!(
         "{}fn {}.{}({})",
-        if f.public { "pub " } else { "" },
+        if f.public {
+            "pub "
+        } else if f.internal {
+            "internal "
+        } else {
+            ""
+        },
         c.name,
         f.name,
         params.join(", ")

@@ -37,13 +37,14 @@ pub fn finish_entry(qualified: &str) -> String {
     format!("patina.waits.finish.{qualified}")
 }
 
-/// Whether `f` of `c` answers another mod's call from a task: a `pub fn` that waits,
-/// of one of the mod's own `pub` components.
+/// Whether `f` of `c` answers another mod's call, or the host's, from a task: a
+/// `pub fn` (or an `internal fn`, the host's to call) that waits, of one of the mod's
+/// own `pub` components.
 pub fn served(c: &ComponentSig, f: &FnSig) -> bool {
     c.is_component()
         && c.public
         && c.foreign.is_none()
-        && f.public
+        && (f.public || f.internal)
         && f.waits
         && f.fails.is_none()
         && f.getter.is_none()
@@ -73,6 +74,7 @@ pub fn add(
             wrapper.name = format!("{}~waits", f.name);
             wrapper.qualified = wrapper_name(&f.qualified);
             wrapper.public = false;
+            wrapper.internal = false;
             wrapper.ret = Ty::Unit;
             wrapper.waits = true;
             wrapper.waits_itself = false;

@@ -179,6 +179,7 @@ fn function(f: &FnSig, s: &mut Sides) {
         name,
         name_range,
         public,
+        internal,
         params,
         ret,
         fails,
@@ -198,6 +199,11 @@ fn function(f: &FnSig, s: &mut Sides) {
         held,
         rest,
     } = f;
+    // An `internal fn` is said only when it is one, so every other function's
+    // shape is what it was.
+    if *internal {
+        s.what(&"internal");
+    }
     s.what(&(
         name,
         public,
@@ -276,10 +282,15 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         brain_events,
         public,
         foreign,
+        internal_fns,
         gizmo_for,
         glue_for,
     } = c;
     s.what(&(name, file, holder, client.is_some(), up.is_some(), foreign));
+    // A dependency's `internal fn`s: said only when it has some.
+    if !internal_fns.is_empty() {
+        s.what(internal_fns);
+    }
     // A gizmo's component [E5]: said only for a gizmo, so every other shape is what
     // it was.
     if let Some((target, at)) = gizmo_for {
