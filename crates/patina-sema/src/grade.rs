@@ -5,7 +5,7 @@
 //!
 //! - **breaking:** something a dependent built against the last one could be using is
 //!   gone or changed: a `pub` item, a function's signature or what its surface marks
-//!   (`// waits`, `// computes only` lost), an enum's case, a struct's field, a trait's
+//!   (`// waits`, `// computes only`, `// predicted` lost), an enum's case, a struct's field, a trait's
 //!   function; or a trait function or a struct field added with no default, which an
 //!   offerer or a data file must now write;
 //! - **compatible:** only additions: an item, a function, an event, an enum's case (a
@@ -189,6 +189,28 @@ fn items(text: &str) -> BTreeMap<String, Item> {
     out
 }
 
+/// The marks a function's surface line `new` gained over `old`, when that is all
+/// that changed: `// computes only` [H3] and the predicted marks [K3], each kept by
+/// a dependent built against `old`. None when anything else changed or one was lost.
+fn gained_marks_only(old: &str, new: &str) -> Option<()> {
+    const GAINABLE: [&str; 3] = [
+        crate::interface::COMPUTES_ONLY,
+        "// predicted on its first",
+        "// predicted",
+    ];
+    let strip = |line: &str| {
+        GAINABLE
+            .iter()
+            .fold(line.to_string(), |l, m| l.replace(&format!(" {m}"), ""))
+    };
+    let kept = GAINABLE.iter().all(|m| !old.contains(m) || new.contains(m));
+    // `// predicted` is in `// predicted on its first`: one becoming the other is a
+    // change of what is asked of the first parameter.
+    let same_predicted = !old.contains("// predicted")
+        || crate::items::Predictable::of_line(old) == crate::items::Predictable::of_line(new);
+    (kept && same_predicted && strip(old) == strip(new)).then_some(())
+}
+
 /// A function's signature as written: its text up to its body or its `=>`.
 fn signature_of(f: &SyntaxNode) -> String {
     let text = f.text();
@@ -289,9 +311,10 @@ pub fn grade(old: &str, new: &str) -> Graded {
                     format!("`{name}`'s `{part}` is gone"),
                     &mut grade,
                 ),
-                // A function that keeps its signature and gains `// computes only` is
-                // still what a dependent was built against.
-                Some((t, _)) if t != text && t.replace(" // computes only", "") != *text => note(
+                // A function that keeps its signature and gains `// computes only` or
+                // a predicted mark (K3: predicted code in another mod may call it now)
+                // is still what a dependent was built against.
+                Some((t, _)) if t != text && gained_marks_only(text, t).is_none() => note(
                     Grade::Breaking,
                     format!("`{name}`'s `{part}` changed"),
                     &mut grade,
@@ -430,6 +453,43 @@ pub component Ledger: Watched {
         }
         let v2 = format!("{V1}\npub enum Extra {{ a }}\n");
         assert_eq!(grade(V1, &v2).grade, Grade::Compatible);
+    }
+
+    #[test]
+    fn a_function_gaining_a_mark_is_what_dependents_used() {
+        for (from, to) in [
+            (
+                "pub fn slow() // waits",
+                "pub fn slow() // waits // computes only",
+            ),
+            (
+                "pub fn take(n: int) -> int fails Short",
+                "pub fn take(n: int) -> int fails Short // predicted on its first",
+            ),
+            (
+                "pub fn take(n: int) -> int fails Short",
+                "pub fn take(n: int) -> int fails Short // computes only // predicted",
+            ),
+        ] {
+            let v2 = V1.replace(from, to);
+            assert_ne!(v2, V1, "{from}");
+            assert_eq!(grade(V1, &v2).grade, Grade::Internal, "{from} -> {to}");
+        }
+        // Losing one, or one becoming the other, is a change.
+        for (from, to) in [
+            (
+                "pub fn take(n: int) -> int fails Short // predicted",
+                "pub fn take(n: int) -> int fails Short",
+            ),
+            (
+                "pub fn take(n: int) -> int fails Short // predicted",
+                "pub fn take(n: int) -> int fails Short // predicted on its first",
+            ),
+        ] {
+            let v1 = V1.replace("pub fn take(n: int) -> int fails Short", from);
+            let v2 = V1.replace("pub fn take(n: int) -> int fails Short", to);
+            assert_eq!(grade(&v1, &v2).grade, Grade::Breaking, "{from} -> {to}");
+        }
     }
 
     #[test]
