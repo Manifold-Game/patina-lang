@@ -410,9 +410,11 @@ fn the_cost_of_a_motion_in_code() {
     // D09 (25,521 and 14,475 before): built with no ledger, every part is a draft of 1:
     // the declarations list them (the engine's E1), 70 bytes, and the shape the
     // component carries marks each and gives its version, 40 more.
+    // base-lib-4 (25,631 and 14,545 before, K2c): `pub fn pull` of `extend Motions`
+    // is a free function a dependent calls, its entry and declaration, 435 bytes.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (25_631, 14_545),
+        (26_066, 14_980),
         "the grapple"
     );
     let s1 = sizes(&one.core);

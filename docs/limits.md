@@ -436,13 +436,37 @@ Limits are for each mod, each tick:
   of its own is (`p.CoinPurse.withdraw(2) ?? return`): its status and its reason's
   values cross, and a failure undoes only the callee's run (base-lib-3, K2h). One
   that waits can't be called from another mod yet, nor one that takes or gives a
-  list, a map or a trait's value. A text crosses; so do a team
+  list, a map or a trait's value. A struct, enum case or `T?` holding assets and
+  players crosses as an event carries it (`until: .released(@game:grapple)`,
+  base-lib-4). A text crosses; so do a team
   or another placed thing (by its lasting id) and a `T?` of anything that crosses
   (base-lib-2, K2g).
 - A component may `needs` a dependency's `pub` component (`needs hinge: Hinge`): its
   runs go only where the entity carries both, `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, and `on hinge.opened` hears its `pub
   event`. Client code and a block still need only their own mod's components.
+- A setting may be typed by a dependency's `pub component` (`let hill: Zone`): it
+  points at a placed thing carrying it, whose `pub event`s a handler hears (`on
+  start_button.pressed`) and whose `pub fn`s and `pub var`s are called and read on that
+  thing (`hill.only_team(Side)`), as on another entity (base-lib-4, K2d). A component's
+  name wins over an engine type's there too: the setting is then a placed thing whose
+  members are the component's.
+- A dependency's `extend` block's `pub fn`s are on its surface and called as the mod's
+  own are (`entity.motion.pull(…)`): through the host, as a free function of the
+  dependency, run as it, on a value an entity backs (an `Entity`, a `Player`, `Motions`),
+  which goes first in the call (base-lib-4, K2c; Q8). An `extend` of any other type
+  can't be called from another mod yet (P0215).
+- Predicted code may call a dependency's function on the presser's own body when the
+  dependency's build marks it so on its surface (`// predicted`): its code, closed over
+  what it calls, does only what both machines answer and asks the press's reaction for
+  nothing, or only of its first parameter (`// predicted on its first`: the call must
+  give the presser's own body there too). Anything else goes in `server { }` (P0836).
+  Whether the engine runs such a call on the presser's machine is engine ask E8
+  (base-lib-4, K3).
+- `realm.report(player, …)` calls `report` of the realm component that declares it, the
+  mod's own or a dependency's `pub fn`, on the realm `player` is in: the call names that
+  player first, by a name (P0228). `on realm.happened` hears a dependency's realm
+  component's `pub event` (base-lib-4, K7; PROVISIONAL).
 - A `pub var` of a `pub` component is read by other mods (`v.Vault.visits`, or
   `vault.visits` through `needs`): the mod makes a function that reads it, whether or
   not it reads it itself, and a dependent's read is a call of that function through the

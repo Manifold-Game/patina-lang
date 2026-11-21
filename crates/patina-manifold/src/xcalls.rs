@@ -28,6 +28,10 @@ use crate::wire;
 /// `calls.call` on a `component` target.
 pub const XCALL: &str = "patina.host.xcall";
 
+/// `calls.call` on a free function (`target::free`): a dependency's `extend`
+/// function, its receiver in the arguments [K2c; base-lib-4].
+pub const XFREE: &str = "patina.host.xfree";
+
 /// A dependency's component's type id: its base part's, `<namespace>:<component>`,
 /// in the namespace the dependency keys things in (its id unless its `mod.toml`
 /// names another) [K1].
@@ -107,27 +111,56 @@ impl Glue<'_> {
     /// [`XCALL`]: `calls.call` on a component: what the host refuses fails the run
     /// here, with its reason.
     pub fn xcall_fn(&self, m: &mut Module) -> Result<Function, String> {
+        self.xcall_to(m, false)
+    }
+
+    /// [`XFREE`]: `calls.call` on a free function, `(function, args)`: what the host
+    /// refuses fails the run here [K2c; base-lib-4].
+    pub fn xfree_fn(&self, m: &mut Module) -> Result<Function, String> {
+        self.xcall_to(m, true)
+    }
+
+    fn xcall_to(&self, m: &mut Module, free: bool) -> Result<Function, String> {
         let iface = format!("manifold:interop/calls@{}", self.resolved.version);
         let (call, sig) = self.import(m, &iface, "call")?;
         let ret = self.types.result_of(&iface, "call")?;
         let (po, _, _) = self.types.result_payload(&ret)?;
         let target = self.types.param_of(&iface, "call", "target")?;
-        let component = self.types.case(&target, "component")?;
+        let case = self
+            .types
+            .case(&target, if free { "free" } else { "component" })?;
+        let params = if free {
+            vec![ValTy::I64, ValTy::I32, ValTy::I32]
+        } else {
+            vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32]
+        };
         let mut b = FnBuilder::new(
-            XCALL,
-            vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+            if free { XFREE } else { XCALL },
+            params,
             vec![ValTy::I32, ValTy::I32],
         );
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
-        let args = vec![
-            i32c(component as i32),
-            l(b.param(0)),
-            l(b.param(1)),
-            l(b.param(2)),
-            l(b.param(3)),
-            l(b.param(4)),
-            l(rp),
-        ];
+        let args = if free {
+            vec![
+                i32c(case as i32),
+                i64c(0),
+                i64c(0),
+                l(b.param(0)),
+                l(b.param(1)),
+                l(b.param(2)),
+                l(rp),
+            ]
+        } else {
+            vec![
+                i32c(case as i32),
+                l(b.param(0)),
+                l(b.param(1)),
+                l(b.param(2)),
+                l(b.param(3)),
+                l(b.param(4)),
+                l(rp),
+            ]
+        };
         self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: call,
@@ -167,8 +200,13 @@ impl Glue<'_> {
             .key_namespaces
             .get(module)
             .map_or(module, String::as_str);
+        // A dependency's `extend` function: its receiver is the entity the call is
+        // made on, and goes first in its arguments, to a free function [K2c].
+        let free = !c.is_component();
+        let own: &[patina_sema::items::HandlerParam] =
+            if free { &f.params[1..] } else { &f.params };
         let mut params = vec![ValTy::I64, ValTy::I64];
-        for p in &f.params {
+        for p in own {
             params.extend(flat(p.ty));
         }
         let results = flat_result(f.ret, f.fails);
@@ -178,11 +216,15 @@ impl Glue<'_> {
             results.clone(),
         );
         let handle = b.param(0);
+        let receiver = [b.param(0), b.param(1)];
         let locals: Vec<Local> = (2..params.len()).map(|i| b.param(i)).collect();
         let mut texts = Vec::new();
         let mut fixed = 0;
+        if free {
+            fixed += wire::room(Ty::Entity, &receiver, &mut 0, &mut texts);
+        }
         let mut k = 0;
-        for p in &f.params {
+        for p in own {
             fixed += wire::room(p.ty, &locals, &mut k, &mut texts);
         }
         let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
@@ -195,22 +237,33 @@ impl Glue<'_> {
             &[ValTy::I32],
         )[0];
         let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+        if free {
+            wire::encode(&mut b, Ty::Entity, &receiver, &mut 0, q);
+        }
         let mut k = 0;
-        for p in &f.params {
+        for p in own {
             wire::encode(&mut b, p.ty, &locals, &mut k, q);
         }
         let len = b.bin32(BinOp::Sub, l(q), l(buf));
-        let r = b.call_fn(
-            XCALL,
-            vec![
-                l(handle),
-                i64c(component_type(module, &c.name) as i64),
-                i64c(function_id(&f.qualified) as i64),
-                l(buf),
-                l(len),
-            ],
-            &[ValTy::I32, ValTy::I32],
-        );
+        let r = if free {
+            b.call_fn(
+                XFREE,
+                vec![i64c(function_id(&f.qualified) as i64), l(buf), l(len)],
+                &[ValTy::I32, ValTy::I32],
+            )
+        } else {
+            b.call_fn(
+                XCALL,
+                vec![
+                    l(handle),
+                    i64c(component_type(module, &c.name) as i64),
+                    i64c(function_id(&f.qualified) as i64),
+                    l(buf),
+                    l(len),
+                ],
+                &[ValTy::I32, ValTy::I32],
+            )
+        };
         let p = b.set(ValTy::I32, Expr::Op(l(r[0])));
         let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
         match f.fails {
@@ -229,6 +282,39 @@ impl Glue<'_> {
             }
         }
         b.ret(outs.into_iter().map(l).collect());
+        Ok(b.finish())
+    }
+
+    /// The entry of one of the mod's `extend` functions another mod calls, as a
+    /// free function (`target::free`) [K2c; base-lib-4]: `(bundle, _, args, len)`,
+    /// its receiver the arguments' first value, an entity, then its parameters. It
+    /// runs with no frames of its own (an `extend` holds no state), on the receiver.
+    pub fn free_fn_entry(&self, f: &FnSig) -> Result<Function, String> {
+        let mut b = FnBuilder::new(
+            crate::offers::entry_name(&f.qualified),
+            vec![ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let (bundle, args) = (b.param(0), b.param(2));
+        b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        self.no_timer_runs(&mut b);
+        let p = b.set(ValTy::I32, Expr::Op(l(args)));
+        let receiver = [b.local(ValTy::I64), b.local(ValTy::I64)];
+        wire::decode(&mut b, Ty::Entity, &receiver, &mut 0, p);
+        let mut call_args = vec![i32c(0), l(receiver[0]), l(receiver[1])];
+        call_args.extend(receiver.iter().map(|r| l(*r)));
+        for param in f.params.iter().skip(1) {
+            let outs: Vec<Local> = flat(param.ty).into_iter().map(|t| b.local(t)).collect();
+            wire::decode(&mut b, param.ty, &outs, &mut 0, p);
+            call_args.extend(outs.into_iter().map(l));
+        }
+        let results = flat_result(f.ret, f.fails);
+        let r = b.call_fn(&f.qualified, call_args, &results);
+        let reply = match f.fails {
+            None => crate::offers::reply_bytes(&mut b, f.ret, &r),
+            Some(fails) => failing_reply(&mut b, f.ret, fails, &r),
+        };
+        b.ret(reply.to_vec());
         Ok(b.finish())
     }
 

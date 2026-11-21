@@ -543,6 +543,9 @@ pub struct Db {
     /// The last build's functions that compute only, by component and function
     /// name [H3]: what the mod's surface marks ([`Db::interface`]).
     computes_only: BTreeSet<(String, String)>,
+    /// The last build's functions predicted code in another mod may call, by
+    /// holder and function name [K3; base-lib-4]: what the surface marks.
+    predictable: BTreeMap<(String, String), patina_sema::items::Predictable>,
     /// The build stops once the mod is checked, before lowering: a surface's
     /// check.
     check_only: bool,
@@ -595,6 +598,7 @@ impl Db {
             verify: std::env::var_os("PATINA_VERIFY_REUSE").is_some_and(|v| v == "1"),
             interfaces: BTreeMap::new(),
             computes_only: BTreeSet::new(),
+            predictable: BTreeMap::new(),
             check_only: false,
             brain_names: BTreeMap::new(),
             keep_analysis: false,
@@ -658,10 +662,13 @@ impl Db {
         self.check_only = true;
         let checked = self.build(mod_id, &ShapeLedger::default());
         self.check_only = false;
-        let computes = if checked.has_errors() {
-            BTreeSet::new()
+        let (computes, predictable) = if checked.has_errors() {
+            (BTreeSet::new(), BTreeMap::new())
         } else {
-            std::mem::take(&mut self.computes_only)
+            (
+                std::mem::take(&mut self.computes_only),
+                std::mem::take(&mut self.predictable),
+            )
         };
         let mut stats = Stats::default();
         let paths: Vec<String> = self.files.keys().cloned().collect();
@@ -677,7 +684,8 @@ impl Db {
             .iter()
             .map(|(path, text, parse)| (path.as_str(), text.as_str(), &parse.tree))
             .collect();
-        Interface::of(mod_id, &files, &computes).in_namespace(self.namespace.as_deref())
+        Interface::of_marked(mod_id, &files, &computes, &predictable)
+            .in_namespace(self.namespace.as_deref())
     }
 
     /// Check the database's own reuse: every result a build takes from a cache is
@@ -1093,8 +1101,33 @@ impl Db {
                 }
                 let mut c = c.clone();
                 c.foreign = Some(module.clone());
+                let holder = c.name.clone();
                 for f in &mut c.fns {
                     f.qualified = format!("{module}::{}", f.qualified);
+                    f.predictable =
+                        patina_sema::interface::predictable_mark(text, &holder, &f.name);
+                }
+                components.push(c);
+            }
+            // Its `extend` blocks' `pub` functions: called on the dependent's own
+            // values, run as their mod, beside any `extend` of the same type the
+            // dependent writes (a call finds its function by name) [K2c; base-lib-4].
+            for c in items
+                .components
+                .iter()
+                .filter(|c| matches!(c.holder, patina_sema::items::Holder::Extend(_)))
+            {
+                let mut c = c.clone();
+                c.foreign = Some(module.clone());
+                c.fns.retain(|f| f.public);
+                if c.fns.is_empty() {
+                    continue;
+                }
+                let holder = c.name.clone();
+                for f in &mut c.fns {
+                    f.qualified = format!("{module}::{}", f.qualified);
+                    f.predictable =
+                        patina_sema::interface::predictable_mark(text, &holder, &f.name);
                 }
                 components.push(c);
             }
@@ -1163,7 +1196,7 @@ impl Db {
         patina_sema::items::waiting_timers(&mut components);
         // Which settings point at a placed thing carrying one of the mod's
         // components [M1].
-        patina_sema::items::placed_things(&mut components);
+        patina_sema::items::placed_things(&prelude, &mut components);
         // What each handler of one of the mod's events is given [T7].
         for (file, d) in patina_sema::items::event_values(&mut components) {
             diagnostics.push(d.in_file(&file));
@@ -1595,7 +1628,7 @@ impl Db {
                 .map(|((ci, which, ..), a)| ((*ci, *which), a))
                 .collect()
         };
-        let (predicted_diags, handler_effects) = {
+        let (predicted_diags, handler_effects, predictable) = {
             let ins: Vec<patina_sema::predict::BodyIn<'_>> = bodies
                 .iter()
                 .map(|(ci, which, body, file)| patina_sema::predict::BodyIn {
@@ -1612,6 +1645,22 @@ impl Db {
             patina_sema::predict::check(&components, &prelude, mod_id, &ins, &texts)
         };
         diagnostics.extend(predicted_diags);
+        let predictable_fns: BTreeSet<String> = predictable
+            .keys()
+            .map(|&(ci, fi)| components[ci].fns[fi].qualified.clone())
+            .collect();
+        self.predictable = predictable
+            .iter()
+            .map(|(&(ci, fi), p)| {
+                (
+                    (
+                        components[ci].name.clone(),
+                        components[ci].fns[fi].name.clone(),
+                    ),
+                    *p,
+                )
+            })
+            .collect();
         // Client code only changes how things look [P6; rung 14].
         {
             let ins: Vec<patina_sema::client::BodyIn<'_>> = bodies
@@ -1969,6 +2018,7 @@ impl Db {
             }
         }
         let input = LinkInput {
+            predictable: &predictable_fns,
             mod_id,
             key_ns: prelude.key_ns(mod_id),
             files,

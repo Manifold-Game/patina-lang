@@ -551,6 +551,47 @@ pub struct FnSig {
     /// Its last parameter takes any number of values (`values: ..int`), given bare
     /// and seen inside as a list [C12].
     pub rest: bool,
+    /// A dependency's function its surface marks safe in predicted code: its body
+    /// does only what both machines answer [K3; base-lib-4]. The mod's own are
+    /// judged by their bodies.
+    pub predictable: Predictable,
+}
+
+/// Whether predicted code may call a dependency's function, on the caller's own
+/// body ([`FnSig::predictable`]) [K3; base-lib-4].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Predictable {
+    /// Only inside `server { }`.
+    #[default]
+    No,
+    /// Anywhere in predicted code, called on the caller's own body.
+    Yes,
+    /// So, and given the caller's own body as its first parameter (an `extend`'s
+    /// `self`, its receiver): it asks the press's reaction for something there
+    /// (`start(…)` on `Motions`, `user.start_cooldown(…)`).
+    OnFirst,
+}
+
+impl Predictable {
+    /// The words a surface writes after the function's signature.
+    pub fn mark(self) -> Option<&'static str> {
+        match self {
+            Predictable::No => None,
+            Predictable::Yes => Some("// predicted"),
+            Predictable::OnFirst => Some("// predicted on its first"),
+        }
+    }
+
+    /// What a surface line's words say.
+    pub fn of_line(line: &str) -> Predictable {
+        if line.contains("// predicted on its first") {
+            Predictable::OnFirst
+        } else if line.contains("// predicted") {
+            Predictable::Yes
+        } else {
+            Predictable::No
+        }
+    }
 }
 
 /// The call a held function makes ([`FnSig::held`]), on the entity it is given.
@@ -1028,6 +1069,7 @@ pub fn held_calls(
         all.extend(params.into_iter().map(|(n, ty)| param(n, ty)));
         let qualified = format!("{}.{name}", c.name);
         c.fns.push(FnSig {
+            predictable: Predictable::No,
             name,
             name_range: at,
             public: false,
@@ -1147,6 +1189,7 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
                 other => other,
             };
             c.fns.push(FnSig {
+                predictable: Predictable::No,
                 name,
                 name_range: at,
                 public: true,
@@ -1311,15 +1354,25 @@ pub fn event_values(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)
 /// (`let lever: Button`): only the whole mod knows its components' names. In the
 /// mod's code a component's name wins over one of the engine's types [X1], so
 /// `let m: Marker` beside the mod's own `component Marker` is one of those too.
-pub fn placed_things(components: &mut [ComponentSig]) {
+///
+/// A dependency's component counts too (`let hill: Zone` of base-logic's `Zone`), and
+/// a component's name wins over an engine type's there as well: the setting is a
+/// placed thing (a `Marker`), whose members are the component's [K2d; base-lib-4].
+pub fn placed_things(prelude: &HostPrelude, components: &mut [ComponentSig]) {
     let names: Vec<String> = components
         .iter()
         .filter(|c| c.is_component())
         .map(|c| c.name.clone())
         .collect();
+    let marker = prelude.host_ty("Marker");
     for c in components {
         for s in &mut c.settings {
             s.carries = s.named.as_ref().is_some_and(|n| names.contains(&n.0));
+            if s.carries
+                && let Some(marker) = marker
+            {
+                s.ty = marker;
+            }
         }
     }
 }
@@ -1398,6 +1451,7 @@ pub fn waiting_timers(components: &mut [ComponentSig]) {
             added.push((
                 fi,
                 FnSig {
+                    predictable: Predictable::No,
                     name: qualified
                         .strip_prefix(&format!("{}.", c.name))
                         .unwrap_or(&qualified)
@@ -2033,6 +2087,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 .map(|b| body_calls(b.syntax()).1)
                                 .unwrap_or_default();
                             sig.fns.push(FnSig {
+                                predictable: Predictable::No,
                                 name: format!("{}#run", hs.event),
                                 name_range: hs.event_range,
                                 public: false,
@@ -2092,6 +2147,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             let (waits_itself, calls) = body_calls(body.syntax());
                             if waits_itself || !calls.is_empty() {
                                 sig.fns.push(FnSig {
+                                    predictable: Predictable::No,
                                     name: format!("{}#wait", hs.event),
                                     name_range: hs.event_range,
                                     public: false,
@@ -2354,7 +2410,12 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         }
         for (member_index, member) in members.iter().enumerate() {
             let Member::Fn(f) = *member else { continue };
-            if f.body().is_none() && f.arrow_value().is_none() {
+            // A dependency's surface writes an `extend`'s functions as signatures
+            // [K2c; base-lib-4].
+            if f.body().is_none()
+                && f.arrow_value().is_none()
+                && !crate::interface::Interface::is_surface(file)
+            {
                 if let Some(n) = f.name() {
                     out.diagnostics.push(Diagnostic::error(
                         "P0422",
@@ -2687,8 +2748,12 @@ fn needs_and_events(
                 }
                 out.push((c.file.clone(), d));
             }
+            // A dependency's component too: a placed thing carrying it [K2d].
             if let Some((name, range)) = &s.named
                 && real(name).is_none()
+                && !components
+                    .iter()
+                    .any(|c| c.is_component() && c.foreign.is_some() && c.name == *name)
                 && prelude.host_ty(name).is_none()
             {
                 let mut d =
@@ -2823,10 +2888,13 @@ fn needs_and_events(
                 ));
                 continue;
             }
-            // A placed thing that carries none of the mod's components has no
-            // events to hear.
+            // A placed thing that carries none of the mod's components, nor a
+            // dependency's [K2d], has no events to hear.
             if let Some(i) = h.source
                 && real(owner).is_none()
+                && !components
+                    .iter()
+                    .any(|x| x.is_component() && x.foreign.is_some() && x.name == *owner)
             {
                 let mut d = Diagnostic::error(
                     "P0501",
@@ -3181,6 +3249,7 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                     _ => None,
                 };
                 c.fns.push(FnSig {
+                    predictable: Predictable::No,
                     name: tf.name.clone(),
                     name_range: at,
                     public: false,
@@ -5377,6 +5446,7 @@ fn fn_sig(
         })
     });
     Some(FnSig {
+        predictable: Predictable::No,
         name: name.text.clone(),
         name_range: name.range,
         public: f.is_pub(),

@@ -166,6 +166,9 @@ pub struct LinkInput<'a> {
     /// The dependencies' `pub` components the mod's code calls through the host,
     /// their functions named `<mod>::<Component>.<fn>` [X4; rung 13].
     pub foreign: &'a [ComponentSig],
+    /// The mod's functions predicted code in another mod may call, by qualified
+    /// name: declared so to the engine [K3; base-lib-4].
+    pub predictable: &'a std::collections::BTreeSet<String>,
     /// The host prelude with the mod's own enums after its own.
     pub prelude: &'a HostPrelude,
     /// Where predicted handlers' code makes the effects the engine compares (the
@@ -1470,6 +1473,8 @@ impl Backend {
         // A dependency's function called on another entity goes through the host,
         // by its id, the component's type and its signature [X4; rung 13].
         let mut function_calls: Vec<(u64, String, u64)> = Vec::new();
+        let mut free_calls = false;
+        let mut component_calls = false;
         {
             let key = |a: u16| glue.amount_key(&format!("#{a}")).unwrap_or_default();
             for c in input.foreign {
@@ -1480,6 +1485,8 @@ impl Backend {
                     }
                     let e = glue.foreign_entry(c, f)?;
                     m.functions.push(e);
+                    free_calls |= !c.is_component();
+                    component_calls |= c.is_component();
                     // It may come back into this mod: the run's frames go to the
                     // host around it.
                     let guard = patina_ir::remote_guard(&f.qualified);
@@ -1494,8 +1501,13 @@ impl Backend {
                 }
             }
         }
-        if !function_calls.is_empty() {
+        if component_calls {
             let f = glue.xcall_fn(&mut m)?;
+            m.functions.push(f);
+        }
+        // A dependency's `extend` function: a free function's call [K2c; base-lib-4].
+        if free_calls {
+            let f = glue.xfree_fn(&mut m)?;
             m.functions.push(f);
         }
         if glue.logs_refusals {
@@ -2854,7 +2866,43 @@ impl Backend {
                         signature: xcalls::signature(input.prelude, f, &key),
                         reads,
                         writes,
-                        predicted: false,
+                        predicted: input.predictable.contains(&f.qualified),
+                        domains: true,
+                    });
+                }
+            }
+        }
+        // The `pub fn`s of the mod's `extend` blocks on an entity's type: what a
+        // dependent calls as a free function, its receiver first, running as this
+        // mod (base's motion shortcuts) [K2c; base-lib-4, Q8].
+        {
+            let key = |a: u16| glue.amount_key(&format!("#{a}")).unwrap_or_default();
+            for c in input.components.iter() {
+                let patina_sema::items::Holder::Extend(ty) = c.holder else {
+                    continue;
+                };
+                let on_entity = matches!(ty, patina_sema::Ty::Entity)
+                    || matches!(ty, patina_sema::Ty::Host(h) if h.repr == patina_sema::Repr::Entity);
+                if !on_entity {
+                    continue;
+                }
+                for f in &c.fns {
+                    let id = offers::function_id(input.mod_id, &f.qualified);
+                    if !xcalls::callable(input.prelude, c, f)
+                        || functions.iter().any(|d| d.id == id)
+                    {
+                        continue;
+                    }
+                    let e = glue.free_fn_entry(f)?;
+                    offer_entries.push((id, e.name.clone()));
+                    m.functions.push(e);
+                    functions.push(decls::FunctionDecl {
+                        id,
+                        name: offers::function_name(input.mod_id, &f.qualified),
+                        signature: xcalls::signature(input.prelude, f, &key),
+                        reads: all_parts.clone(),
+                        writes: all_writes.clone(),
+                        predicted: input.predictable.contains(&f.qualified),
                         domains: true,
                     });
                 }

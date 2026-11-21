@@ -181,10 +181,14 @@ fn mods_without_creatures_are_what_main_builds() {
 /// nova 17 fewer, the belt 18, the beltworks 9
 /// (37,626 / 28,439, 27,855 / 20,501, 35,004 / 26,544 before); every other mod is
 /// byte for byte as it was.
+/// base-lib-4 (2026-11-20, K2c): a `pub fn` of an `extend` on an entity's type is
+/// a free function other mods call, declared and exported: the grapple's `extend
+/// Motions { pub fn pull }`, 481 bytes more (454 shipped; 28,778 / 21,833 before).
+/// Every other mod is byte for byte as it was.
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (37_609, 28_422)),
     ("patina-belt", (27_837, 20_483)),
-    ("patina-grapple", (28_778, 21_833)),
+    ("patina-grapple", (29_259, 22_287)),
     ("patina-towers", (74_248, 60_777)),
     ("patina-coin", (33_365, 24_862)),
     ("patina-auction", (54_831, 44_200)),

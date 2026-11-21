@@ -197,6 +197,7 @@ fn function(f: &FnSig, s: &mut Sides) {
         getter,
         held,
         rest,
+        predictable,
     } = f;
     s.what(&(
         name,
@@ -209,7 +210,7 @@ fn function(f: &FnSig, s: &mut Sides) {
         acts,
     ));
     s.what(&(waits, waits_itself, calls, of_handler, params.len(), rest));
-    s.what(&(default_of, timer, getter, held));
+    s.what(&(default_of, timer, getter, held, predictable));
     s.place(&(name_range, ret_range, wait_at));
     for p in params {
         param(p, s);

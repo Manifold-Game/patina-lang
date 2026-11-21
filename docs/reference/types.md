@@ -353,8 +353,10 @@ component Button {
 ### Places
 
 `Vec3` is a place or a direction, in metres: `v.x`, `v.y` and `v.z` are distances, and
-`v.length` and `v.normal` its length and direction. Places add and take away, and scale
-by a number or a quantity. `.up`, `.down`, `.north`, `.south`, `.east` and `.west` are
+`v.length` and `v.normal` its length and direction. `v.dot(w)` is a plain number, the sum
+of their coordinates' products, and `v.without(along: w)` is `v` less its part along `w` (a
+swing round a rope's anchor that doesn't stretch it; all of `v` when `w` is zero). Places
+add and take away, and scale by a number or a quantity. `.up`, `.down`, `.north`, `.south`, `.east` and `.west` are
 places a metre that way from the origin. `BlockPos` is a block's cell, with `above`,
 `below`, `north` and the rest, and `+ offset`.
 
