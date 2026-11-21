@@ -1074,6 +1074,53 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`crate::glue::emit_trait_name`]: each trait's event a component raises when
+    /// it emits `event`, through `raise-trait` with the component's offer id and the
+    /// trait's key. A trait's event carries no values [X3; crossmod-1 E1]. A raise
+    /// the engine refuses fails the run, as [`Self::emit`]'s does.
+    pub fn emit_trait_fn(
+        &self,
+        m: &mut Module,
+        component: &str,
+        event: &str,
+        raises: &[(u64, String)],
+    ) -> Result<Function, String> {
+        let iface = format!("manifold:entity/messages@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &iface, "raise-trait")?;
+        let ret = self.types.result_of(&iface, "raise-trait")?;
+        let mut b = FnBuilder::new(
+            crate::glue::emit_trait_name(component, event),
+            vec![ValTy::I64],
+            vec![],
+        );
+        let subject = b.param(0);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let ev = m.data(event.as_bytes().to_vec());
+        for (offer, key) in raises {
+            let k = m.data(key.as_bytes().to_vec());
+            let args = vec![
+                l(subject),
+                i64c(*offer as i64),
+                Operand::Data(k),
+                i32c(key.len() as i32),
+                Operand::Data(ev),
+                i32c(event.len() as i32),
+                i32c(0),
+                i32c(0),
+                l(rp),
+            ];
+            self.checked_read(&sig, &args, &b)?;
+            b.emit(Inst::Call {
+                callee: callee.clone(),
+                args,
+                results: vec![],
+            });
+            self.refuse_unless_ok(&mut b, m, &ret, rp, "the trait's event was not raised")?;
+        }
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
     /// `run_begin()` and `run_end(ok)`: a nested run of the journal.
     pub fn runs(&self, m: &mut Module) -> Result<[Function; 2], String> {
         let journal = format!("manifold:core/journal@{}", self.resolved.version);

@@ -776,6 +776,24 @@ impl Backend {
                     .push(written.clone());
             }
         }
+        // The events of traits other mods can name, raised by the components that
+        // offer them, on an engine that carries them [X3; crossmod-1 E1].
+        if self.bundle.description.features.get("trait_events") == Some(&true) {
+            for c in input.components.iter().filter(|c| c.is_component()) {
+                let offer = type_id(&format!("{}:{}", input.key_ns, decls::snake(&c.name)));
+                for &(t, _) in &c.offers {
+                    if !offers::crosses(input.prelude, t) {
+                        continue;
+                    }
+                    for ev in &input.prelude.traits[t as usize].events {
+                        glue.trait_raises
+                            .entry((c.name.clone(), ev.clone()))
+                            .or_default()
+                            .push((offer, offers::trait_key(input.prelude, t)));
+                    }
+                }
+            }
+        }
         glue.case_sums = input.prelude.case_sums.clone();
         glue.amount_owners = input.amount_owners.to_vec();
         // The mod's events that carry a value whose case sums [rung 13, E4].
@@ -853,6 +871,26 @@ impl Backend {
             }
             for (hi, h) in c.handlers.iter().enumerate() {
                 let event = match &h.script {
+                    // A trait's event, keyed under the trait [crossmod-1 E1].
+                    Some((owner, ev))
+                        if let Some(name) = patina_sema::items::owner_trait(owner) =>
+                    {
+                        if self.bundle.description.features.get("trait_events") != Some(&true) {
+                            return Err(format!(
+                                "this engine carries no trait's event to another mod (`trait_events`, crossmod-1 E1): `on {name}.{ev}` isn't built against it"
+                            ));
+                        }
+                        let t = input
+                            .prelude
+                            .traits
+                            .iter()
+                            .position(|x| x.name == name)
+                            .ok_or_else(|| format!("`on {name}.{ev}` names no trait"))?;
+                        DispatchEvent::Trait(format!(
+                            "{}.{ev}",
+                            offers::trait_key(input.prelude, t as u16)
+                        ))
+                    }
                     Some((comp, ev)) => {
                         // A dependency's event is keyed in its namespace [K2b].
                         let ns = input
@@ -1548,6 +1586,14 @@ impl Backend {
             let f = glue.emit_with(&mut m)?;
             m.functions.push(f);
         }
+        // A trait's event, raised beside the component's own [crossmod-1 E1].
+        let trait_emitted: Vec<(String, String)> =
+            glue.trait_emits.borrow().iter().cloned().collect();
+        for pair in &trait_emitted {
+            let raises = glue.trait_raises.get(pair).cloned().unwrap_or_default();
+            let f = glue.emit_trait_fn(&mut m, &pair.0, &pair.1, &raises)?;
+            m.functions.push(f);
+        }
         if calling::calls(&m, glue_ext::EMIT_SUMMED) {
             let f = glue.emit_summed(&mut m)?;
             m.functions.push(f);
@@ -1678,6 +1724,18 @@ impl Backend {
             let f = glue.xcall_failing_fn(&mut m)?;
             m.functions.push(f);
         }
+        // `if mod`: whether a dependency loaded, on an engine that says [crossmod-1 O,
+        // the engine's E2].
+        if calling::calls(&m, patina_ir::MOD_LOADED) {
+            if self.bundle.description.features.get("mod_loaded") != Some(&true) {
+                return Err(
+                    "this engine can't say whether a mod is loaded (`mod_loaded`, crossmod-1 E2): `if mod` isn't built against it"
+                        .into(),
+                );
+            }
+            let f = glue.mod_loaded_fn(&mut m)?;
+            m.functions.push(f);
+        }
         // One that waits [crossmod-1 W].
         if calling::calls(&m, xcalls::CALL_WAITING) {
             let f = glue.call_waiting_fn(&mut m)?;
@@ -1756,6 +1814,23 @@ impl Backend {
             }) {
                 let f = glue.trait_host_call_fn(&mut m, finds_near && !wide, true)?;
                 m.functions.push(f);
+            }
+        }
+        // `entity.Trait?`: one entity asked for its thing of the trait [crossmod-1 T,
+        // the engine's E6].
+        let mut asked_traits: Vec<u16> = Vec::new();
+        for t in 0..input.prelude.traits.len() as u16 {
+            let name = patina_ir::thing_on_entry(t);
+            if m.function(&name).is_none() && calling::calls(&m, &name) {
+                if self.bundle.description.features.get("offering_on") != Some(&true) {
+                    return Err(format!(
+                        "this engine can't ask one entity for a trait's thing (`offering_on`, crossmod-1 E6): `entity.{}?` isn't built against it",
+                        input.prelude.traits[t as usize].name
+                    ));
+                }
+                let f = glue.thing_on_fn(&mut m, input.prelude, t, wide)?;
+                m.functions.push(f);
+                asked_traits.push(t);
             }
         }
         for th in &thunks {
@@ -1874,6 +1949,20 @@ impl Backend {
             };
             let f = Glue::query_component_fn(&mut m, name, part_id(c));
             m.functions.push(f);
+        }
+        // A trait asked of one entity, or whose event a handler hears: used, so the
+        // host searches for it and hands its events from a mod this one doesn't
+        // depend on [crossmod-1 E1, E6].
+        traits_used.extend(asked_traits);
+        for c in input.components {
+            for h in &c.handlers {
+                if let Some((owner, _)) = &h.script
+                    && let Some(name) = patina_sema::items::owner_trait(owner)
+                    && let Some(t) = input.prelude.traits.iter().position(|x| x.name == name)
+                {
+                    traits_used.push(t as u16);
+                }
+            }
         }
         traits_used.sort_unstable();
         traits_used.dedup();
@@ -2526,6 +2615,19 @@ impl Backend {
                             )?;
                             host_kinds |= 1 << summed;
                         }
+                        if !scope.script_events.contains(key) {
+                            scope.script_events.push(key.clone());
+                        }
+                        continue;
+                    }
+                    // A trait's event is heard by the script events' bit, its key
+                    // named in the scope [crossmod-1 E1].
+                    DispatchEvent::Trait(key) => {
+                        let bit = self
+                            .resolved
+                            .script_event
+                            .ok_or("this engine delivers no script events to handlers")?;
+                        host_kinds |= 1 << bit;
                         if !scope.script_events.contains(key) {
                             scope.script_events.push(key.clone());
                         }

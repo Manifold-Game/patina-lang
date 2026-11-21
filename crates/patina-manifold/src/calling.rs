@@ -634,6 +634,71 @@ impl Glue<'_> {
         b.finish()
     }
 
+    /// [`patina_ir::thing_on_entry`] of trait `t`: `entity.offering-on` for the
+    /// entity at `handle`, by the trait and its shape; the first row, as a thing (in
+    /// a mod whose things are wide, with its lasting form), or none
+    /// [crossmod-1 T, the engine's E6].
+    pub fn thing_on_fn(
+        &self,
+        m: &mut Module,
+        prelude: &HostPrelude,
+        t: u16,
+        wide: bool,
+    ) -> Result<Function, String> {
+        let iface = self.entity_if();
+        let (offering_on, sig) = self.import(m, &iface, "offering-on")?;
+        let ret = self.types.result_of(&iface, "offering-on")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let which = self.types.param_of(&iface, "offering-on", "which")?;
+        let by_trait = self.types.case(&which, "trait-shape")?;
+        let width = if wide { 6 } else { 3 };
+        let mut results = vec![ValTy::I32];
+        results.extend(std::iter::repeat_n(ValTy::I64, width));
+        let mut b = FnBuilder::new(patina_ir::thing_on_entry(t), vec![ValTy::I64], results);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![
+            l(b.param(0)),
+            i32c(by_trait as i32),
+            i64c(crate::offers::trait_id(prelude, t) as i64),
+            i64c(crate::offers::shape_id(prelude, t) as i64),
+            l(rp),
+        ];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: offering_on,
+            args,
+            results: vec![],
+        });
+        self.refuse_read(&mut b, m, &ret, rp, "asking an entity for a trait's thing")?;
+        let rows = b.load(MemTy::I32, l(rp), po);
+        let n = b.load(MemTy::I32, l(rp), po + 4);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(n));
+        b.if_(l(none), |b| {
+            let mut back = vec![i32c(0)];
+            back.extend(std::iter::repeat_n(i64c(0), width));
+            b.ret(back);
+        });
+        // `offer-ref { entity, id, component }`, the lower type id first.
+        let handle = b.load(MemTy::I64, l(rows), 0);
+        let id = b.load(MemTy::I64, l(rows), 8);
+        let component = b.load(MemTy::I64, l(rows), 16);
+        let back = if wide {
+            vec![
+                i32c(1),
+                l(handle),
+                l(component),
+                l(id),
+                i64c(0),
+                i64c(0),
+                i64c(0),
+            ]
+        } else {
+            vec![i32c(1), l(handle), l(id), l(component)]
+        };
+        b.ret(back);
+        Ok(b.finish())
+    }
+
     /// `patina.query.trait.<Trait>`: the things that offer a trait other mods can
     /// name, in the shape this mod was built against: whichever mod's they are,
     /// by what each mod declares it offers. With `near` (the mod offers the trait

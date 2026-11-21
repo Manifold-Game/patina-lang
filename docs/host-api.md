@@ -252,6 +252,9 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Screen.open`, `open_for`, `open_local`, `close`, `close_local`, `is_open` | `player.open_screen(@s, on:)`, `team.open_screen`, `world.open_screen` (`open_for`), `me.open_screen` and `me.close_screen` in client code (`open_local`, `close_local`), `close_screen`, `has_screen_open` [C5; items-screens-1]. |
 | `Team.members` | `entity.players` on a team's entity [M6]. |
 | `World.block_at`, `set_block`, `break_block`, `can_edit`, `count_near` | `world.block_at`, `is_empty`, `set_block`, `break_block`, `can_edit`, `block.near` [B6]. |
+| `Entity.offering_on` | `entity.Trait?`: the entity's offering component for a `pub` trait, as a thing, or none [C2, X3; crossmod-1 T, the engine's E6]. |
+| `Mods.loaded` | `if mod name { … }`: whether an optional dependency loaded, as the engine says for the load [X5; crossmod-1 O, the engine's E2]. |
+| `Entity.raise_trait` | `emit` of an event a trait other mods can name promises, by a component offering the trait: the trait's event too, keyed `<trait key>.<event>` (feature `trait_events`) [X3; crossmod-1 E1]. |
 | `World.fill` | `wait world.fill(area, with: @kind)`: the area's box filled over ticks, the task paused on the job until `World.fill_done`, given the count changed or failing `FillError` [B6; world-fill]. |
 | `World.component_at`, `set_component` | A block's `needs`: the component's record on the cell, read when a run starts and written back when it changed [B3; blocks-1b]. |
 | `World.now`, `tick`, `tick_rate`, `sun`, `random` | `now()`, `wait`, `on every`, `world.clock`, `random` [A8, T5]. |
@@ -267,6 +270,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.request`, `Screen.request` | A component's `request` handler, from client code or a screen [A7]. |
 | `Entity.script_event`, `script_event_summed` | `on <event>` for an event a component emits [T7]. |
 | `Entity.synced` | A client component's handler of a `sync` event [C9]. |
+| `Entity.trait_event` | `on Trait.event(thing: Trait)`: a trait's event from whatever offers it, in any mod, the thing rebuilt from the record's entity and offering component; the key is named in the handler system's scope and the trait declared used [X3; crossmod-1 E1]. |
 | `Screen.closed` | `on screen_closed(player:, screen:)`: its record (`HostEvent::ScreenClosed`), which the glue routes to the components of what the screen is about (the prelude binds the event as `Entity.screen_closed`) [C5; items-screens-1]. |
 
 ### Resources
@@ -300,10 +304,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.remove_effect` | waits | Ending an effect early: no form is decided (base-lib-1's spec 3.2: no `remove`); the engine's member since bulk-14 (base-lib-1's ask E9). |
 | `Entity.stat` | waits | An entity's final value of one stat (a `stat` asset), a resource stat's current value; server code only (predicted code reads one in `server { }`). In the engine since bulk-14 (base-lib-3's ask E10), not bound yet: base-vitals' `Health` reads its current value through it (base-lib-4). |
 | `Entity.call_each` | waits | One call of a trait's function onto each of a list of things (the batch call, `specs/trait-calls.md` B1): decided by the owner 2026-11-15, to build when a rung needs it; in the engine since bulk-16 (crossmod-1's ask E4); not bound yet. |
-| `Entity.offering_on` | waits | Which component of one entity offers a trait: `x.Freezable?` and `with Freezable` (X3), crossmod-1's ask E6, in the engine since bulk-16; the compiler's half is on tools-lsp's branch, not in this batch. |
-| `Entity.raise_trait` | waits | A trait's event raised so mods that offer the trait without depending on the raiser hear it (`trait_event`), crossmod-1's ask E1, in the engine since bulk-16; the compiler's half is on tools-lsp's branch. Within a mod and through `needs`, a trait's events are the offerer's own (built). |
 | `Item.active_with`, `read_state`, `state_of`, `write_state` | waits | Item behaviour's state on a stack (O6, items-1's engine asks), in the engine since bulk-16; the compiler's half is items-1's. |
-| `Mods.loaded` | waits | Whether an optional dependency loaded: `if mod x { … }`'s run (X5), crossmod-1's ask E2, in the engine since bulk-16; until the compiler asks it, an optional dependency's `if mod` stops the build (P0624). |
 | `Player.allied` | left out | Which teams are allied is the team kinds' data; no decision asks it of a script. PROVISIONAL, reach-1. |
 | `Player.teams` | left out | Every team of any kind: no decision asks it. `player.teams(Party)` (M6) is `Player.teams_of_kind`, bound (client-team). |
 | `Reaction.has_tag`, `set_tag` | waits | Predicted code may change tags on its own body (P3, dec:1261-1262), but no decision spells setting a tag; `entity.has_tag` reads one through `Entity.has_tag`. |
@@ -326,7 +327,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.hit_region` | waits | Which region of a body a hit struck: the base library's `Health` (criterion 3) once it tells hits apart. `Entity.died`, `damaged` and `healed` are bound as the `Vitals` host part's events (base-lib-2), which `Health` re-raises (`on health.died(by:)`, dec:146-150); a plain `on died` is no event (T7). |
 | `Entity.despawned` | left out | A despawned entity drops out of every list and var on its own (dec:701-702); no decision has a component hear its own end. PROVISIONAL, reach-1. |
 | `Entity.equipped`, `unequipped` | waits | Item behaviour (O6, dec:1990-1993). |
-| `Entity.trait_event` | waits | A trait's event heard by a mod that offers the trait without depending on its raiser (`Entity.raise_trait`, crossmod-1's E1, bulk-16): tools-lsp's branch. |
 | `Entity.lod_changed` | waits | A creature's components get `on catch_up` on waking (H7, dec:1203-1205; B5). |
 | `Entity.spawned` | left out | No decided form hears it: the examples that wrote `on spawned` are rejected (T5, T7), and a component starts from its vars' values. PROVISIONAL, reach-1. |
 | `Team.created`, `disbanded` | left out | A team is made and ended by its own kind's code (M6, dec:387), which knows; no decision hears it elsewhere. PROVISIONAL, reach-1. |
