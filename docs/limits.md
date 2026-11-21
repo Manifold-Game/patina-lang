@@ -1,9 +1,9 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch J
-(2026-11-20: on batch I's `30347c2`, with lang-core-4, blocks-1b and criterion-5),
-against the engine's bulk-12 (`481ab72efe`) and the base library at `31c15ad`.
+to, and what a script meets at the engine's limits. As of patina-lang batch K
+(2026-11-20: on batch J's `d0f4149`, with generics per type, world-fill and base-lib-3),
+against the engine's slice on bulk-12 (`b000ef47f8`) and the base library at `c9614c4`.
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
@@ -469,6 +469,8 @@ Limits are for each mod, each tick:
   runs go only where the entity carries both, `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, and `on hinge.opened` hears its `pub
   event`. Client code and a block still need only their own mod's components.
+- `world.Mail` names a dependency's world component as `world.Waves` names the mod's
+  own: its calls go through the host to the world's carrier (base-lib-3).
 - A `pub var` of a `pub` component is read by other mods (`v.Vault.visits`, or
   `vault.visits` through `needs`): the mod makes a function that reads it, whether or
   not it reads it itself, and a dependent's read is a call of that function through the
@@ -721,7 +723,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   engine finds when it draws; used as a value it is the pose drawn this frame. A model
   without the socket gives its root; a model not posed yet (the first frames after
   a join) draws nothing there until it is. The key's name part is the model's socket
-  name, checked against the catalog's `socket` entries.
+  name, checked against the catalog's `socket` entries and the sockets of the mod's
+  dependencies' models (`assets/**/*.model.ron`; base-lib-3).
 - `me` is the player at this machine. Before its body spawns there is none, and
   reading `me` ends that entity's frame. On a client an entity's id is this machine's
   handle (its lasting id isn't sent), so ids compare only on one machine.
