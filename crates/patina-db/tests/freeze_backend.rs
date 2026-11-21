@@ -1898,9 +1898,12 @@ fn what_a_mods_bytes_are() {
     // (the engine's E1): 206 bytes, the same shipped.
     // perf/cost-items (37,812 and 28,631 before): the write-back's compare eight
     // bytes at a time, then four (criterion 4's C04), 83 bytes, the same shipped.
+    // Engine bulk-16 (37,895 and 28,714 before): bulk-16's declarations end with `item_scopes` (an item component's handler scopes, added to
+    // v16 in place), which a mod with none writes as an empty list: one byte, the same
+    // shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_895, 28_714),
+        (37_896, 28_715),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).

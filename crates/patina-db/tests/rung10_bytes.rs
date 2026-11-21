@@ -124,8 +124,11 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // screens-text-1 I2 (33,459 and 74,169 before): a text is the engine's message
     // (C11), a literal its key: the coin 63 bytes fewer; the towers' waves name
     // their number as an argument, 19 more.
-    // Batch M (2026-11-21): the two joined, the cost items' then the text's.
-    assert_eq!((coin, towers), (33_551, 74_438));
+    // Batch M (2026-11-21): the two joined, the cost items' then the text's (33,551 and
+    // 74,438); then engine bulk-16, whose declarations end with `item_scopes` (an item
+    // component's handler scopes, added to v16 in place), which a mod with none writes
+    // as an empty list: one byte each.
+    assert_eq!((coin, towers), (33_552, 74_439));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

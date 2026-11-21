@@ -201,15 +201,17 @@ fn mods_without_creatures_are_what_main_builds() {
 /// arguments). Re-set from 74,248 / 60,777, 33,365 / 24,862 and 54,831 / 44,200.
 ///
 /// Batch M (2026-11-21) joins the two, each as measured above: the cost items' then the
-/// text's.
+/// text's. Then engine bulk-16 (`e4bd64faca`): the declarations end with `item_scopes`
+/// (an item component's handler scopes, added to v16 in place), which a mod with none
+/// writes as an empty list: one byte each, the same shipped.
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (37_692, 28_505)),
-    ("patina-belt", (27_920, 20_566)),
-    ("patina-grapple", (28_861, 21_916)),
-    ("patina-towers", (74_517, 60_966)),
-    ("patina-coin", (33_457, 24_926)),
-    ("patina-auction", (55_091, 44_420)),
-    ("patina-beltworks", (35_078, 26_618)),
+    ("patina-nova", (37_693, 28_506)),
+    ("patina-belt", (27_921, 20_567)),
+    ("patina-grapple", (28_862, 21_917)),
+    ("patina-towers", (74_518, 60_967)),
+    ("patina-coin", (33_458, 24_927)),
+    ("patina-auction", (55_092, 44_421)),
+    ("patina-beltworks", (35_079, 26_619)),
 ];
 
 /// The mods gated rather than pinned: at most these bytes (component, shipped). Batch
