@@ -447,9 +447,15 @@ fn relay_event(c: &ComponentSig, h: &patina_sema::items::HandlerSig) -> String {
 
 impl Backend {
     /// Whether `h` is a press or a release that is plain server code: one with
-    /// no `predicted`.
-    fn server_press(&self, h: &patina_sema::items::HandlerSig) -> bool {
-        h.predicted.is_none()
+    /// no `predicted`, of a component that isn't client code (whose presses are
+    /// this machine's own [P1, P6; client-team, E2]).
+    fn server_press(
+        &self,
+        c: &patina_sema::items::ComponentSig,
+        h: &patina_sema::items::HandlerSig,
+    ) -> bool {
+        c.client.is_none()
+            && h.predicted.is_none()
             && h.action.is_some()
             && h.script.is_none()
             && (Some(h.event_id) == self.resolved.press_event
@@ -815,7 +821,7 @@ impl Backend {
                     }
                     // A press without `predicted` is server code: its handler
                     // hears the event its relay raises (below).
-                    None if self.server_press(h) => {
+                    None if self.server_press(c, h) => {
                         DispatchEvent::Script(format!("{}:{}", input.key_ns, relay_event(c, h)))
                     }
                     None => continue,
@@ -1306,6 +1312,8 @@ impl Backend {
                 let f = glue.me_fn(&mut m)?;
                 m.functions.push(f);
             }
+            // This machine's own input, as client code reads it [P1, D5; client-team].
+            add_input_fns(&mut m, &glue)?;
             for name in client::CAMERA_FNS {
                 if any(&m, name) {
                     let f = glue.camera_fn(&mut m, name)?;
@@ -2459,7 +2467,7 @@ impl Backend {
         let mut relays: Vec<(usize, usize, patina_sema::items::HandlerSig)> = Vec::new();
         for (ci, c) in input.components.iter().enumerate() {
             for (hi, h) in c.handlers.iter().enumerate() {
-                if !self.server_press(h) || !labels.contains_key(&(ci, BodyRef::Handler(hi))) {
+                if !self.server_press(c, h) || !labels.contains_key(&(ci, BodyRef::Handler(hi))) {
                     continue;
                 }
                 let mut sig = h.clone();
@@ -3095,6 +3103,80 @@ impl Backend {
                 scope: None,
             });
         }
+        // Client code's presses and releases, this machine's own, once per input
+        // tick [P1, P6; client-team, E2].
+        let press_runs: Vec<client::PressRun<'_>> = input
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.client.is_some() && c.foreign.is_none() && c.is_component())
+            .flat_map(|(ci, c)| c.handlers.iter().map(move |h| (ci, h)))
+            .filter_map(|(ci, h)| {
+                let press = Some(h.event_id) == self.resolved.press_event;
+                let release = Some(h.event_id) == self.resolved.release_event;
+                let key = h.action.clone()?;
+                (press || release).then(|| client::PressRun {
+                    component: ci,
+                    handler: h,
+                    reach: reach(input.components, ci),
+                    key,
+                    release,
+                })
+            })
+            .collect();
+        if !press_runs.is_empty() {
+            if !self
+                .bundle
+                .description
+                .features
+                .get("action_states")
+                .copied()
+                .unwrap_or(false)
+            {
+                return Err(
+                    "this engine publishes no action states to client code (`action_states`, items-screens-1's E2): client code's `on press` isn't built against it"
+                        .into(),
+                );
+            }
+            let sys = glue.input_system(&mut m, &press_runs, &frames)?;
+            client_fns.push(sys.name.clone());
+            m.functions.push(sys);
+            add_input_fns(&mut m, &glue)?;
+            let mut read: Vec<u64> = Vec::new();
+            for r in &press_runs {
+                for &c in &r.reach {
+                    for p in &frames[c].parts {
+                        if decls::part_replicates(&input.components[c], p, &replicated)
+                            || decls::client_vars_part(&input.components[c], p)
+                        {
+                            read.push(type_id(&p.key(input.key_ns)));
+                        }
+                    }
+                }
+            }
+            read.sort_unstable();
+            read.dedup();
+            let mut writes: Vec<u64> = press_runs
+                .iter()
+                .flat_map(|r| {
+                    let c = &input.components[r.component];
+                    frames[r.component]
+                        .parts
+                        .iter()
+                        .filter(move |p| decls::client_vars_part(c, p))
+                        .map(|p| type_id(&p.key(input.key_ns)))
+                })
+                .collect();
+            writes.sort_unstable();
+            writes.dedup();
+            client_systems.push(SystemDecl {
+                name: client::SYSTEM_INPUT.into(),
+                read_set: client_resources(&m, &glue)?,
+                write_set: vec![],
+                components: read,
+                writes,
+            });
+        }
         if !frame_runs.is_empty() {
             if !self
                 .bundle
@@ -3410,5 +3492,39 @@ fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<
     if client::CAMERA_FNS.iter().any(|f| m.function(f).is_some()) {
         ids.push(glue.camera_view()?);
     }
+    // This machine's input: whose body, the action catalog and the tick's states
+    // [P1, D5; client-team].
+    if m.function(client::INPUT_HANDLE).is_some() {
+        let me = glue.local_player()?;
+        if !ids.contains(&me) {
+            ids.push(me);
+        }
+        ids.push(glue.client_resource("action_catalog")?);
+        ids.push(glue.client_resource("action_states")?);
+    }
     Ok(ids)
+}
+
+/// The input functions the module's calls make, each once: client code's `held`
+/// and `value`, and what they and the press system call [P1, D5; client-team].
+fn add_input_fns(m: &mut patina_ir::Module, glue: &glue::Glue<'_>) -> Result<(), String> {
+    let called = |m: &patina_ir::Module, name: &str| {
+        m.function(name).is_none() && m.functions.iter().any(|f| calls(&f.body, name))
+    };
+    if called(m, client::INPUT_HELD) {
+        m.functions.push(glue.input_held_fn());
+    }
+    if called(m, client::INPUT_VALUE) {
+        let f = glue.input_value_fn(m)?;
+        m.functions.push(f);
+    }
+    if called(m, client::INPUT_STATE) {
+        let f = glue.input_state_fn(m)?;
+        m.functions.push(f);
+    }
+    if called(m, client::INPUT_HANDLE) {
+        let f = glue.input_handle_fn(m)?;
+        m.functions.push(f);
+    }
+    Ok(())
 }

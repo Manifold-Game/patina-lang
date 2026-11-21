@@ -19,6 +19,24 @@ pub const WORLD_CARRIER: &str = "patina.host.world.carrier";
 /// `(peer, high, low, body, body id, kind, len) -> team`: the team of `kind` the
 /// player is on, by its lasting id; 0 when none.
 pub const TEAM_OF: &str = "patina.host.team.of";
+/// `(peer, high, low, body, body id, kind, len) -> (list, n)`: the teams of `kind`
+/// the player is on, by their lasting ids, in the order they joined, through the
+/// run's own changes [M6; client-team].
+pub const TEAMS_OF_KIND: &str = "patina.host.teams.of_kind";
+/// `(team, peer, high, low, body, body id) -> status`: -1 when the join is drafted,
+/// else the case of the prelude's `TeamError` [M6; client-team].
+pub const TEAM_JOIN: &str = "patina.host.team.join";
+/// `(team, peer, high, low, body, body id)`: the player off the team, drafted.
+pub const TEAM_LEAVE: &str = "patina.host.team.leave";
+/// `(team)`: the team ended, drafted.
+pub const TEAM_DISBAND: &str = "patina.host.team.disband";
+/// The engine's `other` codes of a join it would refuse at the commit, as the
+/// prelude's `TeamError` numbers them after `gone` (0).
+const JOIN_REFUSALS: [(&str, i32); 3] = [
+    ("already-member", 1),
+    ("one-per-player", 2),
+    ("too-many-teams", 3),
+];
 /// `(peer, high, low, body, body id) -> (handle, id)`: the carrier of the player's
 /// realm.
 pub const PLAYER_REALM: &str = "patina.host.player.realm";
@@ -328,6 +346,10 @@ pub fn name_of(l: &Lowering) -> &'static str {
         Lowering::PlacedPosition => PLACED_POSITION,
         Lowering::WorldCarrier => WORLD_CARRIER,
         Lowering::TeamOf => TEAM_OF,
+        Lowering::TeamsOfKind => TEAMS_OF_KIND,
+        Lowering::TeamJoin => TEAM_JOIN,
+        Lowering::TeamLeave => TEAM_LEAVE,
+        Lowering::TeamDisband => TEAM_DISBAND,
         Lowering::PlayerRealm => PLAYER_REALM,
         Lowering::EntityPlayers => ENTITY_PLAYERS,
         Lowering::PathFollow => PATH_FOLLOW,
@@ -555,6 +577,10 @@ impl Glue<'_> {
             Lowering::PlacedPosition => self.placed_position_fn(m),
             Lowering::WorldCarrier => self.world_carrier_fn(m),
             Lowering::TeamOf => self.team_of_fn(m),
+            Lowering::TeamsOfKind => self.teams_of_kind_fn(m),
+            Lowering::TeamJoin => self.team_join_fn(m),
+            Lowering::TeamLeave => self.team_leave_fn(m, false),
+            Lowering::TeamDisband => self.team_leave_fn(m, true),
             Lowering::PlayerRealm => self.player_realm_fn(m),
             Lowering::EntityPlayers => self.entity_players_fn(m),
             Lowering::PathFollow => self.path_follow_fn(m),
@@ -1107,6 +1133,142 @@ impl Glue<'_> {
         b.if_(l(none), |b| b.ret(vec![i64c(0)]));
         let id = b.load(MemTy::I64, l(rp), po);
         b.ret(vec![l(id)]);
+        Ok(b.finish())
+    }
+
+    /// [`TEAMS_OF_KIND`]: `teams.teams-of-kind`, its ids copied into a list of
+    /// `Team`s (eight bytes each) [M6; client-team].
+    fn teams_of_kind_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let teams = format!("manifold:entity/teams@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &teams, "teams-of-kind")?;
+        let ret = self.types.result_of(&teams, "teams-of-kind")?;
+        let mut b = FnBuilder::new(
+            TEAMS_OF_KIND,
+            vec![
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+            ],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let (hi, lo, key, len) = (b.param(1), b.param(2), b.param(5), b.param(6));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(hi), l(lo), l(key), l(len), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let ptr = b.load(MemTy::I32, l(rp), 0);
+        let n = b.load(MemTy::I32, l(rp), 4);
+        let bytes = b.bin32(BinOp::Mul, l(n), i32c(8));
+        let out = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(bytes), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let at = b.bin32(BinOp::Mul, l(i), i32c(8));
+            let from = b.bin32(BinOp::Add, l(ptr), l(at));
+            let to = b.bin32(BinOp::Add, l(out), l(at));
+            let id = b.load(MemTy::I64, l(from), 0);
+            b.store(MemTy::I64, l(to), 0, l(id));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![l(out), l(n)]);
+        Ok(b.finish())
+    }
+
+    /// [`TEAM_JOIN`]: `teams.join`, drafted. A team that is gone, and a join the
+    /// commit would refuse (the engine's `other` codes, [`JOIN_REFUSALS`]), are the
+    /// script's `TeamError`; any other refusal fails the run [M6; client-team].
+    fn team_join_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let teams = format!("manifold:entity/teams@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &teams, "join")?;
+        let ret = self.types.result_of(&teams, "join")?;
+        let (po, _, err) = self.types.result_payload(&ret)?;
+        let err = err.ok_or("`teams.join` gives no error")?;
+        let gone = self.types.case(&err, "gone")?;
+        let other = self.types.case(&err, "other")?;
+        let words_at = po + self.types.variant_payload(&err)?;
+        let codes: Vec<(Operand, i32, i32)> = JOIN_REFUSALS
+            .iter()
+            .map(|(code, k)| (Self::text(m, code).0, code.len() as i32, *k))
+            .collect();
+        let mut b = FnBuilder::new(TEAM_JOIN, vec![ValTy::I64; 6], vec![ValTy::I32]);
+        let (team, hi, lo) = (b.param(0), b.param(2), b.param(3));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(team), l(hi), l(lo), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            let case = b.load(MemTy::U8, l(rp), po);
+            let is_gone = b.bin32(BinOp::Eq, l(case), i32c(gone as i32));
+            b.if_(l(is_gone), |b| b.ret(vec![i32c(0)]));
+            let is_other = b.bin32(BinOp::Eq, l(case), i32c(other as i32));
+            b.if_(l(is_other), |b| {
+                let p = b.load(MemTy::I32, l(rp), words_at);
+                let n = b.load(MemTy::I32, l(rp), words_at + 4);
+                for (d, len, k) in &codes {
+                    let same = b.call_fn(
+                        patina_ir::runtime::STR_EQ,
+                        vec![l(p), l(n), d.clone(), i32c(*len)],
+                        &[ValTy::I32],
+                    )[0];
+                    b.if_(l(same), |b| b.ret(vec![i32c(*k)]));
+                }
+            });
+        });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the player didn't join the team")?;
+        b.ret(vec![i32c(-1)]);
+        Ok(b.finish())
+    }
+
+    /// [`TEAM_LEAVE`] (`disband` false) or [`TEAM_DISBAND`]: `teams.leave` or
+    /// `teams.disband`, drafted. A team that is gone already is nothing to do; any
+    /// other refusal fails the run [M6; client-team].
+    fn team_leave_fn(&self, m: &mut Module, disband: bool) -> Result<Function, String> {
+        let teams = format!("manifold:entity/teams@{}", self.resolved.version);
+        let func = if disband { "disband" } else { "leave" };
+        let (callee, sig) = self.import(m, &teams, func)?;
+        let ret = self.types.result_of(&teams, func)?;
+        let (name, params) = match disband {
+            true => (TEAM_DISBAND, vec![ValTy::I64]),
+            false => (TEAM_LEAVE, vec![ValTy::I64; 6]),
+        };
+        let mut b = FnBuilder::new(name, params, vec![]);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let mut args = vec![l(b.param(0))];
+        if !disband {
+            args.extend([l(b.param(2)), l(b.param(3))]);
+        }
+        args.push(l(rp));
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let what = match disband {
+            true => "the team wasn't disbanded",
+            false => "the player didn't leave the team",
+        };
+        self.refuse_read_but(&mut b, m, &ret, rp, what, &["gone"])?;
+        b.ret(vec![]);
         Ok(b.finish())
     }
 

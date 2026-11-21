@@ -6090,6 +6090,7 @@ dependencies = [
  "manifold-gameplay",
  "manifold-hook-abi",
  "manifold-host-core",
+ "manifold-input",
  "manifold-item",
  "manifold-l10n-types",
  "manifold-mod-archive",

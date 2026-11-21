@@ -806,6 +806,10 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.has_tag(m, func)?
                 }
+                Lowering::Input { value, func } => {
+                    used.fail = true;
+                    self.input_fn(m, *value, func)?
+                }
                 Lowering::Despawn { op, target_entity } => {
                     used.submit = true;
                     self.despawn(*op, *target_entity)
@@ -846,6 +850,10 @@ impl<'a> Glue<'a> {
                 Lowering::PlacedPosition
                 | Lowering::WorldCarrier
                 | Lowering::TeamOf
+                | Lowering::TeamsOfKind
+                | Lowering::TeamJoin
+                | Lowering::TeamLeave
+                | Lowering::TeamDisband
                 | Lowering::PlayerRealm
                 | Lowering::EntityPlayers
                 | Lowering::PathFollow
@@ -1252,6 +1260,24 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::glue_ext::HAS_TAG, args, results));
                         }
+                        // The input: the entity, then the action's key. Client code
+                        // reads this machine's own; the rest, the body's played
+                        // input [P1, D5; client-team].
+                        Lowering::Input { value, .. } if self.in_client.get() => {
+                            let name = match value {
+                                true => crate::client::INPUT_VALUE,
+                                false => crate::client::INPUT_HELD,
+                            };
+                            out.push(call(name, args, results));
+                        }
+                        Lowering::Input { value, .. } => {
+                            needed.insert(binding);
+                            let name = match value {
+                                true => crate::glue_ext::INPUT_VALUE,
+                                false => crate::glue_ext::INPUT_HELD,
+                            };
+                            out.push(call(name, args, results));
+                        }
                         Lowering::Despawn { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::glue_ext::DESPAWN, args, results));
@@ -1347,6 +1373,10 @@ impl<'a> Glue<'a> {
                         Lowering::PlacedPosition
                         | Lowering::WorldCarrier
                         | Lowering::TeamOf
+                        | Lowering::TeamsOfKind
+                        | Lowering::TeamJoin
+                        | Lowering::TeamLeave
+                        | Lowering::TeamDisband
                         | Lowering::PlayerRealm
                         | Lowering::EntityPlayers
                         | Lowering::PathFollow

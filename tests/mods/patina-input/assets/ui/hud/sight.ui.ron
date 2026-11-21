@@ -9,6 +9,7 @@ UiDocument(
             child: HBox(spacing: 8.0, align: Center, children: [
                 Label(text: Bind("me/patina-input:sight.frames"), style_class: Some("manifold:hud_panel")),
                 Label(text: Bind("me/patina-input:gauge.echoed"), style_class: Some("manifold:hud_panel")),
+                Label(text: Bind("me/patina-input:sight.zooms"), style_class: Some("manifold:hud_panel")),
             ]),
         ),
     ),

@@ -3460,6 +3460,17 @@ fn snake_name(name: &str) -> String {
 
 /// Client code hears `on frame` and the `sync` events of what it needs, and nothing
 /// else [P6; rung 14; dec: `sync` events].
+/// A Local action named outside client code (P0514): the server never hears it
+/// [P1, D5; client-team].
+pub fn local_action(range: TextRange, action: &str, what: &str) -> Diagnostic {
+    Diagnostic::error(
+        "P0514",
+        range,
+        format!("`@{action}` is a Local action: only client code hears it, so `{what}` can't"),
+    )
+    .help("handle it in a `client component` (`on press(@…)`, `me.input.held(@…)`), or declare the action `scope: Simulation` for the server to hear it")
+}
+
 fn client_hears(range: TextRange, event: &str) -> Diagnostic {
     Diagnostic::error(
         "P0853",
@@ -6065,7 +6076,9 @@ fn handler_sig(
     // default [P2]: it runs once, on the server, for the body of the player who
     // pressed. A release's handler is given how long the key was held, as the
     // predicted one is: its relay passes it on [items-screens-1].
-    // Client code hears the frame; the frame is client code's [P6].
+    // Client code hears the frame; the frame is client code's [P6]. It hears this
+    // machine's own presses too, once per input tick: a Local action's, and a
+    // Simulation one's as the player pressed it here [P1, D5; client-team, E2].
     match (sig.client.is_some(), event_name.as_str()) {
         (false, "frame") => diags.push(
             Diagnostic::error(
@@ -6076,8 +6089,46 @@ fn handler_sig(
             .help("put it in a `client component`, which only changes how things look"),
         ),
         (true, "frame") => {}
+        (true, "press" | "release") => {
+            if let Some(p) = predicted {
+                diags.push(
+                    Diagnostic::error(
+                        "P0516",
+                        p,
+                        format!(
+                            "client code's `on {event_name}` is this machine's own: nothing is predicted for the server"
+                        ),
+                    )
+                    .help("a press the server hears too is a server component's `predicted on press`"),
+                );
+            }
+            if let Some(held) = params.first() {
+                diags.push(
+                    Diagnostic::error(
+                        "P0517",
+                        held.name_range,
+                        format!(
+                            "client code's `on {event_name}` is given no `{}`: it hears the edge of this machine's input tick",
+                            held.name
+                        ),
+                    )
+                    .help("count the frames it is held in `on frame` with `me.input.held(@…)`"),
+                );
+                for p in &mut params {
+                    p.ty = Ty::Error;
+                }
+            }
+        }
         (true, _) => diags.push(client_hears(range, &event_name)),
         _ => {}
+    }
+    // A Local action is client code's alone (dec:1243-1244) [P1; client-team].
+    if sig.client.is_none()
+        && let Some(a) = action
+            .as_deref()
+            .filter(|a| cx.assets.has(a, "action_local"))
+    {
+        diags.push(local_action(range, a, &format!("on {event_name}")));
     }
     let qualified = match &action {
         Some(a) => format!("{component}.{event_name}@{a}"),

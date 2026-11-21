@@ -1,6 +1,7 @@
 # client-team's e2e mod: a player's gauge the server beats, the player's own machine
-# saying back which beat it saw (`requests.send`), and a HUD that shows what client
-# code counts on this machine. Fixture content in its own namespace.
+# saying back which beat it saw (`requests.send`), a HUD that shows what client code
+# counts on this machine, a Local key client code hears and holds, and a Simulation key
+# server code reads. Fixture content in its own namespace.
 [package]
 id = "patina-input"
 name = "patina-input"

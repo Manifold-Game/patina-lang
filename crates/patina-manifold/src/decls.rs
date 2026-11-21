@@ -1439,7 +1439,9 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         // A `sync` event comes in a client tick, around its walk [C9]; every
         // other client system draws in a frame.
         .map(|s| {
-            let schedule = if s.name == crate::client::SYSTEM_SYNCED {
+            let schedule = if s.name == crate::client::SYSTEM_SYNCED
+                || s.name == crate::client::SYSTEM_INPUT
+            {
                 "ClientTick"
             } else {
                 "ClientFrame"

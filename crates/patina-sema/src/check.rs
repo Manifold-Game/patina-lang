@@ -5607,6 +5607,13 @@ impl Cx<'_> {
         {
             return self.screen_open(receiver, member, n, args, range, how);
         }
+        // A team's members change only in a team kind's code [M6; client-team].
+        if matches!(
+            member.target.as_deref(),
+            Some("Team.join" | "Team.leave" | "Team.disband")
+        ) {
+            self.team_change(&member.name, n.range);
+        }
         // A level of every nested call of a host function: across its arguments it
         // holds one box and their list; before and after them is out of line.
         let Some(f) = self.host_fn_head(member, args) else {
@@ -11404,6 +11411,7 @@ impl Cx<'_> {
     fn host_precheck(&mut self, member: &crate::prelude::HostMember, args: &[ast::Arg<'_>]) {
         match member.target.as_deref() {
             Some("guest:block.near") => self.near_within(args),
+            Some(t @ ("guest:input.held" | "guest:input.value")) => self.input_action(t, args),
             Some(t @ ("guest:world.set_block" | "guest:world.break_block"))
                 if self.component.is_brush() =>
             {
@@ -11450,6 +11458,70 @@ impl Cx<'_> {
                 self.drag_refused = true;
             }
             _ => {}
+        }
+    }
+
+    /// `team.join(p)`, `team.leave(p)` and `team.disband()` [M6; client-team]:
+    /// membership is the team's own state, so only its components change it: the
+    /// code of a component that is a team kind, its key declared in the mod's
+    /// `data/team_kinds/` (P0447).
+    #[inline(never)]
+    fn team_change(&mut self, name: &str, at: TextRange) {
+        let prelude = self.cx.prelude;
+        let key = format!(
+            "{}:{}",
+            prelude.key_ns(&prelude.module),
+            crate::predict::snake(&self.component.name)
+        );
+        if self.component.is_component() && self.cx.assets.has(&key, "team_kind") {
+            return;
+        }
+        let comp = self.component.name.clone();
+        let name = name.to_string();
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0447",
+                at,
+                format!(
+                    "`{name}` changes a team's members, which only a team kind's component does, and `{comp}` isn't one"
+                ),
+            )
+            .help(format!(
+                "declare `{key}` in `data/team_kinds/` to make `{comp}` a kind of team, or have that kind's component do it"
+            ))
+        }));
+    }
+
+    /// `input.held(@a)` and `input.value(@a)` [P1, D5; client-team]: a Local action is
+    /// client code's alone (P0514), and a button has no value to read (P0515). An
+    /// action whose declaration says neither is let through.
+    fn input_action(&mut self, target: &str, args: &[ast::Arg<'_>]) {
+        let Some((key, at)) = args
+            .first()
+            .and_then(|a| a.value())
+            .and_then(|v| match v.kind() {
+                AK::Literal(t) if t.kind == SyntaxKind::Asset => {
+                    Some((t.text.trim_start_matches('@').to_string(), t.range))
+                }
+                _ => None,
+            })
+        else {
+            return;
+        };
+        let value = target == "guest:input.value";
+        if self.component.client.is_none() && self.cx.assets.has(&key, "action_local") {
+            let what = if value { "input.value" } else { "input.held" };
+            self.report(diag(|| crate::items::local_action(at, &key, what)));
+        }
+        if value && self.cx.assets.has(&key, "action_button") {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0515",
+                    at,
+                    format!("`@{key}` is a button: it has no value, only whether it is held"),
+                )
+                .help(format!("write `input.held(@{key})`; `value` reads an axis"))
+            }));
         }
     }
 

@@ -1,4 +1,5 @@
-// The keys of client-team's e2e: `charge`, a Simulation button the server reads.
+// The keys of client-team's e2e: `charge`, a Simulation button the server reads; `zoom`,
+// a Local button only the player's own machine hears.
 [
     (
         key: "patina-input:charge",
@@ -8,6 +9,23 @@
         defaults: [(slot: KBM0, binding_ron: "Key(KeyC)", host: Any)],
         category: Some("interaction"),
         order: 10,
+        sampling: State,
+        accumulation: None,
+        consume: true,
+        a11y: (toggle: false, repeat_to_hold: None),
+        remappable: true,
+        shares_with: [],
+        command: None,
+        processors_ron: [],
+    ),
+    (
+        key: "patina-input:zoom",
+        kind: Button,
+        scope: Local,
+        contexts: [],
+        defaults: [(slot: KBM0, binding_ron: "Key(KeyZ)", host: Any)],
+        category: Some("interaction"),
+        order: 11,
         sampling: State,
         accumulation: None,
         consume: true,
