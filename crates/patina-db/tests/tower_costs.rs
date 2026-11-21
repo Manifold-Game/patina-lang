@@ -36,8 +36,12 @@ fn probe(settings: &str, members: &str, body: &str) -> String {
 /// A built mod's bytes: shipped (without the two names sections), in all, and its
 /// core module's without its names.
 fn bytes(files: &[(&str, &str)]) -> Option<(i64, i64, i64)> {
+    Some(bytes_of(build(files)?))
+}
+
+/// [`bytes`] of a built mod.
+fn bytes_of(o: Out) -> (i64, i64, i64) {
     use wasmparser::{Parser, Payload};
-    let o = build(files)?;
     o.clean();
     let linked = o.build.linked.as_ref().expect("it links");
     let mut names = 0;
@@ -61,7 +65,7 @@ fn bytes(files: &[(&str, &str)]) -> Option<(i64, i64, i64)> {
         }
     }
     let all = linked.component.len();
-    Some(((all - names) as i64, all as i64, core))
+    ((all - names) as i64, all as i64, core)
 }
 
 /// A built mod by what its bytes are: each function of the core module by name,
@@ -409,43 +413,39 @@ fn gate(what: &str, measured: i64, budget: i64) {
     );
 }
 
-/// The example's three scripts with the base library's stand-ins, as the ladder
-/// builds them.
+/// The example's three scripts on the base library (base-vitals' `Health`,
+/// base-logic's `Button`, base-items' `CoinPurse`), as the ladder builds them
+/// [ladder-on-base].
 #[test]
 fn what_the_examples_mod_is() {
     let folder = "examples/scripts/04-tower-defense";
-    let mut files: Vec<(String, String)> = Vec::new();
-    for name in ["tower", "enemy", "waves"] {
-        files.push((
-            format!("scripts/{name}.pta"),
-            read(&format!("{folder}/{name}.pta")),
-        ));
-    }
-    for name in ["health", "button", "coin_purse"] {
-        files.push((
-            format!("scripts/base__{name}.pta"),
-            read(&format!("tests/mods/patina-towers/scripts/{name}.pta")),
-        ));
-    }
+    let files: Vec<(String, String)> = ["tower", "enemy", "waves"]
+        .iter()
+        .map(|name| {
+            (
+                format!("scripts/{name}.pta"),
+                read(&format!("{folder}/{name}.pta")),
+            )
+        })
+        .collect();
     let all: Vec<(&str, &str)> = files
         .iter()
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
-    let Some((shipped, with_names, _)) = bytes(&all) else {
+    let Some(o) = build_on(
+        &all,
+        &[
+            "base-blocks",
+            "base-items",
+            "base-use",
+            "base-logic",
+            "base-vitals",
+        ],
+    ) else {
         return;
     };
+    let (shipped, with_names, _) = bytes_of(o);
     eprintln!(
-        "== rung 9: the tower defense (tower, enemy, waves and the three stand-ins): {with_names} B, shipped {shipped} B =="
-    );
-    // The stand-ins alone, for what the example's own three scripts add.
-    let standins: Vec<(&str, &str)> = all
-        .iter()
-        .filter(|(p, _)| p.contains("base__"))
-        .copied()
-        .collect();
-    let (alone, ..) = bytes(&standins).expect("an engine");
-    eprintln!(
-        "the stand-ins alone {alone} B shipped; the tower, the enemy and the waves add {} B",
-        shipped - alone
+        "== rung 9: the tower defense (tower, enemy and waves, on the base library): {with_names} B, shipped {shipped} B =="
     );
 }

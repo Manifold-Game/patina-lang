@@ -1014,7 +1014,7 @@ enum Aim { first, nearest, strongest }
 
 component Tower {
     let range = 12m
-    let damage = 5
+    let damage = 5.0
     let fire_rate = 2/s
     let aim = Aim.first
     let sound = @game:arrow_shot
@@ -1059,7 +1059,7 @@ component Enemy {
     let leak = 1                  // lives lost if it reaches the castle
 
     on health.died(by: Entity) {
-        by.owner?.CoinPurse?.add(bounty)
+        by.owner?.CoinPurse?.earn(bounty, from: "bounty")
         entity.despawn()
     }
 

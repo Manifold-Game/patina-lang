@@ -307,9 +307,6 @@ fn first_key(name: &str, text: &str) -> Option<String> {
 struct Standins {
     /// Scoreboard and Sides.
     scoreboard: Option<String>,
-    /// Health, Button and a CoinPurse that can be added to: each by the name of
-    /// its component, its file and its text.
-    towers: Vec<(&'static str, String, String)>,
     /// The questbook's stream of what happened to players [rung 13].
     happenings: Option<String>,
     /// The party team's component, whose key names its kind [rung 13].
@@ -325,17 +322,6 @@ const GOLD: &str = "tests/mods/patina-quests-gold/scripts/gold.pta";
 
 const SCOREBOARD: &str = "tests/mods/patina-koth/scripts/scoreboard.pta";
 
-/// The tower defense's stand-ins: a component's name, and its file's.
-const TOWERS: &[(&str, &str)] = &[
-    ("Health", "health"),
-    ("Button", "button"),
-    ("CoinPurse", "coin_purse"),
-];
-
-fn towers_standin(name: &str) -> String {
-    format!("tests/mods/patina-towers/scripts/{name}.pta")
-}
-
 impl Standins {
     fn read(root: &Path) -> Self {
         let read = |rel: &str| std::fs::read_to_string(root.join(rel)).ok();
@@ -344,12 +330,6 @@ impl Standins {
             happenings: read(HAPPENINGS),
             party: read(PARTY),
             gold: read(GOLD),
-            towers: TOWERS
-                .iter()
-                .filter_map(|(component, file)| {
-                    read(&towers_standin(file)).map(|t| (*component, file.to_string(), t))
-                })
-                .collect(),
         }
     }
 }
@@ -357,8 +337,10 @@ impl Standins {
 /// The example folders built on the base library's code, not on stand-ins
 /// [ladder-on-base]: each of their mods sees every base code pack's `pub` surface
 /// and is given no stand-in. A folder joins once it builds on base as it did on its
-/// stand-ins, its e2e test mod too.
+/// stand-ins. Its e2e test mod follows on its own: 04's `patina-towers` still runs on
+/// its stand-ins, whose types its e2e reads (a whole-number health and purse).
 pub const ON_BASE: &[&str] = &[
+    "04-tower-defense",
     "05-auction-house",
     "08-grapple",
     "09-freeze-spell",
@@ -502,25 +484,6 @@ fn build_mod(
     if wants_base && let Some(text) = &standins.scoreboard {
         db.set_file("scripts/base__scoreboard.pta", text.clone());
         used.insert(SCOREBOARD.to_string());
-    }
-    // The tower defense's: each when the scripts name its component and none of
-    // them declares it. The purse is the one that can be added to, so it stands in
-    // only where a script adds to one.
-    for (component, file, text) in &standins.towers {
-        let declares = scripts
-            .iter()
-            .any(|(_, t)| t.contains(&format!("component {component}")));
-        let wants = scripts.iter().any(|(_, t)| {
-            if *component == "CoinPurse" {
-                t.contains("CoinPurse?.add(") || t.contains("CoinPurse.add(")
-            } else {
-                t.contains(component)
-            }
-        });
-        if !declares && wants {
-            db.set_file(&format!("scripts/base__{file}.pta"), text.clone());
-            used.insert(towers_standin(file));
-        }
     }
     let declares = |c: &str| {
         scripts
