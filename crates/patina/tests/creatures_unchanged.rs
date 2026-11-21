@@ -181,13 +181,19 @@ fn mods_without_creatures_are_what_main_builds() {
 /// nova 17 fewer, the belt 18, the beltworks 9
 /// (37,626 / 28,439, 27,855 / 20,501, 35,004 / 26,544 before); every other mod is
 /// byte for byte as it was.
+/// screens-text-1 I2 (2026-11-21, engine `cf51a64ea5`): a text is the engine's
+/// message, a key and its arguments, translated on each reader's machine (C11). A
+/// literal is its key, shorter than most words, and text made of values carries the
+/// code that writes its arguments: the coin 63 shipped bytes fewer, the towers 2
+/// fewer (19 more in full), the auction 137 more (its prices and names are
+/// arguments). Re-set from 74,248 / 60,777, 33,365 / 24,862 and 54,831 / 44,200.
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (37_609, 28_422)),
     ("patina-belt", (27_837, 20_483)),
     ("patina-grapple", (28_778, 21_833)),
-    ("patina-towers", (74_248, 60_777)),
-    ("patina-coin", (33_365, 24_862)),
-    ("patina-auction", (54_831, 44_200)),
+    ("patina-towers", (74_267, 60_775)),
+    ("patina-coin", (33_302, 24_799)),
+    ("patina-auction", (55_008, 44_337)),
     ("patina-beltworks", (34_995, 26_535)),
 ];
 

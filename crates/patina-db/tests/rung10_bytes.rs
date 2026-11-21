@@ -116,7 +116,10 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // engine's E1): the coin 133 bytes, the towers 440.
     // Batch D (74,195 before, engine bulk-5): lang-core-2's fix of a string kept
     // across a wait (`f33164b`), the towers 26 bytes fewer; the coin as it was.
-    assert_eq!((coin, towers), (33_459, 74_169));
+    // screens-text-1 I2 (33,459 and 74,169 before): a text is the engine's message
+    // (C11), a literal its key: the coin 63 bytes fewer; the towers' waves name
+    // their number as an argument, 19 more.
+    assert_eq!((coin, towers), (33_396, 74_188));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one
