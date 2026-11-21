@@ -30,13 +30,22 @@ const PAINT: u64 = 0xA5A5_5A5A_C3C3_3C3C;
 /// scanning run there.
 const SPARE: usize = 16 * 1024;
 
+/// Paints `[lo, hi)` from the top down, the order a growing stack touches it. Windows
+/// commits a thread's stack a page at a time, as the guard page just below the part in
+/// use is touched: a first write at the bottom of the measured room lands on a page
+/// reserved but not committed, and is an access violation (`every_stage` on Windows,
+/// 2026-11-21). Linux maps the whole stack, so either order works there.
 #[inline(never)]
 fn paint(lo: usize, hi: usize) {
-    let mut a = lo & !7;
-    while a + 8 <= hi {
+    let bottom = lo & !7;
+    let mut a = (hi - 8) & !7;
+    loop {
         // SAFETY: `[lo, hi)` is stack below every live frame (see `stack_used`).
         unsafe { (a as *mut u64).write_volatile(PAINT) };
-        a += 8;
+        if a < bottom + 8 {
+            break;
+        }
+        a -= 8;
     }
 }
 
