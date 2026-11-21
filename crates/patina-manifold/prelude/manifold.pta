@@ -904,3 +904,28 @@ host type Loot: unit
 // on: `for stack in Loot.roll(@game:bloom_pick) { player.receive(stack) }`. It needs
 // `item.give` [B7].
 host fn Loot.roll(table: LootTable) -> [ItemStack] = "guest:loot.roll"
+
+// ---- Items [O6; items-1] ------------------------------------------------------------
+
+// Where an item is active: an equipment slot, by its key (`base:main_hand`; the main
+// hand is the selected hotbar slot), or anywhere in the holder's inventory (`Carried`).
+enum Slot { equipment(key: string), carried }
+
+// The stack an item's code runs for (`item Lantern { … }`): `item` inside an item's
+// code, as `block` is inside a block's.
+host type ThisItem: unit
+host let item: ThisItem = "guest:item"
+// Its kind.
+host let ThisItem.kind: Item = "guest:item.kind"
+// How many items the stack holds.
+host let ThisItem.count: int = "guest:item.count"
+// The slot it is active in.
+host let ThisItem.slot: Slot = "guest:item.slot"
+
+// An item became active on its holder: put in a slot it is active in, selected in the
+// hotbar, or (`Carried`) anywhere in the holder's inventory. Not at a load: `on load`.
+host event Item.equipped(slot: Slot) = "guest:item.equipped"
+// It stopped being active: moved, scrolled away, used up, dropped. Not at a logout.
+host event Item.unequipped(slot: Slot) = "guest:item.unequipped"
+// Its holder came into the world holding it: a load, a join [items-1, R7].
+host event Item.load(slot: Slot) = "guest:item.load"

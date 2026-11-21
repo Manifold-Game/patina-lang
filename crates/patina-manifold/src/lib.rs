@@ -26,6 +26,7 @@ pub use patina_wasm::ship;
 pub mod glue;
 pub mod glue_ext;
 pub mod hooks;
+pub mod item_kinds;
 pub mod items;
 pub mod motion;
 pub mod offers;
@@ -49,7 +50,7 @@ use patina_sema::{ComponentSig, HostPrelude, Ty};
 use wit_parser::{Resolve, WorldId};
 
 use crate::bindings::Resolved;
-use crate::decls::{DeclInput, HandlerDecl, SystemDecl, parts, type_id};
+use crate::decls::{DeclInput, HandlerDecl, Part, SystemDecl, parts, type_id};
 use crate::glue::{DispatchEvent, Frame, Glue, SYSTEM_ENTITY, UseDispatch};
 
 /// The producer named in the debug section.
@@ -734,11 +735,14 @@ impl Backend {
         if input.components[game..].iter().any(|c| !c.is_editor()) {
             return Err("a component of the game comes after editor code".into());
         }
+        // An item's state is on its stacks, never an entity's part: its frame has
+        // no parts of the table's, and its runs read and write it themselves
+        // [items-1].
         let frames: Vec<Frame<'_>> = input.components[..game]
             .iter()
             .map(|c| Frame {
                 component: c,
-                parts: parts(c),
+                parts: if c.is_item() { Vec::new() } else { parts(c) },
                 layout: frame::layout(c),
             })
             .collect();
@@ -754,7 +758,7 @@ impl Backend {
             // A block's handlers are heard by the block system (below); a brush's
             // stroke is its extender's call, never the engine's event [rung 16].
             // Client code's handlers are heard on players' machines (below) [C9].
-            if c.is_block() || c.is_editor() || c.client.is_some() {
+            if c.is_block() || c.is_editor() || c.client.is_some() || c.is_item() {
                 continue;
             }
             for (hi, h) in c.handlers.iter().enumerate() {
@@ -1027,6 +1031,46 @@ impl Backend {
                         &too_many,
                     ));
                 }
+            }
+        }
+        // An item's state parts: decoded from its stack's state into its frame, and
+        // encoded back, with the same codecs an entity's parts have [items-1].
+        let item_frames: Vec<&Frame<'_>> = frames.iter().filter(|fr| fr.component.is_item()).collect();
+        if item_frames
+            .iter()
+            .any(|fr| fr.component.vars.iter().any(|_| true))
+            && m.function(codec::SHORT).is_none()
+        {
+            let before = text(&mut m, "the engine's bytes for `");
+            let after = text(&mut m, "` are shorter than its declared fields");
+            m.functions.push(codec::short_fn(before, after));
+        }
+        for fr in item_frames {
+            for part in item_kinds::item_parts(fr.component) {
+                if part.settings || part.vars.is_empty() {
+                    continue;
+                }
+                let short = part.key(input.key_ns);
+                let short = (
+                    patina_ir::Operand::Data(m.data(short.as_bytes().to_vec())),
+                    patina_ir::Operand::I32(short.len() as i32),
+                );
+                let decoder = codec::part_decoder(
+                    &glue::decode_name(input.key_ns, &part),
+                    fr.component,
+                    &part,
+                    &fr.layout,
+                    &|ty| self.asset_glue(ty),
+                    short,
+                );
+                m.functions.push(decoder);
+                m.functions.push(codec::part_encoder(
+                    &glue::encode_name(input.key_ns, &part),
+                    fr.component,
+                    &part,
+                    &fr.layout,
+                    &[],
+                ));
             }
         }
         // What a data record holds, decoded where a trait call or a read names it
@@ -2205,7 +2249,53 @@ impl Backend {
                 m.functions.push(f);
             }
         }
-        if !dispatches.is_empty() || !requests.is_empty() || !closes.is_empty() {
+        // Each item's runs, by its kind and its handlers [items-1].
+        let mut item_runs: Vec<item_kinds::ItemRun<'_>> = Vec::new();
+        for (ci, c) in input.components.iter().enumerate() {
+            if !c.is_item() || c.handlers.is_empty() {
+                continue;
+            }
+            let mut run = item_kinds::ItemRun {
+                component: ci,
+                kind: format!("{}:{}", input.key_ns, decls::snake(&c.name)),
+                equipped: None,
+                unequipped: None,
+                load: None,
+            };
+            for (hi, h) in c.handlers.iter().enumerate() {
+                let Some(label) = labels.get(&(ci, BodyRef::Handler(hi))) else {
+                    continue;
+                };
+                let slot = match h.event.as_str() {
+                    "equipped" => &mut run.equipped,
+                    "unequipped" => &mut run.unequipped,
+                    "load" => &mut run.load,
+                    _ => continue,
+                };
+                *slot = Some((h, *label));
+            }
+            item_runs.push(run);
+        }
+        if !item_runs.is_empty() {
+            if !self.resolved.item_scopes {
+                return Err("this engine runs no item's code: its contract lacks item scopes (`features.item_scopes`)".into());
+            }
+            for run in &item_runs {
+                let f = glue.item_dispatch_fn(
+                    &mut m,
+                    run,
+                    &frames,
+                    input.prelude,
+                    &self.resolved.asset_registries,
+                )?;
+                m.functions.push(f);
+            }
+        }
+        if !dispatches.is_empty()
+            || !requests.is_empty()
+            || !closes.is_empty()
+            || !item_runs.is_empty()
+        {
             for d in &dispatches {
                 let f = glue.dispatch(&mut m, d, &frames)?;
                 m.functions.push(f);
@@ -2229,7 +2319,8 @@ impl Backend {
                 let fp = glue.find_player_fn(&mut m)?;
                 m.functions.push(fp);
             }
-            let sys = glue.entity_system(&mut m, &dispatches, &requests, &closes, &frames)?;
+            let sys =
+                glue.entity_system(&mut m, &dispatches, &requests, &closes, &frames, &item_runs)?;
             // A world's screen closing is heard on the world's carrier.
             if calls(&sys.body, world::WORLD_CARRIER) && m.function(world::WORLD_CARRIER).is_none()
             {
@@ -2331,6 +2422,23 @@ impl Backend {
                 }
             }
             scope.entity.sort();
+            // Item scopes: the equip events of each item's stacks, whoever holds
+            // them, by its base component's key [items-1].
+            for run in &item_runs {
+                let c = &input.components[run.component];
+                let mut kinds = 0u32;
+                if run.equipped.is_some() || run.load.is_some() {
+                    kinds |= 1 << self.resolved.equipped_bit;
+                }
+                if run.unequipped.is_some() {
+                    kinds |= 1 << self.resolved.unequipped_bit;
+                }
+                entity_kinds |= kinds;
+                scope.items.push((
+                    item_kinds::item_parts(c)[0].key(input.key_ns),
+                    kinds,
+                ));
+            }
             handlers.push(HandlerDecl {
                 system: SYSTEM_ENTITY.into(),
                 entity_kinds,
@@ -3369,6 +3477,25 @@ impl Backend {
                 fuel: Some(brushes::FUEL),
             }]
         };
+        // Each item's state, declared as the mod's item components, and its kind's
+        // patch that carries them [items-1].
+        let mut item_files = Vec::new();
+        for c in input.components.iter().filter(|c| c.is_item()) {
+            let version_of = |part: &Part| {
+                (
+                    u32::from((input.persist)(&part.local_id).max(1)),
+                    input.drafts.iter().any(|d| *d == part.local_id),
+                )
+            };
+            item_files.push(item_kinds::component_file(
+                input.key_ns,
+                c,
+                input.prelude,
+                &self.resolved.asset_registries,
+                &version_of,
+            )?);
+            item_files.push(item_kinds::kind_patch(input.key_ns, c));
+        }
         Ok(Linked {
             replicated_parts,
             extends,
@@ -3390,6 +3517,7 @@ impl Backend {
                 input.components,
                 input.persist,
             ))
+            .chain(item_files)
             .collect(),
             component,
             core: core.bytes,

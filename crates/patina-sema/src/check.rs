@@ -3805,6 +3805,10 @@ impl Cx<'_> {
     }
 
     fn start(&mut self, inner: Option<ast::Expr<'_>>, range: TextRange) -> Expr {
+        if self.component.is_item() {
+            self.item_waits(range, "`start`");
+            return error_expr(range);
+        }
         let Some(inner) = inner else {
             return error_expr(range);
         };
@@ -5345,6 +5349,38 @@ impl Cx<'_> {
         if t.text == "block" && !self.component.is_block() {
             self.unknown_name(t);
             return error_expr(range);
+        }
+        // `item` is the stack an item's code runs for [O6; items-1]: anywhere else it
+        // is a name like any other.
+        if t.text == "item"
+            && !self.component.is_item()
+            && self.lookup("item").is_none()
+            && !self.component.vars.iter().any(|v| v.name == "item")
+            && !self.component.settings.iter().any(|v| v.name == "item")
+            && !self.component.needs.iter().any(|v| v.name == "item")
+        {
+            self.unknown_name(t);
+            return error_expr(range);
+        }
+        // An item's code runs for a stack its holder holds: `holder` is the holder,
+        // `item` the stack; the stack is no entity [items-1].
+        if t.text == "entity" && self.component.is_item() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0465",
+                    t.range,
+                    "an item is not an entity: `holder` is who holds it, and `item` the stack",
+                )
+                .fix("change it to `holder`", t.range, "holder")
+            }));
+            return error_expr(range);
+        }
+        if t.text == "holder" && self.component.is_item() {
+            return Expr {
+                kind: ExprKind::SelfEntity,
+                ty: Ty::Entity,
+                range,
+            };
         }
         if (t.text == "entity" || t.text == "holder") && self.component.is_block() {
             let name = self.holder_name();
@@ -12382,11 +12418,32 @@ impl Cx<'_> {
         binary_of(op, a, b, ty, range)
     }
 
+    /// P0881: an item's code waits or starts a task (stage 2 of items-1). Out of line:
+    /// `start` and `may_wait` sit on the expression path, whose frames the depth tests
+    /// bound.
+    #[inline(never)]
+    fn item_waits(&mut self, at: TextRange, what: &str) {
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0881",
+                at,
+                format!("{what}: an item's code doesn't wait or start tasks in this compiler yet"),
+            )
+            .help("a task an item starts belongs to the item, and ends on unequip: not built yet")
+        }));
+    }
+
     /// Whether a wait may stand here: in a component's function (not a struct's or an
     /// extended type's), one that can't fail, or a handler's or a timer's own code,
     /// which runs as a task; never among a started call's arguments or inside `defer`
     /// [M2, A2, A4, H5, T5].
     fn may_wait(&mut self, at: TextRange, what: &str) {
+        // A task an item's code is, or starts, belongs to the item, and ends when the
+        // item stops being active: not built yet [O6; items-1, stage 3].
+        if self.component.is_item() {
+            self.item_waits(at, what);
+            return;
+        }
         // A closure computes a value and nothing else [T3]: said alone, since the
         // closure is the one thing wrong.
         if self.closure.is_some() {

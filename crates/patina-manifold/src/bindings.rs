@@ -190,6 +190,11 @@ pub enum Lowering {
     Lowered,
     /// The block a run is about: where it is, and what is near it [B1, B6].
     BlockPosition,
+    /// The run's stack's count, kind and slot (`item.count`, `item.kind`,
+    /// `item.slot`) [items-1].
+    ItemCount,
+    ItemKindKey,
+    ItemSlot,
     BlockNear,
     /// The world's blocks, through this tick's edits [B6].
     BlockAt,
@@ -380,6 +385,13 @@ pub struct Resolved {
     pub arrived: Option<(BindingId, u32, u32, u32)>,
     /// The `use` event: `interacted`'s bit in the entity channel's kinds.
     pub interacted_bit: u32,
+    /// The engine runs items' code (`features.item_scopes`, items-1): item scopes,
+    /// `EntityEvent::ItemActive` and `amounts.read-state` / `write-state`.
+    pub item_scopes: bool,
+    /// `Entity.equipped`'s and `Entity.unequipped`'s bits in the entity channel's
+    /// kinds: what an item scope hears (0 on an engine without them).
+    pub equipped_bit: u32,
+    pub unequipped_bit: u32,
     /// `EntityEvent::Interacted`'s variant index in the `entity-events` payload.
     pub interacted_variant: u32,
     /// `HostEvent::Entity`'s variant index in the `host-events` payload: how a
@@ -620,6 +632,9 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:stack.count"
         | "guest:player.id"
         | "guest:block.position"
+        | "guest:item.count"
+        | "guest:item.kind"
+        | "guest:item.slot"
         | "guest:entity.pending" => true,
         "guest:players.count" => read_mode("manifold:entity/entity#players-in"),
         "guest:position" | "guest:placed.position" | "guest:owner" | "guest:player.online" => {
@@ -1079,6 +1094,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:inventory") => Lowering::Inventory,
             Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => Lowering::Lowered,
             Some("guest:block.position") => Lowering::BlockPosition,
+            Some("guest:item.count") => Lowering::ItemCount,
+            Some("guest:item.kind") => Lowering::ItemKindKey,
+            Some("guest:item.slot") => Lowering::ItemSlot,
             Some("guest:block.near") => Lowering::BlockNear,
             Some("guest:world.block_at") => Lowering::BlockAt,
             Some("guest:world.is_empty") => Lowering::IsEmpty,
@@ -1472,6 +1490,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         pending,
         client,
         interacted_bit: interacted.bit,
+        item_scopes: d.features.get("item_scopes") == Some(&true),
+        equipped_bit: d.event("Entity", "equipped").map_or(0, |e| e.bit),
+        unequipped_bit: d.event("Entity", "unequipped").map_or(0, |e| e.bit),
         interacted_variant: variant.index,
         entity_record_variant,
         use_kinds,

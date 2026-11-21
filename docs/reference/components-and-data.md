@@ -245,6 +245,60 @@ block Glowcap {
 }
 ```
 
+## Items
+
+`item Lantern { … }` is behaviour for the mod's item kind of that name in snake case
+(`game:lantern`), as `block` is for a block type. One script serves every stack of the
+kind, and runs only while a stack is active: in an equipment slot its kind lists (both
+hands by default; the main hand is the selected hotbar slot), or anywhere in its
+holder's inventory with `Carried`. In a chest a stack is an inert value.
+
+```patina
+item Lantern: Carried {
+    let burn_rate = 1.0
+    sync var fuel = 100.0 merge .mean
+    var lightings = 0
+
+    on equipped(slot: Slot) {
+        lightings += 1
+        if item.count > 1 {
+            fuel -= burn_rate
+        }
+    }
+    on unequipped {
+        fuel -= 0.5
+    }
+    on load(slot: Slot) {
+        lightings += 1
+    }
+}
+```
+
+- `item` is the stack the run is about (`item.kind`, `item.count`, `item.slot`) and
+  `holder` the entity holding it. An item is no entity: `entity` is an error (P0465).
+- Its `let`s are its kind's settings, valued in the kind's `settings: { … }`.
+- Its vars are per stack. A `var` is the server's, a `sync var` every viewer's, a
+  `sync(owner) var` the holder's alone. They save with the stack and travel with it
+  through chests and trades.
+- Stacks of one kind still merge, by the kind and their other data. Each var says what
+  a merged stack holds: `.keep` (the default: the stack merged into keeps its value),
+  `.mean`, `.min` or `.max` for a number, or `.equal`, which keeps stacks with different
+  values apart (a `sync var` only). A split gives both halves the same vars.
+- It hears `on equipped(slot:)` and `on unequipped` when its stack becomes active and
+  stops, and `on load(slot:)` when its holder comes into the world holding it. A
+  logout runs nothing, and its vars are still there at the next load.
+- What a var can hold: numbers, quantities, text, enums, places, assets, records and
+  lists of them (P0876).
+
+The build writes the item's state as the mod's item components
+(`data/item_components/lantern.ron`) and the patch that lists them on its kind
+(`data/items/lantern.update.ron`). The kind's own file is the mod's, as a block's
+definition is.
+
+**Not built yet:** `on every` on an item (P0871; a task started in `on equipped`,
+which ends on unequip, is the decided form, and isn't built either), predicted handlers
+on items, `per: item` cooldowns, traits offered by items, and `upgrade` on items (P0877).
+
 ## Things that can't be copied
 
 An `ItemStack` and a conserved amount are **unique**: they can't be copied, only handed

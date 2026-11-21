@@ -193,6 +193,16 @@ fn asset_registry<'r>(
     registries.get(kind)
 }
 
+/// The registry an asset type `ty` resolves in, if it is one (items-1: an item
+/// var's field type).
+pub fn asset_registry_of<'r>(
+    ty: Ty,
+    prelude: &HostPrelude,
+    registries: &'r BTreeMap<String, String>,
+) -> Option<&'r String> {
+    asset_registry(ty, prelude, registries)
+}
+
 /// An asset key as its registry spells it: Patina names a tag `ns:tag/a/b`, the
 /// host's tag registry `ns:a.b`.
 pub fn host_key(registry: &str, key: &str) -> String {
@@ -740,6 +750,10 @@ pub struct HandlerScope {
     /// component's logical name and the kinds' bits. Every kind the system
     /// declares must be in one of these, or the engine never delivers it.
     pub entity: Vec<(String, u32)>,
+    /// Item scopes (`ScriptDecls.item_scopes`, items-1): each item component's full
+    /// key and the equip kinds' bits; the system hears the activity of the stacks
+    /// of kinds carrying it, whoever holds them.
+    pub items: Vec<(String, u32)>,
 }
 
 /// Where entity-event kinds start in a `HandlerDecl.kinds` mask: host-event kinds
@@ -1214,6 +1228,7 @@ fn script_fields(
     mut fields: Vec<(&'static str, Value)>,
     scopes: Option<Value>,
     timers: Option<(Value, Value)>,
+    item_scopes: Option<Value>,
 ) -> Vec<(&'static str, Value)> {
     if let Some(scopes) = scopes {
         fields.push(("handler_scopes", scopes));
@@ -1221,6 +1236,9 @@ fn script_fields(
     if let Some((timers, system)) = timers {
         fields.push(("entity_timers", timers));
         fields.push(("timer_system", system));
+    }
+    if let Some(items) = item_scopes {
+        fields.push(("item_scopes", items));
     }
     fields
 }
@@ -1507,6 +1525,33 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 ]))
             }))
         });
+    // Its item scopes (declarations v16, added in place; items-1): an engine with
+    // the field is always told, a mod with no item too.
+    let has_item_scopes = bundle
+        .schemas
+        .fields("ScriptDecls")
+        .is_ok_and(|fields| fields.iter().any(|f| f.name == "item_scopes"));
+    let item_scopes: Option<Value> = has_item_scopes.then(|| {
+        Value::list(input.handlers.iter().flat_map(|h| {
+            h.scope.iter().flat_map(move |scope| {
+                scope.items.iter().map(move |(component, kinds)| {
+                    Value::record([
+                        ("system", Value::str(h.system.clone())),
+                        ("component", Value::str(component.clone())),
+                        ("kinds", Value::Uint(u64::from(*kinds))),
+                    ])
+                })
+            })
+        }))
+    });
+    if !has_item_scopes
+        && input
+            .handlers
+            .iter()
+            .any(|h| h.scope.as_ref().is_some_and(|s| !s.items.is_empty()))
+    {
+        return Err("this engine runs no item's code (no `ScriptDecls.item_scopes`)".into());
+    }
     // The mod's timers and the system that runs them (declarations v15, added in
     // place): an engine with the fields is always told, a mod with no timer too.
     let has_timers = bundle
@@ -1610,10 +1655,15 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ),
                     (
                         "kind_settings",
-                        Value::list(input.block_kinds.iter().map(|(key, ci)| {
-                            let c = &input.components[*ci];
+                        Value::list(input.block_kinds.iter().map(|(key, ci)| (key.clone(), *ci, "manifold:block")).chain(
+                            // An item's settings are its kind's [O6; items-1].
+                            input.components.iter().enumerate().filter(|(_, c)| c.is_item() && !c.settings.is_empty()).map(|(ci, c)| {
+                                (format!("{}:{}", input.prelude.key_ns(input.mod_id), snake(&c.name)), ci, "manifold:item-kind")
+                            }),
+                        ).map(|(key, ci, registry)| {
+                            let c = &input.components[ci];
                             Value::record([
-                                ("registry", Value::str("manifold:block")),
+                                ("registry", Value::str(registry)),
                                 ("kind", Value::str(key.clone())),
                                 (
                                     "settings",
@@ -1752,6 +1802,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 ],
                 scopes,
                 timers,
+                item_scopes,
             ))),
         ),
         (

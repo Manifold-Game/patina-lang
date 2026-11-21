@@ -1213,7 +1213,17 @@ impl Db {
             };
             for c in &components {
                 let mut fields: Vec<(String, patina_sema::Ty)> = Vec::new();
-                for part in patina_manifold::decls::parts(c) {
+                // An item's state parts are versioned as a component's are, so a
+                // changed var set between releases is a draft [items-1, I-E8].
+                let parts = if c.is_item() {
+                    patina_manifold::item_kinds::item_parts(c)
+                        .into_iter()
+                        .filter(|p| !p.settings && !p.vars.is_empty())
+                        .collect()
+                } else {
+                    patina_manifold::decls::parts(c)
+                };
+                for part in parts {
                     let shape: Vec<String> = part
                         .vars
                         .iter()
@@ -1328,6 +1338,10 @@ impl Db {
                 },
                 patina_sema::Holder::Brush => match sf.brushes().find(|b| named(b.name())) {
                     Some(b) => b.members().collect(),
+                    None => continue,
+                },
+                patina_sema::Holder::Item => match sf.item_kinds().find(|i| named(i.name())) {
+                    Some(i) => i.members().collect(),
                     None => continue,
                 },
                 // A gizmo is named for its component [E5].

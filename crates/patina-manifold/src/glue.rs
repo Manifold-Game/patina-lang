@@ -113,6 +113,8 @@ pub struct Glue<'a> {
     /// The address of a block's run's cell record ([`crate::blocks`]), when the
     /// mod has a block's code that needs it.
     pub cell: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The record of the stack an item's run is about [items-1].
+    pub item_rec: std::cell::RefCell<Option<patina_ir::GlobalId>>,
     /// The mod's block types, by name: what one emits is raised on its cell [E8].
     pub blocks: BTreeSet<String>,
     /// The holders (by index) whose code reads a setting while it runs.
@@ -350,6 +352,7 @@ impl<'a> Glue<'a> {
             world_screens: Default::default(),
             creature_fns: Default::default(),
             cell: Default::default(),
+            item_rec: Default::default(),
             blocks: BTreeSet::new(),
             settings_read: BTreeSet::new(),
             case_sums: Vec::new(),
@@ -936,6 +939,9 @@ impl<'a> Glue<'a> {
                     self.receive_fn(m)?
                 }
                 Lowering::BlockPosition => self.position_of_block_fn(m)?,
+                Lowering::ItemCount => self.item_count_fn(m),
+                Lowering::ItemKindKey => self.item_kind_fn(m),
+                Lowering::ItemSlot => self.item_slot_fn(m),
                 Lowering::BlockAt => {
                     used.fail = true;
                     self.block_at_fn(m)?
@@ -1567,6 +1573,16 @@ impl<'a> Glue<'a> {
                         // The run's block, and the world it is in: `block` and
                         // `world` carry no values, so the arguments are the place
                         // (and the type), each to its glue [B6, A8].
+                        // The run's stack [items-1]: `item` carries no value.
+                        Lowering::ItemCount | Lowering::ItemKindKey | Lowering::ItemSlot => {
+                            needed.insert(binding);
+                            let name = match lowering {
+                                Lowering::ItemCount => crate::item_kinds::ITEM_COUNT,
+                                Lowering::ItemKindKey => crate::item_kinds::ITEM_KIND,
+                                _ => crate::item_kinds::ITEM_SLOT,
+                            };
+                            out.push(call(name, args, results));
+                        }
                         Lowering::BlockPosition
                         | Lowering::BlockAt
                         | Lowering::IsEmpty
@@ -2123,6 +2139,7 @@ impl<'a> Glue<'a> {
         requests: &[crate::requests::RequestDispatch<'_>],
         closes: &[crate::screens::CloseDispatch<'_>],
         frames: &[Frame<'_>],
+        items: &[crate::item_kinds::ItemRun<'_>],
     ) -> Result<Function, String> {
         let v = &self.resolved.version;
         let host_events = format!("manifold:core/host-events@{v}");
@@ -2168,6 +2185,14 @@ impl<'a> Glue<'a> {
             Ok((v.index, fields.clone()))
         };
         let (interacted_index, interacted_fields) = entity_fields("Interacted")?;
+        // An item's activity [items-1]: its fields, and each item's kind's key.
+        let item_active = if items.is_empty() {
+            None
+        } else {
+            Some(entity_fields("ItemActive")?)
+        };
+        let item_keys: Vec<(Operand, Operand)> =
+            items.iter().map(|r| Self::text(m, &r.kind)).collect();
         let touched = match self.resolved.touch_event {
             Some(_) => Some(entity_fields("Touched")?),
             None => None,
@@ -2412,6 +2437,16 @@ impl<'a> Glue<'a> {
                         b.if_(l(is), |b| {
                             if let Err(e) = self.entity_event(
                                 b, fields, p, handle, dispatches, frames, &mut skips, true,
+                            ) {
+                                failure = Err(e);
+                            }
+                        });
+                    }
+                    if let Some((active_index, fields)) = &item_active {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*active_index as i32));
+                        b.if_(l(is), |b| {
+                            if let Err(e) = self.item_active_event(
+                                b, fields, p, handle, items, &item_keys, &mut skips,
                             ) {
                                 failure = Err(e);
                             }

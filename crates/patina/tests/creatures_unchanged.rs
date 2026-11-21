@@ -181,14 +181,16 @@ fn mods_without_creatures_are_what_main_builds() {
 /// nova 17 fewer, the belt 18, the beltworks 9
 /// (37,626 / 28,439, 27,855 / 20,501, 35,004 / 26,544 before); every other mod is
 /// byte for byte as it was.
+// items-1 (2026-11-20, engine `patina/items-1`): each mod's declarations carry the item
+// scopes (I-E3), an empty list for a mod with no items: 1 byte in both forms.
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (37_609, 28_422)),
-    ("patina-belt", (27_837, 20_483)),
-    ("patina-grapple", (28_778, 21_833)),
-    ("patina-towers", (74_248, 60_777)),
-    ("patina-coin", (33_365, 24_862)),
-    ("patina-auction", (54_831, 44_200)),
-    ("patina-beltworks", (34_995, 26_535)),
+    ("patina-nova", (37_610, 28_423)),
+    ("patina-belt", (27_838, 20_484)),
+    ("patina-grapple", (28_779, 21_834)),
+    ("patina-towers", (74_249, 60_778)),
+    ("patina-coin", (33_366, 24_863)),
+    ("patina-auction", (54_832, 44_201)),
+    ("patina-beltworks", (34_996, 26_536)),
 ];
 
 /// The mods gated rather than pinned: at most these bytes (component, shipped). Batch
