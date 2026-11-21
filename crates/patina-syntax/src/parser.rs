@@ -510,11 +510,23 @@ impl<'t> Parser<'t> {
                 } else {
                     self.feature("member.no_starting_value");
                 }
-                if self.eat("was") {
-                    self.feature("member.was");
-                    self.word()?;
-                    while self.eat(",") {
+                // `merge .mean` [items-1] and `was old` [O5], in either order.
+                loop {
+                    if self.at("merge")
+                        && self.peek_at(1).is(".")
+                    {
+                        self.bump();
+                        self.bump();
+                        self.feature("member.merge");
                         self.word()?;
+                    } else if self.eat("was") {
+                        self.feature("member.was");
+                        self.word()?;
+                        while self.eat(",") {
+                            self.word()?;
+                        }
+                    } else {
+                        break;
                     }
                 }
                 self.end_of_statement()

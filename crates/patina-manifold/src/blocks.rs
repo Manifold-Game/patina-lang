@@ -2722,7 +2722,7 @@ fn digit_at(b: &mut FnBuilder, p: Local, i: Local) -> (Local, Local) {
 }
 
 /// [`TEXT_INT`].
-fn text_int_fn() -> Function {
+pub(crate) fn text_int_fn() -> Function {
     let mut b = FnBuilder::new(TEXT_INT, vec![ValTy::I32, ValTy::I32], vec![ValTy::I64]);
     let (p, n) = (b.param(0), b.param(1));
     let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
@@ -2758,7 +2758,7 @@ fn text_int_fn() -> Function {
 
 /// [`TEXT_FLOAT`]: its digits as a whole number, then scaled once by the power
 /// of ten its point and exponent say.
-fn text_float_fn() -> Function {
+pub(crate) fn text_float_fn() -> Function {
     let mut b = FnBuilder::new(TEXT_FLOAT, vec![ValTy::I32, ValTy::I32], vec![ValTy::F64]);
     let (p, n) = (b.param(0), b.param(1));
     let i = b.set(ValTy::I32, Expr::Op(i32c(0)));

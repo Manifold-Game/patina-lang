@@ -1,0 +1,3 @@
+// The lantern's kind: the build's patch adds its state components and makes it
+// active anywhere in its holder's bag (`Carried`).
+ItemKind(id: "patina-items:lantern", components: { "manifold:max_stack": 16 })

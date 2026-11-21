@@ -1,0 +1,926 @@
+//! An item kind's behaviour on Manifold (O6; items-1): `item Lantern { … }`.
+//!
+//! An item's vars live on each stack, in the mod's own item components, which this
+//! module writes as data files the engine already declares, saves, migrates by
+//! field name and replicates by audience (`data/item_components/<item>.ron`, the
+//! engine's I-E1 to I-E9):
+//!
+//! | Part | Component key | Audience | Holds |
+//! |---|---|---|---|
+//! | base | `<ns>:<snake>` | `ServerOnly` | its `var`s; written for every item (a marker with no fields when it has none) |
+//! | `--public` | `<ns>:<snake>--public` | `Public` | its `sync var`s |
+//! | `--owner` | `<ns>:<snake>--owner` | `Owner` | its `sync(owner) var`s |
+//!
+//! Each is `identity: false` (a stack's state, never what the item is), so writing
+//! a var is never an unequip and an equip, and stacks still merge by their kind and
+//! other data; each var's field takes its merge rule (`merge .mean`). The item's
+//! kind lists the components, and `Carried` sets where it is active, through a
+//! patch of the kind this module writes too (`data/items/<item>.update.ron`): the
+//! kind's own file is the author's, and the compiler never has to read it.
+//!
+//! An item's run is about one active stack: the engine delivers its activity
+//! (`EntityEvent::ItemActive`) to the handler system its item scope names; the
+//! run's frame is decoded from the stack's state (`amounts.read-state`) and each
+//! changed part written back (`amounts.write-state`) when the run commits.
+
+use std::collections::BTreeMap;
+
+use patina_sema::items::{ComponentSig, Const, MergeRule};
+use patina_sema::prelude::HostPrelude;
+use patina_sema::ty::{Repr, Ty};
+use patina_sema::Audience;
+
+use crate::decls::{Part, snake};
+
+/// The parts of an item: its state by audience, and its settings, which are its
+/// kind's (`KindSettingsDecl`, registry `manifold:item-kind`). The base part comes
+/// first and always: it is the item's key in the engine.
+pub fn item_parts(c: &ComponentSig) -> Vec<Part> {
+    let base = snake(&c.name);
+    let mut out = vec![Part {
+        local_id: base.clone(),
+        audience: Audience::Server,
+        vars: Vec::new(),
+        settings: false,
+    }];
+    for (i, v) in c.vars.iter().enumerate() {
+        let local_id = match v.audience.part_suffix() {
+            None => base.clone(),
+            Some(s) => format!("{base}--{s}"),
+        };
+        match out.iter_mut().find(|p| p.local_id == local_id) {
+            Some(p) => p.vars.push(i),
+            None => out.push(Part {
+                local_id,
+                audience: v.audience,
+                vars: vec![i],
+                settings: false,
+            }),
+        }
+    }
+    if !c.settings.is_empty() {
+        out.push(Part {
+            local_id: format!("{base}--settings"),
+            audience: Audience::Server,
+            vars: (0..c.settings.len()).collect(),
+            settings: true,
+        });
+    }
+    out
+}
+
+/// The item field type (`data/item_components` syntax) a var of `ty` is kept as:
+/// the same layout as the field kind an entity part declares for it
+/// ([`crate::decls`]), so one part codec serves both.
+pub fn field_type(
+    ty: Ty,
+    prelude: &HostPrelude,
+    registries: &BTreeMap<String, String>,
+) -> Result<String, String> {
+    if let Some(r) = crate::decls::asset_registry_of(ty, prelude, registries) {
+        return Ok(format!("RegistryRef({r:?})"));
+    }
+    let record = |fields: &[(String, Ty)]| -> Result<String, String> {
+        let mut out = Vec::new();
+        for (n, t) in fields {
+            out.push(format!(
+                "(name: {n:?}, type: {})",
+                field_type(*t, prelude, registries)?
+            ));
+        }
+        Ok(format!("Record([{}])", out.join(", ")))
+    };
+    Ok(match ty {
+        Ty::Host(h) if h.repr == Repr::Point => record(&[
+            ("x".into(), Ty::Float),
+            ("y".into(), Ty::Float),
+            ("z".into(), Ty::Float),
+        ])?,
+        Ty::Host(h) if h.repr == Repr::BlockPos => record(&[
+            ("x".into(), Ty::Int),
+            ("y".into(), Ty::Int),
+            ("z".into(), Ty::Int),
+        ])?,
+        Ty::Struct(s) => record(&s.fields)?,
+        Ty::Payload(p) => {
+            let mut cases = Vec::new();
+            for (name, fields) in &p.cases {
+                if fields.is_empty() {
+                    cases.push(format!("{name:?}"));
+                } else {
+                    let mut fs = Vec::new();
+                    for (n, t) in fields {
+                        fs.push(format!(
+                            "(name: {n:?}, type: {})",
+                            field_type(*t, prelude, registries)?
+                        ));
+                    }
+                    cases.push(format!("(name: {name:?}, payload: [{}])", fs.join(", ")));
+                }
+            }
+            format!("Enum([{}])", cases.join(", "))
+        }
+        Ty::Opt(t) if !t.has_niche() || matches!(*t, Ty::Enum(_)) => {
+            format!("Option({})", field_type(*t, prelude, registries)?)
+        }
+        Ty::Int | Ty::Moment | Ty::TimeOfDay | Ty::Opt(_) => "I64".into(),
+        Ty::Bool => "Bool".into(),
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
+            "F64".into()
+        }
+        Ty::Str => "String(max_graphemes: 256)".into(),
+        Ty::List(item) => format!(
+            "List(of: {}, max: 256)",
+            field_type(*item, prelude, registries)?
+        ),
+        Ty::Map(kv) => format!(
+            "List(of: {}, max: 256)",
+            record(&[("key".into(), kv.0), ("value".into(), kv.1)])?
+        ),
+        Ty::Enum(e) => format!(
+            "Enum([{}])",
+            prelude.enums[e as usize]
+                .cases
+                .iter()
+                .map(|c| format!("{c:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        other => {
+            return Err(format!(
+                "an item var can't keep {other:?} (the checker says so first: P0876)"
+            ));
+        }
+    })
+}
+
+/// A var's starting value as a field's `default`, in the data syntax; `None` for
+/// one the engine's zero already is (and for an empty list or map).
+fn default_text(c: &Const, ty: Ty, prelude: &HostPrelude) -> Option<String> {
+    match c {
+        Const::Int(n) => Some(n.to_string()),
+        Const::Bool(b) => Some(b.to_string()),
+        Const::Float(bits) => {
+            let v = f64::from_bits(*bits);
+            Some(if v.fract() == 0.0 && v.is_finite() {
+                format!("{v:.1}")
+            } else {
+                format!("{v:?}")
+            })
+        }
+        Const::Str(s) | Const::Asset(s) => Some(format!("{s:?}")),
+        Const::Enum(e, case) => prelude
+            .enums
+            .get(*e as usize)
+            .and_then(|en| en.cases.get(*case as usize))
+            .map(|name| format!("{name:?}")),
+        Const::None if matches!(ty, Ty::Opt(t) if !t.has_niche() || matches!(*t, Ty::Enum(_))) => {
+            Some("None".into())
+        }
+        _ => None,
+    }
+}
+
+/// The data file declaring item `c`'s state: one `ItemComponent` per part, the
+/// base part always (a marker with no fields when the item has no `var`s).
+/// `versions` gives each part's persist version and whether it is a draft (the
+/// shape ledger's word).
+pub fn component_file(
+    key_ns: &str,
+    c: &ComponentSig,
+    prelude: &HostPrelude,
+    registries: &BTreeMap<String, String>,
+    version_of: &dyn Fn(&Part) -> (u32, bool),
+) -> Result<(String, String), String> {
+    let item = c
+        .item
+        .as_ref()
+        .ok_or_else(|| format!("`{}` is not an item", c.name))?;
+    let mut entries = Vec::new();
+    for part in item_parts(c) {
+        if part.settings {
+            continue;
+        }
+        let (version, draft) = version_of(&part);
+        let audience = match part.audience {
+            Audience::Server => "ServerOnly",
+            Audience::Public => "Public",
+            Audience::Owner => "Owner",
+        };
+        let key = part.key(key_ns);
+        if part.vars.is_empty() {
+            // The marker: what the kind lists, so the engine finds the item.
+            entries.push(format!(
+                "    // `{}`'s mark on its kind.\n    ItemComponent(id: {key:?}, version: {version}{draft}, audience: {audience}, fields: []),",
+                c.name,
+                draft = if draft { ", draft: true" } else { "" },
+            ));
+            continue;
+        }
+        let mut fields = Vec::new();
+        let mut merge = Vec::new();
+        for &i in &part.vars {
+            let v = &c.vars[i];
+            let ty = field_type(v.ty, prelude, registries)?;
+            let mut field = format!("(name: {:?}, type: {ty}", v.name);
+            if let Some(d) = default_text(&v.init, v.ty, prelude) {
+                field.push_str(&format!(", default: {d}"));
+            }
+            if let Some(old) = v.was.first() {
+                field.push_str(&format!(", renamed_from: {old:?}"));
+            }
+            field.push(')');
+            fields.push(field);
+            let role = match item.merge.get(i).copied().unwrap_or_default() {
+                MergeRule::Keep => None,
+                MergeRule::Equal => Some("Equal".to_string()),
+                MergeRule::Mean => {
+                    Some("Anchor(reducer: WeightedMean, max_distance: Unlimited)".into())
+                }
+                MergeRule::Min => Some("Anchor(reducer: Min, max_distance: Unlimited)".into()),
+                MergeRule::Max => Some("Anchor(reducer: Max, max_distance: Unlimited)".into()),
+            };
+            if let Some(role) = role {
+                merge.push(format!("{:?}: {role}", v.name));
+            }
+        }
+        let merge = if merge.is_empty() {
+            String::new()
+        } else {
+            format!(",\n        stack_merge: {{ {} }}", merge.join(", "))
+        };
+        entries.push(format!(
+            "    ItemComponent(id: {key:?}, version: {version}{draft}, audience: {audience}, patchable: true,\n        identity: false, max_encoded: 1024,\n        fields: [\n            {}\n        ]{merge}),",
+            fields.join(",\n            "),
+            draft = if draft { ", draft: true" } else { "" },
+        ));
+    }
+    let s = snake(&c.name);
+    Ok((
+        format!("data/item_components/{s}.ron"),
+        format!(
+            "// Generated by patina from `item {}`: each stack's state, by who sees it.\n[\n{}\n]\n",
+            c.name,
+            entries.join("\n")
+        ),
+    ))
+}
+
+/// The patch that lists item `c`'s components on its kind (`<ns>:<snake>`, the
+/// mod's own), so a new stack starts at their defaults and the engine finds the
+/// item; with `Carried`, the kind is active anywhere in its holder's inventory.
+pub fn kind_patch(key_ns: &str, c: &ComponentSig) -> (String, String) {
+    let s = snake(&c.name);
+    let kind = format!("{key_ns}:{s}");
+    let mut ops = Vec::new();
+    for part in item_parts(c) {
+        if part.settings {
+            continue;
+        }
+        ops.push(format!(
+            "        Set(path: [\"components\", {:?}], value: ()),",
+            part.key(key_ns)
+        ));
+    }
+    if c.item.as_ref().is_some_and(|i| i.carried) {
+        ops.push(
+            "        Set(path: [\"components\", \"manifold:active\"], value: (carried: true)),"
+                .into(),
+        );
+    }
+    (
+        format!("data/items/{s}.update.ron"),
+        format!(
+            "// Generated by patina from `item {}`: its kind carries its state.\n[ Patch(target: {kind:?}, ops: [\n{}\n]) ]\n",
+            c.name,
+            ops.join("\n")
+        ),
+    )
+}
+
+// ---- the run's stack -----------------------------------------------------------------
+
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
+
+use crate::codec::{read_varint, read_varint32};
+use crate::glue::{Frame, Glue, fill};
+use crate::glue_ext::FAIL_HERE;
+
+/// The record of the stack an item's run is about, at the item global while the run
+/// lasts:
+///
+/// | Offset | What | Type |
+/// |---|---|---|
+/// | [`REC_HOLDER`] | the holder's handle | `u64` |
+/// | [`REC_HOLDER_ID`] | its lasting id | `u64` |
+/// | [`REC_SECTION`], [`REC_INDEX`] | the stack's slot in the holder's root container | `u32` each |
+/// | [`REC_KIND`] | the kind's key (pointer, length) | `u32` each |
+/// | [`REC_HAS_UID`], [`REC_UID`] | a Unique stack's uid | `u32`, `u64` |
+/// | [`REC_COUNT`] | how many items it holds | `u32` |
+/// | [`REC_SLOT`] | `Slot`'s case, and an equipment slot's key (pointer, length) | `u32` each |
+pub const REC_HOLDER: u32 = 0;
+pub const REC_HOLDER_ID: u32 = 8;
+pub const REC_SECTION: u32 = 16;
+pub const REC_INDEX: u32 = 20;
+pub const REC_KIND: u32 = 24;
+pub const REC_HAS_UID: u32 = 32;
+pub const REC_UID: u32 = 40;
+pub const REC_COUNT: u32 = 48;
+pub const REC_SLOT: u32 = 52;
+/// The record's size.
+pub const REC_SIZE: u32 = 72;
+
+/// `count() -> int`: the run's stack's count.
+pub const ITEM_COUNT: &str = "patina.item.count";
+/// `kind() -> (ptr, len)`: the run's stack's kind's key.
+pub const ITEM_KIND: &str = "patina.item.kind";
+/// `slot() -> (case, ptr, len)`: where the run's stack is active.
+pub const ITEM_SLOT: &str = "patina.item.slot";
+
+/// The dispatch of item component `c`'s activity.
+pub fn dispatch_name(c: usize) -> String {
+    format!("patina.item.dispatch.{c}")
+}
+
+/// One item's handlers, ready to dispatch: its frame's index, its kind's key, and
+/// the handler for each of its events with its cost label.
+pub struct ItemRun<'a> {
+    pub component: usize,
+    pub kind: String,
+    pub equipped: Option<(&'a patina_sema::items::HandlerSig, u32)>,
+    pub unequipped: Option<(&'a patina_sema::items::HandlerSig, u32)>,
+    pub load: Option<(&'a patina_sema::items::HandlerSig, u32)>,
+}
+
+const AMOUNT_WORDS: [(&str, &str); 3] = [
+    ("not-permitted", "the mod may write only its own item state"),
+    ("unknown-kind", "the game has no such item kind"),
+    ("busy", "another run is open"),
+];
+
+impl Glue<'_> {
+    /// The item global: the record of the stack the run is about, 0 outside one.
+    pub(crate) fn item_global(&self, m: &mut Module) -> patina_ir::GlobalId {
+        *self.item_rec.borrow_mut().get_or_insert_with(|| m.global(0))
+    }
+
+    /// [`ITEM_COUNT`].
+    pub fn item_count_fn(&self, m: &mut Module) -> Function {
+        let g = self.item_global(m);
+        let mut b = FnBuilder::new(ITEM_COUNT, vec![], vec![ValTy::I64]);
+        let r = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let n = b.load(MemTy::I32, l(r), REC_COUNT);
+        let n = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+        b.ret(vec![l(n)]);
+        b.finish()
+    }
+
+    /// [`ITEM_KIND`].
+    pub fn item_kind_fn(&self, m: &mut Module) -> Function {
+        let g = self.item_global(m);
+        let mut b = FnBuilder::new(ITEM_KIND, vec![], vec![ValTy::I32, ValTy::I32]);
+        let r = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let p = b.load(MemTy::I32, l(r), REC_KIND);
+        let n = b.load(MemTy::I32, l(r), REC_KIND + 4);
+        b.ret(vec![l(p), l(n)]);
+        b.finish()
+    }
+
+    /// [`ITEM_SLOT`].
+    pub fn item_slot_fn(&self, m: &mut Module) -> Function {
+        let g = self.item_global(m);
+        let mut b = FnBuilder::new(ITEM_SLOT, vec![], vec![ValTy::I32; 3]);
+        let r = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let case = b.load(MemTy::I32, l(r), REC_SLOT);
+        let p = b.load(MemTy::I32, l(r), REC_SLOT + 4);
+        let n = b.load(MemTy::I32, l(r), REC_SLOT + 8);
+        b.ret(vec![l(case), l(p), l(n)]);
+        b.finish()
+    }
+
+    /// One part of the run's stack's state (`amounts.read-state`), else the part's
+    /// declared starting values: the bytes, decoded into `frame`. Gives the bytes the
+    /// run started from.
+    fn item_read_part(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        part: &Part,
+        default: &[u8],
+        rec: Local,
+        frame: Local,
+    ) -> Result<(Local, Local), String> {
+        let iface = self.amounts_if();
+        let (read, sig) = self.import(m, &iface, "read-state")?;
+        let ret = self.types.result_of(&iface, "read-state")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (opt_po, _) = self
+            .types
+            .option_payload(&ok.ok_or("`amounts.read-state` gives nothing")?)?;
+        let (key, key_len) = Self::text(m, &part.key(self.key_ns));
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let holder = b.load(MemTy::I64, l(rec), REC_HOLDER);
+        let section = b.load(MemTy::I32, l(rec), REC_SECTION);
+        let index = b.load(MemTy::I32, l(rec), REC_INDEX);
+        let args = vec![l(holder), l(section), l(index), key, key_len, l(rp)];
+        self.checked_read(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        self.refuse_saying(
+            b,
+            m,
+            &ret,
+            rp,
+            "the item's state was not read from its stack",
+            &[],
+            &AMOUNT_WORDS,
+        )?;
+        let (def, def_len) = (
+            Operand::Data(m.data(default.to_vec())),
+            i32c(default.len() as i32),
+        );
+        let sp = b.set(ValTy::I32, Expr::Op(def));
+        let sl = b.set(ValTy::I32, Expr::Op(def_len));
+        let some = b.load(MemTy::U8, l(rp), po);
+        b.if_(l(some), |b| {
+            let p = b.load(MemTy::I32, l(rp), po + opt_po);
+            let n = b.load(MemTy::I32, l(rp), po + opt_po + 4);
+            b.assign(sp, Expr::Op(l(p)));
+            b.assign(sl, Expr::Op(l(n)));
+        });
+        b.call_fn(
+            &crate::glue::decode_name(self.key_ns, part),
+            vec![l(sp), l(sl), l(frame)],
+            &[],
+        );
+        Ok((sp, sl))
+    }
+
+    /// One part written back to the run's stack when it differs from what the run
+    /// started from (`amounts.write-state`, checked at the call, applied when the
+    /// run commits).
+    fn item_write_part(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        part: &Part,
+        rec: Local,
+        frame: Local,
+        started: (Local, Local),
+    ) -> Result<(), String> {
+        let iface = self.amounts_if();
+        let (write, sig) = self.import(m, &iface, "write-state")?;
+        let ret = self.types.result_of(&iface, "write-state")?;
+        let uid_ty = self.types.param_of(&iface, "write-state", "uid")?;
+        let uid_flat = self.types.flat(&uid_ty)?;
+        let r = b.call_fn(
+            &crate::glue::encode_name(self.key_ns, part),
+            vec![l(frame)],
+            &[ValTy::I32, ValTy::I32],
+        );
+        let (bytes, len) = (r[0], r[1]);
+        let same = b.call_fn(
+            patina_ir::runtime::STR_EQ,
+            vec![l(bytes), l(len), l(started.0), l(started.1)],
+            &[ValTy::I32],
+        )[0];
+        let changed = b.un(UnOp::Eqz, ValTy::I32, l(same));
+        let (key, key_len) = Self::text(m, &part.key(self.key_ns));
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let holder = b.load(MemTy::I64, l(rec), REC_HOLDER);
+        let section = b.load(MemTy::I32, l(rec), REC_SECTION);
+        let index = b.load(MemTy::I32, l(rec), REC_INDEX);
+        let kind = b.load(MemTy::I32, l(rec), REC_KIND);
+        let kind_len = b.load(MemTy::I32, l(rec), REC_KIND + 4);
+        let has_uid = b.load(MemTy::I32, l(rec), REC_HAS_UID);
+        let uid = b.load(MemTy::I64, l(rec), REC_UID);
+        let mut args = vec![l(holder), l(section), l(index), l(kind), l(kind_len)];
+        args.extend(fill(vec![l(has_uid), l(uid)], &uid_flat));
+        args.extend([key, key_len, l(bytes), l(len), l(rp)]);
+        self.checked_read(&sig, &args, b)?;
+        let mut failed = Ok(());
+        b.if_(l(changed), |b| {
+            b.emit(Inst::Call {
+                callee: write.clone(),
+                args,
+                results: vec![],
+            });
+            failed = self.refuse_saying(
+                b,
+                m,
+                &ret,
+                rp,
+                "the item's state was not kept on its stack",
+                &[],
+                &AMOUNT_WORDS,
+            );
+        });
+        failed
+    }
+
+    /// The item's settings into its frame: `kind-settings.of("manifold:item-kind",
+    /// key)`, a postcard list of each declared setting's name and its value as RON
+    /// text, in the mod's order, defaults filled [O6, as a block's B1].
+    fn item_settings_into(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        fr: &Frame<'_>,
+        kind: &str,
+        frame: Local,
+    ) -> Result<(), String> {
+        let c = fr.component;
+        let iface = format!("manifold:storage/kind-settings@{}", self.resolved.version);
+        let (of, sig) = self.import(m, &iface, "of")?;
+        let ret = self.types.result_of(&iface, "of")?;
+        let (opt_po, _) = self.types.option_payload(&ret)?;
+        let (reg, reg_len) = Self::text(m, "manifold:item-kind");
+        let (key_at, key_len) = Self::text(m, kind);
+        let (odd, odd_len) = Self::text(
+            m,
+            &format!(
+                "the game's settings for `{}` are not the ones its script declares",
+                c.name
+            ),
+        );
+        if m.function(crate::blocks::TEXT_INT).is_none() {
+            m.functions.push(crate::blocks::text_int_fn());
+        }
+        if m.function(crate::blocks::TEXT_FLOAT).is_none() {
+            m.functions.push(crate::blocks::text_float_fn());
+        }
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let args = vec![reg, reg_len, key_at, key_len, l(rp)];
+        self.checked(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: of,
+            args,
+            results: vec![],
+        });
+        // A kind that gives no settings keeps the declared starting values.
+        let some = b.load(MemTy::U8, l(rp), 0);
+        let mut failure = Ok(());
+        b.if_(l(some), |b| {
+            let ptr = b.load(MemTy::I32, l(rp), opt_po);
+            let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
+            let count = read_varint32(b, p);
+            let wrong = b.bin32(BinOp::Ne, l(count), i32c(c.settings.len() as i32));
+            b.if_(l(wrong), |b| {
+                b.call_fn(FAIL_HERE, vec![odd.clone(), odd_len.clone()], &[]);
+            });
+            for (i, s) in c.settings.iter().enumerate() {
+                let n = read_varint32(b, p);
+                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                let vl = read_varint32(b, p);
+                let vp = b.set(ValTy::I32, Expr::Op(l(p)));
+                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(vl)));
+                let slot = fr.layout.setting(i);
+                match patina_ir::frame::stored(s.ty) {
+                    patina_ir::frame::Stored::I64 => {
+                        let v = b.call_fn(crate::blocks::TEXT_INT, vec![l(vp), l(vl)], &[ValTy::I64])[0];
+                        b.store(MemTy::I64, l(frame), slot.offset, l(v));
+                    }
+                    patina_ir::frame::Stored::F64 => {
+                        let v =
+                            b.call_fn(crate::blocks::TEXT_FLOAT, vec![l(vp), l(vl)], &[ValTy::F64])[0];
+                        b.store(MemTy::F64, l(frame), slot.offset, l(v));
+                    }
+                    patina_ir::frame::Stored::I32 if s.ty == Ty::Bool => {
+                        let c0 = b.load(MemTy::U8, l(vp), 0);
+                        let t = b.bin32(BinOp::Eq, l(c0), i32c(i32::from(b't')));
+                        b.store(MemTy::I32, l(frame), slot.offset, l(t));
+                    }
+                    patina_ir::frame::Stored::Bytes => {
+                        let (at, len) = (
+                            b.set(ValTy::I32, Expr::Op(l(vp))),
+                            b.set(ValTy::I32, Expr::Op(l(vl))),
+                        );
+                        let c0 = b.load(MemTy::U8, l(vp), 0);
+                        let quoted = b.bin32(BinOp::Eq, l(c0), i32c(i32::from(b'"')));
+                        b.if_(l(quoted), |b| {
+                            b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(1)));
+                            b.assign(len, Expr::Bin(BinOp::Sub, ValTy::I32, l(len), i32c(2)));
+                        });
+                        b.store(MemTy::I32, l(frame), slot.offset, l(at));
+                        b.store(MemTy::I32, l(frame), slot.offset + 4, l(len));
+                    }
+                    _ => {
+                        failure = Err(format!(
+                            "`{}`'s setting `{}` is of a type an item's kind settings don't carry in this compiler",
+                            c.name, s.name
+                        ));
+                    }
+                }
+            }
+        });
+        failure
+    }
+
+    /// [`dispatch_name`]`(c)`: run item `c`'s handler for one record of its
+    /// activity, in its own nested run. Its parameters: the bundle, the holder
+    /// (handle, lasting id), whether it became active, the cause (0 changed, 1
+    /// loaded, 2 unloaded), the slot (case, key pointer, length), the kind's key
+    /// (pointer, length), the uid (whether, value), the count, the stack's place
+    /// (whether, section, index). A load runs `on load`, a real equip `on equipped`
+    /// and a real unequip `on unequipped`; an unload runs nothing [items-1, R7].
+    #[allow(clippy::too_many_arguments)]
+    pub fn item_dispatch_fn(
+        &self,
+        m: &mut Module,
+        run: &ItemRun<'_>,
+        frames: &[Frame<'_>],
+        prelude: &HostPrelude,
+        registries: &BTreeMap<String, String>,
+    ) -> Result<Function, String> {
+        let fr = &frames[run.component];
+        let c = fr.component;
+        let v = &self.resolved.version;
+        let journal = format!("manifold:core/journal@{v}");
+        let (begin, _) = self.import(m, &journal, "begin")?;
+        let (commit, _) = self.import(m, &journal, "commit")?;
+        let diag = format!("manifold:core/diagnostics@{v}");
+        let (enter, _) = self.import(m, &diag, "enter")?;
+        let (leave, _) = self.import(m, &diag, "leave")?;
+        let g = self.item_global(m);
+        let mut params = vec![
+            ValTy::I32, // bundle
+            ValTy::I64, // holder
+            ValTy::I64, // holder id
+            ValTy::I32, // equipped
+            ValTy::I32, // cause
+            ValTy::I32, // slot case
+            ValTy::I32, // slot key
+            ValTy::I32,
+            ValTy::I32, // kind key
+            ValTy::I32,
+            ValTy::I32, // has uid
+            ValTy::I64, // uid
+            ValTy::I32, // count
+            ValTy::I32, // has place
+            ValTy::I32, // section
+            ValTy::I32, // index
+        ];
+        params.shrink_to_fit();
+        let mut b = FnBuilder::new(dispatch_name(run.component), params, vec![]);
+        let p = |b: &FnBuilder, i: usize| b.param(i);
+        let (bundle, holder, holder_id, equipped, cause) =
+            (p(&b, 0), p(&b, 1), p(&b, 2), p(&b, 3), p(&b, 4));
+        let (slot_case, slot_p, slot_n) = (p(&b, 5), p(&b, 6), p(&b, 7));
+        let (kind_p, kind_n, has_uid, uid, count) = (p(&b, 8), p(&b, 9), p(&b, 10), p(&b, 11), p(&b, 12));
+        let (has_place, section, index) = (p(&b, 13), p(&b, 14), p(&b, 15));
+        // A holder that is gone: no stack to run for.
+        let gone = b.un(UnOp::Eqz, ValTy::I32, l(has_place));
+        b.if_(l(gone), |b| b.ret(vec![]));
+        let parts = item_parts(c);
+        let defaults: Vec<Vec<u8>> = parts
+            .iter()
+            .map(|part| {
+                if part.settings || part.vars.is_empty() {
+                    Ok(Vec::new())
+                } else {
+                    crate::decls::default_bytes(c, part, prelude, registries)
+                }
+            })
+            .collect::<Result<_, String>>()?;
+        let mut failure = Ok(());
+        let mut each = |b: &mut FnBuilder, which: Option<(&patina_sema::items::HandlerSig, u32)>, when: Operand| {
+            let Some((h, label)) = which else { return };
+            b.if_(when, |b| {
+                b.call(begin.clone(), vec![], &[ValTy::I32]);
+                b.emit(Inst::Call {
+                    callee: enter.clone(),
+                    args: vec![i32c(label as i32), i64c(0)],
+                    results: vec![],
+                });
+                // The stack's record, at the item global for the run.
+                let rec = Self::alloc(b, REC_SIZE, 8);
+                b.store(MemTy::I64, l(rec), REC_HOLDER, l(holder));
+                b.store(MemTy::I64, l(rec), REC_HOLDER_ID, l(holder_id));
+                b.store(MemTy::I32, l(rec), REC_SECTION, l(section));
+                b.store(MemTy::I32, l(rec), REC_INDEX, l(index));
+                b.store(MemTy::I32, l(rec), REC_KIND, l(kind_p));
+                b.store(MemTy::I32, l(rec), REC_KIND + 4, l(kind_n));
+                b.store(MemTy::I32, l(rec), REC_HAS_UID, l(has_uid));
+                b.store(MemTy::I64, l(rec), REC_UID, l(uid));
+                b.store(MemTy::I32, l(rec), REC_COUNT, l(count));
+                b.store(MemTy::I32, l(rec), REC_SLOT, l(slot_case));
+                b.store(MemTy::I32, l(rec), REC_SLOT + 4, l(slot_p));
+                b.store(MemTy::I32, l(rec), REC_SLOT + 8, l(slot_n));
+                let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+                b.emit(Inst::SetGlobal(g, l(rec)));
+                // The run's frame table, with the item's frame: its state from
+                // its stack, its settings from its kind.
+                let ctx = b.call_fn(crate::frames::TABLE, vec![l(holder), l(bundle)], &[ValTy::I32])[0];
+                let frame = b.call_fn(
+                    crate::frames::NEW,
+                    vec![i32c(fr.layout.size.max(8) as i32)],
+                    &[ValTy::I32],
+                )[0];
+                for (i, var) in c.vars.iter().enumerate() {
+                    if let Err(e) =
+                        Self::store_start(b, m, frame, fr.layout.var(i).offset, var.ty, &var.init)
+                    {
+                        failure = Err(e);
+                    }
+                }
+                for (i, s) in c.settings.iter().enumerate() {
+                    if let Err(e) =
+                        Self::store_start(b, m, frame, fr.layout.setting(i).offset, s.ty, &s.init)
+                    {
+                        failure = Err(e);
+                    }
+                }
+                if !c.settings.is_empty()
+                    && let Err(e) = self.item_settings_into(m, b, fr, &run.kind, frame)
+                {
+                    failure = Err(e);
+                }
+                let mut started = Vec::new();
+                for (part, default) in parts.iter().zip(&defaults) {
+                    if part.settings || part.vars.is_empty() {
+                        continue;
+                    }
+                    match self.item_read_part(m, b, part, default, rec, frame) {
+                        Ok(s) => started.push((part, s)),
+                        Err(e) => failure = Err(e),
+                    }
+                }
+                b.store(
+                    MemTy::I32,
+                    l(ctx),
+                    patina_ir::lower::ctx_offset(run.component as u16),
+                    l(frame),
+                );
+                let mut args = vec![l(ctx), l(holder), l(holder_id)];
+                if !h.params.is_empty() {
+                    args.extend([l(slot_case), l(slot_p), l(slot_n)]);
+                }
+                b.call_fn(&h.qualified, args, &[]);
+                for (part, s) in started {
+                    if let Err(e) = self.item_write_part(m, b, part, rec, frame, s) {
+                        failure = Err(e);
+                    }
+                }
+                b.emit(Inst::SetGlobal(g, l(before)));
+                b.emit(Inst::Call {
+                    callee: leave.clone(),
+                    args: vec![i64c(0)],
+                    results: vec![],
+                });
+                b.call(commit.clone(), vec![], &[ValTy::I32]);
+            });
+        };
+        let changed = b.bin32(BinOp::Eq, l(cause), i32c(0));
+        let loaded = b.bin32(BinOp::Eq, l(cause), i32c(1));
+        let unequipped = b.un(UnOp::Eqz, ValTy::I32, l(equipped));
+        let on_equip = b.bin32(BinOp::And, l(changed), l(equipped));
+        let on_unequip = b.bin32(BinOp::And, l(changed), l(unequipped));
+        let on_load = b.bin32(BinOp::And, l(loaded), l(equipped));
+        each(&mut b, run.equipped, l(on_equip));
+        each(&mut b, run.unequipped, l(on_unequip));
+        each(&mut b, run.load, l(on_load));
+        failure?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// An `EntityEvent::ItemActive` record at `p`: its fields read, and the dispatch
+    /// of the item whose kind it is run [items-1].
+    pub fn item_active_event(
+        &self,
+        b: &mut FnBuilder,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        handle: Local,
+        runs: &[ItemRun<'_>],
+        keys: &[(Operand, Operand)],
+        skips: &mut crate::codec::Skips<'_>,
+    ) -> Result<(), String> {
+        use patina_host::schema::{Prim, Ty as STy};
+        let text = |b: &mut FnBuilder| {
+            let n = read_varint32(b, p);
+            let at = b.set(ValTy::I32, Expr::Op(l(p)));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+            (at, n)
+        };
+        let byte = |b: &mut FnBuilder| {
+            let v = b.load(MemTy::U8, l(p), 0);
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+            v
+        };
+        let mut holder = None;
+        let mut equipped = None;
+        let mut slot = None;
+        let mut item = None;
+        let mut uid = None;
+        let mut count = None;
+        let mut cause = None;
+        let mut place = None;
+        for f in fields {
+            match (f.name.as_str(), &f.ty) {
+                ("holder", STy::Ref(r)) => {
+                    let mut pair = (None, None);
+                    for rf in self.bundle.schemas.fields(r)? {
+                        match (rf.name.as_str(), &rf.ty) {
+                            ("entity", STy::Prim(Prim::U64)) => pair.0 = Some(read_varint(b, p)),
+                            ("id", STy::Prim(Prim::U64)) => pair.1 = Some(read_varint(b, p)),
+                            _ => skips.skip(b, &rf.ty, p),
+                        }
+                    }
+                    holder = Some((
+                        pair.0.ok_or("an entity reference without its handle")?,
+                        pair.1.ok_or("an entity reference without its id")?,
+                    ));
+                }
+                ("equipped", _) => equipped = Some(byte(b)),
+                ("slot", _) => {
+                    // `ActiveSlot`: 0 `Equipment(key)`, 1 `Carried`.
+                    let case = read_varint32(b, p);
+                    let sp = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    let sn = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    let equipment = b.un(UnOp::Eqz, ValTy::I32, l(case));
+                    b.if_(l(equipment), |b| {
+                        let (at, n) = text(b);
+                        b.assign(sp, Expr::Op(l(at)));
+                        b.assign(sn, Expr::Op(l(n)));
+                    });
+                    slot = Some((case, sp, sn));
+                }
+                ("item", _) => item = Some(text(b)),
+                ("uid", _) => {
+                    let has = byte(b);
+                    let v = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                    b.if_(l(has), |b| {
+                        let x = read_varint(b, p);
+                        b.assign(v, Expr::Op(l(x)));
+                    });
+                    uid = Some((has, v));
+                }
+                ("count", _) => count = Some(read_varint32(b, p)),
+                ("cause", _) => cause = Some(read_varint32(b, p)),
+                ("place", _) => {
+                    let has = byte(b);
+                    let section = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    let index = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    b.if_(l(has), |b| {
+                        let s = byte(b);
+                        b.assign(section, Expr::Op(l(s)));
+                        let i = read_varint32(b, p);
+                        b.assign(index, Expr::Op(l(i)));
+                    });
+                    place = Some((has, section, index));
+                }
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let (
+            Some(holder),
+            Some(equipped),
+            Some(slot),
+            Some(item),
+            Some(uid),
+            Some(count),
+            Some(cause),
+            Some(place),
+        ) = (holder, equipped, slot, item, uid, count, cause, place)
+        else {
+            return Err("an item's activity lacks one of its fields (update the backend)".into());
+        };
+        for (run, (key, key_len)) in runs.iter().zip(keys) {
+            let is = b.call_fn(
+                patina_ir::runtime::STR_EQ,
+                vec![l(item.0), l(item.1), key.clone(), key_len.clone()],
+                &[ValTy::I32],
+            )[0];
+            b.if_(l(is), |b| {
+                b.call_fn(
+                    &dispatch_name(run.component),
+                    vec![
+                        l(handle),
+                        l(holder.0),
+                        l(holder.1),
+                        l(equipped),
+                        l(cause),
+                        l(slot.0),
+                        l(slot.1),
+                        l(slot.2),
+                        l(item.0),
+                        l(item.1),
+                        l(uid.0),
+                        l(uid.1),
+                        l(count),
+                        l(place.0),
+                        l(place.1),
+                        l(place.2),
+                    ],
+                    &[],
+                );
+            });
+        }
+        Ok(())
+    }
+}

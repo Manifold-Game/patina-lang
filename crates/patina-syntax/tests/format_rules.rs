@@ -804,3 +804,14 @@ fn map_literals_unique_structs_ticks_and_loot_rolls_format() {
         "unique struct Ticket {\n    seat: int\n}\n\ncomponent Booth {\n    var held: [int: Ticket] = [:]\n\n    on use(by: Player) {\n        let names = [1: \"a\", 2: \"b\"]\n        let t = Ticket(seat: 3)\n        t.destroy()\n    }\n}\n\nblock Pinata {\n    on every 20t, chance: 0.5 { block.stage = 1 }\n\n    on broken {\n        for stack in Loot.roll(@m:pinata) { world.drop(stack, at: block.position) }\n    }\n}\n",
     );
 }
+
+/// items-1: an item formats as a component does, and its merge rule keeps the space
+/// before its dot (`merge.mean` would read as a member).
+#[test]
+fn an_item_and_its_merge_rules_format_as_written() {
+    same("item Lantern: Carried {\n    sync var fuel = 100.0 merge .mean\n    var lit = 0 was flame merge .keep\n\n    on equipped(slot: Slot) {\n        lit += 1\n    }\n}\n");
+    fmt(
+        "item Lantern {\n    sync var fuel = 100.0   merge   .mean\n}\n",
+        "item Lantern {\n    sync var fuel = 100.0 merge .mean\n}\n",
+    );
+}

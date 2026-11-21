@@ -271,6 +271,7 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         client,
         offers,
         block,
+        item,
         brains,
         hooks,
         brain_events,
@@ -278,6 +279,11 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         foreign,
         gizmo_for,
     } = c;
+    // An item's merge rules and `Carried` [items-1]: said only for an item.
+    if let Some(item) = item {
+        s.what(&(item.carried, &item.merge));
+        s.place(&item.keyword);
+    }
     s.what(&(name, file, holder, client.is_some(), up.is_some(), foreign));
     // A gizmo's component [E5]: said only for a gizmo, so every other shape is what
     // it was.

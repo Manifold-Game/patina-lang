@@ -1896,9 +1896,11 @@ fn what_a_mods_bytes_are() {
     // D09 (37,606 and 28,425 before): built here with no ledger, every part is a draft
     // of 1, which the shape the component carries marks and the declarations list
     // (the engine's E1): 206 bytes, the same shipped.
+    // items-1 (2026-11-20, engine `patina/items-1`): the declarations carry the item
+    // scopes (I-E3), an empty list for a mod with no items: 1 byte in both forms (37,812 and 28,631 before); the belt likewise.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_812, 28_631),
+        (37_813, 28_632),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
@@ -1919,7 +1921,7 @@ fn what_a_mods_bytes_are() {
     // the same shipped.
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (27_963, 20_616),
+        (27_964, 20_617),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

@@ -243,6 +243,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.start_motion_until_released` | `entity.motion.start(m, until: .released(@action))` [P4]. |
 | `Events.take`, `handled`, `handled_parts` | Every declared handler's events; a block's timer and catch-up cells, each run alone [D06]. |
 | `Inventory.of`, `layout`, `room_for` | `inventory.has`, `count`, `take(slot)`, `has_room_for` [A6]. |
+| `Item.read_state`, `write_state` | An item's vars (`item Lantern { var fuel = … }`): read from the run's stack when it starts, each changed part written back when it ends [O6; items-1]. |
 | `Player.realm` | `player.realm` [O8; rung 13]. |
 | `Player.receive` | `player.receive(stack)`. |
 | `Reaction.server_begin`, `server_end` | `server { }` in predicted code [P2]. |
@@ -260,6 +261,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 |---|---|
 | `Block.event`, `timer_runs`, `catch_ups`, `script_event` | A block's `on use`, `placed`, `broken`, `neighbour_changed`, `on every`, `on catch_up` and its own events, in their whole-id shapes [B3, B4, B5]. |
 | `Entity.motion_ended` | `predicted on entity.motion.ended(why:)`, a predicted handler's trigger [P4]. |
+| `Entity.equipped`, `unequipped` | An item's `on equipped`, `on unequipped` and `on load`: the bits of its item scope, whose records are `EntityEvent::ItemActive` [O6; items-1]. |
 | `Entity.request`, `Screen.request` | A component's `request` handler, from client code or a screen [A7]. |
 | `Entity.script_event`, `script_event_summed` | `on <event>` for an event a component emits [T7]. |
 | `Entity.synced` | A client component's handler of a `sync` event [C9]. |
@@ -315,7 +317,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.block_hit` | left out | No decision hears a hit stopping on a block. PROVISIONAL, reach-1. |
 | `Entity.hit_region` | waits | Which region of a body a hit struck: the base library's `Health` (criterion 3) once it tells hits apart. `Entity.died`, `damaged` and `healed` are bound as the `Vitals` host part's events (base-lib-2), which `Health` re-raises (`on health.died(by:)`, dec:146-150); a plain `on died` is no event (T7). |
 | `Entity.despawned` | left out | A despawned entity drops out of every list and var on its own (dec:701-702); no decision has a component hear its own end. PROVISIONAL, reach-1. |
-| `Entity.equipped`, `unequipped` | waits | Item behaviour (O6, dec:1990-1993). |
 | `Entity.lod_changed` | waits | A creature's components get `on catch_up` on waking (H7, dec:1203-1205; B5). |
 | `Entity.spawned` | left out | No decided form hears it: the examples that wrote `on spawned` are rejected (T5, T7), and a component starts from its vars' values. PROVISIONAL, reach-1. |
 | `Team.created`, `disbanded` | left out | A team is made and ended by its own kind's code (M6, dec:387), which knows; no decision hears it elsewhere. PROVISIONAL, reach-1. |

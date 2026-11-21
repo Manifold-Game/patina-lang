@@ -171,6 +171,7 @@ mod tests {
             client: None,
             offers: vec![],
             block: None,
+            item: None,
             brains: vec![],
             hooks: vec![],
             brain_events: vec![],

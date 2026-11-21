@@ -15,9 +15,9 @@ Syntax and features [decisions.md](decisions.md) settles that this compiler does
 Each is an error today, with the code it gives.
 
 - **Declarations:** `import` (renaming a dependency's name), type aliases
-  (`type Critter = Entity with Health`), an item kind's behaviour
-  (`item Name { … }`), `deprecated("…")`, optional dependencies with `if mod name { … }`,
-  and functions or constants outside a component. None of them parses (P0101).
+  (`type Critter = Entity with Health`), `deprecated("…")`, optional dependencies with
+  `if mod name { … }`, and functions or constants outside a component. None of them
+  parses (P0101).
 - **`pub var`'s opt-out inside its mod** isn't built: another component of the mod still
   can't change it, only its own component does. (Other mods read a `pub var`: see
   "Mods working together".)
@@ -386,6 +386,31 @@ Limits are for each mod, each tick:
   item." An entry whose cell doesn't hold what it shows (only an engine fault makes
   one) fails a run that takes it out: "`listings[id]` shows an item stack its cell
   doesn't hold: the entry and its cell disagree".
+
+## Item behaviour (`item Name { … }`)
+
+- **Engine:** items run on an engine with item scopes (`features.item_scopes`), which
+  delivers each stack's activity to the mod's handler system. An older engine refuses
+  a mod with an item that has handlers, in words.
+- **Where it runs:** an item's handlers run on the server, one stack at a time, in their
+  own runs. An unequip runs before an equip of the same slot, and scrolling the hotbar
+  past an item runs both.
+- **"This stack":** a stack in an equipment slot is that stack, all of its count. A
+  `Carried` item's stacks of one identity are one active entry: its first stack in the
+  holder's container order is the one its runs read and write; the rest are spares.
+- **Writing:** a run reads its stack's state when it starts and writes back each part
+  that changed when it ends. A write is checked at the call (the stack must still be the
+  one the run saw) and applied when the run commits; a failed run writes nothing.
+- **Size:** each part (`var`s, `sync var`s, `sync(owner) var`s) is at most 1,024 bytes
+  saved, and a stack's patch at most 4 KiB with every mod's together; a list or map in
+  an item var holds at most 256 entries. A write over either fails the run in the
+  engine's words.
+- **A var written every tick** re-sends its slot to the container's viewers every tick:
+  keep a start time and work the rest out when it is read.
+- **Not built yet:** predicted handlers on items (`predicted on press`), a plain
+  `on press` / `on release` on an item, tasks owned by an item (`start` in an item's
+  code), `per: item` cooldowns, traits offered by items, client code reading a held
+  item's vars, and `upgrade` on items (P0877).
 
 ## Items and coins (one of a kind)
 

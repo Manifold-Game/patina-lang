@@ -116,7 +116,9 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // engine's E1): the coin 133 bytes, the towers 440.
     // Batch D (74,195 before, engine bulk-5): lang-core-2's fix of a string kept
     // across a wait (`f33164b`), the towers 26 bytes fewer; the coin as it was.
-    assert_eq!((coin, towers), (33_459, 74_169));
+    // items-1 (2026-11-20, engine `patina/items-1`): the declarations carry the item
+    // scopes (I-E3), an empty list for a mod with no items: 1 byte (33,459 and 74,169 before).
+    assert_eq!((coin, towers), (33_460, 74_170));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

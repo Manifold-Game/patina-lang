@@ -162,7 +162,7 @@ impl Pure {
     /// The member a host target names, when the compiled code works it out.
     pub fn of_target(target: &str) -> Option<Pure> {
         Some(match target {
-            "guest:block" | "guest:world.clock" => Pure::Nothing,
+            "guest:block" | "guest:world.clock" | "guest:item" => Pure::Nothing,
             "guest:pos.x" => Pure::Axis(0),
             "guest:pos.y" => Pure::Axis(1),
             "guest:pos.z" => Pure::Axis(2),

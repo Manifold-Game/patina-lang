@@ -166,6 +166,7 @@ fn components_of(src: &str) -> Vec<String> {
             sf.components()
                 .filter_map(|c| c.name().map(|n| n.text.clone()))
                 .chain(sf.blocks().filter_map(|b| b.name().map(|n| n.text.clone())))
+                .chain(sf.item_kinds().filter_map(|i| i.name().map(|n| n.text.clone())))
                 .chain(
                     sf.brushes()
                         .filter_map(|b| b.name().map(|n| n.text.clone())),
