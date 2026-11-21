@@ -112,7 +112,23 @@ def temp():
         except OSError:
             pass
     return best
-mhz = []; temps = []; s0 = stat()
+def irqs():
+    # Interrupts on the pinned CPUs, by source (the GPU, timers, the IPIs of function calls).
+    out = {}
+    lines = open("/proc/interrupts").read().splitlines()
+    cols = lines[0].split()
+    idx = [cols.index(f"CPU{c}") for c in pinned if f"CPU{c}" in cols]
+    for l in lines[1:]:
+        f = l.split()
+        if not f:
+            continue
+        try:
+            n = sum(int(f[1 + i]) for i in idx)
+        except (ValueError, IndexError):
+            continue
+        out[f[0].rstrip(":") + " " + " ".join(f[1 + len(cols):])[-24:]] = n
+    return out
+mhz = []; temps = []; s0 = stat(); i0 = irqs(); t0 = time.time()
 while not os.path.exists(stop):
     # The fastest pinned CPU this sample: the one running the work of the gate (an idle one
     # parks at its lowest clock and says nothing about the gate).
@@ -128,7 +144,7 @@ while not os.path.exists(stop):
     if t is not None:
         temps.append(t)
     time.sleep(0.1)
-s1 = stat()
+s1 = stat(); i1 = irqs(); dt = max(1e-3, time.time() - t0)
 busy = [(s1[c][0] - s0[c][0]) / max(1, s1[c][1] - s0[c][1]) for c in sib if c in s0 and c in s1]
 parts = []
 if mhz:
@@ -138,6 +154,11 @@ if busy:
     parts.append(f"their SMT siblings {sibs} {100 * sum(busy) / len(busy):.0f}% busy")
 if temps:
     parts.append(f"hottest {max(temps):.0f} C")
+rates = sorted(((i1[k] - i0.get(k, 0)) / dt, k) for k in i1)
+if rates:
+    total = sum(r for r, _ in rates)
+    top = ", ".join(f"{k.split()[0]} {r:.0f}" for r, k in reversed(rates[-3:]))
+    parts.append(f"interrupts on them {total:.0f}/s ({top})")
 print("machine: " + "; ".join(parts) if parts else "machine: no readings")
 '
 sample_start() {
