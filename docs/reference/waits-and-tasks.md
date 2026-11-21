@@ -289,7 +289,7 @@ component Oven {
     pub fn tend() {
         let late = wait first {
             30min => true
-            5min => false
+            5min  => false
         }
         burnt = late
     }
