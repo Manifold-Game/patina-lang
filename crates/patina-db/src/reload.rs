@@ -202,6 +202,10 @@ impl ReloadShape {
                 }
             }
             for p in parts(c) {
+                // A dependency's settings part is its mod's alone [ladder-on-base C2].
+                if c.foreign.is_some() && p.settings {
+                    continue;
+                }
                 let declared = kinds.get(&p.local_id);
                 let fields = p
                     .vars
