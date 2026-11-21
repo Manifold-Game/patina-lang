@@ -3729,7 +3729,11 @@ impl Lw<'_> {
     /// after ([`Self::expr_remote_call`]).
     fn expr_trait_call(&mut self, e: &TE) -> Vec<Operand> {
         let TK::TraitCall {
-            thing, name, args, ..
+            thing,
+            name,
+            args,
+            fails,
+            ..
         } = &e.kind
         else {
             unreachable!("`expr_trait_call` lowers its own kind")
@@ -3737,6 +3741,10 @@ impl Lw<'_> {
         if let Ty::Trait(t) = thing.ty {
             return self.expr_trait_value_call(e, t);
         }
+        // A call that can fail and its arguments are one nested run, as a remote
+        // call's are [A2; crossmod-1].
+        let opened = (fails.is_some() && (self.works(thing) || args.iter().any(|a| self.works(a))))
+            .then(|| self.open_nested(true));
         let mut flat_args = self.expr(thing);
         for a in args {
             flat_args.extend(self.expr(a));
@@ -3749,14 +3757,18 @@ impl Lw<'_> {
                 flat_args[2].clone(),
             ],
         );
-        let out = self.call_fn(
+        let out = self.call_fn_in(
             Callee::Func(crate::trait_entry(name)),
             flat_args,
             e.ty,
-            None,
+            *fails,
             false,
+            opened,
         );
         self.frames_unguard(guarded);
+        if let Some(saved) = opened {
+            self.restore_if_failed(&out, saved);
+        }
         out
     }
 
@@ -3976,7 +3988,9 @@ impl Lw<'_> {
     /// same. The enum whose cases the arms name, then the two.
     fn arm_values(scrutinee: &TE, rest: &[Operand], whole: &[Operand]) -> ArmValues {
         let fails = match &scrutinee.kind {
-            TK::Call { fails, .. } | TK::RemoteCall { fails, .. } => *fails,
+            TK::Call { fails, .. } | TK::RemoteCall { fails, .. } | TK::TraitCall { fails, .. } => {
+                *fails
+            }
             _ => None,
         };
         match fails {
@@ -4000,7 +4014,9 @@ impl Lw<'_> {
     /// call of the mod's, of another mod's, or of the host's.
     fn failing_subject(&self, scrutinee: &TE) -> bool {
         match &scrutinee.kind {
-            TK::Call { fails, .. } | TK::RemoteCall { fails, .. } => fails.is_some(),
+            TK::Call { fails, .. } | TK::RemoteCall { fails, .. } | TK::TraitCall { fails, .. } => {
+                fails.is_some()
+            }
             TK::HostCall { binding, .. } => self.names.fails_of(*binding).is_some(),
             _ => false,
         }
@@ -4011,7 +4027,9 @@ impl Lw<'_> {
     fn optional_subject(scrutinee: &TE) -> bool {
         let fails = matches!(
             &scrutinee.kind,
-            TK::Call { fails: Some(_), .. } | TK::RemoteCall { fails: Some(_), .. }
+            TK::Call { fails: Some(_), .. }
+                | TK::RemoteCall { fails: Some(_), .. }
+                | TK::TraitCall { fails: Some(_), .. }
         );
         !fails && matches!(scrutinee.ty, Ty::Opt(_))
     }
@@ -6423,20 +6441,6 @@ impl Lw<'_> {
         );
     }
 
-    /// Call a function of the mod: a function that can fail runs in a nested run,
-    /// undone with the frames it changed when it fails [A1, A2]. `frames`: the call
-    /// shares this run's frame table (a call on the same entity).
-    fn call_fn(
-        &mut self,
-        callee: Callee,
-        args: Vec<Operand>,
-        ret: Ty,
-        fails: Option<Ty>,
-        frames: bool,
-    ) -> Vec<Operand> {
-        self.call_fn_in(callee, args, ret, fails, frames, None)
-    }
-
     /// Whether working out `e` may do something a failed call's nested run must
     /// undo: a call of the mod's, a host member that does more than read, an
     /// amount moved, a map's entry taken out, a task started [A2, open question 2
@@ -6517,8 +6521,10 @@ impl Lw<'_> {
         );
     }
 
-    /// [`Self::call_fn`], in a nested run already opened (`opened`: the frames
-    /// saved before it) when its arguments did work [A2].
+    /// Call a function of the mod: a function that can fail runs in a nested run,
+    /// undone with the frames it changed when it fails [A1, A2]. `frames`: the call
+    /// shares this run's frame table (a call on the same entity). `opened`: a nested
+    /// run already opened (the frames saved before it) when its arguments did work.
     fn call_fn_in(
         &mut self,
         callee: Callee,

@@ -563,7 +563,7 @@ fn g_a_glue_mod_offers_a_dependencys_trait_for_another_dependencys_component() {
             .find(|f| text(at(f, "name")) == "game::Pump.freeze")
             .unwrap_or_else(|| panic!("{written}: {functions:?}"));
         // It holds nothing of its own on the pump.
-        assert!(items(at(freeze, "writes")).is_empty(), "{freeze:?}");
+        assert!(items(at(freeze, "access.writes")).is_empty(), "{freeze:?}");
     }
 }
 
@@ -596,4 +596,184 @@ fn g_a_glue_mod_names_a_dependencys_pub_component_and_writes_the_trait() {
         "extend Pump: Freezable {\n    fn freeze(length: time) {\n        self.rate = 0\n    }\n}\n"
     )
     .is_empty());
+}
+
+/// A provider whose component offers a trait's function that can fail.
+const MILLS: &str = "pub enum Jam { stuck(at: int) }
+
+pub trait Machine {
+    fn run(speed: int) -> int fails Jam
+}
+
+pub component Mill: Machine {
+    var turns = 0
+
+    fn run(speed: int) -> int fails Jam {
+        if turns + speed > 10 {
+            fail .stuck(turns)
+        }
+        turns += speed
+        return turns
+    }
+}
+";
+
+#[test]
+fn t_a_trait_function_that_fails_is_offered_and_its_failure_handled_through_the_thing() {
+    let Some(backend) = backend() else { return };
+    let mills = provider(&backend, "mills", MILLS);
+    let b = dependent(
+        &backend,
+        "component Miller {
+    var got = 0
+    var stuck = 0
+
+    on use(by: Player) {
+        for m in world.all(Machine) {
+            got += m.run(2) ?? 0
+            match m.run(20) {
+                n: int => { got += n }
+                .stuck(at) => { stuck = at }
+                else => {}
+            }
+        }
+    }
+}
+",
+        vec![mills.clone()],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(b.linked.is_some(), "it links");
+    // Unhandled, it is the mod's own failing call's error.
+    let b = dependent(
+        &backend,
+        "component Miller {
+    var got = 0
+
+    on use(by: Player) {
+        for m in world.all(Machine) {
+            got = m.run(2)
+        }
+    }
+}
+",
+        vec![mills],
+    );
+    assert!(
+        errors(&b).iter().any(|(c, _)| *c == "P0703"),
+        "{:#?}",
+        errors(&b)
+    );
+}
+
+/// Build the dependent `game` from `text` against `surfaces`, its dependencies in
+/// `optional` marked `optional = true`.
+fn with_optional(
+    backend: &Arc<Backend>,
+    text: &str,
+    surfaces: Vec<patina_sema::Interface>,
+    optional: &[&str],
+) -> Build {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_file("scripts/game.pta", text.to_string());
+    db.set_interfaces(surfaces);
+    db.set_optional_deps(optional.iter().map(|s| s.to_string()).collect());
+    db.build("game", &Default::default())
+}
+
+fn codes_of(b: &Build) -> Vec<&'static str> {
+    b.diagnostics.iter().map(|d| d.code).collect()
+}
+
+#[test]
+fn o_an_optional_dependencys_names_exist_only_inside_if_mod() {
+    let Some(backend) = backend() else { return };
+    let pumps = || {
+        vec![provider(
+            &backend,
+            "pumps",
+            &format!("pub enum Flow {{ low, high }}\n\n{PUMPS}"),
+        )]
+    };
+    // Outside: P0621, a `needs` line included.
+    let b = with_optional(
+        &backend,
+        "component Station {
+    needs pump: Pump
+
+    on use(by: Player) {
+        pump.set_rate(2)
+    }
+}
+",
+        pumps(),
+        &["pumps"],
+    );
+    assert!(codes_of(&b).contains(&"P0621"), "{:#?}", b.diagnostics);
+    // Inside its block: no P0621; the block can't run yet (P0624).
+    let b = with_optional(
+        &backend,
+        "component Station {
+    var found = 0
+
+    on use(by: Player) {
+        if mod pumps {
+            let flow = Flow.high
+            if flow == Flow.high {
+                found += 1
+            }
+        } else {
+            found = -1
+        }
+    }
+}
+",
+        pumps(),
+        &["pumps"],
+    );
+    let codes = codes_of(&b);
+    assert!(!codes.contains(&"P0621"), "{:#?}", b.diagnostics);
+    assert_eq!(
+        errors(&b).iter().map(|(c, _)| *c).collect::<Vec<_>>(),
+        ["P0624"],
+        "{:#?}",
+        b.diagnostics
+    );
+    // A required dependency's block always runs: a warning, and it builds.
+    let b = with_optional(
+        &backend,
+        "component Station {
+    var uses = 0
+
+    on use(by: Player) {
+        if mod pumps {
+            uses += 1
+        }
+    }
+}
+",
+        pumps(),
+        &[],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(codes_of(&b).contains(&"P0623"), "{:#?}", b.diagnostics);
+    assert!(b.linked.is_some(), "it links");
+    // A mod that isn't a dependency: P0622.
+    let b = with_optional(
+        &backend,
+        "component Station {
+    var uses = 0
+
+    on use(by: Player) {
+        if mod valves {
+            uses += 1
+        }
+    }
+}
+",
+        pumps(),
+        &["pumps"],
+    );
+    assert!(codes_of(&b).contains(&"P0622"), "{:#?}", b.diagnostics);
 }

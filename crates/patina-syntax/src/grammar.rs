@@ -1745,6 +1745,16 @@ impl Parser {
             self.expect("=");
             self.expr();
             self.finish();
+        } else if self.at("mod")
+            && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident)
+            && self.peek_nth(2).is_some_and(|t| t.text == "{")
+        {
+            // `if mod beltworks { … }`: runs when the optional dependency is loaded
+            // [X5; crossmod-1 O]. `mod` is no keyword: anywhere else it is a name.
+            self.start(K::IfMod);
+            self.bump();
+            self.bump();
+            self.finish();
         } else {
             self.expr();
         }

@@ -3367,8 +3367,10 @@ pub fn check_traits(
             ));
         }
     }
-    // What this compiler does not build of a trait a component offers.
-    for c in components.iter().filter(|c| c.runs()) {
+    // What this compiler does not build of a trait a block type offers: a
+    // component's failing function answers its failure (crossmod-1); a block's
+    // runs on its cell through its own export, which has no failure to answer.
+    for c in components.iter().filter(|c| c.is_block()) {
         for &(t, at) in &c.offers {
             let Some(tr) = prelude.traits.get(t as usize) else {
                 continue;
@@ -3379,10 +3381,10 @@ pub fn check_traits(
                     Diagnostic::error(
                         "P0439",
                         at,
-                        "A trait's function that can fail isn't built in this compiler yet.",
+                        "A block type offering a trait's function that can fail isn't built in this compiler yet.",
                     )
                     .help(format!(
-                        "`{}` has a function that `fails`, so a component can't offer it yet; a struct can.",
+                        "`{}` has a function that `fails`, so a block type can't offer it yet; a component or a struct can.",
                         tr.name
                     )),
                 ));

@@ -1153,6 +1153,16 @@ impl<'a> IfStmt<'a> {
         let b = self.0.node(K::IfLet)?;
         Some((name_token(b), b.nodes().find_map(Expr::cast)))
     }
+    /// `if mod beltworks`: the optional dependency's id as written (`_` for `-`)
+    /// [X5; crossmod-1 O].
+    pub fn if_mod(self) -> Option<&'a SyntaxToken> {
+        // After the word `mod`, itself a name.
+        self.0
+            .node(K::IfMod)?
+            .tokens()
+            .filter(|t| t.kind == K::Ident)
+            .nth(1)
+    }
     /// The type `if let name: Type = value` narrows to [F2].
     pub fn let_type(self) -> Option<TypeRef<'a>> {
         self.0.node(K::IfLet)?.nodes().find_map(TypeRef::cast)

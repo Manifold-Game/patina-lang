@@ -669,6 +669,12 @@ impl Db {
     /// declarations and nothing of their bodies, but for which functions compute
     /// only [H3]: that needs the mod checked, a check that stops before lowering.
     /// A mod with an error says no function computes only.
+    /// Whether any of the mod's files could declare something `pub`: without the
+    /// word, its surface is empty, and [`Db::interface`]'s check is not needed.
+    pub fn may_be_public(&self) -> bool {
+        self.files.values().any(|t| t.contains("pub "))
+    }
+
     pub fn interface(&mut self, mod_id: &str) -> Interface {
         self.check_only = true;
         let checked = self.build(mod_id, &ShapeLedger::default());
@@ -956,6 +962,7 @@ impl Db {
             .map(|(key, about)| (key.to_string(), about.to_string()))
             .collect();
         prelude.deps = self.interfaces.keys().cloned().collect();
+        prelude.optional = self.optional_deps.clone();
         // Where the mod and each dependency key what they declare [K1].
         prelude.key_namespaces = self
             .interfaces
@@ -1194,6 +1201,17 @@ impl Db {
             &prelude,
             &mut components,
         );
+        // An optional dependency's names outside `if mod` [X5; crossmod-1 O].
+        for (file, d) in patina_sema::interface::optional_uses(
+            &prelude,
+            &components,
+            &parsed[..own_files]
+                .iter()
+                .map(|(path, _, parse)| (path.as_str(), &parse.tree))
+                .collect::<Vec<_>>(),
+        ) {
+            diagnostics.push(d.in_file(&file));
+        }
         // What a dependency marks `deprecated("…")`, named in the mod's own files
         // [X6; crossmod-1 I].
         for (file, d) in patina_sema::interface::deprecated_uses(

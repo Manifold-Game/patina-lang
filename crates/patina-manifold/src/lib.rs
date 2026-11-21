@@ -1565,8 +1565,18 @@ impl Backend {
         let finds_near = searches.iter().any(|(_, s)| *s != calling::Near::No);
         if !method_calls.is_empty() {
             // A wide thing is called by its lasting form, never by a found handle.
-            let f = glue.trait_host_call_fn(&mut m, finds_near && !wide)?;
+            let f = glue.trait_host_call_fn(&mut m, finds_near && !wide, false)?;
             m.functions.push(f);
+            // A trait's function that can fail answers its failure marked, through
+            // a host call of its own: only a mod that calls one has it [crossmod-1].
+            if thunks.iter().any(|th| {
+                input.prelude.traits[th.t as usize].fns[th.method]
+                    .fails
+                    .is_some()
+            }) {
+                let f = glue.trait_host_call_fn(&mut m, finds_near && !wide, true)?;
+                m.functions.push(f);
+            }
         }
         for th in &thunks {
             let f = if wide {
@@ -2844,6 +2854,10 @@ impl Backend {
                 offer_entries.push((id, f.name.clone()));
                 f
             };
+            // One that can fail answers its failure marked [crossmod-1].
+            if tf.fails.is_some() && !o.comp.is_block() {
+                failing_entries.insert(f.name.clone());
+            }
             m.functions.push(f);
             // What it declares it reads and writes: the parts its entry loads and
             // writes back, when its code stays on its own entity; every part of

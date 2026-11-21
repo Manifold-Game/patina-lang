@@ -234,6 +234,9 @@ pub struct HostPrelude {
     /// The mods it lists as dependencies, by id [X1]. A mod not among them is
     /// unknown here.
     pub deps: Vec<String>,
+    /// Those of `deps` its `mod.toml` marks `optional = true`: their names exist only
+    /// inside `if mod` [X5; crossmod-1 O].
+    pub optional: std::collections::BTreeSet<String>,
     /// Where each type of a dependency comes from: the type's name, and its mod
     /// [X1]. A type of the host's or of the mod being built has no entry.
     pub origins: std::collections::BTreeMap<String, String>,

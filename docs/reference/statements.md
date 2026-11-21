@@ -65,6 +65,11 @@ component Fountain {
 }
 ```
 
+`if mod pumps { … } else { … }` runs its block when the optional dependency `pumps` is
+loaded, and its `else` when it isn't; the dependency's names exist only in the first
+block. It is checked today, and can't run until the engine says whether a mod is loaded
+([Mods and dependencies](mods.md#dependencies)).
+
 ## `match`
 
 `match value { arms }` runs the first arm whose pattern fits. An arm is

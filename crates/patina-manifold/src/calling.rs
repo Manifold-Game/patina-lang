@@ -41,6 +41,10 @@ pub const FIND: &str = "patina.query.find";
 /// `host_call(handle, component, method, args, len) -> (bytes, len)`: a call
 /// through a trait that another mod answers.
 pub const HOST_CALL: &str = "patina.trait.host_call";
+/// [`HOST_CALL`] for a trait's function that can fail: a `failed` answer is the
+/// callee's error's bytes, its length marked with [`crate::xcalls::FAILED_BIT`]
+/// [crossmod-1]. Only a mod that calls one has it.
+pub const HOST_CALL_FAILING: &str = "patina.trait.host_call_failing";
 /// `near(trait, shape, within, x, y, z) -> (list, n)`: every entity and block
 /// cell offering a trait in a sphere, nearest first, as a list of things [E7].
 pub const NEAR: &str = "patina.query.near";
@@ -674,16 +678,25 @@ impl Glue<'_> {
     /// the thing's component's mod offers for `method`, inside this run. What it
     /// refuses fails the run here, with its reason. With `found`, a thing with no
     /// component is one a region search found ([`NEAR`]): `calls.call-on` its
-    /// handle, entity or block alike [E7].
-    pub fn trait_host_call_fn(&self, m: &mut Module, found: bool) -> Result<Function, String> {
+    /// handle, entity or block alike [E7]. With `failing`, [`HOST_CALL_FAILING`].
+    pub fn trait_host_call_fn(
+        &self,
+        m: &mut Module,
+        found: bool,
+        failing: bool,
+    ) -> Result<Function, String> {
         let iface = self.calls_if();
         let (call, sig) = self.import(m, &iface, "call")?;
         let ret = self.types.result_of(&iface, "call")?;
-        let (po, _, _) = self.types.result_payload(&ret)?;
+        let (po, _, err) = self.types.result_payload(&ret)?;
         let target = self.types.param_of(&iface, "call", "target")?;
         let offer = self.types.case(&target, "offer")?;
         let mut b = FnBuilder::new(
-            HOST_CALL,
+            if failing {
+                HOST_CALL_FAILING
+            } else {
+                HOST_CALL
+            },
             vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
             vec![ValTy::I32, ValTy::I32],
         );
@@ -735,6 +748,20 @@ impl Glue<'_> {
         } else {
             b.emit(call);
         }
+        // A failing function's `failed` is its answer, not a refusal: the answer's
+        // error tag is let go before the refusal reads it, and kept here.
+        let answered = if failing {
+            let err = err.as_ref().ok_or("calls.call has no error type")?;
+            let k = self.types.case(err, "failed")?;
+            let is_err = b.load(MemTy::U8, l(rp), 0);
+            let case = b.load(MemTy::U8, l(rp), po);
+            let is_failed = b.bin32(BinOp::Eq, l(case), i32c(k as i32));
+            let answered = b.bin32(BinOp::And, l(is_err), l(is_failed));
+            b.if_(l(answered), |b| b.store(MemTy::U8, l(rp), 0, i32c(0)));
+            Some(answered)
+        } else {
+            None
+        };
         self.refuse_saying(
             &mut b,
             m,
@@ -747,8 +774,33 @@ impl Glue<'_> {
                 ("unavailable", "it can't be called"),
             ],
         )?;
-        let bytes = b.load(MemTy::I32, l(rp), po);
-        let len = b.load(MemTy::I32, l(rp), po + 4);
+        let Some(answered) = answered else {
+            let bytes = b.load(MemTy::I32, l(rp), po);
+            let len = b.load(MemTy::I32, l(rp), po + 4);
+            b.ret(vec![l(bytes), l(len)]);
+            return Ok(b.finish());
+        };
+        // `failed`: the callee's error's bytes, marked.
+        let vp = self
+            .types
+            .variant_payload(&err.ok_or("calls.call has no error type")?)?;
+        let (bytes, len) = (b.local(ValTy::I32), b.local(ValTy::I32));
+        b.if_else(
+            l(answered),
+            |b| {
+                let x = b.load(MemTy::I32, l(rp), po + vp);
+                let n = b.load(MemTy::I32, l(rp), po + vp + 4);
+                let marked = b.bin32(BinOp::Or, l(n), i32c(crate::xcalls::FAILED_BIT));
+                b.assign(bytes, Expr::Op(l(x)));
+                b.assign(len, Expr::Op(l(marked)));
+            },
+            |b| {
+                let x = b.load(MemTy::I32, l(rp), po);
+                let n = b.load(MemTy::I32, l(rp), po + 4);
+                b.assign(bytes, Expr::Op(l(x)));
+                b.assign(len, Expr::Op(l(n)));
+            },
+        );
         b.ret(vec![l(bytes), l(len)]);
         Ok(b.finish())
     }
@@ -777,7 +829,7 @@ impl Glue<'_> {
             args.push((*ty, params.len()));
             params.extend(flat(*ty));
         }
-        let results = flat(tf.ret);
+        let results = patina_ir::lower::flat_result(tf.ret, tf.fails);
         let mut b = FnBuilder::new(
             patina_ir::trait_entry(&name),
             params.clone(),
@@ -830,7 +882,11 @@ impl Glue<'_> {
         }
         let len = b.bin32(BinOp::Sub, l(q), l(buf));
         let r = b.call_fn(
-            HOST_CALL,
+            if tf.fails.is_some() {
+                HOST_CALL_FAILING
+            } else {
+                HOST_CALL
+            },
             vec![
                 l(handle),
                 l(component),
@@ -841,8 +897,13 @@ impl Glue<'_> {
             &[ValTy::I32, ValTy::I32],
         );
         let p = b.set(ValTy::I32, Expr::Op(l(r[0])));
+        // The length only for a function that can fail: any other keeps its bytes.
+        let n = match tf.fails {
+            Some(_) => b.set(ValTy::I32, Expr::Op(l(r[1]))),
+            None => p,
+        };
         let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
-        wire::decode(&mut b, tf.ret, &outs, &mut 0, p);
+        crate::xcalls::decode_answer(&mut b, tf.ret, tf.fails, p, n, &outs);
         b.ret(outs.into_iter().map(l).collect());
         b.finish()
     }
@@ -1083,7 +1144,7 @@ impl Glue<'_> {
             args.push(*ty);
             params.extend(flat(*ty));
         }
-        let results = flat(tf.ret);
+        let results = patina_ir::lower::flat_result(tf.ret, tf.fails);
         let mut b = FnBuilder::new(
             patina_ir::trait_entry(&name),
             params.clone(),
@@ -1130,6 +1191,12 @@ impl Glue<'_> {
         let y = b.un(UnOp::Wrap, ValTy::I64, l(y64));
         let z = b.un(UnOp::Wrap, ValTy::I64, l(v5));
         let reply_ptr = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        // Its length, read only for a function that can fail (a failure is marked
+        // there, [`crate::xcalls::FAILED_BIT`]); any other keeps its bytes.
+        let reply_len = tf
+            .fails
+            .is_some()
+            .then(|| b.set(ValTy::I32, Expr::Op(i32c(0))));
         let decided = b.set(ValTy::I32, Expr::Op(i32c(0)));
         let mut failed = Ok(());
         // One of the mod's own block types: its function, on the cell.
@@ -1160,6 +1227,9 @@ impl Glue<'_> {
                     &[ValTy::I32, ValTy::I32],
                 );
                 b.assign(reply_ptr, Expr::Op(l(r[0])));
+                if let Some(rl) = reply_len {
+                    b.assign(rl, Expr::Op(l(r[1])));
+                }
                 b.assign(decided, Expr::Op(i32c(1)));
             });
         }
@@ -1188,15 +1258,25 @@ impl Glue<'_> {
                                 &[ValTy::I32, ValTy::I32],
                             );
                             b.assign(reply_ptr, Expr::Op(l(r[0])));
+                            if let Some(rl) = reply_len {
+                                b.assign(rl, Expr::Op(l(r[1])));
+                            }
                         },
                         |b| {
                             let handle = b.call_fn(RESOLVE, vec![l(v2)], &[ValTy::I64])[0];
                             let r = b.call_fn(
-                                HOST_CALL,
+                                if tf.fails.is_some() {
+                                    HOST_CALL_FAILING
+                                } else {
+                                    HOST_CALL
+                                },
                                 vec![l(handle), l(offer), i64c(method_id as i64), l(buf), l(len)],
                                 &[ValTy::I32, ValTy::I32],
                             );
                             b.assign(reply_ptr, Expr::Op(l(r[0])));
+                            if let Some(rl) = reply_len {
+                                b.assign(rl, Expr::Op(l(r[1])));
+                            }
                         },
                     );
                 });
@@ -1212,7 +1292,7 @@ impl Glue<'_> {
         }
         let p = b.set(ValTy::I32, Expr::Op(l(reply_ptr)));
         let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
-        wire::decode(&mut b, tf.ret, &outs, &mut 0, p);
+        crate::xcalls::decode_answer(&mut b, tf.ret, tf.fails, p, reply_len.unwrap_or(p), &outs);
         b.ret(outs.into_iter().map(l).collect());
         Ok(b.finish())
     }

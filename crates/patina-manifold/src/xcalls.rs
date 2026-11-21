@@ -374,34 +374,74 @@ impl Glue<'_> {
         if touch.writes_any(reach) {
             self.flush_touched(&mut b, reach, &touch, ctx);
         }
-        let Some(err) = f.fails else {
-            let reply = crate::offers::reply_bytes(&mut b, f.ret, &r);
-            b.ret(reply.to_vec());
-            return Ok(b.finish());
-        };
-        // A failure answers its error's value, its length marked with
-        // [`FAILED_BIT`]: the host undoes this call alone and hands the caller the
-        // bytes (`failed`) [A2; crossmod-1].
-        let n = flat(f.ret).len();
-        let (out, out_len) = (b.local(ValTy::I32), b.local(ValTy::I32));
-        let ok = b.bin32(BinOp::Eq, l(r[0]), i32c(-1));
-        b.if_else(
-            l(ok),
-            |b| {
-                let reply = crate::offers::reply_bytes(b, f.ret, &r[1..1 + n]);
-                b.assign(out, Expr::Op(reply[0].clone()));
-                b.assign(out_len, Expr::Op(reply[1].clone()));
-            },
-            |b| {
-                let mut vals = vec![r[0]];
-                vals.extend(&r[1 + n..]);
-                let reply = crate::offers::reply_bytes(b, err, &vals);
-                b.assign(out, Expr::Op(reply[0].clone()));
-                let marked = b.bin32(BinOp::Or, reply[1].clone(), i32c(FAILED_BIT));
-                b.assign(out_len, Expr::Op(l(marked)));
-            },
-        );
-        b.ret(vec![l(out), l(out_len)]);
+        let reply = answer_bytes(&mut b, f.ret, f.fails, &r);
+        b.ret(reply.to_vec());
         Ok(b.finish())
     }
+}
+
+/// What a function another mod called gives back, `r` its flat result
+/// ([`flat_result`]), as the bytes of its reply. One that failed answers its error's
+/// value, its length marked with [`FAILED_BIT`]: the host undoes that call alone and
+/// hands the caller the bytes (`failed`) [A2; crossmod-1].
+pub(crate) fn answer_bytes(
+    b: &mut FnBuilder,
+    ret: patina_sema::Ty,
+    fails: Option<patina_sema::Ty>,
+    r: &[Local],
+) -> [Operand; 2] {
+    let Some(err) = fails else {
+        return crate::offers::reply_bytes(b, ret, r);
+    };
+    let n = flat(ret).len();
+    let (out, out_len) = (b.local(ValTy::I32), b.local(ValTy::I32));
+    let ok = b.bin32(BinOp::Eq, l(r[0]), i32c(-1));
+    b.if_else(
+        l(ok),
+        |b| {
+            let reply = crate::offers::reply_bytes(b, ret, &r[1..1 + n]);
+            b.assign(out, Expr::Op(reply[0].clone()));
+            b.assign(out_len, Expr::Op(reply[1].clone()));
+        },
+        |b| {
+            let mut vals = vec![r[0]];
+            vals.extend(&r[1 + n..]);
+            let reply = crate::offers::reply_bytes(b, err, &vals);
+            b.assign(out, Expr::Op(reply[0].clone()));
+            let marked = b.bin32(BinOp::Or, reply[1].clone(), i32c(FAILED_BIT));
+            b.assign(out_len, Expr::Op(l(marked)));
+        },
+    );
+    [l(out), l(out_len)]
+}
+
+/// The answer of a call through the host, `bytes` and `len`, read into `outs` (the
+/// call's flat result, [`flat_result`]): for a function that can fail, `len` marked
+/// with [`FAILED_BIT`] carries its error's value, else its success [crossmod-1].
+pub(crate) fn decode_answer(
+    b: &mut FnBuilder,
+    ret: patina_sema::Ty,
+    fails: Option<patina_sema::Ty>,
+    bytes: Local,
+    len: Local,
+    outs: &[Local],
+) {
+    let Some(err) = fails else {
+        wire::decode(b, ret, outs, &mut 0, bytes);
+        return;
+    };
+    let n = flat(ret).len();
+    let failed = b.bin32(BinOp::LtS, l(len), i32c(0));
+    b.if_else(
+        l(failed),
+        |b| {
+            let mut err_outs = vec![outs[0]];
+            err_outs.extend(&outs[1 + n..]);
+            wire::decode(b, err, &err_outs, &mut 0, bytes);
+        },
+        |b| {
+            b.assign(outs[0], Expr::Op(i32c(-1)));
+            wire::decode(b, ret, &outs[1..1 + n], &mut 0, bytes);
+        },
+    );
 }

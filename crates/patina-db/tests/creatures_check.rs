@@ -1171,7 +1171,7 @@ fn a_surface_lists_its_pub_functions_and_which_compute_only() {
             "pub component Herd {
     pub fn flee_score(drop: ItemDrop) -> float // computes only
     pub fn stir(drop: ItemDrop) -> float
-    pub fn graze(drop: Entity) -> Outcome
+    pub fn graze(drop: Entity) -> Outcome // waits
     pub fn calm() -> bool // computes only
 }"
         ),

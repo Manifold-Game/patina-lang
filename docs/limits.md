@@ -16,8 +16,11 @@ Each is an error today, with the code it gives.
 
 - **Declarations:** `import` (renaming a dependency's name), type aliases
   (`type Critter = Entity with Health`), an item kind's behaviour
-  (`item Name { … }`), optional dependencies with `if mod name { … }`,
-  and functions or constants outside a component. None of them parses (P0101).
+  (`item Name { … }`), and functions or constants outside a component. None of them
+  parses (P0101).
+- **`if mod name { … }`** parses and is checked against the optional dependency's surface
+  (its names exist only inside, P0621), and the build stops at it (P0624) until the engine
+  can say whether a mod is loaded (crossmod-1's E2).
 - **`pub var`'s opt-out inside its mod** isn't built: another component of the mod still
   can't change it, only its own component does. (Other mods read a `pub var`: see
   "Mods working together".)
@@ -40,8 +43,8 @@ Each is an error today, with the code it gives.
   `{…}` in a setting's value isn't filled in (P0479).
 - **A name two dependencies share** is in scope from neither (P0609); naming which one
   (`beltworks.Conveyor`) isn't built.
-- **A trait function that `fails`** is offered by a struct only; a component offering one
-  is refused (P0439).
+- **A trait function that `fails`** is offered by a struct or a component (its failure
+  crosses as its error's value, crossmod-1); a block type offering one is refused (P0439).
 - **A block's `needs` of a component that hears events, has settings, raises events or
   waits**, or holds an optional, a struct, a map, an asset or a place, is refused
   (P0456): the component a block needs keeps plain vars on its cell (blocks-1b).

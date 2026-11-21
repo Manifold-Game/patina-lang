@@ -210,3 +210,38 @@ fn x6_deprecated_without_its_closing_paren_is_an_error() {
         "deprecated(\"why\" pub enum Short { empty }\n"
     );
 }
+
+/// crossmod-1 O (X5): `if mod name { … } else { … }` is an `if` whose condition is a
+/// dependency; `mod` is a name anywhere else.
+#[test]
+fn x5_if_mod_is_an_if_on_a_dependency() {
+    let p = clean(
+        "component C {
+    var mod = 0
+
+    on use() {
+        if mod pumps {
+            mod += 1
+        } else {
+            mod = 2
+        }
+        if mod > 1 {
+            mod = 0
+        }
+    }
+}
+",
+    );
+    let ifs: Vec<_> = p
+        .tree
+        .descendants()
+        .into_iter()
+        .filter_map(ast::IfStmt::cast)
+        .collect();
+    assert_eq!(ifs.len(), 2);
+    assert_eq!(ifs[0].if_mod().map(|t| t.text.as_str()), Some("pumps"));
+    assert!(ifs[0].cond().is_none());
+    assert!(ifs[0].else_branch().is_some());
+    assert_eq!(ifs[1].if_mod(), None);
+    assert!(ifs[1].cond().is_some());
+}

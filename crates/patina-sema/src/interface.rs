@@ -66,7 +66,38 @@ pub struct Interface {
     pub namespace: Option<String>,
 }
 
+/// The custom section a built component carries its mod's surface in, so a dependent
+/// builds against the component when the folder has no scripts [X6; crossmod-1 P].
+pub const SECTION: &str = "patina:interface";
+
+/// The first line of [`SECTION`]'s text, then the namespace (`-` for none).
+const SECTION_HEADER: &str = "patina-interface 1";
+
 impl Interface {
+    /// This surface as [`SECTION`] holds it: a header with its namespace, then the
+    /// text.
+    pub fn to_section(&self) -> Vec<u8> {
+        format!(
+            "{SECTION_HEADER} {}\n{}",
+            self.namespace.as_deref().unwrap_or("-"),
+            self.text
+        )
+        .into_bytes()
+    }
+
+    /// The surface of `module` from what [`SECTION`] holds; `None` for a section of
+    /// another version.
+    pub fn from_section(module: &str, data: &[u8]) -> Option<Interface> {
+        let text = std::str::from_utf8(data).ok()?;
+        let (head, rest) = text.split_once('\n')?;
+        let namespace = head.strip_prefix(SECTION_HEADER)?.trim();
+        Some(Interface {
+            module: module.to_string(),
+            text: rest.to_string(),
+            namespace: (namespace != "-").then(|| namespace.to_string()),
+        })
+    }
+
     /// The surface of a mod that declares nothing `pub` (a data pack, say).
     pub fn empty(module: &str) -> Interface {
         Interface {
@@ -365,6 +396,108 @@ pub fn deprecated_uses(
                     crate::check::deprecated_use(t.range, &t.text, &module, why),
                 ));
             }
+        });
+    }
+    out
+}
+
+/// P0621 where a mod's own files name a type or component of an optional dependency
+/// outside an `if mod` block for it [X5; crossmod-1 O]: when the mod isn't loaded the
+/// name is nothing. A component's `needs` of one is outside every block. A name the
+/// mod declares itself is its own.
+pub fn optional_uses(
+    prelude: &crate::prelude::HostPrelude,
+    components: &[crate::items::ComponentSig],
+    files: &[(&str, &SyntaxNode)],
+) -> Vec<(String, crate::Diagnostic)> {
+    let mut out = Vec::new();
+    if prelude.optional.is_empty() {
+        return out;
+    }
+    let same = |a: &str, b: &str| a == b || a.replace('-', "_") == b.replace('-', "_");
+    // Whose optional dependency's a name is.
+    let module_of = |name: &str| -> Option<String> {
+        prelude
+            .origins
+            .get(name)
+            .cloned()
+            .or_else(|| {
+                components
+                    .iter()
+                    .find(|c| c.is_component() && c.name == name)
+                    .and_then(|c| c.foreign.clone())
+            })
+            .filter(|m| prelude.optional.contains(m))
+    };
+    fn walk<'a>(
+        node: &'a SyntaxNode,
+        inside: bool,
+        scope: &mut Vec<String>,
+        f: &mut dyn FnMut(&'a SyntaxToken, bool, &[String]),
+    ) {
+        use patina_syntax::{SyntaxElement as E, SyntaxKind as K};
+        let inside = inside || node.kind == K::Name;
+        // `if mod x { … }`: its block, and nothing after it, is x's.
+        let opened = (node.kind == K::IfStmt)
+            .then(|| ast::IfStmt::cast(node).and_then(|i| i.if_mod()))
+            .flatten()
+            .map(|t| t.text.clone());
+        let mut block_seen = false;
+        for child in &node.children {
+            match child {
+                E::Node(n) => {
+                    let opens = opened.is_some() && n.kind == K::Block && !block_seen;
+                    if n.kind == K::Block {
+                        block_seen = true;
+                    }
+                    if opens {
+                        scope.push(opened.clone().unwrap_or_default());
+                    }
+                    walk(n, inside, scope, f);
+                    if opens {
+                        scope.pop();
+                    }
+                }
+                E::Token(t) if t.kind == K::Ident && node.kind != K::IfMod => f(t, inside, scope),
+                E::Token(_) => {}
+            }
+        }
+    }
+    let mut own = BTreeSet::new();
+    for (_, tree) in files {
+        walk(tree, false, &mut Vec::new(), &mut |t, declared, _| {
+            if declared {
+                own.insert(t.text.clone());
+            }
+        });
+    }
+    for (file, tree) in files {
+        walk(tree, false, &mut Vec::new(), &mut |t, declared, scope| {
+            if declared || own.contains(&t.text) {
+                return;
+            }
+            let Some(module) = module_of(&t.text) else {
+                return;
+            };
+            if scope.iter().any(|s| same(s, &module)) {
+                return;
+            }
+            out.push((
+                file.to_string(),
+                crate::Diagnostic::error(
+                    "P0621",
+                    t.range,
+                    format!(
+                        "`{}` is `{module}`'s, an optional dependency: it exists only inside `if mod {}`",
+                        t.text,
+                        module.replace('-', "_")
+                    ),
+                )
+                .help(format!(
+                    "use it inside `if mod {} {{ … }}`, which runs when `{module}` is loaded",
+                    module.replace('-', "_")
+                )),
+            ));
         });
     }
     out

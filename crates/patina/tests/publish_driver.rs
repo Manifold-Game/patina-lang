@@ -299,8 +299,7 @@ fn x6_a_release_whose_version_understates_its_change_is_refused() {
     let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
     disk.put(
         "mod/scripts/tally.pta",
-        "pub component Tally {\n    var n = 0\n\n    pub fn count() -> int {\n        return n\n    }\n}\n"
-            .to_string(),
+        "pub component Tally {\n    var n = 0\n\n    pub fn count() -> int {\n        return n\n    }\n}\n",
     );
     let packer = FakePacker::new(&disk, &backend);
     let p = s.publish(&packer).unwrap();

@@ -379,6 +379,7 @@ impl Glue<'_> {
     /// an upgrade [O5], a predicted handler [P2], a motion's step [P4], or a
     /// function one of the mod's components offers for a trait, which the host
     /// runs for another mod's call [X3].
+    #[allow(clippy::too_many_arguments)]
     pub fn calls_export(
         &self,
         m: &mut Module,

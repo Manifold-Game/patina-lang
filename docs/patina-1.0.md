@@ -234,6 +234,8 @@ delegation") aren't in the 91.
   entry loads no frame, `self` reaches the component through the host); the e2e is
   `e2e/manifold/tests/crossmod.rs`. Clashing offers: engine ask E5.
 - [ ] Optional dependencies and `if mod beltworks { … }` (X5, dec:1411-1416). FL C15, s8 §10.
+  crossmod-1: the compiler half is built (parse, format, the names scoped to the block,
+  P0621-P0624); running it waits on engine ask E2.
 - [ ] Cross-mod calls that fail or wait, or carry lists, maps, text, optionals or traits;
   a dependency's component in `needs`; reading its `pub var`s (X4). FL C14, lim:249-254.
   base-lib-1 `13a946d`, `3321634` (batch H): a dependency's `pub` component in `needs`,
@@ -252,6 +254,11 @@ delegation") aren't in the 91.
   the engine's data registry, which owns keys (spec decision).
 - [ ] Building against a published package instead of the dependency's source; a joint
   swap of a provider and its dependents at reload (X6, dec:1424-1432, 1489-1493). FL C15.
+  crossmod-1: a component built to ship carries its surface (`patina:interface`, only for
+  a mod with a `pub` surface), and a folder with `mod.toml` and the component is built
+  against. Reading
+  a `.mod` waits on Q1 (a zip reader is a new dependency); the joint swap is the engine's
+  and built.
 - [x] A handler of another mod's `pub event` checked against `[deps]` (dec:49-54):
   recorded, not built. crossmod-1: built by construction: a handler names another mod's
   event only through `needs` on its component, which only a `[deps]` surface gives

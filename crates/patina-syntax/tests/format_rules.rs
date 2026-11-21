@@ -818,3 +818,14 @@ fn x6_deprecated_keeps_its_line_and_its_place() {
         "deprecated(\"why\") pub enum Short { empty }\n",
     );
 }
+
+#[test]
+fn x5_if_mod_formats_as_an_if() {
+    same(&in_handler(
+        "if mod pumps {\n    uses += 1\n} else {\n    uses = 0\n}",
+    ));
+    fmt(
+        &in_handler("if   mod  pumps{\n    uses += 1\n}"),
+        &in_handler("if mod pumps {\n    uses += 1\n}"),
+    );
+}

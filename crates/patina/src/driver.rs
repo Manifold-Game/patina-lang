@@ -167,6 +167,22 @@ pub fn namespace_of_mod_toml(text: &str) -> Option<String> {
     None
 }
 
+/// The `pub` surface the component in `dir` carries, when it carries one
+/// ([`patina_sema::interface::SECTION`]) [X6; crossmod-1 P].
+fn carried_surface(
+    reads: &Reads<'_>,
+    dir: &Path,
+    toml: &str,
+    id: &str,
+) -> Option<patina_sema::Interface> {
+    let wasm = package_of_mod_toml(toml)
+        .1
+        .unwrap_or_else(|| format!("{}.component.wasm", id.replace('-', "_")));
+    let bytes = reads.bytes(&dir.join(&wasm)).ok()??;
+    let data = patina_manifold::package::custom_section(&bytes, patina_sema::interface::SECTION)?;
+    patina_sema::Interface::from_section(id, &data)
+}
+
 /// `[package]`'s `version` from a `mod.toml`'s text, when it names one.
 pub fn version_of_mod_toml(text: &str) -> Option<String> {
     package_value(text, "version")
@@ -798,6 +814,15 @@ impl Session {
             if id == self.m.id || !self.deps.contains(&id) {
                 continue;
             }
+            // A built dependency with no scripts: its surface is the one its
+            // component carries [X6; crossmod-1 P]. A folder with neither (a data
+            // pack) is read as before, its namespace with it [K1].
+            if reads.walk(&dir.join("scripts"), ".pta").is_empty()
+                && let Some(surface) = carried_surface(reads, dir, &toml, &id)
+            {
+                surfaces.insert(id.clone(), surface);
+                continue;
+            }
             // The dependency, checked as a mod of its own; it sees the other
             // folders given, but never itself or this mod, so a loop of
             // dependencies ends.
@@ -984,7 +1009,11 @@ impl Session {
     /// ([`with_extends`]), then the component. In that order the engine's watch
     /// (which follows the component) never reads a component whose summary or
     /// manifest is not there yet. The shape ledger is a publish's to write (D09).
-    fn write_package(&self, linked: &patina_manifold::Linked) -> Result<(), String> {
+    fn write_package(
+        &self,
+        linked: &patina_manifold::Linked,
+        surface: Option<&patina_sema::Interface>,
+    ) -> Result<(), String> {
         // Data the scripts declare (`pub amount Coins` is an amount kind).
         for (rel, text) in &linked.data_files {
             self.write(&self.m.dir.join(rel), text.as_bytes())?;
@@ -1001,18 +1030,31 @@ impl Session {
             .and_then(|b| String::from_utf8(b).ok())
             .ok_or_else(|| format!("{}: could not be read again", manifest.display()))?;
         self.write(&manifest, with_extends(&text, &linked.extends).as_bytes())?;
-        self.write(&self.component_path(), &self.packaged(linked)?)
+        self.write(&self.component_path(), &self.packaged(linked, surface)?)
     }
 
     /// The component as this session writes it: as built, or without its names
-    /// when it is to be shipped.
-    fn packaged(&self, linked: &patina_manifold::Linked) -> Result<Vec<u8>, String> {
-        if self.ship {
+    /// when it is to be shipped; with the mod's `pub` surface, when it has one
+    /// ([`patina_sema::interface::SECTION`]).
+    fn packaged(
+        &self,
+        linked: &patina_manifold::Linked,
+        surface: Option<&patina_sema::Interface>,
+    ) -> Result<Vec<u8>, String> {
+        let component = if self.ship {
             patina_manifold::ship::without_names(&linked.component)
-                .map_err(|e| format!("the built component could not be read back: {e}"))
+                .map_err(|e| format!("the built component could not be read back: {e}"))?
         } else {
-            Ok(linked.component.clone())
-        }
+            linked.component.clone()
+        };
+        Ok(match surface {
+            Some(s) => patina_manifold::package::with_custom_section(
+                component,
+                patina_sema::interface::SECTION,
+                &s.to_section(),
+            ),
+            None => component,
+        })
     }
 
     /// The delivery archive `patina publish` gives: `<id>.mod` beside `mod.toml`, where
@@ -1370,11 +1412,20 @@ impl Session {
             out.pir = Some(pir);
         }
         self.recorded = Some(build.ledger.clone());
+        // A shipped component carries the mod's surface, for a dependent built
+        // against the package alone [X6; crossmod-1 P]. A development build is the
+        // game's, beside its scripts, and keeps its bytes.
+        let surface = if self.ship && self.db.may_be_public() {
+            Some(self.db.interface(&self.m.id))
+        } else {
+            None
+        };
+        let surface = surface.filter(|s| !s.text.trim().is_empty());
         // A contract mod has no code to load: its surface is what dependents read,
         // from its scripts [X2; crossmod-1].
         if write
             && !self.contract
-            && let Err(e) = self.write_package(linked)
+            && let Err(e) = self.write_package(linked, surface.as_ref())
         {
             // The game did not get this build: the next save is compared with the
             // one it has.
@@ -1383,7 +1434,7 @@ impl Session {
         }
         let s = build.stats;
         out.built = true;
-        let component = self.packaged(linked)?;
+        let component = self.packaged(linked, surface.as_ref())?;
         let size = component.len();
         out.component = Some(component);
         out.summary = format!(

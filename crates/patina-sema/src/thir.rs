@@ -376,6 +376,9 @@ pub enum ExprKind {
         method: usize,
         name: String,
         args: Vec<Expr>,
+        /// What it fails with, when the trait's function can fail and the thing is
+        /// another entity's (its failure crosses as its error's value; crossmod-1).
+        fails: Option<Ty>,
     },
     /// The entity a thing is on: `thing.entity` [X3].
     ThingEntity(Box<Expr>),
@@ -1181,12 +1184,14 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             method,
             name,
             args,
+            fails,
         } => K::TraitCall {
             thing: thing.clone(),
             trait_id: *trait_id,
             method: *method,
             name: name.clone(),
             args: args.clone(),
+            fails: *fails,
         },
         _ => unreachable!("not one of these"),
     }

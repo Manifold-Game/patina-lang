@@ -28,6 +28,12 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
   doesn't list declares is an error where it is named.
 - A `match` on another mod's enum always needs `else`, so adding a case to a `pub enum` is
   a compatible change.
+- A dependency marked `optional = true` (`pumps = { version = "^0.1", optional = true }`)
+  may be missing. Its names exist only inside `if mod pumps { … } else { … }`, whose block
+  runs when it is loaded (P0621); a component can't `needs` one of its components. The
+  block is checked against its surface, but whether the mod is loaded is the engine's to
+  say, which it doesn't yet, so the build stops at `if mod` (P0624). Naming a required
+  dependency there is a warning, since its block always runs (P0623).
 
 ## What crosses between mods
 
@@ -154,6 +160,10 @@ and event values. A trait's identity comes from its source (its mod, its name an
 shape of its functions), never a position, so mods built separately agree on it, and a mod
 built against another shape of a trait is never called with values it can't read.
 
+A component built to ship (`patina build --ship`, `patina publish`) carries the interface
+(its `patina:interface` section), so a dependency given as a folder with its `mod.toml`
+and that component, and no `scripts/`, is built against as its scripts would be. Building against a `.mod` archive isn't built yet.
+
 `patina publish` grades each release's interface against the last release's, which it
 keeps in `.patina/interface.pta` with the version it went out as:
 
@@ -185,7 +195,7 @@ pub component Bank {
 }
 ```
 
-**Not built yet:** `import`, to rename a dependency's name; optional dependencies and
-`if mod name { … }`; `deprecated("…")` on a struct's field or a trait's function;
+**Not built yet:** `import`, to rename a dependency's name; running an `if mod` block,
+which waits for the engine; `deprecated("…")` on a struct's field or a trait's function;
 aliases for renamed data keys, which the engine's data registry keeps; hearing a trait's
 events from a mod this one doesn't depend on, which waits for the engine. Still open: letting a `pub fn` limit which mods may call it.

@@ -1676,7 +1676,9 @@ impl Cx<'_> {
                     {
                         ends = true
                     }
-                    ExprKind::RemoteCall { fails, .. } if fails.is_some() || !vars.is_empty() => {
+                    ExprKind::RemoteCall { fails, .. } | ExprKind::TraitCall { fails, .. }
+                        if fails.is_some() || !vars.is_empty() =>
+                    {
                         ends = true
                     }
                     ExprKind::TraitCall { .. } | ExprKind::Start { .. } if !vars.is_empty() => {
@@ -2283,6 +2285,9 @@ impl Cx<'_> {
         if let Some((name, value)) = i.let_binding() {
             return self.if_let_stmt(i, name, value, range);
         }
+        if let Some(m) = i.if_mod() {
+            return self.if_mod_stmt(i, m, range);
+        }
         let cond = match i.cond() {
             Some(c) => self.expr(c, Some(Ty::Bool)),
             None => error_expr(range),
@@ -2292,6 +2297,68 @@ impl Cx<'_> {
         let otherwise = self.else_stmts(i.else_branch());
         Stmt::If {
             cond,
+            then,
+            otherwise,
+            range,
+        }
+    }
+
+    /// `if mod beltworks { … } else { … }` [X5; crossmod-1 O]: its block uses the
+    /// optional dependency's names, which exist nowhere else
+    /// ([`crate::interface::optional_uses`]). Whether the mod is loaded is the
+    /// engine's to say, which it can't yet (crossmod-1's E2): the blocks are checked
+    /// and the build stops at the `if mod` (P0624). A required dependency is always
+    /// there: its block always runs (P0623).
+    fn if_mod_stmt(&mut self, i: ast::IfStmt<'_>, m: &SyntaxToken, range: TextRange) -> Stmt {
+        let prelude = self.cx.prelude;
+        let dep = prelude
+            .deps
+            .iter()
+            .find(|d| **d == m.text || d.replace('-', "_") == m.text)
+            .cloned();
+        let always = match dep {
+            None => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0622",
+                        m.range,
+                        format!("`{}` isn't a dependency of this mod", m.text),
+                    )
+                    .help("`if mod` names an optional dependency: list it under `[deps]` in `mod.toml` with `optional = true`")
+                }));
+                false
+            }
+            Some(d) if !prelude.optional.contains(&d) => {
+                self.report(diag(|| {
+                    Diagnostic::warning(
+                        "P0623",
+                        m.range,
+                        format!("`{d}` is a required dependency, so it is always loaded and the block always runs"),
+                    )
+                    .help(format!("mark it `optional = true` under `[deps]`, or take the block out of `if mod {}`", m.text))
+                }));
+                true
+            }
+            Some(d) => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0624",
+                        m.range,
+                        format!("whether `{d}` is loaded can't be asked in this compiler yet, so `if mod` can't run"),
+                    )
+                    .help("the engine doesn't say yet whether a mod is loaded: until it does, depend on the mod without `optional`")
+                }));
+                false
+            }
+        };
+        let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
+        let otherwise = self.else_stmts(i.else_branch());
+        Stmt::If {
+            cond: Expr {
+                kind: ExprKind::Bool(always),
+                ty: Ty::Bool,
+                range: m.range,
+            },
             then,
             otherwise,
             range,
@@ -4003,7 +4070,9 @@ impl Cx<'_> {
     /// asking it for more than it holds ends the run at the line (Q1).
     fn fails_of(&self, e: &Expr) -> Option<Ty> {
         match &e.kind {
-            ExprKind::Call { fails, .. } | ExprKind::RemoteCall { fails, .. } => *fails,
+            ExprKind::Call { fails, .. }
+            | ExprKind::RemoteCall { fails, .. }
+            | ExprKind::TraitCall { fails, .. } => *fails,
             ExprKind::HostCall { binding, .. } => {
                 self.cx.prelude.binding(*binding).and_then(|m| m.fails)
             }
@@ -5554,7 +5623,7 @@ impl Cx<'_> {
                 self.rung13_member(m, n, receiver, call, range)
             }
             // Each in a function of its own (call K).
-            MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range),
+            MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range, how),
             MemberOf::ThingEntity => thing_entity(receiver, range),
             MemberOf::OfThingEntity(member) => {
                 self.of_thing_entity(receiver, member, n, call, range)
@@ -5684,22 +5753,31 @@ impl Cx<'_> {
         mi: usize,
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
+        how: How,
     ) -> Expr {
         let tr = &self.cx.prelude.traits[t as usize];
         let f = tr.fns[mi].clone();
         let name = format!("{}.{}", tr.name, f.name);
         let args = self.args(&f.name, &f.params, call.unwrap_or(&[]), range);
-        Expr {
+        // On a thing, a failure crosses as its error's value (crossmod-1), and is
+        // handled as a mod's own call's is (P0703).
+        let fails = f.fails.filter(|_| matches!(thing.ty, Ty::Thing(_)));
+        let e = Expr {
             kind: ExprKind::TraitCall {
                 thing,
                 trait_id: t,
                 method: mi,
                 name,
                 args,
+                fails,
             },
             ty: f.ret,
             range,
+        };
+        if fails.is_some() && !how.handled {
+            self.unhandled(&e, &f.name);
         }
+        e
     }
 
     /// `world.all(What)`, `world.all(What, within: distance, of: place)`: what is

@@ -70,7 +70,7 @@ pub fn shape(prelude: &HostPrelude, t: u16) -> String {
 }
 
 fn signature_text(prelude: &HostPrelude, f: &patina_sema::prelude::TraitFn) -> String {
-    format!(
+    let mut text = format!(
         "fn {}({})->{}",
         f.name,
         f.params
@@ -79,7 +79,14 @@ fn signature_text(prelude: &HostPrelude, f: &patina_sema::prelude::TraitFn) -> S
             .collect::<Vec<_>>()
             .join(","),
         wire::spell(f.ret, prelude)
-    )
+    );
+    // What it fails with, only when it can: a caller built against another error,
+    // or none, reads a failure's bytes wrong, so the two must disagree [crossmod-1].
+    // A function that can't fail keeps the text, and every shape its bytes.
+    if let Some(e) = f.fails {
+        text.push_str(&format!(" fails {}", wire::spell(e, prelude)));
+    }
+    text
 }
 
 /// What a function's `FunctionDecl.signature` is: a hash of what it takes and
@@ -264,13 +271,13 @@ impl Glue<'_> {
             wire::decode(&mut b, *ty, &outs, &mut k, p);
             call_args.extend(outs.into_iter().map(l));
         }
-        let results = flat(tf.ret);
+        let results = patina_ir::lower::flat_result(tf.ret, tf.fails);
         let r = b.call_fn(&o.func.qualified, call_args, &results);
         // A function that changes nothing has nothing to write back.
         if touch.writes_any(&o.reach) {
             self.flush_touched(&mut b, &o.reach, &touch, ctx);
         }
-        let reply = reply_bytes(&mut b, tf.ret, &r);
+        let reply = crate::xcalls::answer_bytes(&mut b, tf.ret, tf.fails, &r);
         b.ret(reply.to_vec());
         Ok(b.finish())
     }
@@ -307,8 +314,9 @@ impl Glue<'_> {
             wire::decode(&mut b, *ty, &outs, &mut k, p);
             call_args.extend(outs.into_iter().map(l));
         }
-        let r = b.call_fn(&o.func.qualified, call_args, &flat(tf.ret));
-        let reply = reply_bytes(&mut b, tf.ret, &r);
+        let results = patina_ir::lower::flat_result(tf.ret, tf.fails);
+        let r = b.call_fn(&o.func.qualified, call_args, &results);
+        let reply = crate::xcalls::answer_bytes(&mut b, tf.ret, tf.fails, &r);
         b.ret(reply.to_vec());
         Ok(b.finish())
     }
