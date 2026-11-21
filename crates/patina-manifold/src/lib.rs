@@ -1231,6 +1231,7 @@ impl Backend {
                     patina_ir::Operand::Data(m.data(short.as_bytes().to_vec())),
                     patina_ir::Operand::I32(short.len() as i32),
                 );
+                // An item's settings come from its kind's own, not a decoded part.
                 let decoder = codec::part_decoder(
                     &glue::decode_name(input.key_ns, &part),
                     fr.component,
@@ -1238,6 +1239,7 @@ impl Backend {
                     &fr.layout,
                     &|ty| self.asset_glue(ty),
                     short,
+                    false,
                 );
                 m.functions.push(decoder);
                 m.functions.push(codec::part_encoder(
@@ -2298,6 +2300,7 @@ impl Backend {
                             c,
                             input.prelude,
                             &self.resolved.asset_registries,
+                    self.text_form(input.key_ns).as_ref(),
                         )?,
                     );
                 }
@@ -2847,7 +2850,7 @@ impl Backend {
             // them, by its base component's key [items-1].
             for run in &item_runs {
                 let c = &input.components[run.component];
-                let mut kinds = 0u32;
+                let mut kinds = 0u64;
                 if run.equipped.is_some() || run.load.is_some() {
                     kinds |= 1 << self.resolved.equipped_bit;
                 }
@@ -2855,14 +2858,13 @@ impl Backend {
                     kinds |= 1 << self.resolved.unequipped_bit;
                 }
                 entity_kinds |= kinds;
-                scope.items.push((
-                    item_kinds::item_parts(c)[0].key(input.key_ns),
-                    u64::from(kinds),
-                ));
+                scope
+                    .items
+                    .push((item_kinds::item_parts(c)[0].key(input.key_ns), kinds));
             }
             handlers.push(HandlerDecl {
                 system: SYSTEM_ENTITY.into(),
-                entity_kinds: u64::from(entity_kinds),
+                entity_kinds,
                 host_kinds,
                 scope: Some(scope),
             });
@@ -3137,6 +3139,7 @@ impl Backend {
                     c,
                     input.prelude,
                     &self.resolved.asset_registries,
+                    self.text_form(input.key_ns).as_ref(),
                 )?,
                 server_only: true,
             });
@@ -3167,6 +3170,7 @@ impl Backend {
                                 c,
                                 input.prelude,
                                 &self.resolved.asset_registries,
+                    self.text_form(input.key_ns).as_ref(),
                             )?
                         } else {
                             Vec::new()
@@ -3465,6 +3469,7 @@ impl Backend {
                     o.comp,
                     input.prelude,
                     &self.resolved.asset_registries,
+                    self.text_form(input.key_ns).as_ref(),
                 )?;
                 let f = glue.item_offer_entry(&mut m, o, input.prelude, &frames, &kind, &defaults)?;
                 item_offer_entries.push((id, f.name.clone()));
