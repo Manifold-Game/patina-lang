@@ -1039,6 +1039,24 @@ pub fn check(
                             .help("Change it inside `server { }`, which runs only on the server."),
                         ));
                     }
+                    // An item's synced var is its stack's state, which the server
+                    // keeps: predicted code changes it inside `server { }` only
+                    // [items-1, R8].
+                    Op::WriteSynced(i) if comp.is_item() && !in_server => {
+                        let v = &comp.vars[i];
+                        out.push(wrap_fix(
+                            Diagnostic::error(
+                                "P0875",
+                                at,
+                                format!(
+                                    "predicted code can't change `{}` here: an item's vars are its stack's, which the server keeps",
+                                    v.name
+                                ),
+                            )
+                            .help("Change it inside `server { }`, which runs only on the server."),
+                        ));
+                    }
+                    Op::WriteSynced(_) if comp.is_item() => {}
                     Op::WriteSynced(i) if in_server => {
                         let v = &comp.vars[i];
                         out.push(

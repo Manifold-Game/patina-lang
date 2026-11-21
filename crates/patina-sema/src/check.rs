@@ -117,6 +117,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         old_ok: false,
         predicted: false,
         in_server: false,
+        handler_fn: false,
         let_bound: Vec::new(),
         stmt_node: TextRange::default(),
         list_loops: Vec::new(),
@@ -209,6 +210,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         BodySyntax::HandlerFn(i, h) => {
             let sig = &comp.fns[i];
             c.kind = BodyKind::Fn;
+            c.handler_fn = true;
             (
                 &sig.params,
                 h.body(),
@@ -475,6 +477,8 @@ struct Cx<'a> {
     let_bound: Vec<LocalId>,
     /// Inside `server { }`.
     in_server: bool,
+    /// A handler whose code waits, checked as the function it runs as [M2].
+    handler_fn: bool,
     /// The statement being checked, its line end and `;` included.
     stmt_node: TextRange,
     /// The loops over a list (`for x in world.all(…)`) or a map (`for k, v in
@@ -3805,10 +3809,6 @@ impl Cx<'_> {
     }
 
     fn start(&mut self, inner: Option<ast::Expr<'_>>, range: TextRange) -> Expr {
-        if self.component.is_item() {
-            self.item_waits(range, "`start`");
-            return error_expr(range);
-        }
         let Some(inner) = inner else {
             return error_expr(range);
         };
@@ -12418,18 +12418,17 @@ impl Cx<'_> {
         binary_of(op, a, b, ty, range)
     }
 
-    /// P0881: an item's code waits or starts a task (stage 2 of items-1). Out of line:
-    /// `start` and `may_wait` sit on the expression path, whose frames the depth tests
-    /// bound.
+    /// P0881: an item's handler waits in its own code [items-1]. Out of line: `may_wait`
+    /// sits on the expression path, whose frames the depth tests bound.
     #[inline(never)]
     fn item_waits(&mut self, at: TextRange, what: &str) {
         self.report(diag(|| {
             Diagnostic::error(
                 "P0881",
                 at,
-                format!("{what}: an item's code doesn't wait or start tasks in this compiler yet"),
+                format!("{what}, and an item's handler doesn't wait in this compiler yet"),
             )
-            .help("a task an item starts belongs to the item, and ends on unequip: not built yet")
+            .help("put the waiting part in a function and `start` it: the task belongs to the item, and ends when it stops being active")
         }));
     }
 
@@ -12438,9 +12437,11 @@ impl Cx<'_> {
     /// which runs as a task; never among a started call's arguments or inside `defer`
     /// [M2, A2, A4, H5, T5].
     fn may_wait(&mut self, at: TextRange, what: &str) {
-        // A task an item's code is, or starts, belongs to the item, and ends when the
-        // item stops being active: not built yet [O6; items-1, stage 3].
-        if self.component.is_item() {
+        // A task an item starts belongs to the item, and ends when the item stops
+        // being active; its handlers' own code doesn't wait yet [O6; items-1].
+        if self.component.is_item()
+            && (self.timer || self.kind == BodyKind::Handler || self.handler_fn)
+        {
             self.item_waits(at, what);
             return;
         }

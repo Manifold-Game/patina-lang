@@ -244,6 +244,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Events.take`, `handled`, `handled_parts` | Every declared handler's events; a block's timer and catch-up cells, each run alone [D06]. |
 | `Inventory.of`, `layout`, `room_for` | `inventory.has`, `count`, `take(slot)`, `has_room_for` [A6]. |
 | `Item.read_state`, `write_state` | An item's vars (`item Lantern { var fuel = … }`): read from the run's stack when it starts, each changed part written back when it ends [O6; items-1]. |
+| `Item.active_with`, `state_of` | The run's item found among its holder's active items: an item task's by its lasting identity, a predicted handler's by the call's ordinal; a predicted handler's synced vars read as the player's machine shows them [O6; items-1]. |
 | `Player.realm` | `player.realm` [O8; rung 13]. |
 | `Player.receive` | `player.receive(stack)`. |
 | `Reaction.server_begin`, `server_end` | `server { }` in predicted code [P2]. |

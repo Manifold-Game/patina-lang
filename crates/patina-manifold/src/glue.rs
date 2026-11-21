@@ -942,6 +942,28 @@ impl<'a> Glue<'a> {
                 Lowering::ItemCount => self.item_count_fn(m),
                 Lowering::ItemKindKey => self.item_kind_fn(m),
                 Lowering::ItemSlot => self.item_slot_fn(m),
+                // The holder's cooldown glue, then the item's over it.
+                Lowering::ItemCooldownReady { func } => {
+                    for f in
+                        self.predicted_host_fns(m, self.pred_global, None, None, Some(func), None)?
+                    {
+                        add(m, f);
+                    }
+                    self.item_cooldown_ready_fn(m)
+                }
+                Lowering::ItemStartCooldown { func, tick_rate } => {
+                    for f in self.predicted_host_fns(
+                        m,
+                        self.pred_global,
+                        None,
+                        None,
+                        None,
+                        Some((func, tick_rate)),
+                    )? {
+                        add(m, f);
+                    }
+                    self.item_start_cooldown_fn(m)
+                }
                 Lowering::BlockAt => {
                     used.fail = true;
                     self.block_at_fn(m)?
@@ -1574,11 +1596,21 @@ impl<'a> Glue<'a> {
                         // `world` carry no values, so the arguments are the place
                         // (and the type), each to its glue [B6, A8].
                         // The run's stack [items-1]: `item` carries no value.
-                        Lowering::ItemCount | Lowering::ItemKindKey | Lowering::ItemSlot => {
+                        Lowering::ItemCount
+                        | Lowering::ItemKindKey
+                        | Lowering::ItemSlot
+                        | Lowering::ItemCooldownReady { .. }
+                        | Lowering::ItemStartCooldown { .. } => {
                             needed.insert(binding);
                             let name = match lowering {
                                 Lowering::ItemCount => crate::item_kinds::ITEM_COUNT,
                                 Lowering::ItemKindKey => crate::item_kinds::ITEM_KIND,
+                                Lowering::ItemCooldownReady { .. } => {
+                                    crate::item_kinds::ITEM_COOLDOWN_READY
+                                }
+                                Lowering::ItemStartCooldown { .. } => {
+                                    crate::item_kinds::ITEM_START_COOLDOWN
+                                }
                                 _ => crate::item_kinds::ITEM_SLOT,
                             };
                             out.push(call(name, args, results));

@@ -512,9 +512,7 @@ impl<'t> Parser<'t> {
                 }
                 // `merge .mean` [items-1] and `was old` [O5], in either order.
                 loop {
-                    if self.at("merge")
-                        && self.peek_at(1).is(".")
-                    {
+                    if self.at("merge") && self.peek_at(1).is(".") {
                         self.bump();
                         self.bump();
                         self.feature("member.merge");

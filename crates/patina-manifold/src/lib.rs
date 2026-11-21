@@ -1035,7 +1035,8 @@ impl Backend {
         }
         // An item's state parts: decoded from its stack's state into its frame, and
         // encoded back, with the same codecs an entity's parts have [items-1].
-        let item_frames: Vec<&Frame<'_>> = frames.iter().filter(|fr| fr.component.is_item()).collect();
+        let item_frames: Vec<&Frame<'_>> =
+            frames.iter().filter(|fr| fr.component.is_item()).collect();
         if item_frames
             .iter()
             .any(|fr| fr.component.vars.iter().any(|_| true))
@@ -1906,7 +1907,37 @@ impl Backend {
                 let f = glue.world_dispatch(&mut m, d, &frames)?;
                 m.functions.push(f);
             }
-            let sys = glue.task_system(&mut m, state, &resumables, &frames, &reaches, &loads)?;
+            // An item's tasks: its parts' starting bytes, for a resume whose item
+            // stopped being active [items-1, I-E5].
+            let mut item_defaults = std::collections::BTreeMap::new();
+            for r in &resumables {
+                let c = &input.components[r.component];
+                if c.is_item() && !item_defaults.contains_key(&r.component) {
+                    if !self.resolved.item_tasks {
+                        return Err(format!(
+                            "this engine keeps no task an item starts (`{}`): its contract lacks `features.item_tasks`",
+                            c.name
+                        ));
+                    }
+                    item_defaults.insert(
+                        r.component,
+                        item_kinds::item_defaults(
+                            c,
+                            input.prelude,
+                            &self.resolved.asset_registries,
+                        )?,
+                    );
+                }
+            }
+            let sys = glue.task_system(
+                &mut m,
+                state,
+                &resumables,
+                &frames,
+                &reaches,
+                &loads,
+                &item_defaults,
+            )?;
             system_fns.push(sys.name.clone());
             m.functions.push(sys);
             systems.push(SystemDecl {
@@ -2434,10 +2465,9 @@ impl Backend {
                     kinds |= 1 << self.resolved.unequipped_bit;
                 }
                 entity_kinds |= kinds;
-                scope.items.push((
-                    item_kinds::item_parts(c)[0].key(input.key_ns),
-                    kinds,
-                ));
+                scope
+                    .items
+                    .push((item_kinds::item_parts(c)[0].key(input.key_ns), kinds));
             }
             handlers.push(HandlerDecl {
                 system: SYSTEM_ENTITY.into(),
@@ -2565,9 +2595,16 @@ impl Backend {
         // hears }`. The handler then runs as any event's does, a tick later, in
         // the handler system; on the presser's machine the relay does nothing.
         let mut relays: Vec<(usize, usize, patina_sema::items::HandlerSig)> = Vec::new();
+        // An item's plain press runs in its reaction instead, for the stack it names
+        // (below) [items-1, R8].
+        let mut item_presses: Vec<(usize, usize)> = Vec::new();
         for (ci, c) in input.components.iter().enumerate() {
             for (hi, h) in c.handlers.iter().enumerate() {
                 if !self.server_press(h) || !labels.contains_key(&(ci, BodyRef::Handler(hi))) {
+                    continue;
+                }
+                if c.is_item() {
+                    item_presses.push((ci, hi));
                     continue;
                 }
                 let mut sig = h.clone();
@@ -2675,6 +2712,24 @@ impl Backend {
                 sig,
                 // It reads and changes nothing of the body's.
                 reach: Vec::new(),
+                item_defaults: Vec::new(),
+                server_only: false,
+            });
+        }
+        for &(ci, hi) in &item_presses {
+            let c = &input.components[ci];
+            preds.push(predicted::Handler {
+                component: ci,
+                index: hi,
+                comp: c,
+                sig: &c.handlers[hi],
+                reach: Vec::new(),
+                item_defaults: item_kinds::item_defaults(
+                    c,
+                    input.prelude,
+                    &self.resolved.asset_registries,
+                )?,
+                server_only: true,
             });
         }
         for (ci, c) in input.components.iter().enumerate() {
@@ -2692,7 +2747,22 @@ impl Backend {
                         index: hi,
                         comp: c,
                         sig: h,
-                        reach: reach(input.components, ci),
+                        // An item's frame comes from its stack, not the body.
+                        reach: if c.is_item() {
+                            Vec::new()
+                        } else {
+                            reach(input.components, ci)
+                        },
+                        item_defaults: if c.is_item() {
+                            item_kinds::item_defaults(
+                                c,
+                                input.prelude,
+                                &self.resolved.asset_registries,
+                            )?
+                        } else {
+                            Vec::new()
+                        },
+                        server_only: false,
                     });
                 }
             }
@@ -2749,6 +2819,25 @@ impl Backend {
             // base part then says the handler applies, on the server, where it
             // does all it does.
             let relay = p.sig.qualified.ends_with("#relay");
+            if p.comp.is_item() {
+                if !self.resolved.item_predicted {
+                    return Err(format!(
+                        "this engine runs no predicted item handler (`{}`): its contract lacks `features.item_predicted`",
+                        p.comp.name
+                    ));
+                }
+                pred_decls.push(decls::PredictedDecl {
+                    function: id,
+                    target: format!("{}:{}", input.key_ns, decls::snake(&p.comp.name)),
+                    release: Some(p.sig.event_id) == self.resolved.release_event,
+                    motion_ended: false,
+                    action: p.sig.action.clone().unwrap_or_default(),
+                    writes: Vec::new(),
+                    name: p.sig.display_name(&p.comp.name),
+                    item: true,
+                });
+                continue;
+            }
             let target = synced(p.comp)
                 .first()
                 .cloned()
@@ -2768,6 +2857,7 @@ impl Backend {
                 action: p.sig.action.clone().unwrap_or_default(),
                 writes,
                 name: p.sig.display_name(&p.comp.name),
+                item: false,
             });
         }
         // Motions [P4]: each struct offering the prelude's `Motion` is a motion
@@ -3484,7 +3574,7 @@ impl Backend {
             let version_of = |part: &Part| {
                 (
                     u32::from((input.persist)(&part.local_id).max(1)),
-                    input.drafts.iter().any(|d| *d == part.local_id),
+                    input.drafts.contains(&part.local_id),
                 )
             };
             item_files.push(item_kinds::component_file(

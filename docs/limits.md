@@ -407,10 +407,29 @@ Limits are for each mod, each tick:
   engine's words.
 - **A var written every tick** re-sends its slot to the container's viewers every tick:
   keep a start time and work the rest out when it is read.
-- **Not built yet:** predicted handlers on items (`predicted on press`), a plain
-  `on press` / `on release` on an item, tasks owned by an item (`start` in an item's
-  code), `per: item` cooldowns, traits offered by items, client code reading a held
-  item's vars, and `upgrade` on items (P0877).
+- **Tasks:** a function an item `start`s may wait. Its task belongs to the item: it is
+  owned on the holder by the item and its lasting identity, saved with the holder, and
+  cancelled when the item stops being active (an unequip, its last stack leaving, the
+  holder gone), so its `defer` runs. That cancelled resume's item is gone: its vars read
+  their starting values there and nothing it changes is kept. An item's handler doesn't
+  wait in its own code (P0881): `start` a function that does. Needs an engine with item
+  tasks (`features.item_tasks`).
+- **Predicted handlers:** `predicted on press(@…)` and `on release` run for each of the
+  presser's active items carrying the item, on the player's machine and on the server.
+  Outside `server { }` they read the item's synced vars as the player's machine shows
+  them; a plain `var` is read only inside `server { }` (P0832), and every var is changed
+  only there (P0875), where the server keeps it. Needs `features.item_predicted`.
+- **Plain presses:** an item's `on press` / `on release` without `predicted` is server
+  code. It runs on the server alone, in the press's own reaction (the same tick, not a
+  tick later as a component's does), for the stack the press names, and keeps what it
+  changes. It doesn't wait (P0881); a function it `start`s may.
+- **Cooldowns:** `item.cooldown_ready(group)` and `item.start_cooldown(group, for:)` are
+  a reaction cooldown on the holder's body, keyed `<group>#<the item's identity in this
+  session>`: two stacks of one kind and the same data share one, two Unique items never
+  do, and they count toward the mod's cooldowns on that body. They aren't saved. A task
+  whose item is gone reads its cooldowns as ready and starts none.
+- **Not built yet:** traits offered by items, client code reading a held item's vars,
+  and `upgrade` on items (P0877).
 
 ## Items and coins (one of a kind)
 

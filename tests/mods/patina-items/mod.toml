@@ -1,6 +1,8 @@
 # items-1's e2e mod: a lantern whose behaviour is an item (`item Lantern: Carried`),
-# active anywhere in its holder's bag; its fuel and lightings are per stack. Fixture
-# content in its own namespace.
+# active anywhere in its holder's bag; its fuel and lightings are per stack. A candle
+# whose task burns while it is active, and a wand whose cast spends a charge once a
+# second (a predicted press with an item cooldown, and a plain release), and a charm,
+# one of a kind, whose vars save. Fixture content in its own namespace.
 [package]
 id = "patina-items"
 name = "patina-items"
