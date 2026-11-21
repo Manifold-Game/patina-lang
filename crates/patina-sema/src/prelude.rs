@@ -574,8 +574,10 @@ impl HostPrelude {
     ///
     /// Structs, cases and optionals holding assets and players travel too, as an
     /// event carries them (`until: .released(@game:grapple)`) [K2g; base-lib-4].
+    /// A list or a map of what crosses travels too, in a call to a `pub fn`, which an
+    /// event's raise doesn't carry yet [crossmod-1 V].
     pub fn travels(&self, ty: Ty) -> bool {
-        self.carries(ty) || matches!(ty, Ty::Amount(_))
+        self.crosses(ty) || self.carries(ty) || matches!(ty, Ty::Amount(_))
     }
 
     /// Why another mod can't call `f`, a `pub fn` of a `pub` component, if it
