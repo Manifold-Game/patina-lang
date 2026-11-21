@@ -290,12 +290,18 @@ fn mods_without_creatures_are_what_main_builds() {
 /// Mail, its items mailed through `Mail.send_item` (an item stack in a call between mods,
 /// C1): its own purse's and mail's code is gone, 9,127 bytes fewer (8,757 shipped;
 /// 55,092 / 44,421 before).
+///
+/// Engine bulk-17 (`9d6c963cf2`, the wide handler mask, declarations v17): a handler's
+/// entity kinds sit from bit 64, not 32 (`host_kinds_wide`), so a handler mask holding an
+/// entity kind is 32 bits longer as a varint, 4 or 5 bytes by where its highest bit
+/// falls: the towers 5, the coin 4, the same shipped (74,518 / 60,967 and 33,458 / 24,927
+/// before); the other mods' masks hold host kinds only and are as they were.
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (36_150, 27_522)),
     ("patina-belt", (28_663, 21_111)),
     ("patina-grapple", (25_569, 19_348)),
-    ("patina-towers", (74_518, 60_967)),
-    ("patina-coin", (33_458, 24_927)),
+    ("patina-towers", (74_523, 60_972)),
+    ("patina-coin", (33_462, 24_931)),
     ("patina-auction", (45_965, 35_664)),
     ("patina-beltworks", (35_103, 26_643)),
 ];

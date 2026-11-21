@@ -32,8 +32,20 @@ not listed here is still open.
   [decided by the owner, 2026-11-20, accepting the provisional call].
 - Code may nest 256 levels. A level is an expression, a block or an `else` branch around
   a piece of code, so each operator of a chain counts, and an interpolation counts on
-  from the text it is in. Deeper code is one error at the place it goes too deep
-  [decided under the owner's delegation, 2026-11-11; what a level is, 2026-11-12].
+  from the text it is in. Deeper code is one error at the place it goes too deep, P0102
+  [decided under the owner's delegation, 2026-11-11; what a level is, 2026-11-12; its
+  own code, 2026-11-21].
+- Every host runs the compiler on 16 MiB of stack (`patina_syntax::COMPILER_STACK`): the
+  command line and the language server on a thread of that size, a wasm build linked
+  with it. Each stage (the parser, the checker, lowering, the backend's link, a drop) may
+  use a quarter of it on the deepest code the language allows, in a debug build, which a
+  test measures for every stage and shape (`crates/patina-depth`). The nesting limit
+  stays the bound; the stack is sized to it with room to grow. Not chosen: a lower
+  limit (it would change the decided 256 and still break as levels grow dearer), and
+  making the deep passes iterative (the checker, lowering and the backend's passes
+  rewritten as loops over explicit stacks: a large rewrite that every later feature
+  would pay for, with the depth already bounded) [decided under the owner's delegation,
+  2026-11-21, `specs/compiler-depth.md`; the stack was 1 MiB, call K, until then].
 - A line that starts with `.` or `?.` continues the line above. When `x.case` fails on a
   line that began with `.`, the error says so and offers `Enum.case`
   [decided by the owner, 2026-11-11].
@@ -2786,10 +2798,29 @@ in [performance.md](performance.md), "Hot reload, compile tiers and calls betwee
 
 ## Still open
 
-- Senses from scripts, once the engine opens sensor hooks.
-- Gizmos for brushes and blocks, not only components.
-- Letting a `pub fn` limit which mods may call it (the engine already passes the caller).
-- Conveyors, as an engine-backed base behaviour.
+Decided by the owner, 2026-11-21, from the decide-or-cut memo (`specs/decide-or-cut-memo.md`
+in the review notes), the four items this list held:
+- **Senses from scripts: deferred past 1.0, nothing reserved.** The engine's AI-hooks design
+  declined script sensors, a creature's `on every` timer with `brain.remember` already does
+  the job, and adding one later is a new brain-file variant that old files and saves survive.
+- **Gizmos for brushes and blocks: deferred with the Studio; P0945 stays an error for both.**
+  Component gizmos already wait for the Studio's host, and what a block's handle may set (its
+  settings are its type's, its properties state, which handles never set) is decided once that
+  host exists.
+- **A `pub fn` that limits its callers: `internal fn`, built for 1.0, before base publishes.**
+  `internal` is a word only before `fn`: the function is callable by every component of its own
+  mod and by the host, by no other mod, and is left off the published interface (the engine's
+  `callers` list on a function, empty for the own mod, checked beside `[deps]`; an error where a
+  dependent names one; a limit added to a released `pub fn` graded breaking). Base ships a
+  `pub fn` any dependent could forge quest progress with (`Happenings.tell`), and closing it
+  after base publishes would be a breaking release. Naming other mods in the list is deferred
+  past 1.0; the list's shape makes it additive.
+- **Conveyors: cut from Patina 1.0, moved to the engine and base backlog.** No engine moves
+  things on a surface yet (the solver's tangent velocity waits for Daedalus C and F); a
+  conveyor is then a `base:conveyor` block as a data key, not a `pub` script type. Example
+  09's conveyor no longer says the engine moves things on it.
+
+Still open:
 - The functions of base's `Burnable` and `Powered` (base-lib-3's guess: `ignite(duration)`,
   `is_burning()`, `extinguished`; `power(on)`, `is_powered()`, `power_changed(on)`), to
   decide before base publishes, since a trait's shape is part of every offerer's key.

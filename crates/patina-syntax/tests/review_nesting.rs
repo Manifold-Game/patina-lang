@@ -14,11 +14,13 @@ use patina_syntax::{
     MAX_NESTING, MAX_TREE_DEPTH, Parse, SyntaxElement, SyntaxKind as K, SyntaxNode, parse_file,
 };
 
-/// The stack the tests run on: half of what a Windows main thread and a default wasm
-/// link give (1 MiB). Measured on 2026-11-12, debug build, x86-64 Windows: every test
-/// here passes on 288 KiB and the deepest shape (nested `match`) overflows 256 KiB.
-/// `PATINA_NESTING_STACK_KB` overrides it, to measure again.
-const STACK: usize = 512 * 1024;
+/// The stack the tests run on: a quarter of the stack every host gives the compiler
+/// (`patina_syntax::STAGE_STACK`, 4 MiB; 1 MiB until
+/// 2026-11-21, `specs/compiler-depth.md`). Measured on 2026-11-12, debug build,
+/// x86-64 Windows: every test here passed on 288 KiB, the deepest shape (nested
+/// `match`) overflowing 256 KiB; the parser needs 601 KiB on text in text 254 deep
+/// (`depth-probe`, 2026-11-21). `PATINA_NESTING_STACK_KB` overrides it, to measure.
+const STACK: usize = patina_syntax::STAGE_STACK;
 
 /// Call K: code may nest 256 levels.
 const LIMIT: usize = 256;
@@ -294,9 +296,12 @@ fn the_error_is_at_the_place_it_goes_too_deep() {
         let src = in_body(&format!("x = {}", nested(300, "(", "1", ")")));
         let p = parse_file(&src);
         assert_eq!(p.errors.len(), 1, "{:?}", p.errors);
-        // The 255th parenthesis is 256 deep; what it holds is too deep.
+        // The 255th parenthesis is 256 deep; what it holds is too deep: its own code,
+        // P0102 (2026-11-21), not a syntax error's.
         let at = src.find("x = (").unwrap() + 4 + 255;
         assert_eq!(p.errors[0].range.start as usize, at);
+        assert_eq!(p.errors[0].code, patina_syntax::TOO_DEEP);
+        assert_eq!(patina_syntax::TOO_DEEP, "P0102");
 
         let src = in_body(&format!("x = a{}", " + a".repeat(300)));
         let p = parse_file(&src);

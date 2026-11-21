@@ -2,7 +2,7 @@
 // says it can be frozen, and what that means for a belt.
 
 block Conveyor: Freezable {
-    // conveyor.block.ron: the engine moves things on top unless frozen
+    // conveyor.block.ron: whether it is frozen (no engine moves things on a belt yet)
     fn freeze(duration: time) {
         block.frozen = true
         start thaw_in(duration)

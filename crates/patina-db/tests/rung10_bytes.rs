@@ -127,8 +127,10 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // Batch M (2026-11-21): the two joined, the cost items' then the text's (33,551 and
     // 74,438); then engine bulk-16, whose declarations end with `item_scopes` (an item
     // component's handler scopes, added to v16 in place), which a mod with none writes
-    // as an empty list: one byte each.
-    assert_eq!((coin, towers), (33_552, 74_439));
+    // as an empty list: one byte each. Then engine bulk-17 (33,552 and 74,439 before): a
+    // handler's entity kinds from bit 64 (the wide handler mask), so the mask holding one
+    // is a varint 32 bits longer: the coin 4 bytes, the towers 5.
+    assert_eq!((coin, towers), (33_556, 74_444));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

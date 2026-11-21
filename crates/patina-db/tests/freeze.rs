@@ -69,7 +69,7 @@ fn as_component(text: &str) -> String {
             "component Conveyor: Freezable {",
         )
         .replace(
-            "    // conveyor.block.ron: the engine moves things on top unless frozen",
+            "    // conveyor.block.ron: whether it is frozen (no engine moves things on a belt yet)",
             "    sync var frozen = false",
         )
         .replace("block.frozen", "frozen");

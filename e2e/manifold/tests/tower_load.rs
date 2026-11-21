@@ -520,6 +520,16 @@ fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
 /// unused field added to `ComponentMeta`, never read, 93.9, 94.6 and 98.4. The engine
 /// change that moved them (`ComponentMeta::write_check`, D67a's write check following
 /// a live reload) adds to a firing one lookup of its write check, 29 ns.
+///
+/// Re-set for code placement (2026-11-21, the owner's rule, as above): the timer alone
+/// at 1,000 in reach was 5.8 us, which the re-set above missed. It ran 6.6-6.9 us until
+/// batch C's first verify (2026-11-20 00:19) and 7.5-9.2 us from its second (01:27) on,
+/// on every engine since, at 892 fuel throughout: the same placement shift. editor-r16's
+/// A/B (six pinned runs an engine): bulk-14 8.38 +/- 0.53, bulk-16 8.97 +/- 0.67, bulk-17
+/// 8.69 +/- 0.49 us, fuel 892 on every run, samply profiles level, so no regression. Now
+/// the highest of three runs on bulk-17 `9d6c963cf2` (laptop, release, CPUs 0-3, the
+/// lease held alone, on mains): 9.1, 8.0 and 9.2 us, fuel unchanged. The engine's
+/// settings-check fix (about 17% less system time, a later bulk) re-pins it lower.
 const PINNED: &[(&str, usize, f64, f64)] = &[
     ("bench_timer", 100, 892.0, 4.0),
     ("bench_find", 100, 3324.0, 13.0),
@@ -528,7 +538,7 @@ const PINNED: &[(&str, usize, f64, f64)] = &[
     ("bench_strongest", 100, 54219.0, 62.2),
     ("bench_shoot", 100, 4643.0, 15.0),
     ("bench_splash", 100, 87252.0, 65.7),
-    ("bench_timer", 1000, 892.0, 5.8),
+    ("bench_timer", 1000, 892.0, 9.2),
     ("bench_find", 1000, 19524.0, 96.3),
     ("bench_first", 1000, 117711.0, 194.0),
     ("bench_nearest", 1000, 19703.0, 96.2),

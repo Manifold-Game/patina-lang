@@ -223,7 +223,7 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
     let mut diagnostics: Vec<Diagnostic> = parse
         .errors
         .iter()
-        .map(|e| Diagnostic::error("P0101", e.range, e.message.clone()))
+        .map(|e| Diagnostic::error(e.code, e.range, e.message.clone()))
         .collect();
     let amounts = patina_sema::items::amounts_of(&parse.tree);
     prelude.amount_names = amounts.clone();

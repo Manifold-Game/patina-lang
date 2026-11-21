@@ -1,0 +1,15 @@
+[package]
+name = "patina-depth"
+description = "The deepest code the language allows, and a meter of the stack each stage of the compiler spends on it: the shapes and the measure the depth tests share, the test that holds every stage to its budget, and `depth-probe`, which measures natively and on wasm32. A dev-dependency only."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-syntax = { path = "../patina-syntax" }
+
+[dev-dependencies]
+patina-host = { path = "../patina-host" }
+patina-interp = { path = "../patina-interp" }
+patina-manifold = { path = "../patina-manifold" }
+patina-sema = { path = "../patina-sema" }

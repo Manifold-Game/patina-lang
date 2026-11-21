@@ -121,6 +121,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-depth"
+version = "0.0.0"
+dependencies = [
+ "patina-host",
+ "patina-interp",
+ "patina-manifold",
+ "patina-sema",
+ "patina-syntax",
+]
+
+[[package]]
 name = "patina-host"
 version = "0.0.0"
 dependencies = [

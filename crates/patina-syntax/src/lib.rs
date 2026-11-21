@@ -22,11 +22,15 @@ pub mod text;
 pub mod tree;
 
 pub use grammar::{
-    Parse, SyntaxError as TreeSyntaxError, is_reserved, parse_expr, parse_expr_at, parse_file,
+    NOT_PATINA, Parse, SyntaxError as TreeSyntaxError, TOO_DEEP, is_reserved, parse_expr,
+    parse_expr_at, parse_file,
 };
 pub use parser::Mode;
 pub use text::{LineCol, LineIndex, TextRange};
-pub use tree::{MAX_NESTING, MAX_TREE_DEPTH, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
+pub use tree::{
+    COMPILER_STACK, MAX_NESTING, MAX_TREE_DEPTH, STAGE_STACK, SyntaxElement, SyntaxKind,
+    SyntaxNode, SyntaxToken,
+};
 
 /// Where and why parsing stopped.
 #[derive(Clone, Debug)]
