@@ -38,8 +38,10 @@ GATES=(
     # Needs the `enki` link (Enki's checkout) beside `engine`.
     "16|--test brushes_load|"
     # Hot reload of the largest example (criterion 4): a save to live code, native
-    # (the questbook).
+    # (the questbook) and in the browser (the grapple; it needs what
+    # e2e/browser/build-bundle.sh builds, and Node).
     "crit4|--test reload_load|"
+    "crit4|--test browser_reload|"
     # Print only (criterion 4): what compiling each example costs (Cranelift, the
     # engine's configuration; bench/compile-tiers adds Winch).
     "crit4|--test compile_tiers|"
