@@ -105,10 +105,7 @@ fn rig_with(rope: &str, extra: &[(&str, &str)], extra_parts: &[&str]) -> Rig {
     for d in &deps {
         test = test.with_dev_mod(d);
     }
-    let booted = test
-        .with_dev_mod(&players)
-        .boot()
-        .expect("the mod boots");
+    let booted = test.with_dev_mod(&players).boot().expect("the mod boots");
     let mut server = booted
         .serve_with(
             ServeOptions::default()

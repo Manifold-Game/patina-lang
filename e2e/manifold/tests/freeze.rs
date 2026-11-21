@@ -205,7 +205,13 @@ fn rig(with: With<'_>) -> Rig {
         let belt_deps: Vec<std::path::PathBuf> = match &belt_base {
             Some(own) => deps
                 .iter()
-                .map(|d| if d.ends_with("base-logic") { own.clone() } else { d.clone() })
+                .map(|d| {
+                    if d.ends_with("base-logic") {
+                        own.clone()
+                    } else {
+                        d.clone()
+                    }
+                })
                 .collect(),
             None => deps.clone(),
         };
@@ -605,10 +611,9 @@ fn an_offerer_that_crashes_undoes_the_cast() {
 ///   again, and the next cast finds its things.
 #[test]
 fn mods_built_against_different_versions_of_a_trait_are_told() {
-    let trait_text = std::fs::read_to_string(
-        support::base_checkout().join("base-logic/scripts/freezable.pta"),
-    )
-    .unwrap();
+    let trait_text =
+        std::fs::read_to_string(support::base_checkout().join("base-logic/scripts/freezable.pta"))
+            .unwrap();
     let newer = trait_text.replace(
         "    event thawed()",
         "    fn warmth() -> int => 0          // one more function: another shape\n    event thawed()",
@@ -679,10 +684,7 @@ fn mods_built_against_different_versions_of_a_trait_are_told() {
 
     // The belt rebuilt against the shape the nova was built against, and reloaded.
     std::fs::write(
-        r.belt_base
-            .as_ref()
-            .unwrap()
-            .join("scripts/freezable.pta"),
+        r.belt_base.as_ref().unwrap().join("scripts/freezable.pta"),
         &trait_text,
     )
     .unwrap();

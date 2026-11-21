@@ -76,13 +76,21 @@ pub fn base_packs(names: &[&str]) -> Vec<PathBuf> {
 /// it (the engine's rule: one of the two depends on the other).
 pub fn players_on_base_player(dir: &Path) {
     let toml = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
-    assert!(!toml.contains("[deps]"), "{} has no [deps] yet", dir.display());
+    assert!(
+        !toml.contains("[deps]"),
+        "{} has no [deps] yet",
+        dir.display()
+    );
     let toml = toml.replacen(
         "data_format = 1\n",
         "data_format = 1\n\n[deps]\nbase-player = \"^0.1\"\n",
         1,
     );
-    assert!(toml.contains("base-player"), "{} names its data format", dir.display());
+    assert!(
+        toml.contains("base-player"),
+        "{} names its data format",
+        dir.display()
+    );
     std::fs::write(dir.join("mod.toml"), toml).unwrap();
 }
 

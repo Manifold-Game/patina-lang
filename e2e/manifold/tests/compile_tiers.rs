@@ -100,7 +100,11 @@ fn examples(root: &std::path::Path) -> Vec<(String, PathBuf)> {
     )];
     for (name, id, with) in [
         // On base-logic: the nova's Cooldown, the trait (ladder-on-base).
-        ("nova", "patina-nova", support::standins_and_base(&["base-logic"])),
+        (
+            "nova",
+            "patina-nova",
+            support::standins_and_base(&["base-logic"]),
+        ),
         (
             "beltworks",
             "patina-beltworks",
