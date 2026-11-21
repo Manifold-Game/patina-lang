@@ -720,8 +720,9 @@ pub struct SystemDecl {
 #[derive(Clone, Debug)]
 pub struct HandlerDecl {
     pub system: String,
-    /// Entity-event kinds, as the entity interface's `event-kinds` bits.
-    pub entity_kinds: u32,
+    /// Entity-event kinds, as the entity interface's `event-kinds` bits (past 32
+    /// since base-lib-4's E16: crafted, block-placed, block-broken).
+    pub entity_kinds: u64,
     /// Host-event kinds, as `HostEvent` variant bits (the mod's script events).
     pub host_kinds: u32,
     /// What the system hears beyond its kinds (`ScriptDecls.handler_scopes`,
@@ -1471,12 +1472,14 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         .map(|h| {
             Value::record([
                 ("system", Value::str(h.system.clone())),
-                (
-                    "kinds",
-                    Value::Uint(
-                        (u64::from(h.entity_kinds) << ENTITY_KINDS_SHIFT) | u64::from(h.host_kinds),
-                    ),
-                ),
+                ("kinds", {
+                    let kinds = (u128::from(h.entity_kinds) << ENTITY_KINDS_SHIFT)
+                        | u128::from(h.host_kinds);
+                    match u64::try_from(kinds) {
+                        Ok(n) => Value::Uint(n),
+                        Err(_) => Value::Uint128(kinds),
+                    }
+                }),
                 ("spaces", Value::List(vec![])),
             ])
         })

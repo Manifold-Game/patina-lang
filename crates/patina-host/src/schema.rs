@@ -13,6 +13,9 @@ pub enum Prim {
     U16,
     U32,
     U64,
+    /// A wider handler mask (the engine's `HandlerDecl.kinds` since base-lib-4's
+    /// E16): a varint, as the narrower ones are.
+    U128,
     I8,
     I16,
     I32,
@@ -32,6 +35,7 @@ impl Prim {
             "u16" => Prim::U16,
             "u32" => Prim::U32,
             "u64" => Prim::U64,
+            "u128" => Prim::U128,
             "i8" => Prim::I8,
             "i16" => Prim::I16,
             "i32" => Prim::I32,

@@ -2459,7 +2459,7 @@ impl Backend {
             scope.entity.sort();
             handlers.push(HandlerDecl {
                 system: SYSTEM_ENTITY.into(),
-                entity_kinds,
+                entity_kinds: u64::from(entity_kinds),
                 host_kinds,
                 scope: Some(scope),
             });
