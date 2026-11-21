@@ -105,12 +105,10 @@ const POCKETS: &str = r#"[
             Section(name: "hotbar", topology: List(9), selectable: true),
         ],
         aliases: {
-            "main_hand": Selected(section: "hotbar", equipment_slot: Some("patina-e2e-magpie:main_hand")),
+            "main_hand": Selected(section: "hotbar", equipment_slot: Some("base:main_hand")),
         },
     ),
 ]
-"#;
-const HAND: &str = r#"[ Slot(id: "patina-e2e-magpie:main_hand", role: MainHand) ]
 "#;
 
 /// What the magpie builds on and the session loads: base-items' treasure and drop
@@ -141,9 +139,9 @@ fn pack(dir: &Path, extra: &[&str]) {
     let mut parts = vec!["\"manifold-item:container\": (layout: \"patina-e2e-magpie:pockets\")"];
     parts.extend_from_slice(extra);
     player_pack(dir, PACK, &parts, true);
-    support::players_on_base_player(dir);
+    // Its pockets' main hand is base-items' slot.
+    support::players_on_base(dir, &["base-items"]);
     support::write(dir, "data/container_layouts/pockets.ron", POCKETS);
-    support::write(dir, "data/equipment_slots/hand.ron", HAND);
 }
 
 /// A player: their client, connection and body.

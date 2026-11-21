@@ -89,15 +89,25 @@ pub fn copy_tree(from: &Path, to: &Path) {
 /// designates the player's body, so a pack that gives the body its own must depend on
 /// it (the engine's rule: one of the two depends on the other).
 pub fn players_on_base_player(dir: &Path) {
+    players_on_base(dir, &[]);
+}
+
+/// [`players_on_base_player`], the pack depending on the base packs `more` too (whose
+/// keys its data names).
+pub fn players_on_base(dir: &Path, more: &[&str]) {
     let toml = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
     assert!(
         !toml.contains("[deps]"),
         "{} has no [deps] yet",
         dir.display()
     );
+    let mut deps = "[deps]\nbase-player = \"^0.1\"\n".to_string();
+    for pack in more {
+        deps.push_str(&format!("{pack} = \"^0.1\"\n"));
+    }
     let toml = toml.replacen(
         "data_format = 1\n",
-        "data_format = 1\n\n[deps]\nbase-player = \"^0.1\"\n",
+        &format!("data_format = 1\n\n{deps}"),
         1,
     );
     assert!(

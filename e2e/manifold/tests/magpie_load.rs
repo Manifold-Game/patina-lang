@@ -129,12 +129,10 @@ const POCKETS: &str = r#"[
             Section(name: "hotbar", topology: List(9), selectable: true),
         ],
         aliases: {
-            "main_hand": Selected(section: "hotbar", equipment_slot: Some("patina-e2e-magpie:main_hand")),
+            "main_hand": Selected(section: "hotbar", equipment_slot: Some("base:main_hand")),
         },
     ),
 ]
-"#;
-const HAND: &str = r#"[ Slot(id: "patina-e2e-magpie:main_hand", role: MainHand) ]
 "#;
 
 /// What the magpie builds on and the session loads: base-items' treasure and drop
@@ -188,8 +186,8 @@ fn rig_with(edit: impl FnOnce(&std::path::Path)) -> Rig {
         true,
     );
     support::write(&pack, "data/container_layouts/pockets.ron", POCKETS);
-    support::write(&pack, "data/equipment_slots/hand.ron", HAND);
-    support::players_on_base_player(&pack);
+    // Its pockets' main hand is base-items' slot.
+    support::players_on_base(&pack, &["base-items"]);
     let mut test = ModTest::at(&dir);
     for d in base() {
         test = test.with_dev_mod(d);
