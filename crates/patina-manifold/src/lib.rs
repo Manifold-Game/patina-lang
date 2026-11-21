@@ -67,6 +67,9 @@ pub struct Backend {
     pub world_calls: WorldId,
     /// And of a mod whose block types offer a trait: `plugin-block-calls` too [E7].
     pub world_block_calls: WorldId,
+    /// And of a mod whose items offer a trait: `plugin-item-calls` too [items-1,
+    /// R12.5]; the block calls' world on an engine without them.
+    pub world_item_calls: WorldId,
     /// The same three worlds for a mod that declares no system on either side: without
     /// `plugin-systems`, which the engine never calls for it [rung 15].
     pub without_systems: Worlds,
@@ -110,13 +113,26 @@ fn block_calls_world(version: &str) -> String {
     )
 }
 
+/// The worlds of a mod whose items offer a trait [items-1, R12.5]: the block
+/// calls' worlds with `plugin-item-calls`, with `plugin-systems` and without it,
+/// and with brushes, in a package of its own, so that every other mod's
+/// component is byte for byte what it was. Pushed only for an engine with
+/// `features.item_offers`.
+fn item_calls_worlds(version: &str) -> String {
+    format!(
+        "package patina:guest-items;\n\nworld guest-item-calls-no-systems {{\n    include manifold:worlds/imports@{version};\n    export manifold:core/plugin-lifecycle@{version};\n    export manifold:ecs/plugin-calls@{version};\n    export manifold:ecs/plugin-block-calls@{version};\n    export manifold:ecs/plugin-item-calls@{version};\n}}\n\nworld guest-item-calls {{\n    include guest-item-calls-no-systems;\n    export manifold:ecs/plugin-systems@{version};\n}}\n\nworld guest-item-calls-brushes-no-systems {{\n    include guest-item-calls-no-systems;\n    export manifold:interop/plugin-extensions@{version};\n}}\n\nworld guest-item-calls-brushes {{\n    include guest-item-calls-brushes-no-systems;\n    export manifold:ecs/plugin-systems@{version};\n}}\n"
+    )
+}
+
 /// The worlds of a mod without systems: as [`Backend::world`],
-/// [`Backend::world_calls`] and [`Backend::world_block_calls`].
+/// [`Backend::world_calls`], [`Backend::world_block_calls`] and
+/// [`Backend::world_item_calls`].
 #[derive(Clone, Copy, Debug)]
 pub struct Worlds {
     pub plain: WorldId,
     pub calls: WorldId,
     pub block_calls: WorldId,
+    pub item_calls: WorldId,
 }
 
 /// The worlds of a mod that declares no system on either side: the three above
@@ -589,6 +605,7 @@ impl Backend {
             plain: quiet("guest")?,
             calls: quiet("guest-calls")?,
             block_calls: quiet("guest-block-calls")?,
+            item_calls: quiet("guest-block-calls")?,
         };
         let brushes_pkg = resolve
             .push_source("patina-guest-brushes.wit", &brush_worlds(&resolved.version))
@@ -602,18 +619,43 @@ impl Backend {
             plain: brush("guest-brushes")?,
             calls: brush("guest-calls-brushes")?,
             block_calls: brush("guest-block-calls-brushes")?,
+            item_calls: brush("guest-block-calls-brushes")?,
         };
         let brushes_without_systems = Worlds {
             plain: brush("guest-brushes-no-systems")?,
             calls: brush("guest-calls-brushes-no-systems")?,
             block_calls: brush("guest-block-calls-brushes-no-systems")?,
+            item_calls: brush("guest-block-calls-brushes-no-systems")?,
         };
+        // Items that offer a trait [items-1, R12.5]: their own package, on an
+        // engine that has them.
+        let mut world_item_calls = world_block_calls;
+        let (mut without_systems, mut brushes, mut brushes_without_systems) =
+            (without_systems, brushes, brushes_without_systems);
+        if resolved.item_offers {
+            let items_pkg = resolve
+                .push_source(
+                    "patina-guest-items.wit",
+                    &item_calls_worlds(&resolved.version),
+                )
+                .map_err(|e| format!("the guest worlds for item calls: {e:#}"))?;
+            let item = |name: &str| {
+                resolve
+                    .select_world(&[items_pkg], Some(name))
+                    .map_err(|e| format!("the guest worlds for item calls: {e:#}"))
+            };
+            world_item_calls = item("guest-item-calls")?;
+            without_systems.item_calls = item("guest-item-calls-no-systems")?;
+            brushes.item_calls = item("guest-item-calls-brushes")?;
+            brushes_without_systems.item_calls = item("guest-item-calls-brushes-no-systems")?;
+        }
         Ok(Backend {
             bundle,
             resolve,
             world,
             world_calls,
             world_block_calls,
+            world_item_calls,
             without_systems,
             brushes,
             brushes_without_systems,
@@ -1625,6 +1667,30 @@ impl Backend {
         // The trait functions called on things other mods may offer, by id: what
         // every system of the mod declares it may call.
         let mut method_calls: Vec<u64> = thunks.iter().filter_map(|t| t.id).collect();
+        // The trait functions the mod's items call on their own stacks, through
+        // `calls.call-on-item` [items-1, R12.5].
+        for name in calling::called_with_prefix(&m, "patina.item_trait.") {
+            let found = name.split_once('.').and_then(|(tname, fname)| {
+                let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
+                let method = input.prelude.traits[t]
+                    .fns
+                    .iter()
+                    .position(|f| f.name == fname)?;
+                Some((t as u16, method, tname, fname))
+            });
+            let Some((t, method, tname, fname)) = found else {
+                return Err(format!(
+                    "a body calls `{name}`, which is no trait's function"
+                ));
+            };
+            // A trait only this mod can name is offered by no other mod's item.
+            let method_id = offers::crosses(input.prelude, t).then(|| {
+                offers::method_id(offers::owner(input.prelude, t), tname, fname)
+            });
+            method_calls.extend(method_id);
+            let f = glue.item_trait_thunk(&mut m, input.prelude, t, method, method_id)?;
+            m.functions.push(f);
+        }
         method_calls.sort_unstable();
         method_calls.dedup();
         // A trait other mods can name that the mod offers nowhere itself is
@@ -3071,6 +3137,9 @@ impl Backend {
         // ([`xcalls::FAILED_BIT`]) [crossmod-1].
         let mut failing_entries: std::collections::BTreeSet<String> = Default::default();
         let mut block_offer_entries: Vec<(u64, String)> = Vec::new();
+        // An item's offers run on a stack, through `plugin-item-calls` [items-1,
+        // R12.5].
+        let mut item_offer_entries: Vec<(u64, String)> = Vec::new();
         let mut offer_decls: Vec<decls::OfferDecl> = Vec::new();
         let part_id =
             |c: &ComponentSig| type_id(&format!("{}:{}", input.key_ns, decls::snake(&c.name)));
@@ -3110,6 +3179,15 @@ impl Backend {
                     .map_or(module, String::as_str);
                 return Ok(xcalls::component_type(ns, &dep.name));
             }
+            // An item's are under its item component's offer id: `<key>#item`
+            // [items-1, R12.5].
+            if c.is_item() {
+                return Ok(type_id(&format!(
+                    "{}:{}#item",
+                    input.key_ns,
+                    decls::snake(&c.name)
+                )));
+            }
             if !c.is_block() {
                 return Ok(part_id(c));
             }
@@ -3120,7 +3198,9 @@ impl Backend {
         for c in input
             .components
             .iter()
-            .filter(|c| c.is_component() || c.is_block() || patina_sema::items::is_glue(c))
+            .filter(|c| {
+                c.is_component() || c.is_block() || c.is_item() || patina_sema::items::is_glue(c)
+            })
         {
             for &(t, _) in &c.offers {
                 if offers::crosses(input.prelude, t) {
@@ -3153,6 +3233,24 @@ impl Backend {
                 let f = glue.block_offer_entry(&mut m, o, input.prelude, &frames)?;
                 block_offer_entries.push((id, f.name.clone()));
                 f
+            } else if o.comp.is_item() {
+                // An item's: called on one of its stacks, through its own export
+                // [items-1, R12.5].
+                if !self.resolved.item_offers {
+                    return Err(format!(
+                        "this engine calls no trait on an item's stacks (`{}`): its contract lacks `features.item_offers`",
+                        o.comp.name
+                    ));
+                }
+                let kind = format!("{}:{}", input.key_ns, decls::snake(&o.comp.name));
+                let defaults = item_kinds::item_defaults(
+                    o.comp,
+                    input.prelude,
+                    &self.resolved.asset_registries,
+                )?;
+                let f = glue.item_offer_entry(&mut m, o, input.prelude, &frames, &kind, &defaults)?;
+                item_offer_entries.push((id, f.name.clone()));
+                f
             } else if patina_sema::items::is_glue(o.comp) {
                 let f = glue.glue_offer_entry(&mut m, o, input.prelude)?;
                 offer_entries.push((id, f.name.clone()));
@@ -3163,7 +3261,7 @@ impl Backend {
                 f
             };
             // One that can fail answers its failure marked [crossmod-1].
-            if tf.fails.is_some() && !o.comp.is_block() {
+            if tf.fails.is_some() && !o.comp.is_block() && !o.comp.is_item() {
                 failing_entries.insert(f.name.clone());
             }
             m.functions.push(f);
@@ -3176,6 +3274,9 @@ impl Backend {
                 // it does to the dependency's component goes through the host, under
                 // that mod's own declarations [crossmod-1 G].
                 _ if patina_sema::items::is_glue(o.comp) => (Vec::new(), Vec::new()),
+                // An item's state is its stack's, through `amounts`: nothing of an
+                // entity's [items-1, R12.5].
+                _ if o.comp.is_item() => (Vec::new(), Vec::new()),
                 Some(a) if !a.reaches && !a.everything => {
                     let touch = frames::Touch::of(&frames, a);
                     let (mut reads, mut writes) = (Vec::new(), Vec::new());
@@ -3596,9 +3697,10 @@ impl Backend {
         for f in glue.loads_asked_for(&mut m, &frames)? {
             m.functions.push(f);
         }
-        // A mod whose block types offer exports `plugin-block-calls`, in a world that
-        // has `plugin-calls` too.
-        let block_calls = !block_offer_entries.is_empty();
+        // A mod whose block types or items offer exports `plugin-block-calls` and
+        // `plugin-item-calls`, in a world that has `plugin-calls` too.
+        let item_calls = !item_offer_entries.is_empty();
+        let block_calls = !block_offer_entries.is_empty() || item_calls;
         let engine_calls = !ups.is_empty()
             || !preds.is_empty()
             || !motion_entries.is_empty()
@@ -3618,6 +3720,9 @@ impl Backend {
         }
         if block_calls {
             glue.block_calls_export(&mut m, &block_offer_entries)?;
+            if item_calls {
+                glue.item_calls_export(&mut m, &item_offer_entries)?;
+            }
         }
         // A failure said in pieces joins them here.
         if calling::calls(&m, glue_ext::FAIL_REFUSED) {
@@ -3776,12 +3881,14 @@ impl Backend {
                 plain: self.world,
                 calls: self.world_calls,
                 block_calls: self.world_block_calls,
+                item_calls: self.world_item_calls,
             },
             (true, false) => self.without_systems,
             (false, true) => self.brushes,
             (true, true) => self.brushes_without_systems,
         };
         let world = match (block_calls, engine_calls) {
+            (true, _) if item_calls => worlds.item_calls,
             (true, _) => worlds.block_calls,
             (false, true) => worlds.calls,
             (false, false) => worlds.plain,

@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use patina_interp::Val;
 use patina_interp::scripted::Scripted;
+use patina_manifold::decls::type_id;
 use review_backend_support::*;
 
 const LANTERN: &str = "item Lantern: Carried {
@@ -72,7 +73,11 @@ fn what_an_item_may_not_have_is_said_where_it_is_written() {
             "P0879",
             "an item's vars",
         ),
-        ("item Torch: Freezable {\n}\n", "P0880", "no traits"),
+        (
+            "item Torch {\n    event lit(by: int)\n}\n",
+            "P0880",
+            "no events of its own",
+        ),
         ("pub item Torch {\n}\n", "P0881", "no `pub`"),
         (
             "item Torch {\n    on equipped {\n        entity.despawn()\n    }\n}\n",
@@ -412,10 +417,8 @@ const TORCH: &str = "item Torch: Carried {
     var lit = 0
     predicted on press(@game:cast) {
         if fuel > 0.0 {
-            server {
-                fuel -= 1.0
-                lit += 1
-            }
+            fuel -= 1.0
+            server { lit += 1 }
         }
     }
 }
@@ -482,7 +485,10 @@ type Pressed = (Vec<(String, String)>, Writes, Cooldowns);
 /// [`press_torch`] of the torch `src`, with the cooldown calls it made.
 fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
     let backend = backend()?;
-    if backend.bundle.description.features.get("item_predicted") != Some(&true) {
+    let features = &backend.bundle.description.features;
+    if features.get("item_predicted") != Some(&true)
+        || features.get("item_predicted_writes") != Some(&true)
+    {
         return None;
     }
     let linked = linked(build(&backend, &[("torch.pta", src)]));
@@ -571,10 +577,13 @@ fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
     Some((reads, writes, cooldowns))
 }
 
+/// R12.4: a predicted press reads the item's synced state as each machine shows it,
+/// and its synced write is the reaction's on both machines (outside a server block,
+/// so the host journals it on each); its plain part is the server's alone.
 #[test]
-fn a_predicted_press_reads_the_items_synced_state_on_both_machines() {
-    // The presser's machine: its synced part as it shows it; the server's own part
-    // is not read there, and nothing is written.
+fn a_predicted_press_reads_and_writes_the_items_synced_state_on_both_machines() {
+    // The presser's machine: its synced part as it shows it, and its write of it;
+    // the server's own part is neither read nor written there.
     let Some((reads, writes)) = press_torch(false) else {
         return;
     };
@@ -582,8 +591,15 @@ fn a_predicted_press_reads_the_items_synced_state_on_both_machines() {
         reads,
         vec![("state-of".to_string(), "game:torch--public".to_string())]
     );
-    assert!(writes.borrow().is_empty(), "{:?}", writes.borrow());
-    // The server: both parts through its drafts, and what `server { }` changed kept.
+    assert_eq!(
+        writes.borrow().clone(),
+        vec![(
+            "game:torch--public".to_string(),
+            Bytes::default().float(9.0).done()
+        )]
+    );
+    // The server: both parts through its drafts, the synced write as the presser's,
+    // and what `server { }` changed kept.
     let (reads, writes) = press_torch(true).expect("an engine");
     assert_eq!(
         reads,
@@ -606,13 +622,16 @@ fn a_predicted_press_reads_the_items_synced_state_on_both_machines() {
     );
 }
 
+/// R12.4: an item's synced var changed inside `server { }` of a predicted handler
+/// is the server's alone, so the machines would disagree about it, as an entity's
+/// synced var would (P0834).
 #[test]
-fn a_predicted_item_write_outside_server_is_refused() {
+fn a_predicted_items_synced_write_inside_server_is_refused() {
     let Some(backend) = backend() else { return };
-    let src = "item Torch {\n    sync var fuel = 10.0\n    predicted on press(@game:cast) {\n        fuel -= 1.0\n    }\n}\n";
+    let src = "item Torch {\n    sync var fuel = 10.0\n    predicted on press(@game:cast) {\n        server { fuel -= 1.0 }\n    }\n}\n";
     let b = build(&backend, &[("torch.pta", src)]);
     let (code, msg) = first_error(&b);
-    assert_eq!(code, "P0876", "{msg}");
+    assert_eq!(code, "P0834", "{msg}");
 }
 
 /// R8: an item's plain `on press` is server code. It runs in the press's own
@@ -759,4 +778,216 @@ fn client_code_reads_the_synced_vars_of_an_item_the_player_holds() {
     let b = build(&backend, &[("wand.pta", WAND), ("shop.pta", server)]);
     let (code, msg) = first_error(&b);
     assert_eq!(code, "P0883", "{msg}");
+}
+
+// ---- R12.5: traits offered by items ------------------------------------------------
+
+/// Whether the engine calls traits on items' stacks (`features.item_offers`).
+fn item_offers(backend: &patina_manifold::Backend) -> bool {
+    item_engine(backend) && backend.bundle.description.features.get("item_offers") == Some(&true)
+}
+
+const LAMP: &str = "pub trait Glowing {
+    fn glow(by: int)
+}
+
+item Lamp: Carried, Glowing {
+    sync var lit = 0
+
+    fn glow(by: int) {
+        lit += by
+    }
+}
+";
+
+/// R12.5: an item offers a trait on its stacks. The offer is declared under the
+/// item's offer id (`<key>#item`), by the trait function's id, and the mod exports
+/// `plugin-item-calls`. The engine's call names a stack: the function runs on it as
+/// `item`, reading the stack's state through the caller's drafts and writing back
+/// what it changed, at the stack's place.
+#[test]
+fn an_item_offers_a_trait_on_its_stacks_through_its_own_export() {
+    let Some(backend) = backend() else { return };
+    if !item_offers(&backend) {
+        return;
+    }
+    let linked = linked(build(&backend, &[("lamp.pta", LAMP)]));
+    let decls = declared(&backend, &linked);
+    let calls = at(&decls, "calls");
+    let glow = type_id("game::Glowing::glow");
+    let offers: Vec<(u64, u64)> = items(at(calls, "offers"))
+        .iter()
+        .map(|o| (uint(at(o, "component")), uint(at(o, "method"))))
+        .collect();
+    assert!(
+        offers.contains(&(type_id("game:lamp#item"), glow)),
+        "{offers:x?}"
+    );
+    assert!(
+        linked
+            .pir
+            .exports
+            .iter()
+            .any(|e| e.name.contains("plugin-item-calls") && e.name.ends_with("#call-on-item")),
+        "the item calls' export"
+    );
+
+    // The engine's call: `glow(2)` on the lamp in slot 2 of section 0 of entity 4.
+    let mut h = Scripted::new();
+    h.on("manifold:core/diagnostics#enter", |_, _| Ok(vec![]));
+    h.on("manifold:core/diagnostics#leave", |_, _| Ok(vec![]));
+    h.on("manifold:ecs/resource-bundle#[resource-drop]resource-bundle-handle", |_, _| {
+        Ok(vec![])
+    });
+    let reads: Rc<RefCell<Vec<String>>> = Rc::default();
+    let read_keys = Rc::clone(&reads);
+    h.on("manifold:item/amounts#read-state", move |cx, args| {
+        assert_eq!(
+            (args[0].i64(), args[1].i32(), args[2].i32()),
+            (4, 0, 2),
+            "the stack the call named"
+        );
+        read_keys.borrow_mut().push(cx.text(args[3], args[4]));
+        let rp = args[5].i32() as u32;
+        for k in 0..3 {
+            cx.u64(rp + 8 * k, 0);
+        }
+        Ok(vec![])
+    });
+    let writes: Writes = Rc::default();
+    let written = Rc::clone(&writes);
+    h.on("manifold:item/amounts#write-state", move |cx, args| {
+        assert_eq!((args[0].i64(), args[1].i32(), args[2].i32()), (4, 0, 2));
+        assert_eq!(cx.text(args[3], args[4]), "game:lamp", "the kind it saw");
+        let key = cx.text(args[7], args[8]);
+        written
+            .borrow_mut()
+            .push((key, cx.bytes(args[9], args[10])));
+        ok(cx, args)
+    });
+    let mut run = Run::new(&linked, h);
+    // The export's parameters, past the flat limit: one record in memory, in the
+    // canonical layout (the bundle, the caller, the stack, the function, the args).
+    const CALL: u32 = 3 << 20;
+    const KIND: u32 = CALL + 256;
+    const ARGS: u32 = CALL + 512;
+    run.m.mem.ensure(CALL + 1024);
+    let mut rec = vec![0u8; 104];
+    let put = |rec: &mut Vec<u8>, at: usize, bytes: &[u8]| {
+        rec[at..at + bytes.len()].copy_from_slice(bytes)
+    };
+    put(&mut rec, 0, &1u32.to_le_bytes()); // bundle
+    put(&mut rec, 16, &4u64.to_le_bytes()); // holder
+    put(&mut rec, 24, &40u64.to_le_bytes()); // holder id
+    put(&mut rec, 32, &[0]); // section
+    put(&mut rec, 36, &2u32.to_le_bytes()); // index
+    put(&mut rec, 40, &KIND.to_le_bytes()); // kind
+    put(&mut rec, 44, &9u32.to_le_bytes());
+    put(&mut rec, 48, &[0]); // no uid
+    put(&mut rec, 64, &3u32.to_le_bytes()); // count
+    put(&mut rec, 72, &55u64.to_le_bytes()); // shared
+    put(&mut rec, 80, &77u64.to_le_bytes()); // identity
+    let function = patina_manifold::offers::function_id("game", "Lamp.glow");
+    put(&mut rec, 88, &function.to_le_bytes());
+    put(&mut rec, 96, &ARGS.to_le_bytes());
+    put(&mut rec, 100, &1u32.to_le_bytes());
+    run.m.mem.write(CALL, &rec).unwrap();
+    run.m.mem.write(KIND, b"game:lamp").unwrap();
+    // `by: 2`, a zigzag varint.
+    run.m.mem.write(ARGS, &[4]).unwrap();
+    let export = linked
+        .pir
+        .exports
+        .iter()
+        .find(|e| e.name.ends_with("#call-on-item"))
+        .map(|e| e.func.clone())
+        .expect("the export");
+    let reply = run.call(&export, &[Val::I32(CALL as i32)]).expect("the call runs");
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+    assert_eq!(
+        run.m.mem.read(reply[0].i32() as u32, 1).unwrap(),
+        [0],
+        "returned"
+    );
+    // Its one part with vars, the synced one.
+    assert_eq!(*reads.borrow(), ["game:lamp--public"]);
+    assert_eq!(
+        writes.borrow().clone(),
+        vec![("game:lamp--public".to_string(), Bytes::default().int(2).done())],
+        "`lit` written back, at the stack's place"
+    );
+}
+
+/// R12.5: `item.Glowing?.glow(…)` in an item's code calls the trait's function on
+/// the item's own stack through the host, by the stack's place: `missing` (nothing
+/// on its kind offers it) does nothing. The item's own offer is its own function.
+/// One that gives a value is refused (P0908).
+#[test]
+fn an_item_calls_a_trait_on_its_own_stack_by_its_place() {
+    let Some(backend) = backend() else { return };
+    if !item_offers(&backend) {
+        return;
+    }
+    const ROD: &str = "pub trait Glowing {
+    fn glow(by: int)
+    fn level() -> int
+}
+
+item Rod: Carried {
+    on equipped(slot: Slot) {
+        item.Glowing?.glow(2)
+    }
+}
+";
+    let linked = linked(build(&backend, &[("rod.pta", ROD)]));
+    let rec = activity_of(&backend, "game:rod", true, 0);
+    let mut h = Scripted::new();
+    h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    h.on("manifold:core/journal#begin", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:core/journal#commit", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:core/diagnostics#enter", |_, _| Ok(vec![]));
+    h.on("manifold:core/diagnostics#leave", |_, _| Ok(vec![]));
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&rec);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, rec.len() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#read-state", |cx, args| {
+        let rp = args[5].i32() as u32;
+        for k in 0..3 {
+            cx.u64(rp + 8 * k, 0);
+        }
+        Ok(vec![])
+    });
+    let calls: Rc<RefCell<Vec<(i64, i32, i32, i64, Vec<u8>)>>> = Rc::default();
+    let seen = Rc::clone(&calls);
+    h.on("manifold:interop/calls#call-on-item", move |cx, args| {
+        seen.borrow_mut().push((
+            args[0].i64(),
+            args[1].i32(),
+            args[2].i32(),
+            args[3].i64(),
+            cx.bytes(args[4], args[5]),
+        ));
+        // err(missing): nothing on the stack offers it.
+        let rp = args[6].i32() as u32;
+        cx.u32(rp, 1);
+        cx.u32(rp + 4, 1);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.call("patina.sys.entity", &[Val::I32(1)]).unwrap();
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+    assert_eq!(
+        *calls.borrow(),
+        vec![(4, 0, 2, type_id("game::Glowing::glow") as i64, vec![4])],
+        "on the stack's place, by the function's id, `by: 2`"
+    );
+
+    let giving = ROD.replace("item.Glowing?.glow(2)", "item.Glowing?.level()");
+    let b = build(&backend, &[("rod.pta", &giving)]);
+    let (code, msg) = first_error(&b);
+    assert_eq!(code, "P0908", "{msg}");
 }

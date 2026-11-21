@@ -513,6 +513,13 @@ pub fn trait_guard(name: &str) -> String {
 pub fn trait_entry(name: &str) -> String {
     format!("patina.trait.{name}")
 }
+/// The entry the host backend provides for a function a trait promises, called on
+/// the item run's own stack through the one item component of its kind that
+/// offers it [items-1, R12.5]: `patina.item_trait.Glowing.glow(params…)`, which
+/// does nothing when none does.
+pub fn item_trait_entry(name: &str) -> String {
+    format!("patina.item_trait.{name}")
+}
 /// The entry the host backend provides for finding everything that offers a
 /// trait: `patina.query.trait.Freezable(has_region, within, x, y, z) -> (ptr, len)`,
 /// a list of things ([`THING_BYTES`] each), nearest first when there is a region.

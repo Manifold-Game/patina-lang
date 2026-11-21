@@ -909,6 +909,106 @@ impl Glue<'_> {
     }
 }
 
+impl Glue<'_> {
+    /// `patina.item_trait.<Trait>.<fn>(params…)`: function `method` of trait `t`,
+    /// on the item run's own stack (the record at the item global), through the
+    /// one item component of its kind that offers it: `calls.call-on-item` by the
+    /// stack's place and `method_id` [items-1, R12.5]. `missing` (an empty slot,
+    /// a kind none of whose components offers it) does nothing; any other refusal
+    /// fails the run in words. The function gives nothing and can't fail (P0908);
+    /// with no `method_id` (a trait only this mod can name) it does nothing.
+    pub fn item_trait_thunk(
+        &self,
+        m: &mut Module,
+        prelude: &HostPrelude,
+        t: u16,
+        method: usize,
+        method_id: Option<u64>,
+    ) -> Result<Function, String> {
+        let tr = &prelude.traits[t as usize];
+        let tf = &tr.fns[method];
+        let name = format!("{}.{}", tr.name, tf.name);
+        let mut params = Vec::new();
+        let mut args: Vec<patina_sema::Ty> = Vec::new();
+        for (_, ty) in &tf.params {
+            args.push(*ty);
+            params.extend(flat(*ty));
+        }
+        let mut b = FnBuilder::new(patina_ir::item_trait_entry(&name), params.clone(), vec![]);
+        let Some(method_id) = method_id else {
+            b.ret(vec![]);
+            return Ok(b.finish());
+        };
+        let g = self.item_global(m);
+        let r = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let holder = b.load(MemTy::I64, l(r), crate::item_kinds::REC_HOLDER);
+        let section = b.load(MemTy::I32, l(r), crate::item_kinds::REC_SECTION);
+        let index = b.load(MemTy::I32, l(r), crate::item_kinds::REC_INDEX);
+        // The arguments as bytes, as a call through a trait on a thing sends them.
+        let locals: Vec<Local> = (0..params.len()).map(|i| b.param(i)).collect();
+        let mut texts = Vec::new();
+        let mut fixed = 0;
+        let mut k = 0;
+        for ty in &args {
+            fixed += wire::sized(&mut b, *ty, &locals, &mut k, &mut texts);
+        }
+        let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
+        for text in texts {
+            b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(text)));
+        }
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+        let mut k = 0;
+        for ty in &args {
+            wire::encode(&mut b, *ty, &locals, &mut k, q);
+        }
+        let len = b.bin32(BinOp::Sub, l(q), l(buf));
+        let iface = self.calls_if();
+        let (call, sig) = self.import(m, &iface, "call-on-item")?;
+        let ret = self.types.result_of(&iface, "call-on-item")?;
+        let (po, _, err) = self.types.result_payload(&ret)?;
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let call_args = vec![
+            l(holder),
+            l(section),
+            l(index),
+            i64c(method_id as i64),
+            l(buf),
+            l(len),
+            l(rp),
+        ];
+        self.checked_read(&sig, &call_args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args: call_args,
+            results: vec![],
+        });
+        // `missing`: nothing on the stack offers it.
+        let err = err.as_ref().ok_or("calls.call-on-item has no error type")?;
+        let missing = self.types.case(err, "missing")?;
+        let is_err = b.load(MemTy::U8, l(rp), 0);
+        let case = b.load(MemTy::U8, l(rp), po);
+        let is_missing = b.bin32(BinOp::Eq, l(case), i32c(missing as i32));
+        let none = b.bin32(BinOp::And, l(is_err), l(is_missing));
+        b.if_(l(none), |b| b.ret(vec![]));
+        self.refuse_saying(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "a call on the item's stack through a trait",
+            &[],
+            &[("unavailable", "it can't be called")],
+        )?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+}
+
 /// Whether any function of the module calls `name`.
 pub fn calls(m: &Module, name: &str) -> bool {
     let mut found = false;

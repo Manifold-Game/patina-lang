@@ -3761,6 +3761,11 @@ impl Lw<'_> {
         if let Ty::Trait(t) = thing.ty {
             return self.expr_trait_value_call(e, t);
         }
+        // On the item run's own stack (`item.Glowing?.glow()`), which is carried
+        // as nothing: through the host, by the stack's place [items-1, R12.5].
+        if matches!(thing.ty, Ty::Host(_)) {
+            return self.expr_item_trait_call(e);
+        }
         // A call that can fail and its arguments are one nested run, as a remote
         // call's are [A2; crossmod-1].
         let opened = (fails.is_some() && (self.works(thing) || args.iter().any(|a| self.works(a))))
@@ -3790,6 +3795,29 @@ impl Lw<'_> {
             self.restore_if_failed(&out, saved);
         }
         out
+    }
+
+    /// `item.Glowing?.glow(…)`: the trait's function on the item run's own stack,
+    /// through the host ([`crate::item_trait_entry`]), which calls the one item
+    /// component of its kind that offers it and does nothing when none does
+    /// [items-1, R12.5]. It gives nothing and can't fail (P0908).
+    #[inline(never)]
+    fn expr_item_trait_call(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::TraitCall { name, args, .. } = &e.kind else {
+            unreachable!("`expr_item_trait_call` lowers a trait call")
+        };
+        let mut flat_args = Vec::new();
+        for a in args {
+            flat_args.extend(self.expr(a));
+        }
+        self.call_fn_in(
+            Callee::Func(crate::item_trait_entry(name)),
+            flat_args,
+            e.ty,
+            None,
+            false,
+            None,
+        )
     }
 
     /// A call through a trait on a struct a data record holds (`task.kind.counts(…)`):

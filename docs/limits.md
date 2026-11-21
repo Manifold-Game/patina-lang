@@ -432,8 +432,16 @@ Limits are for each mod, each tick:
 - **Predicted handlers:** `predicted on press(@…)` and `on release` run for each of the
   presser's active items carrying the item, on the player's machine and on the server.
   Outside `server { }` they read the item's synced vars as the player's machine shows
-  them; a plain `var` is read only inside `server { }` (P0832), and every var is changed
-  only there (P0876), where the server keeps it. Needs `features.item_predicted`.
+  them and change them on both machines: the server applies the change at once, and
+  the player's machine shows it until the item's container brings it, or takes it back
+  when the server's answer differs. A synced var changed inside `server { }` would
+  differ between the machines (P0834). A plain `var` is read and changed only inside
+  `server { }` (P0832, P0833). Needs `features.item_predicted`, and
+  `features.item_predicted_writes` to change a synced var.
+- **Traits:** an item offers `pub` traits on its stacks (`features.item_offers`), each
+  call one run of the function on one stack inside the caller's run. `item.Trait?.f()`
+  calls on the item's own stack only, and only a function that gives nothing and can't
+  fail (P0908): another of a holder's stacks can't be named yet.
 - **Plain presses:** an item's `on press` / `on release` without `predicted` is server
   code. It runs on the server alone, in the press's own reaction (the same tick, not a
   tick later as a component's does), for the stack the press names, and keeps what it

@@ -10567,6 +10567,18 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
+        // `item.Glowing?.glow()` in an item's code: a trait function on the run's
+        // own stack [items-1, R12.5].
+        if let AK::Field {
+            base: Some(stack),
+            name: Some(tr),
+        } = base.kind()
+            && self.component.is_item()
+            && matches!(stack.kind(), AK::Name(s) if s.text == "item")
+            && let Some(t) = self.cx.prelude.traits.iter().position(|x| x.name == tr.text)
+        {
+            return self.item_trait_call(stack, t as u16, name, args, range, how);
+        }
         let value = self.expr(base, None);
         let inner = match value.ty {
             Ty::Opt(t) => *t,
@@ -10617,6 +10629,45 @@ impl Cx<'_> {
             ty: Ty::Unit,
             range,
         }
+    }
+
+    /// `item.Glowing?.glow(…)`: a function trait `t` promises, called on the item
+    /// run's own stack through the one item component of its kind that offers it
+    /// (another mod's, on the same kind); nothing when none does [items-1, R12.5].
+    /// The item's own offer is its own function, called directly. Like every `?.`
+    /// call, it gives nothing; here it can't fail either (P0908).
+    #[inline(never)]
+    fn item_trait_call(
+        &mut self,
+        stack: ast::Expr<'_>,
+        t: u16,
+        name: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        if self.component.offers.iter().any(|(o, _)| *o == t) {
+            return self.component_call(self.comp_index, name, Some(args), range, how);
+        }
+        let receiver = self.receiver(stack);
+        let MemberOf::TraitFn(_, mi) = self.trait_value_member(t, name, true) else {
+            return error_expr(range);
+        };
+        let (gives, fails) = {
+            let f = &self.cx.prelude.traits[t as usize].fns[mi];
+            (f.ret, f.fails.is_some())
+        };
+        if gives != Ty::Unit || fails {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0908",
+                    name.range,
+                    "this compiler takes `?.` only to call a function that gives nothing and can't fail",
+                )
+            }));
+            return error_expr(range);
+        }
+        self.trait_call(receiver, t, mi, Some(args), range, how)
     }
 
     /// The value a member is read from or called on.
