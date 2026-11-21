@@ -492,9 +492,13 @@ confirm, with its alternative]:
 - **`player.teams(Party)`** is every team of the kind the player is on, in join order,
   a realm-scoped kind's in every realm (`teams-of-kind`). Every team of any kind
   (`Player.teams`) is left out: no decision asks it.
-- **Making a team from a script isn't built**: `Team.create` gives nothing, and no
-  script hears `Team.created`, so the code that made a team could never name it. The
-  alternative: bind it with `on team_created(team:)` heard on the world's carrier.
+- **A team made from a script** is `world.create_team(kind, in_realm_of: player)`: a
+  team of `kind` in the realm the player is in (for a kind scoped to a realm), else the
+  experience's. It gives back the team's lasting id, reserved at the call; the team
+  exists from the next tick, and the run that made it doesn't see it, so a join waits
+  for a later run. No script hears `Team.created`: the code that made the team holds its
+  id [base-lib-4 on the engine's E14, batch P; replaces "isn't built", whose alternative
+  was `on team_created(team:)` heard on the world's carrier].
 
 ## Networking and UI
 
@@ -1869,7 +1873,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   `server { }` predicted code may test whether there is one, and may not pass it to a
   function or put it into a value; inside the block it is the server's own. A value
   for it that both machines share is later work
-  [decided under the owner's delegation, 2026-11-14].
+  [decided under the owner's delegation, 2026-11-14]. That value is deferred past 1.0:
+  P0847 stays, and nothing is reserved for it; adding it later breaks nothing, since
+  keeping or passing a hit is an error today [decided by the owner, 2026-11-21].
 - `holder` is whoever carries the component: for a component on a body, that body;
   for one on an item (O6), the player holding it. This compiler puts components on
   bodies only, so a predicted handler's target is its component's part on the
@@ -2394,6 +2400,61 @@ decided by the owner, 2026-11-20, accepting the provisional call, with its alter
   `gameplay.damage`, and each code pack's `.patina/shapes.txt`. Its `Burnable` and
   `Powered` traits' functions are base-lib-3's guess (L5 names the traits, not their
   functions): still open, below, since a trait's shape is part of every offerer's key.
+
+How base-lib-4 built the compiler's halves of base's next asks [built 2026-11-21 on the
+engine's bulk-15 to bulk-17, merged in batch P; base-lib-4 wrote no entry here, so batch P
+records each call as decided under the owner's delegation, with its alternative; the owner
+flags any to change]:
+- **A setting typed by a dependency's `pub component`** (`let hill: Zone`) points at a
+  placed thing carrying it: its `pub event`s are heard (`on start_button.pressed`), its
+  `pub fn`s called and `pub var`s read on that thing. A component's name wins over an
+  engine type's there (K2d, `5ee9494`). The alternative: the setting is a plain entity,
+  and the script asks it `.Zone?` itself.
+- **A dependency's `extend` functions are on its surface** and called as the mod's own
+  are (`entity.motion.pull(…)`): through the host, as a free function of the dependency,
+  run as it, the receiver first; only on a value an entity backs, and never one that waits
+  (P0215) (K2c, `5ee9494`, `d47ce17`). The alternative: the extend compiled into each
+  caller, run as the caller.
+- **Predicted code may call a dependency's function on the presser's own body** when the
+  dependency's build marks it predictable on its surface (`// predicted`, or `// predicted
+  on its first` when only its first parameter is asked of the press), and the declaration
+  says so (`FunctionDecl.predicted`); anything else goes in `server { }` (P0836) (K3,
+  `5ee9494`; the engine's side is E8). The alternative: every call into another mod from
+  predicted code inside `server { }`.
+- **`realm.report(player, …)`** calls `report` on the realm component that declares it, the
+  mod's own or a dependency's, in the realm `player` is in; the player is named first
+  (P0228). `on realm.happened` hears a dependency's realm component's `pub event` (K7,
+  `5ee9494`; PROVISIONAL in base-lib-4's docs). The alternative: the realm the code runs
+  in, with no player named.
+- **A dependency's `pub data` kind** is written in the mod's own `data/` folder and checked
+  against the dependency's surface (its `pub` structs, enums and traits, and which `pub`
+  trait each `pub` struct offers); a trait field there takes the dependency's offering
+  structs and the mod's own. The mod's structs that offer a dependency's trait are listed in
+  its `data_kinds.ron` and offered as free struct calls (`calls.call-struct`: the struct's
+  data bytes, then the arguments). A kind two dependencies share, or whose root the mod's
+  own type names, is left to the engine's load check (K5, `fb1663e`). The alternative: a
+  dependent's data checked only by the engine, at load.
+- **A `player_joined` handler is sent to the player's realm's carrier and to the
+  world's**, each dispatch running only where the carrier carries the component, so a
+  library's realm component that a dependent's data lists hears joins (`540a268`). The
+  alternative: joins sent only for components the mod's own data lists.
+- **What a body crafted, placed and broke is heard on that body** (`on crafted`, `on
+  block_placed`, `on block_broken`, the engine's E16), and base-quests' happenings stream
+  tells its realm, as it does pickups and kills (`4119975`). The alternative: heard on the
+  world's carrier.
+- **In a team kind's component, a bare `team` is the team it is on** (`11b4700`): the
+  owner's Sides decision keeps P0871 strict, so base's `Sides` puts a player on a side
+  through that side's own `Side.enlist`. A team made from a script is above (Teams,
+  `eacfb5a`, the engine's E14).
+- **A code pack's screens are keyed in its namespace** (`@base:questbook`), its
+  `mod.toml`'s namespace, else its id, as the engine keys them (E17, `ecfbfc8`). The
+  alternative: keyed by the mod's id.
+- **A struct, an enum case or a `T?` holding assets and players crosses between mods** as
+  an event carries them (`until: .released(@game:grapple)`). `Leap` and `Launch` arc on the
+  body's gravity, which a step reads (the engine's E1); their shapes stay PROVISIONAL.
+- **Base `86bd28b`** (base-lib-4, on bulk-17): `Zone` (base-logic), `Sides` (base-teams),
+  `Pull`, `Tether`, `Dash`, `Leap` and `Launch` (base-player), `Happenings` and the
+  questbook running a game's chapter (base-quests), `base:flee` (base-creatures).
 
 ## Editor code
 

@@ -73,8 +73,9 @@ Later layers add their own rows to `host.json`: `print`, faults and costs
 
 - **Five partial rows** stay follow-ups outside these layers: `Loot.roll`, `make_noise`,
   `Inventory.drop_all`, `Mail.send_item` and `Carrier.take` / `drop_here`.
-- **Teams:** a team created in a run can't be used by that run (creating returns no id
-  until the run succeeds); joins, leaves and disbands are seen at once.
+- **Teams:** a team created in a run can't be used by that run (its id is reserved at
+  the call, and the team exists from the next tick); joins, leaves and disbands are seen
+  at once.
 - **Amounts:** a run whose amount changes come from several mods is submitted under one
   rule actor.
 - **Kind settings:** values in a data entry are checked against the script's ranges when

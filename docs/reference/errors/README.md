@@ -54,6 +54,7 @@ under.
 | [P0225](p02.md#p0225-a-parameters-keyword-label-has-no-name-for-the-body) | error | A parameter's keyword label has no name for the body | `patina-sema/items.rs` |
 | [P0226](p02.md#p0226-a-value-the-engine-is-only-told-is-read) | error | A value the engine is only told is read | `patina-sema/check.rs` |
 | [P0227](p02.md#p0227-a-value-the-engine-is-only-told-is-changed-with-) | error | A value the engine is only told is changed with `+=` | `patina-sema/check.rs` |
+| [P0228](p02.md#p0228-realms-function-isnt-given-its-player-first) | error | `realm`'s function isn't given its player first | `patina-sema/check.rs` |
 | [P0229](p02.md#p0229-name-asks-for-something-other-than-a-pub-traits-thing-on-an-entity) | error | `.Name?` asks for something other than a `pub` trait's thing on an entity | `patina-sema/check.rs` |
 | [P0230](p02.md#p0230-a-mod-calls-a-dependencys-internal-fn) | error | A mod calls a dependency's `internal fn` | `patina-sema/check.rs` |
 | [P0301](p03.md#p0301-the-value-is-not-the-type-wanted) | error | The value is not the type wanted | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |

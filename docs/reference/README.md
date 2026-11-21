@@ -38,17 +38,23 @@ is [limits.md](../limits.md).
 
 ## Status
 
-The reference describes patina-lang batch N (2026-11-21), against Manifold's host as the
-engine's slice gives it (bulk-16, `e4bd64faca`). Batch N runs crossmod-1's engine-backed
-halves (`if mod`, contract mods, `entity.Trait?`, a trait's event across mods) on batch M,
+The reference describes patina-lang batch P (2026-11-21), against Manifold's host as the
+engine's slice gives it (bulk-17, `9d6c963cf2`). Batch P adds the formatter's R1 and R2,
+versioning-1's renames that keep saved state (`was` on a struct and a quest task, an enum
+case renamed), base-lib-4's compiler halves (a setting typed by a dependency's component,
+`on realm.<event>` from a dependency, a dependency's `extend` functions, predictable marks,
+a dependency's data kinds, `world.create_team`, what a body crafted, placed and broke) and
+`internal fn`'s compiler half, to batch O's measured compiler stack on batch N. Batch N ran
+crossmod-1's engine-backed halves (`if mod`, contract mods, `entity.Trait?`, a trait's
+event across mods) on batch M,
 which added screens-text-1's block screens and text for each reader, and criterion 4's
 cost items, to batch L, which merged
 criterion 7's language notes (late wakes, a failed resume, a divergence's effect order),
 crossmod-1's mods working together (contract and glue mods, `if mod`, `deprecated`,
 failing and waiting calls between mods, lists and maps across a call), blocks-e6's
 per-state looks, light and loot, and client-team's input reads, client code's presses, HUD
-values and team changes. Every example on these pages builds as its fence says: 753
-examples, among them 321 mistakes that each give their code first and 7 that give their
+values and team changes. Every example on these pages builds as its fence says: 768
+examples, among them 326 mistakes that each give their code first and 7 that give their
 warning.
 
 Error codes with no example (a mistake no single build can show, or a compiler bug): P0100,

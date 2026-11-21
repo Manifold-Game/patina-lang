@@ -1,13 +1,12 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch N
-(2026-11-21: on batch M's `4dd985c`, with crossmod-1's engine-backed halves (`if mod`'s run,
-contract mods published, `entity.Trait?`, a trait's event across mods) and the wide
-handler mask's compiler half), against the
-engine's slice on bulk-16 (`e4bd64faca`) and the base library at `09117a2` (base-lib-3's
-`c9614c4` with its four code packs' components rebuilt by this compiler for bulk-16, whose
-declarations changed in place: a component built before bulk-16 is refused at boot).
+to, and what a script meets at the engine's limits. As of patina-lang batch P
+(2026-11-21: on batch O's `c9ad9c2`, with the formatter's R1 and R2, versioning-1's renames
+that keep saved state, base-lib-4's compiler halves and `internal fn`'s compiler half),
+against the engine's slice on bulk-17 (`9d6c963cf2`) and the base library at `86bd28b`
+(base-lib-4's packs on bulk-17; a component built before bulk-16 is refused at boot, since
+bulk-16 changed the declarations in place).
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
