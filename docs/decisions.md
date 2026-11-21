@@ -453,8 +453,28 @@ owner to confirm, with its alternative]:
   [host-api.md](host-api.md), each listed one `left out` or `waits` with why, and a test
   holds it. A "left out" row marked PROVISIONAL is reach-1's call; its alternative is to
   bind the name.
-- **Not built:** team changes from scripts and `player.teams(Party)` wait on the engine
-  (reach-1's asks E1, E2).
+- **Team changes and a player's teams of a kind** are built: see client-team, below.
+
+How client-team reached the team calls [built 2026-11-21 on the engine's reach-1 E1 and
+E2; each call below decided within the rules while the owner was away, owner to
+confirm, with its alternative]:
+- **`team.join(player)` fails with `TeamError`** (`.gone`, `.already_member`,
+  `.one_per_player`, `.too_many_teams`): the engine refuses at the call, through the
+  run's own changes, every join its commit would refuse. **`team.leave(player)` and
+  `team.disband()` give nothing**: a team that is gone is nothing to leave or end, and
+  any other refusal fails the run. The alternative: all three failing with `TeamError`.
+- **Only a team kind's component changes a team's members** (M6's "only its components
+  change it"): the code of a component whose key is a declared team kind (P0871). The
+  alternative: only the components on the team's own entity, which the build can't know.
+- **No `needs "team.manage"` mark**: an experience's game modules hold the node by
+  default, so the build doesn't ask `mod.toml` for it; another mod's run is refused by
+  the engine at the call. The alternative: mark it, and every game module lists it.
+- **`player.teams(Party)`** is every team of the kind the player is on, in join order,
+  a realm-scoped kind's in every realm (`teams-of-kind`). Every team of any kind
+  (`Player.teams`) is left out: no decision asks it.
+- **Making a team from a script isn't built**: `Team.create` gives nothing, and no
+  script hears `Team.created`, so the code that made a team could never name it. The
+  alternative: bind it with `on team_created(team:)` heard on the world's carrier.
 
 ## Networking and UI
 
@@ -576,9 +596,31 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   file's key; `camera.shake(strength:, for:, rate:, at:, within:)` is 15 Hz and 16 m when
   none, scaled by the player's own setting. Each is P0860 in server code. The
   alternative: client sounds by a call of their own.
-- **Not built:** item behaviour (O6, the engine's asks E5-E8), HUD values client code sets
-  (E1), Local action states (E2) and `entity.input` (E3). `requests.send` is checked on a
-  scripted host, not end to end, until the test harness sends what client code asks (E4).
+- **Not built:** item behaviour (O6, the engine's asks E5-E8). HUD values, Local actions
+  and `entity.input` are built (client-team, below), and `requests.send` runs end to end.
+
+How client-team built input and HUD values [built 2026-11-21 on the engine's
+items-screens-1 E1 to E4; each call below decided within the rules while the owner was
+away, owner to confirm, with its alternative]:
+- **A HUD value is a client component's var** [P6, D7]: kept on the entity on each
+  machine, so a HUD layer or a screen there binds it as it binds a synced var
+  (`Bind("me/game:scope.zooms")`), and the screen check accepts it. No new word. The
+  alternative: `hud var`, so only the vars marked so bind.
+- **Client code hears this machine's presses** [P1, P6]: `on press(@a)` and
+  `on release(@a)` in a client component, Local and Simulation actions alike, on the
+  player's own body, once per input tick: a client tick's system of its own, reading the
+  engine's action states. They are given nothing (P0517), are never predicted (P0516),
+  and can't draw (they set a var `on frame` draws). The alternative: run them in the
+  frame system, which would keep the last input tick it acted on in a var of its own.
+- **`me.input.held(@a)` and `me.input.value(@a)`** in client code read this machine's
+  own action states; another player's or entity's input reads nothing held. The
+  alternative: refuse `input` in client code on anything but `me`.
+- **`entity.input.held(@a)` and `entity.input.value(@a)`** in server and predicted code
+  read what the server played for the body this tick (the presser's own body in
+  predicted code). `player.input` is their body's. `value` is a `Vec3`, each axis -1 to
+  1 of a metre. A Local action outside client code is P0514, and a button's value
+  P0515. The alternatives: a value of plain numbers; a button's value as the engine
+  gives it, 1 when held.
 
 ## Time and waiting
 

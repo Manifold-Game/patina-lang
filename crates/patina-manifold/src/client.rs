@@ -96,6 +96,22 @@ pub const CAMERA_UP: &str = "patina.client.camera.up";
 pub const CAMERA_FOV: &str = "patina.client.camera.fov";
 /// Every camera function, as each member's.
 pub const CAMERA_FNS: [&str; 4] = [CAMERA_POSITION, CAMERA_FORWARD, CAMERA_UP, CAMERA_FOV];
+/// `patina.client.input.held(handle, id, key, len) -> held`: client code's
+/// `input.held(@a)`, this machine's own action states [P1, D5; client-team, E2].
+pub const INPUT_HELD: &str = "patina.client.input.held";
+/// `patina.client.input.value(handle, id, key, len) -> (x, y, z)`.
+pub const INPUT_VALUE: &str = "patina.client.input.value";
+/// `patina.client.input.state(handle, key, len, which) -> bit`: whether the action
+/// is held (`which` 0), was pressed this input tick (1) or let go (2), for this
+/// machine's player's body only.
+pub const INPUT_STATE: &str = "patina.client.input.state";
+/// `patina.client.input.handle(handle, key, len) -> view handle`: the action's
+/// handle in this machine's action states (its index in the action catalog), or -1
+/// when `handle` is not this machine's player's body, or the machine has no such
+/// action.
+pub const INPUT_HANDLE: &str = "patina.client.input.handle";
+/// Every input function client code's calls make.
+pub const INPUT_FNS: [&str; 4] = [INPUT_HELD, INPUT_VALUE, INPUT_STATE, INPUT_HANDLE];
 
 /// The camera function a camera member calls.
 pub fn camera_fn_name(member: crate::bindings::ClientMember) -> Option<&'static str> {
@@ -161,6 +177,23 @@ pub struct SyncRun<'a> {
     pub reach: Vec<usize>,
     pub key: String,
 }
+
+/// One client handler of this machine's press or release of an action [P1, P6;
+/// client-team, E2]: the client component, its handler (`on press(@game:zoom)`),
+/// what it reaches, the action's key and whether it hears the release.
+pub struct PressRun<'a> {
+    pub component: usize,
+    pub handler: &'a HandlerSig,
+    pub reach: Vec<usize>,
+    pub key: String,
+    pub release: bool,
+}
+
+/// The client system that runs client code's presses and releases: a `ClientTick`
+/// system, so each runs once per input tick, as the tick's action states say.
+pub const SYSTEM_INPUT: &str = "patina_input";
+/// Its function.
+pub const INPUT_FN: &str = "patina.sys.input";
 
 /// The client system that runs client code's handlers of `sync` events.
 pub const SYSTEM_SYNCED: &str = "patina_synced";
@@ -434,6 +467,207 @@ impl Glue<'_> {
         let low = half(&mut b);
         let peer = leb(&mut b);
         b.ret(vec![l(peer), l(high), l(low), l(body), l(body)]);
+        Ok(b.finish())
+    }
+
+    /// A client resource's type id, as the host describes it.
+    pub(crate) fn client_resource(&self, name: &str) -> Result<u64, String> {
+        self.bundle
+            .description
+            .resources
+            .get(name)
+            .map(|r| r.type_id)
+            .ok_or_else(|| {
+                format!(
+                    "this engine publishes no `resources.{name}` for client code (items-screens-1's E2): client code's input isn't built against it"
+                )
+            })
+    }
+
+    /// The bytes of client resource `id` this run: whether there are any, where
+    /// they are and how many.
+    fn resource_bytes(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        id: u64,
+    ) -> Result<(patina_ir::Local, patina_ir::Local, patina_ir::Local), String> {
+        const READ: &str = "[method]resource-bundle-handle.read-resource";
+        let iface = self.iface("manifold:ecs/resource-bundle");
+        let (read, sig) = self.import(m, &iface, READ)?;
+        let opt = self.types.result_of(&iface, READ)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let r = Self::answer_area(m, self.types.size(&opt).max(4));
+        let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+        let args = vec![l(bundle), i64c(id as i64), r.clone()];
+        self.checked(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, r.clone(), 0);
+        let ptr = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let len = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.if_(l(has), |b| {
+            let p = b.load(MemTy::I32, r.clone(), po);
+            let n = b.load(MemTy::I32, r.clone(), po + 4);
+            b.assign(ptr, Expr::Op(l(p)));
+            b.assign(len, Expr::Op(l(n)));
+        });
+        Ok((has, ptr, len))
+    }
+
+    /// [`INPUT_HANDLE`]: `manifold:local_player`'s body (its first LEB128) must be
+    /// `handle`; then the action's index in `manifold:action_catalog_view` (a list
+    /// of keys, each its length and bytes), found by key. A view handle is resolved
+    /// at every call: the catalog renumbers when a reload adds an action.
+    pub(crate) fn input_handle_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let me = self.local_player()?;
+        let catalog = self.client_resource("action_catalog")?;
+        let mut b = FnBuilder::new(
+            INPUT_HANDLE,
+            vec![ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32],
+        );
+        let (handle, key, len) = (b.param(0), b.param(1), b.param(2));
+        let (has, p, _) = self.resource_bytes(&mut b, m, me)?;
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| b.ret(vec![i32c(-1)]));
+        let body = crate::codec::read_varint(&mut b, p);
+        let other = b.bin64(BinOp::Ne, l(body), l(handle));
+        b.if_(l(other), |b| b.ret(vec![i32c(-1)]));
+        let (has, p, _) = self.resource_bytes(&mut b, m, catalog)?;
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| b.ret(vec![i32c(-1)]));
+        let count = crate::codec::read_varint32(&mut b, p);
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(count));
+            b.if_(l(done), |b| b.ret(vec![i32c(-1)]));
+            let n = crate::codec::read_varint32(b, p);
+            let same = b.call_fn(
+                patina_ir::runtime::STR_EQ,
+                vec![l(p), l(n), l(key), l(len)],
+                &[ValTy::I32],
+            )[0];
+            b.if_(l(same), |b| b.ret(vec![l(i)]));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![i32c(-1)]);
+        Ok(b.finish())
+    }
+
+    /// [`INPUT_STATE`]: bit `h` of the `which`th bit set of
+    /// `manifold:action_states_view` (`tick`, then `held`, `pressed`, `released`,
+    /// each its length and bytes, a bit per view handle, low bit first).
+    pub(crate) fn input_state_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let states = self.client_resource("action_states")?;
+        let mut b = FnBuilder::new(
+            INPUT_STATE,
+            vec![ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32],
+        );
+        let (handle, key, len, which) = (b.param(0), b.param(1), b.param(2), b.param(3));
+        let h = b.call_fn(INPUT_HANDLE, vec![l(handle), l(key), l(len)], &[ValTy::I32])[0];
+        let missing = b.bin32(BinOp::LtS, l(h), i32c(0));
+        b.if_(l(missing), |b| b.ret(vec![i32c(0)]));
+        let (has, p, _) = self.resource_bytes(&mut b, m, states)?;
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| b.ret(vec![i32c(0)]));
+        let _tick = crate::codec::read_varint(&mut b, p);
+        let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(k), l(which));
+            b.emit(Inst::BrIf(l(done), 1));
+            let n = crate::codec::read_varint32(b, p);
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+            b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        let n = crate::codec::read_varint32(&mut b, p);
+        let byte = b.bin32(BinOp::ShrU, l(h), i32c(3));
+        let past = b.bin32(BinOp::GeU, l(byte), l(n));
+        b.if_(l(past), |b| b.ret(vec![i32c(0)]));
+        let at = b.bin32(BinOp::Add, l(p), l(byte));
+        let bits = b.load(MemTy::U8, l(at), 0);
+        let shift = b.bin32(BinOp::And, l(h), i32c(7));
+        let moved = b.bin32(BinOp::ShrU, l(bits), l(shift));
+        let bit = b.bin32(BinOp::And, l(moved), i32c(1));
+        b.ret(vec![l(bit)]);
+        Ok(b.finish())
+    }
+
+    /// [`INPUT_HELD`]: [`INPUT_STATE`]'s held bit.
+    pub(crate) fn input_held_fn(&self) -> Function {
+        let mut b = FnBuilder::new(
+            INPUT_HELD,
+            vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32],
+        );
+        let args = vec![l(b.param(0)), l(b.param(2)), l(b.param(3)), i32c(0)];
+        let held = b.call_fn(INPUT_STATE, args, &[ValTy::I32])[0];
+        b.ret(vec![l(held)]);
+        b.finish()
+    }
+
+    /// [`INPUT_VALUE`]: the action's entry in the view's `values` (after the three
+    /// bit sets and `press_counts`, each entry a view handle and three `f32`s);
+    /// zeros when it has none, for another body, or an action this machine lacks.
+    pub(crate) fn input_value_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let states = self.client_resource("action_states")?;
+        let mut b = FnBuilder::new(
+            INPUT_VALUE,
+            vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::F64; 3],
+        );
+        let zero = || vec![Operand::F64(0f64.to_bits()); 3];
+        let (handle, key, len) = (b.param(0), b.param(2), b.param(3));
+        let h = b.call_fn(INPUT_HANDLE, vec![l(handle), l(key), l(len)], &[ValTy::I32])[0];
+        let missing = b.bin32(BinOp::LtS, l(h), i32c(0));
+        b.if_(l(missing), |b| b.ret(zero()));
+        let (has, p, _) = self.resource_bytes(&mut b, m, states)?;
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| b.ret(zero()));
+        let _tick = crate::codec::read_varint(&mut b, p);
+        for _ in 0..3 {
+            let n = crate::codec::read_varint32(&mut b, p);
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+        }
+        // `press_counts`: a view handle and a byte each.
+        let counts = crate::codec::read_varint32(&mut b, p);
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(counts));
+            b.emit(Inst::BrIf(l(done), 1));
+            let _ = crate::codec::read_varint(b, p);
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        let values = crate::codec::read_varint32(&mut b, p);
+        b.assign(i, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(values));
+            b.emit(Inst::BrIf(l(done), 1));
+            let which = crate::codec::read_varint32(b, p);
+            let this = b.bin32(BinOp::Eq, l(which), l(h));
+            b.if_(l(this), |b| {
+                let v: Vec<Operand> = (0..3u32)
+                    .map(|k| {
+                        let bits = b.load(MemTy::I32, l(p), 4 * k);
+                        l(b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits)))
+                    })
+                    .collect();
+                b.ret(v);
+            });
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(12)));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(zero());
         Ok(b.finish())
     }
 
@@ -1815,6 +2049,108 @@ impl Glue<'_> {
             }
             b.emit(Inst::Br(0));
         });
+        failure?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`INPUT_FN`]: each client handler of a press or release, on this machine's
+    /// player's body when it carries the handler's component (and what it needs),
+    /// when this input tick's action states have the action's edge
+    /// ([`INPUT_STATE`]). The handler runs with the body's frames opened and its
+    /// client vars written back, as a `sync` event's does [P1, P6; client-team, E2].
+    pub(crate) fn input_system(
+        &self,
+        m: &mut Module,
+        runs: &[PressRun<'_>],
+        frames: &[Frame<'_>],
+    ) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let me = self.local_player()?;
+        let keys: Vec<(Operand, i32)> = runs
+            .iter()
+            .map(|r| {
+                (
+                    Operand::Data(m.data(r.key.as_bytes().to_vec())),
+                    r.key.len() as i32,
+                )
+            })
+            .collect();
+        let mut b = FnBuilder::new(INPUT_FN, vec![ValTy::I32], vec![]);
+        let bundle = b.param(0);
+        b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        let (has, p, _) = self.resource_bytes(&mut b, m, me)?;
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| b.ret(vec![]));
+        let body = crate::codec::read_varint(&mut b, p);
+        let mut failure: Result<(), String> = Ok(());
+        for (run, (data, n)) in runs.iter().zip(&keys) {
+            let fr = &frames[run.component];
+            let has_vars = fr
+                .parts
+                .iter()
+                .any(|p| crate::decls::client_vars_part(fr.component, p));
+            if has_vars {
+                match self.client_flush_fn(m, frames, run.component) {
+                    Ok(f) => crate::glue::add_once(m, f),
+                    Err(e) => failure = Err(e),
+                }
+            }
+            let which = i32c(if run.release { 2 } else { 1 });
+            let edge = b.call_fn(
+                INPUT_STATE,
+                vec![l(body), data.clone(), i32c(*n), which],
+                &[ValTy::I32],
+            )[0];
+            b.if_(l(edge), |b| {
+                b.block_(|b| {
+                    // The client component, and what it needs as this machine has
+                    // it, are on the body.
+                    let mut parts = vec![fr.parts[0].key(self.key_ns)];
+                    for &c in run.reach.iter().skip(1) {
+                        if let Some(p) = frames[c]
+                            .parts
+                            .iter()
+                            .find(|p| !p.settings && p.audience == patina_sema::Audience::Public)
+                        {
+                            parts.push(p.key(self.key_ns));
+                        }
+                    }
+                    for key in parts {
+                        match self.read_type(b, m, l(bundle), l(body), crate::decls::type_id(&key))
+                        {
+                            Ok((has, _, _)) => {
+                                let absent = b.un(UnOp::Eqz, ValTy::I32, l(has));
+                                b.emit(Inst::BrIf(l(absent), 0));
+                            }
+                            Err(e) => failure = Err(e),
+                        }
+                    }
+                    let touch = crate::frames::Touch::client(frames, &run.reach);
+                    let ctx = self.open_frames_touching(
+                        b,
+                        frames,
+                        &run.reach,
+                        &touch,
+                        l(bundle),
+                        l(body),
+                    );
+                    b.emit(Inst::SetGlobal(st.faulted, i32c(0)));
+                    b.call_fn(&run.handler.qualified, vec![l(ctx), l(body), l(body)], &[]);
+                    let faulted = b.set(ValTy::I32, g(st.faulted));
+                    let ended = b.un(UnOp::Eqz, ValTy::I32, l(faulted));
+                    if has_vars {
+                        b.if_(l(ended), |b| {
+                            b.call_fn(
+                                &crate::frames::client_flush_name(run.component),
+                                vec![l(ctx)],
+                                &[],
+                            );
+                        });
+                    }
+                });
+            });
+        }
         failure?;
         b.ret(vec![]);
         Ok(b.finish())

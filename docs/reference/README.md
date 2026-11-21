@@ -41,10 +41,11 @@ is [limits.md](../limits.md).
 The reference describes patina-lang batch L (2026-11-21: batch K's `a34255e` with
 criterion 7's language notes (late wakes, a failed resume, a divergence's effect order),
 crossmod-1's mods working together (contract and glue mods, `if mod`, `deprecated`,
-failing and waiting calls between mods, lists and maps across a call) and blocks-e6's
-per-state looks, light and loot), against Manifold's host as the engine's slice gives it
-(bulk-14, `cf51a64ea5`). Every example on these pages builds as its fence says: 741
-examples, among them 315 mistakes that each give their code first and 7 that give their
+failing and waiting calls between mods, lists and maps across a call), blocks-e6's
+per-state looks, light and loot, and client-team's input reads, client code's presses, HUD
+values and team changes), against Manifold's host as the engine's slice gives it
+(bulk-14, `cf51a64ea5`). Every example on these pages builds as its fence says: 752
+examples, among them 320 mistakes that each give their code first and 7 that give their
 warning.
 
 Error codes with no example (a mistake no single build can show, or a compiler bug): P0100,

@@ -1,0 +1,25 @@
+// The gauge on the player's own machine: frames counted for its HUD, each new beat
+// said back to the server, and the zoom key (a Local action) pressed and held here.
+client component Sight {
+    needs gauge: Gauge
+    var frames = 0
+    var told = 0
+    var zooms = 0
+    var zoom_frames = 0
+
+    // Heard once per input tick, on this machine's player's body.
+    on press(@patina-input:zoom) {
+        zooms += 1
+        requests.send(Gauge.zoomed, count: zooms)
+    }
+
+    on frame {
+        if entity != me { return }
+        frames += 1
+        if me.input.held(@patina-input:zoom) { zoom_frames += 1 }
+        if gauge.beats != told {
+            told = gauge.beats
+            requests.send(Gauge.saw, beat: told)
+        }
+    }
+}

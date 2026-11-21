@@ -335,6 +335,15 @@ thing is said by its components: `Entity with Health` is an entity that carries
 - A reference to an entity is its lasting id: a reference kept in a `var` becomes `none`
   when the thing goes, and a player kept in a var or a map is kept by id while offline.
 - `==` compares entities by their lasting ids, and assets by their keys.
+- A team is a group of players with components of its own; a component named where a
+  kind of team is wanted is its key (`Party` is `game:party`, declared in the mod's
+  `data/team_kinds/`). `player.team(Party)` is the player's team of that kind, if any,
+  and `player.teams(Party)` every team of the kind they are on, in the order they
+  joined. Only a team kind's own component changes a team's members (P0871):
+  `team.join(player)` fails with `TeamError` (`.gone`, `.already_member`,
+  `.one_per_player`, `.too_many_teams`); `team.leave(player)` and `team.disband()` do
+  nothing to a team that is gone. Each change is drafted: the run reads it back at once,
+  and a failed run undoes it.
 
 ```patina
 component Counter {
