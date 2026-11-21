@@ -288,8 +288,12 @@ structs, components and blocks offer. All three are declared in [Items](items.md
   struct offers holds any struct offering it instead (a data record's).
 - A parameter whose type is a trait that structs offer takes any struct offering it
   (`fn add(s: Shape)` called with a `Square` or a `Rect`): inside, only what the trait
-  promises is called on it, and each call is its struct's own function. A trait no
-  struct offers is a thing there. Another mod can't call such a function.
+  promises is called on it, and each call is its struct's own function. The function
+  has a copy for each struct type it is called with, so a call on the parameter goes
+  straight to that struct's function, as a call on a struct value does. A trait value
+  whose struct isn't known where it is passed (a field's) is found by its struct's name
+  instead. A trait no struct offers is a thing there. Another mod can't call such a
+  function.
 
 ```patina
 enum Phase { waiting, playing, done }

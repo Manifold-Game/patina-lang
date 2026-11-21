@@ -237,6 +237,13 @@ Limits are for each mod, each tick:
   fails the run at the line. Not built: one whose offering mod is no longer loaded
   still reads as kept, and a call on it fails at the call ("the thing is gone, or no
   longer offers it").
+- A mod's own function taking a trait that structs offer has a copy for each struct
+  type its calls give it (`Board.add#Square`), whose trait calls go straight to that
+  struct's functions. A function that waits, a call on another entity and a trait
+  value whose struct isn't known where it is passed (a field's) use the function
+  itself, which finds the struct by its name and decodes it from its bytes. A function
+  with more than one trait parameter has a copy only for a call that gives a struct for
+  each.
 - A `sync var` that names an entity (or a thing, or a list of them) is sent to
   players' machines, and each reads it as its own entity, `none` when it has none
   (the engine's E1).
@@ -407,7 +414,10 @@ Limits are for each mod, each tick:
 - Nothing is held across a `wait`: a wait ends the run.
 - A `unique struct` of plain values is kept in flight and in a map's entry, not in a
   plain `var` (P0407): nothing takes it out of one. `destroy()` spends one; one that
-  holds an item stack or coins isn't destroyed (P0727).
+  holds an item stack or coins isn't destroyed (P0727). One isn't passed where a trait
+  is wanted (P0729): a trait parameter takes no value to hand on. A struct's own
+  function reads what it is given, `self` among it, and hands nothing on (P0720): a
+  call of one leaves the value where it was.
 - A struct whose fields hold coins or item stacks is kept in flight and in a map's
   entry, not in a plain `var` or a list. In a map, each such field is in a cell of its
   own, named after the var, the key and the field (`sales/7/price`); a struct with one

@@ -137,6 +137,9 @@ pub enum BodyRef {
     /// The function the compiler made for a setting or `var` a brain names as a
     /// target, by its place in `patina_sema::brains::target_getters` [H2].
     Getter(usize),
+    /// A copy of generic function `.0` for the struct types a call gives it, the
+    /// mod's `.1`th copy [X3; generics per type].
+    Instance(usize, usize),
 }
 
 /// What a module is linked from.

@@ -926,11 +926,14 @@ accepting the provisional call, with its alternative]:
   parameter; a trait only components or blocks offer is a thing. The alternative (the
   spec's): a trait offered by both stays a thing.
 - **A mod's own generic functions** (`fn add(s: Shape)` takes any struct offering `Shape`;
-  one that doesn't is P0423) are built as the host's trait parameters are: the value is
+  one that doesn't is P0423) were built as the host's trait parameters are: the value is
   the struct's name and its bytes, and each trait call branches on the name. The owner
-  decided per-type copies (2026-11-20), keeping the static dispatch above: a copy of the
-  function per struct, which replaces the branch in a follow-up. A `pub fn` taking a
-  trait value can't be called by another mod, and the compiler says so.
+  decided per-type copies (2026-11-20), and generics per type built them: a copy per
+  struct type a call gives (`Board.add#Square`), its trait calls going straight to the
+  struct's function. The branch stays only where no struct type is known at the call (a
+  trait value passed on, a `pub fn`'s entry, a function that waits), and the function
+  itself is left out of the module when nothing calls it so. A `pub fn` taking a trait
+  value can't be called by another mod, and the compiler says so.
 - **An amount as a struct's field, and several stacks** (`struct Sale { price: Coins, item:
   ItemStack, extra: ItemStack }`): kept in flight and in a map's entry, each unique field
   in a cell of its own (`sales/7/price`), one of the entity's 256; a struct with one keeps
@@ -1737,8 +1740,20 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   type is a trait (`motion: Motion`) takes any struct offering it, and the call is made
   for the struct's type (the host's `entity.motion.start` gets the struct's name and its
   value as bytes; each struct offering `Motion` gets its own step entry) [decided under
-  the owner's delegation, 2026-11-11]. A mod's own functions take one too, and a trait
-  structs offer is a field's or a map value's type (lang-core-4, below). A
+  the owner's delegation, 2026-11-11]. A mod's own function taking one has a copy for
+  each struct type it is called with (`Board.add#Square`), and a trait call in a copy
+  goes straight to the struct's function, keeping the promise above. A trait value
+  whose struct isn't known where it is passed (a field's) calls the function itself,
+  which finds the struct by its name [per-type copies decided by the owner, 2026-11-20;
+  built 2026-11-20, lang-core-4 and generics per type]. A unique struct isn't passed
+  where a trait is wanted (P0729): a trait parameter reads its value and takes none to
+  hand on, and a unique value crosses a call only into a parameter of its own type,
+  whose function must hand it on [generics per type, built 2026-11-20; decided by the
+  owner, 2026-11-20, accepting the provisional call. The alternative, moving it in and
+  holding each copy to the move rules, would make whether a call compiles depend on the
+  function's body, not its signature, and its errors would point inside a function the
+  caller didn't write for it]. A trait structs offer is a struct's field's or a map
+  value's type, holding any struct offering it (lang-core-4, below). A
   trait as a `var`'s or a list's type, a thing kept, is built (below; 2026-11-19).
 - `extend Motions { fn … }` adds functions to a type of the host's (or a struct) within
   a mod: inside, the value is `self` and the type's functions are called bare

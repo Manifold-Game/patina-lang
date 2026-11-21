@@ -11,6 +11,7 @@ pub mod data;
 pub mod diag;
 pub mod editor;
 pub mod hooks;
+pub mod instances;
 pub mod interface;
 pub mod items;
 pub mod permissions;
