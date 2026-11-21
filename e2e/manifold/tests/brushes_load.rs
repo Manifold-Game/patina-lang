@@ -447,12 +447,12 @@ fn cell_throughput_across_lanes() {
             .iter()
             .filter(|run| run.lane)
             .fold((0u64, 0u64), |(c, w), run| {
-                (c + u64::from(run.calls), w + run.wall_us)
+                (c + u64::from(run.calls), w + run.wall_ns)
             });
         assert_eq!(lane_calls, calls, "{runs:?}");
         eprintln!(
             "lanes: {lanes}: a call {:.0} µs on its lane; starts: {} built, {} reset ({:.1} blocks of 4 KiB a reset), {} fresh, {:.1} µs a call",
-            lane_wall as f64 / calls as f64,
+            lane_wall as f64 / 1000.0 / calls as f64,
             r.built - warm.built,
             r.resets - warm.resets,
             (r.blocks - warm.blocks) as f64 / ((r.resets - warm.resets).max(1)) as f64,
