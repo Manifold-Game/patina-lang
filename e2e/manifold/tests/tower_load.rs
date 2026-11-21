@@ -162,9 +162,11 @@ struct Rig {
 /// session with one player. Every bench tower's timer runs `rate` times a second.
 fn rig(rate: f64) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
-    // The stand-ins' data and base-logic, whose trait the bench's tower and the belt
-    // name (ladder-on-base).
-    let deps = support::standins_and_base(&["base-logic"]);
+    // The base packs the towers build on (base-vitals' Health, base-logic's Button and
+    // the trait the bench's tower and the belt name, base-items' CoinPurse) and
+    // base-player's title style, with the stand-ins' data (ladder-on-base).
+    let deps =
+        support::standins_and_base(&["base-player", "base-vitals", "base-logic", "base-items"]);
     let content = repo().join("tests/mods/test-patina");
     let dir = tmp.path().join(MOD);
     copy_sources(MOD, &dir);
@@ -173,14 +175,6 @@ fn rig(rate: f64) -> Rig {
         format!("{BENCH}{VOLLEY_SCRIPT}"),
     )
     .unwrap();
-    // The bench's tower across mods names the base library's trait.
-    let manifest = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
-    let with_base = manifest.replace(
-        "test-patina = \"^0.1\"\n",
-        "test-patina = \"^0.1\"\nbase-logic = \"^0.1\"\n",
-    );
-    assert_ne!(with_base, manifest);
-    std::fs::write(dir.join("mod.toml"), with_base).unwrap();
     let with: Vec<std::path::PathBuf> = std::iter::once(content.clone())
         .chain(deps.iter().cloned())
         .collect();
@@ -195,11 +189,13 @@ fn rig(rate: f64) -> Rig {
 
     let pack = tmp.path().join(PACK);
     player_pack(&pack, PACK, &[], true);
+    // Its sturdy enemy carries base-vitals' Health.
+    support::players_on_base(&pack, &["base-vitals"]);
     for kind in KINDS {
         let (public, settings) = if kind.component == "tower" {
             (
                 String::new(),
-                format!("range: 60.0, damage: 0, fire_rate: {rate:?}"),
+                format!("range: 60.0, damage: 0.0, fire_rate: {rate:?}"),
             )
         } else {
             (
@@ -237,9 +233,11 @@ fn rig(rate: f64) -> Rig {
         "manifold-nav:path-follower": (speed: 3.0),
         "{MOD}:enemy": (),
         "{MOD}:enemy--settings": (),
-        "{MOD}:health": (),
-        "{MOD}:health--public": (current: 1000000),
-        "{MOD}:health--settings": (max: 1000000),
+        "manifold-gameplay:stats": (base: {{ "base:max_health": 1000000.0 }}),
+        "manifold-gameplay:damage-receiver": (resource: "base:health",
+            death: (corpse: Linger(ticks: 400), despawn: AfterCorpse)),
+        "base:health": (current: 1000000.0),
+        "base:health--settings": (max: 1000000.0),
     }})
 "#
         ),

@@ -5,7 +5,7 @@ enum Aim { first, nearest, strongest }
 
 component Tower {
     let range = 12m
-    let damage = 5
+    let damage = 5.0
     let fire_rate = 2/s
     let aim = Aim.first
     let sound = @test:door_creak

@@ -337,8 +337,7 @@ impl Standins {
 /// The example folders built on the base library's code, not on stand-ins
 /// [ladder-on-base]: each of their mods sees every base code pack's `pub` surface
 /// and is given no stand-in. A folder joins once it builds on base as it did on its
-/// stand-ins. Its e2e test mod follows on its own: 04's `patina-towers` still runs on
-/// its stand-ins, whose types its e2e reads (a whole-number health and purse).
+/// stand-ins; its e2e test mod follows.
 pub const ON_BASE: &[&str] = &[
     "04-tower-defense",
     "05-auction-house",

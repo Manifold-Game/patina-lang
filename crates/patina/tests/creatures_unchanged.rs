@@ -116,7 +116,10 @@ const MODS: [(&str, &[&str]); 8] = [
         "patina-grapple",
         &["base-standins", "base-logic", "base-player"],
     ),
-    ("patina-towers", &["test-patina"]),
+    (
+        "patina-towers",
+        &["test-patina", "base-vitals", "base-logic", "base-items"],
+    ),
     ("patina-coin", &["test-patina"]),
     ("patina-auction", &["test-patina", "base-items"]),
     ("patina-crops", &[]),

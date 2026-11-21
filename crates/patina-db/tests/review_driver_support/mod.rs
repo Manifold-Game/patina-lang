@@ -104,6 +104,87 @@ pub fn assets(names: &[&str]) -> Assets {
     assets
 }
 
+/// The ids a `mod.toml` requires under `[deps]` (not the optional ones).
+fn required_deps(toml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_deps = false;
+    for line in toml.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            in_deps = line == "[deps]";
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=').filter(|_| in_deps)
+            && !(value.contains("optional") && value.contains("true"))
+        {
+            out.push(key.trim().trim_matches('"').to_string());
+        }
+    }
+    out
+}
+
+/// The base packs `names` and every pack they require, a pack after what it needs.
+pub fn base_closure(names: &[String]) -> Vec<String> {
+    fn visit(name: &str, out: &mut Vec<String>) {
+        if out.iter().any(|n| n == name) {
+            return;
+        }
+        let toml = std::fs::read_to_string(base().join(name).join("mod.toml"))
+            .unwrap_or_else(|e| panic!("no base pack `{name}`: {e}"));
+        for dep in required_deps(&toml) {
+            visit(&dep, out);
+        }
+        out.push(name.to_string());
+    }
+    let mut out = Vec::new();
+    for name in names {
+        visit(name, &mut out);
+    }
+    out
+}
+
+/// The `pub` surfaces of the base packs `names` that have code: each its committed
+/// `.patina/interface.pta`, keyed in the namespace its `mod.toml` names.
+pub fn base_interfaces(names: &[String]) -> Vec<patina_sema::Interface> {
+    names
+        .iter()
+        .filter_map(|name| {
+            let dir = base().join(name);
+            let text = std::fs::read_to_string(dir.join(".patina/interface.pta")).ok()?;
+            let toml = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
+            let namespace = toml.lines().find_map(|l| {
+                l.trim()
+                    .strip_prefix("namespace")
+                    .and_then(|r| r.trim().strip_prefix('='))
+                    .map(|v| v.trim().trim_matches('"').to_string())
+            });
+            Some(patina_sema::Interface {
+                module: name.clone(),
+                text,
+                namespace,
+            })
+        })
+        .collect()
+}
+
+/// A session over the test mod `name` as its `mod.toml` has it: test-patina's data and
+/// its own, and for each base pack it depends on (with what that needs) the pack's
+/// data and its `pub` surface (ladder-on-base).
+pub fn session_of(backend: &Arc<Backend>, name: &str) -> Session {
+    let toml =
+        std::fs::read_to_string(root().join("tests/mods").join(name).join("mod.toml")).unwrap();
+    let base: Vec<String> = required_deps(&toml)
+        .into_iter()
+        .filter(|d| d.starts_with("base-") && !root().join("tests/mods").join(d).is_dir())
+        .collect();
+    let base = base_closure(&base);
+    let mut names: Vec<&str> = vec![name, "test-patina"];
+    names.extend(base.iter().map(String::as_str));
+    let mut s = Session::new(backend, name, assets(&names));
+    s.db.set_interfaces(base_interfaces(&base));
+    s
+}
+
 /// A session over one mod, as `patina watch` holds one: a database that lives across
 /// saves, and the shape ledger, which only a publish writes (D09).
 pub struct Session {

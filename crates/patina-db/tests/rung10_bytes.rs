@@ -44,14 +44,15 @@ mod review_driver_support;
 use std::sync::Arc;
 
 use patina_manifold::Backend;
-use review_driver_support::{Session, assets, backend, scripts, with_more_host_events};
+use review_driver_support::{backend, scripts, session_of, with_more_host_events};
 
 fn size(name: &str) -> Option<usize> {
     Some(size_with(&backend()?, name))
 }
 
 fn size_with(backend: &Arc<Backend>, name: &str) -> usize {
-    let mut s = Session::new(backend, name, assets(&[name, "test-patina"]));
+    // What its `mod.toml` depends on: the towers build on base packs (ladder-on-base).
+    let mut s = session_of(backend, name);
     let b = s.save(&scripts(name));
     let linked = b.linked.as_ref().unwrap_or_else(|| {
         panic!(
@@ -147,7 +148,7 @@ fn a_player_is_found_directly_with_no_list_of_everyone() {
         "the engine has E13's lookups"
     );
     let name = "patina-towers";
-    let mut s = Session::new(&backend, name, assets(&[name, "test-patina"]));
+    let mut s = session_of(&backend, name);
     let b = s.save(&scripts(name));
     let linked = b.linked.as_ref().expect("the towers link");
     let mut entity = Vec::new();
