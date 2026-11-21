@@ -298,6 +298,10 @@ fn the_engines_follower_walks_a_placed_path() {
         .iter()
         .map(|w| format!("{w:?}"))
         .filter(|w| w.contains("nav") || w.contains("follow"))
+        // Not the follower's: base-blocks (which base-items needs) declares contact
+        // damage types whose hazard classes are base-survival's, which this session
+        // doesn't load, and the engine says so once at load.
+        .filter(|w| !w.contains("is in no hazard class"))
         .collect();
     assert!(warnings.is_empty(), "{warnings:#?}");
     assert!(

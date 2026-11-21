@@ -299,11 +299,15 @@ fn mods_without_creatures_are_what_main_builds() {
 /// entity kind is 32 bits longer as a varint, 4 or 5 bytes by where its highest bit
 /// falls: the towers 5, the coin 4, the same shipped (74,518 / 60,967 and 33,458 / 24,927
 /// before); the other mods' masks hold host kinds only and are as they were.
+///
+/// ladder-on-base, 04's test mod (2026-11-21): the towers build on base-vitals' Health,
+/// base-logic's Button and base-items' CoinPurse, called across mods: their own copies'
+/// code is gone, 4,463 bytes fewer (3,958 shipped; 74,523 / 60,972 before).
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (36_150, 27_522)),
     ("patina-belt", (28_663, 21_111)),
     ("patina-grapple", (25_569, 19_348)),
-    ("patina-towers", (74_523, 60_972)),
+    ("patina-towers", (70_060, 57_014)),
     ("patina-coin", (33_462, 24_931)),
     ("patina-auction", (45_965, 35_664)),
     ("patina-beltworks", (35_103, 26_643)),

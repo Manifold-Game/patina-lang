@@ -60,7 +60,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (351 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 153 items: 104 done, 49 not (24 of them under criterion 1).
+The checklist below holds 153 items: 105 done, 48 not (24 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -552,8 +552,8 @@ known (base-lib-4's report). The ladder still builds 2 of its 12 example folders
   purse (the auction's copy gone). `patina-coin/scripts/coin_purse.pta` is example 02's
   own script, which no folder takes as a stand-in any more. The ladder's 04 builds on
   base-items' purse too: its sketch mints with a reason (`earn(bounty, from: "bounty")`, the
-  orchestrator's A1). Stand-ins left: `patina-towers/scripts/coin_purse.pta` (04's test mod,
-  whose e2e reads its whole-number purse) and `patina-quests-gold/scripts/gold.pta` (11).
+  orchestrator's A1), and so does its test mod `patina-towers`, whose e2e reads the bounty in
+  base's purse. Stand-in left: `patina-quests-gold/scripts/gold.pta` (11).
 - [ ] `Scoreboard` and `Sides` (dec:372-379). Stand-in: `patina-koth/scripts/scoreboard.pta`.
   base-lib-2 (base `31c15ad`): `Scoreboard` in base-teams, used by a game in `base_teams`
   on E7 (batch I). `Sides` isn't written: it waits on E14 (`teams.create` names the team it
@@ -578,10 +578,11 @@ known (base-lib-4's report). The ladder still builds 2 of its 12 example folders
   end); the stand-in `pull.pta` is gone (the compiler's one-mod tests keep a fixture,
   `crates/patina-db/tests/fixtures/pull.pta`). Waiting on K1c: a game starting base's struct
   itself.
-- [ ] `Health`, `Button` and mail. Stand-ins left: `patina-towers/scripts/health.pta` and
-  `patina-towers/scripts/button.pta` (04's test mod, whose e2e reads their whole-number health
-  and argument-less press; the ladder's 04 builds on base-vitals' `Health` and base-logic's
-  `Button`, its sketch writing `let damage = 5.0`, the orchestrator's A2). base-lib-2:
+- [x] `Health`, `Button` and mail. ladder-on-base: the ladder's 04 and its test mod
+  `patina-towers` build on base-vitals' `Health` (over the engine's damage pipeline: an enemy
+  carries its stats and damage receiver) and base-logic's `Button`, the sketch writing `let
+  damage = 5.0` (the orchestrator's A2); the towers' stand-ins are gone, and a game finds what
+  carries another mod's component (`world.all(Health)`, C3). base-lib-2:
   `Button` in base-logic (`97b5d0d`, used in `base_logic` on E7); `Health` in base-vitals
   (`92fe790`), used in `base_vitals` (base-lib-3: the pack lists `gameplay.damage`).
   base-lib-3: `Mail` in base-items (`send_coins`, `send_item`), a world component a game

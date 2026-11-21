@@ -131,7 +131,10 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // as an empty list: one byte each. Then engine bulk-17 (33,552 and 74,439 before): a
     // handler's entity kinds from bit 64 (the wide handler mask), so the mask holding one
     // is a varint 32 bits longer: the coin 4 bytes, the towers 5.
-    assert_eq!((coin, towers), (33_556, 74_444));
+    // ladder-on-base (2026-11-21; 74,444 before): the towers build on base-vitals'
+    // Health, base-logic's Button and base-items' CoinPurse across mods, their own
+    // copies' code gone, 4,463 bytes fewer.
+    assert_eq!((coin, towers), (33_556, 69_981));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one
