@@ -33,7 +33,8 @@ Each is an error today, with the code it gives.
 - **A default on a function's parameter** is a value written out
   (`fn ready_for(user: Entity, in_group: string = "")`): a call that leaves the
   parameter out passes it, in the mod and in a dependent (its surface writes the
-  default; base-lib-3). An enum case's values may have defaults too.
+  default; base-lib-3). One not written out is P0409, and a struct parameter takes no
+  default yet (P0409). An enum case's values may have defaults too.
 - **A var starts at a literal**: a number, a quantity, a bool, text, an enum case, `none`,
   `[]` or `[:]`. A struct or a worked-out value is refused (P0409): start it at `none`.
 - **Text takes in `{…}`** an int, a string, text, an angle (whole degrees), a moment, a

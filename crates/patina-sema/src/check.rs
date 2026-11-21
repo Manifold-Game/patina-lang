@@ -880,6 +880,14 @@ pub const WORLD_FILL: &str = "guest:world.fill";
 /// The targets of `open_screen` in the prelude start so [C5; items-screens-1].
 pub const SCREEN_OPEN: &str = "guest:screen.open";
 
+/// Whether `member` is a host call the checker takes as a form of its own:
+/// `requests.send`, `Loot.roll`, `world.fill` and `open_screen`.
+fn is_host_form(member: &crate::prelude::HostMember) -> bool {
+    member.target.as_deref().is_some_and(|t| {
+        t == REQUEST_SEND || t == LOOT_ROLL || t == WORLD_FILL || t.starts_with(SCREEN_OPEN)
+    })
+}
+
 /// What a screen is about, as the call that opens it passes it after its arguments:
 /// the place of its document's subject in this list [C5; items-screens-1].
 pub const SCREEN_SUBJECTS: &[&str] = &["me", "world", "realm", "experience", "entity", "team"];
@@ -5600,37 +5608,11 @@ impl Cx<'_> {
         let Some(args) = call.filter(|_| member.kind == MemberKind::Fn) else {
             return self.host_value(receiver, member, n, call, range);
         };
-        // `requests.send(AuctionHouse.buy, …)`: its values are the request's
-        // [A7, P6; items-screens-1].
-        if member.target.as_deref() == Some(REQUEST_SEND) {
-            return self.request_send(receiver, member, n, args, range, how);
-        }
-        // `Loot.roll(@game:bloom_pick)`: a loop's list, given the call's place
-        // [B7; blocks-1b].
-        if member.target.as_deref() == Some(LOOT_ROLL) {
-            return self.loot_roll(receiver, member, n, args, range, how);
-        }
-        // `world.fill(…)` takes ticks: only waited [B6; world-fill].
-        if member.target.as_deref() == Some(WORLD_FILL) && self.fill_at.take() != Some(range) {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0824",
-                    range,
-                    "a fill takes ticks: it is waited for, and gives how many cells changed",
-                )
-                .help("write `wait world.fill(area, with: @base:stone) ?? 0`")
-            }));
-            self.args_alone(Some(args));
-            return error_expr(range);
-        }
-        // `player.open_screen(@game:auction, on: house)`: what the screen is about
-        // [C5; items-screens-1].
-        if member
-            .target
-            .as_deref()
-            .is_some_and(|t| t.starts_with(SCREEN_OPEN))
-        {
-            return self.screen_open(receiver, member, n, args, range, how);
+        // The host calls checked as forms of their own go through one call site, out
+        // of line: each `return` here holds a value in this frame, a level of every
+        // nested host call (call K; batch K).
+        if is_host_form(&member) {
+            return self.host_form(receiver, member, n, args, range, how);
         }
         // A level of every nested call of a host function: across its arguments it
         // holds one box and their list; before and after them is out of line.
@@ -5639,6 +5621,60 @@ impl Cx<'_> {
         };
         let checked = self.args_with(&f.member.name, &f.params, &f.defaults, args, range);
         self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// A host call checked as a form of its own ([`is_host_form`]).
+    #[inline(never)]
+    fn host_form(
+        &mut self,
+        receiver: Box<Expr>,
+        member: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        match member.target.as_deref() {
+            // `requests.send(AuctionHouse.buy, …)`: its values are the request's
+            // [A7, P6; items-screens-1].
+            Some(REQUEST_SEND) => self.request_send(receiver, member, n, args, range, how),
+            // `Loot.roll(@game:bloom_pick)`: a loop's list, given the call's place
+            // [B7; blocks-1b].
+            Some(LOOT_ROLL) => self.loot_roll(receiver, member, n, args, range, how),
+            // `world.fill(…)` takes ticks: only waited [B6; world-fill]. Waited, it is
+            // a host call as any other.
+            Some(WORLD_FILL) => {
+                if self.fill_at.take() != Some(range) {
+                    return self.fill_not_waited(args, range);
+                }
+                let Some(f) = self.host_fn_head(member, args) else {
+                    return error_expr(range);
+                };
+                let checked = self.args_with(&f.member.name, &f.params, &f.defaults, args, range);
+                self.host_fn_end(receiver, f, checked, n, range, how)
+            }
+            // `player.open_screen(@game:auction, on: house)`: what the screen is about
+            // [C5; items-screens-1].
+            _ => self.screen_open(receiver, member, n, args, range, how),
+        }
+    }
+
+    /// `world.fill(…)` called without `wait` (P0824), its arguments checked alone. Out
+    /// of line: [`Self::host_member`] is a level of every nested host call, and the
+    /// diagnostic held there took nested calls on a value past the 1 MiB stack
+    /// (call K; batch K).
+    #[inline(never)]
+    fn fill_not_waited(&mut self, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0824",
+                range,
+                "a fill takes ticks: it is waited for, and gives how many cells changed",
+            )
+            .help("write `wait world.fill(area, with: @base:stone) ?? 0`")
+        }));
+        self.args_alone(Some(args));
+        error_expr(range)
     }
 
     /// A host function called with `args`: the function (a brain's memory typed by
@@ -9745,11 +9781,9 @@ impl Cx<'_> {
         // type) [X3]: the value is checked with no type wanted of it.
         let offered = matches!(want, Ty::Trait(_));
         let e = Box::new(self.expr(v, Some(want).filter(|_| !offered)));
+        // Nothing more is held here: this is a level of every nested call (call K).
         match want {
-            Ty::Trait(t) => {
-                let written = v.0.text().trim().to_string();
-                self.trait_arg(e, t, want, (fname, pname, &written), out)
-            }
+            Ty::Trait(t) => self.trait_arg(e, t, want, (fname, pname, v), out),
             _ => self.arg_fits(e, want, fname, pname, out, v),
         }
     }
@@ -9851,7 +9885,7 @@ impl Cx<'_> {
         e: Box<Expr>,
         t: u16,
         want: Ty,
-        (fname, pname, written): (&str, &str, &str),
+        (fname, pname, v): (&str, &str, ast::Expr<'_>),
         out: &mut Vec<Expr>,
     ) {
         // A value of the trait itself (a generic function's parameter) is passed on
@@ -9871,6 +9905,7 @@ impl Cx<'_> {
         {
             let tn = self.cx.prelude.trait_name(t);
             let sn = s.name.clone();
+            let written = v.0.text().trim().to_string();
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0729",
