@@ -504,9 +504,10 @@ fn a_wands_charge_is_spent_on_the_pressers_machine_at_once() {
         "{:?}",
         presser.local_problems()
     );
-    // The answer matched and the mark covered the write: the press retires.
+    // The answer matched and the mark covered the write: the press retires once
+    // its answer is a while old.
     server
-        .step_with_pressers(&mut [], &mut [&mut presser], rate / 2)
+        .step_with_pressers(&mut [], &mut [&mut presser], rate)
         .unwrap();
     assert_eq!(presser.ledger_len(), 0, "every press is answered and retired");
     assert_eq!(shown(&presser), Some(zigzag(2)));
