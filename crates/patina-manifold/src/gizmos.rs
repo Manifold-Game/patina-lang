@@ -381,6 +381,7 @@ pub fn export(m: &mut Module, gizmos: &[Gizmo<'_>]) -> Result<Point, String> {
             &gz.layout,
             &|ty| names_asset(ty).then(|| NO_KEY.to_string()),
             (i32c(0), i32c(0)),
+            false,
         );
         codec::rename_calls(&mut decoder.body, codec::SHORT, SHORT);
         m.functions.push(decoder);

@@ -468,6 +468,23 @@ impl Backend {
         Some(glue_ext::asset_key_name(registry))
     }
 
+    /// The glue of host type `id` when the host keeps it in a registry
+    /// ([`Self::asset_glue`]): its settings are kept as dense ids until code reads
+    /// them (criterion 4's C05).
+    fn kept_asset_glue(&self, id: u16) -> Option<String> {
+        let t = self.prelude.types.get(id as usize)?;
+        self.asset_glue(Ty::Host(patina_sema::ty::HostTy { id, repr: t.repr }))
+    }
+
+    /// The host types whose settings are kept as their dense ids until code reads
+    /// them, for lowering ([`patina_ir::lower::Names::kept_assets`], criterion 4's
+    /// C05).
+    pub fn kept_asset_types(&self) -> std::collections::BTreeSet<u16> {
+        (0..self.prelude.types.len() as u16)
+            .filter(|&id| self.kept_asset_glue(id).is_some())
+            .collect()
+    }
+
     /// Whether `ty` is an asset type whose key only the server can resolve, or a
     /// list of one.
     fn server_asset(&self, ty: Ty) -> bool {
@@ -981,6 +998,7 @@ impl Backend {
                     &fr.layout,
                     &|ty| self.asset_glue(ty),
                     short,
+                    true,
                 );
                 // A part that holds a map is read whole at every run: its varints
                 // are read by the reader with no loop.
@@ -3195,6 +3213,29 @@ impl Backend {
         }
         if calling::calls(&m, glue_ext::FAIL_JOINED) {
             glue::add_once(&mut m, glue_ext::fail_joined_fn());
+        }
+        // Asset settings kept as their dense ids, each made its key when code first
+        // reads it (criterion 4's C05): one function for each form and type read (each
+        // calls its registry's key glue, made above for every asset setting).
+        for rest in calling::called_with_prefix(&m, patina_ir::ASSET_SETTING) {
+            let (form, id) = rest.split_once('.').ok_or("an asset setting's form")?;
+            let id: u16 = id.parse().map_err(|_| "an asset setting's type")?;
+            let glue_name = self
+                .kept_asset_glue(id)
+                .ok_or_else(|| format!("asset setting `{rest}` names no kept type"))?;
+            m.functions.push(codec::asset_setting_fn(
+                &format!("{}{rest}", patina_ir::ASSET_SETTING),
+                form,
+                &glue_name,
+            ));
+        }
+        // The key glue an optional asset setting's resolver calls, which the loop
+        // over settings above leaves to what code calls (as its decoder did).
+        for registry in calling::called_with_prefix(&m, "patina.host.asset_key.") {
+            if m.function(&glue_ext::asset_key_name(&registry)).is_none() {
+                let f = glue.asset_key(&mut m, &registry, false)?;
+                m.functions.push(f);
+            }
         }
         // A run can need more memory than a run may have (a map that grew, a long
         // list or text): the allocator says so in words, at the statement the run

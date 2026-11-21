@@ -1493,7 +1493,10 @@ impl Glue<'_> {
             b.set(ValTy::I32, Expr::Op(i32c(0))),
             b.set(ValTy::I32, Expr::Op(i32c(0))),
         );
-        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        // The answer goes in the module's one answer area, read at once (criterion 4's
+        // C05: a place from the call's heap cost each key an allocation).
+        let area = Self::answer_area(m, self.types.size(&ret).max(16));
+        let rp = b.set(ValTy::I32, Expr::Op(area));
         let args = vec![reg, reg_len, l(b.param(0)), l(rp)];
         self.checked_read(&sig, &args, &b)?;
         let ask = if server_only {

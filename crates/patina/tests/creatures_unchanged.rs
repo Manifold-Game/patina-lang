@@ -181,12 +181,18 @@ fn mods_without_creatures_are_what_main_builds() {
 /// nova 17 fewer, the belt 18, the beltworks 9
 /// (37,626 / 28,439, 27,855 / 20,501, 35,004 / 26,544 before); every other mod is
 /// byte for byte as it was.
+/// perf/cost-items (2026-11-21, engine `cf51a64ea5`), C05: an asset setting kept as its
+/// id until code reads it, the towers 167 bytes more (108 shipped) and the coin 72 (44),
+/// the mods with an asset setting (a resolver a form read, its check at each read, and
+/// the decoder keeping the id; less the key glue's allocation, now the module's answer
+/// area). C07 (client runs) moves none of these (74,248 / 60,777 and 33,365 / 24,862
+/// before).
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (37_609, 28_422)),
     ("patina-belt", (27_837, 20_483)),
     ("patina-grapple", (28_778, 21_833)),
-    ("patina-towers", (74_248, 60_777)),
-    ("patina-coin", (33_365, 24_862)),
+    ("patina-towers", (74_415, 60_885)),
+    ("patina-coin", (33_437, 24_906)),
     ("patina-auction", (54_831, 44_200)),
     ("patina-beltworks", (34_995, 26_535)),
 ];

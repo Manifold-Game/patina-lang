@@ -295,9 +295,12 @@ Limits are for each mod, each tick:
 - A `let` list setting (`let liked: [Item] = [...]`) is written in data item by item and
   checked when an edit is saved, but the editor has no control for editing a list in
   place yet (the engine's list).
-- Every item setting a component has is turned from its id into its key whenever a run
-  reads its settings, whichever it reads: a creature's score that reads one pays for all
-  of them, every call (about 250 fuel an item setting).
+- An item setting (any asset setting, and a list of them) is kept as its id until a run
+  reads it, then turned into its key once for the rest of the run (about 250 fuel an
+  item; criterion 4's C05). A run that reads other settings pays nothing for it, but a
+  comparison of two items still compares their keys: a creature's score that compares
+  a drop's kind with a setting turns both into keys (item values keeping their ids is
+  on the later list).
 - A range as a setting's type (`0..100 step 5`) is a plain number, a distance, an angle
   or a time; the engine keeps every value inside it [E6]. A brush's option shows its
   step, its unit (`m`, `s`, `°`: an angle's option is in degrees in the editor) and its
