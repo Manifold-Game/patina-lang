@@ -908,11 +908,11 @@ fn a_screen_closing_is_heard_on_the_players_body() {
         .variant("HostEvent", "ScreenClosed")
         .unwrap()
         .index;
-    let kinds: Vec<u64> = items(at(&decls, "script.handlers"))
+    let kinds: Vec<u128> = items(at(&decls, "script.handlers"))
         .iter()
-        .map(|h| uint(at(h, "kinds")))
+        .map(|h| mask(at(h, "kinds")))
         .collect();
-    assert!(kinds.iter().any(|k| k & (1 << bit) != 0), "{kinds:?}");
+    assert!(kinds.iter().any(|k| k & (1u128 << bit) != 0), "{kinds:?}");
     // One record: `ScreenClosed { peer 9, player (1, 2), "game:book", subject 0,
     // no block, closed by the client }`.
     let mut rec = Vec::new();

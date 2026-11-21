@@ -1,0 +1,18 @@
+# The call bench's caller (bench/browser-calls/README.md): each turn calls the callee's function that answers.
+[package]
+id = "patina-calls-answer"
+name = "patina-calls-answer"
+display_name = "Patina call bench: patina-calls-answer"
+version = "0.1.0"
+sdk = "0.2"
+side = "server-only"
+kind = "game-module"
+wasm = "patina_calls_answer.component.wasm"
+data_format = 1
+
+[deps]
+patina-callee = "^0.1"
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

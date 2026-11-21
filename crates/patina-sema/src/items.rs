@@ -1319,13 +1319,28 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
 /// event it hears ([`HandlerSig::source`]): no source can write it.
 pub const SOURCE: &str = "source#";
 
+/// The owner a handler of a trait's event names it by (`on Watched.changed`): the
+/// trait, marked so no component's name can be it [X3; crossmod-1 E1].
+pub fn trait_owner(name: &str) -> String {
+    format!("trait {name}")
+}
+
+/// The trait a handler's owner names, when the handler hears a trait's event.
+pub fn owner_trait(owner: &str) -> Option<&str> {
+    owner.strip_prefix("trait ")
+}
+
 /// What each handler of one of the mod's events is given [T7]: the event says what
 /// its values are, and the handler names as many of them as it wants, from the
 /// first. A type the handler wrote must be the event's. Only the whole mod knows
 /// the event (another component's, in another file), so the handlers' parameters
 /// get their types here, and so do the functions the waiting ones became.
-pub fn event_values(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)> {
+pub fn event_values(
+    prelude: &HostPrelude,
+    components: &mut [ComponentSig],
+) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
+    let traits: Vec<&str> = prelude.traits.iter().map(|t| t.name.as_str()).collect();
     // Each event: whose it is, its name, and the values it carries.
     type Declared = (String, String, Vec<(String, Ty)>, bool);
     let declared: Vec<Declared> = components
@@ -1370,10 +1385,34 @@ pub fn event_values(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)
                 }
                 continue;
             }
-            let gives = declared
-                .iter()
-                .find(|(o, e, _, _)| *o == owner && *e == event)
-                .map(|(_, _, p, _)| p.clone());
+            // A trait's event gives the thing that raised it [crossmod-1 E1]. It is
+            // raised on the server.
+            let of_trait = owner_trait(&owner).and_then(|t| traits.iter().position(|x| *x == t));
+            if client && of_trait.is_some() {
+                out.push((
+                    file.clone(),
+                    Diagnostic::error(
+                        "P0853",
+                        h.event_range,
+                        format!(
+                            "`{}` stays on the server: client code hears an event marked `sync`",
+                            h.event
+                        ),
+                    )
+                    .help("hear a trait's event in server code"),
+                ));
+                for p in &mut h.params {
+                    p.ty = Ty::Error;
+                }
+                continue;
+            }
+            let gives = match of_trait {
+                Some(t) => Some(vec![("thing".to_string(), Ty::Thing(t as u16))]),
+                None => declared
+                    .iter()
+                    .find(|(o, e, _, _)| *o == owner && *e == event)
+                    .map(|(_, _, p, _)| p.clone()),
+            };
             let Some(gives) = gives else {
                 // No such event: said where the handler is, by the mod's check.
                 for p in &mut h.params {
@@ -6107,6 +6146,21 @@ fn handler_sig(
             .then(|| (sig.name.clone(), ev.text.clone())),
         _ => None,
     };
+    // `on Watched.changed(thing: Watched)`: the event of a trait other mods can
+    // name, heard from whatever offers it, in any mod; the handler is given the
+    // thing that raised it [X3; crossmod-1 E1].
+    let script = script.or_else(|| match words.as_slice() {
+        [tr, ev] => prelude
+            .traits
+            .iter()
+            .find(|t| {
+                t.name == tr.text
+                    && (prelude.is_foreign(&t.name) || prelude.publics.contains(&t.name))
+            })
+            .filter(|t| t.events.contains(&ev.text))
+            .map(|t| (trait_owner(&t.name), ev.text.clone())),
+        _ => None,
+    });
     if let Some(script) = script {
         // The names it gives the event's values, each with the type it wrote, if it
         // wrote one: the event says what they are ([`event_values`]).

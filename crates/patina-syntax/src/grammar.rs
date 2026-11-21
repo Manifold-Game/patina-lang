@@ -2111,6 +2111,11 @@ impl Parser {
                     self.start(K::NameRef);
                     self.bump();
                     self.finish();
+                    // `entity.Freezable?`: the thing of that kind on the entity, or
+                    // none [C2, X3; crossmod-1 T, the engine's E6]. Glued to the name.
+                    if self.at("?") && self.glued() {
+                        self.bump();
+                    }
                 } else {
                     self.error_here("expected a name after `.`");
                 }

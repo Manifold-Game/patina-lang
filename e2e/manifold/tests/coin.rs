@@ -100,7 +100,11 @@ fn balance(server: &mut Server, body: u64) -> u64 {
 
 /// How often `client` has been told `text`.
 fn told(client: &manifold_mod_test::Client, text: &str) -> usize {
-    client.messages().iter().filter(|m| m.text == text).count()
+    client
+        .messages()
+        .iter()
+        .filter(|m| support::is_text(&m.text, text))
+        .count()
 }
 
 /// A player's use of the well, as the interaction system decides one.

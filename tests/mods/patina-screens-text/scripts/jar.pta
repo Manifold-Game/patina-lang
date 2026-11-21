@@ -1,0 +1,32 @@
+// A jar whose contents are kept on its cell, and whose screen shows them
+// (screens-text-1 I1): placed, it is filled once, so its record is there; each use
+// fills it again, opens its screen for the player who used it, and tells them so in
+// their own language (I2).
+
+component Contents {
+    sync var fills = 0
+
+    pub fn fill() {
+        fills += 1
+    }
+}
+
+block Jar {
+    needs contents: Contents
+
+    on placed {
+        contents.fill()
+    }
+
+    on use(player: Player) {
+        contents.fill()
+        player.open_screen(@patina-screens-text:jar, on: block)
+        // Text for each reader (screens-text-1 I2): told as the mod's messages.
+        let spoons = 3
+        player.tell("The jar is filled")
+        player.tell("{spoons} spoonfuls went in")
+        // A countdown in text (I3): a time is a span written for the reader.
+        let left = 90s
+        player.tell("Full again in {left}")
+    }
+}

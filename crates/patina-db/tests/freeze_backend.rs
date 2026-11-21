@@ -1896,11 +1896,14 @@ fn what_a_mods_bytes_are() {
     // D09 (37,606 and 28,425 before): built here with no ledger, every part is a draft
     // of 1, which the shape the component carries marks and the declarations list
     // (the engine's E1): 206 bytes, the same shipped.
-    // items-1 (2026-11-20, engine `patina/items-1`): the declarations carry the item
-    // scopes (I-E3), an empty list for a mod with no items: 1 byte in both forms (37,812 and 28,631 before); the belt likewise.
+    // perf/cost-items (37,812 and 28,631 before): the write-back's compare eight
+    // bytes at a time, then four (criterion 4's C04), 83 bytes, the same shipped.
+    // Engine bulk-16 (37,895 and 28,714 before): bulk-16's declarations end with `item_scopes` (an item component's handler scopes, added to
+    // v16 in place), which a mod with none writes as an empty list: one byte, the same
+    // shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_813, 28_632),
+        (37_896, 28_715),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
@@ -1919,9 +1922,16 @@ fn what_a_mods_bytes_are() {
     // (D54). Those two were measured together.
     // D09 (27,843 and 20,496 before): as the nova, every part a draft of 1, 120 bytes,
     // the same shipped.
+    // perf/cost-items (27,963 and 20,616 before): the compare as the nova's (C04), 83.
+    // Engine bulk-16 (28,046 and 20,699 before): the declarations' `item_scopes`, as
+    // the nova's, one byte.
+    // crossmod engine-backed (28,047 and 20,700 before): the conveyor's `emit thawed`
+    // raises `Freezable.thawed` as the trait's event too, which a mod that offers the
+    // trait without depending on the belt hears (the engine's E1): `raise-trait`'s
+    // import and the function that calls it with its refusal, 727 bytes, 529 shipped.
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (27_964, 20_617),
+        (28_774, 21_229),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

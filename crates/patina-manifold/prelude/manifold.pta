@@ -992,3 +992,13 @@ enum FillError { refused(reason: string), conflict }
 // it gives how many cells changed once the fill is done. It acts as `set_block` does:
 // the player who caused the run, else the mod [B6].
 host fn World.fill(area: Area, with: Block) -> int fails FillError = "guest:world.fill"
+
+// ---- A screen about a block [C5; screens-text-1] -----------------------------------------
+// (After every binding before it, so each keeps its place.)
+
+// A screen about the run's block, opened for the player from the block's own code:
+// written `player.open_screen(@game:jar_ui, on: block)`, which the checker calls this.
+// The screen's document says which of the block's components it shows
+// (`subject: Block(with: "game:jar--public")`); the block's record of it must be
+// there already (a run of the block wrote it).
+host fn Player.open_block_screen(screen: Screen, on: ThisBlock) = "guest:screen.open_block"

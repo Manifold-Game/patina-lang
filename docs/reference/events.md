@@ -29,6 +29,11 @@ raises in one tick at 4,096 events and 1 MiB.
   `needs brain: Brain`, `on mover.arrived` with `needs mover: PathFollower`.
 - **A placed thing's events** go through the setting that points at it:
   `on start_button.pressed`.
+- **A trait's events** go through the trait, when other mods can name it (a `pub trait`,
+  or a dependency's): `on Watched.changed(thing: Watched)`. It runs on the entity that
+  raised the event, given the thing that offers the trait there, whichever mod's
+  component that is. A component that offers the trait raises it with `emit changed`, as
+  its own event. A trait's event carries no values, and only server code hears one.
 
 A handler's values are matched by position; their names are the handler's own. On an
 engine event, a type on one filters: `on use(by: Player)` runs only when a player used

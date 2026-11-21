@@ -673,7 +673,6 @@ fn used_once(
 }
 
 #[test]
-#[ignore = "engine ask E2 (crossmod-1): a guest can't ask whether a mod is loaded"]
 fn an_if_mod_block_runs_only_when_the_mod_is_there() {
     home();
     let tmp = tempfile::tempdir().unwrap();
@@ -716,7 +715,6 @@ fn an_if_mod_block_runs_only_when_the_mod_is_there() {
 }
 
 #[test]
-#[ignore = "engine ask E1 (crossmod-1): a trait's event reaches only the raiser's dependents"]
 fn a_trait_event_is_heard_from_a_mod_not_depended_on() {
     home();
     let tmp = tempfile::tempdir().unwrap();
@@ -786,7 +784,6 @@ fn a_trait_event_is_heard_from_a_mod_not_depended_on() {
 }
 
 #[test]
-#[ignore = "engine ask E3 (crossmod-1): the loader has no contract mod kind"]
 fn a_contract_mod_publishes_and_a_dependent_loads() {
     home();
     let tmp = tempfile::tempdir().unwrap();
@@ -798,10 +795,21 @@ fn a_contract_mod_publishes_and_a_dependent_loads() {
         "",
         "pub trait Pokeable {\n    fn poke()\n}\n",
     );
-    let toml = std::fs::read_to_string(vocab.join("mod.toml"))
-        .unwrap()
-        .replace("kind = \"game-module\"", "kind = \"contract\"");
-    write(&vocab, "mod.toml", &toml);
+    // A contract's manifest: no component, no runtime (the engine refuses either).
+    write(
+        &vocab,
+        "mod.toml",
+        "[package]
+id = \"patina-e2e-vocab\"
+name = \"patina-e2e-vocab\"
+display_name = \"patina-e2e-vocab\"
+version = \"0.1.0\"
+sdk = \"0.2\"
+side = \"both\"
+kind = \"contract\"
+data_format = 1
+",
+    );
     let poker = tmp.path().join(POKER);
     a_mod(
         &poker,
@@ -840,7 +848,6 @@ fn a_contract_mod_publishes_and_a_dependent_loads() {
 }
 
 #[test]
-#[ignore = "engine ask E6 (crossmod-1): which offering component one entity carries can't be asked"]
 fn a_trait_is_asked_of_one_entity() {
     home();
     let tmp = tempfile::tempdir().unwrap();

@@ -1869,6 +1869,7 @@ impl Pass<'_> {
             | ExprKind::VecOp(_, x)
             | ExprKind::BlockOf { value: x, .. }
             | ExprKind::ThingEntity(x)
+            | ExprKind::ThingOn(x, _)
             | ExprKind::Count(x)
             | ExprKind::ToTrait { value: x, .. }
             | ExprKind::CaseIs { value: x, .. }
@@ -1937,6 +1938,7 @@ impl Pass<'_> {
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
+            | ExprKind::ModLoaded(_)
             | ExprKind::Str(_)
             | ExprKind::Asset(_)
             | ExprKind::EnumCase(..)

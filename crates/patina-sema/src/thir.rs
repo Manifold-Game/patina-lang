@@ -103,6 +103,9 @@ pub enum ExprKind {
     /// A float or a quantity in its canonical unit, as its bits.
     Float(u64),
     Bool(bool),
+    /// Whether the dependency with this id loaded, as its mod asks the engine:
+    /// `if mod beltworks` [X5; crossmod-1 O, the engine's E2].
+    ModLoaded(String),
     Str(String),
     /// An asset by key: `base:brass_key`.
     Asset(String),
@@ -390,6 +393,10 @@ pub enum ExprKind {
     },
     /// The entity a thing is on: `thing.entity` [X3].
     ThingEntity(Box<Expr>),
+    /// `entity.Freezable?`: the thing on the entity that offers trait `.1` (by its
+    /// index in the prelude's traits), or none, as the engine answers
+    /// (`entity.offering-on`) [C2, X3; crossmod-1 T, the engine's E6].
+    ThingOn(Box<Expr>, u16),
     /// How many a list holds: `things.count`.
     Count(Box<Expr>),
     /// `random(from: list)`: the list's item at `index` (a place drawn from 0 to
@@ -563,6 +570,9 @@ pub enum StrOp {
     MomentText,
     /// Not written: a time of day (`s`) as it stands in text, `20:00` [A8].
     ClockText,
+    /// Not written: a text's key, where only words can go (client code's label,
+    /// screens-text-1 ask E6) [C11].
+    TextKey,
 }
 
 impl StrOp {
@@ -597,7 +607,7 @@ impl StrOp {
             StrOp::Split => "split",
             StrOp::Lowercased => "lowercased",
             StrOp::Uppercased => "uppercased",
-            StrOp::MomentText | StrOp::ClockText => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
         }
     }
 
@@ -621,7 +631,7 @@ impl StrOp {
             StrOp::First => "fn string.first(n: int) -> string",
             StrOp::Last => "fn string.last(n: int) -> string",
             StrOp::Split => "fn string.split(by: string) -> [string]",
-            StrOp::MomentText | StrOp::ClockText => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
         }
     }
 
@@ -663,7 +673,7 @@ impl StrOp {
                  a query's: looped over, counted, kept in a `let`; not kept in a `var` or across \
                  a `wait`."
             }
-            StrOp::MomentText | StrOp::ClockText => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
         }
     }
 
@@ -771,6 +781,7 @@ impl Clone for ExprKind {
             K::Int(n) => K::Int(*n),
             K::Float(b) => K::Float(*b),
             K::Bool(b) => K::Bool(*b),
+            K::ModLoaded(id) => K::ModLoaded(id.clone()),
             K::EnumCase(e, c) => K::EnumCase(*e, *c),
             K::Local(id) => K::Local(*id),
             K::Var(i) => K::Var(*i),
@@ -802,6 +813,7 @@ impl Clone for ExprKind {
             | K::Some(_)
             | K::VecOp(..)
             | K::ThingEntity(_)
+            | K::ThingOn(..)
             | K::Count(_)
             | K::ListDraw { .. }
             | K::AddComponent { .. }
@@ -874,6 +886,7 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::Some(x) => K::Some(x.clone()),
         K::VecOp(op, x) => K::VecOp(*op, x.clone()),
         K::ThingEntity(x) => K::ThingEntity(x.clone()),
+        K::ThingOn(x, t) => K::ThingOn(x.clone(), *t),
         K::Count(x) => K::Count(x.clone()),
         K::ListDraw { list, index } => K::ListDraw {
             list: list.clone(),
@@ -1816,6 +1829,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::ToInt(_, a)
         | ExprKind::ToFloat(a)
         | ExprKind::ThingEntity(a)
+        | ExprKind::ThingOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::Some(a)
         | ExprKind::MapKey { key: a, .. } => ex(a),
@@ -2004,6 +2018,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::BlockProp(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
+        | ExprKind::ModLoaded(_)
         | ExprKind::Str(_)
         | ExprKind::Asset(_)
         | ExprKind::EnumCase(..)
@@ -2070,6 +2085,7 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
             K::Int(_)
             | K::Float(_)
             | K::Bool(_)
+            | K::ModLoaded(_)
             | K::Str(_)
             | K::Asset(_)
             | K::EnumCase(..)
@@ -2265,6 +2281,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         | ExprKind::BodyOf(a)
         | ExprKind::PlacedEntity(a)
         | ExprKind::ThingEntity(a)
+        | ExprKind::ThingOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::MapKey { key: a, .. } => map_expr(a, f),
         ExprKind::ListFn { list, arg, .. } => {

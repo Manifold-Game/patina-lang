@@ -986,6 +986,14 @@ impl Glue<'_> {
     }
 
     /// [`POSITION`]: the run's cell's place.
+    /// The run's block's cell, its three coordinates as `s32`s, read in `b`
+    /// [screens-text-1].
+    pub(crate) fn run_cell(&self, m: &mut Module, b: &mut FnBuilder) -> [Local; 3] {
+        let g = self.cell_global(m);
+        let c = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        [CELL_X, CELL_Y, CELL_Z].map(|at| b.load(MemTy::I32, l(c), at))
+    }
+
     pub fn position_of_block_fn(&self, m: &mut Module) -> Result<Function, String> {
         let g = self.cell_global(m);
         let mut b = FnBuilder::new(POSITION, vec![], vec![ValTy::I64; 3]);
