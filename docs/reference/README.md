@@ -41,8 +41,8 @@ is [limits.md](../limits.md).
 The reference describes patina-lang batch K (2026-11-20: batch J's `d0f4149` with
 generics per type's copies, world-fill's `Area` and `wait world.fill`, and base-lib-3's
 failing calls across mods, parameter defaults, a dependency's world components and its
-models' sockets), against Manifold's host as the engine's slice gives it (bulk-13,
-`a0fd9409b9`). Every example on these pages builds as its fence says: 717 examples,
+models' sockets), against Manifold's host as the engine's slice gives it (bulk-14,
+`cf51a64ea5`). Every example on these pages builds as its fence says: 717 examples,
 among them 310 mistakes that each give their code first and 5 that give their warning.
 
 Error codes with no example (a mistake no single build can show, or a compiler bug): P0100,

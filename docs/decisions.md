@@ -2005,9 +2005,10 @@ with its alternative]:
   it), reading "`<trait's mod>::<Trait>`" above as the mod's namespace. The trait
   vocabulary lives in `base-logic` [the owner's L5]. The alternative: a trait keyed by its
   pack's id, which the pack could then never leave. The owner kept the namespace
-  (2026-11-20): the engine must take a trait declaration under the module's declared
-  namespace (an E7 follow-up). On bulk-11 it still owns one only by the module's id, so
-  base-logic's `base::Freezable` is said to be "not its own" and ignored until then.
+  (2026-11-20): the engine takes a trait declaration under the module's declared
+  namespace (built in the engine's bulk-14, lane-4), one declaring mod per key, and a
+  version notice names that mod (E13). base-logic owns `base::Freezable`, `Burnable` and
+  `Powered` (batch K's base_logic and freeze e2e, no problem said).
 - **A component may `needs` a dependency's `pub` component** (`needs hinge: Hinge`): its
   runs go only where the entity carries both; `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, with a mod call's checks; `on

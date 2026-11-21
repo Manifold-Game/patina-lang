@@ -3,7 +3,7 @@
 What this compiler and this engine do not do yet, where a creator would expect them
 to, and what a script meets at the engine's limits. As of patina-lang batch K
 (2026-11-20: on batch J's `d0f4149`, with generics per type, world-fill and base-lib-3),
-against the engine's slice on bulk-13 (`a0fd9409b9`) and the base library at `c9614c4`.
+against the engine's slice on bulk-14 (`cf51a64ea5`) and the base library at `c9614c4`.
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
@@ -479,11 +479,10 @@ Limits are for each mod, each tick:
   mods never write it. Inside its own mod, `pub var` doesn't yet let another component
   change it (C3's opt-out): only its component does.
 - **A trait a namespaced mod declares** (base-logic's `base::Freezable`, keyed in the
-  namespace by K1) is "not its own" to the engine, which owns a trait declaration only
-  when its key's prefix is the module's id: the engine says so as a problem and ignores
-  the declaration, comparing offers with uses instead, so a shape that differs is still
-  found. Offering and finding the trait work. The owner kept the namespace key
-  (2026-11-20): the engine is to take such a declaration (an E7 follow-up).
+  namespace by K1) is that mod's since bulk-14: one mod declares a key, a second
+  declaring it is told and ignored, and a version notice names the declaring mod. A
+  trait no loaded mod declares (a data pack's stand-in) is still compared offer by use,
+  its notice naming the namespace.
 - A dependency's `pub amount` is minted only where its owner grants it (its
   `data/declarations/mint_grants.ron`) and the mod lists `item.mint-granted` under
   `[permissions] uses`; without the node the build is refused (P0472).
