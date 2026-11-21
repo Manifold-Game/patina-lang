@@ -224,6 +224,34 @@ component Dash {
 }
 ```
 
+In a development session the studio compares each predicted run with the server's, and
+when they differ it names the first effect that differs, with its line. Effects are
+counted in the engine's order, not the source's. The synced vars the run changed come
+first: component by component, in an order of the engine's own, and within a component
+in the order its vars are declared, each once with its last value (a var changed and put
+back counts for nothing). Then come cooldowns, motions, cues and tags, in the order the
+code made them. So the effect named can be a line below the first line that did
+something different.
+
+```patina
+component Staff {
+    sync var casts = 0
+
+    predicted on press(@game:cast) {
+        if !entity.cooldown_ready("recharge") { return }
+        let hit = entity.aim.trace(within: 20m, hits: .anything) ?? return
+        entity.start_cooldown("recharge", for: 1s)
+        casts += 1
+        entity.play_cue(@base:frost_cast, at: hit.point)
+    }
+}
+```
+
+When the server's recharge is still running and the presser's machine doesn't know it
+yet, the server's run returns at its first line and does nothing. The presser's run did
+three things, and the studio names `casts += 1` as effect 0, though the cooldown started
+a line above it.
+
 ### Client code
 
 A `client component` runs on every machine that can see its entity, and changes only how

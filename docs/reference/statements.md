@@ -205,8 +205,10 @@ after the emitting run, never inside it ([Events](events.md)).
 
 `defer { … }` runs its block when the block it is written in ends, however it ends: a
 `return`, reaching the end, a `break`, or being stopped while it waits (a cancelled task,
-an unloaded entity). It counts only once reached, several run last first, and in a loop
-each turn's runs at the end of that turn. A `defer` can't wait, and `return` and `fail`
+a lost `wait first` arm, a resume that failed). An entity that unloads stops nothing: its
+paused calls go on when it's back ([Waits and tasks](waits-and-tasks.md#away-then-back)).
+It counts only once reached, several run last first, and in a loop each turn's runs at
+the end of that turn. A `defer` can't wait, and `return` and `fail`
 are errors inside one. If the function fails, the undo covers its defers too.
 
 ```patina

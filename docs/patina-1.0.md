@@ -155,7 +155,10 @@ delegation") aren't in the 91.
   `on screen_closed` (C5, dec:441-451). s10 §11. The screen files' bindings are checked
   already (`patina-manifold/src/screens.rs`). items-screens-1 `6301c67` (batch H): a
   player's, a team's and the world's, `me.open_screen` in client code, the close heard on
-  what the screen is about; a block's screen is still open (below).
+  what the screen is about; a block's screen is decided (below).
+- [ ] A screen about a block opened from a script, `on:` the block (decided 2026-11-20;
+  P0869 refuses it). The engine takes a block cell as a screen's subject
+  (`ui/screens.wit` `screen-subject.block`, `screens_port.rs:42`): the compiler's half.
 - [ ] Client code beyond drawing: `requests.send`, `me.open_screen`, Local actions,
   sounds, local effects, camera shake, HUD values, `draw.text`, colours and widths (P6,
   dec:1148-1155, 1185-1188). FL C22, lim:316-346. items-screens-1 `117214e`, `6301c67`
@@ -276,10 +279,12 @@ delegation") aren't in the 91.
   (O5, dec:1692-1702). FL C21 (`variants_were` is always empty, `decls.rs:873`).
 - [ ] `patina publish --strip-debug` (dec:1790-1791).
 
-**Still open in decisions.md: decide or cut** (dec:1793-1802)
+**Still open in decisions.md: decide or cut** (dec:2375-2381)
 - [ ] Senses from scripts, once the engine opens sensor hooks.
 - [ ] Gizmos for brushes and blocks, not only components.
-- [ ] Screens whose subject is a block.
+- [x] Screens whose subject is a block. Decided from the code (`docs/criterion-7`): the
+  block's own, opened by the engine on use, and by a script `on:` the block (not built,
+  under Screens above); the engine's screen subject already takes a block cell.
 - [ ] Countdowns on screen.
 - [ ] A `pub fn` that limits which mods may call it.
 - [x] What `on settings_changed` hands its handler: `why: SettingsChange` (lang-core-3
@@ -636,10 +641,20 @@ the owner ([reference/change.md](reference/change.md)).
   decided rule the compiler refuses says "not built yet" beside it. Batch H gave P0328's
   second meaning (`if let` naming the wrong type) its own code, P0331, and wrote
   items-screens-1's P0862-P0870: 331 codes.
-- [ ] The language notes still owed (FL C40). Written: block screens and `pub fn` callers
+- [x] The language notes still owed (FL C40). Written: block screens and `pub fn` callers
   (still open), `settings_changed`'s value, `wait 0s` against a `0s` race arm, the
-  trait-call figure (performance-goals.md). Not yet: late wakes, an out-of-fuel task
-  cancelled, a divergence's effect order.
+  trait-call figure (performance-goals.md). Then still owed: late wakes, an out-of-fuel
+  task cancelled, a divergence's effect order. `docs/criterion-7`, each read from the engine
+  at the slice `cf51a64ea5` and written into the reference with an example its test
+  compiles: late wakes (waits-and-tasks.md, "Away, then back": one wake at the first
+  tick back, no catch-up, the first written of a late race's passed time arms wins),
+  a failed or out-of-fuel resume (waits-and-tasks.md, "When a resume fails": undone to
+  its wait, resumed once more on fresh fuel to run its `defer`s), and a divergence's
+  effect order (events.md, "Predicted handlers": synced writes first, then calls in
+  order); decisions.md cites the engine for each. Block screens are decided from the
+  code (`on:` the block, not built, P0869); `pub fn` callers stay open, since the
+  engine passes the caller's mod (`plugin-calls.wit` `caller`) and nothing in the
+  language reads it.
 - [x] The README's status current: it says "sixth slice running". reference-1
   (`f9f7b36`).
 - [ ] A promise about change: what a new compiler may and may not break (source, built
