@@ -8887,6 +8887,11 @@ impl Cx<'_> {
                 "it can fail, and a failing `extend` function isn't called from another mod yet"
                     .to_string(),
             )
+        } else if f.waits {
+            Some(
+                "it waits, and a waiting `extend` function isn't called from another mod yet"
+                    .to_string(),
+            )
         } else if on_entity || receiver.ty.is_error() {
             self.cx.prelude.not_callable(f)
         } else {
@@ -8913,7 +8918,7 @@ impl Cx<'_> {
                 args,
                 fails: target.fails,
                 // A waiting `extend` function isn't called from another mod yet: the
-                // check above refuses one that waits (`not_callable`).
+                // check above refuses one.
                 waits: None,
             },
             ty: target.ret,
