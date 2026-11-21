@@ -63,7 +63,7 @@ fn a_dependencys_component_is_searched_for_by_its_part() {
         hinges = world.count(Hinge)
         near = entity.nearby(Hinge, within: 8m).count
         for door in world.all(Hinge) {
-            if door.Hinge.open { hinges += 100 }
+            door.Hinge.toggle()
         }
     }
 }
