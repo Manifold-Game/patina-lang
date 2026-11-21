@@ -7251,7 +7251,9 @@ impl Cx<'_> {
         if let Ty::Map(_) = receiver.ty {
             return MemberOf::Map;
         }
-        // A component of the world itself: `world.Waves` [M1].
+        // A component of the world itself: `world.Waves` [M1], the mod's own or a
+        // dependency's (`world.Mail`, base-items'), whose calls go through the host
+        // to the world's carrier [base-lib-3].
         if !called
             && self
                 .cx
@@ -7262,7 +7264,7 @@ impl Cx<'_> {
                 .cx
                 .components
                 .iter()
-                .position(|c| c.name == n.text && c.is_component() && c.foreign.is_none())
+                .position(|c| c.name == n.text && c.is_component())
         {
             return MemberOf::WorldComponent(ci as u16);
         }

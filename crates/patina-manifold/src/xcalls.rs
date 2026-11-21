@@ -35,6 +35,36 @@ pub fn component_type(namespace: &str, component: &str) -> u64 {
     type_id(&format!("{namespace}:{}", snake(component)))
 }
 
+/// The bytes of a function that can fail's reply [K2h; base-lib-3]: its status as the
+/// failure's case (-1, no case, for success; a failure's values with it), then its
+/// success's values when it succeeded. `r` is its result as it gives it: the status,
+/// the success's flat values, the failure's.
+fn failing_reply(b: &mut FnBuilder, ret: Ty, fails: Ty, r: &[Local]) -> [Operand; 2] {
+    let nret = flat(ret).len();
+    let status = r[0];
+    let success = r[1..1 + nret].to_vec();
+    let mut failure = vec![status];
+    failure.extend_from_slice(&r[1 + nret..]);
+    let mut texts = Vec::new();
+    let fixed = wire::room(fails, &failure, &mut 0, &mut texts)
+        + wire::room(ret, &success, &mut 0, &mut texts);
+    let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
+    for t in texts {
+        b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(t)));
+    }
+    let buf = b.call_fn(
+        patina_ir::runtime::ALLOC,
+        vec![l(size), i32c(8)],
+        &[ValTy::I32],
+    )[0];
+    let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+    wire::encode(b, fails, &failure, &mut 0, q);
+    let ok = b.bin32(BinOp::Eq, l(status), i32c(-1));
+    b.if_(l(ok), |b| wire::encode(b, ret, &success, &mut 0, q));
+    let len = b.bin32(BinOp::Sub, l(q), l(buf));
+    [l(buf), l(len)]
+}
+
 /// A function's id: the hash of `<mod>::<Component>.<fn>` (a dependency's function
 /// carries that as its qualified name; the mod's own is qualified without its mod).
 /// Its mod is named by its id, not its namespace: a call is routed to a mod, and two
@@ -183,7 +213,21 @@ impl Glue<'_> {
         );
         let p = b.set(ValTy::I32, Expr::Op(l(r[0])));
         let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
-        wire::decode(&mut b, f.ret, &outs, &mut 0, p);
+        match f.fails {
+            None => wire::decode(&mut b, f.ret, &outs, &mut 0, p),
+            // A function that can fail [K2h; base-lib-3]: its status, read as the
+            // failure's case (-1, no case, for success) with the failure's values,
+            // then its success's values when it succeeded.
+            Some(fails) => {
+                let nret = flat(f.ret).len();
+                let mut failure = vec![outs[0]];
+                failure.extend_from_slice(&outs[1 + nret..]);
+                wire::decode(&mut b, fails, &failure, &mut 0, p);
+                let ok = b.bin32(BinOp::Eq, l(outs[0]), i32c(-1));
+                let success = outs[1..1 + nret].to_vec();
+                b.if_(l(ok), |b| wire::decode(b, f.ret, &success, &mut 0, p));
+            }
+        }
         b.ret(outs.into_iter().map(l).collect());
         Ok(b.finish())
     }
@@ -266,12 +310,15 @@ impl Glue<'_> {
             wire::decode(&mut b, param.ty, &outs, &mut k, p);
             call_args.extend(outs.into_iter().map(l));
         }
-        let results = flat(f.ret);
+        let results = patina_ir::lower::flat_result(f.ret, f.fails);
         let r = b.call_fn(&f.qualified, call_args, &results);
         if touch.writes_any(reach) {
             self.flush_touched(&mut b, reach, &touch, ctx);
         }
-        let reply = crate::offers::reply_bytes(&mut b, f.ret, &r);
+        let reply = match f.fails {
+            None => crate::offers::reply_bytes(&mut b, f.ret, &r),
+            Some(fails) => failing_reply(&mut b, f.ret, fails, &r),
+        };
         b.ret(reply.to_vec());
         Ok(b.finish())
     }
