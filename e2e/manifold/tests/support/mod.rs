@@ -71,6 +71,20 @@ pub fn base_packs(names: &[&str]) -> Vec<PathBuf> {
     out
 }
 
+/// Every file under `from` copied to `to`, folders and all.
+pub fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dest = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
 /// The players' pack `dir` ([`player_pack`]) built on base-player: base-player
 /// designates the player's body, so a pack that gives the body its own must depend on
 /// it (the engine's rule: one of the two depends on the other).

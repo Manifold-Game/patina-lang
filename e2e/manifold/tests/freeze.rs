@@ -94,20 +94,6 @@ struct With<'a> {
     belt_trait: Option<&'a str>,
 }
 
-/// Every file under `from` copied to `to`, folders and all.
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let dest = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_tree(&e.path(), &dest);
-        } else {
-            std::fs::copy(e.path(), dest).unwrap();
-        }
-    }
-}
-
 struct Rig {
     #[allow(dead_code)]
     nova: Session,
@@ -198,7 +184,7 @@ fn rig(with: With<'_>) -> Rig {
         // of the trait than the one the session loads.
         if let Some(text) = with.belt_trait {
             let own = tmp.path().join("base-logic-as-the-belt-has-it");
-            copy_tree(&support::base_checkout().join("base-logic"), &own);
+            support::copy_tree(&support::base_checkout().join("base-logic"), &own);
             std::fs::write(own.join("scripts/freezable.pta"), text).unwrap();
             belt_base = Some(own);
         }

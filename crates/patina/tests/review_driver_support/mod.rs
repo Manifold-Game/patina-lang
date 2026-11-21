@@ -147,7 +147,7 @@ pub fn copy_mod(disk: &MemDisk, name: &str, to: &str) {
                 if e.path().is_dir() {
                     all(disk, &e.path(), &format!("{to}/{name}"));
                 } else {
-                    disk.put(&format!("{to}/{name}"), std::fs::read(e.path()).unwrap());
+                    disk.put(format!("{to}/{name}"), std::fs::read(e.path()).unwrap());
                 }
             }
         }
