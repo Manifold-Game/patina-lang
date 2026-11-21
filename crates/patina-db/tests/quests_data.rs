@@ -29,6 +29,7 @@ pub enum Visible { always, when_open, when_done }
 
 pub struct Quest {
     id: string
+    was: [string] = []
     title: string
     at: MapAt
     requires: [ref Quest] = []
@@ -41,6 +42,7 @@ pub struct Quest {
 
 pub struct TaskEntry {
     id: string
+    was: [string] = []
     kind: QuestTask
 }
 
@@ -84,10 +86,15 @@ component Book {
 const FOLDER: &str = "examples/scripts/11-questbook";
 
 fn build(data: &[(&str, &str)]) -> Option<Out> {
+    build_types(TYPES, data)
+}
+
+/// [`build`] with the data structs `types`.
+fn build_types(types: &str, data: &[(&str, &str)]) -> Option<Out> {
     let backend = backend()?;
     let mut db = Db::new(backend);
     db.set_assets(assets());
-    db.set_file("scripts/quests.pta", TYPES.to_string());
+    db.set_file("scripts/quests.pta", types.to_string());
     for (path, text) in data {
         db.set_data(path, text.to_string());
     }
@@ -613,4 +620,143 @@ fn what_a_request_cannot_carry() {
             ),
         ]
     );
+}
+
+// ---- versioning-1: old names in data (Q7, O5) -----------------------------------------
+
+/// What one error says: its line, token, code, message, help and fix.
+fn said(e: &Seen) -> (u32, &str, &'static str, &str, &str, &str) {
+    (
+        e.line,
+        e.token.as_str(),
+        e.code,
+        e.message.as_str(),
+        e.help.as_str(),
+        e.fix.as_str(),
+    )
+}
+
+/// O5: a case renamed with `was`. Data written with the old name is still an error,
+/// since the engine reads data by today's cases, and it names the case now, with a
+/// fix.
+#[test]
+fn an_old_case_in_data_names_the_case_now() {
+    let types = TYPES.replace(
+        "pub enum Visible { always, when_open, when_done }",
+        "pub enum Visible { always, when_open was opened, when_done }",
+    );
+    let Some(o) = build_types(
+        &types,
+        &[(
+            "quests/one.ron",
+            &with("(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], visible: opened),"),
+        )],
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        said(&e),
+        (
+            7,
+            "opened",
+            "P0611",
+            "`Visible` has no case `opened`",
+            "`opened` is `when_open` now: the engine reads data by today's names",
+            "Use when_open"
+        )
+    );
+    assert!(o.fixed().contains("visible: when_open)"), "{}", o.fixed());
+}
+
+/// Q7: a struct renamed with `was`. Data that writes its old name names it now, with
+/// a fix.
+#[test]
+fn an_old_struct_name_in_data_names_the_struct_now() {
+    let types = TYPES.replace(
+        "pub struct Collect: QuestTask {",
+        "pub struct Gather: QuestTask was Collect {",
+    );
+    let Some(o) = build_types(&types, &[("quests/one.ron", &with(""))]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        said(&e),
+        (
+            6,
+            "Collect",
+            "P0614",
+            "there is no struct `Collect`",
+            "`Collect` is `Gather` now: the engine reads data by today's names",
+            "Use Gather"
+        )
+    );
+    assert!(
+        o.fixed().contains("kind: Gather(item: \"base:bread\")"),
+        "{}",
+        o.fixed()
+    );
+}
+
+/// Q7: a quest renamed, its old id in its `was`. A `ref` to the old id is still an
+/// error, since the engine resolves refs by today's ids, and it names the id now,
+/// with a fix; written across chapters, the fix keeps the chapter.
+#[test]
+fn a_ref_to_a_renamed_records_old_id_names_its_id_now() {
+    let one =
+        with("(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], requires: [\"first\"]),")
+            .replace("(id: \"a\", title", "(id: \"a\", was: [\"first\"], title");
+    let two = "Chapter(
+    id: \"game:two\",
+    title: \"Two\",
+    icon: \"game:wheat\",
+    quests: [
+        (id: \"z\", title: \"Z\", at: (x: 0, y: 0), tasks: [], requires: [\"game:one/first\"]),
+    ],
+)
+";
+    let Some(o) = build(&[("quests/one.ron", &one), ("quests/two.ron", two)]) else {
+        return;
+    };
+    let got: Vec<_> = o
+        .errors()
+        .iter()
+        .map(|e| {
+            let (line, token, code, message, help, fix) = said(e);
+            (
+                e.file.clone(),
+                line,
+                token.to_string(),
+                code,
+                message.to_string(),
+                help.to_string(),
+                fix.to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "data/quests/one.ron".to_string(),
+                7,
+                "first".to_string(),
+                "P0618",
+                "there is no quest `first` in this chapter".to_string(),
+                "`first` is `a` now: it lists the old id in `was`".to_string(),
+                "Use a".to_string()
+            ),
+            (
+                "data/quests/two.ron".to_string(),
+                6,
+                "game:one/first".to_string(),
+                "P0618",
+                "there is no quest `first` in `game:one`".to_string(),
+                "`first` is `a` now: it lists the old id in `was`".to_string(),
+                "Use game:one/a".to_string()
+            ),
+        ]
+    );
+    assert!(o.fixed().contains("requires: [\"a\"]"), "{}", o.fixed());
 }

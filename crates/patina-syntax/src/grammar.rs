@@ -906,6 +906,17 @@ impl Parser {
         self.bump();
         self.declared_name();
         self.trait_list();
+        // `was Collect`: the names it had, newest first, so values saved under them
+        // read back as it [Q7; versioning-1].
+        if self.at("was") {
+            self.start(K::WasClause);
+            self.bump();
+            self.name();
+            while self.eat(",") {
+                self.name();
+            }
+            self.finish();
+        }
         if self.expect("{") {
             loop {
                 self.skip_newlines();
@@ -1155,6 +1166,23 @@ impl Parser {
                 self.name();
                 if self.at("(") {
                     self.param_list();
+                }
+                // `rain was drizzle`, `storm was [gale, squall]`: the names it had,
+                // newest first; several in brackets, as commas part the cases
+                // [O5; versioning-1].
+                if self.at("was") {
+                    self.start(K::WasClause);
+                    self.bump();
+                    if self.eat("[") {
+                        self.name();
+                        while self.eat(",") {
+                            self.name();
+                        }
+                        self.expect("]");
+                    } else {
+                        self.name();
+                    }
+                    self.finish();
                 }
                 self.finish();
                 if !self.eat(",") && !self.at_newline() && !self.at("}") {

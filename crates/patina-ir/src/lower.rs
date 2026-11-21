@@ -2835,6 +2835,7 @@ impl Lw<'_> {
             TK::OptChain { .. } => self.expr_opt_chain(e),
             TK::EnumName(..) => self.expr_enum_name(e),
             TK::TraitName(x) => self.expr_trait_name(x),
+            TK::TraitNames(x) => self.expr_trait_names(x),
             TK::Interp(parts) => self.interp(parts, e),
             TK::Start { .. } => self.expr_start(e),
             TK::Wait(..) => self.expr_wait(e),
@@ -4973,6 +4974,22 @@ impl Lw<'_> {
         let mut v = self.expr(x);
         v.truncate(2);
         v
+    }
+
+    /// `x.names` [Q7; versioning-1]: the backend's [`crate::TRAIT_NAMES`] for the
+    /// value's trait, given its struct's name.
+    fn expr_trait_names(&mut self, x: &TE) -> Vec<Operand> {
+        let Ty::Trait(t) = x.ty else {
+            unreachable!("`names` is a trait value's")
+        };
+        let v = self.expr(x);
+        let results = vec![self.temp(ValTy::I32), self.temp(ValTy::I32)];
+        self.emit(Inst::Call {
+            callee: Callee::Func(format!("{}{t}", crate::TRAIT_NAMES)),
+            args: v[..2].to_vec(),
+            results: results.clone(),
+        });
+        results.into_iter().map(Operand::Local).collect()
     }
 
     /// What a `string` is asked [C02]: `starts_with`, `after`, `ends_with` and

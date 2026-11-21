@@ -2587,6 +2587,17 @@ except where marked]:
   rule: `Quest` declares `was: [string]`, and the questbook moves the old ids' keys itself,
   with `string.starts_with` and `string.after(prefix) -> string?`. The compiler gives `was` no
   special meaning.
+- **Renamed tasks and task kinds** (Q7, versioning-1). A task is renamed by the same rule:
+  `TaskEntry` declares `was: [string]`, and the questbook moves the count from each old
+  id, inside a renamed quest too. A task struct renamed in code with its old name in its
+  `was` (`struct Gather: QuestTask was Collect`, below) is the same kind: once per data
+  revision the questbook keeps a count kept under an old name (`t.kind.names`) and
+  writes it under today's, so the count's hot path still compares one name. The
+  alternative, comparing `names` at every count, costs a list a call. A `ref` to an
+  old id is still an error, since the engine resolves refs by today's ids, but it names
+  the record's id now with a fix, when a record lists the old id in a field `was:
+  [string]`. That field is read for the message only; a run gives it no meaning
+  [decided under the owner's delegation, 2026-11-21].
 - **Rewards.** `Coins` mints the experience's currency by its owner's grant
   ([decided by the owner, 2026-11-16]: the owning mod names the mods that may mint it in
   `data/declarations/mint_grants.ron`; the minter lists `item.mint-granted`; every granted
@@ -2651,6 +2662,30 @@ except where marked]:
   wait, start, fail or move amounts. One upgrade serves every part of the component: it
   runs once per part, with that part's old fields, and answers that part's vars
   [decided under the owner's delegation, 2026-11-11].
+- An enum case renamed is written `rain was drizzle`. Several old names, newest first, go
+  in brackets (`storm was [gale, squall]`), since commas separate cases; a case with
+  values puts `was` after them (`fired(at: Vec3) was shot`). Each part that holds the
+  enum declares the rename at each place it holds it (a var, a list's item, a map's key
+  or value, an optional, a struct's field), and the engine loads a saved old case as the
+  new one, with its values. An old name can't be a case the enum
+  has now (P0976) or be given twice (P0977). The alternative, a comma list as a var's
+  `was` has, can't be told from the next case [O5; decided under the owner's delegation,
+  2026-11-21, versioning-1].
+- A struct renamed is written `struct Gather: QuestTask was Collect`, after its traits,
+  old names newest first. No saved state holds a trait value (a var can't, P0407; data
+  is read by today's names), so a struct's name is saved only as text a script kept
+  (`"{x}"` in a `string`). `x.names` is a trait value's struct names, today's first, for
+  code that compares such text. An old name can't be a struct's name now (P0976) or be
+  given twice, in one struct or two (P0977). The alternative, a decoder that reads a
+  value saved under an old name as the renamed struct, has nothing to read until a var
+  may hold a trait value: it is the shape to build then. A rename changes no persist
+  version: a part's shape names no struct [Q7; decided under the owner's delegation,
+  2026-11-21, versioning-1].
+- Old names are not aliases in data files: the engine checks data against today's
+  names and cases. An old case or struct name in data is an error (P0611, P0614) that
+  names it now, with a fix. The alternative, the engine's data stage reading old names,
+  would keep a data file's old spelling forever [decided under the owner's delegation,
+  2026-11-21, versioning-1].
 - A save that a running game can't take live still compiles and is written; the
   compiler says so at the line, as a warning, before the engine refuses it: a new
   component, a component's first synced var or first setting (each adds a part), a

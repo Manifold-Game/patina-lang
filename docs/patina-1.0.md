@@ -52,15 +52,15 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 1 entry still open (the four decide-or-cut items decided by the owner, 2026-11-21); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
+| 1 | Every decision built or cut | open | 338 decided entries; 38 of the 91 sketchbook IDs (42%) have a part not built; 1 entry still open (the four decide-or-cut items decided by the owner, 2026-11-21); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 126 of 168 members reached (75%), 24 left out, 18 waiting; 37 of 59 events reached (63%), 11 left out, 11 waiting; 5 of 5 resources read (crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: bulk-16's item state (`Item.*`) and crossmod's `call_each`, bulk-15's `crafted`, `block_placed` and `block_broken` (E16), a team made from a script, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 7 of 12 example folders still build on stand-in scripts and prelude stand-ins | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L); a block's screen opened `on: block`, hovered as `open_screen` (batch M) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
-| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (351 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
+| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (362 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 153 items: 100 done, 53 not (24 of them under criterion 1).
+The checklist below holds 154 items: 103 done, 51 not (22 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -69,13 +69,13 @@ now (rung 17: `03-minigame/compare/`, on rung 1 alone), the option M2 rejected.
 
 ## 1. Every decision in decisions.md is built or explicitly cut
 
-[decisions.md](decisions.md) holds 334 decided entries and 1 still open (base's `Burnable` and `Powered` functions; the owner decided the other four on 2026-11-21). The items below
+[decisions.md](decisions.md) holds 338 decided entries and 1 still open (base's `Burnable` and `Powered` functions; the owner decided the other four on 2026-11-21). The items below
 are what is decided and not built yet. Each needs building, or cutting with a recorded
 decision. Studio and editor promises are under criterion 5; base library content is under
 criterion 3.
 
-The sketchbook IDs with a part below not built (39 of 91; batch A finished A4, C12 and
-T4, lang-core-4 A6): A5 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11 E1-E7 H3 H6 H7 M3 O4 O5 O6 O8 P1 P5 P6 Q2 Q7 T3
+The sketchbook IDs with a part below not built (38 of 91; batch A finished A4, C12 and
+T4, lang-core-4 A6, versioning-1 Q7): A5 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11 E1-E7 H3 H6 H7 M3 O4 O5 O6 O8 P1 P5 P6 Q2 T3
 T5 T6 X2 X3 X4 X5 X6. Counted by
 reading this list against the IDs; entries without an ID (those "decided under the owner's
 delegation") aren't in the 91.
@@ -320,8 +320,13 @@ delegation") aren't in the 91.
 **Quests, saved state and debugging**
 - [ ] A trait-typed data field takes its structs from dependencies too (Q2,
   dec:1624-1626). Waits on the engine (s13 §10, E-later-1).
-- [ ] `was` for struct names and for quest tasks; an alias for a renamed id (Q7,
-  dec:1607-1613). FL C21, lim:276-284.
+- [x] `was` for struct names and for quest tasks; an alias for a renamed id (Q7,
+  dec:1607-1613). FL C21: versioning-1 (`05be937`). A struct's `was` gives its
+  old names to `x.names` (a struct's name is saved only as text a script kept); the
+  questbook's `TaskEntry.was` moves a renamed task's count, and its counts follow a
+  renamed task struct. A `ref` to an old id listed in a
+  record's `was` names the id now, with a fix (the engine resolves refs by today's
+  ids, so it is no run-time alias).
 - [x] Persist versions per release: one ledger row per published release, live state
   carried by field name in a development session, `upgrade(old)` typed against released
   shapes (dec:1686-1691). FL D09: defects-c `2293082`, engine E1 (batch C). A world
@@ -329,8 +334,13 @@ delegation") aren't in the 91.
   `patina/draft-nested-migration` (`ee1fdfee23`, in bulk-9), lang_core_2's two-drafts
   tests run (`bf52f9b`, batch G). D10, a renamed or new component keeping its values, is
   the engine's and open.
-- [ ] `upgrade(old)` across parts and for enums; an enum case renamed keeps its values
-  (O5, dec:1692-1702). FL C21 (`variants_were` is always empty, `decls.rs:873`).
+- [x] An enum case renamed keeps its values (O5, dec:1692-1702). FL C21: versioning-1
+  (`05be937`): `rain was drizzle` declares `variants_were` at every place a
+  part holds the enum, and the engine loads a saved `drizzle` as `rain`.
+- [ ] `upgrade(old)` across parts and for enums (O5, dec:1692-1702). Waits on the
+  engine: versioning-1's asks E1 (an upgrade is handed every part's old record) and E2
+  (enums in `ScalarWire`, both ways). The compiler's half is small once they land. D10
+  is not needed for it.
 - [ ] `patina publish --strip-debug` (dec:1790-1791).
 
 **Still open in decisions.md: decide or cut** (dec:2794-2821)

@@ -242,6 +242,9 @@ pub enum ExprKind {
     /// A data record's trait value in a `string`: its struct's name (`"Collect"`)
     /// [rung 13, after stage 6].
     TraitName(Box<Expr>),
+    /// `x.names`: a trait value's struct's names, today's then its old ones (`was`),
+    /// newest first, a `[string]` [Q7; versioning-1].
+    TraitNames(Box<Expr>),
     /// `"{n} left"`: text with values in it [C11].
     Interp(Vec<InterpPart>),
     /// `wait …`: the run pauses here [M2, O4].
@@ -802,6 +805,7 @@ impl Clone for ExprKind {
             | K::PlacedEntity(_)
             | K::EnumName(_)
             | K::TraitName(_)
+            | K::TraitNames(_)
             | K::Try(_)
             | K::ToInt(..)
             | K::ToFloat(_)
@@ -875,6 +879,7 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::PlacedEntity(x) => K::PlacedEntity(x.clone()),
         K::EnumName(x) => K::EnumName(x.clone()),
         K::TraitName(x) => K::TraitName(x.clone()),
+        K::TraitNames(x) => K::TraitNames(x.clone()),
         K::Try(x) => K::Try(x.clone()),
         K::ToInt(mode, x) => K::ToInt(*mode, x.clone()),
         K::ToFloat(x) => K::ToFloat(x.clone()),
@@ -1820,6 +1825,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::PlacedEntity(a)
         | ExprKind::EnumName(a)
         | ExprKind::TraitName(a)
+        | ExprKind::TraitNames(a)
         | ExprKind::Try(a)
         | ExprKind::ToInt(_, a)
         | ExprKind::ToFloat(a)
@@ -2092,6 +2098,7 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
             | K::Unary(..)
             | K::EnumName(_)
             | K::TraitName(_)
+            | K::TraitNames(_)
             | K::ToInt(..)
             | K::ToFloat(_)
             | K::Count(_)
@@ -2382,7 +2389,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
             map_expr(value, f);
             map_expr(then, f);
         }
-        ExprKind::EnumName(x) | ExprKind::TraitName(x) => map_expr(x, f),
+        ExprKind::EnumName(x) | ExprKind::TraitName(x) | ExprKind::TraitNames(x) => map_expr(x, f),
         ExprKind::Interp(parts) => {
             for p in parts {
                 if let InterpPart::Value(x) = p {

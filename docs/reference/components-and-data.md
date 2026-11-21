@@ -522,6 +522,13 @@ starts it again, since each audience is saved separately. A var that holds items
 can't be removed: empty it in one release, remove it in the next.
 
 - `var load = 0.0 was items_on_belt` renames a var and keeps its values.
+- `rain was drizzle` in an enum renames a case and keeps its saved values, wherever the
+  mod's vars hold the enum (in a list, a map, an optional or a struct's field). Several old names go in brackets, newest first: `storm was [gale, squall]`.
+- `struct Plate: Shape was Square` renames a struct. A struct's name is saved only as
+  text a script kept (`"{shape}"` in a `string`), so `x.names` gives a trait value's
+  struct names, today's first (`["Plate", "Square"]`), for code that compares one.
+- Data files use today's names: an old case or struct name in one is an error that
+  names it now and offers to write it.
 - `upgrade(old) { … }` runs once per saved component from an older release. It reads the
   old fields as optionals (`if let t = old.time_left { … }`, `old.x ?? 0`), sets only this
   component's vars, and can't call functions, wait, emit or reach the world.
@@ -550,6 +557,35 @@ component Belt {
 
     on use(by: Player) {
         load += 1.0
+    }
+}
+```
+
+Renamed cases and structs:
+
+```patina
+enum Weather { clear, rain was drizzle, storm was [gale, squall] }
+
+trait Shape {
+    fn area() -> int => 0
+}
+
+struct Plate: Shape was Square {
+    side: int = 1
+    fn area() -> int => side * side
+}
+
+component Sky {
+    var weather = Weather.clear
+    var squares = 0
+
+    fn count(shape: Shape) {
+        if shape.names.contains("Square") { squares += 1 }
+    }
+
+    on use(by: Player) {
+        count(Plate(side: 2))
+        weather = .rain
     }
 }
 ```

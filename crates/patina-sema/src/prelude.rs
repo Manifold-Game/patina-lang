@@ -231,6 +231,13 @@ pub struct HostPrelude {
     /// order a `Ty::Amount` numbers them: a struct's field may be one
     /// [A6; lang-core-4]. Empty for a host's prelude alone.
     pub amount_names: Vec<String>,
+    /// Each of the mod's enum cases written with `was`: the enum, the case and its
+    /// old names, newest first. A saved value of an old case loads as the case
+    /// [O5; versioning-1].
+    pub case_were: Vec<(String, String, Vec<String>)>,
+    /// Each of the mod's structs written with `was`: its old names, newest first. A
+    /// trait value saved under one reads back as the struct [Q7; versioning-1].
+    pub struct_were: Vec<(String, Vec<String>)>,
     /// The mods it lists as dependencies, by id [X1]. A mod not among them is
     /// unknown here.
     pub deps: Vec<String>,
@@ -960,6 +967,65 @@ pub struct TypeFile<'a> {
 /// dependencies both declare is in scope from neither ([`HostPrelude::clashes`]).
 /// A dependency's own mistakes are its build's to report: nothing is said of them
 /// here.
+/// An enum's cases written with `was` [O5; versioning-1]: each old name is no case
+/// it has now (P0976) and is given once (P0977); the rest join
+/// [`HostPrelude::case_were`].
+fn case_renames<'a>(
+    prelude: &mut HostPrelude,
+    enum_name: &str,
+    cases: &[String],
+    nodes: impl Iterator<Item = ast::EnumCase<'a>>,
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for c in nodes {
+        let Some(n) = c.name() else { continue };
+        let mut kept = Vec::new();
+        for old in c.was() {
+            if cases.contains(&old.text) {
+                out.push(was_is_a_name(
+                    old,
+                    &format!("`{enum_name}` has a case `{}` now", old.text),
+                ));
+            } else if seen.contains(&old.text) {
+                out.push(was_twice(old));
+            } else {
+                seen.push(old.text.clone());
+                kept.push(old.text.clone());
+            }
+        }
+        if !kept.is_empty() {
+            prelude
+                .case_were
+                .push((enum_name.to_string(), n.text.clone(), kept));
+        }
+    }
+    out
+}
+
+/// P0976: a `was` names what is a name now, so a saved value of it would be
+/// ambiguous.
+fn was_is_a_name(old: &patina_syntax::SyntaxToken, now: &str) -> Diagnostic {
+    Diagnostic::error(
+        "P0976",
+        old.range,
+        format!("`{}` can't be an old name: {now}", old.text),
+    )
+    .help(
+        "a `was` names what something was called in a release before, which nothing is called now",
+    )
+}
+
+/// P0977: one old name given twice: a value saved under it would be two things.
+fn was_twice(old: &patina_syntax::SyntaxToken) -> Diagnostic {
+    Diagnostic::error(
+        "P0977",
+        old.range,
+        format!("`{}` is given as an old name twice", old.text),
+    )
+    .help("a value saved under an old name becomes one thing: keep the `was` where it belongs")
+}
+
 pub fn declare_types_from(
     prelude: &mut HostPrelude,
     all: &[TypeFile<'_>],
@@ -1122,6 +1188,9 @@ pub fn declare_types_from(
                     cases.push(c.text.clone());
                 }
             }
+            for d in case_renames(prelude, &name.text, &cases, e.cases()) {
+                diags.push((file.to_string(), d));
+            }
             prelude.enums.push(EnumSig {
                 name: name.text.clone(),
                 cases,
@@ -1157,6 +1226,8 @@ pub fn declare_types_from(
         Payload(&'a str, ast::EnumItem<'a>),
     }
     let mut pending: Vec<Pending<'_>> = Vec::new();
+    // The structs written with `was`, checked once every struct is known.
+    let mut renamed_structs: Vec<(String, String, Vec<&patina_syntax::SyntaxToken>)> = Vec::new();
     // The traits some struct offers, the mod's or its dependencies': a field of one is
     // any struct offering it (a data record's); a field of any other trait is a thing
     // found in the world, which components and blocks offer [X3; lang-core-4, PROVISIONAL].
@@ -1309,6 +1380,10 @@ pub fn declare_types_from(
                     }
                     match (ok, e.name()) {
                         (true, Some(n)) => {
+                            let names: Vec<String> = cases.iter().map(|(c, _)| c.clone()).collect();
+                            for d in case_renames(prelude, &n.text, &names, e.cases()) {
+                                diags.push((file.to_string(), d));
+                            }
                             let ty = Ty::payload(PayloadTy {
                                 name: n.text.clone(),
                                 cases,
@@ -1369,6 +1444,10 @@ pub fn declare_types_from(
                                 fields,
                                 unique: s.is_unique(),
                             });
+                            let was = s.was();
+                            if !was.is_empty() {
+                                renamed_structs.push((file.to_string(), n.text.clone(), was));
+                            }
                             prelude.structs.push(StructSig {
                                 name: n.text.clone(),
                                 ty,
@@ -1391,6 +1470,33 @@ pub fn declare_types_from(
         pending = left;
         if pending.is_empty() || pending.len() == before {
             break;
+        }
+    }
+    // A struct's old names [Q7; versioning-1]: none a struct has now, none twice.
+    let mut taken: Vec<String> = Vec::new();
+    for (file, name, was) in renamed_structs {
+        let mut kept = Vec::new();
+        for old in was {
+            let d = if prelude.structs.iter().any(|s| s.name == old.text) {
+                Some(was_is_a_name(
+                    old,
+                    &format!("a struct is named `{}` now", old.text),
+                ))
+            } else if taken.contains(&old.text) {
+                Some(was_twice(old))
+            } else {
+                None
+            };
+            match d {
+                Some(d) => diags.push((file.clone(), d)),
+                None => {
+                    taken.push(old.text.clone());
+                    kept.push(old.text.clone());
+                }
+            }
+        }
+        if !kept.is_empty() {
+            prelude.struct_were.push((name, kept));
         }
     }
     // What is left names a type that doesn't exist, a trait, or itself.

@@ -767,6 +767,71 @@ pub struct HandlerScope {
     pub entity: Vec<(String, u64)>,
 }
 
+/// A part's renamed enum cases, as the engine's `variants_were` rows: the place of
+/// each enum value the part's fields hold, a case's old name, and its name now
+/// [O5; versioning-1]. Empty for a mod that renames no case.
+pub fn part_variants_were(
+    c: &ComponentSig,
+    part: &Part,
+    prelude: &HostPrelude,
+) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    if prelude.case_were.is_empty() {
+        return out;
+    }
+    for &i in &part.vars {
+        let (name, ty, _) = part.member(c, i);
+        variants_were_at(ty, name, prelude, &mut out, 0);
+    }
+    out
+}
+
+/// [`part_variants_were`] for a value of type `ty` at `path`, as the engine names a
+/// place: `a.b` for a record's field, `a.Case.b` for a case's value; a list's item
+/// and an optional's value keep their path, and a map is its `{ key, value }` rows.
+fn variants_were_at(
+    ty: Ty,
+    path: &str,
+    prelude: &HostPrelude,
+    out: &mut Vec<(String, String, String)>,
+    depth: u32,
+) {
+    if depth > 16 {
+        return;
+    }
+    let renamed = |name: &str, out: &mut Vec<(String, String, String)>| {
+        for (e, case, olds) in &prelude.case_were {
+            if e == name {
+                for old in olds {
+                    out.push((path.to_string(), old.clone(), case.clone()));
+                }
+            }
+        }
+    };
+    match ty {
+        Ty::Enum(e) => renamed(&prelude.enums[e as usize].name, out),
+        Ty::Payload(p) => {
+            renamed(&p.name, out);
+            for (case, fields) in &p.cases {
+                for (f, t) in fields {
+                    variants_were_at(*t, &format!("{path}.{case}.{f}"), prelude, out, depth + 1);
+                }
+            }
+        }
+        Ty::Struct(s) => {
+            for (f, t) in &s.fields {
+                variants_were_at(*t, &format!("{path}.{f}"), prelude, out, depth + 1);
+            }
+        }
+        Ty::Opt(t) | Ty::List(t) => variants_were_at(*t, path, prelude, out, depth + 1),
+        Ty::Map(kv) => {
+            variants_were_at(kv.0, &format!("{path}.key"), prelude, out, depth + 1);
+            variants_were_at(kv.1, &format!("{path}.value"), prelude, out, depth + 1);
+        }
+        _ => {}
+    }
+}
+
 /// Where entity-event kinds start in a `HandlerDecl.kinds` mask (the engine's
 /// `ENTITY_KINDS_SHIFT`): host-event kinds take the bits below. 64 on an engine
 /// with `host_kinds_wide` (declarations v17, host kinds 0 to 63), 32 before it.
@@ -1386,7 +1451,20 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                                     }),
                             ),
                         ),
-                        ("variants_were", Value::List(vec![])),
+                        // A renamed enum case's old names, at each place the
+                        // part holds the enum [O5; versioning-1].
+                        (
+                            "variants_were",
+                            Value::list(part_variants_were(c, &p, input.prelude).into_iter().map(
+                                |(field, was, now)| {
+                                    Value::record([
+                                        ("field", Value::str(field)),
+                                        ("was", Value::str(was)),
+                                        ("now", Value::str(now)),
+                                    ])
+                                },
+                            )),
+                        ),
                         ("upgrade", Value::Bool(c.upgrade.is_some() && !p.settings)),
                     ])),
                 ),

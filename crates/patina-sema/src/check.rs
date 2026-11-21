@@ -776,6 +776,8 @@ enum Callee<'a> {
 enum MemberOf {
     /// `ticket.destroy()` on a unique struct [A6; lang-core-4].
     Destroy,
+    /// `kind.names` on a trait value: its struct's names [Q7; versioning-1].
+    TraitNames,
     /// A function of a needed component, by its index.
     Component(u16),
     /// A struct's field: its index and type.
@@ -5684,6 +5686,11 @@ impl Cx<'_> {
             }
             // Each in a function of its own (call K).
             MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range, how),
+            MemberOf::TraitNames => Expr {
+                kind: ExprKind::TraitNames(receiver),
+                ty: Ty::list(Ty::Str),
+                range,
+            },
             MemberOf::ThingEntity => thing_entity(receiver, range),
             MemberOf::OfThingEntity(member) => {
                 self.of_thing_entity(receiver, member, n, call, range)
@@ -7733,6 +7740,11 @@ impl Cx<'_> {
     /// function the trait promises, called [Q2].
     fn trait_value_member(&mut self, t: u16, n: &SyntaxToken, called: bool) -> MemberOf {
         let tr = &self.cx.prelude.traits[t as usize];
+        // `kind.names`: its struct's names, today's then its old ones, unless the
+        // trait promises a function of that name [Q7; versioning-1].
+        if !called && n.text == "names" && tr.fns.iter().all(|f| f.name != "names") {
+            return MemberOf::TraitNames;
+        }
         if let Some(mi) = tr.fns.iter().position(|f| f.name == n.text) {
             if called {
                 return MemberOf::TraitFn(t, mi);

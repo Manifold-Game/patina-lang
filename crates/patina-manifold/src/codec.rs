@@ -1418,6 +1418,65 @@ pub fn encode_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local, f: Local,
 /// run) [Q2; rung 13].
 pub const DATA_SKIP: &str = "patina.data.skip.";
 
+/// [`patina_ir::TRAIT_NAMES`] for trait `t`: the names of the struct a value names,
+/// today's first, as a list of strings (two cells each).
+pub fn trait_names_fn(
+    t: u16,
+    prelude: &patina_sema::HostPrelude,
+    m: &mut patina_ir::Module,
+) -> Function {
+    let mut b = FnBuilder::new(
+        format!("{}{t}", patina_ir::TRAIT_NAMES),
+        vec![ValTy::I32, ValTy::I32],
+        vec![ValTy::I32, ValTy::I32],
+    );
+    let (name, len) = (b.param(0), b.param(1));
+    let list = |b: &mut FnBuilder, items: &[(Operand, Operand)]| {
+        let at = b.call_fn(
+            runtime::ALLOC,
+            vec![i32c(16 * items.len() as i32), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        for (k, (p, n)) in items.iter().enumerate() {
+            b.store(MemTy::I32, l(at), 16 * k as u32, p.clone());
+            b.store(MemTy::I32, l(at), 16 * k as u32 + 8, n.clone());
+        }
+        b.ret(vec![l(at), i32c(items.len() as i32)]);
+    };
+    for (now, olds) in renames_of(t, prelude) {
+        let d = m.data(now.as_bytes().to_vec());
+        let eq = b.call_fn(
+            runtime::STR_EQ,
+            vec![l(name), l(len), Operand::Data(d), i32c(now.len() as i32)],
+            &[ValTy::I32],
+        )[0];
+        let mut items = vec![(Operand::Data(d), i32c(now.len() as i32))];
+        for old in &olds {
+            let o = m.data(old.as_bytes().to_vec());
+            items.push((Operand::Data(o), i32c(old.len() as i32)));
+        }
+        b.if_(l(eq), |b| list(b, &items));
+    }
+    list(&mut b, &[(l(name), l(len))]);
+    b.finish()
+}
+
+/// The structs offering trait `t` that have old names: each name now, and its old
+/// names newest first.
+fn renames_of(t: u16, prelude: &patina_sema::HostPrelude) -> Vec<(String, Vec<String>)> {
+    prelude
+        .struct_were
+        .iter()
+        .filter(|(name, _)| {
+            prelude
+                .structs
+                .iter()
+                .any(|s| s.name == *name && s.traits.contains(&t))
+        })
+        .cloned()
+        .collect()
+}
+
 /// `patina.data.decode.<Struct>(bytes, len, cells)` ([`patina_ir::DATA_DECODE`]):
 /// a struct's canonical bytes into its cells, one a flat value.
 pub fn data_decoder(name: &str, ty: Ty) -> Function {

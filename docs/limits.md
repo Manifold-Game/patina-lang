@@ -275,6 +275,18 @@ Limits are for each mod, each tick:
 - A missing `.patina/shapes.txt` numbers a development build's drafts from 1, with a
   warning when a component was built before; `patina publish` refuses when the folder's
   component or archive carries released versions the file would have held.
+- An enum case renamed with `was` (`rain was drizzle`) keeps its saved values, wherever
+  a part holds the enum. Only the case's name: its values' fields keep their names (a
+  `was` on a case's field is not built), and a case renamed without `was` loses every
+  saved value of it, with no warning.
+- A struct renamed with `was` gives its old names to `x.names`, for text a script kept
+  (`"{x}"`). No saved state holds a trait value (a var can't, P0407), so nothing else
+  keeps a struct's name. Data files are read by today's names: an old case or struct
+  name in one is an error with a fix, not an alias.
+- `upgrade(old)` reads only its own part's old vars, and no enum: a var that moved to
+  another audience can't be carried by it, and an enum var keeps its value by name or
+  starts again. Both wait on the engine, which hands an upgrade one part's old record
+  and carries enums as no value it can read or set (versioning-1's asks E1 and E2).
 
 ## Ranges and loops
 
@@ -625,13 +637,18 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 
 - A data record's trait value written in a `string` is its struct's name
   (`"{task.kind}"` is `"Collect"`); in text it is refused, since a struct's name is no
-  words for players. The questbook keeps each task's count beside that name, so a
-  struct renamed in code resets the counts of its tasks (a `was` for struct names is
-  later).
+  words for players. The questbook keeps each task's count beside that name. A struct
+  renamed in code with its old name in its `was` (`struct Gather: QuestTask was
+  Collect`) keeps the counts: the questbook knows the old name (`kind.names`) and keeps
+  the count under the new one, at the first happening or claim after the data edit that
+  writes the new name. Renamed without `was`, it resets them.
 - A quest renamed in its chapter keeps its progress only when it lists the ids it had
   (`was: ["first_seeds"]`); the questbook moves it, and who may claim it and who has,
-  at the first happening or claim after the edit. Tasks have no `was`: a renamed task
-  starts again.
+  at the first happening or claim after the edit. A task is the same: renamed with the
+  ids it had (`was: ["seeds"]`), its count follows it, in a renamed quest too; without,
+  it starts again.
+- A `ref` to an old id a record lists in its `was` is still an error, which names the id
+  now and offers to write it: the engine resolves a `ref` by today's ids.
 - A removed quest's unclaimed rewards are warned about once, in the script log
   (`print.warn`), and are lost. Retire it instead (`retired: true` in its chapter):
   it never opens again, its open state and counts go, and whoever finished it can

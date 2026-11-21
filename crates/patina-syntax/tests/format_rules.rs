@@ -1026,3 +1026,15 @@ fn client_presses_input_reads_and_team_changes_format() {
         "client component Scope {\n    var zooms = 0\n\n    on press(@m:zoom) { zooms += 1 }\n\n    on frame {\n        if me.input.held(@m:zoom) { zooms += 0 }\n    }\n}\n\ncomponent Party {\n    on request shuffle(player: Player) {\n        let x = entity.input.value(@m:steer).x / 1m\n        if let t = player.team(Party) {\n            t.leave(player)\n            match t.join(player) {\n                .already_member => {}\n                else            => {}\n            }\n            t.disband()\n        }\n    }\n}\n",
     );
 }
+
+// ---- versioning-1: `was` on an enum's case and on a struct ----------------------------
+
+#[test]
+fn was_on_a_case_and_a_struct_is_spaced_as_a_vars() {
+    fmt(
+        "enum Weather { clear, rain  was drizzle, storm was[ gale ,squall ] }\n\nstruct Plate:Shape   was Square,Tile {\n    side: int = 1\n}\n",
+        "enum Weather { clear, rain was drizzle, storm was [gale, squall] }\n\nstruct Plate: Shape was Square, Tile {\n    side: int = 1\n}\n",
+    );
+    same("enum Log {\n    seen(sky: Weather, at: int) was spotted\n    nothing\n}\n");
+    same("struct Gather was Collect {\n    count: int = 1\n}\n");
+}

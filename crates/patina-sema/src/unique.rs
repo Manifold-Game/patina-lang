@@ -1862,6 +1862,7 @@ impl Pass<'_> {
             | ExprKind::PlacedEntity(x)
             | ExprKind::EnumName(x)
             | ExprKind::TraitName(x)
+            | ExprKind::TraitNames(x)
             | ExprKind::ToInt(_, x)
             | ExprKind::ToFloat(x)
             | ExprKind::VecOp(_, x)

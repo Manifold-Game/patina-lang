@@ -734,6 +734,8 @@ pub(crate) fn list_ops(list: &str, item: &str) -> Vec<Op> {
 
 /// What `destroy()` says on hover and in completion: a unique struct's value spent on
 /// purpose [A6; lang-core-4].
+/// `x.names` on a trait value that structs offer [Q7; versioning-1].
+pub(crate) const TRAIT_NAMES_DOC: &str = "Its struct's names: today's first, then the ones it had before (a struct's `was`), newest first. Code that kept a struct's name as a `string` finds it here after a rename.";
 pub(crate) const DESTROY_DOC: &str = "Spends this unique value on purpose: it is gone after the call. One that holds coins or an item stack can't be destroyed (P0727): burn its coins with a reason, or hand its stack on, first.";
 
 /// What a map of type `map` (keys `key`, values `value`) is asked [A5; lang-core-2].
