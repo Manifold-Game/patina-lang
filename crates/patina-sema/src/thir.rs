@@ -251,6 +251,10 @@ pub enum ExprKind {
         qualified: String,
         args: Vec<Expr>,
         fails: Option<Ty>,
+        /// A dependency's function that waits: the call's site, as a wait's name
+        /// (`mod::Component.fn()`), and the caller waits with it as one task
+        /// [X4, M3; crossmod-1 W]. None for any other.
+        waits: Option<String>,
     },
     /// `block.stage`: a property of the block this run is about, by its index in
     /// the block's definition [B2].
@@ -376,6 +380,9 @@ pub enum ExprKind {
         method: usize,
         name: String,
         args: Vec<Expr>,
+        /// What it fails with, when the trait's function can fail and the thing is
+        /// another entity's (its failure crosses as its error's value; crossmod-1).
+        fails: Option<Ty>,
     },
     /// The entity a thing is on: `thing.entity` [X3].
     ThingEntity(Box<Expr>),
@@ -1069,6 +1076,7 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             qualified,
             args,
             fails,
+            waits,
         } => K::RemoteCall {
             entity: entity.clone(),
             component: *component,
@@ -1076,6 +1084,7 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             qualified: qualified.clone(),
             args: args.clone(),
             fails: *fails,
+            waits: waits.clone(),
         },
         K::AmountVar {
             op,
@@ -1181,12 +1190,14 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             method,
             name,
             args,
+            fails,
         } => K::TraitCall {
             thing: thing.clone(),
             trait_id: *trait_id,
             method: *method,
             name: name.clone(),
             args: args.clone(),
+            fails: *fails,
         },
         _ => unreachable!("not one of these"),
     }

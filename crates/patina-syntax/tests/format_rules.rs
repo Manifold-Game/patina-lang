@@ -805,6 +805,31 @@ fn map_literals_unique_structs_ticks_and_loot_rolls_format() {
     );
 }
 
+// ---- crossmod-1 I: `deprecated("…")` -------------------------------------------------
+
+#[test]
+fn x6_deprecated_keeps_its_line_and_its_place() {
+    same("deprecated(\"use `Lack`\") pub enum Short { empty }\n");
+    same(
+        "deprecated(\"use `Stock`\")\npub component Ledger {\n    deprecated(\"use `count`\") pub fn tally() -> int => 1\n}\n",
+    );
+    fmt(
+        "deprecated( \"why\" )   pub enum Short { empty }\n",
+        "deprecated(\"why\") pub enum Short { empty }\n",
+    );
+}
+
+#[test]
+fn x5_if_mod_formats_as_an_if() {
+    same(&in_handler(
+        "if mod pumps {\n    uses += 1\n} else {\n    uses = 0\n}",
+    ));
+    fmt(
+        &in_handler("if   mod  pumps{\n    uses += 1\n}"),
+        &in_handler("if mod pumps {\n    uses += 1\n}"),
+    );
+}
+
 /// Batch K: an `Area`, `wait world.fill`'s count and failure handled by `match` (its
 /// arms' arrows lined up, the success arm's among them) and `??`, and a function's
 /// parameter defaults, spaced as any call, arm and parameter.

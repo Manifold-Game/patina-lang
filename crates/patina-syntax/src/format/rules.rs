@@ -111,7 +111,7 @@ pub(crate) fn children(f: &Flat, node: usize) -> impl Iterator<Item = usize> + '
 /// Whether an `if` statement can stand bare after `=>`: no `else`, no `if let`. An arm
 /// `=> if c { … }` with no `else` is a statement already (the checker's `arm_if`).
 fn bare_if(f: &Flat, stmt: usize) -> bool {
-    !children(f, stmt).any(|m| matches!(f.nodes[m].kind, K::ElseBranch | K::IfLet))
+    !children(f, stmt).any(|m| matches!(f.nodes[m].kind, K::ElseBranch | K::IfLet | K::IfMod))
 }
 
 /// R3: once an arm of a `match` needs braces, every arm gets them [O1]. An arm needs

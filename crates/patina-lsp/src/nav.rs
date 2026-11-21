@@ -386,6 +386,11 @@ pub fn hover(
                 out.markdown.push_str(&doc);
             }
             origin(a, e.ty, version_of, &mut out.markdown);
+            // A dependency's function its mod marks `deprecated("…")` [X6].
+            if let ExprKind::RemoteCall { qualified, .. } = &e.kind {
+                let key = qualified.rsplit("::").next().unwrap_or(qualified);
+                deprecated_note(a, key, &mut out.markdown);
+            }
         }
         Some(Target::Name(tok)) => {
             out.range = tok.range;
@@ -398,6 +403,7 @@ pub fn hover(
             if let Some(m) = a.prelude.origins.get(&tok.text) {
                 from_mod(m, version_of, &mut out.markdown);
             }
+            deprecated_note(a, &tok.text, &mut out.markdown);
         }
         Some(Target::Case(ty, tok)) => {
             out.range = tok.range;
@@ -454,6 +460,18 @@ fn origin(
     };
     if let Some(m) = module {
         from_mod(&m, version_of, md);
+    }
+}
+
+/// "Deprecated: …", for what a dependency marks `deprecated("…")`: a type or
+/// component by its name, a member as `Component.member` [X6; crossmod-1 I].
+fn deprecated_note(a: &Analysis, key: &str, md: &mut String) {
+    if let Some(why) = a.prelude.deprecated.get(key) {
+        md.push_str("\n\n**Deprecated**");
+        if !why.is_empty() {
+            md.push_str(": ");
+            md.push_str(why);
+        }
     }
 }
 

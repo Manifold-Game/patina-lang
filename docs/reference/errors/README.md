@@ -118,12 +118,15 @@ under.
 | [P0435](p04.md#p0435-a-traits-default-uses-what-the-trait-doesnt-promise) | error | A trait's default uses what the trait doesn't promise | `patina-sema/prelude.rs` |
 | [P0437](p04.md#p0437-a-struct-is-passed-where-a-thing-found-in-the-world-is-wanted) | error | A struct is passed where a thing found in the world is wanted | `patina-sema/check.rs` |
 | [P0438](p04.md#p0438-a-trait-value-is-asked-for-what-its-trait-doesnt-promise) | error | A trait value is asked for what its trait doesn't promise | `patina-sema/check.rs` |
-| [P0439](p04.md#p0439-a-component-offers-a-trait-whose-function-can-fail) | error | A component offers a trait whose function can fail | `patina-sema/items.rs` |
+| [P0439](p04.md#p0439-a-block-type-offers-a-trait-whose-function-can-fail) | error | A block type offers a trait whose function can fail | `patina-sema/items.rs` |
 | [P0441](p04.md#p0441-code-that-computes-only-reads-entity) | error | Code that computes only reads `entity` | `patina-sema/check.rs` |
 | [P0443](p04.md#p0443-a-pub-traits-function-takes-or-gives-what-cant-cross-between-mods) | error | A `pub` trait's function takes or gives what can't cross between mods | `patina-sema/prelude.rs` |
 | [P0444](p04.md#p0444-acts-on-a-function-that-offers-no-acting-trait-function) | error | `acts` on a function that offers no acting trait function | `patina-sema/items.rs` |
 | [P0445](p04.md#p0445-a-call-needs-a-permission-the-mods-modtoml-doesnt-ask-for) | error | A call needs a permission the mod's `mod.toml` doesn't ask for | `patina-sema/permissions.rs` |
 | [P0446](p04.md#p0446-a-block-timers-interval-uses-a-setting-the-engine-cant-follow) | warning | A block timer's interval uses a setting the engine can't follow | `patina-sema/blocks.rs` |
+| [P0447](p04.md#p0447-extend-names-traits-for-a-type-that-cant-offer-them-there) | error | `extend` names traits for a type that can't offer them there | `patina-sema/items.rs` |
+| [P0448](p04.md#p0448-a-contract-mod-holds-something-other-than-traits-enums-and-structs) | error | A contract mod holds something other than traits, enums and structs | `patina-sema/interface.rs` |
+| [P0449](p04.md#p0449-a-mod-uses-what-its-dependency-marks-deprecated) | warning | A mod uses what its dependency marks deprecated | `patina-sema/check.rs` |
 | [P0450](p04.md#p0450-the-type-a-block-is-read-as-is-not-written-out) | error | The type a block is read as is not written out | `patina-sema/check.rs` |
 | [P0451](p04.md#p0451-a-components-timer-has--or-chance) | error | A component's timer has `~` or `chance:` | `patina-sema/items.rs` |
 | [P0452](p04.md#p0452-a-word-stands-before-block) | error | A word stands before `block` | `patina-sema/blocks.rs` |
@@ -205,6 +208,10 @@ under.
 | [P0618](p06.md#p0618-a-ref-names-a-record-that-doesnt-exist) | error | A `ref` names a record that doesn't exist | `patina-sema/data.rs` |
 | [P0619](p06.md#p0619-records-name-each-other-in-a-circle) | error | Records name each other in a circle | `patina-sema/data.rs` |
 | [P0620](p06.md#p0620-an-id-holds-) | error | An id holds `/` | `patina-sema/data.rs` |
+| [P0621](p06.md#p0621-an-optional-dependencys-name-is-used-outside-if-mod) | error | An optional dependency's name is used outside `if mod` | `patina-sema/interface.rs` |
+| [P0622](p06.md#p0622-if-mod-names-a-mod-that-isnt-a-dependency) | error | `if mod` names a mod that isn't a dependency | `patina-sema/check.rs` |
+| [P0623](p06.md#p0623-if-mod-names-a-required-dependency) | warning | `if mod` names a required dependency | `patina-sema/check.rs` |
+| [P0624](p06.md#p0624-if-mod-cant-run-in-this-compiler-yet) | error | `if mod` can't run in this compiler yet | `patina-sema/check.rs` |
 | [P0701](p07.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/items.rs` |
 | [P0702](p07.md#p0702-a-function-fails-with-something-other-than-an-enum) | error | A function fails with something other than an enum | `patina-sema/items.rs` |
 | [P0703](p07.md#p0703-a-call-that-can-fail-isnt-handled) | error | A call that can fail isn't handled | `patina-sema/check.rs` |

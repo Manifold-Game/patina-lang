@@ -16,8 +16,11 @@ Each is an error today, with the code it gives.
 
 - **Declarations:** `import` (renaming a dependency's name), type aliases
   (`type Critter = Entity with Health`), an item kind's behaviour
-  (`item Name { … }`), `deprecated("…")`, optional dependencies with `if mod name { … }`,
-  and functions or constants outside a component. None of them parses (P0101).
+  (`item Name { … }`), and functions or constants outside a component. None of them
+  parses (P0101).
+- **`if mod name { … }`** parses and is checked against the optional dependency's surface
+  (its names exist only inside, P0621), and the build stops at it (P0624) until the engine
+  can say whether a mod is loaded (crossmod-1's E2).
 - **`pub var`'s opt-out inside its mod** isn't built: another component of the mod still
   can't change it, only its own component does. (Other mods read a `pub var`: see
   "Mods working together".)
@@ -43,8 +46,8 @@ Each is an error today, with the code it gives.
   `{…}` in a setting's value isn't filled in (P0479).
 - **A name two dependencies share** is in scope from neither (P0609); naming which one
   (`beltworks.Conveyor`) isn't built.
-- **A trait function that `fails`** is offered by a struct only; a component offering one
-  is refused (P0439).
+- **A trait function that `fails`** is offered by a struct or a component (its failure
+  crosses as its error's value, crossmod-1); a block type offering one is refused (P0439).
 - **A block's `needs` of a component that hears events, has settings, raises events or
   waits**, or holds an optional, a struct, a map, an asset or a place, is refused
   (P0456): the component a block needs keeps plain vars on its cell (blocks-1b).
@@ -459,13 +462,33 @@ Limits are for each mod, each tick:
   The call goes through the host and runs as the dependency's mod, under its
   permissions; what it is handed (an amount too) is its own from then on, and can't be
   used after the call.
-- A dependency's function that can fail (`fails`) is called from another mod as one
-  of its own is (`p.CoinPurse.withdraw(2) ?? return`): its status and its reason's
-  values cross, and a failure undoes only the callee's run (base-lib-3, K2h). One
-  that waits can't be called from another mod yet, nor one that takes or gives a
-  list, a map or a trait's value. A text crosses; so do a team
-  or another placed thing (by its lasting id) and a `T?` of anything that crosses
-  (base-lib-2, K2g).
+- A dependency's function that can fail (`fails`) is called as the mod's own is: its
+  failure undoes only that call and crosses as its error's value, which the caller
+  handles (`p.CoinPurse.withdraw(2) ?? return`, `match`, `try`). Its error must cross;
+  the signature the two mods agree on names it, so a caller built against another error
+  is refused at load (crossmod-1, K2h).
+- A dependency's function that waits (its surface marks it `// waits`) is called where the
+  caller may wait, and the caller waits with it as one task: the callee's body runs in a
+  task of its own mod, starting at the next tick, and the caller resumes with what it gave
+  back (crossmod-1 W). Not yet: `start`ing one (P0215), one inside `wait first`, and one
+  that fails (a function that waits can't fail anyway).
+- A text crosses; so do a team or another placed thing (by its lasting id), a `T?` of
+  anything that crosses (base-lib-2, K2g), and, in a call to a `pub fn`, a list or a map
+  of what crosses (each side builds its own rows; crossmod-1). Not yet: a list or a map
+  of entities, a list or a map in an optional or an enum's case, a trait's value, and a
+  list or a map in an event's values or a trait's call.
+- The events of a `pub` trait a dependency's component offers are heard through `needs`
+  (`on belt.thawed`), as its `pub event`s are. Hearing a trait's event from a mod that
+  offers it, without depending on that mod, waits on the engine (crossmod-1's E1).
+- A contract mod (`kind = "contract"`) holds traits, enums and structs only (P0448), builds
+  no component, and can't be published until the engine loads the contract kind (E3).
+- A glue mod's `extend Pump: Watched { … }` offers a trait for a dependency's `pub
+  component` (crossmod-1). Its functions reach the component through the host only; the
+  trait's events stay the component's to raise; a trait function with a default it doesn't
+  write runs the trait's default against the component's surface. Two mods offering one
+  trait for one component type: the engine keeps the first (E5).
+- `deprecated("…")` marks an item or a member; a dependent's use is a warning (P0449). Not
+  yet on a struct's field or a trait's function.
 - A component may `needs` a dependency's `pub` component (`needs hinge: Hinge`): its
   runs go only where the entity carries both, `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, and `on hinge.opened` hears its `pub

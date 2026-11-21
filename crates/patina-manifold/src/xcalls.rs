@@ -28,41 +28,20 @@ use crate::wire;
 /// `calls.call` on a `component` target.
 pub const XCALL: &str = "patina.host.xcall";
 
+/// [`XCALL`] for a function that can fail: `-> (failed, bytes, len)`, the bytes its
+/// error's when it failed (`call-error::failed`), and only that call undone
+/// [A2, X4; crossmod-1].
+pub const XCALL_FAILING: &str = "patina.host.xcall_failing";
+
+/// How an entry answers a failure to the `plugin-calls` dispatch: its length with
+/// this bit set, which the dispatch answers as `failed(bytes)` [crossmod-1].
+pub const FAILED_BIT: i32 = i32::MIN;
+
 /// A dependency's component's type id: its base part's, `<namespace>:<component>`,
 /// in the namespace the dependency keys things in (its id unless its `mod.toml`
 /// names another) [K1].
 pub fn component_type(namespace: &str, component: &str) -> u64 {
     type_id(&format!("{namespace}:{}", snake(component)))
-}
-
-/// The bytes of a function that can fail's reply [K2h; base-lib-3]: its status as the
-/// failure's case (-1, no case, for success; a failure's values with it), then its
-/// success's values when it succeeded. `r` is its result as it gives it: the status,
-/// the success's flat values, the failure's.
-fn failing_reply(b: &mut FnBuilder, ret: Ty, fails: Ty, r: &[Local]) -> [Operand; 2] {
-    let nret = flat(ret).len();
-    let status = r[0];
-    let success = r[1..1 + nret].to_vec();
-    let mut failure = vec![status];
-    failure.extend_from_slice(&r[1 + nret..]);
-    let mut texts = Vec::new();
-    let fixed = wire::room(fails, &failure, &mut 0, &mut texts)
-        + wire::room(ret, &success, &mut 0, &mut texts);
-    let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
-    for t in texts {
-        b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(t)));
-    }
-    let buf = b.call_fn(
-        patina_ir::runtime::ALLOC,
-        vec![l(size), i32c(8)],
-        &[ValTy::I32],
-    )[0];
-    let q = b.set(ValTy::I32, Expr::Op(l(buf)));
-    wire::encode(b, fails, &failure, &mut 0, q);
-    let ok = b.bin32(BinOp::Eq, l(status), i32c(-1));
-    b.if_(l(ok), |b| wire::encode(b, ret, &success, &mut 0, q));
-    let len = b.bin32(BinOp::Sub, l(q), l(buf));
-    [l(buf), l(len)]
 }
 
 /// A function's id: the hash of `<mod>::<Component>.<fn>` (a dependency's function
@@ -83,8 +62,13 @@ pub fn signature(prelude: &HostPrelude, f: &FnSig, amount: &dyn Fn(u16) -> Strin
     };
     let params: Vec<String> = f.params.iter().map(|p| spell(p.ty)).collect();
     let name = f.qualified.rsplit('.').next().unwrap_or(&f.qualified);
+    // What it fails with is part of it: a caller built against another error is
+    // refused at load [crossmod-1]. One that can't fail is spelled as before.
+    let fails = f
+        .fails
+        .map_or(String::new(), |e| format!(" fails {}", spell(e)));
     type_id(&format!(
-        "fn {name}({})->{}",
+        "fn {name}({})->{}{fails}",
         params.join(","),
         spell(f.ret)
     ))
@@ -100,7 +84,13 @@ pub fn callable(prelude: &HostPrelude, c: &ComponentSig, f: &FnSig) -> bool {
         Some(patina_sema::items::Got::Var(i)) => c.vars.get(i).is_some_and(|v| v.public),
         Some(_) => false,
     };
-    f.public && getter_ok && f.held.is_none() && prelude.not_callable(f).is_none()
+    // A function that waits is answered from a task of its own, ended with
+    // `finish-waiting` ([`patina_sema::waiting`]).
+    f.public
+        && getter_ok
+        && f.held.is_none()
+        && (!f.waits || patina_sema::waiting::served(c, f))
+        && prelude.not_callable(f).is_none()
 }
 
 impl Glue<'_> {
@@ -155,6 +145,70 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`XCALL_FAILING`]: [`XCALL`], with `failed(bytes)` an answer, not a refusal:
+    /// the callee's failure, as its error's bytes.
+    pub fn xcall_failing_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:interop/calls@{}", self.resolved.version);
+        let (call, sig) = self.import(m, &iface, "call")?;
+        let ret = self.types.result_of(&iface, "call")?;
+        let (po, _, err) = self.types.result_payload(&ret)?;
+        let err = err.ok_or("calls.call has no error type")?;
+        let vp = self.types.variant_payload(&err)?;
+        let target = self.types.param_of(&iface, "call", "target")?;
+        let component = self.types.case(&target, "component")?;
+        let mut b = FnBuilder::new(
+            XCALL_FAILING,
+            vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+        );
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![
+            i32c(component as i32),
+            l(b.param(0)),
+            l(b.param(1)),
+            l(b.param(2)),
+            l(b.param(3)),
+            l(b.param(4)),
+            l(rp),
+        ];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        // `missing` and `unavailable` fail the run here; `failed` is the callee's.
+        self.refuse_read_but(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "a call to another mod's function",
+            &["failed"],
+        )?;
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let bytes = b.local(ValTy::I32);
+        let len = b.local(ValTy::I32);
+        b.if_else(
+            l(failed),
+            |b| {
+                let at = po + vp;
+                let x = b.load(MemTy::I32, l(rp), at);
+                let n = b.load(MemTy::I32, l(rp), at + 4);
+                b.assign(bytes, Expr::Op(l(x)));
+                b.assign(len, Expr::Op(l(n)));
+            },
+            |b| {
+                let x = b.load(MemTy::I32, l(rp), po);
+                let n = b.load(MemTy::I32, l(rp), po + 4);
+                b.assign(bytes, Expr::Op(l(x)));
+                b.assign(len, Expr::Op(l(n)));
+            },
+        );
+        b.ret(vec![l(failed), l(bytes), l(len)]);
+        Ok(b.finish())
+    }
+
     /// `patina.remote.<mod>::<Component>.<fn>(handle, id, params…) -> results`: a
     /// dependency's function on another entity, through the host.
     pub fn foreign_entry(&self, c: &ComponentSig, f: &FnSig) -> Result<Function, String> {
@@ -183,7 +237,7 @@ impl Glue<'_> {
         let mut fixed = 0;
         let mut k = 0;
         for p in &f.params {
-            fixed += wire::room(p.ty, &locals, &mut k, &mut texts);
+            fixed += wire::sized(&mut b, p.ty, &locals, &mut k, &mut texts);
         }
         let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
         for text in texts {
@@ -200,34 +254,45 @@ impl Glue<'_> {
             wire::encode(&mut b, p.ty, &locals, &mut k, q);
         }
         let len = b.bin32(BinOp::Sub, l(q), l(buf));
-        let r = b.call_fn(
-            XCALL,
-            vec![
-                l(handle),
-                i64c(component_type(module, &c.name) as i64),
-                i64c(function_id(&f.qualified) as i64),
-                l(buf),
-                l(len),
-            ],
-            &[ValTy::I32, ValTy::I32],
-        );
-        let p = b.set(ValTy::I32, Expr::Op(l(r[0])));
+        let call_args = vec![
+            l(handle),
+            i64c(component_type(module, &c.name) as i64),
+            i64c(function_id(&f.qualified) as i64),
+            l(buf),
+            l(len),
+        ];
         let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
-        match f.fails {
-            None => wire::decode(&mut b, f.ret, &outs, &mut 0, p),
-            // A function that can fail [K2h; base-lib-3]: its status, read as the
-            // failure's case (-1, no case, for success) with the failure's values,
-            // then its success's values when it succeeded.
-            Some(fails) => {
-                let nret = flat(f.ret).len();
-                let mut failure = vec![outs[0]];
-                failure.extend_from_slice(&outs[1 + nret..]);
-                wire::decode(&mut b, fails, &failure, &mut 0, p);
-                let ok = b.bin32(BinOp::Eq, l(outs[0]), i32c(-1));
-                let success = outs[1..1 + nret].to_vec();
-                b.if_(l(ok), |b| wire::decode(b, f.ret, &success, &mut 0, p));
-            }
-        }
+        let Some(err) = f.fails else {
+            let r = b.call_fn(XCALL, call_args, &[ValTy::I32, ValTy::I32]);
+            let p = b.set(ValTy::I32, Expr::Op(l(r[0])));
+            wire::decode(&mut b, f.ret, &outs, &mut 0, p);
+            b.ret(outs.into_iter().map(l).collect());
+            return Ok(b.finish());
+        };
+        // One that can fail answers as a call that fails does here: its status
+        // (-1 for the success), its success's values, then what its error's case
+        // carries ([`flat_result`]).
+        let r = b.call_fn(
+            XCALL_FAILING,
+            call_args,
+            &[ValTy::I32, ValTy::I32, ValTy::I32],
+        );
+        let p = b.set(ValTy::I32, Expr::Op(l(r[1])));
+        let n = flat(f.ret).len();
+        b.if_else(
+            l(r[0]),
+            |b| {
+                // The error's value: its case, then (for a case that carries
+                // values) every case's values, as the error enum's flat values are.
+                let mut err_outs = vec![outs[0]];
+                err_outs.extend(&outs[1 + n..]);
+                wire::decode(b, err, &err_outs, &mut 0, p);
+            },
+            |b| {
+                b.assign(outs[0], Expr::Op(i32c(-1)));
+                wire::decode(b, f.ret, &outs[1..1 + n], &mut 0, p);
+            },
+        );
         b.ret(outs.into_iter().map(l).collect());
         Ok(b.finish())
     }
@@ -310,16 +375,414 @@ impl Glue<'_> {
             wire::decode(&mut b, param.ty, &outs, &mut k, p);
             call_args.extend(outs.into_iter().map(l));
         }
-        let results = patina_ir::lower::flat_result(f.ret, f.fails);
+        // One that waits answers from a task of its own: started, handed to the
+        // host, and nothing answered yet; the task's end gives the caller its
+        // result [X4, M3; crossmod-1 W].
+        if f.waits {
+            let task = b.call_fn(
+                &patina_sema::waiting::begin_name(&f.qualified),
+                call_args,
+                &[ValTy::I64],
+            )[0];
+            if touch.writes_any(reach) {
+                self.flush_touched(&mut b, reach, &touch, ctx);
+            }
+            b.call_fn(WAIT_IN, vec![l(task)], &[]);
+            b.ret(vec![i32c(8), i32c(0)]);
+            return Ok(b.finish());
+        }
+        let results = flat_result(f.ret, f.fails);
         let r = b.call_fn(&f.qualified, call_args, &results);
         if touch.writes_any(reach) {
             self.flush_touched(&mut b, reach, &touch, ctx);
         }
-        let reply = match f.fails {
-            None => crate::offers::reply_bytes(&mut b, f.ret, &r),
-            Some(fails) => failing_reply(&mut b, f.ret, fails, &r),
-        };
+        let reply = answer_bytes(&mut b, f.ret, f.fails, &r);
         b.ret(reply.to_vec());
         Ok(b.finish())
+    }
+}
+
+/// What a function another mod called gives back, `r` its flat result
+/// ([`flat_result`]), as the bytes of its reply. One that failed answers its error's
+/// value, its length marked with [`FAILED_BIT`]: the host undoes that call alone and
+/// hands the caller the bytes (`failed`) [A2; crossmod-1].
+pub(crate) fn answer_bytes(
+    b: &mut FnBuilder,
+    ret: patina_sema::Ty,
+    fails: Option<patina_sema::Ty>,
+    r: &[Local],
+) -> [Operand; 2] {
+    let Some(err) = fails else {
+        return crate::offers::reply_bytes(b, ret, r);
+    };
+    let n = flat(ret).len();
+    let (out, out_len) = (b.local(ValTy::I32), b.local(ValTy::I32));
+    let ok = b.bin32(BinOp::Eq, l(r[0]), i32c(-1));
+    b.if_else(
+        l(ok),
+        |b| {
+            let reply = crate::offers::reply_bytes(b, ret, &r[1..1 + n]);
+            b.assign(out, Expr::Op(reply[0].clone()));
+            b.assign(out_len, Expr::Op(reply[1].clone()));
+        },
+        |b| {
+            let mut vals = vec![r[0]];
+            vals.extend(&r[1 + n..]);
+            let reply = crate::offers::reply_bytes(b, err, &vals);
+            b.assign(out, Expr::Op(reply[0].clone()));
+            let marked = b.bin32(BinOp::Or, reply[1].clone(), i32c(FAILED_BIT));
+            b.assign(out_len, Expr::Op(l(marked)));
+        },
+    );
+    [l(out), l(out_len)]
+}
+
+/// The answer of a call through the host, `bytes` and `len`, read into `outs` (the
+/// call's flat result, [`flat_result`]): for a function that can fail, `len` marked
+/// with [`FAILED_BIT`] carries its error's value, else its success [crossmod-1].
+pub(crate) fn decode_answer(
+    b: &mut FnBuilder,
+    ret: patina_sema::Ty,
+    fails: Option<patina_sema::Ty>,
+    bytes: Local,
+    len: Local,
+    outs: &[Local],
+) {
+    let Some(err) = fails else {
+        wire::decode(b, ret, outs, &mut 0, bytes);
+        return;
+    };
+    let n = flat(ret).len();
+    let failed = b.bin32(BinOp::LtS, l(len), i32c(0));
+    b.if_else(
+        l(failed),
+        |b| {
+            let mut err_outs = vec![outs[0]];
+            err_outs.extend(&outs[1 + n..]);
+            wire::decode(b, err, &err_outs, &mut 0, bytes);
+        },
+        |b| {
+            b.assign(outs[0], Expr::Op(i32c(-1)));
+            wire::decode(b, ret, &outs[1..1 + n], &mut 0, bytes);
+        },
+    );
+}
+
+/// `(handle i64, component i64, function i64, ptr i32, len i32) -> (how i32, bytes
+/// i32, len i32, key i64)`: `calls.call-waiting` on a component target
+/// [crossmod-1 W]. `how` is 0 when the function returned (its bytes), 1 when it
+/// waits (the key its result comes on), 2 when it failed at once (its error's
+/// bytes). `missing` and `unavailable` fail the run here.
+pub const CALL_WAITING: &str = "patina.host.call_waiting";
+
+impl Glue<'_> {
+    /// [`CALL_WAITING`].
+    pub fn call_waiting_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:interop/calls@{}", self.resolved.version);
+        let (call, sig) = self.import(m, &iface, "call-waiting")?;
+        let ret = self.types.result_of(&iface, "call-waiting")?;
+        let (po, ok, err) = self.types.result_payload(&ret)?;
+        let ok = ok.ok_or("calls.call-waiting has no outcome")?;
+        let err = err.ok_or("calls.call-waiting has no error type")?;
+        let (ovp, evp) = (
+            self.types.variant_payload(&ok)?,
+            self.types.variant_payload(&err)?,
+        );
+        let waiting = self.types.case(&ok, "waiting")?;
+        let target = self.types.param_of(&iface, "call-waiting", "target")?;
+        let component = self.types.case(&target, "component")?;
+        let mut b = FnBuilder::new(
+            CALL_WAITING,
+            vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
+        );
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(24), 8);
+        let args = vec![
+            i32c(component as i32),
+            l(b.param(0)),
+            l(b.param(1)),
+            l(b.param(2)),
+            l(b.param(3)),
+            l(b.param(4)),
+            l(rp),
+        ];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        // `missing` and `unavailable` fail the run here; `failed` is the callee's.
+        self.refuse_read_but(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "a call to another mod's function that waits",
+            &["failed"],
+        )?;
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let (how, bytes, len, key) = (
+            b.local(ValTy::I32),
+            b.local(ValTy::I32),
+            b.local(ValTy::I32),
+            b.local(ValTy::I64),
+        );
+        b.if_else(
+            l(failed),
+            |b| {
+                let x = b.load(MemTy::I32, l(rp), po + evp);
+                let n = b.load(MemTy::I32, l(rp), po + evp + 4);
+                b.assign(how, Expr::Op(i32c(2)));
+                b.assign(bytes, Expr::Op(l(x)));
+                b.assign(len, Expr::Op(l(n)));
+            },
+            |b| {
+                let case = b.load(MemTy::U8, l(rp), po);
+                let is_waiting = b.bin32(BinOp::Eq, l(case), i32c(waiting as i32));
+                b.if_else(
+                    l(is_waiting),
+                    |b| {
+                        let k = b.load(MemTy::I64, l(rp), po + ovp);
+                        b.assign(how, Expr::Op(i32c(1)));
+                        b.assign(key, Expr::Op(l(k)));
+                    },
+                    |b| {
+                        let x = b.load(MemTy::I32, l(rp), po + ovp);
+                        let n = b.load(MemTy::I32, l(rp), po + ovp + 4);
+                        b.assign(how, Expr::Op(i32c(0)));
+                        b.assign(bytes, Expr::Op(l(x)));
+                        b.assign(len, Expr::Op(l(n)));
+                    },
+                );
+            },
+        );
+        b.ret(vec![l(how), l(bytes), l(len), l(key)]);
+        Ok(b.finish())
+    }
+
+    /// `patina.remote_wait.<mod>::<Component>.<fn>(handle, id, params…) -> (waiting,
+    /// key, results…)`: a dependency's function that waits, through the host's
+    /// `call-waiting` [crossmod-1 W]. It answers at once (its result, or its
+    /// failure's value) or with the key its result comes on.
+    pub fn remote_wait_entry(&self, c: &ComponentSig, f: &FnSig) -> Result<Function, String> {
+        let module = c
+            .foreign
+            .as_deref()
+            .ok_or("a dependency's component without its mod")?;
+        let module = self
+            .key_namespaces
+            .get(module)
+            .map_or(module, String::as_str);
+        let mut params = vec![ValTy::I64, ValTy::I64];
+        for p in &f.params {
+            params.extend(flat(p.ty));
+        }
+        let results = flat_result(f.ret, f.fails);
+        let mut all = vec![ValTy::I32, ValTy::I64];
+        all.extend(results.iter().copied());
+        let mut b = FnBuilder::new(
+            patina_ir::remote_wait_entry(&f.qualified),
+            params.clone(),
+            all,
+        );
+        let handle = b.param(0);
+        let locals: Vec<Local> = (2..params.len()).map(|i| b.param(i)).collect();
+        let mut texts = Vec::new();
+        let mut fixed = 0;
+        let mut k = 0;
+        for p in &f.params {
+            fixed += wire::sized(&mut b, p.ty, &locals, &mut k, &mut texts);
+        }
+        let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
+        for text in texts {
+            b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(text)));
+        }
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+        let mut k = 0;
+        for p in &f.params {
+            wire::encode(&mut b, p.ty, &locals, &mut k, q);
+        }
+        let len = b.bin32(BinOp::Sub, l(q), l(buf));
+        let r = b.call_fn(
+            CALL_WAITING,
+            vec![
+                l(handle),
+                i64c(component_type(module, &c.name) as i64),
+                i64c(function_id(&f.qualified) as i64),
+                l(buf),
+                l(len),
+            ],
+            &[ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
+        );
+        let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
+        let waiting = b.bin32(BinOp::Eq, l(r[0]), i32c(1));
+        let not_waiting = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(waiting));
+        b.if_(l(not_waiting), |b| {
+            // An answer at once: marked as a failure's when `how` is 2.
+            let failed = b.bin32(BinOp::Eq, l(r[0]), i32c(2));
+            let marked = b.bin32(BinOp::Or, l(r[2]), i32c(FAILED_BIT));
+            let n = b.local(ValTy::I32);
+            b.if_else(
+                l(failed),
+                |b| b.assign(n, Expr::Op(l(marked))),
+                |b| b.assign(n, Expr::Op(l(r[2]))),
+            );
+            let p = b.set(ValTy::I32, Expr::Op(l(r[1])));
+            decode_answer(b, f.ret, f.fails, p, n, &outs);
+        });
+        let mut back = vec![l(waiting), l(r[3])];
+        back.extend(outs.into_iter().map(l));
+        b.ret(back);
+        Ok(b.finish())
+    }
+
+    /// `patina.remote_answer.<mod>::<Component>.<fn>(ptr, len) -> results…`: the result
+    /// a waiting call's signal brought, a `CallResult` (`Returned { value }` or
+    /// `Failed { value }`, the function's bytes either way) [crossmod-1 W].
+    pub fn remote_answer_entry(&self, f: &FnSig) -> Function {
+        let results = flat_result(f.ret, f.fails);
+        let mut b = FnBuilder::new(
+            patina_ir::remote_answer_entry(&f.qualified),
+            vec![ValTy::I32, ValTy::I32],
+            results.clone(),
+        );
+        let p = b.set(ValTy::I32, Expr::Op(l(b.param(0))));
+        let tag = crate::codec::read_varint32(&mut b, p);
+        let n = crate::codec::read_varint32(&mut b, p);
+        let failed = b.bin32(BinOp::Eq, l(tag), i32c(1));
+        let marked = b.bin32(BinOp::Or, l(n), i32c(FAILED_BIT));
+        let len = b.local(ValTy::I32);
+        b.if_else(
+            l(failed),
+            |b| b.assign(len, Expr::Op(l(marked))),
+            |b| b.assign(len, Expr::Op(l(n))),
+        );
+        let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
+        decode_answer(&mut b, f.ret, f.fails, p, len, &outs);
+        b.ret(outs.into_iter().map(l).collect());
+        b.finish()
+    }
+}
+
+/// `(task i64)`: `calls.wait-in`: the call another mod made continues in `task`
+/// [crossmod-1 W]. A refusal fails the run, in the host's words.
+pub const WAIT_IN: &str = "patina.host.wait_in";
+/// `(failed i32, ptr i32, len i32)`: `calls.finish-waiting` for the task being
+/// resumed, with the call's result (or its failure's) bytes; the task is then over,
+/// so the task system doesn't `finish` it [crossmod-1 W].
+pub const FINISH_WAITING: &str = "patina.host.finish_waiting";
+
+impl Glue<'_> {
+    /// An answer of type `result<_, string>` at `rp` that is an error fails the run
+    /// here, saying `what` and the host's words.
+    fn refuse_text(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        ret: &wit_parser::Type,
+        rp: Local,
+        what: &str,
+    ) -> Result<(), String> {
+        let (po, _, _) = self.types.result_payload(ret)?;
+        let words = format!("{what}: ");
+        let (wp, wl) = (m.data(words.as_bytes().to_vec()), words.len() as i32);
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            let hp = b.load(MemTy::I32, l(rp), po);
+            let hl = b.load(MemTy::I32, l(rp), po + 4);
+            b.call_fn(
+                crate::glue_ext::FAIL_JOINED,
+                vec![Operand::Data(wp), i32c(wl), i32c(0), i32c(0), l(hp), l(hl)],
+                &[],
+            );
+        });
+        Ok(())
+    }
+
+    /// [`WAIT_IN`].
+    pub fn wait_in_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:interop/calls@{}", self.resolved.version);
+        let (call, sig) = self.import(m, &iface, "wait-in")?;
+        let ret = self.types.result_of(&iface, "wait-in")?;
+        let mut b = FnBuilder::new(WAIT_IN, vec![ValTy::I64], vec![]);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(b.param(0)), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        self.refuse_text(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the call another mod made could not wait",
+        )?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`FINISH_WAITING`], reading the task from the task state at `state`.
+    pub fn finish_waiting_fn(
+        &self,
+        m: &mut Module,
+        state: patina_ir::GlobalId,
+    ) -> Result<Function, String> {
+        let iface = format!("manifold:interop/calls@{}", self.resolved.version);
+        let (call, sig) = self.import(m, &iface, "finish-waiting")?;
+        let ret = self.types.result_of(&iface, "finish-waiting")?;
+        let mut b = FnBuilder::new(
+            FINISH_WAITING,
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![],
+        );
+        let s = b.set(ValTy::I32, Expr::Op(Operand::Global(state)));
+        let task = b.load(MemTy::I64, l(s), crate::event_waits::CURRENT_TASK);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(task), l(b.param(0)), l(b.param(1)), l(b.param(2)), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        self.refuse_text(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the call another mod made could not end",
+        )?;
+        b.store(MemTy::I32, l(s), crate::event_waits::ENDED, i32c(1));
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// `patina.waits.finish.<Component>.<fn>(ctx, handle, id, results…)`: the end of
+    /// the task that answers another mod's call of `f`, with its result
+    /// ([`patina_sema::waiting`]) [crossmod-1 W].
+    pub fn finish_entry(&self, f: &FnSig) -> Function {
+        let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64];
+        params.extend(flat(f.ret));
+        let mut b = FnBuilder::new(
+            patina_sema::waiting::finish_entry(&f.qualified),
+            params.clone(),
+            vec![],
+        );
+        let r: Vec<Local> = (3..params.len()).map(|i| b.param(i)).collect();
+        let reply = crate::offers::reply_bytes(&mut b, f.ret, &r);
+        let mut args = vec![i32c(0)];
+        args.extend(reply);
+        b.call_fn(FINISH_WAITING, args, &[]);
+        b.ret(vec![]);
+        b.finish()
     }
 }

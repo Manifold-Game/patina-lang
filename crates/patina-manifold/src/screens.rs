@@ -177,6 +177,7 @@ mod tests {
             public: false,
             foreign: None,
             gizmo_for: None,
+            glue_for: None,
         }
     }
 

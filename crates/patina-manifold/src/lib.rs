@@ -1140,6 +1140,17 @@ impl Backend {
             .functions
             .iter()
             .any(|f| calls(&f.body, patina_ir::lower::task_rt::ON_EVENT));
+        // A `pub fn` that waits, which another mod's call waits on: its task's state
+        // [crossmod-1 W].
+        glue.serves_waits = input
+            .components
+            .iter()
+            .any(|c| c.fns.iter().any(|f| patina_sema::waiting::served(c, f)));
+        // Code that calls a dependency's function that waits [crossmod-1 W].
+        glue.call_waits = m
+            .functions
+            .iter()
+            .any(|f| calls(&f.body, patina_ir::lower::task_rt::ON_SIGNAL));
         if glue.events && !self.resolved.task_event_waits {
             return Err(
                 "this engine can't wake a paused call on an event (`task_event_waits`, lang-core-3 E1): code that waits for one isn't built against it"
@@ -1499,8 +1510,28 @@ impl Backend {
             let key = |a: u16| glue.amount_key(&format!("#{a}")).unwrap_or_default();
             for c in input.foreign {
                 for f in &c.fns {
+                    // One that waits, where the caller waits with it: its entry and
+                    // the reader of the result its signal brings [crossmod-1 W].
+                    let waits = patina_ir::remote_wait_entry(&f.qualified);
+                    let waited = m.function(&waits).is_none() && calling::calls(&m, &waits);
+                    if waited {
+                        let e = glue.remote_wait_entry(c, f)?;
+                        m.functions.push(e);
+                        m.functions.push(glue.remote_answer_entry(f));
+                        let guard = patina_ir::remote_guard(&f.qualified);
+                        if m.function(&guard).is_none() && calling::calls(&m, &guard) {
+                            m.functions.push(calling::remote_guard_fn(&guard, false));
+                        }
+                    }
                     let entry = patina_ir::remote_entry(&f.qualified);
                     if m.function(&entry).is_some() || !calling::calls(&m, &entry) {
+                        if waited {
+                            function_calls.push((
+                                xcalls::function_id(&f.qualified),
+                                f.qualified.clone(),
+                                xcalls::signature(input.prelude, f, &key),
+                            ));
+                        }
                         continue;
                     }
                     let e = glue.foreign_entry(c, f)?;
@@ -1519,8 +1550,18 @@ impl Backend {
                 }
             }
         }
-        if !function_calls.is_empty() {
+        if calling::calls(&m, xcalls::XCALL) {
             let f = glue.xcall_fn(&mut m)?;
+            m.functions.push(f);
+        }
+        // One that can fail: its failure is an answer [crossmod-1].
+        if calling::calls(&m, xcalls::XCALL_FAILING) {
+            let f = glue.xcall_failing_fn(&mut m)?;
+            m.functions.push(f);
+        }
+        // One that waits [crossmod-1 W].
+        if calling::calls(&m, xcalls::CALL_WAITING) {
+            let f = glue.call_waiting_fn(&mut m)?;
             m.functions.push(f);
         }
         if glue.logs_refusals {
@@ -1585,8 +1626,18 @@ impl Backend {
         let finds_near = searches.iter().any(|(_, s)| *s != calling::Near::No);
         if !method_calls.is_empty() {
             // A wide thing is called by its lasting form, never by a found handle.
-            let f = glue.trait_host_call_fn(&mut m, finds_near && !wide)?;
+            let f = glue.trait_host_call_fn(&mut m, finds_near && !wide, false)?;
             m.functions.push(f);
+            // A trait's function that can fail answers its failure marked, through
+            // a host call of its own: only a mod that calls one has it [crossmod-1].
+            if thunks.iter().any(|th| {
+                input.prelude.traits[th.t as usize].fns[th.method]
+                    .fails
+                    .is_some()
+            }) {
+                let f = glue.trait_host_call_fn(&mut m, finds_near && !wide, true)?;
+                m.functions.push(f);
+            }
         }
         for th in &thunks {
             let f = if wide {
@@ -1838,6 +1889,29 @@ impl Backend {
                 .any(|f| races.iter().any(|r| calls(&f.body, r)))
             {
                 for f in glue.race_runtime(state) {
+                    glue::add_once(&mut m, f);
+                }
+            }
+            // The end of a task that answers another mod's waiting call, and the
+            // host's end of it [crossmod-1 W].
+            for c in input.components {
+                for f in c.fns.iter().filter(|f| patina_sema::waiting::served(c, f)) {
+                    let name = patina_sema::waiting::finish_entry(&f.qualified);
+                    if m.function(&name).is_none() && calling::calls(&m, &name) {
+                        m.functions.push(glue.finish_entry(f));
+                    }
+                }
+            }
+            if calling::calls(&m, xcalls::FINISH_WAITING)
+                && m.function(xcalls::FINISH_WAITING).is_none()
+            {
+                let f = glue.finish_waiting_fn(&mut m, state)?;
+                m.functions.push(f);
+            }
+            // Calls of a dependency's function that waits: the signals their
+            // results come on [crossmod-1 W].
+            if glue.call_waits {
+                for f in glue.signal_runtime(state) {
                     glue::add_once(&mut m, f);
                 }
             }
@@ -2769,6 +2843,9 @@ impl Backend {
             reach(input.components, c)
         });
         let mut offer_entries: Vec<(u64, String)> = Vec::new();
+        // The entries of functions that can fail, which answer a failure marked
+        // ([`xcalls::FAILED_BIT`]) [crossmod-1].
+        let mut failing_entries: std::collections::BTreeSet<String> = Default::default();
         let mut block_offer_entries: Vec<(u64, String)> = Vec::new();
         let mut offer_decls: Vec<decls::OfferDecl> = Vec::new();
         let part_id =
@@ -2789,8 +2866,26 @@ impl Backend {
                 });
             }
         }
-        // A block type's offers are under its offer id [E7].
+        // A block type's offers are under its offer id [E7]; a glue mod's, under the
+        // dependency's component type it names [crossmod-1 G].
         let offer_id = |c: &ComponentSig| -> Result<u64, String> {
+            if let Some(patina_sema::Ty::Remote(ci)) = c.holder.self_ty()
+                && patina_sema::items::is_glue(c)
+            {
+                // The whole mod's index: the dependencies' components come after
+                // the mod's own.
+                let dep = usize::from(ci)
+                    .checked_sub(input.components.len())
+                    .and_then(|i| input.foreign.get(i))
+                    .ok_or_else(|| format!("`{}` names no dependency's component", c.name))?;
+                let module = dep.foreign.as_deref().unwrap_or_default();
+                let ns = input
+                    .prelude
+                    .key_namespaces
+                    .get(module)
+                    .map_or(module, String::as_str);
+                return Ok(xcalls::component_type(ns, &dep.name));
+            }
             if !c.is_block() {
                 return Ok(part_id(c));
             }
@@ -2801,7 +2896,7 @@ impl Backend {
         for c in input
             .components
             .iter()
-            .filter(|c| c.is_component() || c.is_block())
+            .filter(|c| c.is_component() || c.is_block() || patina_sema::items::is_glue(c))
         {
             for &(t, _) in &c.offers {
                 if offers::crosses(input.prelude, t) {
@@ -2834,17 +2929,29 @@ impl Backend {
                 let f = glue.block_offer_entry(&mut m, o, input.prelude, &frames)?;
                 block_offer_entries.push((id, f.name.clone()));
                 f
+            } else if patina_sema::items::is_glue(o.comp) {
+                let f = glue.glue_offer_entry(&mut m, o, input.prelude)?;
+                offer_entries.push((id, f.name.clone()));
+                f
             } else {
                 let f = glue.offer_entry(&mut m, &frames, o, input.prelude, access)?;
                 offer_entries.push((id, f.name.clone()));
                 f
             };
+            // One that can fail answers its failure marked [crossmod-1].
+            if tf.fails.is_some() && !o.comp.is_block() {
+                failing_entries.insert(f.name.clone());
+            }
             m.functions.push(f);
             // What it declares it reads and writes: the parts its entry loads and
             // writes back, when its code stays on its own entity; every part of
             // the mod when it can reach further (the host stages for the run what
             // its declaration says, and a read outside it fails).
             let (reads, writes) = match access {
+                // A glue mod's function holds nothing of its own on the entity: what
+                // it does to the dependency's component goes through the host, under
+                // that mod's own declarations [crossmod-1 G].
+                _ if patina_sema::items::is_glue(o.comp) => (Vec::new(), Vec::new()),
                 Some(a) if !a.reaches && !a.everything => {
                     let touch = frames::Touch::of(&frames, a);
                     let (mut reads, mut writes) = (Vec::new(), Vec::new());
@@ -2902,6 +3009,9 @@ impl Backend {
                     let access = input.access.get(&(ci, BodyRef::Fn(fi)));
                     let creach = reach(input.components, ci);
                     let e = glue.component_fn_entry(&mut m, &frames, &creach, f, access)?;
+                    if f.fails.is_some() {
+                        failing_entries.insert(e.name.clone());
+                    }
                     offer_entries.push((id, e.name.clone()));
                     m.functions.push(e);
                     let (reads, writes) = match access {
@@ -2934,6 +3044,11 @@ impl Backend {
                     });
                 }
             }
+        }
+        // A `pub fn` that waits hands its task to the host [crossmod-1 W].
+        if calling::calls(&m, xcalls::WAIT_IN) && m.function(xcalls::WAIT_IN).is_none() {
+            let f = glue.wait_in_fn(&mut m)?;
+            m.functions.push(f);
         }
         // A creature's hooks [H2 to H5]: each an entry the engine calls through
         // `plugin-calls`, declared with what it reads and writes (E1).
@@ -3199,6 +3314,7 @@ impl Backend {
                 &pred_entries,
                 &motion_entries,
                 &offer_entries,
+                &failing_entries,
                 &hook_entries,
             )?;
         }

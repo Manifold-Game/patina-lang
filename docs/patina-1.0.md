@@ -234,10 +234,18 @@ delegation") aren't in the 91.
 
 **Mods working together**
 - [ ] Contract mods, `kind = "contract"` (X2, dec:1350-1354). No compiler support found.
+  crossmod-1: the compiler's half: such a mod holds traits, enums and structs only
+  (P0448), builds no component, and dependents build against its scripts. Publishing one
+  waits on the engine's contract kind (crossmod-1's E3).
 - [ ] Traits: events heard through a trait from another mod; trait functions that
   `fail`; `entity.Freezable?` and `with Freezable` (X3, dec:1355-1361, 1484-1488). FL C15.
 - [ ] Glue mods: `extend beltworks.Conveyor: Freezable { … }` (X3, dec:1362-1364). FL C15.
+  crossmod-1: built (the offer is declared under the dependency's component type, its
+  entry loads no frame, `self` reaches the component through the host); the e2e is
+  `e2e/manifold/tests/crossmod.rs`. Clashing offers: engine ask E5.
 - [ ] Optional dependencies and `if mod beltworks { … }` (X5, dec:1411-1416). FL C15, s8 §10.
+  crossmod-1: the compiler half is built (parse, format, the names scoped to the block,
+  P0621-P0624); running it waits on engine ask E2.
 - [ ] Cross-mod calls that fail or wait, or carry lists, maps, text, optionals or traits;
   a dependency's component in `needs`; reading its `pub var`s (X4). FL C14, lim:249-254.
   base-lib-1 `13a946d`, `3321634` (batch H): a dependency's `pub` component in `needs`,
@@ -245,13 +253,28 @@ delegation") aren't in the 91.
   `7356ae2`, `d5611a9` (batch I): its `pub var`s read through a getter each (the owner's
   decision, 2026-11-20), and a team (or another placed thing) and a `T?` across a call.
   Not yet: lists, maps and traits across a call, and a call that fails or waits.
+  crossmod-1: a call that fails (its failure crosses as its error's value and undoes
+  only the call; the signature names the error), and lists and maps across a call to a
+  `pub fn`; and a call that waits (W: the caller waits with the callee's task). Not yet:
+  lists of entities, trait values, a started or raced call that waits.
 - [ ] Each release's interface graded against the last (breaking, compatible, internal),
   a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,
-  dec:1417-1423). Only the draft parser knows `deprecated`.
+  dec:1417-1423). crossmod-1: grading at `patina publish` (`.patina/interface.pta`) and
+  `deprecated("…")` on items and members (P0449) are built. Data-key aliases are left to
+  the engine's data registry, which owns keys (spec decision).
 - [ ] Building against a published package instead of the dependency's source; a joint
   swap of a provider and its dependents at reload (X6, dec:1424-1432, 1489-1493). FL C15.
-- [ ] A handler of another mod's `pub event` checked against `[deps]` (dec:49-54):
-  recorded, not built.
+  crossmod-1: a component built to ship carries its surface (`patina:interface`, only for
+  a mod with a `pub` surface), and a folder with `mod.toml` and the component is built
+  against. Reading
+  a `.mod` waits on Q1 (a zip reader is a new dependency); the joint swap is the engine's
+  and built.
+- [x] A handler of another mod's `pub event` checked against `[deps]` (dec:49-54):
+  recorded, not built. crossmod-1: built by construction: a handler names another mod's
+  event only through `needs` on its component, which only a `[deps]` surface gives
+  (`crossmod.rs`'s `d_…`); the engine delivers a `pub` raise only to mods listing the
+  raiser. A dependency's component's trait events are heard the same way (its surface
+  now says what it offers).
 - [x] A mod plays only its own sounds or a dependency's (dec:1451-1452). FL D40: engine
   defects-b `d8715aeaec`; another mod's sound is refused at the call
   (`other("not-a-dependency")`).

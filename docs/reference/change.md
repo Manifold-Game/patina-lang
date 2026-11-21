@@ -64,8 +64,10 @@ Between mods, what must agree comes from source, not from a build's layout (**de
 dec:1679-1692): a trait's key and its functions' ids are hashes of their names, and a
 mod built against another shape of a trait is never called with values it can't read.
 Each release publishes its interface, and servers check dependents at load, refusing with
-a clear message rather than failing mid-game (**decided**, dec:1616-1622, X6; grading a
-release's changes as breaking, compatible or internal is not built yet).
+a clear message rather than failing mid-game (**decided**, dec:1616-1622, X6). `patina
+publish` grades each release's interface against the last one's, kept in
+`.patina/interface.pta`, as breaking, compatible or internal, and refuses a version that
+understates it ([Mods and dependencies](mods.md#versions)).
 
 ## Saved worlds
 
@@ -94,7 +96,8 @@ mod.
 ## Deprecation
 
 **Decided** for a mod's own items: `deprecated("…")` keeps an old item working with a
-warning until the mod's next major version (dec:1621-1622, X6; not built yet).
+warning until the mod's next major version (dec:1621-1622, X6). A dependent that uses it
+gets P0449.
 
 **Proposed** for the language:
 

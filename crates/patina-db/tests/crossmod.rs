@@ -1,0 +1,836 @@
+//! crossmod-1: mods working together [X1-X5]. A provider mod and a dependent built
+//! against its `pub` surface, as `patina build --with` builds them: what the surface
+//! says, what the checker accepts and refuses across the two, and what each side
+//! declares to the host. Without an engine each test passes without building
+//! (`review_driver_support/engine.rs`).
+
+mod review_backend_support;
+
+use std::sync::Arc;
+
+use patina_db::{Build, Db};
+use patina_manifold::Backend;
+use review_backend_support::*;
+
+/// A provider: a trait with an event, a component offering it, and functions of
+/// each kind a dependent may call.
+const BELTS: &str = "pub trait Freezable {
+    fn freeze(length: time)
+    event thawed()
+}
+
+trait Quiet {
+    fn hush()
+}
+
+pub component Conveyor: Freezable, Quiet {
+    var frozen_for = 0s
+    pub var speed = 2
+
+    fn freeze(length: time) {
+        frozen_for = length
+    }
+
+    fn hush() {
+        speed = 0
+    }
+
+    pub fn slow_down() {
+        wait 1s
+        speed = 1
+    }
+
+    pub fn nudge(n: int) {
+        speed += n
+    }
+}
+";
+
+/// Build the provider `belts` and give its surface.
+fn belts(backend: &Arc<Backend>, text: &str) -> patina_sema::Interface {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_file("scripts/belts.pta", text.to_string());
+    let b = db.build("belts", &Default::default());
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "the provider builds: {errors:#?}");
+    db.interface("belts")
+}
+
+/// Build the dependent `game` from `text`, against `surfaces`.
+fn dependent(backend: &Arc<Backend>, text: &str, surfaces: Vec<patina_sema::Interface>) -> Build {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_file("scripts/game.pta", text.to_string());
+    db.set_interfaces(surfaces);
+    db.build("game", &Default::default())
+}
+
+fn errors(b: &Build) -> Vec<(&'static str, String)> {
+    b.diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| (d.code, d.message.clone()))
+        .collect()
+}
+
+#[test]
+fn d0_the_surface_marks_what_waits_and_says_what_a_component_offers() {
+    let Some(backend) = backend() else { return };
+    let s = belts(&backend, BELTS);
+    // A function that waits is marked, so a dependent knows (it was not, and the
+    // call failed only at run time).
+    assert!(s.text.contains("pub fn slow_down() // waits"), "{}", s.text);
+    assert!(s.text.contains("pub fn nudge(n: int)\n"), "{}", s.text);
+    // The `pub` traits a component offers are on it; a private one isn't.
+    assert!(
+        s.text.contains("pub component Conveyor: Freezable {"),
+        "{}",
+        s.text
+    );
+}
+
+/// A provider whose `pub fn` waits and gives a value back [crossmod-1 W].
+const KILN: &str = "pub component Kiln {
+    var heat = 0
+
+    pub fn fire(to: int) -> int {
+        wait 1s
+        heat = to
+        return heat
+    }
+}
+";
+
+#[test]
+fn w_a_dependencys_function_that_waits_is_offered_and_waited_on() {
+    let Some(backend) = backend() else { return };
+    // The provider offers it: the host runs its entry, which answers from a task.
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/kiln.pta", KILN.to_string());
+    let b = db.build("kiln", &Default::default());
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let linked = b.linked.expect("it links");
+    let decls = declared(&backend, &linked);
+    let functions = items(at(&decls, "calls.functions"));
+    assert!(
+        functions
+            .iter()
+            .any(|f| text(at(f, "name")) == "kiln::Kiln.fire"),
+        "{functions:?}"
+    );
+    let surface = db.interface("kiln");
+    assert!(
+        surface
+            .text
+            .contains("pub fn fire(to: int) -> int // waits"),
+        "{}",
+        surface.text
+    );
+    // The dependent's call waits with it, where its code may wait.
+    let d = dependent(
+        &backend,
+        "component Potter {
+    needs kiln: Kiln
+    var got = 0
+
+    on use(by: Player) {
+        got = kiln.fire(5)
+    }
+}
+",
+        vec![surface.clone()],
+    );
+    assert!(errors(&d).is_empty(), "{:#?}", errors(&d));
+    let linked = d.linked.expect("it links");
+    let uses = items(at(&declared(&backend, &linked), "calls.uses")).to_vec();
+    assert!(
+        uses.iter()
+            .any(|u| text(at(u, "name")) == "kiln::Kiln.fire"),
+        "{uses:?}"
+    );
+    // Started, nothing would wait on it: not built (P0215).
+    let d = dependent(
+        &backend,
+        "component Potter {
+    needs kiln: Kiln
+
+    on use(by: Player) {
+        start kiln.fire(5)
+    }
+}
+",
+        vec![surface],
+    );
+    let e = errors(&d);
+    assert!(
+        e.iter()
+            .any(|(c, m)| *c == "P0215" && m.contains("starting")),
+        "{e:#?}"
+    );
+}
+
+#[test]
+fn d0_a_dependencys_trait_event_is_heard_through_needs() {
+    // `on belt.thawed`: the event of the trait the dependency's component offers, as
+    // its own `pub event` is (P0501 before: the surface dropped `: Freezable`).
+    let Some(backend) = backend() else { return };
+    let s = belts(&backend, BELTS);
+    let b = dependent(
+        &backend,
+        "component Watcher {
+    needs belt: Conveyor
+    var thaws = 0
+
+    on belt.thawed {
+        thaws += 1
+    }
+}
+",
+        vec![s],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(b.linked.is_some(), "it links");
+}
+
+#[test]
+fn d0_extend_names_no_traits_for_a_type_that_cannot_offer_them_here() {
+    let Some(backend) = backend() else { return };
+    let b = dependent(
+        &backend,
+        "trait Hot {
+    fn heat() -> int
+}
+
+struct Coal {
+    n: int
+}
+
+extend Coal: Hot {
+    fn heat() -> int => 3
+}
+",
+        Vec::new(),
+    );
+    let e = errors(&b);
+    assert!(e.iter().any(|(c, _)| *c == "P0447"), "{e:#?}");
+}
+
+#[test]
+fn d_a_mod_not_under_deps_gives_no_event_to_hear() {
+    // dec:56-59: a handler of another mod's `pub event` is an error when that mod
+    // isn't a dependency. Its names come only from `[deps]`' surfaces, so the
+    // component, and the event through it, aren't there to name.
+    let Some(backend) = backend() else { return };
+    let b = dependent(
+        &backend,
+        "component Watcher {
+    needs belt: Conveyor
+    var thaws = 0
+
+    on belt.thawed {
+        thaws += 1
+    }
+}
+",
+        Vec::new(),
+    );
+    let e = errors(&b);
+    assert!(!e.is_empty(), "it doesn't build");
+    assert!(
+        e.iter().any(|(_, m)| m.contains("Conveyor")),
+        "the component is unknown: {e:#?}"
+    );
+}
+
+/// A provider whose functions take and give lists and maps, and fail.
+const LEDGER: &str = "pub enum Short { empty, few(left: int) }
+
+pub struct Line {
+    name: string
+    count: int
+}
+
+pub component Ledger {
+    var stock = 3
+
+    pub fn totals(lines: [Line]) -> [string: int] {
+        var out: [string: int] = [:]
+        for line in lines {
+            out[line.name] = line.count
+        }
+        return out
+    }
+
+    pub fn names(of: [string: int]) -> [string] {
+        return of.keys
+    }
+
+    pub fn take(n: int) -> int fails Short {
+        if stock == 0 {
+            fail .empty
+        }
+        if n > stock {
+            fail .few(stock)
+        }
+        stock -= n
+        return n
+    }
+}
+";
+
+#[test]
+fn v_lists_and_maps_cross_a_call_both_ways() {
+    let Some(backend) = backend() else { return };
+    let s = belts(&backend, LEDGER);
+    let b = dependent(
+        &backend,
+        "component Clerk {
+    needs ledger: Ledger
+    var counted = 0
+
+    on use(by: Player) {
+        let totals = ledger.totals([Line(name: \"a\", count: 2), Line(name: \"b\", count: 5)])
+        let names = ledger.names(totals)
+        counted = names.count
+    }
+}
+",
+        vec![s],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(b.linked.is_some(), "it links");
+}
+
+#[test]
+fn v_a_list_of_entities_does_not_cross_yet() {
+    let Some(backend) = backend() else { return };
+    let s = belts(
+        &backend,
+        "pub component Roster {
+    var n = 0
+
+    pub fn count(of: [Entity]) -> int {
+        return of.count
+    }
+}
+",
+    );
+    let b = dependent(
+        &backend,
+        "component Caller {
+    needs roster: Roster
+
+    on use(by: Player) {
+        let n = roster.count([entity])
+    }
+}
+",
+        vec![s],
+    );
+    let e = errors(&b);
+    assert!(
+        e.iter()
+            .any(|(c, m)| *c == "P0215" && m.contains("`of` can't cross")),
+        "{e:#?}"
+    );
+}
+
+#[test]
+fn f_a_dependencys_function_that_fails_is_handled_as_a_mods_own() {
+    let Some(backend) = backend() else { return };
+    let s = belts(&backend, LEDGER);
+    // The failure crosses as its error's value: `??`, `match` and `try` read it.
+    assert!(
+        s.text.contains("pub fn take(n: int) -> int fails Short"),
+        "{}",
+        s.text
+    );
+    let b = dependent(
+        &backend,
+        "component Clerk {
+    needs ledger: Ledger
+    var got = 0
+    var short = 0
+
+    on use(by: Player) {
+        got = ledger.take(2) ?? 0
+        match ledger.take(5) {
+            n: int => { got += n }
+            .few(left) => { short = left }
+            else => { short = -1 }
+        }
+    }
+}
+",
+        vec![s],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(b.linked.is_some(), "it links");
+}
+
+#[test]
+fn f_an_unhandled_failure_of_a_dependencys_function_is_p0703() {
+    let Some(backend) = backend() else { return };
+    let s = belts(&backend, LEDGER);
+    let b = dependent(
+        &backend,
+        "component Clerk {
+    needs ledger: Ledger
+    var got = 0
+
+    on use(by: Player) {
+        got = ledger.take(2)
+    }
+}
+",
+        vec![s],
+    );
+    let e = errors(&b);
+    assert!(e.iter().any(|(c, _)| *c == "P0703"), "{e:#?}");
+}
+
+/// Build `text` as the contract mod `vocab` (`kind = "contract"`).
+fn contract(backend: &Arc<Backend>, text: &str) -> (Build, patina_sema::Interface) {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_contract(true);
+    db.set_file("scripts/vocab.pta", text.to_string());
+    let b = db.build("vocab", &Default::default());
+    let surface = db.interface("vocab");
+    (b, surface)
+}
+
+#[test]
+fn k_a_contract_mod_holds_traits_enums_and_structs_only() {
+    let Some(backend) = backend() else { return };
+    let (b, _) = contract(
+        &backend,
+        "pub trait Burnable {
+    fn ignite(heat: int)
+    fn is_lit() -> bool => false
+}
+
+pub enum Fuel { wood, coal }
+
+pub struct Flame {
+    heat: int
+    fn hotter() -> int => heat + 1
+}
+
+pub component Furnace {
+    var lit = false
+}
+",
+    );
+    let e = errors(&b);
+    let words: Vec<&str> = e.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(e.iter().filter(|(c, _)| *c == "P0448").count(), 2, "{e:#?}");
+    assert!(
+        words.iter().any(|m| m.contains("a struct's function")),
+        "{words:?}"
+    );
+    assert!(
+        words.iter().any(|m| m.contains("not a component")),
+        "{words:?}"
+    );
+}
+
+#[test]
+fn k_a_contract_mods_trait_is_offered_and_its_default_compiled_in() {
+    let Some(backend) = backend() else { return };
+    let (b, surface) = contract(
+        &backend,
+        "pub trait Burnable {
+    fn ignite(heat: int)
+    fn is_lit() -> bool => false
+}
+
+pub enum Fuel { wood, coal }
+",
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let d = dependent(
+        &backend,
+        "component Log: Burnable {
+    var heat = 0
+
+    fn ignite(amount: int) {
+        heat = amount
+    }
+}
+",
+        vec![surface],
+    );
+    assert!(errors(&d).is_empty(), "{:#?}", errors(&d));
+    assert!(d.linked.is_some(), "it links");
+}
+
+/// A provider that marks some of its surface `deprecated("…")`.
+const OLD_LEDGER: &str = "deprecated(\"use `Lack`\") pub enum Short { empty, few(left: int) }
+
+pub enum Lack { none }
+
+deprecated(\"use `Stock`\") pub component Ledger {
+    var stock = 3
+
+    deprecated(\"use `count`\") pub fn tally() -> int {
+        return stock
+    }
+
+    pub fn count() -> int {
+        return tally()
+    }
+
+    deprecated() pub event emptied()
+}
+";
+
+#[test]
+fn i_what_a_dependency_deprecates_is_on_its_surface_and_warned_where_used() {
+    let Some(backend) = backend() else { return };
+    let s = belts(&backend, OLD_LEDGER);
+    // The marks are on the surface, and a deprecated `pub` item is still `pub`.
+    for line in [
+        "deprecated(\"use `Lack`\") pub enum Short",
+        "deprecated(\"use `Stock`\") pub component Ledger {",
+        "    deprecated(\"use `count`\") pub fn tally() -> int",
+        "    pub fn count() -> int",
+        "deprecated() pub event emptied()",
+    ] {
+        assert!(s.text.contains(line), "{line:?} in:\n{}", s.text);
+    }
+    let b = dependent(
+        &backend,
+        "component Clerk {
+    needs ledger: Ledger
+    var got = 0
+
+    on use(by: Player) {
+        let why = Short.empty
+        got = ledger.tally() + ledger.count()
+    }
+
+    on ledger.emptied {
+        got = 0
+    }
+}
+",
+        vec![s],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(
+        b.linked.is_some(),
+        "it links: a deprecated item still works"
+    );
+    let warned: Vec<(&str, String, Option<String>)> = b
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "P0449")
+        .map(|d| (d.code, d.message.clone(), d.help.clone()))
+        .collect();
+    let named = |what: &str| {
+        warned
+            .iter()
+            .filter(|(_, m, _)| m.starts_with(&format!("`{what}`")))
+            .count()
+    };
+    assert_eq!(named("Ledger"), 1, "{warned:#?}");
+    assert_eq!(named("Short"), 1, "{warned:#?}");
+    assert_eq!(named("tally"), 1, "{warned:#?}");
+    assert_eq!(named("emptied"), 1, "{warned:#?}");
+    assert_eq!(named("count"), 0, "{warned:#?}");
+    assert!(
+        warned
+            .iter()
+            .any(|(_, m, h)| m.contains("`belts`") && h.as_deref() == Some("use `count`")),
+        "{warned:#?}"
+    );
+}
+
+#[test]
+fn i_a_mods_own_use_of_what_it_deprecates_is_no_warning() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/belts.pta", OLD_LEDGER.to_string());
+    let b = db.build("belts", &Default::default());
+    assert!(
+        !b.diagnostics.iter().any(|d| d.code == "P0449"),
+        "{:#?}",
+        b.diagnostics
+    );
+}
+
+/// A mod whose component offers no trait: what a glue mod offers one for.
+const PUMPS: &str = "pub component Pump {
+    pub var rate = 1
+
+    pub fn set_rate(r: int) {
+        rate = r
+    }
+}
+";
+
+/// Build the provider `id` from `text` and give its surface.
+fn provider(backend: &Arc<Backend>, id: &str, text: &str) -> patina_sema::Interface {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_file(&format!("scripts/{id}.pta"), text.to_string());
+    let b = db.build(id, &Default::default());
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{id} builds: {errors:#?}");
+    db.interface(id)
+}
+
+#[test]
+fn g_a_glue_mod_offers_a_dependencys_trait_for_another_dependencys_component() {
+    let Some(backend) = backend() else { return };
+    let surfaces = || vec![belts(&backend, BELTS), provider(&backend, "pumps", PUMPS)];
+    for written in ["Pump", "pumps.Pump"] {
+        let b = dependent(
+            &backend,
+            &format!(
+                "extend {written}: Freezable {{
+    fn freeze(length: time) {{
+        if self.rate > 0 {{
+            self.set_rate(0)
+        }}
+    }}
+}}
+"
+            ),
+            surfaces(),
+        );
+        assert!(errors(&b).is_empty(), "{written}: {:#?}", errors(&b));
+        let linked = b.linked.expect("it links");
+        // The offer is the dependency's component's: a call of `freeze` on a pump
+        // runs the glue's function.
+        let decls = declared(&backend, &linked);
+        let offers = items(at(&decls, "calls.offers"));
+        let pump = patina_manifold::xcalls::component_type("pumps", "Pump");
+        assert!(
+            offers.iter().any(|o| uint(at(o, "component")) == pump),
+            "{written}: {offers:?}"
+        );
+        let functions = items(at(&decls, "calls.functions"));
+        let freeze = functions
+            .iter()
+            .find(|f| text(at(f, "name")) == "game::Pump.freeze")
+            .unwrap_or_else(|| panic!("{written}: {functions:?}"));
+        // It holds nothing of its own on the pump.
+        assert!(items(at(freeze, "access.writes")).is_empty(), "{freeze:?}");
+    }
+}
+
+#[test]
+fn g_a_glue_mod_names_a_dependencys_pub_component_and_writes_the_trait() {
+    let Some(backend) = backend() else { return };
+    let surfaces = || vec![belts(&backend, BELTS), provider(&backend, "pumps", PUMPS)];
+    let codes = |text: &str| -> Vec<&'static str> {
+        errors(&dependent(&backend, text, surfaces()))
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect()
+    };
+    // No such component.
+    assert!(
+        codes("extend Valve: Freezable {\n    fn freeze(length: time) {\n    }\n}\n")
+            .contains(&"P0424")
+    );
+    // Qualified by a mod that doesn't give it.
+    assert!(
+        codes("extend belts.Pump: Freezable {\n    fn freeze(length: time) {\n    }\n}\n")
+            .contains(&"P0424")
+    );
+    // No such trait.
+    assert!(codes("extend Pump: Meltable {\n}\n").contains(&"P0421"));
+    // The trait's function not written.
+    assert!(codes("extend Pump: Freezable {\n}\n").contains(&"P0425"));
+    // Its `self` is the pump's surface only: no var of it can be written.
+    assert!(!codes(
+        "extend Pump: Freezable {\n    fn freeze(length: time) {\n        self.rate = 0\n    }\n}\n"
+    )
+    .is_empty());
+}
+
+/// A provider whose component offers a trait's function that can fail.
+const MILLS: &str = "pub enum Jam { stuck(at: int) }
+
+pub trait Machine {
+    fn run(speed: int) -> int fails Jam
+}
+
+pub component Mill: Machine {
+    var turns = 0
+
+    fn run(speed: int) -> int fails Jam {
+        if turns + speed > 10 {
+            fail .stuck(turns)
+        }
+        turns += speed
+        return turns
+    }
+}
+";
+
+#[test]
+fn t_a_trait_function_that_fails_is_offered_and_its_failure_handled_through_the_thing() {
+    let Some(backend) = backend() else { return };
+    let mills = provider(&backend, "mills", MILLS);
+    let b = dependent(
+        &backend,
+        "component Miller {
+    var got = 0
+    var stuck = 0
+
+    on use(by: Player) {
+        for m in world.all(Machine) {
+            got += m.run(2) ?? 0
+            match m.run(20) {
+                n: int => { got += n }
+                .stuck(at) => { stuck = at }
+                else => {}
+            }
+        }
+    }
+}
+",
+        vec![mills.clone()],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(b.linked.is_some(), "it links");
+    // Unhandled, it is the mod's own failing call's error.
+    let b = dependent(
+        &backend,
+        "component Miller {
+    var got = 0
+
+    on use(by: Player) {
+        for m in world.all(Machine) {
+            got = m.run(2)
+        }
+    }
+}
+",
+        vec![mills],
+    );
+    assert!(
+        errors(&b).iter().any(|(c, _)| *c == "P0703"),
+        "{:#?}",
+        errors(&b)
+    );
+}
+
+/// Build the dependent `game` from `text` against `surfaces`, its dependencies in
+/// `optional` marked `optional = true`.
+fn with_optional(
+    backend: &Arc<Backend>,
+    text: &str,
+    surfaces: Vec<patina_sema::Interface>,
+    optional: &[&str],
+) -> Build {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_file("scripts/game.pta", text.to_string());
+    db.set_interfaces(surfaces);
+    db.set_optional_deps(optional.iter().map(|s| s.to_string()).collect());
+    db.build("game", &Default::default())
+}
+
+fn codes_of(b: &Build) -> Vec<&'static str> {
+    b.diagnostics.iter().map(|d| d.code).collect()
+}
+
+#[test]
+fn o_an_optional_dependencys_names_exist_only_inside_if_mod() {
+    let Some(backend) = backend() else { return };
+    let pumps = || {
+        vec![provider(
+            &backend,
+            "pumps",
+            &format!("pub enum Flow {{ low, high }}\n\n{PUMPS}"),
+        )]
+    };
+    // Outside: P0621, a `needs` line included.
+    let b = with_optional(
+        &backend,
+        "component Station {
+    needs pump: Pump
+
+    on use(by: Player) {
+        pump.set_rate(2)
+    }
+}
+",
+        pumps(),
+        &["pumps"],
+    );
+    assert!(codes_of(&b).contains(&"P0621"), "{:#?}", b.diagnostics);
+    // Inside its block: no P0621; the block can't run yet (P0624).
+    let b = with_optional(
+        &backend,
+        "component Station {
+    var found = 0
+
+    on use(by: Player) {
+        if mod pumps {
+            let flow = Flow.high
+            if flow == Flow.high {
+                found += 1
+            }
+        } else {
+            found = -1
+        }
+    }
+}
+",
+        pumps(),
+        &["pumps"],
+    );
+    let codes = codes_of(&b);
+    assert!(!codes.contains(&"P0621"), "{:#?}", b.diagnostics);
+    assert_eq!(
+        errors(&b).iter().map(|(c, _)| *c).collect::<Vec<_>>(),
+        ["P0624"],
+        "{:#?}",
+        b.diagnostics
+    );
+    // A required dependency's block always runs: a warning, and it builds.
+    let b = with_optional(
+        &backend,
+        "component Station {
+    var uses = 0
+
+    on use(by: Player) {
+        if mod pumps {
+            uses += 1
+        }
+    }
+}
+",
+        pumps(),
+        &[],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(codes_of(&b).contains(&"P0623"), "{:#?}", b.diagnostics);
+    assert!(b.linked.is_some(), "it links");
+    // A mod that isn't a dependency: P0622.
+    let b = with_optional(
+        &backend,
+        "component Station {
+    var uses = 0
+
+    on use(by: Player) {
+        if mod valves {
+            uses += 1
+        }
+    }
+}
+",
+        pumps(),
+        &["pumps"],
+    );
+    assert!(codes_of(&b).contains(&"P0622"), "{:#?}", b.diagnostics);
+}

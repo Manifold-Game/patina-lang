@@ -821,6 +821,51 @@ fn a_data_file_being_typed_completes_fields_structs_and_keys() {
     assert_eq!(c.stop(), 0);
 }
 
+/// A `mod.toml` for a test mod `id`, depending on `deps` (`name = "^0.1"` lines).
+fn a_manifest(id: &str, deps: &str) -> String {
+    format!(
+        "[package]\nid = \"{id}\"\nname = \"{id}\"\ndisplay_name = \"{id}\"\nversion = \"0.1.0\"\n\
+         sdk = \"0.2\"\nside = \"both\"\nkind = \"game-module\"\nwasm = \"{}.component.wasm\"\n\
+         data_format = 1\n\n[deps]\n{deps}\n[runtime]\nmemory = \"scratch\"\n",
+        id.replace('-', "_")
+    )
+}
+
+/// What a dependency marks `deprecated("…")`: its use is a warning, and hover says
+/// why [X6; crossmod-1 I].
+#[test]
+fn a_dependencys_deprecated_function_warns_and_hover_says_why() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("deprecated");
+    write(&dir, "ledger/mod.toml", &a_manifest("ledger", ""));
+    write(
+        &dir,
+        "ledger/scripts/ledger.pta",
+        "pub component Ledger {\n    var held = 0\n\n    deprecated(\"use `count`\") pub fn tally() -> int {\n        return held\n    }\n\n    pub fn count() -> int {\n        return held\n    }\n}\n",
+    );
+    write(
+        &dir,
+        "game/mod.toml",
+        &a_manifest("game", "ledger = \"^0.1\"\n"),
+    );
+    write(
+        &dir,
+        "game/scripts/clerk.pta",
+        "component Clerk {\n    needs ledger: Ledger\n    var got = 0\n\n    on use(by: Player) {\n        got = ledger.tally()\n    }\n}\n",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let u = c.open(&dir.join("game/scripts/clerk.pta"));
+    let d = c.diagnostics_until(&u, |d| d.iter().any(|x| x["code"] == "P0449"));
+    let w = d.iter().find(|x| x["code"] == "P0449").unwrap();
+    assert_eq!(w["severity"], 2, "a warning: {w:#}");
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let at = c.pos(&u, "tally()", 0, 2);
+    let h = c.hover(&u, at);
+    let md = h["contents"]["value"].as_str().unwrap_or("").to_string();
+    assert!(md.contains("**Deprecated**: use `count`"), "{h:#}");
+    assert_eq!(c.stop(), 0);
+}
+
 /// world-fill: `world.fill` hovers as a function that waits, with its failure, and
 /// a mod that waits for one has no error in the editor (the crops' test-only mason,
 /// `scripts/mason.pta`).
