@@ -254,11 +254,14 @@ fn entry<'s>(stack: &'s Stack, key: &str) -> Option<&'s [u8]> {
 }
 
 /// The warnings naming the mod that the server logged while it ran ([`ONE_RIG`]
-/// keeps every other test's out).
+/// keeps every other test's out). The data stage's are left out: the fixture's kinds
+/// have no icon, which it warns about, and a presser loads the mod's data on its own
+/// machine while the server runs.
 fn run_warnings(server: &Server) -> Vec<String> {
     server
         .warnings()
         .into_iter()
+        .filter(|w| w.target != "manifold_server_state::data_stage")
         .map(|w| w.message)
         .filter(|m| m.contains("patina-items"))
         .collect()
