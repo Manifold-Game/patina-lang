@@ -1039,24 +1039,6 @@ pub fn check(
                             .help("Change it inside `server { }`, which runs only on the server."),
                         ));
                     }
-                    // An item's synced var is its stack's state, which the server
-                    // keeps: predicted code changes it inside `server { }` only
-                    // [items-1, R8].
-                    Op::WriteSynced(i) if comp.is_item() && !in_server => {
-                        let v = &comp.vars[i];
-                        out.push(wrap_fix(
-                            Diagnostic::error(
-                                "P0876",
-                                at,
-                                format!(
-                                    "predicted code can't change `{}` here: an item's vars are its stack's, which the server keeps",
-                                    v.name
-                                ),
-                            )
-                            .help("Change it inside `server { }`, which runs only on the server."),
-                        ));
-                    }
-                    Op::WriteSynced(_) if comp.is_item() => {}
                     Op::WriteSynced(i) if in_server => {
                         let v = &comp.vars[i];
                         out.push(
@@ -1071,6 +1053,10 @@ pub fn check(
                             .help("Change it outside `server { }`, where both machines run the same code."),
                         );
                     }
+                    // An item's synced var is its stack's state: predicted code changes
+                    // the presser's own on both machines, the reaction's write
+                    // [items-1, R12.4]. The journals name it in words, so no site.
+                    Op::WriteSynced(_) if comp.is_item() => {}
                     Op::WriteSynced(i) => {
                         let (key, field) = var_field(prelude.key_ns(mod_id), comp, i);
                         sites.push(EffectSite {

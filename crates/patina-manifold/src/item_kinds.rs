@@ -411,6 +411,12 @@ pub fn dispatch_name(c: usize) -> String {
     format!("patina.item.dispatch.{c}")
 }
 
+/// The entry of an item's offered trait function `qualified`, run on a stack
+/// another mod's call names [items-1, R12.5].
+pub fn item_offer_name(qualified: &str) -> String {
+    format!("patina.item_offer.{qualified}")
+}
+
 /// One item's handlers, ready to dispatch: its frame's index, its kind's key, and
 /// the handler for each of its events with its cost label.
 pub struct ItemRun<'a> {
@@ -806,7 +812,10 @@ impl Glue<'_> {
 
     /// One part written back to the run's stack when it differs from what the run
     /// started from (`amounts.write-state`, checked at the call, applied when the
-    /// run commits).
+    /// run commits). In a predicted run a synced part is written on both machines,
+    /// the reaction's write (the server applies it at once, the player's machine
+    /// shows it until its container covers it; R12.4), and a plain part on the
+    /// server, in a block of its own.
     #[allow(clippy::too_many_arguments)]
     fn item_write_part(
         &self,
@@ -854,14 +863,22 @@ impl Glue<'_> {
         args.extend(fill(vec![l(has_uid), l(uid)], &uid_flat));
         args.extend([key, key_len, l(bytes), l(len), l(rp)]);
         self.checked_read(&sig, &args, b)?;
+        let predicted_synced = via == ReadVia::Predicted && part.audience != Audience::Server;
+        if predicted_synced && !self.resolved.item_predicted_writes {
+            return Err(format!(
+                "this engine predicts no item var write (`{}`): its contract lacks `features.item_predicted_writes`",
+                part.key(self.key_ns)
+            ));
+        }
         let mut failed = Ok(());
         b.if_(l(changed), |b| {
-            // A predicted run writes on the server, in a block of its own.
+            // A plain part of a predicted run is written on the server, in a block
+            // of its own.
             let on_server = match via {
-                ReadVia::Predicted => {
+                ReadVia::Predicted if !predicted_synced => {
                     Some(b.call_fn(patina_ir::lower::SERVER_BEGIN, vec![], &[ValTy::I32])[0])
                 }
-                ReadVia::Drafts => None,
+                ReadVia::Predicted | ReadVia::Drafts => None,
             };
             let go = on_server.map_or(i32c(1), l);
             b.if_(go, |b| {
@@ -1124,6 +1141,223 @@ impl Glue<'_> {
         failure?;
         b.ret(vec![]);
         Ok(b.finish())
+    }
+
+    /// An item's offered trait function on a stack another mod's call names
+    /// (`plugin-item-calls`) [items-1, R12.5]: the stack's run as an equip event's
+    /// is, inside the caller's run (no journal of its own): the stack's record at
+    /// the item global, the item's frame read from the stack through the run's
+    /// drafts, the function on it, what it changed written back, and the reply's
+    /// bytes. `(bundle, holder, holder id, section, index, kind (pointer, length),
+    /// has uid, uid, count, shared, identity, args (pointer, length)) -> reply`.
+    pub fn item_offer_entry(
+        &self,
+        m: &mut Module,
+        o: &crate::offers::Offered<'_>,
+        prelude: &HostPrelude,
+        frames: &[Frame<'_>],
+        kind: &str,
+        defaults: &[Vec<u8>],
+    ) -> Result<Function, String> {
+        let tf = &prelude.traits[o.trait_id as usize].fns[o.method];
+        let fr = &frames[o.component];
+        let c = fr.component;
+        let g = self.item_global(m);
+        let mut b = FnBuilder::new(
+            item_offer_name(&o.func.qualified),
+            vec![
+                ValTy::I32, // bundle
+                ValTy::I64, // holder
+                ValTy::I64, // holder id
+                ValTy::I32, // section
+                ValTy::I32, // index
+                ValTy::I32, // kind key
+                ValTy::I32,
+                ValTy::I32, // has uid
+                ValTy::I64, // uid
+                ValTy::I32, // count
+                ValTy::I64, // shared
+                ValTy::I64, // identity
+                ValTy::I32, // args
+                ValTy::I32,
+            ],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let p = |b: &FnBuilder, i: usize| b.param(i);
+        let (bundle, holder, holder_id, section, index) =
+            (p(&b, 0), p(&b, 1), p(&b, 2), p(&b, 3), p(&b, 4));
+        let (kind_p, kind_n, has_uid, uid, count) =
+            (p(&b, 5), p(&b, 6), p(&b, 7), p(&b, 8), p(&b, 9));
+        let (shared, identity, args) = (p(&b, 10), p(&b, 11), p(&b, 12));
+        b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        // The stack's record: carried, as far as its code can tell (a call names a
+        // stack, not where it is active).
+        let rec = Self::alloc(&mut b, REC_SIZE, 8);
+        b.store(MemTy::I64, l(rec), REC_HOLDER, l(holder));
+        b.store(MemTy::I64, l(rec), REC_HOLDER_ID, l(holder_id));
+        b.store(MemTy::I32, l(rec), REC_SECTION, l(section));
+        b.store(MemTy::I32, l(rec), REC_INDEX, l(index));
+        b.store(MemTy::I32, l(rec), REC_KIND, l(kind_p));
+        b.store(MemTy::I32, l(rec), REC_KIND + 4, l(kind_n));
+        b.store(MemTy::I32, l(rec), REC_HAS_UID, l(has_uid));
+        b.store(MemTy::I64, l(rec), REC_UID, l(uid));
+        b.store(MemTy::I32, l(rec), REC_COUNT, l(count));
+        b.store(MemTy::I32, l(rec), REC_SLOT, i32c(1));
+        b.store(MemTy::I32, l(rec), REC_SLOT + 4, i32c(0));
+        b.store(MemTy::I32, l(rec), REC_SLOT + 8, i32c(0));
+        b.store(MemTy::I64, l(rec), REC_SHARED, l(shared));
+        b.store(MemTy::I64, l(rec), REC_IDENTITY, l(identity));
+        let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        b.emit(Inst::SetGlobal(g, l(rec)));
+        let (ctx, frame, started) = self.item_open(
+            m,
+            &mut b,
+            o.component,
+            fr,
+            kind,
+            rec,
+            holder,
+            bundle,
+            defaults,
+            None,
+            ReadVia::Drafts,
+        )?;
+        let at = b.set(ValTy::I32, Expr::Op(l(args)));
+        let mut call_args = vec![l(ctx), l(holder), l(holder_id)];
+        for (_, ty) in &tf.params {
+            let outs: Vec<Local> = patina_ir::lower::flat(*ty)
+                .into_iter()
+                .map(|t| b.local(t))
+                .collect();
+            crate::wire::decode(&mut b, *ty, &outs, &mut 0, at);
+            call_args.extend(outs.into_iter().map(l));
+        }
+        let r = b.call_fn(&o.func.qualified, call_args, &patina_ir::lower::flat(tf.ret));
+        self.item_close(m, &mut b, c, rec, frame, &started, None, ReadVia::Drafts)?;
+        b.emit(Inst::SetGlobal(g, l(before)));
+        let reply = crate::offers::reply_bytes(&mut b, tf.ret, &r);
+        b.ret(reply.to_vec());
+        Ok(b.finish())
+    }
+
+    /// `manifold:ecs/plugin-item-calls#call-on-item`: another mod's call of a
+    /// function one of the mod's items offers, on a stack of its kind, by the
+    /// function's id [items-1, R12.5]. `offered`: each id and its entry
+    /// ([`Self::item_offer_entry`]). Its parameters are over the canonical ABI's
+    /// flat limit, so they come as one record in memory, read field by field.
+    pub fn item_calls_export(
+        &self,
+        m: &mut Module,
+        offered: &[(u64, String)],
+    ) -> Result<(), String> {
+        let v = &self.resolved.version;
+        let iface = format!("manifold:ecs/plugin-item-calls@{v}");
+        let sig = patina_wasm::abi::export_sig(self.types.resolve, &iface, "call-on-item")?;
+        if !sig.indirect_params || sig.params != [ValTy::I32] {
+            return Err(format!(
+                "plugin-item-calls.call-on-item takes {:?} here, not what this compiler knows",
+                sig.params
+            ));
+        }
+        // Where each parameter, and each field of the stack's record, is.
+        let names = ["bundle", "caller", "item", "function", "args"];
+        let tys = names
+            .iter()
+            .map(|n| self.types.param_of(&iface, "call-on-item", n))
+            .collect::<Result<Vec<_>, _>>()?;
+        let at = self.types.layouts.offsets(&tys);
+        let item = at[2];
+        let field = |name: &str| -> Result<u32, String> {
+            Ok(item + self.types.field(&tys[2], name)?.0)
+        };
+        let holder = field("holder")?;
+        let holder_id = field("holder-id")?;
+        let section = field("section")?;
+        let index = field("index")?;
+        let kind = field("kind")?;
+        let uid = field("uid")?;
+        let (_, uid_ty) = self.types.field(&tys[2], "uid")?;
+        let (uid_payload, _) = self.types.option_payload(&uid_ty)?;
+        let count = field("count")?;
+        let shared = field("shared")?;
+        let identity = field("identity")?;
+        let mut b = FnBuilder::new(
+            "patina.export.item_call",
+            sig.params.clone(),
+            sig.results.clone(),
+        );
+        let rp_in = b.param(0);
+        let handle = b.load(MemTy::I32, l(rp_in), at[0]);
+        let function = b.load(MemTy::I64, l(rp_in), at[3]);
+        let args = b.load(MemTy::I32, l(rp_in), at[4]);
+        let len = b.load(MemTy::I32, l(rp_in), at[4] + 4);
+        let subject = [
+            b.load(MemTy::I64, l(rp_in), holder),
+            b.load(MemTy::I64, l(rp_in), holder_id),
+            b.load(MemTy::U8, l(rp_in), section),
+            b.load(MemTy::I32, l(rp_in), index),
+            b.load(MemTy::I32, l(rp_in), kind),
+            b.load(MemTy::I32, l(rp_in), kind + 4),
+            b.load(MemTy::U8, l(rp_in), uid),
+            b.load(MemTy::I64, l(rp_in), uid + uid_payload),
+            b.load(MemTy::I32, l(rp_in), count),
+            b.load(MemTy::I64, l(rp_in), shared),
+            b.load(MemTy::I64, l(rp_in), identity),
+        ];
+        let out = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let out_len = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let found = b.set(ValTy::I32, Expr::Op(i32c(1)));
+        b.block_(|b| {
+            for (id, entry) in offered {
+                let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
+                b.if_(l(is), |b| {
+                    let mut a = vec![l(handle)];
+                    a.extend(subject.iter().map(|x| l(*x)));
+                    a.extend([l(args), l(len)]);
+                    let r = b.call_fn(entry, a, &[ValTy::I32, ValTy::I32]);
+                    b.assign(out, Expr::Op(l(r[0])));
+                    b.assign(out_len, Expr::Op(l(r[1])));
+                    b.emit(Inst::Br(1));
+                });
+            }
+            // No arm was the function's.
+            b.assign(found, Expr::Op(i32c(0)));
+        });
+        // The bundle is lent for the call: give the borrow back before returning.
+        let drop = patina_ir::Import {
+            module: format!("manifold:ecs/resource-bundle@{v}"),
+            name: "[resource-drop]resource-bundle-handle".into(),
+            params: vec![ValTy::I32],
+            results: vec![],
+        };
+        m.import(drop.clone());
+        b.emit(Inst::Call {
+            callee: patina_ir::Callee::Import {
+                module: drop.module,
+                name: drop.name,
+            },
+            args: vec![l(handle)],
+            results: vec![],
+        });
+        // reply: returned(list<u8>) | failed(list<u8>), an unknown function failing.
+        let rp = Self::answer_area(m, 16);
+        let failed = b.un(UnOp::Eqz, ValTy::I32, l(found));
+        b.store(MemTy::U8, rp.clone(), 0, l(failed));
+        b.store(MemTy::I32, rp.clone(), 4, l(out));
+        b.store(MemTy::I32, rp.clone(), 8, l(out_len));
+        b.ret(vec![rp]);
+        let name = sig.module.clone();
+        let f = b.finish();
+        m.exports.push(patina_ir::Export {
+            name: name.clone(),
+            func: f.name.clone(),
+        });
+        m.exports.push(patina_ir::Export {
+            name: format!("cabi_post_{name}"),
+            func: crate::glue::POST.into(),
+        });
+        m.functions.push(f);
+        Ok(())
     }
 
     /// The item's frame for a run on the stack the record `rec` names: a frame table

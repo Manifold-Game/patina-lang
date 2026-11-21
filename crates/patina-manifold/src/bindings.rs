@@ -417,6 +417,13 @@ pub struct Resolved {
     /// `state-of` (`features.item_tasks`, `item_predicted`; items-1, I-E5).
     pub item_tasks: bool,
     pub item_predicted: bool,
+    /// `amounts.write-state` in a predicted run is the reaction's: the server
+    /// applies it at once and the player's machine shows it until the container
+    /// covers it (`features.item_predicted_writes`; items-1, R12.4).
+    pub item_predicted_writes: bool,
+    /// Items offer traits on their stacks: `plugin-item-calls`,
+    /// `calls.call-on-item` (`features.item_offers`; items-1, R12.5).
+    pub item_offers: bool,
     /// `Entity.equipped`'s and `Entity.unequipped`'s bits in the entity channel's
     /// kinds: what an item scope hears (0 on an engine without them).
     pub equipped_bit: u32,
@@ -1577,6 +1584,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         item_scopes: d.features.get("item_scopes") == Some(&true),
         item_tasks: d.features.get("item_tasks") == Some(&true),
         item_predicted: d.features.get("item_predicted") == Some(&true),
+        item_predicted_writes: d.features.get("item_predicted_writes") == Some(&true),
+        item_offers: d.features.get("item_offers") == Some(&true),
         equipped_bit: d.event("Entity", "equipped").map_or(0, |e| e.bit),
         unequipped_bit: d.event("Entity", "unequipped").map_or(0, |e| e.bit),
         interacted_variant: variant.index,

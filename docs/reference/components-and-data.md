@@ -364,9 +364,17 @@ item Lantern: Carried {
   the item stops being active, so its `defer` runs (its vars are gone by then). Its
   handlers don't wait in their own code (P0882).
 - `predicted on press(@…)` and `on release` run for each of the presser's active items
-  carrying it, on both machines. They read its synced vars as the player's machine
-  shows them, and change its vars only inside `server { }` (P0876). A plain `on press`
-  is server code: it runs on the server, in the press's own reaction, for that stack.
+  carrying it, on both machines. They read and change its synced vars as the player's
+  machine shows them: the player sees a change at once, and the server's answer keeps
+  it or takes it back. Its plain vars are read and changed only inside `server { }`.
+  A plain `on press` is server code: it runs on the server, in the press's own
+  reaction, for that stack.
+- It offers traits as a component does (`item Lamp: Carried, Glowing { … }`). Another
+  mod's call runs the function on one stack, as `item`, inside the caller's run: it
+  reads and changes that stack's vars. Inside an item's code, `item.Glowing?.glow()`
+  calls `glow` on the item's own stack through whichever other item on its kind offers
+  `Glowing`, and does nothing when none does. Two items on one kind can't offer the
+  same function: the later mod is refused when the mods load.
 - `item.cooldown_ready("zap")` and `item.start_cooldown("zap", for: 2s)` are a reaction
   cooldown on the holder for this item alone: two stacks of one kind and the same data
   share it, and two Unique items never do. In predicted code the presser sees it at

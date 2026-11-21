@@ -1908,26 +1908,14 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             gizmo_for: comp.gizmo_for.clone(),
             glue_for: None,
         };
-        // An item's `Carried` is no trait: where it is active [O6; items-1]. An
-        // item offers no traits yet, takes no `pub` or `client`.
+        // An item's `Carried` is no trait: where it is active [O6; items-1]. The
+        // traits an item offers are offered on its stacks [items-1, R12.5]. It
+        // takes no `pub` or `client`.
         let mut traits = comp.traits.clone();
         if let Some(item) = sig.item.as_mut() {
             if let Some(i) = traits.iter().position(|t| t.text == "Carried") {
                 item.carried = true;
                 traits.remove(i);
-            }
-            for t in traits.drain(..) {
-                out.diagnostics.push(
-                    Diagnostic::error(
-                        "P0880",
-                        t.range,
-                        format!(
-                            "an item offers no traits in this compiler yet: `{}`",
-                            t.text
-                        ),
-                    )
-                    .help("`Carried` is the one word an item takes after its name"),
-                );
             }
             if let Some(m) = comp.item.and_then(|i| i.modifier()) {
                 out.diagnostics.push(

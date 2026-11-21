@@ -13,6 +13,8 @@
 //! - a wand's cast is a predicted press: the presser's machine and the server agree,
 //!   and the item's own cooldown holds a second cast for a second; its plain release
 //!   runs on the server, in the release's reaction;
+//! - the cast's charge (a `sync var` changed in predicted code) is spent on the
+//!   presser's machine at the press, before the server's answer, which keeps it;
 //! - client code on a player's machine reads the wand that player holds (`me.Wand`):
 //!   -1 for none, its charges once given, and the server's change of them;
 //! - a charm, one of a kind, keeps its vars through a save and a restart, and its
@@ -444,6 +446,71 @@ fn a_wands_cast_is_predicted_and_its_cooldown_is_the_items() {
         presser.divergences()
     );
     assert_eq!(presser.ledger_len(), 0, "every press is answered");
+    let warnings = run_warnings(&server);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// R12.4 (owner decision D2): a cast's charge is spent on the presser's machine at
+/// once. With every answer four ticks away, the presser's own wand shows 2 charges
+/// from the press on while the server's still holds 3; the server's answer matches,
+/// its container brings 2 with the mark that covers the prediction, and nothing is
+/// taken back or diverges.
+#[test]
+fn a_wands_charge_is_spent_on_the_pressers_machine_at_once() {
+    const WAND: &str = "patina-items:wand";
+    const CHARGES: &str = "patina-items:wand--public";
+    let _one = one();
+    let built = build();
+    let mut server = serve(&built, false);
+    let mut presser = server
+        .join_presser(
+            "Holder",
+            PresserOptions {
+                latency_ticks: 4,
+                ..Default::default()
+            },
+        )
+        .expect("a predicting player joins");
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 40)
+        .unwrap();
+    server.watch_scripts(&mut presser).unwrap();
+    give_kind(&mut server, WAND, 1);
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 20)
+        .unwrap();
+    let shown = |p: &Presser| p.shown_item_state(WAND, CHARGES);
+    assert_eq!(shown(&presser), Some(zigzag(3)), "the wand reached the presser");
+    presser.press(CAST).unwrap();
+    assert_eq!(shown(&presser), Some(zigzag(2)), "spent at the press");
+    assert_eq!(wand(&mut server).0, Some(zigzag(3)), "the server has not played it");
+    let rate = support::tick_rate(&mut server);
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 1)
+        .unwrap();
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], rate / 2)
+        .unwrap();
+    assert_eq!(wand(&mut server).0, Some(zigzag(2)), "the server spent it");
+    assert_eq!(shown(&presser), Some(zigzag(2)), "the container brought it");
+    assert!(presser.take_undone().is_empty(), "nothing was taken back");
+    assert!(
+        presser.divergences().is_empty(),
+        "{:?}",
+        presser.divergences()
+    );
+    assert!(
+        presser.local_problems().is_empty(),
+        "{:?}",
+        presser.local_problems()
+    );
+    // The answer matched and the mark covered the write: the press retires once
+    // its answer is a while old.
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], rate)
+        .unwrap();
+    assert_eq!(presser.ledger_len(), 0, "every press is answered and retired");
+    assert_eq!(shown(&presser), Some(zigzag(2)));
     let warnings = run_warnings(&server);
     assert!(warnings.is_empty(), "{warnings:?}");
 }

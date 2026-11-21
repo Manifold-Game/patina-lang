@@ -316,7 +316,6 @@ under.
 | [P0873](p08.md#p0873-an-item-hears-an-event-that-isnt-its-own) | error | An item hears an event that isn't its own | `patina-sema/items.rs` |
 | [P0874](p08.md#p0874-a-merge-rule-that-isnt-one-or-a-numbers-on-something-else) | error | A merge rule that isn't one, or a number's on something else | `patina-sema/items.rs` |
 | [P0875](p08.md#p0875-a-var-that-decides-merging-isnt-seen-by-the-players-machine) | error | A var that decides merging isn't seen by the player's machine | `patina-sema/items.rs` |
-| [P0876](p08.md#p0876-predicted-code-changes-an-items-var-outside-server--) | error | Predicted code changes an item's var outside `server { }` | `patina-sema/predict.rs` |
 | [P0877](p08.md#p0877-a-stack-cant-keep-a-value-of-this-type) | error | A stack can't keep a value of this type | `patina-sema/items.rs` |
 | [P0879](p08.md#p0879-a-merge-rule-on-a-components-var) | error | A merge rule on a component's var | `patina-sema/items.rs` |
 | [P0880](p08.md#p0880-an-item-has-something-it-cant-have-yet) | error | An item has something it can't have yet | `patina-sema/items.rs` |
