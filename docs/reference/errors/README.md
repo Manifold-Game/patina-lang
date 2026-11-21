@@ -373,5 +373,7 @@ under.
 | [P0973](p09.md#p0973-a-part-has-had-every-saved-shape-it-can-have) | error | A part has had every saved shape it can have | `patina-db/lib.rs` |
 | [P0974](p09.md#p0974-a-component-no-longer-offers-a-trait) | warning | A component no longer offers a trait | `patina-db/reload.rs` |
 | [P0975](p09.md#p0975-a-save-would-lose-items-or-coins-a-var-holds) | error | A save would lose items or coins a var holds | `patina-db/reload.rs` |
+| [P0976](p09.md#p0976-a-was-names-what-something-is-called-now) | error | A `was` names what something is called now | `patina-sema/prelude.rs` |
+| [P0977](p09.md#p0977-an-old-name-is-given-twice) | error | An old name is given twice | `patina-sema/prelude.rs` |
 | [P0990](p09.md#p0990-the-compiler-could-not-build-a-checked-mod) | error | The compiler could not build a checked mod | `patina-db/lib.rs` |
 | [P0991](p09.md#p0991-the-compilers-own-check-of-a-rebuild-failed) | error | The compiler's own check of a rebuild failed | `patina-db/lib.rs` |

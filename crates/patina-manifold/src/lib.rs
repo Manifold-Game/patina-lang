@@ -235,7 +235,8 @@ fn data_fns(
                         || n.starts_with(patina_ir::DATA_ALL)
                         || n.starts_with(patina_ir::DATA_REVISION)
                         || n.starts_with(world::DATA_FIND)
-                        || n.starts_with(codec::DATA_SKIP))
+                        || n.starts_with(codec::DATA_SKIP)
+                        || n.starts_with(patina_ir::TRAIT_NAMES))
                     && !have.contains(n)
                 {
                     wanted.insert(n.clone());
@@ -275,6 +276,10 @@ fn data_fns(
                     .find(|s| s.name == sname)
                     .ok_or_else(|| format!("no struct `{sname}` to decode"))?;
                 m.functions.push(codec::data_decoder(sname, s.ty));
+            } else if let Some(t) = n.strip_prefix(patina_ir::TRAIT_NAMES) {
+                let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
+                let f = codec::trait_names_fn(t, prelude, m);
+                m.functions.push(f);
             } else if let Some(t) = n.strip_prefix(codec::DATA_SKIP) {
                 let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
                 let offers: Vec<(String, patina_sema::Ty)> = prelude

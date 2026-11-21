@@ -395,6 +395,8 @@ pub fn host(prelude: &HostPrelude) -> Key {
         deps: _,
         optional: _,
         amount_names: _,
+        case_were: _,
+        struct_were: _,
         origins: _,
         publics: _,
         deprecated: _,
@@ -435,6 +437,8 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         deps,
         optional,
         amount_names,
+        case_were,
+        struct_were,
         origins,
         publics,
         deprecated,
@@ -484,6 +488,8 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         case_defaults,
         case_sums,
     ));
+    // The old names of cases and structs: how saved values are read [O5, Q7].
+    s.what(&(case_were, struct_were));
     for k in data_kinds {
         let DataKindSig {
             name,

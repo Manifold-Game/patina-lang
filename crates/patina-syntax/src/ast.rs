@@ -197,6 +197,11 @@ impl<'a> StructItem<'a> {
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
     }
+    /// `struct Gather: QuestTask was Collect`: the names it had, newest first
+    /// [Q7; versioning-1].
+    pub fn was(self) -> Vec<&'a SyntaxToken> {
+        was_names(self.0)
+    }
     pub fn fields(self) -> impl Iterator<Item = FieldMember<'a>> {
         self.0.nodes().filter_map(FieldMember::cast)
     }
@@ -450,6 +455,17 @@ impl<'a> EnumCase<'a> {
             .into_iter()
             .flat_map(|l| l.nodes().filter_map(Param::cast))
     }
+    /// `rain was drizzle`: the names it had, newest first [O5; versioning-1].
+    pub fn was(self) -> Vec<&'a SyntaxToken> {
+        was_names(self.0)
+    }
+}
+
+/// The names of a node's `was` clause, newest first.
+fn was_names(node: &SyntaxNode) -> Vec<&SyntaxToken> {
+    node.node(K::WasClause)
+        .map(|w| w.nodes().filter_map(|n| n.token_kind(K::Ident)).collect())
+        .unwrap_or_default()
 }
 
 /// What a host prelude item declares.

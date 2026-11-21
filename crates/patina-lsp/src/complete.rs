@@ -324,8 +324,8 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
             }
         }
         Ty::Trait(t) | Ty::Thing(t) => {
-            if let Some(t) = a.prelude.traits.get(t as usize) {
-                for f in &t.fns {
+            if let Some(tr) = a.prelude.traits.get(t as usize) {
+                for f in &tr.fns {
                     let params: Vec<String> = f
                         .params
                         .iter()
@@ -335,9 +335,17 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
                         Item::new(
                             f.name.clone(),
                             kind::METHOD,
-                            format!("fn {}.{}({})", t.name, f.name, params.join(", ")),
+                            format!("fn {}.{}({})", tr.name, f.name, params.join(", ")),
                         )
                         .doc(f.doc.clone()),
+                    );
+                }
+                // A value of a trait structs offer: its struct's names, today's first,
+                // unless the trait promises a function of that name [Q7; versioning-1].
+                if matches!(ty, Ty::Trait(_)) && tr.fns.iter().all(|f| f.name != "names") {
+                    out.push(
+                        Item::new("names", kind::FIELD, format!("{}.names: [string]", tr.name))
+                            .doc(Some(nav::TRAIT_NAMES_DOC.into())),
                     );
                 }
             }

@@ -1239,6 +1239,62 @@ component Booth {
     assert_eq!(c.stop(), 0);
 }
 
+/// versioning-1 [Q7, O5]: an enum case's `was` and a struct's `was` check clean, and a
+/// trait value's `names` completes.
+#[test]
+fn renamed_cases_and_structs_check_and_names_completes() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("versioning-names");
+    let m = dir.join("patina-crops");
+    copy_test_mod("patina-crops", &m);
+    write(
+        &m,
+        "scripts/shapes.pta",
+        "// Test-only (versioning-1's language-server check).
+enum Weather { clear, rain was drizzle, storm was [gale, squall] }
+
+trait Shape {
+    fn area() -> int => 0
+}
+
+struct Plate: Shape was Square {
+    side: int = 1
+    fn area() -> int => side * side
+}
+
+component Shelf {
+    var weather = Weather.clear
+    var squares = 0
+
+    fn count(s: Shape) {
+        if s.names.contains(\"Square\") { squares += 1 }
+    }
+
+    on use(by: Player) {
+        count(Plate(side: 2))
+    }
+}
+",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let t = c.open(&m.join("scripts/shapes.pta"));
+    c.drain();
+    let d = c.diagnostics(&t);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    edit(
+        &mut c,
+        &t,
+        "        if s.names",
+        "        s.\n        if s.names",
+    );
+    let items = c.completion(&t, after(&c, &t, "        s."));
+    let got = labels(&items);
+    for want in ["area", "names"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    assert_eq!(c.stop(), 0);
+}
+
 /// Batch K: an `Area` and `wait world.fill` (the crops' test-only mason), and a mod's
 /// own function with parameter defaults (base-lib-3), which hover and show in signature
 /// help with their defaults, as a host member's do.

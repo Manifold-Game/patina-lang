@@ -71,6 +71,8 @@ struct Q {
     title: &'static str,
     requires: Vec<&'static str>,
     tasks: Vec<(&'static str, &'static str, &'static str, i64)>,
+    /// A task's old ids (Q7): the task's id, then one it had.
+    task_was: Vec<(&'static str, &'static str)>,
     rewards: Vec<(&'static str, &'static str, i64)>,
 }
 
@@ -83,6 +85,7 @@ fn harvest() -> Vec<Q> {
             title: "Seeds of Change",
             requires: vec![],
             tasks: vec![("seeds", "Collect", "base:wheat_seeds", 16)],
+            task_was: vec![],
             rewards: vec![("bread", "base:bread", 4)],
         },
         Q {
@@ -94,6 +97,7 @@ fn harvest() -> Vec<Q> {
                 ("petals", "Collect", "game:night_petal", 8),
                 ("golem", "Kill", "frostcraft:ice_golem", 1),
             ],
+            task_was: vec![],
             rewards: vec![("lantern", "game:moon_lantern", 1), ("coins", "", 50)],
         },
     ]
@@ -126,7 +130,17 @@ fn chapter_retiring(quests: &[Q], retired: &[&str]) -> Vec<u8> {
         }
         b = b.uint(0).uint(0).byte(0).uint(q.tasks.len() as u64);
         for (id, kind, key, count) in &q.tasks {
-            b = b.text(id).text(kind).text(key).int(*count);
+            let was: Vec<&str> = q
+                .task_was
+                .iter()
+                .filter(|(t, _)| t == id)
+                .map(|(_, w)| *w)
+                .collect();
+            b = b.text(id).uint(was.len() as u64);
+            for w in was {
+                b = b.text(w);
+            }
+            b = b.text(kind).text(key).int(*count);
         }
         b = b.uint(q.rewards.len() as u64);
         for (id, item, count) in &q.rewards {
@@ -157,12 +171,21 @@ fn questbook_assets() -> patina_sema::Assets {
 }
 
 fn questbook(backend: &Arc<patina_manifold::Backend>) -> patina_manifold::Linked {
+    questbook_of(backend, scripts(), CHAPTER)
+}
+
+/// The questbook of `scripts`, with the chapter `chapter` as its data file.
+fn questbook_of(
+    backend: &Arc<patina_manifold::Backend>,
+    scripts: Vec<(String, String)>,
+    chapter: &str,
+) -> patina_manifold::Linked {
     let mut db = Db::new(Arc::clone(backend));
     db.set_assets(questbook_assets());
-    for (path, text) in scripts() {
+    for (path, text) in scripts {
         db.set_file(&format!("scripts/{path}"), text);
     }
-    db.set_data("data/quests/harvest.ron", CHAPTER.to_string());
+    db.set_data("data/quests/harvest.ron", chapter.to_string());
     // The questbook is a realm component: it hears `player_joined` on the carrier.
     db.set_data(
         "scope_components/realm.ron",
@@ -1311,6 +1334,7 @@ fn a_removed_quest_is_dropped_and_its_unclaimed_rewards_warned_about_once() {
             title: "Fresh",
             requires: vec![],
             tasks: vec![("t", "Collect", "game:wheat", 2)],
+            task_was: vec![],
             rewards: vec![],
         }],
     );
@@ -1527,6 +1551,158 @@ fn a_renamed_quest_keeps_its_progress_through_was() {
     assert_eq!(progress(&mut run, ANNE.body), want);
     claim(&mut run, ANNE, planting);
     assert_eq!(world.borrow().received.len(), 1);
+}
+
+/// Q7: a task renamed in its quest, with the id it had in its `was`, keeps its count;
+/// renamed again with its quest, both through `was`, it still does.
+#[test]
+fn a_renamed_task_keeps_its_count_through_was() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("game:night_petal", 3));
+    let mut quests = harvest();
+    quests[1].tasks[0].0 = "blooms";
+    quests[1].task_was = vec![("blooms", "petals")];
+    edit(&world, &quests);
+    nudge(&mut run, &world);
+    let anne = format!("{FIRST}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(NEXT, 4)]);
+    let want = tallies(
+        want,
+        &[("game:harvest/night_gardener/blooms", 3, "Collect")],
+    );
+    let want = rows(want, &[(FIRST, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+
+    // The quest and its task renamed at once.
+    quests[1].id = "moonlit";
+    quests[1].was = vec!["night_gardener"];
+    quests[1].tasks[0].0 = "flowers";
+    quests[1].task_was = vec![("flowers", "blooms"), ("flowers", "petals")];
+    edit(&world, &quests);
+    nudge(&mut run, &world);
+    let want = rows(Bytes::default(), &[("game:harvest/moonlit", 5)]);
+    let want = tallies(want, &[("game:harvest/moonlit/flowers", 3, "Collect")]);
+    let want = rows(want, &[(FIRST, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+    // Counted on from there, to its goal.
+    happened(&mut run, &world, ANNE, Seen::Picked("game:night_petal", 5));
+    let want = rows(Bytes::default(), &[("game:harvest/moonlit", 5)]);
+    let want = tallies(want, &[("game:harvest/moonlit/flowers", 8, "Collect")]);
+    let want = rows(want, &[(FIRST, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+/// Q7: a task struct renamed in code, its old name in its `was` (and the data file
+/// edited to the new name), keeps every task's count: the questbook knows the old
+/// name through `kind.names` and keeps the count under the new one.
+#[test]
+fn a_task_struct_renamed_with_was_keeps_every_count() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("game:night_petal", 3));
+    let saved = run.host().parts.clone();
+    // `Collect` is `Gather` now, and the chapter says so.
+    let renamed: Vec<(String, String)> = scripts()
+        .into_iter()
+        .map(|(path, text)| match path.as_str() {
+            "tasks.pta" => {
+                let t = text.replace(
+                    "pub struct Collect: QuestTask {",
+                    "pub struct Gather: QuestTask was Collect {",
+                );
+                assert_ne!(t, text, "the struct is renamed");
+                (path, t)
+            }
+            _ => (path, text),
+        })
+        .collect();
+    let again = questbook_of(&backend, renamed, &CHAPTER.replace("Collect(", "Gather("));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    h.parts = saved;
+    let mut run = Run::new(&again, h);
+    let mut quests = harvest();
+    for q in &mut quests {
+        for t in &mut q.tasks {
+            if t.1 == "Collect" {
+                t.1 = "Gather";
+            }
+        }
+    }
+    edit(&world, &quests);
+    nudge(&mut run, &world);
+    let anne = format!("{FIRST}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(NEXT, 4)]);
+    let want = tallies(want, &[("game:harvest/night_gardener/petals", 3, "Gather")]);
+    let want = rows(want, &[(FIRST, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(
+        progress(&mut run, ANNE.body),
+        want,
+        "the count kept, under `Gather`"
+    );
+}
+
+/// [`a_task_struct_renamed_with_was_keeps_every_count`] without the `was`: the kind
+/// is another, and the count starts again.
+#[test]
+fn a_task_struct_renamed_without_was_starts_its_counts_again() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("game:night_petal", 3));
+    let saved = run.host().parts.clone();
+    let renamed: Vec<(String, String)> = scripts()
+        .into_iter()
+        .map(|(path, text)| match path.as_str() {
+            "tasks.pta" => (
+                path,
+                text.replace(
+                    "pub struct Collect: QuestTask {",
+                    "pub struct Gather: QuestTask {",
+                ),
+            ),
+            _ => (path, text),
+        })
+        .collect();
+    let again = questbook_of(&backend, renamed, &CHAPTER.replace("Collect(", "Gather("));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    h.parts = saved;
+    let mut run = Run::new(&again, h);
+    let mut quests = harvest();
+    for q in &mut quests {
+        for t in &mut q.tasks {
+            if t.1 == "Collect" {
+                t.1 = "Gather";
+            }
+        }
+    }
+    edit(&world, &quests);
+    nudge(&mut run, &world);
+    let anne = format!("{FIRST}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(NEXT, 4)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(FIRST, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want, "the count dropped");
 }
 
 // ---- stage 5: the stream hears the engine's pickups -------------------------------------

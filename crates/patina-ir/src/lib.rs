@@ -544,6 +544,10 @@ pub const PLAYER_OF: &str = "patina.host.find_player";
 /// decoded from its canonical bytes into eight-byte cells, one a flat value (the
 /// backend makes one for each struct a trait call names) [Q2; rung 13].
 pub const DATA_DECODE: &str = "patina.data.decode.";
+/// `patina.data.names.<trait>(name, len) -> (list, n)`: a trait value's struct's
+/// names, today's then its old ones (`was`), newest first, as a `[string]`; the
+/// backend makes it [Q7; versioning-1].
+pub const TRAIT_NAMES: &str = "patina.data.names.";
 /// `patina.data.all.<kind>() -> (items, count)`: every entry of the mod's kind of
 /// data `kind`, decoded, as a list (the backend makes one for each kind read).
 pub const DATA_ALL: &str = "patina.data.all.";

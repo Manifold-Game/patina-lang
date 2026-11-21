@@ -412,6 +412,24 @@ impl Reader {
     }
 }
 
+/// The case of enum `enum_name` that was called `old` (its `was`) [O5; versioning-1].
+fn renamed_case(prelude: &HostPrelude, enum_name: &str, old: &str) -> Option<String> {
+    prelude
+        .case_were
+        .iter()
+        .find(|(e, _, olds)| e == enum_name && olds.iter().any(|o| o == old))
+        .map(|(_, now, _)| now.clone())
+}
+
+/// The struct that was called `old` (its `was`) [Q7; versioning-1].
+pub fn renamed_struct(prelude: &HostPrelude, old: &str) -> Option<String> {
+    prelude
+        .struct_were
+        .iter()
+        .find(|(_, olds)| olds.iter().any(|o| o == old))
+        .map(|(now, _)| now.clone())
+}
+
 /// One entry of a data kind the build read: the kind, by index in the prelude's
 /// [`HostPrelude::data_kinds`], its key and its file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -481,6 +499,9 @@ pub fn is_entry_file(dir: &str, path: &str) -> bool {
 struct Rec {
     ty: String,
     id: String,
+    /// The ids it had, from a `was: [string]` field: the questbook's convention for
+    /// a renamed id, which a `ref` to an old id names [Q7].
+    was: Vec<String>,
     range: TextRange,
     /// How many records it is inside.
     depth: usize,
@@ -533,6 +554,8 @@ pub fn check(
     let mut out = DataCheck::default();
     // Each entry's records, for the `ref`s that cross entries: by (entry key, type).
     let mut ids: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    // A record's old ids, from its `was`, by (entry key, type): old id to today's.
+    let mut aliases: Aliases = BTreeMap::new();
     let mut refs: Vec<RefUse> = Vec::new();
     for (k, kind) in prelude.data_kinds.iter().enumerate() {
         let root = &prelude.structs[kind.root as usize];
@@ -567,6 +590,13 @@ pub fn check(
                     ids.entry((key.clone(), r.ty.clone()))
                         .or_default()
                         .insert(r.id.clone());
+                    for old in &r.was {
+                        aliases
+                            .entry((key.clone(), r.ty.clone()))
+                            .or_default()
+                            .entry(old.clone())
+                            .or_insert_with(|| r.id.clone());
+                    }
                 }
                 if out.entries.iter().any(|e| e.kind == k && e.key == key) {
                     cx.diags.push(
@@ -589,7 +619,7 @@ pub fn check(
             refs.extend(cx.refs);
         }
     }
-    resolve_refs(&ids, &refs, &mut out.diagnostics);
+    resolve_refs(&ids, &aliases, &refs, &mut out.diagnostics);
     circles(&refs, &ids, &mut out.diagnostics);
     out
 }
@@ -699,6 +729,7 @@ impl Cx<'_> {
         let shape = sig.shape();
         let mut seen: Vec<&str> = Vec::new();
         let mut id: Option<(String, TextRange)> = None;
+        let mut was: Vec<String> = Vec::new();
         self.depth += 1;
         for (fname, frange, v) in fields {
             if seen.contains(&fname.as_str()) {
@@ -729,6 +760,18 @@ impl Cx<'_> {
                 && let Value::Str(s) = &v.value
             {
                 id = Some((s.clone(), v.inner()));
+            }
+            if fname == "was"
+                && ty == Ty::list(Ty::Str)
+                && let Value::List(items) = &v.value
+            {
+                was = items
+                    .iter()
+                    .filter_map(|i| match &i.value {
+                        Value::Str(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .collect();
             }
             let target = sig.refs.get(i).cloned().flatten();
             self.value(v, ty, fname, target.as_deref(), sig);
@@ -764,6 +807,7 @@ impl Cx<'_> {
             self.recs.push(Rec {
                 ty: sig.name.clone(),
                 id: id.clone(),
+                was,
                 range,
                 depth: self.depth + 1,
             });
@@ -866,8 +910,17 @@ impl Cx<'_> {
                     Value::Ident(c) => {
                         let ename = self.prelude.enums[e as usize].name.clone();
                         let near = closest(c, cases.iter().map(String::as_str)).map(str::to_string);
+                        let now = renamed_case(self.prelude, &ename, c);
                         let d = self.err("P0611", v.range, format!("`{ename}` has no case `{c}`"));
-                        if let Some(n) = near {
+                        // An old name: the data says the case's name now [O5].
+                        if let Some(now) = now {
+                            *d = d
+                                .clone()
+                                .help(format!(
+                                    "`{c}` is `{now}` now: the engine reads data by today's names"
+                                ))
+                                .fix(format!("Use {now}"), v.range, now);
+                        } else if let Some(n) = near {
                             *d = d.clone().help(format!("did you mean `{n}`?"));
                         }
                     }
@@ -890,8 +943,23 @@ impl Cx<'_> {
                     let near =
                         closest(case, p.cases.iter().map(|(c, _)| c.as_str())).map(str::to_string);
                     let pname = p.name.clone();
+                    let now = renamed_case(self.prelude, &pname, case);
+                    // Where the case's name is written: the value, or its record's name.
+                    let at = match &v.value {
+                        Value::Record {
+                            name: Some((_, r)), ..
+                        } => *r,
+                        _ => v.range,
+                    };
                     let d = self.err("P0611", v.range, format!("`{pname}` has no case `{case}`"));
-                    if let Some(n) = near {
+                    if let Some(now) = now {
+                        *d = d
+                            .clone()
+                            .help(format!(
+                                "`{case}` is `{now}` now: the engine reads data by today's names"
+                            ))
+                            .fix(format!("Use {now}"), at, now);
+                    } else if let Some(n) = near {
                         *d = d.clone().help(format!("did you mean `{n}`?"));
                     }
                     return;
@@ -962,18 +1030,27 @@ impl Cx<'_> {
                             Some(_) => format!("`{n}` doesn't offer `{tname}`"),
                             None => format!("there is no struct `{n}`"),
                         };
-                        let help = match near {
-                            Some(c) => format!("did you mean `{c}`?"),
-                            None if names.is_empty() => {
+                        // A struct's old name: the data says its name now [Q7].
+                        let now = renamed_struct(self.prelude, &n)
+                            .filter(|now| offering.iter().any(|s| s.name == *now));
+                        let help = match (&now, near) {
+                            (Some(now), _) => format!(
+                                "`{n}` is `{now}` now: the engine reads data by today's names"
+                            ),
+                            (None, Some(c)) => format!("did you mean `{c}`?"),
+                            (None, None) if names.is_empty() => {
                                 format!("no struct of this mod offers `{tname}`")
                             }
-                            None => format!(
+                            (None, None) => format!(
                                 "`{field}` takes a struct that offers `{tname}`: {}",
                                 names.join(", ")
                             ),
                         };
                         let d = self.err("P0614", r, msg);
                         *d = d.clone().help(help);
+                        if let Some(now) = now {
+                            *d = d.clone().fix(format!("Use {now}"), r, now);
+                        }
                     }
                 }
             }
@@ -1016,10 +1093,16 @@ impl Cx<'_> {
     }
 }
 
+/// Old ids to today's, by (entry key, type).
+type Aliases = BTreeMap<(String, String), BTreeMap<String, String>>;
+
 /// Each `ref` names a record: in its own entry by id, or in another of the kind's
-/// entries as `<entry key>/<id>`.
+/// entries as `<entry key>/<id>`. A record's old id, listed in its `was`, is still an
+/// error, since the engine resolves refs by today's ids, but it names today's, with
+/// a fix [Q7].
 fn resolve_refs(
     ids: &BTreeMap<(String, String), BTreeSet<String>>,
+    aliases: &Aliases,
     refs: &[RefUse],
     diags: &mut Vec<Diagnostic>,
 ) {
@@ -1043,7 +1126,21 @@ fn resolve_refs(
             r.range,
             format!("there is no {what} `{id}` {place}"),
         );
-        if let Some(c) = known.and_then(|k| closest(&id, k.iter().map(String::as_str))) {
+        let now = aliases
+            .get(&(entry.clone(), r.target.clone()))
+            .and_then(|a| a.get(&id))
+            .filter(|now| known.is_some_and(|k| k.contains(*now)));
+        if let Some(now) = now {
+            let written = match r.id.split_once('/') {
+                Some((e, _)) => format!("{e}/{now}"),
+                None => now.clone(),
+            };
+            d = d
+                .help(format!(
+                    "`{id}` is `{now}` now: it lists the old id in `was`"
+                ))
+                .fix(format!("Use {written}"), r.range, written);
+        } else if let Some(c) = known.and_then(|k| closest(&id, k.iter().map(String::as_str))) {
             d = d.help(format!("did you mean `{c}`?"));
         }
         diags.push(d.in_file(&r.file));

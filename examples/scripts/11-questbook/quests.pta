@@ -40,6 +40,7 @@ pub struct Quest {
 // `Task` is the language's word for a paused call, so a quest's task is an entry.
 pub struct TaskEntry {
     id: string
+    was: [string] = []               // ids it had before: its count follows
     kind: QuestTask
 }
 

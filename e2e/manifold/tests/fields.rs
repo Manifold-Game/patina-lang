@@ -9,6 +9,8 @@
 //!   told and sent the new layout without leaving.
 //! - `a_var_renamed_with_was`: `sync var seconds_left = 0s was time_left` keeps the
 //!   value on the live copy.
+//! - `an_enum_case_renamed_with_was`: `enum Phase { …, live was playing }`, moved
+//!   last, keeps the live round's phase (O5's `variants_were`).
 //! - `a_type_changed_with_an_upgrade`: `time_left` becomes whole seconds, and
 //!   `upgrade(old)` carries the value over (`round(t / 1s)`).
 //! - `fields_and_a_wait_changed_together`: one edit changes the round's fields and
@@ -610,6 +612,52 @@ fn renamed_round(server: &mut Server, carrier: u64) -> (f64, u64) {
     let mut at = 0;
     let left = f64_at(&b, &mut at);
     (left, varint(&b, &mut at))
+}
+
+/// O5: a case renamed with `was` mid-round, and moved last, so its index changes too.
+/// The part declares `variants_were` (`phase`, `playing`, `live`), the engine reads
+/// the saved `playing` as `live` (by name, not index), and the round plays on.
+#[test]
+fn an_enum_case_renamed_with_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Round {
+        mut session,
+        mut server,
+        mut ada,
+        carrier,
+    } = start(tmp.path(), None, |s| s);
+    let before = tasks(&mut server);
+    let (ph, left0) = round(&mut server, carrier);
+    assert_eq!(ph, PLAYING);
+    let saved = edit_koth(&mut session, |s| {
+        s.replace(
+            "enum Phase { waiting, countdown, playing, results }",
+            "enum Phase { waiting, countdown, results, live was playing }",
+        )
+        .replace("            .playing   =>", "            .live      =>")
+        .replace("phase = .playing", "phase = .live")
+    });
+    assert!(
+        saved.warnings.is_empty(),
+        "applies live: {:?}",
+        saved.warnings
+    );
+    reloaded(&mut server, &mut ada);
+    // `live` is the fourth case; `playing` was the third.
+    const LIVE: u64 = 3;
+    let (ph, left) = round(&mut server, carrier);
+    assert_eq!(ph, LIVE, "the saved `playing` is `live`");
+    assert!(left == left0 || left == left0 - 1.0, "{left0} then {left}");
+    assert_eq!(tasks(&mut server), before, "the paused round carries on");
+    step(&mut server, &mut ada, 2 * TPS);
+    let (ph, left2) = round(&mut server, carrier);
+    assert_eq!(ph, LIVE);
+    assert!(left - left2 >= 1.0, "it counts down: {left} then {left2}");
+    assert!(
+        problems(&mut server).is_empty(),
+        "{:?}",
+        problems(&mut server)
+    );
 }
 
 /// The control for `a_var_renamed_with_was`: the same edit without `was`. The build
