@@ -119,8 +119,9 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // perf/cost-items (2026-11-21; 33,459 and 74,169 before): each asset setting kept
     // as its id until code reads it (criterion 4's C05), the coin 72 bytes and the
     // towers 167 (each the mods with one: a resolver, the check at each read, the
-    // decoder keeping the id).
-    assert_eq!((coin, towers), (33_531, 74_336));
+    // decoder keeping the id); then the write-back's compare eight bytes at a time,
+    // then four (C04), 83 each.
+    assert_eq!((coin, towers), (33_614, 74_419));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

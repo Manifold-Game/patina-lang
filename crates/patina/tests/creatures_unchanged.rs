@@ -181,20 +181,25 @@ fn mods_without_creatures_are_what_main_builds() {
 /// nova 17 fewer, the belt 18, the beltworks 9
 /// (37,626 / 28,439, 27,855 / 20,501, 35,004 / 26,544 before); every other mod is
 /// byte for byte as it was.
-/// perf/cost-items (2026-11-21, engine `cf51a64ea5`), C05: an asset setting kept as its
-/// id until code reads it, the towers 167 bytes more (108 shipped) and the coin 72 (44),
-/// the mods with an asset setting (a resolver a form read, its check at each read, and
-/// the decoder keeping the id; less the key glue's allocation, now the module's answer
-/// area). C07 (client runs) moves none of these (74,248 / 60,777 and 33,365 / 24,862
-/// before).
+/// perf/cost-items (2026-11-21, engine `cf51a64ea5`), each cost item alone:
+/// - C05, an asset setting kept as its id until code reads it: the towers 167 more
+///   (108 shipped) and the coin 72 (44), the mods with an asset setting (a resolver a
+///   form read, its check at each read, and the decoder keeping the id; less the key
+///   glue's allocation, now the module's answer area);
+/// - C04, the write-back's compare eight bytes at a time, then four: 83 in every mod,
+///   the same shipped.
+///
+/// C07 (client runs), C06 (kept data) and C08 (a negative loop item) move none of
+/// these (37,609 / 28,422, 27,837 / 20,483, 28,778 / 21,833, 74,248 / 60,777, 33,365 /
+/// 24,862, 54,831 / 44,200, 34,995 / 26,535 before).
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (37_609, 28_422)),
-    ("patina-belt", (27_837, 20_483)),
-    ("patina-grapple", (28_778, 21_833)),
-    ("patina-towers", (74_415, 60_885)),
-    ("patina-coin", (33_437, 24_906)),
-    ("patina-auction", (54_831, 44_200)),
-    ("patina-beltworks", (34_995, 26_535)),
+    ("patina-nova", (37_692, 28_505)),
+    ("patina-belt", (27_920, 20_566)),
+    ("patina-grapple", (28_861, 21_916)),
+    ("patina-towers", (74_498, 60_968)),
+    ("patina-coin", (33_520, 24_989)),
+    ("patina-auction", (54_914, 44_283)),
+    ("patina-beltworks", (35_078, 26_618)),
 ];
 
 /// The mods gated rather than pinned: at most these bytes (component, shipped). Batch

@@ -298,74 +298,55 @@ fn realloc() -> Function {
     f
 }
 
-/// `str_eq(p1, l1, p2, l2) -> bool`.
+/// `str_eq(p1, l1, p2, l2) -> bool`: eight bytes at a time, then four, then the last
+/// three at most one by one (criterion 4's C04: a part's write-back compares its
+/// whole bytes with what the run started from, which byte by byte was most of a
+/// large map's run that reads one key; and most texts compared are short).
 fn str_eq() -> Function {
-    let mut f = Function::new(
-        STR_EQ,
-        vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I32],
-        vec![ValTy::I32],
-    );
-    let i = f.local(ValTy::I32);
-    let t = f.local(ValTy::I32);
-    let a = f.local(ValTy::I32);
-    let b = f.local(ValTy::I32);
-    f.body = vec![
-        Inst::Set(t, Expr::Bin(BinOp::Ne, ValTy::I32, l(1), l(3))),
-        Inst::If {
-            cond: Operand::Local(t),
-            then: vec![Inst::Return(vec![Operand::I32(0)])],
-            otherwise: vec![],
-        },
-        Inst::Set(i, Expr::Op(Operand::I32(0))),
-        Inst::Block(vec![Inst::Loop(vec![
-            Inst::Set(
-                t,
-                Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(i), l(1)),
-            ),
-            Inst::BrIf(Operand::Local(t), 1),
-            Inst::Set(
-                a,
-                Expr::Bin(BinOp::Add, ValTy::I32, l(0), Operand::Local(i)),
-            ),
-            Inst::Set(
-                a,
-                Expr::Load {
-                    ty: MemTy::U8,
-                    addr: Operand::Local(a),
-                    offset: 0,
-                },
-            ),
-            Inst::Set(
-                b,
-                Expr::Bin(BinOp::Add, ValTy::I32, l(2), Operand::Local(i)),
-            ),
-            Inst::Set(
-                b,
-                Expr::Load {
-                    ty: MemTy::U8,
-                    addr: Operand::Local(b),
-                    offset: 0,
-                },
-            ),
-            Inst::Set(
-                t,
-                Expr::Bin(BinOp::Ne, ValTy::I32, Operand::Local(a), Operand::Local(b)),
-            ),
-            Inst::If {
-                cond: Operand::Local(t),
-                then: vec![Inst::Return(vec![Operand::I32(0)])],
-                otherwise: vec![],
-            },
-            Inst::Set(
-                i,
-                Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
-            ),
-            Inst::Br(0),
-        ])]),
-        Inst::Return(vec![Operand::I32(1)]),
-    ];
-    let _ = UnOp::Eqz;
-    f
+    use crate::build::{i32c, l};
+    let mut b = FnBuilder::new(STR_EQ, vec![ValTy::I32; 4], vec![ValTy::I32]);
+    let (p, n, q, m) = (b.param(0), b.param(1), b.param(2), b.param(3));
+    let differ = b.bin32(BinOp::Ne, l(n), l(m));
+    b.if_(l(differ), |b| b.ret(vec![i32c(0)]));
+    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let words = b.bin32(BinOp::And, l(n), i32c(-8));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(words));
+        b.emit(Inst::BrIf(l(done), 1));
+        let at = b.bin32(BinOp::Add, l(p), l(i));
+        let x = b.load(MemTy::I64, l(at), 0);
+        let at = b.bin32(BinOp::Add, l(q), l(i));
+        let y = b.load(MemTy::I64, l(at), 0);
+        let ne = b.bin64(BinOp::Ne, l(x), l(y));
+        b.if_(l(ne), |b| b.ret(vec![i32c(0)]));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(8)));
+        b.emit(Inst::Br(0));
+    });
+    // Four bytes, when as many are left: what is left then is at most three.
+    let four = b.bin32(BinOp::And, l(n), i32c(4));
+    b.if_(l(four), |b| {
+        let at = b.bin32(BinOp::Add, l(p), l(i));
+        let x = b.load(MemTy::I32, l(at), 0);
+        let at = b.bin32(BinOp::Add, l(q), l(i));
+        let y = b.load(MemTy::I32, l(at), 0);
+        let ne = b.bin32(BinOp::Ne, l(x), l(y));
+        b.if_(l(ne), |b| b.ret(vec![i32c(0)]));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(4)));
+    });
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let at = b.bin32(BinOp::Add, l(p), l(i));
+        let x = b.load(MemTy::U8, l(at), 0);
+        let at = b.bin32(BinOp::Add, l(q), l(i));
+        let y = b.load(MemTy::U8, l(at), 0);
+        let ne = b.bin32(BinOp::Ne, l(x), l(y));
+        b.if_(l(ne), |b| b.ret(vec![i32c(0)]));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    b.ret(vec![i32c(1)]);
+    b.finish()
 }
 
 /// `int_to_str(n) -> (ptr, len)`: an int in decimal, `-` first when negative.
