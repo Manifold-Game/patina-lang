@@ -564,8 +564,12 @@ impl HostPrelude {
     /// Why another mod can't call `f`, a `pub fn` of a `pub` component, if it
     /// can't [X4; rung 13].
     pub fn not_callable(&self, f: &crate::items::FnSig) -> Option<String> {
-        if f.fails.is_some() {
-            return Some("it can fail, and a failure doesn't cross between mods yet".into());
+        // A failure crosses as the function's status and its reason's values, which
+        // must cross too [K2h; base-lib-3].
+        if let Some(t) = f.fails
+            && !self.crosses(t)
+        {
+            return Some("what it fails with can't cross between mods".into());
         }
         if f.waits {
             return Some("it waits".into());

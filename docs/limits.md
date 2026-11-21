@@ -30,8 +30,10 @@ Each is an error today, with the code it gives.
   doesn't parse: narrow inside the loop with `if let`.
 - **A narrower type on a mod's own event** (`on health.died(by: Player)` where the event
   gives an `Entity`) is refused (P0503). A type filters the engine's events only.
-- **A default on a function's parameter** is refused (P0911). An enum case's values may
-  have defaults.
+- **A default on a function's parameter** is a value written out
+  (`fn ready_for(user: Entity, in_group: string = "")`): a call that leaves the
+  parameter out passes it, in the mod and in a dependent (its surface writes the
+  default; base-lib-3). An enum case's values may have defaults too.
 - **A var starts at a literal**: a number, a quantity, a bool, text, an enum case, `none`,
   `[]` or `[:]`. A struct or a worked-out value is refused (P0409): start it at `none`.
 - **Text takes in `{…}`** an int, a string, text, an angle (whole degrees), a moment, a
@@ -456,10 +458,11 @@ Limits are for each mod, each tick:
   The call goes through the host and runs as the dependency's mod, under its
   permissions; what it is handed (an amount too) is its own from then on, and can't be
   used after the call.
-- A dependency's function that can fail (`fails`), or that waits, can't be called
-  from another mod yet: "`withdraw` is `cash`'s, and another mod can't call it in this
-  compiler: it can fail, and a failure doesn't cross between mods yet". Nor can one
-  that takes or gives a list, a map or a trait's value. A text crosses; so do a team
+- A dependency's function that can fail (`fails`) is called from another mod as one
+  of its own is (`p.CoinPurse.withdraw(2) ?? return`): its status and its reason's
+  values cross, and a failure undoes only the callee's run (base-lib-3, K2h). One
+  that waits can't be called from another mod yet, nor one that takes or gives a
+  list, a map or a trait's value. A text crosses; so do a team
   or another placed thing (by its lasting id) and a `T?` of anything that crosses
   (base-lib-2, K2g).
 - A component may `needs` a dependency's `pub` component (`needs hinge: Hinge`): its

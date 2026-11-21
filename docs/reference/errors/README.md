@@ -307,7 +307,6 @@ under.
 | [P0908](p09.md#p0908--gives-a-value-or-at_most-limits-a-wait-other-than-wait-until) | error | `?.` gives a value, or `at_most:` limits a wait other than `wait until` | `patina-sema/check.rs` |
 | [P0909](p09.md#p0909-another-components-var-is-read-directly) | error | Another component's var is read directly | `patina-sema/check.rs` |
 | [P0910](p09.md#p0910-with-narrows-the-success-of-a-call-that-can-fail) | error | `with` narrows the success of a call that can fail | `patina-sema/check.rs` |
-| [P0911](p09.md#p0911-a-parameter-has-a-default) | error | A parameter has a default | `patina-sema/items.rs` |
 | [P0912](p09.md#p0912-a-query-names-no-component-trait-or-kind-of-data) | error | A query names no component, trait or kind of data | `patina-sema/check.rs` |
 | [P0913](p09.md#p0913-a-query-is-given-the-wrong-arguments) | error | A query is given the wrong arguments | `patina-sema/check.rs` |
 | [P0914](p09.md#p0914-a-closure-stands-where-a-value-goes) | error | A closure stands where a value goes | `patina-sema/check.rs` |

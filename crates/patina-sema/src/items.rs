@@ -5383,19 +5383,6 @@ fn fn_sig(
         }
         lower_name_check(pname, diags);
         param_clash(sig, named, pname, code, diags);
-        if let Some(d) = p.default() {
-            diags.push(
-                Diagnostic::error(
-                    "P0911",
-                    d.range(),
-                    "a default for a parameter isn't built in this compiler yet",
-                )
-                .help(format!(
-                    "leave it out, and pass `{}` at each call",
-                    pname.text
-                )),
-            );
-        }
         // A parameter of a mod's function takes what it is given [A6]: `look` is the
         // host prelude's word in this compiler (Q7).
         if let Some(l) = p.look() {
@@ -5475,12 +5462,11 @@ fn fn_sig(
                         .collect()
                 })
                 .unwrap_or_default(),
-            // Refused above (P0911), it is still what a call that leaves the
-            // parameter out means: the call is not also told it needs it.
-            default: p.default().and_then(|d| {
-                let mut said_above = Vec::new();
-                request_default(d, ty, cx, &mut said_above)
-            }),
+            // What a call that leaves the parameter out passes: a value written out
+            // (`in_group: string = ""`), filled in at the call, in this mod and in a
+            // dependent alike (its surface writes the default) [base-lib-3; was
+            // P0911].
+            default: p.default().and_then(|d| request_default(d, ty, cx, diags)),
         });
     }
     let ret = f
@@ -6168,10 +6154,7 @@ fn request_default(
             diags.push(Diagnostic::error(
                 "P0512",
                 d.range(),
-                format!(
-                    "a request's default is {} written out",
-                    a_type(cx.prelude, ty)
-                ),
+                format!("a default is {} written out", a_type(cx.prelude, ty)),
             ));
             None
         }

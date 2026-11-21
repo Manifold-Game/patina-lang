@@ -7,14 +7,16 @@
 //!
 //! The engine still calls a trait declaration its module's own only when the key's
 //! prefix is the module's id (`trait_decls.rs`), and base-logic declares
-//! `base::Freezable` (K1's trait key, under the owner's L4): it says so as a problem
-//! and ignores the declaration, comparing offers with uses instead. That one problem
-//! is let through here, by its words, until the engine or the trait key changes
-//! (batch I's report).
+//! `base::Freezable`, `base::Burnable` and `base::Powered` (K1's trait key, under the
+//! owner's L4): it says so as a problem for each and ignores the declaration, comparing
+//! offers with uses instead. Those problems are let through here, by their words, until
+//! the engine or the trait key changes (batch I's report; asked, with defects-j).
 //!
 //! - A gate needs a hinge and a cooldown: used, it toggles the hinge if the user's
 //!   recharge (`per: .player`, 1 s) has run out, and starts it; its log hears the
-//!   hinge's `opened` and reads its `open`.
+//!   hinge's `opened` and reads its `open`. Its knock shares the cooldown under its
+//!   own group, for 60 s (base-lib-3: a group per call, parameter defaults): it knocks
+//!   once, and the gate's own recharge isn't the knock's.
 //! - A bell needs a button: a player's use presses the button, and the bell hears
 //!   `pressed(by:)` and reads `presses`.
 
@@ -61,8 +63,13 @@ memory = \"scratch\"
     needs hinge: Hinge
     needs recharge: Cooldown
     sync var uses = 0
+    sync var knocks = 0
     on use(user: Player) {
         uses += 1
+        if recharge.ready_for(user, group: \"knock\") {
+            knocks += 1
+            recharge.start_for(user, group: \"knock\", for: 60s)
+        }
         if !recharge.ready_for(user) { return }
         recharge.start_for(user)
         hinge.toggle()
@@ -190,7 +197,7 @@ component Bell {
     server.step_with(&mut [&mut ada], 4).unwrap();
     assert_eq!(
         ints(&public(&mut server, gate, "patina-e2e-castle:gate--public")),
-        [2]
+        [2, 1]
     );
     let log = public(&mut server, gate, "patina-e2e-castle:gate_log--public");
     assert_eq!(ints(&log[..1]), [1], "the cooldown held it");
@@ -202,6 +209,13 @@ component Bell {
     let log = public(&mut server, gate, "patina-e2e-castle:gate_log--public");
     assert_eq!(ints(&log[..1]), [1]);
 
+    // Three uses: the knock once (its 60 s), the gate's 1 s apart from it.
+    assert_eq!(
+        ints(&public(&mut server, gate, "patina-e2e-castle:gate--public")),
+        [3, 1],
+        "used thrice, knocked once"
+    );
+
     // The bell: a use presses the button, which the bell hears with who pressed.
     support::use_entity(&mut server, body, bell);
     server.step_with(&mut [&mut ada], 4).unwrap();
@@ -212,7 +226,8 @@ component Bell {
     );
     let problems: Vec<String> = support::notices(&mut server)
         .into_iter()
-        .filter(|p| !p.contains("declares the trait `base::Freezable`, which is not its own"))
+        // base-logic's traits keyed `base::` (the engine's trait-key ask, with defects-j).
+        .filter(|p| !(p.contains("declares the trait `base::") && p.contains("which is not its own")))
         .collect();
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();

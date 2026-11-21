@@ -594,21 +594,12 @@ fn s12_what_is_not_built_says_so_where_it_is_written() {
     ) else {
         return;
     };
-    assert_eq!(
-        seen(&o),
-        [
-            ("P0414", 3, "Zone?".to_string()),
-            ("P0911", 5, "2".to_string())
-        ]
-    );
+    // A parameter's default is built since base-lib-3: only the setting is said.
+    assert_eq!(seen(&o), [("P0414", 3, "Zone?".to_string())]);
     let e = o.errors();
     assert_eq!(
         e[0].message,
         "a setting that may be `none` holds a value written out in this compiler"
-    );
-    assert_eq!(
-        e[1].message,
-        "a default for a parameter isn't built in this compiler yet"
     );
 }
 
@@ -786,10 +777,11 @@ component E31 {
     assert_eq!(e[0].message, "`add` has no `e:`; this argument is `b:`");
 }
 
-/// D61: a parameter's default, refused (P0911), left the parameter required, so a
-/// call that left it out was told it needs it too.
+/// D61: a parameter's default, once refused (P0911), left the parameter required, so a
+/// call that left it out was told it needs it too. Since base-lib-3 the default is
+/// built: a call that leaves the parameter out passes it, and nothing is said.
 #[test]
-fn d61_a_refused_default_is_said_once() {
+fn d61_a_default_fills_the_call_that_leaves_it_out() {
     let Some(o) = probe(
         "component D3 {
     var n = 0
@@ -800,12 +792,7 @@ fn d61_a_refused_default_is_said_once() {
     ) else {
         return;
     };
-    assert_eq!(
-        seen(&o),
-        [("P0911", 3, "2".to_string())],
-        "{:#?}",
-        o.errors()
-    );
+    assert_eq!(seen(&o), [], "{:#?}", o.errors());
 }
 
 #[test]
