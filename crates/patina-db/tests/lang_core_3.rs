@@ -392,13 +392,14 @@ fn settings_changed_is_heard_as_the_entity_s_event() {
     ));
     let decls = declared(&backend, &linked);
     // `EntityEvent::SettingsChanged` is the entity channel's bit 28, above the
-    // host kinds' 32.
-    let kinds: Vec<u64> = items(at(&decls, "script.handlers"))
+    // host kinds (from bit 64 with `host_kinds_wide`, 32 before it).
+    let kinds: Vec<u128> = items(at(&decls, "script.handlers"))
         .iter()
-        .map(|h| uint(at(h, "kinds")))
+        .map(|h| mask(at(h, "kinds")))
         .collect();
+    let shift = entity_shift(&backend);
     assert!(
-        kinds.iter().any(|k| k & (1 << (32 + 28)) != 0),
+        kinds.iter().any(|k| k & (1u128 << (shift + 28)) != 0),
         "{kinds:x?}"
     );
 }
@@ -449,9 +450,9 @@ fn a_sync_event_is_declared_and_sent_to_players_machines_too() {
     assert_eq!(synced, [("hero.leveled_up".to_string(), 1)]);
     // Players' machines run its client handler, in a system of their own that
     // takes host events' synced-event kind (bit 22).
-    let kinds: Vec<(String, u64)> = items(at(&decls, "script.handlers"))
+    let kinds: Vec<(String, u128)> = items(at(&decls, "script.handlers"))
         .iter()
-        .map(|h| (text(at(h, "system")).to_string(), uint(at(h, "kinds"))))
+        .map(|h| (text(at(h, "system")).to_string(), mask(at(h, "kinds"))))
         .collect();
     assert!(
         kinds

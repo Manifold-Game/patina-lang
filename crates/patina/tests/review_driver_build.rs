@@ -18,9 +18,14 @@ fn a_build_writes_the_package_component_last() {
     let (disk, mut s) = open(&backend, "patina-counter", &[]);
     let out = s.build(true, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
+    // The catalog of the mod's text is data the build writes [C11; screens-text-1].
     assert_eq!(
         disk.take_written(),
-        ["mod/contract.toml", "mod/patina_counter.component.wasm"]
+        [
+            "mod/locales/en/patina-text.ftl",
+            "mod/contract.toml",
+            "mod/patina_counter.component.wasm"
+        ]
     );
     assert!(out.summary.starts_with("patina: built patina-counter in "));
     assert!(out.summary.ends_with("patina_counter.component.wasm"));
@@ -33,6 +38,7 @@ fn a_build_writes_the_package_component_last() {
         disk.take_written(),
         [
             "mod/data/amount_kinds/coins.ron",
+            "mod/locales/en/patina-text.ftl",
             "mod/contract.toml",
             "mod/patina_coin.component.wasm"
         ]

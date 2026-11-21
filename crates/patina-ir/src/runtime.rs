@@ -5,8 +5,10 @@
 //! allocates forward ([`ALLOC`]); nothing in linear memory outlives a call. The
 //! canonical ABI's `cabi_realloc` is the same allocator.
 
+use crate::build::FnBuilder;
 use crate::{
-    BinOp, Callee, Expr, Function, HEAP, HEAP_BASE, Inst, Local, MemTy, Operand, UnOp, ValTy,
+    BinOp, Callee, Expr, Function, GlobalId, HEAP, HEAP_BASE, Inst, Local, MemTy, Operand, UnOp,
+    ValTy,
 };
 
 pub const ALLOC: &str = "patina.rt.alloc";
@@ -157,6 +159,89 @@ fn alloc(name: &str) -> Function {
     f
 }
 
+/// The heap of a module that keeps memory between calls (criterion 4's C06): one
+/// region of it, `[lo, hi)`, holds what the module keeps (a kind of data's decoded
+/// entries, while its revision holds), and every call's heap goes around it. The
+/// allocator bumps up to `limit`, the end of the free range it is in (the kept
+/// region's start, or memory's end), and an allocation that would cross into the
+/// kept region starts past it. No region is `lo == hi == 0`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub limit: GlobalId,
+    pub lo: GlobalId,
+    pub hi: GlobalId,
+}
+
+/// [`ALLOC`], [`ALLOC_BARE`] and [`RESET`] for a module that keeps memory
+/// ([`Kept`]), in place of [`functions`]' (they compare the end with a global where
+/// those read the memory's size).
+pub fn kept_functions(k: Kept) -> Vec<Function> {
+    vec![
+        kept_alloc(ALLOC, k),
+        kept_alloc(ALLOC_BARE, k),
+        kept_reset(k),
+    ]
+}
+
+/// The memory's size in bytes.
+fn memory_end(b: &mut FnBuilder) -> Local {
+    let pages = b.set(ValTy::I32, Expr::MemorySize);
+    b.bin32(BinOp::Shl, crate::build::l(pages), crate::build::i32c(16))
+}
+
+fn kept_alloc(name: &str, k: Kept) -> Function {
+    use crate::build::{i32c, l};
+    let g = Operand::Global;
+    let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32], vec![ValTy::I32]);
+    let (size, align) = (b.param(0), b.param(1));
+    let mask = b.bin32(BinOp::Sub, l(align), i32c(1));
+    let not = b.bin32(BinOp::Xor, l(mask), i32c(-1));
+    let up = b.bin32(BinOp::Add, g(HEAP), l(mask));
+    let p = b.bin32(BinOp::And, l(up), l(not));
+    let end = b.bin32(BinOp::Add, l(p), l(size));
+    let over = b.bin32(BinOp::GtS, l(end), g(k.limit));
+    b.if_(l(over), |b| {
+        // Below the kept region (or where it starts): start past it.
+        let below = b.bin32(BinOp::LtU, l(p), g(k.hi));
+        b.if_(l(below), |b| {
+            let up = b.bin32(BinOp::Add, g(k.hi), l(mask));
+            b.assign(p, Expr::Bin(BinOp::And, ValTy::I32, l(up), l(not)));
+            b.assign(end, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(size)));
+        });
+        // Then up to memory's end, grown when it is short.
+        let have = memory_end(b);
+        let short = b.bin32(BinOp::GtS, l(end), l(have));
+        b.if_(l(short), |b| {
+            let need = b.bin32(BinOp::Sub, l(end), l(have));
+            let need = b.bin32(BinOp::Add, l(need), i32c(0xffff));
+            let need = b.bin32(BinOp::ShrU, l(need), i32c(16));
+            let grown = b.set(ValTy::I32, Expr::MemoryGrow(l(need)));
+            let failed = b.bin32(BinOp::Eq, l(grown), i32c(-1));
+            b.if_(l(failed), |b| b.emit(Inst::Trap));
+            let now = memory_end(b);
+            b.assign(have, Expr::Op(l(now)));
+        });
+        b.emit(Inst::SetGlobal(k.limit, l(have)));
+    });
+    b.emit(Inst::SetGlobal(HEAP, l(end)));
+    b.ret(vec![l(p)]);
+    b.finish()
+}
+
+/// [`RESET`] for a module that keeps memory: the heap starts again at its base, its
+/// free range ending where the kept region starts (or at memory's end).
+fn kept_reset(k: Kept) -> Function {
+    use crate::build::{i32c, l};
+    let mut b = FnBuilder::new(RESET, vec![], vec![]);
+    b.emit(Inst::SetGlobal(HEAP, Operand::Global(HEAP_BASE)));
+    let end = memory_end(&mut b);
+    let some = b.bin32(BinOp::Ne, Operand::Global(k.lo), i32c(0));
+    b.if_(l(some), |b| b.assign(end, Expr::Op(Operand::Global(k.lo))));
+    b.emit(Inst::SetGlobal(k.limit, l(end)));
+    b.ret(vec![]);
+    b.finish()
+}
+
 /// `reset()`: drop everything the last call allocated.
 fn reset() -> Function {
     let mut f = Function::new(RESET, vec![], vec![]);
@@ -213,74 +298,55 @@ fn realloc() -> Function {
     f
 }
 
-/// `str_eq(p1, l1, p2, l2) -> bool`.
+/// `str_eq(p1, l1, p2, l2) -> bool`: eight bytes at a time, then four, then the last
+/// three at most one by one (criterion 4's C04: a part's write-back compares its
+/// whole bytes with what the run started from, which byte by byte was most of a
+/// large map's run that reads one key; and most texts compared are short).
 fn str_eq() -> Function {
-    let mut f = Function::new(
-        STR_EQ,
-        vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I32],
-        vec![ValTy::I32],
-    );
-    let i = f.local(ValTy::I32);
-    let t = f.local(ValTy::I32);
-    let a = f.local(ValTy::I32);
-    let b = f.local(ValTy::I32);
-    f.body = vec![
-        Inst::Set(t, Expr::Bin(BinOp::Ne, ValTy::I32, l(1), l(3))),
-        Inst::If {
-            cond: Operand::Local(t),
-            then: vec![Inst::Return(vec![Operand::I32(0)])],
-            otherwise: vec![],
-        },
-        Inst::Set(i, Expr::Op(Operand::I32(0))),
-        Inst::Block(vec![Inst::Loop(vec![
-            Inst::Set(
-                t,
-                Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(i), l(1)),
-            ),
-            Inst::BrIf(Operand::Local(t), 1),
-            Inst::Set(
-                a,
-                Expr::Bin(BinOp::Add, ValTy::I32, l(0), Operand::Local(i)),
-            ),
-            Inst::Set(
-                a,
-                Expr::Load {
-                    ty: MemTy::U8,
-                    addr: Operand::Local(a),
-                    offset: 0,
-                },
-            ),
-            Inst::Set(
-                b,
-                Expr::Bin(BinOp::Add, ValTy::I32, l(2), Operand::Local(i)),
-            ),
-            Inst::Set(
-                b,
-                Expr::Load {
-                    ty: MemTy::U8,
-                    addr: Operand::Local(b),
-                    offset: 0,
-                },
-            ),
-            Inst::Set(
-                t,
-                Expr::Bin(BinOp::Ne, ValTy::I32, Operand::Local(a), Operand::Local(b)),
-            ),
-            Inst::If {
-                cond: Operand::Local(t),
-                then: vec![Inst::Return(vec![Operand::I32(0)])],
-                otherwise: vec![],
-            },
-            Inst::Set(
-                i,
-                Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
-            ),
-            Inst::Br(0),
-        ])]),
-        Inst::Return(vec![Operand::I32(1)]),
-    ];
-    let _ = UnOp::Eqz;
-    f
+    use crate::build::{i32c, l};
+    let mut b = FnBuilder::new(STR_EQ, vec![ValTy::I32; 4], vec![ValTy::I32]);
+    let (p, n, q, m) = (b.param(0), b.param(1), b.param(2), b.param(3));
+    let differ = b.bin32(BinOp::Ne, l(n), l(m));
+    b.if_(l(differ), |b| b.ret(vec![i32c(0)]));
+    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let words = b.bin32(BinOp::And, l(n), i32c(-8));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(words));
+        b.emit(Inst::BrIf(l(done), 1));
+        let at = b.bin32(BinOp::Add, l(p), l(i));
+        let x = b.load(MemTy::I64, l(at), 0);
+        let at = b.bin32(BinOp::Add, l(q), l(i));
+        let y = b.load(MemTy::I64, l(at), 0);
+        let ne = b.bin64(BinOp::Ne, l(x), l(y));
+        b.if_(l(ne), |b| b.ret(vec![i32c(0)]));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(8)));
+        b.emit(Inst::Br(0));
+    });
+    // Four bytes, when as many are left: what is left then is at most three.
+    let four = b.bin32(BinOp::And, l(n), i32c(4));
+    b.if_(l(four), |b| {
+        let at = b.bin32(BinOp::Add, l(p), l(i));
+        let x = b.load(MemTy::I32, l(at), 0);
+        let at = b.bin32(BinOp::Add, l(q), l(i));
+        let y = b.load(MemTy::I32, l(at), 0);
+        let ne = b.bin32(BinOp::Ne, l(x), l(y));
+        b.if_(l(ne), |b| b.ret(vec![i32c(0)]));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(4)));
+    });
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let at = b.bin32(BinOp::Add, l(p), l(i));
+        let x = b.load(MemTy::U8, l(at), 0);
+        let at = b.bin32(BinOp::Add, l(q), l(i));
+        let y = b.load(MemTy::U8, l(at), 0);
+        let ne = b.bin32(BinOp::Ne, l(x), l(y));
+        b.if_(l(ne), |b| b.ret(vec![i32c(0)]));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    b.ret(vec![i32c(1)]);
+    b.finish()
 }
 
 /// `int_to_str(n) -> (ptr, len)`: an int in decimal, `-` first when negative.

@@ -36,7 +36,10 @@ the slice already records. Batch K (`batch/2026-11-20k`: generics per type, worl
 base-lib-3, against bulk-14 `cf51a64ea5` and base `c9614c4`) and batch L
 (`batch/2026-11-21l`: criterion 7's docs, crossmod-1, blocks-e6 and client-team, against
 bulk-14 and base `7141be0`, which is `c9614c4` with base-items' component rebuilt for
-crossmod-1's failing calls) did the same.
+crossmod-1's failing calls) did the same, and so did batch M (`batch/2026-11-21m`:
+cost-items, criterion-4 and screens-text-1, against bulk-16 `e4bd64faca` and base
+`09117a2`, its four code packs rebuilt for bulk-16's declarations), and so did batch N
+(`batch/2026-11-21n`: crossmod-unignore and host-kinds-wide, against the same).
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -49,15 +52,15 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 6 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
-| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 123 of 160 members reached (77%), 24 left out, 13 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; 5 of 5 resources read (batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: a team made from a script, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, item behaviour |
-| 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`7141be0`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 7 of 12 example folders still build on stand-in scripts and prelude stand-ins | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
-| 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; performance-goals.md on measured numbers | hot reload as a gate; cross-mod calls in the browser; Luau and GDScript measured |
-| 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L) | the studio connection |
+| 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 5 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
+| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 126 of 168 members reached (75%), 24 left out, 18 waiting; 37 of 59 events reached (63%), 11 left out, 11 waiting; 5 of 5 resources read (crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: bulk-16's item state (`Item.*`) and crossmod's `call_each`, bulk-15's `crafted`, `block_placed` and `block_broken` (E16), a team made from a script, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, item behaviour |
+| 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 7 of 12 example folders still build on stand-in scripts and prelude stand-ins | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
+| 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
+| 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L); a block's screen opened `on: block`, hovered as `open_screen` (batch M) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (351 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 151 items: 89 done, 62 not (30 of them under criterion 1).
+The checklist below holds 153 items: 97 done, 56 not (27 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -117,8 +120,14 @@ delegation") aren't in the 91.
   with any struct offering it (I4), a copy per struct type (generics per type `a2ebeda`,
   batch K); which traits are things decided by the owner, 2026-11-20, accepting the
   provisional call.
-- [ ] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
-  dec:230-231, 1726-1728). lim:220-221.
+- [x] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
+  dec:230-231, 1726-1728). lim:220-221. screens-text-1 `fd34c31` (batch M): a text is the
+  engine's message, a key (a hash of its words) and its arguments, translated and
+  formatted on each reader's machine, with the catalog the build writes; floats and
+  times in text; `Item.name` for the reader; an enum case's name translated. A quest's
+  title and a text setting are `text` shown as written (next item).
+- [ ] A data file's text (a quest's title) and a text setting keyed for translation, which
+  needs the data files' words in the link step (screens-text-1's follow-up).
 - [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9): UTC date
   and time for every reader until text is formatted per reader (C11); a setting is `Moment?`.
 - [x] Optional component vars of any type, not only tasks and enums (dec:245-256).
@@ -166,9 +175,15 @@ delegation") aren't in the 91.
   already (`patina-manifold/src/screens.rs`). items-screens-1 `6301c67` (batch H): a
   player's, a team's and the world's, `me.open_screen` in client code, the close heard on
   what the screen is about; a block's screen is decided (below).
-- [ ] A screen about a block opened from a script, `on:` the block (decided 2026-11-20;
+- [x] A screen about a block opened from a script, `on:` the block (decided 2026-11-20;
   P0869 refuses it). The engine takes a block cell as a screen's subject
   (`ui/screens.wit` `screen-subject.block`, `screens_port.rs:42`): the compiler's half.
+  screens-text-1 `272d8e0` (batch M): from the block's own code, the document's
+  `Block(with:)` checked against the mod's block components, its `sync` component shown;
+  the close doesn't reach the block yet (engine ask E3).
+- [ ] A live countdown on a screen: a `Moment` var the screen shows as time left, redrawn
+  from the client's clock (decided by screens-text-1; the engine's ask E4, then the
+  screen check's half). In text, a `time` is a span for the reader (built).
 - [x] Client code beyond drawing: `requests.send`, `me.open_screen`, Local actions,
   sounds, local effects, camera shake, HUD values, `draw.text`, colours and widths (P6,
   dec:1148-1155, 1185-1188). FL C22, lim:316-346. items-screens-1 `117214e`, `6301c67`
@@ -196,7 +211,8 @@ delegation") aren't in the 91.
   the compiler doesn't read (batch J). blocks-e6 `a73d89b` (batch L): the compiler checks
   each state's and part's `when` (P0625) and a state's loot table (P0615), the hover on a
   property lists them, and the crops' glowcap lights, changes looks and drops its state's
-  loot through the engine (a script's own break with drops waits on bulk-15).
+  loot through the engine (a script's own break with drops since bulk-15, its test run by
+  screens-text-1 `044d30c`, batch M).
 - [x] Block timers counted in ticks (`20t`); an interval felt when its setting changes
   (B4, dec:905-911). Engine E10 (blocks-1 asks E4, E5). blocks-1b `f67719b` (batch J):
   ticks in a block timer's interval; an interval that is a setting, or one times or over
@@ -239,19 +255,19 @@ delegation") aren't in the 91.
   component (D13, D15; batch C `de98448`).
 
 **Mods working together**
-- [ ] Contract mods, `kind = "contract"` (X2, dec:1350-1354). No compiler support found.
-  crossmod-1: the compiler's half: such a mod holds traits, enums and structs only
-  (P0448), builds no component, and dependents build against its scripts. Publishing one
-  waits on the engine's contract kind (crossmod-1's E3).
+- [x] Contract mods, `kind = "contract"` (X2, dec:1350-1354). crossmod-1: traits, enums
+  and structs only (P0448), no component, its surface in the package (`interface.pta`),
+  published as a mod without code on the engine's contract kind (E3); a dependent loads
+  against it (e2e).
 - [ ] Traits: events heard through a trait from another mod; trait functions that
   `fail`; `entity.Freezable?` and `with Freezable` (X3, dec:1355-1361, 1484-1488). FL C15.
 - [ ] Glue mods: `extend beltworks.Conveyor: Freezable { … }` (X3, dec:1362-1364). FL C15.
   crossmod-1: built (the offer is declared under the dependency's component type, its
   entry loads no frame, `self` reaches the component through the host); the e2e is
   `e2e/manifold/tests/crossmod.rs`. Clashing offers: engine ask E5.
-- [ ] Optional dependencies and `if mod beltworks { … }` (X5, dec:1411-1416). FL C15, s8 §10.
-  crossmod-1: the compiler half is built (parse, format, the names scoped to the block,
-  P0621-P0624); running it waits on engine ask E2.
+- [x] Optional dependencies and `if mod beltworks { … }` (X5, dec:1411-1416). FL C15, s8 §10.
+  crossmod-1: parsed, formatted, the names scoped to the block (P0621-P0623), run on the
+  engine's `is-loaded` (E2); its e2e passes.
 - [ ] Cross-mod calls that fail or wait, or carry lists, maps, text, optionals or traits;
   a dependency's component in `needs`; reading its `pub var`s (X4). FL C14, lim:249-254.
   base-lib-1 `13a946d`, `3321634` (batch H): a dependency's `pub` component in `needs`,
@@ -280,7 +296,9 @@ delegation") aren't in the 91.
   event only through `needs` on its component, which only a `[deps]` surface gives
   (`crossmod.rs`'s `d_…`); the engine delivers a `pub` raise only to mods listing the
   raiser. A dependency's component's trait events are heard the same way (its surface
-  now says what it offers).
+  now says what it offers). A trait's own event (`on Watched.changed(thing: Watched)`)
+  is heard from whatever offers the trait, in any mod (crossmod engine-backed, the
+  engine's E1).
 - [x] A mod plays only its own sounds or a dependency's (dec:1451-1452). FL D40: engine
   defects-b `d8715aeaec`; another mod's sound is refused at the call
   (`other("not-a-dependency")`).
@@ -321,7 +339,8 @@ delegation") aren't in the 91.
 - [x] Screens whose subject is a block. Decided from the code (`docs/criterion-7`): the
   block's own, opened by the engine on use, and by a script `on:` the block (not built,
   under Screens above); the engine's screen subject already takes a block cell.
-- [ ] Countdowns on screen.
+- [x] Countdowns on screen. Decided by screens-text-1 (batch M): the data is a `Moment`
+  var and its look the screen's (asked, E4, under Screens above); in text a span.
 - [ ] A `pub fn` that limits which mods may call it.
 - [x] What `on settings_changed` hands its handler: `why: SettingsChange` (lang-core-3
   I8, batch E; decided by the owner, 2026-11-20).
@@ -344,12 +363,15 @@ reviewed for exceptions is `PROVISIONAL-CALLS.md` in the review folder)
 ## 2. Every published engine call is reachable from Patina or left out on purpose
 
 The engine's published surface is `host.json` (`crates/manifold-wasm-abi/wit/host.json` at
-the `engine` link, contract 0.2.0): at the slice `cf51a64ea5` (bulk-14), 14 kinds with 160
+the `engine` link, contract 0.2.0): at the slice `e4bd64faca` (bulk-16), 16 kinds with 168
 members (`Events.handled_parts` came with D06, `Brain.style` and `set_style` with
 creatures-1's E1, `Amount.roll_loot` and `World.component_at`, `set_component`,
 `remove_component` with blocks-1's E2 and E3(b), `Entity.input_held`, `input_value`,
 `Player.teams_of_kind` and `World.fill` with bulk-12, `Entity.apply_effect_for`,
-`remove_effect` and `stat` with bulk-14) and 55 events, and 5 client resources
+`remove_effect` and `stat` with bulk-14, `Entity.call_each`, `offering_on`, `raise_trait`,
+`Item.active_with`, `read_state`, `state_of`, `write_state` and `Mods.loaded` with bulk-16)
+and 59 events (`Entity.crafted`, `block_placed` and `block_broken` with bulk-15,
+`trait_event` with bulk-16), and 5 client resources
 (`action_catalog` and `action_states` with bulk-12). Every one
 is now in exactly one place ([host-api.md](host-api.md), "Every host name, reached or
 not"), and `crates/patina-db/tests/host_reach.rs` fails on one that isn't, so a new engine
@@ -363,7 +385,7 @@ call can't go unnoticed (reach-1, batch G):
   builds it is named;
 - **left out**: on purpose, with why.
 
-Counted at batch L (the slice `cf51a64ea5`, bulk-14; batch J counted 157 members on
+Counted at batch M (the slice `e4bd64faca`, bulk-16; batch L counted 160 members and 55 events on bulk-14, batch J 157 members on
 bulk-12, batch I 153 members and 3 resources on bulk-11):
 
 | Kind | Members | Bound | Reached | Waits | Left out | Events | Bound | Reached | Waits | Left out |
@@ -374,21 +396,27 @@ bulk-12, batch I 153 members and 3 resources on bulk-11):
 | Client | 6 | 1 | 4 | 1 | 0 | 0 | | | | |
 | Data | 3 | 0 | 2 | 0 | 1 | 0 | | | | |
 | Diagnostics | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
-| Entity | 40 | 9 | 22 | 2 | 7 | 27 | 13 | 5 | 4 | 5 |
+| Entity | 43 | 9 | 22 | 5 | 7 | 31 | 13 | 5 | 8 | 5 |
 | Events | 4 | 0 | 3 | 0 | 1 | 0 | | | | |
 | Inventory | 4 | 1 | 3 | 0 | 0 | 0 | | | | |
+| Item | 4 | 0 | 0 | 4 | 0 | 0 | | | | |
+| Mods | 1 | 0 | 0 | 1 | 0 | 0 | | | | |
 | Player | 8 | 4 | 2 | 0 | 2 | 0 | | | | |
 | Reaction | 8 | 2 | 2 | 2 | 2 | 0 | | | | |
 | Screen | 6 | 0 | 6 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
 | Team | 5 | 3 | 1 | 1 | 0 | 4 | 2 | 0 | 0 | 2 |
 | World | 31 | 1 | 18 | 7 | 5 | 12 | 5 | 0 | 4 | 3 |
-| **Total** | **160** | **29** | **94** | **13** | **24** | **55** | **25** | **11** | **8** | **11** |
+| **Total** | **168** | **29** | **94** | **21** | **24** | **59** | **25** | **11** | **12** | **11** |
 
 The resources: `frame_clock`, `local_player`, `camera_view`, `action_catalog` and
-`action_states` are read by client code. So 123 of 160 members (77%), 36 of 55 events
-(65%) and 5 of 5 resources are reached (batch L: world-fill reaches `World.fill`,
+`action_states` are read by client code. So 126 of 168 members (75%), 37 of 59 events
+(63%) and 5 of 5 resources are reached (crossmod engine-backed: `if mod` asks `Mods.loaded`,
+`entity.Trait?` `Entity.offering_on`, a trait's event `raise_trait` and `trait_event`; batch L: world-fill reaches `World.fill`,
 `apply_effect(…, for:)` the `ApplyEffectFor` op bulk-14 lists as `Entity.apply_effect_for`),
-and the 21 names that wait are the criterion's remaining work: a team made from a script (`Team.create`:
+and the 29 names that wait are the criterion's remaining work: bulk-16's item state
+(`Item.active_with`, `read_state`, `state_of`, `write_state`: items-1) and crossmod's
+`Entity.call_each`, bulk-15's `Entity.crafted`,
+`block_placed` and `block_broken` (base-lib-4's E16), a team made from a script (`Team.create`:
 who hears a team made isn't decided), bulk-14's `Entity.stat` (for base-vitals' `Health` in base-lib-4) and `remove_effect` (no decided form), worlds
 opened at runtime (O8), `Reaction.has_tag`/`set_tag` (P3, no decided spelling),
 `Client.stop_cue` (no decided form), a hit's region (`hit_region`), item behaviour
@@ -567,14 +595,23 @@ which are not measured.
 - [ ] Measured against Lua, Luau, Python and GDScript: goal 5-20× faster. Measured against
   CPython (ints 25×, floats 17×, structs 74×, maps 7.1×; strings 4.0× misses) and Lua 5.4
   (ints 6.8×, strings 6.3×, structs 93×; floats 3.4× and maps 0.77× miss); Luau and
-  GDScript not measured.
+  GDScript not measured: they are the owner's installs (`sudo pacman -S luau godot`),
+  and `bench/run.sh` runs them once installed. perf-speed `115d8ec`.
 - [x] Sub-second hot reload on native, measured on the examples: a save reaches live code
   in 92-594 ms headless and 0.46-0.7 s in the game, the watch polling twice a second; a
   build takes 22-50 ms (s3:233, s4:320, s5:302-303, s6:311, s7:350-351, s8:340).
-- [ ] Hot reload as a gate: a pinned test on the largest example, native and browser.
-  The browser reload works (rung 15's E4) and is untimed (s15 §4, §7).
+- [x] Hot reload as a gate: a pinned test on the largest example, native and browser.
+  `e2e/manifold/release-gates.sh`, rung crit4: the questbook natively (saves live in
+  372–500 ms; the build's and the reload step's medians gated) and the grapple in the
+  browser (saves live in 253–812 ms; the page's own work gated)
+  ([performance.md](performance.md)). perf-speed `43df944`, `73d3db8`.
 - [ ] The two compile tiers: Winch while editing, Cranelift at publish (performance-goals.md,
-  "Iteration"). The engine has no Winch configuration.
+  "Iteration"). The engine has no Winch configuration. Its ask is specced (a tier per
+  load path) and its win measured without it: Winch compiles the examples 1.5–3.3×
+  faster and its code runs 1.06–1.43× slower, so a save of the largest example would be
+  live about 14 ms sooner, of 372–500 ms that the code watch's 500 ms poll mostly takes
+  ([performance.md](performance.md)). The owner's call, beside a code watch the file
+  system wakes. perf-speed `49d83c8`.
 - [x] A run's wall time read at all: the cost ledger's `measured_us` is never set, so costs
   are fuel only (FL D42, T04). Engine D42 (`864347ef3e`, merged with defects-a
   `291e429fb1`): every server-side guest call, label and timer row carries wall time, and
@@ -582,12 +619,23 @@ which are not measured.
   client tick and frame systems have cost rows, and samples carry nanoseconds, so a call
   under 1 µs counts (`diagnostics/costs.rs`). Wall time is a report; the budget decides
   by fuel. The compiler reads a brush kernel's in `brushes_load` (`83c69e3`).
-- [ ] The known cost items fixed or accepted: maps decoded whole and searched in order
-  (FL C04; a map of more than 8 entries keeps an index since perf-opt-1 `dcd399e`), item settings decoded on every read (C05), quest chapters decoded on every run
-  (C06), client runs reading every part (C07), the byte and fuel polish list (C08), and the
-  engine's 16 cost items.
-- [ ] Cross-mod calls: 1.1 µs native and 2.35 µs Patina to Patina are measured
-  (`docs/slice-8-costs.md`); the browser's 0.5-2 µs is a projection.
+- [x] The known cost items fixed or accepted ([performance.md](performance.md), "Criterion
+  4's cost items"; `perf/cost-items`): quest chapters kept per `revision` (C06, a
+  `happened` run −51 to −61%); an item setting's key fetched when it is read (C05, the
+  magpie's target call −23%); a client run loading what its body reads (C07, a further rope
+  −25%); the write-back's compare eight bytes at a time (C04: a map's index since
+  perf-opt-1 `dcd399e`; decoding whole accepted until the engine's E33); C08's loop item
+  fixed and the rest accepted with numbers. The engine's 16 cost items (E32–E47) are all
+  engine-side, asked in `specs/criterion-4-engine-asks.md`. Item values keeping their ids
+  through compares (C05's end state) stays on the later list.
+- [x] Cross-mod calls: 1.1 µs native and 2.35 µs Patina to Patina are measured
+  (`docs/slice-8-costs.md`); the browser's 0.5-2 µs was a projection. Measured
+  (`bench/browser-calls`): Patina to Patina natively 2.09 µs (stores) and 1.57 µs
+  (answers) direct, 2.02 and 1.48 µs through a trait; in the browser 19.4 and 14.8 µs
+  through the trait, ten times native, most of it in the callee's own entry. The direct
+  way doesn't run in browser singleplayer: the page's server never tells baked server
+  mods of the player's join (an engine finding) ([performance.md](performance.md)).
+  perf-speed `bbc5966`.
 - [x] performance-goals.md rewritten with the measured numbers. `docs/criterion-7`: each
   target beside its measure (compute after batch 1, reloads from s3-s8 and s15, calls
   from slice-8-costs.md and the trait-call figure, about 1.1 µs plus the function's

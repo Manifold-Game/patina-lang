@@ -237,7 +237,7 @@ component Bell {
     assert_ne!(entity["lever"], entity["plate"]);
     assert_eq!(
         entity.values().fold(0, |a, b| a | b),
-        uint(at(handler, "kinds")) >> 32,
+        (mask(at(handler, "kinds")) >> entity_shift(&backend)) as u64,
         "every entity-event kind the system declares is covered by a row"
     );
     // The logical names are the ones the parts declare.

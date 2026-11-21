@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use patina_host::HostBundle;
 use patina_host::schema::{Payload, Prim, Ty as STy};
-use patina_host::{HostBundle, Value};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::FrameLayout;
 use patina_ir::{
@@ -150,6 +150,14 @@ pub struct Glue<'a> {
     /// The events a brain hears, by component and event: the names the brain files
     /// write for each, which an `emit` of it raises on the brain too [H6].
     pub brain_events: BTreeMap<(String, String), Vec<String>>,
+    /// The events of traits other mods can name that each component offering one
+    /// raises, by component and event: the component's offer id and the trait's
+    /// key, for each trait that promises the event. An `emit` of one raises the
+    /// trait's event too, which any mod may hear [X3; crossmod-1 E1]. Empty on an
+    /// engine without `trait_events`.
+    pub trait_raises: BTreeMap<(String, String), Vec<(u64, String)>>,
+    /// The events of [`Self::trait_raises`] that code emits.
+    pub trait_emits: std::cell::RefCell<BTreeSet<(String, String)>>,
 }
 
 /// What [`Glue::lower_host`] found the module uses.
@@ -204,6 +212,10 @@ pub enum DispatchEvent {
     /// The damage pipeline's event of the entity itself (`on vitals.died`,
     /// `damaged`, `healed`) [base-lib-2].
     Vital(Vital),
+    /// A trait's event, by its key (`patina-e2e-vault::Watched.changed`), raised
+    /// by whatever offers the trait in any mod; the handler is given the thing
+    /// [X3; crossmod-1 E1].
+    Trait(String),
 }
 
 /// One of the damage pipeline's events an entity hears about itself, through the
@@ -377,6 +389,8 @@ impl<'a> Glue<'a> {
             amount_owners: Vec::new(),
             memory_types: Default::default(),
             brain_events: Default::default(),
+            trait_raises: Default::default(),
+            trait_emits: Default::default(),
         }
     }
 
@@ -988,6 +1002,7 @@ impl<'a> Glue<'a> {
                     }
                     self.item_start_cooldown_fn(m)
                 }
+                Lowering::ItemName => self.item_name_fn(m)?,
                 Lowering::BlockAt => {
                     used.fail = true;
                     self.block_at_fn(m)?
@@ -1495,7 +1510,12 @@ impl<'a> Glue<'a> {
                         }
                         Lowering::StackKind => copy(out, &args[1..3], &results),
                         Lowering::StackCount => copy(out, &args[3..4], &results),
-                        Lowering::ItemName => copy(out, &args[0..2], &results),
+                        // A kind's name in each reader's language: the engine's
+                        // verbatim message of its key as an item [C11; screens-text-1].
+                        Lowering::ItemName => {
+                            needed.insert(binding);
+                            out.push(call(crate::items::ITEM_NAME, args[0..2].to_vec(), results));
+                        }
                         Lowering::HitPoint => copy(out, &args[0..3], &results),
                         Lowering::HitDistance => copy(out, &args[3..4], &results),
                         Lowering::HitEntity => copy(out, &args[4..7], &results),
@@ -1838,6 +1858,17 @@ impl<'a> Glue<'a> {
                             ));
                         }
                     }
+                    // An event a trait promises is the trait's event too, heard
+                    // by any mod that names the trait [X3; crossmod-1 E1].
+                    let pair = (component.clone(), event.clone());
+                    if self.trait_raises.contains_key(&pair) {
+                        out.push(crate::glue_ext::call(
+                            &emit_trait_name(&component, &event),
+                            vec![subject.clone()],
+                            vec![],
+                        ));
+                        self.trait_emits.borrow_mut().insert(pair);
+                    }
                     // An event with values, or one players' machines hear: a
                     // function of its own writes them out.
                     if !args.is_empty() || self.synced.contains(&(component.clone(), event.clone()))
@@ -1927,28 +1958,11 @@ impl<'a> Glue<'a> {
         Ok(())
     }
 
-    /// `patina.host.player.tell(peer, hi, lo, text, len)`: one chat line for one player.
+    /// `patina.host.player.tell(peer, hi, lo, text, len)`: one chat line for one player,
+    /// the text the engine's message as it is (a key and its arguments, translated
+    /// on the player's machine) [M7; C11, screens-text-1].
     fn tell(&self, m: &mut Module, iface: &str, func: &str) -> Result<Function, String> {
         let (callee, sig) = self.import(m, iface, func)?;
-        // The message's bytes before its text: a `LocalizedText` with the verbatim key
-        // and one `text` argument, encoded with an empty text and the length cut off.
-        let mut prefix = patina_host::value::encode(
-            &self.bundle.schemas,
-            &STy::Ref(self.resolved.text_type.clone()),
-            &Value::record([
-                ("key", Value::str(self.resolved.plain_key.clone())),
-                (
-                    "args",
-                    Value::list([Value::Tuple(vec![
-                        Value::str("text"),
-                        Value::variant("Str", Value::str("")),
-                    ])]),
-                ),
-            ]),
-        )?;
-        prefix.pop();
-        let prefix_len = prefix.len() as i32;
-        let prefix = m.data(prefix);
         let to = self.types.param_of(iface, func, "to")?;
         let player_case = self.types.case(&to, "player")?;
         let ret = self.types.result_of(iface, func)?;
@@ -1958,24 +1972,7 @@ impl<'a> Glue<'a> {
             vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
             vec![],
         );
-        let (hi, lo, ptr, len) = (b.param(1), b.param(2), b.param(3), b.param(4));
-        let size = b.bin32(BinOp::Add, l(len), i32c(prefix_len + 5));
-        let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(1)], &[ValTy::I32])[0];
-        b.emit(Inst::Copy {
-            dst: l(buf),
-            src: Operand::Data(prefix),
-            len: i32c(prefix_len),
-        });
-        let p = b.bin32(BinOp::Add, l(buf), i32c(prefix_len));
-        let len64 = b.un(UnOp::ExtendU, ValTy::I32, l(len));
-        let p = b.call_fn(codec::VARINT_WRITE, vec![l(p), l(len64)], &[ValTy::I32])[0];
-        b.emit(Inst::Copy {
-            dst: l(p),
-            src: l(ptr),
-            len: l(len),
-        });
-        let end = b.bin32(BinOp::Add, l(p), l(len));
-        let n = b.bin32(BinOp::Sub, l(end), l(buf));
+        let (hi, lo, buf, n) = (b.param(1), b.param(2), b.param(3), b.param(4));
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         // to: player(id), text, style: none, lifetime: none, the return area.
         let mut args = vec![i32c(player_case as i32), l(hi), l(lo), l(buf), l(n)];
@@ -2360,6 +2357,27 @@ impl<'a> Glue<'a> {
                 keys.push((k.to_string(), m.data(k.as_bytes().to_vec())));
             }
         }
+        // A trait's event (`HostEvent::TraitEvent`), heard by the script events'
+        // bit where a component hears one: the record's variant and fields, and the
+        // keys heard [crossmod-1 E1].
+        let mut trait_keys: Vec<(String, patina_ir::DataId)> = Vec::new();
+        for d in dispatches {
+            if let DispatchEvent::Trait(k) = &d.event
+                && !trait_keys.iter().any(|(have, _)| have == k)
+            {
+                trait_keys.push((k.clone(), m.data(k.as_bytes().to_vec())));
+            }
+        }
+        let trait_fields = match trait_keys.is_empty() {
+            true => None,
+            false => {
+                let v = schemas.variant("HostEvent", "TraitEvent")?.clone();
+                match &v.payload {
+                    Payload::Struct(f) => Some((v.index, f.clone())),
+                    _ => return Err("`HostEvent::TraitEvent` carries no fields".into()),
+                }
+            }
+        };
         // The damage pipeline's events of the entity itself, for the components that
         // hear them through `Vitals` [base-lib-2].
         let mut vitals = Vec::new();
@@ -2477,6 +2495,12 @@ impl<'a> Glue<'a> {
                 });
                 let is_closed = closed.as_ref().map(|(cv, _)| {
                     let is = b.bin32(BinOp::Eq, l(d), i32c(*cv as i32));
+                    let not = b.un(UnOp::Eqz, ValTy::I32, l(is));
+                    neither = b.bin32(BinOp::And, l(neither), l(not));
+                    is
+                });
+                let is_trait = trait_fields.as_ref().map(|(tv, _)| {
+                    let is = b.bin32(BinOp::Eq, l(d), i32c(*tv as i32));
                     let not = b.un(UnOp::Eqz, ValTy::I32, l(is));
                     neither = b.bin32(BinOp::And, l(neither), l(not));
                     is
@@ -2638,6 +2662,22 @@ impl<'a> Glue<'a> {
                             &mut skips,
                             &keys,
                             Some(*g),
+                        ) {
+                            failure = Err(e);
+                        }
+                    });
+                }
+                if let (Some(is), Some((_, fields))) = (is_trait, &trait_fields) {
+                    b.if_(l(is), |b| {
+                        if let Err(e) = self.trait_event(
+                            b,
+                            fields,
+                            p,
+                            handle,
+                            dispatches,
+                            frames,
+                            &mut skips,
+                            &trait_keys,
                         ) {
                             failure = Err(e);
                         }
@@ -3521,6 +3561,65 @@ impl<'a> Glue<'a> {
         Ok(())
     }
 
+    /// A trait's event (`HostEvent::TraitEvent`: `entity`, `id`, `key`,
+    /// `component`, `args`) to the dispatch of each component that hears its key,
+    /// handed the entity and its component that offers the trait, from which the
+    /// handler's thing is made. A trait's event carries no values [crossmod-1 E1].
+    #[allow(clippy::too_many_arguments)]
+    fn trait_event(
+        &self,
+        b: &mut FnBuilder,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        handle: Local,
+        dispatches: &[UseDispatch<'_>],
+        frames: &[Frame<'_>],
+        skips: &mut Skips<'_>,
+        keys: &[(String, patina_ir::DataId)],
+    ) -> Result<(), String> {
+        let (mut entity, mut id, mut key, mut component) = (None, None, None, None);
+        for f in fields {
+            match f.name.as_str() {
+                "entity" => entity = Some(read_varint(b, p)),
+                "id" => id = Some(read_varint(b, p)),
+                "component" => component = Some(read_varint(b, p)),
+                "key" => {
+                    let n = read_varint32(b, p);
+                    let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                    key = Some((at, n));
+                }
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let (Some(entity), Some(id), Some((kp, kn)), Some(component)) =
+            (entity, id, key, component)
+        else {
+            return Err("`HostEvent::TraitEvent` lacks its entity, id, key or component".into());
+        };
+        for d in dispatches {
+            let DispatchEvent::Trait(full) = &d.event else {
+                continue;
+            };
+            let Some((_, data)) = keys.iter().find(|(k, _)| k == full) else {
+                continue;
+            };
+            let same = b.call_fn(
+                runtime::STR_EQ,
+                vec![l(kp), l(kn), Operand::Data(*data), i32c(full.len() as i32)],
+                &[ValTy::I32],
+            );
+            b.if_(l(same[0]), |b| {
+                b.call_fn(
+                    &dispatch_name(&frames[d.component], &d.event),
+                    vec![l(handle), l(entity), l(id), l(component), i64c(0)],
+                    &[],
+                );
+            });
+        }
+        Ok(())
+    }
+
     /// Store a member's starting value into its frame slot: the cells
     /// [`crate::start::cells`] gives, one every eight bytes. A value with no rule
     /// is a build error.
@@ -3531,18 +3630,20 @@ impl<'a> Glue<'a> {
         offset: u32,
         ty: Ty,
         c: &Const,
+        text: Option<&patina_ir::text::TextForm>,
     ) -> Result<(), String> {
         use crate::start::Cell;
-        for (k, cell) in crate::start::cells(ty, c)?.into_iter().enumerate() {
+        for (k, cell) in crate::start::cells(ty, c, text)?.into_iter().enumerate() {
             let at = offset + patina_ir::frame::SLOT * k as u32;
             match cell {
                 Cell::I32(n) => b.store(MemTy::I32, l(frame), at, i32c(n)),
                 Cell::I64(n) => b.store(MemTy::I64, l(frame), at, i64c(n)),
                 Cell::F64(bits) => b.store(MemTy::F64, l(frame), at, Operand::F64(bits)),
                 Cell::Text(s) => {
-                    let d = m.data(s.as_bytes().to_vec());
+                    let n = s.len() as i32;
+                    let d = m.data(s);
                     b.store(MemTy::I32, l(frame), at, Operand::Data(d));
-                    b.store(MemTy::I32, l(frame), at + 4, i32c(s.len() as i32));
+                    b.store(MemTy::I32, l(frame), at + 4, i32c(n));
                 }
                 // A list setting's declared items, built in this run's memory as a
                 // list's rows are: each item's flat values eight bytes apart, a
@@ -3565,7 +3666,7 @@ impl<'a> Glue<'a> {
                                     b.store(MemTy::F64, l(rows), row_at, Operand::F64(*bits))
                                 }
                                 Cell::Text(s) => {
-                                    let d = m.data(s.as_bytes().to_vec());
+                                    let d = m.data(s.clone());
                                     b.store(MemTy::I32, l(rows), row_at, Operand::Data(d));
                                     row_at += patina_ir::frame::SLOT;
                                     b.store(MemTy::I32, l(rows), row_at, i32c(s.len() as i32));
@@ -3993,6 +4094,14 @@ impl<'a> Glue<'a> {
                     args
                 }
                 DispatchEvent::Arrived => vec![],
+                // The thing that raised a trait's event: the entity, as its
+                // component that offers the trait, which `user` carries
+                // [crossmod-1 E1].
+                DispatchEvent::Trait(_) if h.params.is_empty() => vec![],
+                DispatchEvent::Trait(_) if patina_ir::lower::wide_things() => {
+                    vec![l(target), l(user), l(target_id), i64c(0), i64c(0), i64c(0)]
+                }
+                DispatchEvent::Trait(_) => vec![l(target), l(target_id), l(user)],
             };
             run(&mut b, h, label, args);
         }
@@ -4242,6 +4351,7 @@ pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
         DispatchEvent::ActivityChanged => format!("patina.dispatch.{c}.activity_changed"),
         DispatchEvent::TargetChanged => format!("patina.dispatch.{c}.target_changed"),
         DispatchEvent::Vital(v) => format!("patina.dispatch.{c}.{}", v.word()),
+        DispatchEvent::Trait(k) => format!("patina.dispatch.{c}.trait.{k}"),
     }
 }
 
@@ -4251,10 +4361,25 @@ pub fn emit_name(component: &str, event: &str) -> String {
     format!("patina.emit.{component}.{event}")
 }
 
+/// `patina.emit_trait.<Component>.<event>(subject)`: the events of the traits a
+/// component offers that promise `event`, raised on its entity (by lasting id)
+/// [crossmod-1 E1].
+pub fn emit_trait_name(component: &str, event: &str) -> String {
+    format!("patina.emit_trait.{component}.{event}")
+}
+
 pub fn decode_name(mod_id: &str, part: &Part) -> String {
     format!("patina.part.decode.{}", part.key(mod_id))
 }
 
 pub fn encode_name(mod_id: &str, part: &Part) -> String {
     format!("patina.part.encode.{}", part.key(mod_id))
+}
+
+impl Glue<'_> {
+    /// How the mod's text is made for each reader, as its starting values need it
+    /// (a literal's message) [C11; screens-text-1].
+    pub(crate) fn text_form(&self) -> Option<patina_ir::text::TextForm> {
+        crate::text_form_of(self.bundle, &self.resolved.plain_key, self.key_ns, None)
+    }
 }

@@ -44,27 +44,30 @@ const EVERY: u32 = 80;
 /// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
 /// lower of its pin and that run's measure, so no gate rose (the compiler's
 /// optimiser, integer checks, map index and inlining).
+/// Re-set by perf/cost-items (2026-11-21, engine `cf51a64ea5`, release, pinned): each
+/// the lower of its pin and that run's measure, so no gate rose (criterion 4's cost
+/// items: the chapter decoded once a revision and kept between runs; the compare eight bytes at a time; the team kind setting's key fetched when read).
 const RUNS: [(&str, u64); 6] = [
     (
         "a happened run, 1 open quest of 1 task, nothing counts",
-        5_574,
+        2_793,
     ),
-    ("a counts call (a Collect) and its guard", 1_216),
+    ("a counts call (a Collect) and its guard", 439),
     (
         "a happened run, 5 open quests of 2 tasks, one counts",
-        35_032,
+        12_825,
     ),
     (
         "a happened run that completes a quest and opens the next",
-        30_123,
+        12_147,
     ),
     (
         "a claim, two rewards (items, and coins through the currency)",
-        13_095,
+        9_975,
     ),
     (
         "a call between mods (realm.report), beside a trait call's 2,008",
-        1_482,
+        1_472,
     ),
 ];
 /// The load over the window, as measured: players, the mod's fuel. 1 against
@@ -74,7 +77,10 @@ const RUNS: [(&str, u64); 6] = [
 /// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
 /// lower of its pin and that run's measure, so no gate rose (the compiler's
 /// optimiser, integer checks, map index and inlining).
-const LOAD: [(usize, u64); 3] = [(1, 994_786), (100, 98_295_502), (1_000, 982_022_206)];
+/// Re-set by perf/cost-items (2026-11-21, engine `cf51a64ea5`, release, pinned): each
+/// the lower of its pin and that run's measure, so no gate rose (criterion 4's cost
+/// items: as the runs above).
+const LOAD: [(usize, u64); 3] = [(1, 451_762), (100, 44_170_257), (1_000, 440_849_388)];
 
 fn profile() -> &'static str {
     if cfg!(debug_assertions) {

@@ -22,6 +22,7 @@ pub mod print;
 pub mod runtime;
 pub mod strings;
 pub mod suspend;
+pub mod text;
 pub mod verify;
 
 use patina_host::BindingId;
@@ -474,6 +475,18 @@ pub const FLUSH_FRAMES: &str = "patina.frames.flush";
 pub const RELOAD_FRAMES: &str = "patina.frames.reload";
 /// The entry the host backend provides for calling component function `f` of the
 /// mod on another entity: `patina.remote.CoinPurse.earn(handle, id, params…)`.
+/// `(id ptr, id len) -> bool`: whether the dependency with that id loaded
+/// (`calls.is-loaded`), which `if mod` asks [crossmod-1 O, the engine's E2].
+pub const MOD_LOADED: &str = "patina.host.mod_loaded";
+
+/// The entry the host backend provides for `entity.Trait?` of trait `t` (by its index
+/// in the prelude's traits): `(handle i64) -> (found i32, thing…)`, the first
+/// offering component the engine names for the entity (`entity.offering-on`)
+/// [crossmod-1 T, the engine's E6].
+pub fn thing_on_entry(t: u16) -> String {
+    format!("patina.thing_on.{t}")
+}
+
 pub fn remote_entry(qualified: &str) -> String {
     format!("patina.remote.{qualified}")
 }
@@ -544,6 +557,17 @@ pub const DATA_ALL: &str = "patina.data.all.";
 /// `patina.data.revision.<k>() -> revision`: [`DATA_ALL`]'s kind's revision, as
 /// `data-kinds.revision` gives it [rung 13].
 pub const DATA_REVISION: &str = "patina.data.revision.";
+/// `patina.asset_setting.<form>.<host type>(frame, offset)`: an asset setting kept as
+/// its dense id ([`ASSET_ID_MARK`]) made its key, in its slot, the first time a run
+/// reads it (criterion 4's C05). `form` is `key` (the slot's two cells), `opt` (a tag,
+/// then the two cells) or `list` (the rows, each so, and their count, marked while
+/// any row is). The backend makes one for each called; lowering calls it only for
+/// the host types [`lower::Names::kept_assets`] names.
+pub const ASSET_SETTING: &str = "patina.asset_setting.";
+/// The length an asset setting's slot holds while it is still its dense id (the
+/// pointer cell then holds the id), and the bit a list setting's count holds while
+/// its rows are: no key or list is that long.
+pub const ASSET_ID_MARK: i32 = i32::MIN;
 /// `patina.print.<level>(text, len, site)`: a line in the script log, at level 0
 /// (info), 1 (warn) or 2 (error), with the print's site.
 pub const PRINT: &str = "patina.print.";

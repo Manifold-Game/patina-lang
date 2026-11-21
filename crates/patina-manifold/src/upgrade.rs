@@ -267,8 +267,17 @@ impl Glue<'_> {
             vec![i32c(fr.layout.size.max(8) as i32)],
             &[ValTy::I32],
         )[0];
+        let text = self.text_form();
         for (i, var) in c.vars.iter().enumerate() {
-            Self::store_start(&mut b, m, frame, fr.layout.var(i).offset, var.ty, &var.init)?;
+            Self::store_start(
+                &mut b,
+                m,
+                frame,
+                fr.layout.var(i).offset,
+                var.ty,
+                &var.init,
+                text.as_ref(),
+            )?;
         }
         for (i, st) in c.settings.iter().enumerate() {
             Self::store_start(
@@ -278,6 +287,7 @@ impl Glue<'_> {
                 fr.layout.setting(i).offset,
                 st.ty,
                 &st.init,
+                text.as_ref(),
             )?;
         }
         b.store(MemTy::I32, l(ctx), ctx_offset(u.component as u16), l(frame));

@@ -13,7 +13,7 @@
 //!   ```` ```ron ````, ```` ```text ```` and ```` ```toml ```` blocks are checked only as
 //!   files of a group (`mod=`); a group's `mod.toml` gives its permissions, which its
 //!   calls are held against (P0445), whether it is a contract mod (P0448), and which
-//!   of its dependencies are `optional = true` (P0621 to P0624).
+//!   of its dependencies are `optional = true` (P0621 to P0623).
 //! - **Every error code is in the catalogue.** The codes the compiler's sources raise
 //!   and the codes `docs/reference/errors/` explains are the same set, and the
 //!   catalogue's index (`docs/reference/errors/README.md`) is generated from both:
@@ -187,7 +187,7 @@ fn build(backend: &Arc<Backend>, ex: &Example, deps: Vec<Interface>) -> Db {
             db.set_contract(text.lines().any(|l| {
                 l.split('#').next().unwrap_or("").replace(' ', "") == "kind=\"contract\""
             }));
-            // Its dependencies marked `optional = true` (P0621 to P0624).
+            // Its dependencies marked `optional = true` (P0621 to P0623).
             let mut section = "";
             let mut optional = std::collections::BTreeSet::new();
             for line in text.lines() {

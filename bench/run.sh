@@ -19,7 +19,8 @@
 # The figures mean something only with the machine to itself: nothing else running,
 # on AC power. Where ~/.local/bin/power-check exists it runs first, and a throttled
 # machine refuses the run. Needs python3, lua5.4 and luajit on PATH, and what the
-# e2e workspace needs (e2e/manifold/README.md: the engine linked at engine/).
+# e2e workspace needs (e2e/manifold/README.md: the engine linked at engine/). Luau
+# (`luau`) and Godot (`godot`, for GDScript) add their rows where installed.
 set -u
 cd "$(dirname "$0")" || exit 2
 bench="$(pwd)"
@@ -72,12 +73,29 @@ fi
 row() {
     echo "== $1 $(date +%H:%M:%S)"
     shift
-    "$@" | tee -a "$out" | cut -c1-120
+    # Only the rows' JSON lines (Godot prints a banner too).
+    "$@" | grep --line-buffered '^{"lang"' | tee -a "$out" | cut -c1-120
 }
 row native "${pin[@]}" target/release/patina-bench-native
 row cpython "${pin[@]}" python3 -I python/kernels.py
 row "lua 5.4" "${pin[@]}" lua5.4 lua/run.lua lua/kernels.lua
 row luajit "${pin[@]}" luajit lua/run.lua lua/kernels.lua
+# Luau and GDScript where installed (not on the benchmark machine yet: the owner's
+# installs, docs/performance.md "Not measured"). Luau runs lua/kernels.lua as it is,
+# interpreted and with its native code generator.
+warm="${BENCH_WARM:-3}"
+runs="${BENCH_RUNS:-9}"
+if command -v luau >/dev/null; then
+    row luau "${pin[@]}" luau -O2 luau/run.luau -a "$warm" "$runs" luau
+    row "luau --codegen" "${pin[@]}" luau -O2 --codegen luau/run.luau -a "$warm" "$runs" luau-codegen
+else
+    echo "== luau: not installed, its rows left out"
+fi
+if command -v godot >/dev/null; then
+    row gdscript "${pin[@]}" godot --headless --script gdscript/kernels.gd -- "$warm" "$runs"
+else
+    echo "== gdscript: godot not installed, its rows left out"
+fi
 echo "== patina and the rust wasm guest in the engine, and the sandbox taken apart $(date +%H:%M:%S)"
 home="$(mktemp -d)"
 (

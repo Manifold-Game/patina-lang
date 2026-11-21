@@ -423,10 +423,14 @@ fn the_round_end_to_end() {
     );
     let told = titles(&ada);
     eprintln!("ada was told: {told:?}");
-    assert_eq!(
-        told,
-        ["Round starting!", "3", "2", "1", "Take the hill!"],
-        "the titles, each once, in order"
+    // Each title is the mod's message; the countdown's numbers are its arguments,
+    // which the harness doesn't record (screens-text-1 ask E7).
+    assert!(
+        told.len() == 5
+            && support::is_text(&told[0], "Round starting!")
+            && told[1..4].iter().all(|t| support::is_template(t, &["$n"]))
+            && support::is_text(&told[4], "Take the hill!"),
+        "the titles, each once, in order: {told:?}"
     );
     assert_eq!(titles(&bo), told, "both players were told the same");
 
@@ -538,8 +542,14 @@ fn the_round_end_to_end() {
     );
     server.step_with(&mut [&mut ada, &mut bo], 3).unwrap();
     let told = titles(&ada);
-    let winner = if red_side { "Red wins!" } else { "Blue wins!" };
-    assert!(told.iter().any(|t| t == winner), "the results: {told:?}");
+    // Which side won is the message's argument, which the harness doesn't record
+    // (screens-text-1 ask E7): the score says it below.
+    let _ = red_side;
+    assert!(
+        told.iter()
+            .any(|t| support::is_template(t, &["$winner_name", " wins!"])),
+        "the results: {told:?}"
+    );
     let first_round_red = pts_of(score(&mut server, carrier));
 
     // 3. An edit that changes what `wait 1s` keeps, saved during the results: the
@@ -651,7 +661,7 @@ fn the_round_end_to_end() {
     assert!(
         ada.messages()
             .iter()
-            .any(|m| m.text == "Not enough players. Waiting for more."),
+            .any(|m| support::is_text(&m.text, "Not enough players. Waiting for more.")),
         "{:?}",
         ada.messages()
     );

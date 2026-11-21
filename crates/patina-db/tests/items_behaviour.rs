@@ -918,6 +918,10 @@ fn an_item_offers_a_trait_on_its_stacks_through_its_own_export() {
     );
 }
 
+/// Each `calls.call-on-item` a run made: the holder, the section, the index, the
+/// method and the arguments.
+type ItemCalls = Rc<RefCell<Vec<(i64, i32, i32, i64, Vec<u8>)>>>;
+
 /// R12.5: `item.Glowing?.glow(…)` in an item's code calls the trait's function on
 /// the item's own stack through the host, by the stack's place: `missing` (nothing
 /// on its kind offers it) does nothing. The item's own offer is its own function.
@@ -961,7 +965,7 @@ item Rod: Carried {
         }
         Ok(vec![])
     });
-    let calls: Rc<RefCell<Vec<(i64, i32, i32, i64, Vec<u8>)>>> = Rc::default();
+    let calls: ItemCalls = Rc::default();
     let seen = Rc::clone(&calls);
     h.on("manifold:interop/calls#call-on-item", move |cx, args| {
         seen.borrow_mut().push((

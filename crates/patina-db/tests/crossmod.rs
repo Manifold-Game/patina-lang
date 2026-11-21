@@ -768,7 +768,8 @@ fn o_an_optional_dependencys_names_exist_only_inside_if_mod() {
         &["pumps"],
     );
     assert!(codes_of(&b).contains(&"P0621"), "{:#?}", b.diagnostics);
-    // Inside its block: no P0621; the block can't run yet (P0624).
+    // Inside its block: no P0621, and the block runs when the engine says the mod
+    // loaded (the engine's E2).
     let b = with_optional(
         &backend,
         "component Station {
@@ -791,12 +792,8 @@ fn o_an_optional_dependencys_names_exist_only_inside_if_mod() {
     );
     let codes = codes_of(&b);
     assert!(!codes.contains(&"P0621"), "{:#?}", b.diagnostics);
-    assert_eq!(
-        errors(&b).iter().map(|(c, _)| *c).collect::<Vec<_>>(),
-        ["P0624"],
-        "{:#?}",
-        b.diagnostics
-    );
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    assert!(b.linked.is_some(), "it links");
     // A required dependency's block always runs: a warning, and it builds.
     let b = with_optional(
         &backend,
@@ -833,4 +830,115 @@ fn o_an_optional_dependencys_names_exist_only_inside_if_mod() {
         &["pumps"],
     );
     assert!(codes_of(&b).contains(&"P0622"), "{:#?}", b.diagnostics);
+}
+
+#[test]
+fn t_a_dependencys_trait_is_asked_of_one_entity() {
+    let Some(backend) = backend() else { return };
+    let belts = || vec![belts(&backend, BELTS)];
+    let b = dependent(
+        &backend,
+        "component Freezer {
+    var frozen = 0
+
+    on use(by: Player) {
+        if let f = entity.Freezable? {
+            f.freeze(2s)
+            frozen += 1
+        }
+    }
+}
+",
+        belts(),
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(b.linked.is_some(), "it links");
+    // A component, or a trait only this mod can name, is no trait to ask for.
+    for (text, why) in [
+        ("entity.Conveyor?", "is no trait"),
+        ("entity.Quiet?", "is no trait"),
+    ] {
+        let b = dependent(
+            &backend,
+            &format!(
+                "component Freezer {{\n    var n = 0\n\n    on use(by: Player) {{\n        if let f = {text} {{\n            n = 1\n        }}\n    }}\n}}\n"
+            ),
+            belts(),
+        );
+        assert!(
+            errors(&b)
+                .iter()
+                .any(|(c, m)| *c == "P0229" && m.contains(why)),
+            "{text}: {:#?}",
+            errors(&b)
+        );
+    }
+}
+
+#[test]
+fn e1_a_trait_event_is_heard_from_whatever_offers_it() {
+    // `on Freezable.thawed(thing: Freezable)`: the trait's event, from whatever
+    // offers it in any mod, the thing that raised it handed to the handler; and a
+    // component offering the trait raises it with `emit` [X3; crossmod-1 E1].
+    let Some(backend) = backend() else { return };
+    let belts = || vec![belts(&backend, BELTS)];
+    let b = dependent(
+        &backend,
+        "component Listener {
+    var heard = 0
+
+    on Freezable.thawed(thing: Freezable) {
+        heard += 1
+        thing.freeze(1s)
+    }
+}
+
+component Ice: Freezable {
+    var cold = 0s
+
+    fn freeze(length: time) {
+        cold = length
+        emit thawed
+    }
+}
+",
+        belts(),
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let linked = b.linked.expect("it links");
+    let names: Vec<&str> = linked
+        .pir
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    assert!(
+        names
+            .iter()
+            .any(|n| n.starts_with("patina.dispatch.Listener.trait.")
+                && n.ends_with("::Freezable.thawed")),
+        "the trait's event dispatched: {names:#?}"
+    );
+    assert!(
+        names.contains(&"patina.emit_trait.Ice.thawed"),
+        "the offerer raises the trait's event: {names:#?}"
+    );
+    // The thing is the event's one value, a `Freezable`.
+    for (params, code) in [
+        ("n: int", "P0503"),
+        ("thing: Freezable, more: int", "P0502"),
+    ] {
+        let b = dependent(
+            &backend,
+            &format!(
+                "component Listener {{\n    var heard = 0\n\n    on Freezable.thawed({params}) {{\n        heard += 1\n    }}\n}}\n"
+            ),
+            belts(),
+        );
+        assert!(
+            errors(&b).iter().any(|(c, _)| *c == code),
+            "{params}: {:#?}",
+            errors(&b)
+        );
+    }
 }

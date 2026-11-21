@@ -381,6 +381,7 @@ pub fn export(m: &mut Module, gizmos: &[Gizmo<'_>]) -> Result<Point, String> {
             &gz.layout,
             &|ty| names_asset(ty).then(|| NO_KEY.to_string()),
             (i32c(0), i32c(0)),
+            false,
         );
         codec::rename_calls(&mut decoder.body, codec::SHORT, SHORT);
         m.functions.push(decoder);
@@ -888,9 +889,15 @@ fn apply_fn(
             if !names_asset(s.ty) {
                 continue;
             }
-            if let Err(e) =
-                Glue::store_start(b, m, frame, gz.layout.setting(si).offset, s.ty, &s.init)
-            {
+            if let Err(e) = Glue::store_start(
+                b,
+                m,
+                frame,
+                gz.layout.setting(si).offset,
+                s.ty,
+                &s.init,
+                None,
+            ) {
                 fail.get_or_insert(e);
             }
         }

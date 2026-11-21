@@ -108,6 +108,19 @@ impl Packer for FakePacker {
         Ok(vec![GATE.to_string()])
     }
 
+    fn pack_contract(&self, manifest: &Path) -> Result<Vec<String>, Vec<String>> {
+        let text = String::from_utf8(self.disk.get(manifest).expect("its mod.toml")).unwrap();
+        let id = text
+            .lines()
+            .find_map(|l| l.strip_prefix("id = \""))
+            .and_then(|r| r.split('"').next())
+            .expect("an id")
+            .to_string();
+        let archive = manifest.parent().unwrap().join(format!("{id}.mod"));
+        self.disk.write(&archive, b"packed contract").unwrap();
+        Ok(vec!["cargo-mod: packed contract".to_string()])
+    }
+
     fn name(&self) -> String {
         "fake-cargo-mod".to_string()
     }
@@ -491,4 +504,43 @@ fn the_packers_process_is_asked_as_cargo_runs_it() {
         "{e}"
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// crossmod-1 K, on the engine's E3: a contract mod publishes. It builds no component;
+/// its package holds its surface, and the packer packs it as a mod without code.
+#[test]
+fn a_contract_mod_publishes_its_surface_without_code() {
+    let Some(backend) = backend() else { return };
+    let disk = std::rc::Rc::new(MemDisk::new());
+    disk.put(
+        "mod/mod.toml",
+        "[package]\nid = \"vocab\"\nname = \"vocab\"\ndisplay_name = \"vocab\"\nversion = \"0.1.0\"\n\
+         sdk = \"0.2\"\nside = \"both\"\nkind = \"contract\"\ndata_format = 1\n",
+    );
+    disk.put(
+        "mod/scripts/vocab.pta",
+        "pub trait Pokeable {\n    fn poke()\n}\n\npub enum Heat { cold, warm }\n",
+    );
+    let mut s = review_driver_support::session(&disk, &backend, &[]);
+    let packer = FakePacker::new(&disk, &backend);
+    let p = s.publish(&packer).unwrap();
+    assert_eq!(
+        p.archive.as_deref(),
+        Some(Path::new("mod/vocab.mod")),
+        "{}",
+        p.summary
+    );
+    assert!(p.summary.contains("the contract vocab"), "{}", p.summary);
+    assert!(
+        packer.asked.borrow().is_empty(),
+        "no component was handed over"
+    );
+    assert!(
+        disk.get("mod/vocab.component.wasm").is_none(),
+        "no component"
+    );
+    let surface = String::from_utf8(disk.get("mod/interface.pta").unwrap()).unwrap();
+    assert!(surface.contains("pub trait Pokeable"), "{surface}");
+    let kept = String::from_utf8(disk.get("mod/.patina/interface.pta").unwrap()).unwrap();
+    assert!(kept.starts_with("// version 0.1.0\n"), "{kept}");
 }

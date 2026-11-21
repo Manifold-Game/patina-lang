@@ -315,6 +315,15 @@ fn full_ids(
             .flatten()
             .is_some_and(|t| !roots.contains(&t.as_str()));
         match *ty {
+            // Text in data: the words as written, a message shown so in every
+            // language [C11; screens-text-1].
+            Ty::Text => {
+                let p = b.load(MemTy::I32, l(at), off);
+                let n = b.load(MemTy::I32, l(at), off + 8);
+                let made = b.call_fn(patina_ir::text::PLAIN, vec![l(p), l(n)], &[ValTy::I32; 2]);
+                b.store(MemTy::I32, l(at), off, l(made[0]));
+                b.store(MemTy::I32, l(at), off + 8, l(made[1]));
+            }
             Ty::Str if (name == "id" && !root) || to_record => full(b, at, off),
             Ty::List(item) if *item == Ty::Str && to_record => {
                 each(b, at, off, 16, &|b, row| full(b, row, 0));
@@ -1307,12 +1316,21 @@ impl Glue<'_> {
     /// a flat value), its `id` field the entry's key, and the ids of the records
     /// directly in it, and its `ref`s, made full ([`full_ids`]). A kind the engine
     /// doesn't load fails the run in words [Q2; rung 13].
+    ///
+    /// `kept`: the module keeps the decoded entries between runs (criterion 4's
+    /// C06): while the kind's `revision` is the one they were decoded at, they are
+    /// given again without asking the engine; else they are decoded into memory the
+    /// runs' heaps go around ([`patina_ir::runtime::Kept`]), with the revision, in
+    /// `cell` (the revision, the rows, their count, and whether they are kept).
+    /// Module memory survives between successful runs, and the engine's revision
+    /// changes whenever the kind's entries or schema do.
     pub fn data_all_fn(
         &self,
         m: &mut Module,
         k: usize,
         registry: &str,
         prelude: &patina_sema::HostPrelude,
+        kept: Option<(patina_ir::runtime::Kept, patina_ir::DataId, u32)>,
     ) -> Result<Function, String> {
         let root = &prelude.structs[prelude.data_kinds[k].root as usize];
         let (iface, func) = self.data_fns()?.entries.clone();
@@ -1331,6 +1349,33 @@ impl Glue<'_> {
             vec![],
             vec![ValTy::I32, ValTy::I32],
         );
+        // Kept: given again while the revision holds; else the old ones dropped and
+        // where these start noted.
+        let start = kept.map(|(heap, cell, o)| {
+            let cell = Operand::Data(cell);
+            let rev = b.call_fn(
+                &format!("{}{k}", patina_ir::DATA_REVISION),
+                vec![],
+                &[ValTy::I64],
+            )[0];
+            let was = b.load(MemTy::I64, cell.clone(), o);
+            let same = b.bin64(BinOp::Eq, l(was), l(rev));
+            let held = b.load(MemTy::I32, cell.clone(), o + 16);
+            let hit = b.bin32(BinOp::And, l(same), l(held));
+            b.if_(l(hit), |b| {
+                let rows = b.load(MemTy::I32, cell.clone(), o + 8);
+                let n = b.load(MemTy::I32, cell.clone(), o + 12);
+                b.ret(vec![l(rows), l(n)]);
+            });
+            b.store(MemTy::I32, cell.clone(), o + 16, i32c(0));
+            b.emit(Inst::SetGlobal(heap.lo, i32c(0)));
+            b.emit(Inst::SetGlobal(heap.hi, i32c(0)));
+            let pages = b.set(ValTy::I32, Expr::MemorySize);
+            let end = b.bin32(BinOp::Shl, l(pages), i32c(16));
+            b.emit(Inst::SetGlobal(heap.limit, l(end)));
+            let at = b.set(ValTy::I32, Expr::Op(Operand::Global(patina_ir::HEAP)));
+            (heap, cell, o, rev, at)
+        });
         let d = m.data(registry.as_bytes().to_vec());
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         let args = vec![Operand::Data(d), i32c(registry.len() as i32), l(rp)];
@@ -1387,6 +1432,19 @@ impl Glue<'_> {
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
             b.emit(Inst::Br(0));
         });
+        // Kept, at a revision the engine gave (0 is none): everything this decode
+        // allocated, the engine's answer with it, until the revision moves.
+        if let Some((heap, cell, o, rev, at)) = start {
+            let some = b.bin64(BinOp::Ne, l(rev), patina_ir::build::i64c(0));
+            b.if_(l(some), |b| {
+                b.emit(Inst::SetGlobal(heap.lo, l(at)));
+                b.emit(Inst::SetGlobal(heap.hi, Operand::Global(patina_ir::HEAP)));
+                b.store(MemTy::I64, cell.clone(), o, l(rev));
+                b.store(MemTy::I32, cell.clone(), o + 8, l(base));
+                b.store(MemTy::I32, cell.clone(), o + 12, l(n));
+                b.store(MemTy::I32, cell.clone(), o + 16, i32c(1));
+            });
+        }
         b.ret(vec![l(base), l(n)]);
         Ok(b.finish())
     }

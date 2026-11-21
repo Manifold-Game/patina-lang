@@ -245,3 +245,34 @@ fn x5_if_mod_is_an_if_on_a_dependency() {
     assert_eq!(ifs[1].if_mod(), None);
     assert!(ifs[1].cond().is_some());
 }
+
+/// crossmod-1 T (C2, X3): `entity.Hot?` asks for the thing of a trait on an entity:
+/// the `?` glued to the name is the field's. `x?.y` and `a ?? b` are as they were.
+#[test]
+fn x3_a_trait_asked_of_an_entity() {
+    let p = clean(
+        "component C {
+    var n = 0
+
+    on use() {
+        if let h = entity.Hot? {
+            n = 1
+        }
+        n = entity.count ?? 0
+    }
+}
+",
+    );
+    let asked: Vec<_> = p
+        .tree
+        .descendants()
+        .into_iter()
+        .filter_map(ast::Expr::cast)
+        .filter(|e| matches!(e.kind(), ast::ExprKind::Asked { .. }))
+        .collect();
+    assert_eq!(asked.len(), 1);
+    let ast::ExprKind::Asked { name, .. } = asked[0].kind() else {
+        unreachable!()
+    };
+    assert_eq!(name.map(|t| t.text.as_str()), Some("Hot"));
+}
