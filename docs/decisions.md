@@ -173,8 +173,12 @@ not listed here is still open.
   parameter takes a default (`group named: string = ""`), a value written out, filled in
   at the call in the mod and in a dependent [built 2026-11-20, base-lib-3, below]; so do
   the host's functions, struct fields and enum cases' values.
-- Once a call has three or more labelled arguments, the formatter puts one per line, and
-  labels are dimmed.
+- A call with three or more labelled arguments keeps the form its author wrote, on one
+  line or one argument per line, up to the line width (100 characters of code). Past the
+  width it always goes one per line. Labels are dimmed [decided by the owner,
+  2026-11-21, replacing "the formatter puts one per line"]. The formatter reads one
+  argument per line when any argument or the `)` starts a line (a line break after the
+  `(` included).
 - Calls default sensibly (`play_sound` plays from the entity).
 - Early exit is `if … { return }`. There is no `guard`.
 - The two arrows have one meaning each. `->` points at a type: `fn spend(amount: int) -> bool`.
@@ -269,7 +273,11 @@ not listed here is still open.
   the owner's delegation, 2026-11-13].
 - `match` uses `=>`, `none =>` and `else =>`. Matching on a name narrows it in each arm.
   `match` can produce a value. The formatter aligns arrows, and if any arm needs braces,
-  every arm gets them. `_` only skips a value.
+  every arm gets them. A run of arms aligns its arrows, `else =>` included; an arm much
+  wider than the others starts a new run, so short arms keep their arrows close, as
+  gofmt does [decided by the owner, 2026-11-21]. Two arms in a row whose patterns are
+  both at most 20 characters align; otherwise an arm 2.5 times the run's width, or a
+  2.5th of it, starts a run. `_` only skips a value.
 - Every `match` covers every case, statements included; `else => {}` says the rest do
   nothing, and a quick fix adds missing arms. Values without a fixed set of cases need
   `else`. A match on another mod's enum always needs `else`, so adding a case to a
@@ -2440,8 +2448,9 @@ except where marked]:
   failed stroke is refused with its line. List indexing is built in brush code first, and
   is not built yet elsewhere (P0918). `fn mask` is not built (P0953): Enki's masks stay
   Lua for now.
-- **Gizmos were left out** (P0956) until rung 18, below. The formatter's corpus test
-  lists `hinge_gizmo.pta` under R1, and the example stays as written.
+- **Gizmos were left out** (P0956) until rung 18, below. `hinge_gizmo.pta` stays as
+  written, its five labelled arguments on one line: R1 keeps the author's form within the
+  width (the owner, 2026-11-21), so the formatter's corpus test lists no example.
 
 How rung 18 built these [decided under the owner's delegation, 2026-11-19, except where
 marked]:

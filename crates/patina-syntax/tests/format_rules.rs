@@ -33,7 +33,9 @@ fn same(src: &str) {
     fmt(src, src);
 }
 
-// ---- R1: three or more labelled arguments, one per line ------------------------------
+// ---- R1: three or more labelled arguments, in their author's form --------------------
+// Decided by the owner, 2026-11-21: within the width, on one line or one argument per
+// line as written; past it, one per line.
 
 #[test]
 fn r1_two_labels_stay_on_their_line() {
@@ -41,20 +43,39 @@ fn r1_two_labels_stay_on_their_line() {
 }
 
 #[test]
-fn r1_three_labels_go_one_per_line_with_a_trailing_comma() {
+fn r1_three_labels_on_one_line_stay_there() {
+    same(&in_handler(
+        "pivot.turn(axis, to: target, over: duration, ease: easing)",
+    ));
+    // The owner's `grapple.pta:17`: 92 characters with its indentation.
+    same(&in_handler(
+        "entity.motion.pull(toward: hit.point, speed: speed, until: .released(@game:grapple))",
+    ));
+}
+
+#[test]
+fn r1_one_per_line_stays_with_a_trailing_comma() {
+    // The owner's `hinge.pta:20`.
+    same(&in_handler(
+        "pivot.turn(\n    axis,\n    to: target,\n    over: duration,\n    ease: easing,\n)",
+    ));
     fmt(
-        &in_handler("pivot.turn(axis, to: target, over: duration, ease: easing)"),
+        &in_handler(
+            "pivot.turn(\n    axis,\n    to: target,\n    over: duration,\n    ease: easing\n)",
+        ),
         &in_handler(
             "pivot.turn(\n    axis,\n    to: target,\n    over: duration,\n    ease: easing,\n)",
         ),
     );
 }
 
+/// How the formatter reads the author's form: one argument per line once any argument
+/// or the `)` starts a line of its own, a line break after the `(` included.
 #[test]
-fn r1_a_labelled_first_argument_counts() {
+fn r1_a_line_break_after_the_paren_means_one_per_line() {
     fmt(
-        &in_handler("entity.motion.pull(toward: p, speed: s, until: .released)"),
-        &in_handler("entity.motion.pull(\n    toward: p,\n    speed: s,\n    until: .released,\n)"),
+        &in_handler("f(\n    a: 1, b: 2, c: 3)"),
+        &in_handler("f(\n    a: 1,\n    b: 2,\n    c: 3,\n)"),
     );
 }
 
@@ -64,32 +85,105 @@ fn r1_a_call_half_broken_is_broken_all_the_way() {
         &in_handler("f(a: 1,\n    b: 2, c: 3)"),
         &in_handler("f(\n    a: 1,\n    b: 2,\n    c: 3,\n)"),
     );
+    fmt(
+        &in_handler("f(a: 1, b: 2, c: 3\n)"),
+        &in_handler("f(\n    a: 1,\n    b: 2,\n    c: 3,\n)"),
+    );
+}
+
+/// `f(alpha: x…, beta: 2, gamma: 3)` in a handler, `n` x's: 37 + n characters of code.
+fn wide(n: usize) -> String {
+    format!("f(alpha: {}, beta: 2, gamma: 3)", "x".repeat(n))
 }
 
 #[test]
-fn r1_an_inner_call_breaks_on_its_own() {
+fn r1_past_the_width_goes_one_per_line() {
+    // 100 characters: at the width, it stays.
+    same(&in_handler(&wide(63)));
+    // 101: past it.
     fmt(
-        &in_handler("f(g(a: 1, b: 2, c: 3), x: 4)"),
-        &in_handler("f(g(\n    a: 1,\n    b: 2,\n    c: 3,\n), x: 4)"),
+        &in_handler(&wide(64)),
+        &in_handler(&format!(
+            "f(\n    alpha: {},\n    beta: 2,\n    gamma: 3,\n)",
+            "x".repeat(64)
+        )),
+    );
+}
+
+#[test]
+fn r1_the_comment_ending_a_line_is_no_part_of_its_width() {
+    same(&in_handler(&format!(
+        "{}  // a comment that takes the line well past the width",
+        wide(63)
+    )));
+}
+
+#[test]
+fn r1_fewer_labels_are_never_wrapped() {
+    same(&in_handler(&format!(
+        "f(alpha: {}, beta: 2, 3)",
+        "x".repeat(80)
+    )));
+}
+
+#[test]
+fn r1_the_outermost_call_breaks_first() {
+    // Broken, the outer call leaves the inner one within the width.
+    let long = "y".repeat(40);
+    fmt(
+        &in_handler(&format!(
+            "wrap(first: 1, second: inner(a: 1, b: 2, c: 3), third: {long}, fourth: 4)"
+        )),
+        &in_handler(&format!(
+            "wrap(\n    first: 1,\n    second: inner(a: 1, b: 2, c: 3),\n    third: {long},\n    fourth: 4,\n)"
+        )),
+    );
+    // Still past it on its own line, the inner one breaks too.
+    let longer = "z".repeat(80);
+    fmt(
+        &in_handler(&format!(
+            "wrap(first: 1, second: inner(a: {longer}, b: 2, c: 3), third: 3)"
+        )),
+        &in_handler(&format!(
+            "wrap(\n    first: 1,\n    second: inner(\n        a: {longer},\n        b: 2,\n        c: 3,\n    ),\n    third: 3,\n)"
+        )),
+    );
+}
+
+#[test]
+fn r1_of_two_calls_on_a_line_past_the_width_the_first_breaks() {
+    let long = "w".repeat(30);
+    fmt(
+        &in_handler(&format!(
+            "let n = f(a: {long}, b: 2, c: 3) + g(a: {long}, b: 2, c: 3)"
+        )),
+        &in_handler(&format!(
+            "let n = f(\n    a: {long},\n    b: 2,\n    c: 3,\n) + g(a: {long}, b: 2, c: 3)"
+        )),
     );
 }
 
 #[test]
 fn r1_inside_a_one_line_block_the_block_opens_up() {
     fmt(
-        &in_handler("if ready { f(a: 1, b: 2, c: 3) }"),
-        &in_handler("if ready {\n    f(\n        a: 1,\n        b: 2,\n        c: 3,\n    )\n}"),
+        &in_handler(&format!("if ready {{ {} }}", wide(60))),
+        &in_handler(&format!(
+            "if ready {{\n    f(\n        alpha: {},\n        beta: 2,\n        gamma: 3,\n    )\n}}",
+            "x".repeat(60)
+        )),
     );
 }
 
 #[test]
 fn r1_emit_and_case_values_count_as_calls() {
+    same(&in_handler("emit moved(a, b: 1, c: 2, d: 3)"));
     fmt(
-        &in_handler("emit moved(a, b: 1, c: 2, d: 3)"),
+        &in_handler("emit moved(\n    a, b: 1, c: 2, d: 3)"),
         &in_handler("emit moved(\n    a,\n    b: 1,\n    c: 2,\n    d: 3,\n)"),
     );
+    same(&in_handler("x = .item(i, count: 3, at: p, by: q)"));
     fmt(
-        &in_handler("x = .item(i, count: 3, at: p, by: q)"),
+        &in_handler("x = .item(i,\n    count: 3, at: p, by: q)"),
         &in_handler("x = .item(\n    i,\n    count: 3,\n    at: p,\n    by: q,\n)"),
     );
 }
@@ -113,7 +207,7 @@ fn c2_an_index_is_no_call() {
 #[test]
 fn r1_keeps_the_end_of_line_comment_on_the_last_line() {
     fmt(
-        "component C {\n    let shape = Shape(w: 1, h: 2, d: 3)   // the box's size\n}\n",
+        "component C {\n    let shape = Shape(w: 1,\n        h: 2, d: 3)   // the box's size\n}\n",
         "component C {\n    let shape = Shape(\n        w: 1,\n        h: 2,\n        d: 3,\n    )  // the box's size\n}\n",
     );
 }
@@ -173,6 +267,89 @@ fn c9_wait_first_arms_line_up() {
     fmt(
         &in_handler("let w = wait first {\n    hold() => 2\n    60s => 3\n}"),
         &in_handler("let w = wait first {\n    hold() => 2\n    60s    => 3\n}"),
+    );
+}
+
+// R2's runs, decided by the owner, 2026-11-21: a much wider arm breaks the alignment,
+// as gofmt does. Two arms next to each other both at most 20 wide align; otherwise an
+// arm 2.5 times the run's width (or a 2.5th of it) starts a run.
+
+#[test]
+fn r2_a_much_wider_arm_starts_a_new_run() {
+    // The owner's question: `.wall`, a long `where` arm, then `else => {}`.
+    fmt(
+        &in_handler(
+            "match hit {\n    .wall => stop()\n    .creature(c) where c.Stats.element == Element.stone => hurt(c)\n    else => {}\n}",
+        ),
+        &in_handler(
+            "match hit {\n    .wall => stop()\n    .creature(c) where c.Stats.element == Element.stone => hurt(c)\n    else => {}\n}",
+        ),
+    );
+    // Padding written by hand is taken out.
+    fmt(
+        &in_handler(
+            "match hit {\n    .wall                                               => stop()\n    .creature(c) where c.Stats.element == Element.stone => hurt(c)\n    else                                                => {}\n}",
+        ),
+        &in_handler(
+            "match hit {\n    .wall => stop()\n    .creature(c) where c.Stats.element == Element.stone => hurt(c)\n    else => {}\n}",
+        ),
+    );
+}
+
+#[test]
+fn r2_the_owner_s_where_arms_keep_else_close() {
+    // `tasks.pta`: 43 and 40 wide over `else`.
+    same(&in_handler(
+        "match what {\n    .picked_up(kind, amount) where kind == item => amount\n    else => 0\n}",
+    ));
+    same(&in_handler(
+        "match what {\n    .killed(victim) where victim == creature => 1\n    else => 0\n}",
+    ));
+}
+
+#[test]
+fn r2_arms_after_a_wide_one_align_among_themselves() {
+    fmt(
+        &in_handler(
+            "match x {\n    foe: Critter where foe.Stats.element == Element.stone => 40\n    foe: Critter => 10\n    else => 0\n}",
+        ),
+        &in_handler(
+            "match x {\n    foe: Critter where foe.Stats.element == Element.stone => 40\n    foe: Critter => 10\n    else         => 0\n}",
+        ),
+    );
+}
+
+#[test]
+fn r2_patterns_up_to_twenty_wide_always_align() {
+    // The decided F2 fragment: 19 wide over `none` and `else`.
+    same(&in_handler(
+        "match hit {\n    Player              => a()\n    Entity with Effects => b()\n    none                => c()\n    else                => d()\n}",
+    ));
+    // 20 and 4 align; 21 and 4 (more than 2.5 times) don't.
+    let p20 = format!(".{}", "a".repeat(19));
+    same(&in_handler(&format!(
+        "match x {{\n    {p20} => 1\n    else{} => 0\n}}",
+        " ".repeat(16)
+    )));
+    let p21 = format!(".{}", "a".repeat(20));
+    same(&in_handler(&format!(
+        "match x {{\n    {p21} => 1\n    else => 0\n}}"
+    )));
+}
+
+#[test]
+fn r2_a_wider_arm_within_the_ratio_joins_the_run() {
+    // 30 wide after 22: 1.4 times, one run.
+    let (a, b) = (
+        format!(".{}", "a".repeat(21)),
+        format!(".{}", "b".repeat(29)),
+    );
+    fmt(
+        &in_handler(&format!("match x {{\n    {a} => 1\n    {b} => 2\n}}")),
+        &in_handler(&format!(
+            "match x {{\n    {a}{} => 1\n    {b} => 2\n}}",
+            " ".repeat(8)
+        )),
     );
 }
 
@@ -432,22 +609,14 @@ fn r6_declarations() {
 
 #[test]
 fn r6_patterns() {
-    let arms = [
-        ".too_poor(need)",
-        "kind: Item",
-        ".item(k, count: _) where k == a",
-    ];
-    let w = arms.iter().map(|a| a.len()).max().unwrap();
-    let want: Vec<String> = arms
-        .iter()
-        .zip(1..)
-        .map(|(a, n)| format!("    {a:<w$} => {n}"))
-        .collect();
+    // The `where` arm, 2.5 times the two above it, is a run of its own (R2).
     fmt(
         &in_handler(
             "match x {\n    . too_poor ( need ) => 1\n    kind : Item => 2\n    .item(k , count : _) where k==a => 3\n}",
         ),
-        &in_handler(&format!("match x {{\n{}\n}}", want.join("\n"))),
+        &in_handler(
+            "match x {\n    .too_poor(need) => 1\n    kind: Item      => 2\n    .item(k, count: _) where k == a => 3\n}",
+        ),
     );
 }
 
@@ -563,6 +732,13 @@ fn a_setting_s_tooltip_survives() {
         out.contains("let hill: Zone   // click the hill\n"),
         "{out}"
     );
+    assert!(
+        out.contains("let size = Box(w: 1, h: 2, d: 3)   // how big\n"),
+        "{out}"
+    );
+    // A call R1 breaks one argument per line: the comment follows its `)`.
+    let src = "component C {\n    let size = Box(w: 1,\n        h: 2, d: 3)   // how big\n}\n";
+    let out = format(src).unwrap();
     assert!(out.contains("    )  // how big\n"), "{out}");
 }
 
@@ -635,12 +811,13 @@ fn core1_nested_patterns_are_spaced_like_values() {
 
 #[test]
 fn core1_a_guard_sits_between_the_pattern_and_its_arrow() {
+    // `else`, a fifth of the arms above it, keeps its arrow close (R2's runs).
     fmt(
         &in_handler(
             "match t {\n    .waiting(n) where n>3 => 1\n    .waiting(n)   =>n\n    found:Entity where found.alive => 2\n    else => 0\n}",
         ),
         &in_handler(
-            "match t {\n    .waiting(n) where n > 3         => 1\n    .waiting(n)                     => n\n    found: Entity where found.alive => 2\n    else                            => 0\n}",
+            "match t {\n    .waiting(n) where n > 3         => 1\n    .waiting(n)                     => n\n    found: Entity where found.alive => 2\n    else => 0\n}",
         ),
     );
 }
@@ -733,8 +910,8 @@ fn lists_and_maps_written_out_format() {
 }
 
 /// Rung 18's gizmo as built [E5]: a direction is a leading-dot name (`.up`), and
-/// `handle.arc`'s five labelled arguments go one per line (R1); the example writes
-/// them on one line, which the corpus test lists under R1.
+/// `handle.arc`'s five labelled arguments stay as written, one per line or (as the
+/// example writes them) on one line (R1, the owner's decision of 2026-11-21).
 #[test]
 fn a_gizmos_handle_and_directions_format() {
     same(
@@ -745,12 +922,10 @@ fn a_gizmos_handle_and_directions_format() {
             .join("../../examples/scripts/10-scatter-brush/hinge_gizmo.pta"),
     )
     .unwrap();
-    let got = format(&example).unwrap();
-    assert!(
-        got.contains("        handle.arc(\n            around: at,\n"),
-        "{got}"
-    );
-    assert_eq!(format(&got).unwrap(), got);
+    assert_eq!(format(&example).unwrap(), example);
+    assert!(example.contains(
+        "        handle.arc(around: at, axis: .up, from: 0deg, to: open_angle, radius: 1m)\n"
+    ));
 }
 
 /// blocks-1's names [B1, B3, B6, B7]: a block's events and their values, a block read
@@ -781,7 +956,7 @@ fn a_brains_events_members_and_host_set_format() {
 /// Batch H's names [P5, P6, C5, A7, H6; items-screens-1, reach-1, creatures-1b]: a
 /// screen opened and its close heard, an engine damage, a brain's style set, and client
 /// code's words, colours, camera, particles and requests, spaced as any call, member and
-/// handler are; three labels go one per line (R1).
+/// handler are; three labels written on one line stay there within the width (R1).
 #[test]
 fn screens_damage_styles_and_client_looks_format() {
     fmt(
@@ -790,7 +965,7 @@ fn screens_damage_styles_and_client_looks_format() {
     );
     fmt(
         "client component Hud{\n    on frame {\n        draw.text( \"hi\",at:camera.position,colour:.rgb(255,200 ,0, alpha:0.5),on_top:true )\n        camera.shake( strength:2deg, for:0.5s )\n        entity.play_particles(@m:sparks , at:camera.position+camera.forward*2m)\n        requests.send( Shop.buy,n:1 )\n    }\n}\n",
-        "client component Hud {\n    on frame {\n        draw.text(\n            \"hi\",\n            at: camera.position,\n            colour: .rgb(255, 200, 0, alpha: 0.5),\n            on_top: true,\n        )\n        camera.shake(strength: 2deg, for: 0.5s)\n        entity.play_particles(@m:sparks, at: camera.position + camera.forward * 2m)\n        requests.send(Shop.buy, n: 1)\n    }\n}\n",
+        "client component Hud {\n    on frame {\n        draw.text(\"hi\", at: camera.position, colour: .rgb(255, 200, 0, alpha: 0.5), on_top: true)\n        camera.shake(strength: 2deg, for: 0.5s)\n        entity.play_particles(@m:sparks, at: camera.position + camera.forward * 2m)\n        requests.send(Shop.buy, n: 1)\n    }\n}\n",
     );
 }
 

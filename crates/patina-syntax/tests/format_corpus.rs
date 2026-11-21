@@ -1,6 +1,7 @@
 //! The formatter over every `.pta` in the repository: the owner's examples are already
-//! formatted (but for those the spec lists), and formatting any file twice is
-//! formatting it once.
+//! formatted, every one (R1 and R2 as the owner decided them on 2026-11-21 keep the
+//! calls and arms the examples write), and formatting any file twice is formatting it
+//! once.
 
 use std::path::{Path, PathBuf};
 
@@ -55,17 +56,6 @@ fn first_change(a: &str, b: &str) -> String {
     )
 }
 
-/// The example scripts that break a decided rule, or that this branch's parser can't
-/// read yet (spec "Examples that break a decided rule"). Each changes, or is refused,
-/// for the reason given.
-const LISTED: &[(&str, &str)] = &[
-    ("examples/scripts/08-grapple/grapple.pta", "R1"),
-    ("examples/scripts/08-grapple/grapple_rope.pta", "R1"),
-    ("examples/scripts/11-questbook/tasks.pta", "R2"),
-    // `handle.arc(around:, axis:, from:, to:, radius:)` on one line [rung 16].
-    ("examples/scripts/10-scatter-brush/hinge_gizmo.pta", "R1"),
-];
-
 #[test]
 fn the_owner_s_examples_are_formatted_already() {
     let root = root().canonicalize().unwrap();
@@ -78,19 +68,13 @@ fn the_owner_s_examples_are_formatted_already() {
         n += 1;
         let name = rel(&p);
         let src = std::fs::read_to_string(&p).unwrap();
-        let listed = LISTED.iter().find(|(f, _)| *f == name).map(|(_, why)| *why);
-        match (patina_syntax::format::format(&src), listed) {
-            (Ok(out), None) if out == src => {}
-            (Ok(out), None) => problems.push(format!(
+        match patina_syntax::format::format(&src) {
+            Ok(out) if out == src => {}
+            Ok(out) => problems.push(format!(
                 "{name} would change at {}",
                 first_change(&src, &out)
             )),
-            (Err(e), None) => problems.push(format!("{name}: {e}")),
-            (Ok(out), Some("R1" | "R2")) if out != src => {}
-            (Err(patina_syntax::format::FormatError::Syntax { .. }), Some("parser")) => {}
-            (r, Some(why)) => {
-                problems.push(format!("{name} is listed ({why}) but formats as {r:?}"))
-            }
+            Err(e) => problems.push(format!("{name}: {e}")),
         }
     }
     assert!(n >= 28, "found only {n} example scripts");

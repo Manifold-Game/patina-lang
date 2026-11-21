@@ -357,8 +357,11 @@ reviewed for exceptions is `PROVISIONAL-CALLS.md` in the review folder)
 - [x] A removed quest is retired, not removed (D19); claims read both the player's and the
   party's book (D60a). Built: defects-c `1d09dea` (batch C).
 - [x] The string functions' names (`stdlib/strings`, FL C02).
-- [ ] The formatter's rules R1 (three labels go one per line) and R2 (align `else =>`):
-  open questions, not provisional calls, so still the owner's (`OWNER-QUEUE.md`).
+- [x] The formatter's rules R1 (three labels go one per line) and R2 (align `else =>`):
+  decided by the owner, 2026-11-21. R1: a call with three or more labelled arguments
+  keeps its author's form within the width (100), one per line past it. R2: a run of arms
+  aligns its arrows, `else =>` included, and a much wider arm starts a new run (gofmt's
+  rule, its small width 20). Built: `tools/fmt-r1-r2`; every example script is formatted.
 
 ## 2. Every published engine call is reachable from Patina or left out on purpose
 
@@ -683,7 +686,8 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   need nothing more than the tree now holds.
 - [x] The formatter: `patina fmt [--check]` and `patina_syntax::format::format`,
   `tools/fmt` `02973f7` (3.3 ms per 1,000 lines, idempotent over 155 files), with
-  lang-core-1's syntax, in batch A. The owner's review of rules R1 and R2 is pending.
+  lang-core-1's syntax, in batch A. Rules R1 and R2 as the owner decided them
+  (2026-11-21): `tools/fmt-r1-r2`.
 - [ ] The studio connection. Built: the development session (`patina watch --dev-mod`,
   live reload on native and browser clients), `/scripts problems`, `/scripts hold`,
   `step`, `resume` and `break on` (engine `manifold-engine/src/script_hold.rs`), and

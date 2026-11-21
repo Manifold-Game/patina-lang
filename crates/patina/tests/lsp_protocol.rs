@@ -497,9 +497,9 @@ enum Move {
     }
 
     fn walk(m: Move) -> int => match m {
-        .go(.fast, 3)                           => 1
+        .go(.fast, 3) => 1
         .go(speed: .slow, steps: s) where s > 5 => 2
-        else                                    => 0
+        else => 0
     }
 
     fn counts() {

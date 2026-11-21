@@ -12,6 +12,27 @@ const INDENT: usize = 4;
 /// gap in the owner's examples (`tasks.pta:8`).
 const COMMENT_GAP: usize = 2;
 
+/// R2's runs, after gofmt's rule for aligning a composite literal's keys (go/printer,
+/// `exprList`): two arms next to each other whose patterns are both at most this wide
+/// (in characters) are in one run, whatever their ratio. gofmt says 40; the owner's
+/// examples align patterns up to 19 wide with `else` (the decided F2 fragment) and keep
+/// `else` apart from 40 and 43 wide `where` arms (`tasks.pta`), so 20.
+const RUN_SMALL: usize = 20;
+
+/// R2's runs: an arm whose pattern is this many times as wide as the run's so far
+/// (their geometric mean), or as many times as narrow, starts a new run. gofmt's.
+const RUN_RATIO: f64 = 2.5;
+
+/// The file laid out: its text, and what R1's width needs to know of it.
+pub(crate) struct Printed {
+    pub(crate) text: String,
+    /// Each token's line, by index into [`Self::width`].
+    pub(crate) line_of: Vec<usize>,
+    /// Each line's width of code: its indentation and its code, in characters, without
+    /// the comment that ends it.
+    pub(crate) width: Vec<usize>,
+}
+
 struct Line {
     indent: usize,
     text: String,
@@ -43,8 +64,9 @@ struct Frame {
     continued: bool,
 }
 
-pub(crate) fn print(f: &Flat, src: &str) -> String {
+pub(crate) fn print(f: &Flat, src: &str) -> Printed {
     let mut lines: Vec<Line> = Vec::new();
+    let mut line_of: Vec<usize> = Vec::with_capacity(f.toks.len());
     let mut frames = vec![Frame {
         open_indent: 0,
         content: 0,
@@ -74,6 +96,7 @@ pub(crate) fn print(f: &Flat, src: &str) -> String {
                 arrow: None,
             });
         }
+        line_of.push(lines.len() - 1);
         let line = lines.last_mut().expect("a line");
         if let Some(p) = prev
             && !line.text.is_empty()
@@ -107,6 +130,13 @@ pub(crate) fn print(f: &Flat, src: &str) -> String {
     let after_open = f.toks.is_empty();
     gap_lines(&mut lines, &f.tail.lines, 0, after_open, true);
     align_arrows(&mut lines);
+    let width = lines
+        .iter()
+        .map(|l| match l.text.is_empty() {
+            true => 0,
+            false => l.indent + l.text.chars().count(),
+        })
+        .collect();
     place_comments(f, src, &mut lines);
     let newline = if f.crlf { "\r\n" } else { "\n" };
     let mut out = String::new();
@@ -120,7 +150,11 @@ pub(crate) fn print(f: &Flat, src: &str) -> String {
         }
         out.push_str(newline);
     }
-    out
+    Printed {
+        text: out,
+        line_of,
+        width,
+    }
 }
 
 /// The blank and comment lines before a line of code (R7): at most one blank line in a
@@ -205,29 +239,78 @@ fn spaced(f: &Flat, a: &Tok, b: &Tok) -> bool {
     true
 }
 
-/// R2: the arms of one `match` (or `wait first`) that start their lines put their
-/// `=>` in one column, one space after the longest pattern.
+/// R2: the arms of one `match` (or `wait first`) that start their lines, in runs
+/// ([`runs`]): each run puts its `=>` in one column, one space after its longest
+/// pattern. An arm much wider than the arms before it starts a new run, and so do the
+/// arms after it, so short arms and `else =>` keep their arrows close (decided by the
+/// owner, 2026-11-21).
 fn align_arrows(lines: &mut [Line]) {
-    let mut widest: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    for line in lines.iter() {
-        if let Some((table, at)) = line.arrow {
-            let w = widest.entry(table).or_default();
-            *w = (*w).max(line.indent + at);
+    // Each table's arms, in order, by line.
+    let mut tables: Vec<(usize, Vec<usize>)> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let Some((table, _)) = line.arrow else {
+            continue;
+        };
+        match tables.iter_mut().find(|(t, _)| *t == table) {
+            Some((_, arms)) => arms.push(i),
+            None => tables.push((table, vec![i])),
         }
     }
-    for line in lines.iter_mut() {
-        if let Some((table, at)) = line.arrow {
-            let pad = widest[&table] - (line.indent + at);
-            if pad > 0 {
-                let byte = line
-                    .text
-                    .char_indices()
-                    .nth(at)
-                    .map_or(line.text.len(), |(b, _)| b);
-                line.text.insert_str(byte, &" ".repeat(pad));
+    let at = |l: &Line| l.arrow.map_or(0, |(_, at)| at);
+    for (_, arms) in tables {
+        let widths: Vec<usize> = arms.iter().map(|&i| at(&lines[i])).collect();
+        for run in runs(&widths) {
+            let run = &arms[run];
+            let widest = run
+                .iter()
+                .map(|&i| lines[i].indent + at(&lines[i]))
+                .max()
+                .unwrap_or(0);
+            for &i in run {
+                let line = &mut lines[i];
+                let at = at(line);
+                let pad = widest - (line.indent + at);
+                if pad > 0 {
+                    let byte = line
+                        .text
+                        .char_indices()
+                        .nth(at)
+                        .map_or(line.text.len(), |(b, _)| b);
+                    line.text.insert_str(byte, &" ".repeat(pad));
+                }
             }
         }
     }
+}
+
+/// R2: a table's arms split into runs by their patterns' widths, in order, as gofmt
+/// splits a composite literal's keys: an arm joins the run above it when it and the arm
+/// before it are both at most [`RUN_SMALL`] wide, or when its width is within
+/// [`RUN_RATIO`] times the run's (the geometric mean of its arms'), either way.
+/// Otherwise it starts a run of its own. Blank lines and comments between arms don't
+/// split a run (C12).
+pub(crate) fn runs(widths: &[usize]) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    // The sum of the logarithms of the run's widths so far.
+    let mut ln_sum = 0.0f64;
+    for (k, &w) in widths.iter().enumerate() {
+        let size = w.max(1) as f64;
+        if k > start && (widths[k - 1] > RUN_SMALL || w > RUN_SMALL) {
+            let mean = (ln_sum / (k - start) as f64).exp();
+            let ratio = size / mean;
+            if ratio >= RUN_RATIO || ratio * RUN_RATIO <= 1.0 {
+                out.push(start..k);
+                start = k;
+                ln_sum = 0.0;
+            }
+        }
+        ln_sum += size.ln();
+    }
+    if start < widths.len() {
+        out.push(start..widths.len());
+    }
+    out
 }
 
 /// R5 and C3: each end-of-line comment keeps its column; comments on neighbouring
