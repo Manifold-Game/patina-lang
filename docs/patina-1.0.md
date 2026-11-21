@@ -507,10 +507,15 @@ says "no compiler exists yet": every speed figure on it is a projection.
   "Iteration"). The engine has no Winch configuration.
 - [ ] A run's wall time read at all: the cost ledger's `measured_us` is never set, so costs
   are fuel only (FL D42, T04).
-- [ ] The known cost items fixed or accepted: maps decoded whole and searched in order
-  (FL C04; a map of more than 8 entries keeps an index since perf-opt-1 `dcd399e`), item settings decoded on every read (C05), quest chapters decoded on every run
-  (C06), client runs reading every part (C07), the byte and fuel polish list (C08), and the
-  engine's 16 cost items.
+- [x] The known cost items fixed or accepted ([performance.md](performance.md), "Criterion
+  4's cost items"; `perf/cost-items`): quest chapters kept per `revision` (C06, a
+  `happened` run −51 to −61%); an item setting's key fetched when it is read (C05, the
+  magpie's target call −23%); a client run loading what its body reads (C07, a further rope
+  −25%); the write-back's compare eight bytes at a time (C04: a map's index since
+  perf-opt-1 `dcd399e`; decoding whole accepted until the engine's E33); C08's loop item
+  fixed and the rest accepted with numbers. The engine's 16 cost items (E32–E47) are all
+  engine-side, asked in `specs/criterion-4-engine-asks.md`. Item values keeping their ids
+  through compares (C05's end state) stays on the later list.
 - [ ] Cross-mod calls: 1.1 µs native and 2.35 µs Patina to Patina are measured
   (`docs/slice-8-costs.md`); the browser's 0.5-2 µs is a projection.
 - [ ] performance-goals.md rewritten with the measured numbers.

@@ -352,6 +352,71 @@ call less the loop alone); a few of those differences rose by 1 to 9 fuel becaus
 loop alone fell further, while both runs fell. No gate rose: each was re-set at the
 lower of its pin and the batch's measure.
 
+## Criterion 4's cost items (2026-11-21)
+
+The costs the earlier rungs measured and left for later (FINAL-LIST C04–C08,
+`docs/patina-1.0.md` section 4), each fixed or accepted on `perf/cost-items`
+(spec `cost-items.md` in the review notes), measured with the release gates on the
+same laptop (CPUs 0–3, the lease alone) against engine `cf51a64ea5`, before
+(`d0f4149`) and after:
+
+| Run (release gate) | Before | After | |
+|---|---:|---:|---:|
+| questbook: a `happened` run, 1 open quest | 5,649 | 2,793 | −51% |
+| questbook: a `happened` run, 5 open quests of 2 tasks | 33,066 | 12,825 | −61% |
+| questbook: a run that completes a quest | 28,929 | 12,147 | −58% |
+| questbook: a `counts` call and its guard | 1,226 | 439 | −64% |
+| questbook: a claim, two rewards | 13,043 | 9,975 | −24% |
+| questbook: 100 players, the mod's fuel over the window | 92.45M | 44.17M | −52% |
+| questbook: 1,000 players, the same | 923.6M | 440.8M | −52% |
+| magpie: a target call (`nest`, a setting's entity) | 2,484 | 1,913 | −23% |
+| magpie: a score call, the favourite | 3,374 | 2,203 | −35% |
+| magpie: a score call, a dull drop | 2,944 | 2,797 | −5% |
+| magpie: a task's start / resume / stop, `on given` | 4,376 / 4,731 / 3,726 / 3,039 | 3,805 / 4,122 / 3,155 / 2,469 | −13 to −19% |
+| rope: an entity walked with an empty `on frame` | 771 | 239 | −69% |
+| rope: a further rope | 1,177 | 879 | −25% |
+| crops: a catch-up's block system around its handler (992) | about 2,490 | about 1,360 | −45% |
+| crops: the growth tick at 1,000 / 100,000 blooms, a tick | 231 / 10,255 | 172 / 9,209 | −26% / −10% |
+| auction: a run reading one key of a grown map of 1,000 / 65,536 | 254,930 / 22.54M | 144,954 / 11.85M | −43% / −47% |
+
+- **Quest chapters decoded on every run (C06): fixed.** A mod that reads one kind of
+  data keeps its decoded entries between runs: the first run at a `revision` decodes
+  them into a region of memory that every later call's heap goes around, and later
+  runs, and later reads in the same run, give that list without asking the engine
+  until a data edit moves the revision. The revision is the engine's own ("a guest that
+  caches decoded entries compares it"); module memory survives between successful
+  runs. A mod that reads two or more kinds decodes them every run.
+- **Item settings decoded on every read (C05): fixed for settings.** An asset setting
+  (an item, a sound, an effect, a list of them, an optional one) is kept as its dense id
+  until code reads it, and turned into its key then, once for the run; the key's answer
+  goes in the module's one answer area, not the run's heap. A run that reads other
+  settings pays nothing for it. Not built: item values keeping their ids through a
+  comparison (`drop.kind == favourite` still compares two keys); the dull-drop score is
+  why the magpie's idle figures move little.
+- **A client run reading every part (C07): fixed.** A client run loads the parts its
+  body reads (its access summary, as a server run's) and writes its vars back only when
+  it changes one.
+- **Maps decoded whole and searched in order (C04): the compare fixed; whole decoding
+  accepted.** The write-back compares a part's bytes with the bytes it started from to
+  see whether it changed; that compare, and every text `==`, goes eight bytes at a
+  time, then four, then one by one. Since perf-opt-1 a map of 8 or more entries has an
+  index. What is left is O(entries): a run that reads a map decodes it all (141 fuel an
+  entry for an int map), and a run that writes one encodes it all; both wait on the
+  engine writing and syncing a map per entry (E33). A sell at 250 listings is 194,564
+  or 197,087 fuel by the boot (a seller's lasting id takes nine or ten bytes in each
+  row), the same before and after.
+- **The polish list (C08).** A negative number in a `for` loop's list (`-1`) is a
+  literal, not a slot; two write-back passes per call on another entity were already
+  gone (a call's guard says whether its code can come back to the caller's frames);
+  the catch-up system's cost around its handler is the compare above's. Accepted as
+  bytes, not fuel: one refusal table, one settle routine and one property helper per
+  module, a further map write (288 bytes), a further request handler (493), `now()`
+  (239). A frame cache and words out of the module wait on the owner's "not now" and
+  "later". brush-strata's 3.1% is Enki's SDK.
+- **Bytes.** The compare is 83 bytes in every mod; keeping asset settings as ids 72 to
+  167 in a mod with one; keeping a kind of data 398 in the questbook; a client run's
+  narrower load 65 fewer in the grapple's rope mod.
+
 ## Not measured, and what this doesn't say
 
 - **One machine.** The browser host (V8, the same bytes) and the Windows desktop
