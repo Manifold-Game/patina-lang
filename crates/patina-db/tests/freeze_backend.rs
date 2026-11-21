@@ -1923,9 +1923,11 @@ fn what_a_mods_bytes_are() {
     // D09 (27,843 and 20,496 before): as the nova, every part a draft of 1, 120 bytes,
     // the same shipped.
     // perf/cost-items (27,963 and 20,616 before): the compare as the nova's (C04), 83.
+    // Engine bulk-16 (28,046 and 20,699 before): the declarations' `item_scopes`, as
+    // the nova's, one byte.
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (28_046, 20_699),
+        (28_047, 20_700),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

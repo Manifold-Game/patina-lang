@@ -4,8 +4,9 @@ What this compiler and this engine do not do yet, where a creator would expect t
 to, and what a script meets at the engine's limits. As of patina-lang batch M
 (2026-11-21: on batch L's `6ca688d`, with criterion 4's cost items, its hot-reload gates
 and measures, and screens-text-1's block screens and text for each reader), against the
-engine's slice on bulk-16 (`e4bd64faca`) and the base library at `7141be0` (base-lib-3's
-`c9614c4` with base-items' component rebuilt by batch L's compiler).
+engine's slice on bulk-16 (`e4bd64faca`) and the base library at `09117a2` (base-lib-3's
+`c9614c4` with its four code packs' components rebuilt by this compiler for bulk-16, whose
+declarations changed in place: a component built before bulk-16 is refused at boot).
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice

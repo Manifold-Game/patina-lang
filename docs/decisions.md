@@ -2183,7 +2183,10 @@ asks E1-E6 in the crossmod-1 engine asks]:
   its error's value, so the host undoes that call alone and the caller handles it as its
   own mod's (`?? return`, `match`, `try`); its error must cross. What it fails with is
   part of the function's signature, so a provider built before F is refused at load until
-  rebuilt: base-items' `CoinPurse.withdraw` was (base `7141be0`, batch L).
+  rebuilt: base-items' `CoinPurse.withdraw` was (base `7141be0`, batch L). A component
+  built before the engine's bulk-16 is refused at boot too, since bulk-16 changed the
+  declarations in place (`item_scopes`): base `09117a2` rebuilds the four code packs
+  (batch M).
 - **A failing trait function on a thing** (T) crosses as F's failure does, and a
   component may offer one (P0439 narrowed to block types, whose cell export has no
   failure to answer). The failing host call is its own function, emitted only by a mod
