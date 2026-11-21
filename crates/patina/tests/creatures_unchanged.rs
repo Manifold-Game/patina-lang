@@ -203,5 +203,9 @@ const MAIN: [(&str, (usize, usize)); 7] = [
 /// - the e2e's three test-only blocks: the tally (ticks, E4), the piñata (`Loot.roll`,
 ///   E2) and the keeper with its needed `Counter` (E3b).
 ///
+/// The gate is that, plus 10%; its re-set is the orchestrator's. world-fill
+/// (2026-11-20, engine merge-bulk `39fc9853c4`) grew the crops to 73,947 / 61,700
+/// (+16,363 / +14,315 shipped): its test-only mason waits for a fill, which brings
+/// the task runtime, the event waits and the fill's glue into a mod that had none.
 /// The gate is that, plus 10%; its re-set is the orchestrator's.
-const GATED: [(&str, (usize, usize)); 1] = [("patina-crops", (63_342, 52_123))];
+const GATED: [(&str, (usize, usize)); 1] = [("patina-crops", (81_341, 67_870))];
