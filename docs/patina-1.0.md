@@ -26,7 +26,9 @@ creatures-1b, reach-1, items-screens-1 and base-lib-1's compiler side, against t
 criterion 2 from reach-1's test, and marked its own calls PROVISIONAL again in
 decisions.md for the owner. Batch I (`batch/2026-11-20i`: base-lib-2's compiler side and
 base's code packs end to end, against the engine's bulk-11 `654aa0764a`, which keys a code
-module's components in its namespace (E7), and base `31c15ad`) did the same.
+module's components in its namespace (E7), and base `31c15ad`) did the same. Batch J
+(`batch/2026-11-20j`: lang-core-4, blocks-1b and criterion-5, against bulk-12) did the
+same; the sketchbook IDs' count is lang-core-4's, not recounted for blocks-1b.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -40,14 +42,14 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
 | 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 6 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
-| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 112 of 153 members reached (73%), 22 left out, 19 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; all 3 resources read (batch I, bulk-11) | the waiting names: blocks-1's new members (`Loot.roll`, a block's `needs`), team changes (engine asks reach-1 E1, E2), O8's worlds, item behaviour |
+| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 115 of 157 members reached (73%), 23 left out, 19 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; 3 of 5 resources read, 2 waiting (batch J, bulk-12) | the waiting names: what bulk-12 added (`entity.input`, Local actions' states, `player.teams`, `wait world.fill`), team changes, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch: `CoinPurse` and `Coins` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (base-logic), `Health` (base-vitals), `Scoreboard` (base-teams); each used by a game in an e2e on E7 (batch I), Health's waiting on its pack's `gameplay.damage` permission; 7 of 12 example folders still build on 12 stand-in scripts and 3 prelude stand-ins | the stand-ins retired for what base now has; Effects, Sides, the team kinds, the motions, mail, Zone |
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H) | completion in data files; the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
-| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (331 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
+| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (337 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
 
-The checklist below holds 150 items: 69 done, 81 not (42 of them under criterion 1).
+The checklist below holds 150 items: 80 done, 70 not (34 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -157,12 +159,13 @@ delegation") aren't in the 91.
 - [ ] Client code beyond drawing: `requests.send`, `me.open_screen`, Local actions,
   sounds, local effects, camera shake, HUD values, `draw.text`, colours and widths (P6,
   dec:1148-1155, 1185-1188). FL C22, lim:316-346. items-screens-1 `117214e`, `6301c67`
-  (batch H): all but Local actions and HUD values, which wait for the engine
-  (items-screens-1 asks E2, E1); `requests.send` is checked on a scripted host, not end
-  to end (E4).
+  (batch H): all but Local actions and HUD values, which the engine has since bulk-12
+  (items-screens-1 asks E2, E1) and the compiler doesn't read or set yet; `requests.send`
+  is checked on a scripted host, and the test harness sends client requests since bulk-12
+  (E4), not yet tried.
 - [ ] `entity.input.held(…)` and `entity.input.value(…)`, and a server `on release`'s
   `held` (P1, dec:1103-1109, 1248-1249). items-screens-1 `117214e` (batch H): a server
-  release's `held`; `entity.input` waits for the engine (ask E3).
+  release's `held`; `entity.input` is in the engine since bulk-12 (ask E3), not bound.
 - [x] `world.trace(from:, to:)` (P5, dec:1145-1146). Only `Aim.trace` is bound
   (prelude:162). items-screens-1 `117214e` (batch H): `world.trace(from:, to:, hits:)`.
 - [ ] Item behaviour: `item Name { }`, per-stack vars, `on equipped`, `Carried`,
@@ -175,10 +178,14 @@ delegation") aren't in the 91.
   `117214e` (batch H): the mod's glue says a dropped request in its script log.
 
 **Blocks**
-- [ ] A block's states look different: per-state models, light and drops (B2,
-  dec:854-863). Engine E14 (blocks-1 ask E6; no compiler work).
-- [ ] Block timers counted in ticks (`20t`); an interval felt when its setting changes
-  (B4, dec:905-911). Engine E10 (blocks-1 asks E4, E5).
+- [x] A block's states look different: per-state models, light and drops (B2,
+  dec:854-863). Engine E14 (blocks-1 ask E6; no compiler work). The engine's bulk-12
+  (blocks asks 2: E6.1 `0dd75f2a11`, E6.2 `de7d69d8ea`, E6.3 `aff25a6ee1`): block RON
+  the compiler doesn't read (batch J).
+- [x] Block timers counted in ticks (`20t`); an interval felt when its setting changes
+  (B4, dec:905-911). Engine E10 (blocks-1 asks E4, E5). blocks-1b `f67719b` (batch J):
+  ticks in a block timer's interval; an interval that is a setting, or one times or over
+  a number, followed; another use warned (P0446).
 - [x] A failed block run undone alone and said once with a count (dec:912-916). blocks-1
   `70c1b1b` (batch F), on the engine's D06 `handled-parts`: each cell of a timer's or
   catch-up's record runs alone, and the feed says a repeat once with a count.
@@ -187,13 +194,14 @@ delegation") aren't in the 91.
   or a dependency's (decided 2026-11-20).
 - [ ] `world.can_edit`, `world.break_block`, `wait world.fill` (B6, dec:945-951).
   blocks-1 `0c9319b` (batch F): `world.can_edit` and `world.break_block`. `wait
-  world.fill` waits on the engine (blocks-1 ask E1).
-- [ ] `Loot.roll` and `world.drop` (B7, dec:972-979). blocks-1 `0c9319b` (batch F):
-  `world.drop`. `Loot.roll` waits on the engine (blocks-1 ask E2).
-- [ ] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
+  world.fill`: the engine's half is in bulk-12 (blocks-1 ask E1, `world_fill`); the
+  compiler's isn't built (batch J's report).
+- [x] `Loot.roll` and `world.drop` (B7, dec:972-979). blocks-1 `0c9319b` (batch F):
+  `world.drop`. blocks-1b `f67719b` (batch J): `Loot.roll(@table)` as a `for` loop's list.
+- [x] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
   dec:883-889). FL C23. blocks-1 `70c1b1b` (batch F): the three events, by `by:` the
-  player who did it (decided 2026-11-20). `needs` on a block waits on the engine (blocks-1 ask
-  E3).
+  player who did it (decided 2026-11-20). blocks-1b `f67719b` (batch J): `needs` on a
+  block, kept on its cell (E3b); items held in one wait on the engine (E3(c)).
 
 **Creatures**
 - [x] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
@@ -295,10 +303,12 @@ reviewed for exceptions is `PROVISIONAL-CALLS.md` in the review folder)
 ## 2. Every published engine call is reachable from Patina or left out on purpose
 
 The engine's published surface is `host.json` (`crates/manifold-wasm-abi/wit/host.json` at
-the `engine` link, contract 0.2.0): at bulk-11 `654aa0764a`, 14 kinds with 153 members
+the `engine` link, contract 0.2.0): at bulk-12 `481ab72efe`, 14 kinds with 157 members
 (`Events.handled_parts` came with D06, `Brain.style` and `set_style` with creatures-1's
 E1, `Amount.roll_loot` and `World.component_at`, `set_component`, `remove_component` with
-blocks-1's E2 and E3(b)) and 55 events, and 3 client resources. Every one
+blocks-1's E2 and E3(b), `Entity.input_held`, `input_value`, `Player.teams_of_kind` and
+`World.fill` with bulk-12) and 55 events, and 5 client resources (`action_catalog` and
+`action_states` with bulk-12). Every one
 is now in exactly one place ([host-api.md](host-api.md), "Every host name, reached or
 not"), and `crates/patina-db/tests/host_reach.rs` fails on one that isn't, so a new engine
 call can't go unnoticed (reach-1, batch G):
@@ -311,37 +321,38 @@ call can't go unnoticed (reach-1, batch G):
   builds it is named;
 - **left out**: on purpose, with why.
 
-Counted by the test at batch I (bulk-11 `654aa0764a`; batch H counted 149 members on the
-slice, before blocks-1's four new members and base-lib-2's `Vitals` events):
+Counted by the test at batch J (bulk-12 `481ab72efe`; batch I counted 153 members and 3
+resources on bulk-11):
 
 | Kind | Members | Bound | Reached | Waits | Left out | Events | Bound | Reached | Waits | Left out |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Amount | 14 | 0 | 12 | 1 | 1 | 0 | | | | |
+| Amount | 14 | 0 | 13 | 0 | 1 | 0 | | | | |
 | Block | 10 | 0 | 7 | 0 | 3 | 10 | 5 | 4 | 0 | 1 |
 | Brain | 16 | 8 | 6 | 0 | 2 | 0 | | | | |
 | Client | 6 | 1 | 4 | 1 | 0 | 0 | | | | |
 | Data | 3 | 0 | 2 | 0 | 1 | 0 | | | | |
 | Diagnostics | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
-| Entity | 35 | 9 | 19 | 0 | 7 | 27 | 13 | 5 | 4 | 5 |
+| Entity | 37 | 9 | 19 | 2 | 7 | 27 | 13 | 5 | 4 | 5 |
 | Events | 4 | 0 | 3 | 0 | 1 | 0 | | | | |
 | Inventory | 4 | 1 | 3 | 0 | 0 | 0 | | | | |
-| Player | 7 | 3 | 2 | 1 | 1 | 0 | | | | |
+| Player | 8 | 3 | 2 | 2 | 1 | 0 | | | | |
 | Reaction | 8 | 2 | 2 | 2 | 2 | 0 | | | | |
 | Screen | 6 | 0 | 6 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
 | Team | 5 | 0 | 1 | 4 | 0 | 4 | 2 | 0 | 0 | 2 |
-| World | 30 | 1 | 15 | 10 | 4 | 12 | 5 | 0 | 4 | 3 |
-| **Total** | **153** | **25** | **87** | **19** | **22** | **55** | **25** | **11** | **8** | **11** |
+| World | 31 | 1 | 17 | 8 | 5 | 12 | 5 | 0 | 4 | 3 |
+| **Total** | **157** | **25** | **90** | **19** | **23** | **55** | **25** | **11** | **8** | **11** |
 
-The resources: `frame_clock`, `local_player` and `camera_view` are all read by client
-code. So 112 of 153 members (73%) and 36 of 55 events (65%) are reached, and the 27 names
-that wait are the criterion's remaining work: `Amount.roll_loot` and
-`World.component_at`, `set_component`, `remove_component` (blocks-1's `Loot.roll` and a
-block's `needs`, in the engine since bulk-11), Team changes and `player.teams` (M6: engine
-asks reach-1 E1, E2), worlds opened at runtime (O8), `Reaction.has_tag`/`set_tag` (P3, no
-decided spelling), `Client.stop_cue` (no decided form), a hit's region (`hit_region`),
-item behaviour (`equipped`, `unequipped`: O6) and a creature's `on catch_up`
-(`lod_changed`: H7). `Entity.died`, `damaged` and `healed` are bound since base-lib-2,
-through `Vitals`.
+The resources: `frame_clock`, `local_player` and `camera_view` are read by client code;
+`action_catalog` and `action_states` wait. So 115 of 157 members (73%), 36 of 55 events
+(65%) and 3 of 5 resources are reached, and the 29 names that wait are the criterion's
+remaining work: what bulk-12 added for the compiler to bind (`Entity.input_held`,
+`input_value` and Local actions' states: items-screens-1's E2, E3; `Player.teams_of_kind`
+and the team changes: reach-1's E1, E2; `World.fill`: blocks-1's E1), worlds opened at
+runtime (O8), `Reaction.has_tag`/`set_tag` (P3, no decided spelling), `Client.stop_cue`
+(no decided form), a hit's region (`hit_region`), item behaviour (`equipped`,
+`unequipped`: O6) and a creature's `on catch_up` (`lod_changed`: H7). blocks-1b reaches
+`Amount.roll_loot`, `World.component_at` and `set_component`, and leaves out
+`remove_component`.
 
 **Keeping it true**
 - [x] A written left-out list: each member and event not reached, with why.
@@ -388,8 +399,8 @@ through `Vitals`.
   `settings_changed` is handled (lang-core-3, batch E); `equipped` and `unequipped` wait
   for item behaviour (O6).
 - [ ] `Team.create`, `join`, `leave`, `disband` and `player.teams(Party)` (M6,
-  dec:384-394): engine asks reach-1 E1 (a run reads its own team changes back) and E2 (a
-  player's teams of one kind).
+  dec:384-394): the engine's reach-1 asks E1 (a run reads its own team changes back) and
+  E2 (a player's teams of one kind) are in bulk-12; the compiler doesn't bind them yet.
 - [ ] `Reaction.has_tag`, `set_tag`: predicted code may change tags on its own body (P3,
   dec:1261-1262), but no decision spells setting one.
 
