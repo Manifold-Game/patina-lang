@@ -314,6 +314,9 @@ structs, components and blocks offer. All three are declared in [Items](items.md
   whose struct isn't known where it is passed (a field's) is found by its struct's name
   instead. A trait no struct offers is a thing there. Another mod can't call such a
   function.
+- A trait value that structs offer is its struct's name in a `string` (`"{shape}"` is
+  `"Square"`), and `shape.names` is its struct's names, today's first, then the ones it
+  had before (a struct's `was`, [Saved state](components-and-data.md#saved-state-across-versions)).
 
 ```patina
 enum Phase { waiting, playing, done }
