@@ -811,35 +811,38 @@ fn a_gift_befriends() {
     r.no_problems();
 }
 
+/// A gift's lift needs `item.edit` (`beak.take()`). Since the build checks a mod's
+/// `[permissions] uses` against its calls (criterion-5, P0445), a magpie whose `mod.toml`
+/// doesn't list it isn't built: the error is at the take, and names the node. (Before, it
+/// was built, and the engine refused the lift when the creature was given something; the
+/// engine's refusal is its own tests'.)
 #[test]
 fn a_gift_needs_item_edit() {
     support::home();
-    let mut r = rig_with(|dir| {
-        let toml = dir.join("mod.toml");
-        let text = std::fs::read_to_string(&toml).unwrap();
-        let without = text.replace("uses = [\"item.edit\", ", "uses = [");
-        assert_ne!(without, text);
-        std::fs::write(toml, without).unwrap();
-    });
-    let (magpie, nest) = r.place(v(2.0, 0.0), v(2.0, 6.0));
-    let (ada, peer) = (r.ada.body, r.ada.peer);
-    r.step(20);
-    r.hold("ada", ada, COIN, 1);
-    r.give(ada, peer, magpie);
-    let problems = support::notices(&mut r.server);
-    eprintln!("without item.edit: {problems:#?}");
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(MAGPIE);
+    copy_sources(MAGPIE, &dir);
+    model(&dir);
+    let toml = dir.join("mod.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    let without = text.replace("uses = [\"item.edit\", ", "uses = [");
+    assert_ne!(without, text);
+    std::fs::write(toml, without).unwrap();
+    let errors = Session::open(&dir, &[])
+        .build()
+        .err()
+        .expect("a magpie without `item.edit` isn't built");
+    let script = std::fs::read_to_string(dir.join("scripts/magpie.pta")).unwrap();
+    let line = support::line_of(&script, "beak.take()");
     assert!(
-        problems
+        errors
             .iter()
-            .any(|p| p.contains("the mod may not take what the creature was given: item.edit")),
-        "the lift is refused, naming `item.edit`: {problems:#?}"
+            .any(|e| e.starts_with(&format!("scripts/magpie.pta:{line}:"))
+                && e.contains("P0445")
+                && e.contains("item.edit")),
+        "{errors:#?}"
     );
-    assert_eq!(r.holds(magpie, COIN), 1, "the coin stays in its crop");
-    assert_eq!(r.holds(nest, COIN), 0);
-    assert_eq!(r.log(magpie)[2], 0, "nothing heard");
-    assert_eq!(r.memory(magpie, FRIEND), None, "nobody remembered");
 }
-
 #[test]
 fn never_from_a_friend() {
     support::home();
