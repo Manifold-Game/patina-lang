@@ -37,6 +37,9 @@ GATES=(
     "C02|--test probes_server|the_cost_of_each_string_operation"
     # Needs the `enki` link (Enki's checkout) beside `engine`.
     "16|--test brushes_load|"
+    # Hot reload of the largest example (criterion 4): a save to live code, native
+    # (the questbook).
+    "crit4|--test reload_load|"
     # Print only (criterion 4): what compiling each example costs (Cranelift, the
     # engine's configuration; bench/compile-tiers adds Winch).
     "crit4|--test compile_tiers|"

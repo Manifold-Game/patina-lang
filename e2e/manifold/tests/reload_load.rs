@@ -1,0 +1,213 @@
+//! Hot reload as a release gate (criterion 4 of `docs/patina-1.0.md`), native: a save
+//! of the largest example, the questbook (`examples/scripts/11-questbook`: 467 lines
+//! in five scripts, 71,676 bytes shipped), reaches live code in a running development
+//! session (the questbook's rig, one player in it). Each save is timed by its parts:
+//!
+//! - **build**: the compiler's build of the save, as `patina watch` builds one (the
+//!   driver's session over the folder, which reads every input again and writes the
+//!   component);
+//! - **seen**: how long the engine's code watch took to see the written component.
+//!   It looks every 500 ms (`manifold_server::code_watch::POLL`), so this is 0 to
+//!   500 ms whatever the code: printed and bounded, never held to a measure;
+//! - **reload**: the server's step that takes the saved folder (the engine reads it
+//!   again, meters and compiles the new component with Cranelift, instantiates it,
+//!   migrates the resident state, swaps it in) and runs its tick.
+//!
+//! Save to live code is the three added up. Every save's must be under a second (the
+//! target, `performance-goals.md`, "Iteration"); the build's and the reload's medians
+//! are gated at what was measured and a tenth; and the two gates with the watch's
+//! whole interval must add up to under a second, so a pass means every save is live
+//! within a second, wherever in the watch's interval it lands.
+//!
+//! Each save is a new edit (a warning's text, stamped with this run's clock), so its
+//! component has never been compiled: the engine's compile cache, in memory and on
+//! disk, cannot answer it, as it cannot answer a real edit.
+//!
+//! Times mean something only at release, the test binary pinned (`taskset -c 0-3`) and
+//! the machine held alone: `e2e/manifold/release-gates.sh` runs it so.
+
+mod questbook_rig;
+mod support;
+
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use questbook_rig::*;
+use support::{Session, reload};
+
+/// Saves timed per run.
+const SAVES: usize = 7;
+/// The text each save changes: the end of a warning in `progress.pta`.
+const LINE: &str = "of its rewards unclaimed\")";
+/// The engine's code watch looks this often (`manifold_server::code_watch::POLL`).
+const POLL_US: u64 = 500_000;
+
+/// The medians as measured, µs: the build of a save and the reload step. Each is the
+/// highest of three runs' medians at release, pinned, the lease alone; the gate is a
+/// tenth over, rounded down. 0: not yet set. Measured 2026-11-21 (slice
+/// `cf51a64ea5`): builds 15,195, 15,799 and 15,144 µs; reload steps 49,125, 34,985 and
+/// 34,894 µs. A reload step takes about 35 ms or about 49 ms, the two in every run, so
+/// a run's median may land on either: the measure is the higher.
+const BUILD_US: u64 = 15_799;
+const RELOAD_US: u64 = 49_125;
+
+fn profile() -> &'static str {
+    if cfg!(debug_assertions) {
+        "dev"
+    } else {
+        "release"
+    }
+}
+
+fn gate(measured: u64) -> u64 {
+    measured + measured / 10
+}
+
+/// `got` held to the gate a tenth over `measured` (none while 0: not yet set).
+fn gated(what: &str, got: u64, measured: u64) {
+    if measured == 0 {
+        eprintln!("gate: {what}: {got} (no gate yet)");
+        return;
+    }
+    eprintln!(
+        "gate: {what}: {got} (gate {}, measured {measured})",
+        gate(measured)
+    );
+    assert!(
+        got <= gate(measured),
+        "{what}: {got} is over its gate {}",
+        gate(measured)
+    );
+}
+
+fn median(mut v: Vec<u64>) -> u64 {
+    v.sort_unstable();
+    v[v.len() / 2]
+}
+
+fn us(d: Duration) -> u64 {
+    d.as_micros() as u64
+}
+
+#[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
+fn the_largest_example_is_live_within_a_second_of_a_save() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = write_all(tmp.path(), Setup::default());
+    build_all(&dirs);
+    let mut server = serve(&dirs, &tmp.path().join("saves"));
+    let mut ada = join(&mut server, "ada");
+    step(&mut server, &mut [&mut ada], 20);
+
+    // The watch's session over the questbook's folder, as `patina watch` holds one.
+    // Its first build reads everything; a save is built in a session already open.
+    let with = [
+        dirs.gold.clone(),
+        dirs.base.clone(),
+        dirs.frost.clone(),
+        dirs.pack.clone(),
+    ];
+    let mut session = Session::open(&dirs.quests, &with);
+    let first = session
+        .build()
+        .unwrap_or_else(|e| panic!("the questbook compiles: {e:#?}"));
+    if first.wrote {
+        // The same code written again: let the watch take it before timing, whatever
+        // the engine makes of the same code.
+        let (answer, _) = reload::answer(&mut server, QUESTS, |s| {
+            s.step_with(&mut [&mut ada.client], 1).unwrap();
+        });
+        eprintln!("the first build, the same code again: {answer:?}");
+    }
+
+    // A plain step with the player: what the reload step is beside.
+    let plain = median(
+        (0..20)
+            .map(|_| {
+                let t = Instant::now();
+                step(&mut server, &mut [&mut ada], 1);
+                us(t.elapsed())
+            })
+            .collect(),
+    );
+
+    let original = session.file("progress.pta");
+    assert!(original.contains(LINE), "progress.pta holds `{LINE}`");
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let (mut builds, mut seens, mut reloads, mut lives) = (vec![], vec![], vec![], vec![]);
+    let mut size = 0;
+    for i in 0..SAVES {
+        let edited = original.replacen(
+            LINE,
+            &format!("of its rewards unclaimed (edit {stamp}-{i})\")"),
+            1,
+        );
+        let saved = session
+            .save("progress.pta", &edited)
+            .unwrap_or_else(|e| panic!("save {i} compiles: {e:#?}"));
+        assert!(saved.wrote, "save {i} wrote a new component");
+        size = saved.size;
+        let seen = reload::staged(&mut server);
+        let before = reload::code_of(&mut server, QUESTS);
+        let t = Instant::now();
+        step(&mut server, &mut [&mut ada], 1);
+        let took = t.elapsed();
+        assert_ne!(
+            reload::code_of(&mut server, QUESTS),
+            before,
+            "save {i} reloaded in its step: {:#?}",
+            server.warnings()
+        );
+        let live = saved.took + seen + took;
+        eprintln!(
+            "save {i}: build {} µs, seen {} ms, reload step {} µs: live {} ms after the save",
+            us(saved.took),
+            seen.as_millis(),
+            us(took),
+            live.as_millis()
+        );
+        assert!(
+            live < Duration::from_secs(1),
+            "save {i} was live {} ms after it: over a second",
+            live.as_millis()
+        );
+        builds.push(us(saved.took));
+        seens.push(us(seen));
+        reloads.push(us(took));
+        lives.push(us(live));
+        // The game runs a moment between saves.
+        step(&mut server, &mut [&mut ada], 10);
+    }
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no script problems: {problems:#?}");
+
+    let build = median(builds.clone());
+    let reload = median(reloads.clone());
+    let range = |v: &[u64]| (*v.iter().min().unwrap(), *v.iter().max().unwrap());
+    eprintln!(
+        "hot reload ({}), the questbook ({size} bytes, with names): build median {build} µs {:?}; \
+         reload step median {reload} µs {:?} (a plain step {plain} µs); seen median {} µs {:?}; \
+         save to live median {} µs {:?}",
+        profile(),
+        range(&builds[..]),
+        range(&reloads[..]),
+        median(seens.clone()),
+        range(&seens[..]),
+        median(lives.clone()),
+        range(&lives[..]),
+    );
+    gated("the build of a save, µs (median)", build, BUILD_US);
+    gated("the reload step, µs (median)", reload, RELOAD_US);
+    if BUILD_US > 0 && RELOAD_US > 0 {
+        let worst = gate(BUILD_US) + POLL_US + gate(RELOAD_US);
+        eprintln!("gate: the gates and the watch's whole interval: {worst} µs (under 1,000,000)");
+        assert!(
+            worst < 1_000_000,
+            "the gates and the watch's interval add up to {worst} µs: a save could be live after a second"
+        );
+    }
+    server.shutdown().unwrap();
+    drop(tmp);
+}
