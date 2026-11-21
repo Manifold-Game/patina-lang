@@ -1,5 +1,4 @@
-//! items-1 in the engine (`specs/items-1.md`): the test mod `tests/mods/patina-items`,
-//! a lantern whose behaviour is an item (`item Lantern: Carried`).
+//! items-1 in the engine (`specs/items-1.md`): the test mod `tests/mods/patina-items`.
 //!
 //! - a lantern given to a player becomes active in their bag (`Carried`), and its
 //!   `on equipped` runs for that stack: its `var` and its `sync var` are written to the
@@ -7,17 +6,29 @@
 //! - a second lantern given merges into the first by the kind and its other data
 //!   (state is no identity), and its vars by their rules: `fuel` by the count-weighted
 //!   mean, `lightings` kept; it is the same active item, so nothing runs again;
+//! - a split gives both halves the stack's vars, and the two are one carried item;
 //! - a candle's task, started when it becomes active, belongs to it: it burns while
 //!   the candle is active, keeping its count on the stack, and once the candle is
-//!   used up the task is cancelled and its `defer` runs.
+//!   used up the task is cancelled and its `defer` runs;
+//! - a wand's cast is a predicted press: the presser's machine and the server agree,
+//!   and the item's own cooldown holds a second cast for a second; its plain release
+//!   runs on the server, in the release's reaction;
+//! - a charm, one of a kind, keeps its vars through a save and a restart, and its
+//!   holder coming back into the world runs `on load`, not `on equipped`.
+//!
+//! Scrolling a hotbar past an item (an unequip, then an equip) is the engine's
+//! `items_activity` test: this mod's players carry a bag, not a hotbar.
 
 mod support;
 
-use manifold_mod_test::{ModTest, ServeOptions, Server};
+use std::path::PathBuf;
+
+use manifold_mod_test::{Client, ModTest, Presser, PresserOptions, ServeOptions, Server};
 use support::{Session, copy_sources, player_pack, write};
 
 const MOD: &str = "patina-items";
 const PLAYERS: &str = "patina-e2e-items";
+const CAST: &str = "patina-items:cast";
 
 /// One rig at a time in this binary. The harness's log is the process's, and a server
 /// reads what was logged since it started, so another test's boot (its dev mod
@@ -25,30 +36,38 @@ const PLAYERS: &str = "patina-e2e-items";
 /// test's warnings or not by timing.
 static ONE_RIG: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-struct Rig {
-    _session: Session,
-    server: Server,
-    client: manifold_mod_test::Client,
-    _tmp: tempfile::TempDir,
-    // Last, so the server is stopped before the next rig boots.
-    _one: std::sync::MutexGuard<'static, ()>,
+/// [`ONE_RIG`], held for the test. A test that failed holding it poisons nothing the
+/// next one needs.
+fn one() -> std::sync::MutexGuard<'static, ()> {
+    ONE_RIG.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn rig() -> Rig {
-    // A test that failed holding it poisons nothing the next one needs.
-    let one = ONE_RIG.lock().unwrap_or_else(|e| e.into_inner());
+/// The mod built under a temp folder, with the players' pack beside it.
+struct Built {
+    _session: Session,
+    tmp: tempfile::TempDir,
+}
+
+impl Built {
+    fn dir(&self) -> PathBuf {
+        self.tmp.path().join(MOD)
+    }
+    fn players(&self) -> PathBuf {
+        self.tmp.path().join(PLAYERS)
+    }
+}
+
+fn build() -> Built {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD);
     copy_sources(MOD, &dir);
     let mut session = Session::open(&dir, &[]);
-    let lantern = session.file("lantern.pta");
-    session
-        .save("lantern.pta", &lantern)
-        .expect("the lantern compiles");
-    let candle = session.file("candle.pta");
-    session
-        .save("candle.pta", &candle)
-        .expect("the candle compiles");
+    for file in ["lantern.pta", "candle.pta", "wand.pta", "charm.pta"] {
+        let src = session.file(file);
+        if let Err(e) = session.save(file, &src) {
+            panic!("{file} doesn't compile: {e:?}");
+        }
+    }
     // The players' body carries a bag: one list section, the owner's.
     let players = tmp.path().join(PLAYERS);
     player_pack(
@@ -73,24 +92,46 @@ fn rig() -> Rig {
 "#
         ),
     );
-    let booted = ModTest::at(&dir)
-        .with_dev_mod(&players)
+    Built {
+        _session: session,
+        tmp,
+    }
+}
+
+/// A development session of the built mod, its world saved under the temp folder
+/// when `saved`.
+fn serve(built: &Built, saved: bool) -> Server {
+    let booted = ModTest::at(built.dir())
+        .with_dev_mod(built.players())
         .boot()
         .expect("the mod boots");
-    let mut server = booted
-        .serve_with(
-            ServeOptions::default()
-                .development()
-                .fill_block(format!("{PLAYERS}:floor")),
-        )
-        .expect("a development session");
+    let mut options = ServeOptions::default()
+        .development()
+        .fill_block(format!("{PLAYERS}:floor"));
+    if saved {
+        options = options.saves_in(built.tmp.path().join("saves"));
+    }
+    booted.serve_with(options).expect("a development session")
+}
+
+struct Rig {
+    server: Server,
+    client: Client,
+    _built: Built,
+    // Last, so the server is stopped before the next rig boots.
+    _one: std::sync::MutexGuard<'static, ()>,
+}
+
+fn rig() -> Rig {
+    let one = one();
+    let built = build();
+    let mut server = serve(&built, false);
     let mut client = server.join("Holder").expect("a player joins");
     server.step_with(&mut [&mut client], 20).unwrap();
     Rig {
-        _session: session,
         server,
         client,
-        _tmp: tmp,
+        _built: built,
         _one: one,
     }
 }
@@ -141,13 +182,16 @@ fn give_kind(server: &mut Server, kind: &'static str, count: u32) {
         .expect("the give");
 }
 
-/// Use up the stack in the bag's first slot, by the server's own rule.
-fn destroy_first(server: &mut Server) {
-    use manifold_item::api::{ContainerRef, HostRef, ItemOp, SlotRef};
-    use manifold_item::ops::{Count, SinkClass, SinkReason};
+/// Submit the op `op` makes of the holder's bag (its root container), by the server's
+/// own rule.
+fn bag_op(
+    server: &mut Server,
+    op: impl FnOnce(manifold_item::api::ContainerRef) -> manifold_item::api::ItemOp + Send + 'static,
+) {
+    use manifold_item::api::{ContainerRef, HostRef};
     use manifold_server_state::items::{ItemActor, ItemOrigin, ItemTxn, submit_item_txn};
     server
-        .with_world(|world| {
+        .with_world(move |world| {
             let host = world
                 .hecs_ref()
                 .query::<&manifold_item::container::HostContainer>()
@@ -161,13 +205,7 @@ fn destroy_first(server: &mut Server) {
                 world,
                 ItemTxn {
                     actor: ItemActor::Rule(None),
-                    ops: vec![ItemOp::Destroy {
-                        from: SlotRef::index(ContainerRef::root(HostRef::Entity(id)), 0, 0),
-                        count: Count::All,
-                        sink: SinkReason::of(SinkClass::Destroy),
-                        contents: None,
-                        guard: None,
-                    }],
+                    ops: vec![op(ContainerRef::root(HostRef::Entity(id)))],
                     key: None,
                     space: manifold_world::WorldSpaceId::DEFAULT,
                     peer: None,
@@ -177,7 +215,20 @@ fn destroy_first(server: &mut Server) {
             .map(|_| ())
         })
         .unwrap()
-        .expect("the use-up is submitted");
+        .expect("the op is submitted");
+}
+
+/// Use up the stack in the bag's first slot.
+fn destroy_first(server: &mut Server) {
+    use manifold_item::api::{ItemOp, SlotRef};
+    use manifold_item::ops::{Count, SinkClass, SinkReason};
+    bag_op(server, |root| ItemOp::Destroy {
+        from: SlotRef::index(root, 0, 0),
+        count: Count::All,
+        sink: SinkReason::of(SinkClass::Destroy),
+        contents: None,
+        guard: None,
+    });
 }
 
 fn zigzag(n: i64) -> Vec<u8> {
@@ -286,5 +337,136 @@ fn an_items_task_runs_while_it_is_active_and_its_defer_when_it_stops() {
     assert!(bag(&mut rig.server).is_empty());
     assert_eq!(told(&mut rig), 1, "its task ended and its `defer` ran");
     let warnings = run_warnings(&rig.server);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_split_gives_both_halves_the_stacks_vars_and_they_are_one_item() {
+    use manifold_item::api::{ItemOp, SlotRef};
+    use manifold_item::ops::Count;
+    let mut rig = rig();
+    give(&mut rig.server, 2);
+    rig.server.step(10).unwrap();
+    let before = bag(&mut rig.server);
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(before[0].1, 2);
+    bag_op(&mut rig.server, |root| ItemOp::Move {
+        from: SlotRef::index(root.clone(), 0, 0),
+        to: SlotRef::index(root, 0, 1),
+        count: Count::One,
+        guard: None,
+    });
+    rig.server.step(10).unwrap();
+    let after = bag(&mut rig.server);
+    assert_eq!(after.len(), 2, "{after:?}");
+    // Both halves hold what the stack held, and `on equipped` ran for neither: the
+    // two stacks of one identity are one carried item (its fuel would have burnt).
+    for half in &after {
+        assert_eq!(half.1, 1, "{after:?}");
+        assert_eq!(half.2, before[0].2, "{after:?}");
+    }
+    assert_eq!(
+        entry(&after[0], "patina-items:lantern--public"),
+        Some(99.0f64.to_le_bytes().as_slice())
+    );
+    let warnings = run_warnings(&rig.server);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// The wand's charges (its `sync var`) and casts (its `var`), as the server holds them.
+fn wand(server: &mut Server) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let stacks = bag(server);
+    let wand = stacks
+        .iter()
+        .find(|s| s.0 == "patina-items:wand")
+        .expect("the wand");
+    (
+        entry(wand, "patina-items:wand--public").map(<[u8]>::to_vec),
+        entry(wand, "patina-items:wand").map(<[u8]>::to_vec),
+    )
+}
+
+/// A cast: pressed for one input tick, let go at the next, and `settle` ticks more.
+fn cast(server: &mut Server, presser: &mut Presser, settle: u32) {
+    presser.press(CAST).unwrap();
+    server
+        .step_with_pressers(&mut [], &mut [presser], 1)
+        .unwrap();
+    server
+        .step_with_pressers(&mut [], &mut [presser], settle)
+        .unwrap();
+}
+
+#[test]
+fn a_wands_cast_is_predicted_and_its_cooldown_is_the_items() {
+    let _one = one();
+    let built = build();
+    let mut server = serve(&built, false);
+    let mut presser = server
+        .join_presser("Holder", PresserOptions::default())
+        .expect("a predicting player joins");
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 40)
+        .unwrap();
+    give_kind(&mut server, "patina-items:wand", 1);
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 20)
+        .unwrap();
+    let rate = support::tick_rate(&mut server);
+    // A quarter second: the server has answered, and the second is not out.
+    cast(&mut server, &mut presser, rate / 4);
+    assert_eq!(wand(&mut server), (Some(zigzag(2)), Some(zigzag(1))));
+    // Within the second, the item's cooldown holds the cast; the release still runs.
+    cast(&mut server, &mut presser, rate / 4);
+    assert_eq!(wand(&mut server), (Some(zigzag(2)), Some(zigzag(2))));
+    // The second out: it casts again.
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], rate)
+        .unwrap();
+    cast(&mut server, &mut presser, rate / 4);
+    assert_eq!(wand(&mut server), (Some(zigzag(1)), Some(zigzag(3))));
+    // The presser's machine ran each press as the server did.
+    assert!(
+        presser.divergences().is_empty(),
+        "{:?}",
+        presser.divergences()
+    );
+    assert_eq!(presser.ledger_len(), 0, "every press is answered");
+    let warnings = run_warnings(&server);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// The charm's state (`worn`, then `loads`), as the server holds it.
+fn charm(server: &mut Server) -> Option<Vec<u8>> {
+    let stacks = bag(server);
+    let charm = stacks
+        .iter()
+        .find(|s| s.0 == "patina-items:charm")
+        .expect("the charm");
+    entry(charm, "patina-items:charm").map(<[u8]>::to_vec)
+}
+
+#[test]
+fn a_unique_items_vars_save_and_its_holders_return_runs_on_load() {
+    let _one = one();
+    let built = build();
+    let mut server = serve(&built, true);
+    let mut client = server.join("Holder").expect("a player joins");
+    server.step_with(&mut [&mut client], 20).unwrap();
+    give_kind(&mut server, "patina-items:charm", 1);
+    server.step_with(&mut [&mut client], 10).unwrap();
+    // Put on once; never loaded.
+    let worn_once = [zigzag(1), zigzag(0)].concat();
+    assert_eq!(charm(&mut server), Some(worn_once));
+    // Saved, stopped, started again; the holder comes back into the world with it.
+    drop(client);
+    server.shutdown().unwrap();
+    let mut server = serve(&built, true);
+    let mut client = server.join("Holder").expect("the player joins again");
+    server.step_with(&mut [&mut client], 40).unwrap();
+    // Its vars were kept, and the return ran `on load`, not `on equipped`.
+    let loaded_once = [zigzag(1), zigzag(1)].concat();
+    assert_eq!(charm(&mut server), Some(loaded_once));
+    let warnings = run_warnings(&server);
     assert!(warnings.is_empty(), "{warnings:?}");
 }

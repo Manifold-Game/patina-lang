@@ -5771,27 +5771,9 @@ fn handler_sig(
             );
             return None;
         }
-        // A press or a release of an action is heard by the item it is pressed for,
-        // as a predicted handler; a plain one would need its relay to name the item,
-        // which isn't built yet [items-1, I-E5].
-        if matches!(heard.as_str(), "press" | "release") && h.predicted().is_none() {
-            diags.push(
-                Diagnostic::error(
-                    "P0872",
-                    h.event_range(),
-                    format!(
-                        "an item hears `on {heard}` only as a predicted handler in this compiler"
-                    ),
-                )
-                .help("write `predicted on press(@…)` and do the server's part inside `server { }`")
-                .fix(
-                    "Add predicted",
-                    TextRange::empty(h.keyword().map_or(h.event_range().start, |k| k.range.start)),
-                    "predicted ".to_string(),
-                ),
-            );
-            return None;
-        }
+        // A press or a release of an action is heard by the item it is pressed for:
+        // a predicted handler on both machines, a plain one on the server, in the
+        // press's own reaction [items-1, R8].
         if !matches!(heard.as_str(), "press" | "release")
             && prelude.event(&format!("Item.{heard}")).is_none()
         {

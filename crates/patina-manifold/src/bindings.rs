@@ -334,6 +334,16 @@ pub enum Lowering {
         func: (String, String),
         tick_rate: (String, String),
     },
+    /// The item's reaction cooldown on its holder (`item.cooldown_ready`,
+    /// `item.start_cooldown`): the holder's, by a key for the item alone
+    /// [items-1, R5].
+    ItemCooldownReady {
+        func: (String, String),
+    },
+    ItemStartCooldown {
+        func: (String, String),
+        tick_rate: (String, String),
+    },
     /// `entity.motion.start(m, until:)`: the motion's kind and bytes, ended as
     /// `until` says (`motion.start`, or `start-until-released`) [P4].
     StartMotion {
@@ -640,6 +650,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:item.kind"
         | "guest:item.slot"
         | "guest:entity.pending" => true,
+        "guest:item.cooldown_ready" => read_mode("manifold:entity/predicted#cooldown-ready-of"),
         "guest:players.count" => read_mode("manifold:entity/entity#players-in"),
         "guest:position" | "guest:placed.position" | "guest:owner" | "guest:player.online" => {
             read_mode("manifold:entity/entity#read-entities")
@@ -974,8 +985,21 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:hit.distance"
                 | "guest:model"
                 | "guest:motion"
-                | "guest:part",
+                | "guest:part"
+                // The run's stack: the presser's machine has its record too
+                // [items-1, I-E5].
+                | "guest:item"
+                | "guest:item.count"
+                | "guest:item.kind"
+                | "guest:item.slot",
             ) => Predicted::Read,
+            // The item's cooldown is its holder's, as the host says a body's is.
+            Some("guest:item.cooldown_ready") => d
+                .member("Reaction", "cooldown_ready_of")
+                .map_or(Predicted::Server, |x| class(&x.predicted)),
+            Some("guest:item.start_cooldown") => d
+                .member("Reaction", "start_cooldown_of")
+                .map_or(Predicted::Server, |x| class(&x.predicted)),
             Some(t)
                 if patina_ir::lower::Pure::of_target(t).is_some()
                     && t != "guest:world.random_offset" =>
@@ -1101,6 +1125,13 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:item.count") => Lowering::ItemCount,
             Some("guest:item.kind") => Lowering::ItemKindKey,
             Some("guest:item.slot") => Lowering::ItemSlot,
+            Some("guest:item.cooldown_ready") => Lowering::ItemCooldownReady {
+                func: any_fn("Reaction", "cooldown_ready_of")?,
+            },
+            Some("guest:item.start_cooldown") => Lowering::ItemStartCooldown {
+                func: any_fn("Reaction", "start_cooldown_of")?,
+                tick_rate: split_function("manifold:world/world-time#tick-rate", &version)?,
+            },
             Some("guest:block.near") => Lowering::BlockNear,
             Some("guest:world.block_at") => Lowering::BlockAt,
             Some("guest:world.is_empty") => Lowering::IsEmpty,

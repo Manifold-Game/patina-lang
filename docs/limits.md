@@ -419,10 +419,17 @@ Limits are for each mod, each tick:
   Outside `server { }` they read the item's synced vars as the player's machine shows
   them; a plain `var` is read only inside `server { }` (P0832), and every var is changed
   only there (P0875), where the server keeps it. Needs `features.item_predicted`.
-- **Not built yet:** a plain `on press` / `on release` on an item (P0872: write
-  `predicted on press` and do the server's part in `server { }`), `per: item` cooldowns
-  (`item.cooldown_ready`, `item.start_cooldown`), traits offered by items, client code
-  reading a held item's vars, and `upgrade` on items (P0877).
+- **Plain presses:** an item's `on press` / `on release` without `predicted` is server
+  code. It runs on the server alone, in the press's own reaction (the same tick, not a
+  tick later as a component's does), for the stack the press names, and keeps what it
+  changes. It doesn't wait (P0881); a function it `start`s may.
+- **Cooldowns:** `item.cooldown_ready(group)` and `item.start_cooldown(group, for:)` are
+  a reaction cooldown on the holder's body, keyed `<group>#<the item's identity in this
+  session>`: two stacks of one kind and the same data share one, two Unique items never
+  do, and they count toward the mod's cooldowns on that body. They aren't saved. A task
+  whose item is gone reads its cooldowns as ready and starts none.
+- **Not built yet:** traits offered by items, client code reading a held item's vars,
+  and `upgrade` on items (P0877).
 
 ## Items and coins (one of a kind)
 

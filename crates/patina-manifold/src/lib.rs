@@ -2595,9 +2595,16 @@ impl Backend {
         // hears }`. The handler then runs as any event's does, a tick later, in
         // the handler system; on the presser's machine the relay does nothing.
         let mut relays: Vec<(usize, usize, patina_sema::items::HandlerSig)> = Vec::new();
+        // An item's plain press runs in its reaction instead, for the stack it names
+        // (below) [items-1, R8].
+        let mut item_presses: Vec<(usize, usize)> = Vec::new();
         for (ci, c) in input.components.iter().enumerate() {
             for (hi, h) in c.handlers.iter().enumerate() {
                 if !self.server_press(h) || !labels.contains_key(&(ci, BodyRef::Handler(hi))) {
+                    continue;
+                }
+                if c.is_item() {
+                    item_presses.push((ci, hi));
                     continue;
                 }
                 let mut sig = h.clone();
@@ -2706,6 +2713,23 @@ impl Backend {
                 // It reads and changes nothing of the body's.
                 reach: Vec::new(),
                 item_defaults: Vec::new(),
+                server_only: false,
+            });
+        }
+        for &(ci, hi) in &item_presses {
+            let c = &input.components[ci];
+            preds.push(predicted::Handler {
+                component: ci,
+                index: hi,
+                comp: c,
+                sig: &c.handlers[hi],
+                reach: Vec::new(),
+                item_defaults: item_kinds::item_defaults(
+                    c,
+                    input.prelude,
+                    &self.resolved.asset_registries,
+                )?,
+                server_only: true,
             });
         }
         for (ci, c) in input.components.iter().enumerate() {
@@ -2738,6 +2762,7 @@ impl Backend {
                         } else {
                             Vec::new()
                         },
+                        server_only: false,
                     });
                 }
             }

@@ -364,6 +364,7 @@ pub(crate) struct ActiveItemFields {
     pub slot: u32,
     pub place: u32,
     pub identity: u32,
+    pub shared: u32,
     /// An `option<u64>`'s payload offset (`uid`, `identity`).
     pub opt_u64: u32,
     /// An `option<string>`'s payload offset (`slot`).
@@ -382,8 +383,14 @@ pub const REC_HAS_UID: u32 = 32;
 pub const REC_UID: u32 = 40;
 pub const REC_COUNT: u32 = 48;
 pub const REC_SLOT: u32 = 52;
-/// The record's size.
+/// The item's identity within the session (`active-item.shared`, the event's
+/// `shared`), the same on the server and the holder's machine: what its
+/// cooldowns key on [items-1, R5]. 0 when the item is gone (a cancelled task's
+/// resume).
+pub const REC_SHARED: u32 = 64;
+/// The item's lasting identity (the server's; 0 on the holder's machine).
 pub const REC_IDENTITY: u32 = 72;
+/// The record's size.
 pub const REC_SIZE: u32 = 80;
 
 /// `count() -> int`: the run's stack's count.
@@ -392,6 +399,12 @@ pub const ITEM_COUNT: &str = "patina.item.count";
 pub const ITEM_KIND: &str = "patina.item.kind";
 /// `slot() -> (case, ptr, len)`: where the run's stack is active.
 pub const ITEM_SLOT: &str = "patina.item.slot";
+/// `cooldown_ready(group ptr, len) -> bool`: whether the item's reaction cooldown
+/// `group` on its holder has run out [items-1, R5].
+pub const ITEM_COOLDOWN_READY: &str = "patina.item.cooldown_ready";
+/// `start_cooldown(group ptr, len, time)`: start the item's reaction cooldown `group`
+/// on its holder.
+pub const ITEM_START_COOLDOWN: &str = "patina.item.start_cooldown";
 
 /// The dispatch of item component `c`'s activity.
 pub fn dispatch_name(c: usize) -> String {
@@ -454,6 +467,95 @@ impl Glue<'_> {
         let p = b.load(MemTy::I32, l(r), REC_SLOT + 4);
         let n = b.load(MemTy::I32, l(r), REC_SLOT + 8);
         b.ret(vec![l(case), l(p), l(n)]);
+        b.finish()
+    }
+
+    /// The key of the item's cooldown `group` (pointer `gp`, length `gn`) in the
+    /// record `rec`: `<group>#<shared>`, a cooldown on the holder's body for this
+    /// item alone. Both machines know the item's `shared` identity, so a predicted
+    /// press keys it alike on each; two stacks of one kind and data are one item
+    /// and share it, two Unique items never do [items-1, R5]. The host keeps every
+    /// key under the mod's id.
+    fn item_cooldown_key(b: &mut FnBuilder, rec: Local, gp: Local, gn: Local) -> (Local, Local) {
+        let shared = b.load(MemTy::I64, l(rec), REC_SHARED);
+        let digits = b.call_fn(
+            patina_ir::runtime::INT_TO_STR,
+            vec![l(shared)],
+            &[ValTy::I32, ValTy::I32],
+        );
+        let (dp, dn) = (digits[0], digits[1]);
+        let head = b.bin32(BinOp::Add, l(gn), i32c(1));
+        let n = b.bin32(BinOp::Add, l(head), l(dn));
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(n), i32c(1)],
+            &[ValTy::I32],
+        )[0];
+        b.emit(Inst::Copy {
+            dst: l(buf),
+            src: l(gp),
+            len: l(gn),
+        });
+        let hash = b.bin32(BinOp::Add, l(buf), l(gn));
+        b.store(MemTy::U8, l(hash), 0, i32c(i32::from(b'#')));
+        let tail = b.bin32(BinOp::Add, l(buf), l(head));
+        b.emit(Inst::Copy {
+            dst: l(tail),
+            src: l(dp),
+            len: l(dn),
+        });
+        (buf, n)
+    }
+
+    /// [`ITEM_COOLDOWN_READY`]: the holder's [`crate::predicted::COOLDOWN_READY`]
+    /// for the item's key. A gone item's (a cancelled task's resume) is ready.
+    pub fn item_cooldown_ready_fn(&self, m: &mut Module) -> Function {
+        let g = self.item_global(m);
+        let mut b = FnBuilder::new(
+            ITEM_COOLDOWN_READY,
+            vec![ValTy::I32, ValTy::I32],
+            vec![ValTy::I32],
+        );
+        let r = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let shared = b.load(MemTy::I64, l(r), REC_SHARED);
+        let gone = b.un(UnOp::Eqz, ValTy::I64, l(shared));
+        b.if_(l(gone), |b| b.ret(vec![i32c(1)]));
+        let (gp, gn) = (b.param(0), b.param(1));
+        let (kp, kn) = Self::item_cooldown_key(&mut b, r, gp, gn);
+        let holder = b.load(MemTy::I64, l(r), REC_HOLDER);
+        let holder_id = b.load(MemTy::I64, l(r), REC_HOLDER_ID);
+        let ready = b.call_fn(
+            crate::predicted::COOLDOWN_READY,
+            vec![l(holder), l(holder_id), l(kp), l(kn)],
+            &[ValTy::I32],
+        )[0];
+        b.ret(vec![l(ready)]);
+        b.finish()
+    }
+
+    /// [`ITEM_START_COOLDOWN`]: the holder's [`crate::predicted::START_COOLDOWN`]
+    /// for the item's key. A gone item has nothing to cool.
+    pub fn item_start_cooldown_fn(&self, m: &mut Module) -> Function {
+        let g = self.item_global(m);
+        let mut b = FnBuilder::new(
+            ITEM_START_COOLDOWN,
+            vec![ValTy::I32, ValTy::I32, ValTy::F64],
+            vec![],
+        );
+        let r = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let shared = b.load(MemTy::I64, l(r), REC_SHARED);
+        let gone = b.un(UnOp::Eqz, ValTy::I64, l(shared));
+        b.if_(l(gone), |b| b.ret(vec![]));
+        let (gp, gn) = (b.param(0), b.param(1));
+        let (kp, kn) = Self::item_cooldown_key(&mut b, r, gp, gn);
+        let holder = b.load(MemTy::I64, l(r), REC_HOLDER);
+        let holder_id = b.load(MemTy::I64, l(r), REC_HOLDER_ID);
+        b.call_fn(
+            crate::predicted::START_COOLDOWN,
+            vec![l(holder), l(holder_id), l(kp), l(kn), l(b.param(2))],
+            &[],
+        );
+        b.ret(vec![]);
         b.finish()
     }
 
@@ -752,7 +854,8 @@ impl Glue<'_> {
     /// (handle, lasting id), whether it became active, the cause (0 changed, 1
     /// loaded, 2 unloaded), the slot (case, key pointer, length), the kind's key
     /// (pointer, length), the uid (whether, value), the count, the stack's place
-    /// (whether, section, index). A load runs `on load`, a real equip `on equipped`
+    /// (whether, section, index), its lasting identity and its identity within the
+    /// session (`shared`). A load runs `on load`, a real equip `on equipped`
     /// and a real unequip `on unequipped`; an unload runs nothing [items-1, R7].
     #[allow(clippy::too_many_arguments)]
     pub fn item_dispatch_fn(
@@ -791,6 +894,7 @@ impl Glue<'_> {
             ValTy::I32, // section
             ValTy::I32, // index
             ValTy::I64, // identity
+            ValTy::I64, // shared
         ];
         params.shrink_to_fit();
         let mut b = FnBuilder::new(dispatch_name(run.component), params, vec![]);
@@ -801,7 +905,7 @@ impl Glue<'_> {
         let (kind_p, kind_n, has_uid, uid, count) =
             (p(&b, 8), p(&b, 9), p(&b, 10), p(&b, 11), p(&b, 12));
         let (has_place, section, index) = (p(&b, 13), p(&b, 14), p(&b, 15));
-        let identity = p(&b, 16);
+        let (identity, shared) = (p(&b, 16), p(&b, 17));
         // A holder that is gone: no stack to run for.
         let gone = b.un(UnOp::Eqz, ValTy::I32, l(has_place));
         b.if_(l(gone), |b| b.ret(vec![]));
@@ -832,6 +936,7 @@ impl Glue<'_> {
                 b.store(MemTy::I32, l(rec), REC_SLOT, l(slot_case));
                 b.store(MemTy::I32, l(rec), REC_SLOT + 4, l(slot_p));
                 b.store(MemTy::I32, l(rec), REC_SLOT + 8, l(slot_n));
+                b.store(MemTy::I64, l(rec), REC_SHARED, l(shared));
                 b.store(MemTy::I64, l(rec), REC_IDENTITY, l(identity));
                 let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
                 b.emit(Inst::SetGlobal(g, l(rec)));
@@ -1063,6 +1168,7 @@ impl Glue<'_> {
         let (slot, slot_ty) = self.types.field(&item, "slot")?;
         let (place, place_ty) = self.types.field(&item, "place")?;
         let (identity, _) = self.types.field(&item, "identity")?;
+        let (shared, _) = self.types.field(&item, "shared")?;
         let (opt_u64, _) = self.types.option_payload(&uid_ty)?;
         let (opt_str, _) = self.types.option_payload(&slot_ty)?;
         let (opt_place, place_rec) = self.types.option_payload(&place_ty)?;
@@ -1076,6 +1182,7 @@ impl Glue<'_> {
             slot,
             place,
             identity,
+            shared,
             opt_u64,
             opt_str,
             place_section: opt_place + section,
@@ -1138,6 +1245,8 @@ impl Glue<'_> {
         b.store(MemTy::I64, l(rec), REC_UID, l(uid));
         let count = b.load(MemTy::I32, l(e), f.count);
         b.store(MemTy::I32, l(rec), REC_COUNT, l(count));
+        let shared = b.load(MemTy::I64, l(e), f.shared);
+        b.store(MemTy::I64, l(rec), REC_SHARED, l(shared));
         // `Slot`: 0 `equipment(key)`, 1 `carried` (no equipment slot's key).
         let equipped = b.load(MemTy::U8, l(e), f.slot);
         let case = b.un(UnOp::Eqz, ValTy::I32, l(equipped));
@@ -1182,6 +1291,7 @@ impl Glue<'_> {
         let mut cause = None;
         let mut place = None;
         let mut identity = None;
+        let mut shared = None;
         for f in fields {
             match (f.name.as_str(), &f.ty) {
                 ("holder", STy::Ref(r)) => {
@@ -1237,6 +1347,7 @@ impl Glue<'_> {
                     place = Some((has, section, index));
                 }
                 ("identity", _) => identity = Some(read_varint(b, p)),
+                ("shared", _) => shared = Some(read_varint(b, p)),
                 _ => skips.skip(b, &f.ty, p),
             }
         }
@@ -1250,8 +1361,9 @@ impl Glue<'_> {
             Some(cause),
             Some(place),
             Some(identity),
+            Some(shared),
         ) = (
-            holder, equipped, slot, item, uid, count, cause, place, identity,
+            holder, equipped, slot, item, uid, count, cause, place, identity, shared,
         )
         else {
             return Err("an item's activity lacks one of its fields (update the backend)".into());
@@ -1283,6 +1395,7 @@ impl Glue<'_> {
                         l(place.1),
                         l(place.2),
                         l(identity),
+                        l(shared),
                     ],
                     &[],
                 );

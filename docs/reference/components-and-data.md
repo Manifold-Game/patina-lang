@@ -294,7 +294,12 @@ item Lantern: Carried {
   handlers don't wait in their own code (P0881).
 - `predicted on press(@…)` and `on release` run for each of the presser's active items
   carrying it, on both machines. They read its synced vars as the player's machine
-  shows them, and change its vars only inside `server { }` (P0875).
+  shows them, and change its vars only inside `server { }` (P0875). A plain `on press`
+  is server code: it runs on the server, in the press's own reaction, for that stack.
+- `item.cooldown_ready("zap")` and `item.start_cooldown("zap", for: 2s)` are a reaction
+  cooldown on the holder for this item alone: two stacks of one kind and the same data
+  share it, and two Unique items never do. In predicted code the presser sees it at
+  once.
 
 ```patina
 item Candle: Carried {
@@ -313,7 +318,8 @@ item Candle: Carried {
         }
     }
     predicted on press(@game:cast) {
-        if wax > 1.0 {
+        if wax > 1.0 && item.cooldown_ready("flare") {
+            item.start_cooldown("flare", for: 3s)
             server { wax -= 1.0 }
         }
     }
@@ -325,9 +331,9 @@ The build writes the item's state as the mod's item components
 (`data/items/lantern.update.ron`). The kind's own file is the mod's, as a block's
 definition is.
 
-**Not built yet:** `on every` on an item (P0871: start a task in `on equipped`), a plain
-`on press` on an item (P0872), `per: item` cooldowns, traits offered by items, and
-`upgrade` on items (P0877).
+**Not built yet:** `on every` on an item (P0871: start a task in `on equipped`), traits
+offered by items, client code reading a held item's vars, and `upgrade` on items
+(P0877).
 
 ## Things that can't be copied
 

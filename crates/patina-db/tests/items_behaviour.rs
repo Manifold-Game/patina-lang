@@ -205,6 +205,7 @@ fn activity_of(
     ev.push(0); // section
     varint(2, &mut ev); // index
     varint(77, &mut ev); // identity
+    varint(55, &mut ev); // shared: within the session
     let mut rec = Vec::new();
     varint(1, &mut rec);
     varint(5, &mut rec);
@@ -454,11 +455,19 @@ fn torch_entry(cx: &mut patina_interp::scripted::Cx<'_>, identity: Option<u64>) 
 /// The press on the machine `server` names: the state keys read (and by which
 /// call), and the writes kept.
 fn press_torch(server: bool) -> Option<(Vec<(String, String)>, Writes)> {
+    press_torch_with(server, TORCH).map(|(reads, writes, _)| (reads, writes))
+}
+
+/// The cooldown calls a run made: which, on which body, by which key.
+type Cooldowns = Rc<RefCell<Vec<(String, i64, String)>>>;
+
+/// [`press_torch`] of the torch `src`, with the cooldown calls it made.
+fn press_torch_with(server: bool, src: &str) -> Option<(Vec<(String, String)>, Writes, Cooldowns)> {
     let backend = backend()?;
     if backend.bundle.description.features.get("item_predicted") != Some(&true) {
         return None;
     }
-    let linked = linked(build(&backend, &[("torch.pta", TORCH)]));
+    let linked = linked(build(&backend, &[("torch.pta", src)]));
     let mut h = Scripted::new();
     h.server = server;
     h.on("manifold:core/diagnostics#enter", |_, _| Ok(vec![]));
@@ -505,6 +514,24 @@ fn press_torch(server: bool) -> Option<(Vec<(String, String)>, Writes)> {
             .push((key, cx.bytes(args[9], args[10])));
         ok(cx, args)
     });
+    let cooldowns: Cooldowns = Rc::default();
+    for call in ["cooldown-ready-of", "start-cooldown-of"] {
+        let seen = Rc::clone(&cooldowns);
+        h.on(
+            &format!("manifold:entity/predicted#{call}"),
+            move |cx, args| {
+                seen.borrow_mut().push((
+                    call.to_string(),
+                    args[0].i64(),
+                    cx.text(args[1], args[2]),
+                ));
+                Ok(match call {
+                    "cooldown-ready-of" => vec![Val::I32(1)],
+                    _ => vec![],
+                })
+            },
+        );
+    }
     let mut run = Run::new(&linked, h);
     let bytes = item_press(server, 4, 0);
     let input = 3u32 << 20;
@@ -523,7 +550,7 @@ fn press_torch(server: bool) -> Option<(Vec<(String, String)>, Writes)> {
     run.m.host.predicted = false;
     assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
     let reads = reads.borrow().clone();
-    Some((reads, writes))
+    Some((reads, writes, cooldowns))
 }
 
 #[test]
@@ -568,9 +595,82 @@ fn a_predicted_item_write_outside_server_is_refused() {
     let b = build(&backend, &[("torch.pta", src)]);
     let (code, msg) = first_error(&b);
     assert_eq!(code, "P0875", "{msg}");
-    let plain = "item Torch {\n    on press(@game:cast) {\n    }\n}\n";
-    let b = build(&backend, &[("torch.pta", plain)]);
-    let (code, msg) = first_error(&b);
-    assert_eq!(code, "P0872", "{msg}");
-    assert!(msg.contains("predicted"), "{msg}");
+}
+
+/// R8: an item's plain `on press` is server code. It runs in the press's own
+/// reaction for the stack the reaction names, on the server alone: the presser's
+/// machine reads and writes nothing, and the server reads the stack through its
+/// drafts and keeps what the handler changed.
+#[test]
+fn a_plain_item_press_runs_on_the_server_in_its_reaction() {
+    const PLAIN: &str = "item Torch: Carried {
+    sync var fuel = 10.0
+    var lit = 0
+    on press(@game:cast) {
+        fuel -= 1.0
+        lit += 1
+    }
+}
+";
+    let Some((reads, writes, _)) = press_torch_with(false, PLAIN) else {
+        return;
+    };
+    assert!(reads.is_empty(), "{reads:?}");
+    assert!(writes.borrow().is_empty(), "{:?}", writes.borrow());
+    let (reads, writes, _) = press_torch_with(true, PLAIN).expect("an engine");
+    assert_eq!(
+        reads,
+        vec![
+            ("read-state".to_string(), "game:torch".to_string()),
+            ("read-state".to_string(), "game:torch--public".to_string()),
+        ]
+    );
+    let mut got = writes.borrow().clone();
+    got.sort();
+    assert_eq!(
+        got,
+        vec![
+            ("game:torch".to_string(), Bytes::default().int(1).done()),
+            (
+                "game:torch--public".to_string(),
+                Bytes::default().float(9.0).done()
+            ),
+        ]
+    );
+}
+
+/// R5: `item.cooldown_ready` and `item.start_cooldown` are the holder's reaction
+/// cooldown, keyed for the item alone by its identity within the session
+/// (`active-item.shared`, 5 here), which both machines know: the presser's machine
+/// and the server ask the same body for the same key.
+#[test]
+fn an_items_cooldown_is_its_holders_keyed_by_the_item() {
+    const WAND: &str = "item Torch: Carried {
+    sync var charges = 3
+    predicted on press(@game:cast) {
+        if item.cooldown_ready(\"zap\") && item.count > 0 {
+            item.start_cooldown(\"zap\", for: 2s)
+        }
+    }
+}
+";
+    for server in [false, true] {
+        let Some((_, writes, cooldowns)) = press_torch_with(server, WAND) else {
+            return;
+        };
+        assert!(writes.borrow().is_empty(), "{:?}", writes.borrow());
+        assert_eq!(
+            *cooldowns.borrow(),
+            vec![
+                ("cooldown-ready-of".to_string(), 4, "zap#5".to_string()),
+                ("start-cooldown-of".to_string(), 4, "zap#5".to_string()),
+            ],
+            "on the {} ",
+            if server {
+                "server"
+            } else {
+                "presser's machine"
+            }
+        );
+    }
 }
