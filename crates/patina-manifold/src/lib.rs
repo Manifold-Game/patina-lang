@@ -3011,13 +3011,15 @@ impl Backend {
             .flat_map(|(ci, c)| {
                 c.handlers
                     .iter()
-                    .filter(|h| h.event == "frame")
-                    .map(move |h| (ci, h))
+                    .enumerate()
+                    .filter(|(_, h)| h.event == "frame")
+                    .map(move |(hi, h)| (ci, hi, h))
             })
-            .map(|(ci, h)| client::FrameRun {
+            .map(|(ci, hi, h)| client::FrameRun {
                 component: ci,
                 handler: h,
                 reach: reach(input.components, ci),
+                access: input.access.get(&(ci, BodyRef::Handler(hi))),
             })
             .collect();
         let mut client_systems = Vec::new();
@@ -3029,8 +3031,13 @@ impl Backend {
             .iter()
             .enumerate()
             .filter(|(_, c)| c.client.is_some() && c.foreign.is_none() && c.is_component())
-            .flat_map(|(ci, c)| c.handlers.iter().map(move |h| (ci, h)))
-            .filter_map(|(ci, h)| {
+            .flat_map(|(ci, c)| {
+                c.handlers
+                    .iter()
+                    .enumerate()
+                    .map(move |(hi, h)| (ci, hi, h))
+            })
+            .filter_map(|(ci, hi, h)| {
                 let (comp, ev) = h.script.as_ref()?;
                 let synced = input
                     .components
@@ -3043,6 +3050,7 @@ impl Backend {
                     handler: h,
                     reach: reach(input.components, ci),
                     key: format!("{}:{}.{ev}", input.key_ns, decls::snake(comp)),
+                    access: input.access.get(&(ci, BodyRef::Handler(hi))),
                 })
             })
             .collect();

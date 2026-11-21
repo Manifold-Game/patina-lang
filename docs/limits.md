@@ -685,7 +685,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   no Local actions (engine E2). A mod's
   client components run in one frame system, in source order.
 - It reads its settings, the `sync` vars of what it `needs`, its `entity`, `dt` and
-  `me`. A need's server-only var is refused (P0856), and so is a `sync(owner)` or
+  `me`. A run loads only the parts its body reads, and writes back its own vars only
+  when its body changes one (criterion 4's C07): an entity walked with an empty
+  `on frame` costs its needs' check and the call. A need's server-only var is refused (P0856), and so is a `sync(owner)` or
   `sync(viewers)` one (P0855): most machines don't have it, and reading one only its
   owner has waits for a test like `entity == me`. Server code, other entities' code,
   `emit`, `start`, `wait`, amounts and adding a component are refused (P0854).
