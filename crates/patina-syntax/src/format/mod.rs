@@ -7,10 +7,13 @@
 //! open are in the formatter's spec (`specs/tools-fmt.md` of the design review); each is
 //! named here by its number there:
 //!
-//! - **R1** a call with three or more labelled arguments puts one per line, with a
-//!   trailing comma (decisions.md, "Events and functions");
-//! - **R2** a `match`'s arrows line up; **R3** once one arm needs braces, every arm gets
-//!   them (decisions.md, O1);
+//! - **R1** a call with three or more labelled arguments keeps its author's form, on one
+//!   line or one argument per line (with a trailing comma), and goes one per line once
+//!   it runs past the width (decisions.md, "Events and functions"; the owner,
+//!   2026-11-21);
+//! - **R2** a `match`'s arrows line up, in runs that a much wider arm breaks (the owner,
+//!   2026-11-21, after gofmt); **R3** once one arm needs braces, every arm gets them
+//!   (decisions.md, O1);
 //! - **R4** four spaces a level, one more for a line that goes on from the one above;
 //! - **R5** an end-of-line comment (a setting's tooltip, E6) stays on its line, after the
 //!   same code, and keeps its column;
@@ -85,7 +88,19 @@ pub fn format(src: &str) -> Result<String, FormatError> {
     }
     let mut flat = flat::flatten(&parse.tree);
     rules::apply(&mut flat);
-    let out = print::print(&flat, src);
+    let mut printed = print::print(&flat, src);
+    // R1 past the width: a call on one line that runs past it goes one argument per
+    // line, the outermost first; the file is laid out again until none does. Each
+    // round breaks at least one call, so it ends.
+    loop {
+        let wide = rules::too_wide(&flat, &printed.line_of, &printed.width);
+        if wide.is_empty() {
+            break;
+        }
+        rules::break_calls(&mut flat, &wide);
+        printed = print::print(&flat, src);
+    }
+    let out = printed.text;
     let again = parse_file(&out);
     let refused = |at: u32, message: String| {
         let at = LineIndex::new(&out).line_col(at);

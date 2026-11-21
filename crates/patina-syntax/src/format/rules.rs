@@ -2,19 +2,97 @@
 //! Each works on the flat file ([`Flat`]); the printer then lays it out.
 //!
 //! - R3, braces on every arm of a `match` once one arm needs them (decisions.md, O1);
-//! - R1, one argument per line for a call with three or more labelled arguments
-//!   (decisions.md, "Events and functions"), and C6, a trailing comma exactly when a
-//!   list's closing bracket starts its own line;
+//! - R1, a call with three or more labelled arguments kept in its author's form, on one
+//!   line or one argument per line, and one per line once it runs past [`WIDTH`]
+//!   (decided by the owner, 2026-11-21), and C6, a trailing comma exactly when a list's
+//!   closing bracket starts its own line;
 //! - C7, a `{ … }` whose inside spans lines puts its inside on lines of its own.
+
+use std::collections::BTreeMap;
 
 use crate::tree::SyntaxKind as K;
 
 use super::flat::{Flat, Gap, Tok};
 
+/// R1's line width, in characters of code (an end-of-line comment is not counted): a
+/// call with three or more labelled arguments written on one line stays there up to
+/// it, and goes one argument per line past it. The owner's one-line calls of that
+/// kind reach 92 (`grapple.pta:17`). No other line is wrapped at any width.
+pub(crate) const WIDTH: usize = 100;
+
 pub(crate) fn apply(f: &mut Flat) {
     arm_braces(f);
-    lists(f);
+    lists(f, &[]);
     expand_braces(f);
+}
+
+/// R1 past the width: the calls `ids` (from [`too_wide`]) go one argument per line,
+/// with what that brings (C6's trailing comma, C7's opened braces).
+pub(crate) fn break_calls(f: &mut Flat, ids: &[usize]) {
+    lists(f, ids);
+    expand_braces(f);
+}
+
+/// R1's calls laid out on one line whose line runs past [`WIDTH`]: on each such line,
+/// the outermost and leftmost of them (a node's index is its place in the tree's
+/// order). Breaking it may bring the rest within the width, so the formatter breaks
+/// these, lays the file out again and asks again. `line_of` is each token's line and
+/// `width` each line's width of code, as laid out.
+pub(crate) fn too_wide(f: &Flat, line_of: &[usize], width: &[usize]) -> Vec<usize> {
+    let labels = labels(f);
+    let mut first_on: BTreeMap<usize, usize> = BTreeMap::new();
+    for id in 0..f.nodes.len() {
+        let Some((open, starts)) = r1_call(f, &labels, id) else {
+            continue;
+        };
+        if starts.iter().any(|&i| f.toks[i].gap.breaks) {
+            continue;
+        }
+        let line = line_of[open];
+        if width[line] > WIDTH {
+            first_on.entry(line).or_insert(id);
+        }
+    }
+    first_on.into_values().collect()
+}
+
+/// Written labels per argument list (C1: a struct literal's shorthand is no label).
+fn labels(f: &Flat) -> Vec<usize> {
+    let mut labels = vec![0usize; f.nodes.len()];
+    for node in &f.nodes {
+        if node.kind != K::Label {
+            continue;
+        }
+        if let Some(arg) = node.parent
+            && f.nodes[arg].kind == K::Arg
+            && let Some(list) = f.nodes[arg].parent
+            && f.nodes[list].kind == K::ArgList
+        {
+            labels[list] += 1;
+        }
+    }
+    labels
+}
+
+/// Node `id` as one of R1's calls (a call's `( )` with three or more written labels):
+/// its `(`, and the tokens that start a line when it is laid out one per line (each
+/// argument's first, and the `)`).
+fn r1_call(f: &Flat, labels: &[usize], id: usize) -> Option<(usize, Vec<usize>)> {
+    let node = &f.nodes[id];
+    if node.kind != K::ArgList || labels[id] < 3 || node.end < node.first + 2 {
+        return None;
+    }
+    let (open, close) = (node.first, node.end - 1);
+    if !f.toks[open].is("(") || !f.toks[close].closes() {
+        return None;
+    }
+    let own_comma = |i: usize| f.toks[i].node == id && f.toks[i].is(",");
+    let starts = std::iter::once(open + 1)
+        .chain((open + 1..close).filter(|&i| own_comma(i)).map(|i| i + 1))
+        .filter(|&i| i < close)
+        .chain(std::iter::once(close))
+        .collect();
+    Some((open, starts))
 }
 
 /// A token the formatter adds, beside `near` (whose line it takes).
@@ -177,22 +255,10 @@ fn arm_body(f: &Flat, arm: usize) -> Option<usize> {
 }
 
 /// R1 and C6, over every list in brackets: call arguments, parameters, `[…]` lists and
-/// maps.
-fn lists(f: &mut Flat) {
-    // Written labels per argument list (C1: a struct literal's shorthand is no label).
-    let mut labels = vec![0usize; f.nodes.len()];
-    for node in &f.nodes {
-        if node.kind != K::Label {
-            continue;
-        }
-        if let Some(arg) = node.parent
-            && f.nodes[arg].kind == K::Arg
-            && let Some(list) = f.nodes[arg].parent
-            && f.nodes[list].kind == K::ArgList
-        {
-            labels[list] += 1;
-        }
-    }
+/// maps. The calls `widen` go one argument per line whatever their form (R1 past the
+/// width).
+fn lists(f: &mut Flat, widen: &[usize]) {
+    let labels = labels(f);
     let mut inserts = Vec::new();
     let mut deletes = Vec::new();
     for (id, node) in f.nodes.iter().enumerate() {
@@ -212,17 +278,13 @@ fn lists(f: &mut Flat) {
         if !has_items {
             continue;
         }
-        // R1: a call with three or more labelled arguments, one argument per line.
-        if node.kind == K::ArgList && f.toks[open].is("(") && labels[id] >= 3 {
-            let starts: Vec<usize> = std::iter::once(open + 1)
-                .chain(
-                    (open + 1..close)
-                        .filter(|&i| own(&f.toks[i], ","))
-                        .map(|i| i + 1),
-                )
-                .filter(|&i| i < close)
-                .chain(std::iter::once(close))
-                .collect();
+        // R1: a call with three or more labelled arguments keeps its author's form. It
+        // is one argument per line once any argument or the `)` starts a line (a line
+        // break after the `(` included): then every one does. Otherwise it is on one
+        // line, and stays there until it runs past the width (`widen`).
+        if let Some((_, starts)) = r1_call(f, &labels, id)
+            && (widen.contains(&id) || starts.iter().any(|&i| f.toks[i].gap.breaks))
+        {
             for i in starts {
                 f.toks[i].gap.breaks = true;
             }
