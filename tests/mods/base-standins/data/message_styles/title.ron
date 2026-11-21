@@ -1,3 +1,0 @@
-// The base library's `base:title` style, as a test stand-in: one at a time, a new one
-// replacing it, drawn by the `base:title` HUD layer and kept in chat.
-MessageStyle(id: "base:title", lifetime_ms: 3000, fade_ms: 400, shown: 1, arrival: Replace, also_chat: true)

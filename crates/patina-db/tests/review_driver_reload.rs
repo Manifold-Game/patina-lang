@@ -273,7 +273,7 @@ fn r9_a_part_that_starts_or_stops_being_sent_to_players_needs_a_restart() {
     let mut s = Session::new(
         &backend,
         "patina-frost",
-        assets(&["patina-frost", "base-standins"]),
+        assets(&["patina-frost", "base-standins", "base-player"]),
     );
     let frost = frost_alone();
     assert_eq!(saved(&mut s, &frost), []);
@@ -317,7 +317,7 @@ fn r8_a_built_component_carries_its_shape_and_is_still_a_component() {
     let mut s = Session::new(
         &backend,
         "patina-frost",
-        assets(&["patina-frost", "base-standins"]),
+        assets(&["patina-frost", "base-standins", "base-player"]),
     );
     let b = s.save(&frost_alone());
     let linked = b.linked.expect("it links");

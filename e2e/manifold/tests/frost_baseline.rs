@@ -140,12 +140,14 @@ fn the_baseline_staff_end_to_end() {
     })
 "#,
     );
-    // base-logic's Cooldown and base-vitals' Effects, with what they need.
-    let base = support::base_packs(&["base-logic", "base-vitals"]);
-    let deps: Vec<std::path::PathBuf> = std::iter::once(repo().join("tests/mods/base-standins"))
-        .chain(base.iter().cloned())
-        .chain([players.clone()])
-        .collect();
+    support::players_on_base_player(&players);
+    // The stand-ins' cast sound, base-logic's Cooldown, base-vitals' Effects and
+    // base-player's slowness and swiftness, with what they need.
+    let deps: Vec<std::path::PathBuf> =
+        support::standins_and_base(&["base-logic", "base-vitals", "base-player"])
+            .into_iter()
+            .chain([players.clone()])
+            .collect();
     Session::open(&dir, &deps)
         .build()
         .unwrap_or_else(|e| panic!("the baseline staff compiles: {e:#?}"));

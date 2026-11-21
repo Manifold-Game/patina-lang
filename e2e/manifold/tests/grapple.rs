@@ -133,7 +133,7 @@ fn rig_with(scripts: &[(&str, &str)], parts: &[&str]) -> Rig {
     }
     // The stand-ins' data, and base-logic's Cooldown and base-player's Pull with what
     // they need (ladder-on-base).
-    let deps = support::standins_and_base_in(tmp.path(), &["base-logic", "base-player"]);
+    let deps = support::standins_and_base(&["base-logic", "base-player"]);
     let mut session = Session::open(&dir, &deps);
     let grapple = session.file("grapple.pta");
     let built = session

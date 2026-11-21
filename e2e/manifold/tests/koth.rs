@@ -1,8 +1,8 @@
 //! Rung 4 end to end, in a headless Manifold server: the round-based minigame of
 //! `examples/scripts/03-minigame` (king of the hill), unchanged, as the test mod
 //! `tests/mods/patina-koth`: a world component on the world's carrier, beside
-//! Patina stand-ins for the base library's Scoreboard and Sides, its titles in the
-//! stand-in `base:title` style (`tests/mods/base-standins`). It is the `wait` spike
+//! Patina stand-ins for the base library's Scoreboard and Sides, its titles in
+//! base-player's `base:title` style. It is the `wait` spike
 //! (docs/compiler-architecture.md, "`wait`: suspended functions that survive a
 //! reload").
 //!
@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use manifold_ecs::{Entity, VoxelWorld};
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
-use support::{Session, copy_sources, player_pack, reload, repo};
+use support::{Session, copy_sources, player_pack, reload};
 
 const MOD_ID: &str = "patina-koth";
 const KOTH: &str = "patina-koth:king_of_the_hill";
@@ -319,8 +319,14 @@ fn boot(tmp: &Path) -> (Session, Server) {
     );
     let players = tmp.join("patina-e2e-player");
     player_pack(&players, "patina-e2e-player", &[], false);
-    let booted = ModTest::at(&dir)
-        .with_dev_mod(repo().join("tests/mods/base-standins"))
+    support::players_on_base_player(&players);
+    // base-player's `base:title` style and its HUD layer, for the titles the round
+    // tells the world.
+    let mut test = ModTest::at(&dir);
+    for d in support::base_packs(&["base-player"]) {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(&players)
         .boot()
         .expect("the mod boots");

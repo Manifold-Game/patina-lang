@@ -32,7 +32,7 @@ mod support;
 use manifold_client_state::overlay::protocol::FrameShape;
 use manifold_mod_test::{ModTest, PresserOptions, ServeOptions};
 use manifold_modloader::{ContractSummary, ModuleOrigin, ModuleSet, SetModule};
-use publish_support::{EXAMPLES, deps_of, publish, standins};
+use publish_support::{EXAMPLES, deps_of, publish};
 use support::player_pack;
 
 const DT: f32 = 1.0 / 60.0;
@@ -275,8 +275,14 @@ fn a_presser_predicts_and_draws_from_the_published_grapple() {
         ],
         true,
     );
-    let booted = ModTest::engine_alone()
-        .with_dev_mod(standins())
+    support::players_on_base_player(&players);
+    // The published grapple installed, and what it builds on beside it: the stand-ins'
+    // data and the base packs, with what they need.
+    let mut test = ModTest::engine_alone();
+    for d in deps_of(&EXAMPLES[0]) {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(&players)
         .with_base_packs(&installed)
         .boot()

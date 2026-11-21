@@ -53,10 +53,11 @@ const STAFF_PARTS: [&str; 7] = [
     "manifold-gameplay:stats",
 ];
 
-/// The base packs the staff builds on and the session loads: base-logic's `Cooldown`
-/// and base-vitals' `Effects`, with what they require.
-fn base() -> Vec<std::path::PathBuf> {
-    support::base_packs(&["base-logic", "base-vitals"])
+/// What the staff builds on and the session loads: the stand-ins' cast sound,
+/// base-logic's `Cooldown`, base-vitals' `Effects` and base-player's slowness and
+/// swiftness, with what they require.
+fn deps() -> Vec<std::path::PathBuf> {
+    support::standins_and_base(&["base-logic", "base-vitals", "base-player"])
 }
 
 /// The staff's synced count: the public part's one var, a postcard `i64`.
@@ -167,9 +168,7 @@ fn rig_of(example: Option<&str>) -> Rig {
         std::fs::remove_file(dir.join("data/declarations/hud_layers.ron")).unwrap();
         parts.retain(|p| *p != STAFF_PUBLIC);
     }
-    let deps: Vec<std::path::PathBuf> = std::iter::once(repo().join("tests/mods/base-standins"))
-        .chain(base())
-        .collect();
+    let deps = deps();
     let mut session = Session::open(&dir, &deps);
     let staff = session.file("frost_staff.pta");
     let built = session
@@ -182,6 +181,7 @@ fn rig_of(example: Option<&str>) -> Rig {
     );
     let players = tmp.path().join("patina-e2e-caster");
     player_pack(&players, "patina-e2e-caster", &parts, true);
+    support::players_on_base_player(&players);
     let mut test = ModTest::at(&dir);
     for d in &deps {
         test = test.with_dev_mod(d);

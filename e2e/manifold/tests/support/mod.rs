@@ -109,48 +109,14 @@ pub fn players_on_base_player(dir: &Path) {
 }
 
 /// What a test mod on the base library is built with and loaded beside: the
-/// stand-ins' data pack (`tests/mods/base-standins`: sounds, styles, effects) and the
-/// base packs `names` with every pack they need (ladder-on-base).
+/// stand-ins' data pack (`tests/mods/base-standins`: the two sounds the base library
+/// doesn't ship, and their bus) and the base packs `names` with every pack they need
+/// (ladder-on-base). The stand-ins repeat nothing of a base pack's, so any base packs
+/// load beside them.
 pub fn standins_and_base(names: &[&str]) -> Vec<PathBuf> {
     std::iter::once(repo().join("tests/mods/base-standins"))
         .chain(base_packs(names))
         .collect()
-}
-
-/// The stand-ins' data pack for a session that loads base-player too: a copy under
-/// `under` keeping only what base-player doesn't declare (the two sounds and their
-/// bus). Its message styles, their HUD layer and the frost staff's effects stand in for
-/// base-player's own, which the engine refuses declared by two mods.
-pub fn standins_beside_base_player(under: &Path) -> PathBuf {
-    let dir = under.join("base-standins");
-    copy_sources("base-standins", &dir);
-    for gone in [
-        "data/declarations/hud_layers.ron",
-        "assets/ui",
-        "data/effects",
-        "data/message_styles",
-    ] {
-        let p = dir.join(gone);
-        if p.is_dir() {
-            std::fs::remove_dir_all(&p).unwrap();
-        } else {
-            std::fs::remove_file(&p).unwrap();
-        }
-    }
-    dir
-}
-
-/// [`standins_and_base`], for a session under `under`: with base-player among the
-/// packs, the stand-ins without what base-player declares
-/// ([`standins_beside_base_player`]).
-pub fn standins_and_base_in(under: &Path, names: &[&str]) -> Vec<PathBuf> {
-    let base = base_packs(names);
-    let standins = if base.iter().any(|d| d.ends_with("base-player")) {
-        standins_beside_base_player(under)
-    } else {
-        repo().join("tests/mods/base-standins")
-    };
-    std::iter::once(standins).chain(base).collect()
 }
 
 /// The mods a `mod.toml`'s `[deps]` requires: each key whose value is a version, or a

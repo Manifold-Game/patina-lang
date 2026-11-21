@@ -109,6 +109,7 @@ fn rig_as(parts: &[&str], extra: &[(String, String)], manifest: &dyn Fn(String) 
     );
     let pack = tmp.path().join(PACK);
     player_pack(&pack, PACK, parts, true);
+    support::players_on_base_player(&pack);
     for (rel, text) in extra {
         support::write(&pack, rel, text);
     }
@@ -126,11 +127,13 @@ fn rig_as(parts: &[&str], extra: &[(String, String)], manifest: &dyn Fn(String) 
 /// Serve the mod built under `tmp`, its world saved under it too, and join a
 /// player: the server, the player, their body and where it stands.
 fn serve(tmp: &std::path::Path) -> (Server, Client, u64, glam::Vec3) {
-    // The base library's `base:title` style stands in, for what the waves tell
+    // base-player's `base:title` style and its HUD layer, for what the waves tell
     // the world.
-    let booted = ModTest::at(tmp.join(MOD))
-        .with_dev_mod(repo().join("tests/mods/test-patina"))
-        .with_dev_mod(repo().join("tests/mods/base-standins"))
+    let mut test = ModTest::at(tmp.join(MOD)).with_dev_mod(repo().join("tests/mods/test-patina"));
+    for d in support::base_packs(&["base-player"]) {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(tmp.join(PACK))
         .boot()
         .expect("the mods boot");

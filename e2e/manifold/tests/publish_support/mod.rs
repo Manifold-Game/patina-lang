@@ -88,8 +88,9 @@ pub const EXAMPLES: &[Example] = &[
     Example {
         id: "patina-frost",
         extra: &[],
-        // The staff's Cooldown and Effects.
-        base: &["base-logic", "base-vitals"],
+        // The staff's Cooldown and Effects, and the two effects it applies
+        // (base-player's slowness and swiftness).
+        base: &["base-logic", "base-vitals", "base-player"],
         // No system; the cast, predicted; an unknown system a side.
         cases: (0, 0, 1, 3),
     },

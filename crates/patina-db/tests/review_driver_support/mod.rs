@@ -27,12 +27,34 @@ pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
-/// The folder of `tests/mods/<name>`, and its sources under `sub/` that end in `ext`:
-/// the files a fresh clone holds, never what a build left there (see `sources`).
+/// The base library checkout: `PATINA_MANIFOLD_BASE`, else the `base/` link at the
+/// top of this repository.
+pub fn base() -> PathBuf {
+    let dir = std::env::var_os("PATINA_MANIFOLD_BASE")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("base"));
+    assert!(
+        dir.join("base-logic/mod.toml").is_file(),
+        "no base library at {}: link a manifold-base checkout there (`ln -s <checkout> base`) \
+         or set PATINA_MANIFOLD_BASE",
+        dir.display()
+    );
+    dir
+}
+
+/// The folder of `tests/mods/<name>` (a `base-` pack that isn't a test mod: the base
+/// checkout's), and its sources under `sub/` that end in `ext`: the files a fresh clone
+/// holds, never what a build left there (see `sources`).
 fn files(name: &str, sub: &str, ext: &str) -> (PathBuf, Vec<PathBuf>) {
-    let dir = root().join("tests/mods").join(name);
+    let own = root().join("tests/mods").join(name);
+    let (top, dir) = if name.starts_with("base-") && !own.is_dir() {
+        (base(), base().join(name))
+    } else {
+        (root(), own)
+    };
     let within = dir.join(sub);
-    let files = sources::sources(&root(), &dir)
+    let files = sources::sources(&top, &dir)
         .into_iter()
         .filter(|p| p.starts_with(&within) && p.to_string_lossy().ends_with(ext))
         .collect();

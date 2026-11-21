@@ -1,8 +1,9 @@
-# Stand-ins for the base library's message styles, under its `base:` keys, for the
-# Patina test mods: `world.tell(..., as: .title)` sends `base:title`, which the
-# experience's HUD draws (decisions, M7). The base library is its own repository
-# and isn't loaded by the engine's test game; these keep only what a test needs: a
-# title across the screen (also in chat, so a frame shows it) and the line under it.
+# Stand-ins for what the Patina test mods name under the base library's `base:` keys
+# and the base library doesn't ship: the frost staff's cast sound and the grapple's
+# thunk, on a bus of their own. Everything else a test mod names under `base:` is the
+# base library's own, loaded from its packs (base-player's message styles, their HUD
+# layers and the frost effects): the engine refuses a key declared by two mods, so
+# nothing here may repeat a base pack's.
 [package]
 id = "base-standins"
 name = "base-standins"

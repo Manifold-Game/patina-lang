@@ -113,12 +113,12 @@ pub fn base_with(names: &[&str]) -> Vec<String> {
     out
 }
 
-/// What `patina-frost` is built with: the stand-ins' data (its sounds and effects)
-/// and the base packs its staff needs (base-logic's `Cooldown`, base-vitals'
-/// `Effects`) with what they require.
+/// What `patina-frost` is built with: the stand-ins' data (its cast sound) and the
+/// base packs its staff needs (base-logic's `Cooldown`, base-vitals' `Effects`,
+/// base-player's slowness and swiftness) with what they require.
 pub fn frost_with() -> Vec<String> {
     let mut with = vec!["base-standins".to_string()];
-    with.extend(base_with(&["base-logic", "base-vitals"]));
+    with.extend(base_with(&["base-logic", "base-vitals", "base-player"]));
     with
 }
 
