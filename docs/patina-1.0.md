@@ -29,6 +29,10 @@ base's code packs end to end, against the engine's bulk-11 `654aa0764a`, which k
 module's components in its namespace (E7), and base `31c15ad`) did the same. Batch J
 (`batch/2026-11-20j`: lang-core-4, blocks-1b and criterion-5, against bulk-12) did the
 same; the sketchbook IDs' count is lang-core-4's, not recounted for blocks-1b.
+`docs/criterion-7` (from `d0f4149`, against the slice `cf51a64ea5`, found by reading
+the engine) wrote the three language notes still owed, rewrote performance-goals.md
+with the measured numbers, closed block screens from the code, and ticked the wall time
+the slice already records.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -41,15 +45,15 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 6 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
+| 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 5 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 115 of 157 members reached (73%), 23 left out, 19 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; 3 of 5 resources read, 2 waiting (batch J, bulk-12) | the waiting names: what bulk-12 added (`entity.input`, Local actions' states, `player.teams`, `wait world.fill`), team changes, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch: `CoinPurse` and `Coins` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (base-logic), `Health` (base-vitals), `Scoreboard` (base-teams); each used by a game in an e2e on E7 (batch I), Health's waiting on its pack's `gameplay.damage` permission; 7 of 12 example folders still build on 12 stand-in scripts and 3 prelude stand-ins | the stand-ins retired for what base now has; Effects, Sides, the team kinds, the motions, mail, Zone |
-| 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
+| 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; performance-goals.md on measured numbers | hot reload as a gate; cross-mod calls in the browser; Luau and GDScript measured |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H) | completion in data files; the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
-| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (337 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
+| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (337 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 150 items: 80 done, 70 not (34 of them under criterion 1).
+The checklist below holds 151 items: 84 done, 67 not (34 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -511,8 +515,13 @@ which are not measured.
   The browser reload works (rung 15's E4) and is untimed (s15 §4, §7).
 - [ ] The two compile tiers: Winch while editing, Cranelift at publish (performance-goals.md,
   "Iteration"). The engine has no Winch configuration.
-- [ ] A run's wall time read at all: the cost ledger's `measured_us` is never set, so costs
-  are fuel only (FL D42, T04).
+- [x] A run's wall time read at all: the cost ledger's `measured_us` is never set, so costs
+  are fuel only (FL D42, T04). Engine D42 (`864347ef3e`, merged with defects-a
+  `291e429fb1`): every server-side guest call, label and timer row carries wall time, and
+  the AI block sets `measured_us` (`manifold-server-state/src/ai/systems.rs:186-215`); lane-7 (`981d77645d`, merged `a94dd28444`, in bulk-12):
+  client tick and frame systems have cost rows, and samples carry nanoseconds, so a call
+  under 1 µs counts (`diagnostics/costs.rs`). Wall time is a report; the budget decides
+  by fuel. The compiler reads a brush kernel's in `brushes_load` (`83c69e3`).
 - [ ] The known cost items fixed or accepted: maps decoded whole and searched in order
   (FL C04; a map of more than 8 entries keeps an index since perf-opt-1 `dcd399e`), item settings decoded on every read (C05), quest chapters decoded on every run
   (C06), client runs reading every part (C07), the byte and fuel polish list (C08), and the
