@@ -38,12 +38,14 @@ is [limits.md](../limits.md).
 
 ## Status
 
-The reference describes patina-lang batch K (2026-11-20: batch J's `d0f4149` with
-generics per type's copies, world-fill's `Area` and `wait world.fill`, and base-lib-3's
-failing calls across mods, parameter defaults, a dependency's world components and its
-models' sockets), against Manifold's host as the engine's slice gives it (bulk-14,
-`cf51a64ea5`). Every example on these pages builds as its fence says: 717 examples,
-among them 310 mistakes that each give their code first and 5 that give their warning.
+The reference describes patina-lang batch L (2026-11-21: batch K's `a34255e` with
+criterion 7's language notes (late wakes, a failed resume, a divergence's effect order),
+crossmod-1's mods working together (contract and glue mods, `if mod`, `deprecated`,
+failing and waiting calls between mods, lists and maps across a call) and blocks-e6's
+per-state looks, light and loot), against Manifold's host as the engine's slice gives it
+(bulk-14, `cf51a64ea5`). Every example on these pages builds as its fence says: 741
+examples, among them 315 mistakes that each give their code first and 7 that give their
+warning.
 
 Error codes with no example (a mistake no single build can show, or a compiler bug): P0100,
 P0490, P0606, P0801, P0802, P0803, P0823, P0905, P0974, P0975, P0990 and P0991; each entry

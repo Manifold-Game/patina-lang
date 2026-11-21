@@ -32,7 +32,10 @@ same; the sketchbook IDs' count is lang-core-4's, not recounted for blocks-1b.
 `docs/criterion-7` (from `d0f4149`, against the slice `cf51a64ea5`, found by reading
 the engine) wrote the three language notes still owed, rewrote performance-goals.md
 with the measured numbers, closed block screens from the code, and ticked the wall time
-the slice already records.
+the slice already records. Batch K (`batch/2026-11-20k`: generics per type, world-fill and
+base-lib-3, against bulk-14 `cf51a64ea5` and base `c9614c4`) and batch L
+(`batch/2026-11-21l`: criterion 7's docs, crossmod-1 and blocks-e6, against the same) did
+the same.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -51,7 +54,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; performance-goals.md on measured numbers | hot reload as a gate; cross-mod calls in the browser; Luau and GDScript measured |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
-| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (338 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
+| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (346 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
 The checklist below holds 151 items: 86 done, 65 not (33 of them under criterion 1).
 
@@ -190,7 +193,10 @@ delegation") aren't in the 91.
 - [x] A block's states look different: per-state models, light and drops (B2,
   dec:854-863). Engine E14 (blocks-1 ask E6; no compiler work). The engine's bulk-12
   (blocks asks 2: E6.1 `0dd75f2a11`, E6.2 `de7d69d8ea`, E6.3 `aff25a6ee1`): block RON
-  the compiler doesn't read (batch J).
+  the compiler doesn't read (batch J). blocks-e6 `a73d89b` (batch L): the compiler checks
+  each state's and part's `when` (P0625) and a state's loot table (P0615), the hover on a
+  property lists them, and the crops' glowcap lights, changes looks and drops its state's
+  loot through the engine (a script's own break with drops waits on bulk-15).
 - [x] Block timers counted in ticks (`20t`); an interval felt when its setting changes
   (B4, dec:905-911). Engine E10 (blocks-1 asks E4, E5). blocks-1b `f67719b` (batch J):
   ticks in a block timer's interval; an interval that is a setting, or one times or over
