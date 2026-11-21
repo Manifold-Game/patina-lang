@@ -674,3 +674,55 @@ fn a_team_created_from_code_is_named() {
     );
     assert_eq!(run.host().parts[&(2, part("party"))], vec![2], "made: 1");
 }
+
+/// `team` in a team kind's own component: the team it is on, its entity's lasting id,
+/// which its code joins a player to; elsewhere `team` is no name [base-lib-4; the
+/// owner's Sides decision: a team's members have one owner, its kind's component].
+#[test]
+fn a_team_kinds_component_names_its_own_team() {
+    let Some(backend) = backend() else { return };
+    let b = built(
+        "component Party {\n    var joined = 0\n    on use(user: Player) {\n        team.join(user) ?? return\n        joined += 1\n    }\n}\n",
+    );
+    assert!(
+        b.diagnostics.iter().all(|d| !d.is_error()),
+        "{:?}",
+        b.diagnostics
+    );
+    let linked = b.linked.expect("the party links");
+    let decls = declared(&backend, &linked);
+    let joined = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    h.parts
+        .insert((2, part("party")), default_of(&decls, "party"));
+    players_mocks(&mut h, &backend, || {
+        vec![Connected {
+            peer: 9,
+            high: 1,
+            low: 2,
+            body: Some((4, 40)),
+        }]
+    });
+    let log = Rc::clone(&joined);
+    h.on("manifold:entity/teams#join", move |cx, args| {
+        log.borrow_mut().push(args[0].i64());
+        cx.u8(args[3].i32() as u32, 0);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Party", "use", (2, 20), (4, 40)).unwrap();
+    assert_eq!(
+        joined.borrow().as_slice(),
+        [20],
+        "its own team: the entity's lasting id"
+    );
+    assert_eq!(run.host().parts[&(2, part("party"))], vec![2], "joined: 1");
+    // In a component that is no team kind, `team` names nothing.
+    let b = built(
+        "component Gate {\n    on use(user: Player) {\n        team.join(user) ?? return\n    }\n}\n",
+    );
+    assert!(
+        b.diagnostics.iter().any(|d| d.is_error()),
+        "no `team` outside a team kind"
+    );
+}

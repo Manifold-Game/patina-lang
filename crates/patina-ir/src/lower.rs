@@ -2697,6 +2697,8 @@ impl Lw<'_> {
             TK::Var(i) => self.expr_var(*i),
             TK::Setting(i) => self.load_slot(self.layout.setting(*i)),
             TK::SelfEntity => vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)],
+            // A team is its entity by lasting id [base-lib-4].
+            TK::OwnTeam => vec![Operand::Local(SELF_ID)],
             TK::Need(_) => vec![],
             // Client code's read of a needed component's var: client components are
             // not built yet (the build refuses them before lowering), so this never

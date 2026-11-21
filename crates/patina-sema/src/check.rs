@@ -1639,6 +1639,7 @@ impl Cx<'_> {
                 | ExprKind::EnumCase(..)
                 | ExprKind::Setting(_)
                 | ExprKind::SelfEntity
+                | ExprKind::OwnTeam
                 | ExprKind::Binary(..)
                 | ExprKind::Unary(..)
                 | ExprKind::Query { .. }
@@ -5437,6 +5438,21 @@ impl Cx<'_> {
             self.unknown_name(t);
             return error_expr(range);
         }
+        // A team kind's component names the team it is on: `team` (its entity's
+        // lasting id) [base-lib-4; the owner's Sides decision: a team's members have
+        // one owner, its kind's component].
+        if t.text == "team"
+            && self.lookup("team").is_none()
+            && self.component.is_component()
+            && self.own_team_kind()
+            && let Some(ty) = self.cx.prelude.host_ty("Team")
+        {
+            return Expr {
+                kind: ExprKind::OwnTeam,
+                ty,
+                range,
+            };
+        }
         if (t.text == "entity" || t.text == "holder") && self.component.is_block() {
             let name = self.holder_name();
             self.report(diag(|| {
@@ -6634,6 +6650,16 @@ impl Cx<'_> {
             )
         }));
         error_expr(range)
+    }
+
+    /// Whether this component is a team kind's: its key is a `team_kind` the data
+    /// declares (`Party` of `base:party`).
+    fn own_team_kind(&self) -> bool {
+        self.cx
+            .prelude
+            .component_keys
+            .get(&self.component.name)
+            .is_some_and(|key| self.cx.assets.has(key, "team_kind"))
     }
 
     /// Whether `base` is the bare word `realm`, the realm's [K7]. Out of line (call

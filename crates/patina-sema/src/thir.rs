@@ -115,6 +115,9 @@ pub enum ExprKind {
     Setting(usize),
     /// The entity the component is on: `entity`.
     SelfEntity,
+    /// `team`: in a team kind's component, the team it is on (its entity's lasting
+    /// id as a `Team`) [base-lib-4; the owner's Sides decision].
+    OwnTeam,
     /// A needed component (`hinge`), by its index in the mod: only a call's receiver.
     Need(u16),
     /// A synced var of a needed component, read by client code [P6].
@@ -775,6 +778,7 @@ impl Clone for ExprKind {
             K::BlockProp(i) => K::BlockProp(*i),
             K::Setting(i) => K::Setting(*i),
             K::SelfEntity => K::SelfEntity,
+            K::OwnTeam => K::OwnTeam,
             K::Need(c) => K::Need(*c),
             K::NeedVar { component, var } => K::NeedVar {
                 component: *component,
@@ -2024,6 +2028,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::Var(_)
         | ExprKind::Setting(_)
         | ExprKind::SelfEntity
+        | ExprKind::OwnTeam
         | ExprKind::DataAll { .. }
         | ExprKind::DataRevision { .. }
         | ExprKind::EmptyList
@@ -2090,6 +2095,7 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
             | K::EmptyList
             | K::EmptyMap
             | K::SelfEntity
+            | K::OwnTeam
             | K::Binary(..)
             | K::Unary(..)
             | K::EnumName(_)

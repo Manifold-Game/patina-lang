@@ -401,6 +401,7 @@ impl Pass<'_> {
             ExprKind::Var(i) => self.b.component.vars[*i].name.clone(),
             ExprKind::Setting(i) => self.b.component.settings[*i].name.clone(),
             ExprKind::SelfEntity => "entity".into(),
+            ExprKind::OwnTeam => "team".into(),
             _ => "…".into(),
         }
     }
@@ -1948,6 +1949,7 @@ impl Pass<'_> {
             | ExprKind::Var(_)
             | ExprKind::Setting(_)
             | ExprKind::SelfEntity
+            | ExprKind::OwnTeam
             | ExprKind::DataAll { .. }
             | ExprKind::DataRevision { .. }
             | ExprKind::EmptyList
