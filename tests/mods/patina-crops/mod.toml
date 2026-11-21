@@ -5,7 +5,8 @@
 # which stand in for the base library's. Its petal is an item kind of its own.
 # scripts/ticker.pta, watcher.pta, breaker.pta, tally.pta, pinata.pta (with its
 # loot table, data/loot_tables/pinata.ron) and keeper.pta (its component kept on
-# its cells, data/block_components/, which the build writes) are for the tests alone.
+# its cells, data/block_components/, which the build writes) and mason.pta (a fill)
+# are for the tests alone.
 [package]
 id = "patina-crops"
 name = "patina-crops"

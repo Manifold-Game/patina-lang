@@ -43,6 +43,11 @@
 //! - `a_needed_component_is_kept_on_the_cell` (blocks-1b, E3b): the test-only
 //!   keeper's `needs counter: Counter` is a record on its cell, which its timer's runs
 //!   count on in turn, and which goes with the block when it breaks.
+//! - `a_fill_is_waited_for_and_gives_its_count` (world-fill): the test-only mason's
+//!   `wait world.fill` fills the box above it with grass over ticks, and its task
+//!   wakes with the count changed.
+//! - `a_refused_fill_fails_its_wait` (world-fill): a claim over the box refuses the
+//!   fill, its wait fails `refused`, and nothing is written.
 //! - `a_setting_changed_in_data_reaches_the_built_script`: the block's definition
 //!   edited, its `petal` another item kind, and the mod not built again: after a
 //!   restart a pick gives that kind. A block's settings are its kind's, read when it
@@ -77,6 +82,7 @@ const BREAKER: &str = "patina-crops:breaker";
 const TALLY: &str = "patina-crops:tally";
 const PINATA: &str = "patina-crops:pinata";
 const KEEPER: &str = "patina-crops:keeper";
+const MASON: &str = "patina-crops:mason";
 const PETAL: &str = "patina-crops:night_petal";
 const DEW: &str = "patina-crops:dew";
 /// The player's bag: one slot, which any mod may put into (a pick's `receive`).
@@ -988,5 +994,106 @@ fn a_needed_component_is_kept_on_the_cell() {
         "a new record: {again} (after {n})"
     );
     r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// The box a mason at `at` fills: the two cells above it, and those one east and one
+/// north of them (`scripts/mason.pta`).
+fn mason_box(at: [i32; 3]) -> Vec<[i32; 3]> {
+    let [x, y, z] = at;
+    let mut out = Vec::new();
+    for dx in 0..=1 {
+        for dy in 1..=2 {
+            for dz in -1..=0 {
+                out.push([x + dx, y + dy, z + dz]);
+            }
+        }
+    }
+    out
+}
+
+/// world-fill: placed, the test-only mason (`scripts/mason.pta`) starts a task that
+/// waits for `world.fill` of the box above it with grass. The fill applies over
+/// ticks through the engine's transactions; the task wakes with how many cells it
+/// changed (8) and shows it.
+#[test]
+fn a_fill_is_waited_for_and_gives_its_count() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, MASON);
+    r.step(10);
+    for pos in mason_box(at) {
+        assert_eq!(
+            r.server.block_at(pos).unwrap().as_deref(),
+            Some(GRASS),
+            "filled at {pos:?}"
+        );
+    }
+    assert_eq!(
+        r.prop(at, "count").as_deref(),
+        Some("8"),
+        "woken with its count"
+    );
+    assert_eq!(r.prop(at, "refused").as_deref(), Some("false"));
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// world-fill: another mod's claim covers the box, so the engine refuses the fill
+/// at the call; the mason's wait fails `refused`, its `match` says so, and no cell
+/// is written.
+#[test]
+fn a_refused_fill_fails_its_wait() {
+    let mut r = rig();
+    let at = r.cell(7);
+    let [x, y, z] = at;
+    r.server
+        .with_world(move |world| {
+            use manifold_mod_types::contract::{BlockBox, BlockPos as Cell, VolumeRef};
+            use manifold_server_state::protections::Protections;
+            let claim = manifold_wasm_host_core::capability::protections::GuestProtection {
+                volume: VolumeRef::World(*WorldSpaceId::DEFAULT.as_bytes()),
+                boxes: vec![BlockBox::new(
+                    Cell {
+                        x,
+                        y: y + 1,
+                        z: z - 1,
+                    },
+                    Cell {
+                        x: x + 1,
+                        y: y + 2,
+                        z,
+                    },
+                )],
+                node: "patina-e2e-crops.claim".into(),
+                reason: manifold_l10n_types::LocalizedText {
+                    key: "patina-e2e-crops.claim".into(),
+                    args: Vec::new(),
+                },
+            };
+            if !world.contains_resource::<Protections>() {
+                world.insert_resource(Protections::default());
+            }
+            world
+                .resource_mut::<Protections>()
+                .set("patina-e2e-crops", vec![claim], |_| true)
+                .unwrap();
+        })
+        .unwrap();
+    r.put(at, MASON);
+    r.step(10);
+    assert_eq!(
+        r.prop(at, "refused").as_deref(),
+        Some("true"),
+        "the wait failed"
+    );
+    assert_eq!(r.prop(at, "count").as_deref(), Some("0"));
+    for pos in mason_box(at) {
+        assert_ne!(
+            r.server.block_at(pos).unwrap().as_deref(),
+            Some(GRASS),
+            "nothing written at {pos:?}"
+        );
+    }
     r.server.shutdown().unwrap();
 }

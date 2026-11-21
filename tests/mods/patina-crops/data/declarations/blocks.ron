@@ -9,4 +9,5 @@
     "blocks/tally.ron",
     "blocks/pinata.ron",
     "blocks/keeper.ron",
+    "blocks/mason.ron",
 ]

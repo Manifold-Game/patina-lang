@@ -22,7 +22,9 @@
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::task_rt;
-use patina_ir::{BinOp, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, ValTy};
+use patina_ir::{
+    BinOp, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
+};
 use patina_sema::ComponentSig;
 
 use crate::codec::{Skips, read_varint, read_varint32};
@@ -155,34 +157,59 @@ impl Glue<'_> {
             let key = read_varint(b, p);
             let n = read_varint32(b, p);
             let end = b.bin32(BinOp::Add, l(p), l(n));
-            // The record: `HostEventRecord { tick, event }`.
-            let q = b.set(ValTy::I32, Expr::Op(l(p)));
-            read_varint(b, q);
-            let variant = read_varint32(b, q);
-            b.store(MemTy::I64, l(s), WOKE_ID, i64c(0));
-            b.store(MemTy::I32, l(s), WOKE_PTR, i32c(0));
-            b.store(MemTy::I32, l(s), WOKE_LEN, i32c(0));
-            // A raise: `{ entity, id, key, args, … }`, summed or not.
-            for v in [script, summed].into_iter().flatten() {
-                let is = b.bin32(BinOp::Eq, l(variant), i32c(v as i32));
-                b.if_(l(is), |b| {
-                    read_varint(b, q);
-                    let id = read_varint(b, q);
-                    b.store(MemTy::I64, l(s), WOKE_ID, l(id));
-                    let kn = read_varint32(b, q);
-                    b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), l(kn)));
-                    let an = read_varint32(b, q);
-                    b.store(MemTy::I32, l(s), WOKE_PTR, l(q));
-                    b.store(MemTy::I32, l(s), WOKE_LEN, l(an));
+            // A fill's end is no host event: its payload is a `FillDone`, whose job
+            // is the lasting id its pause named [world-fill].
+            let record = if self.fills {
+                let fill_key = patina_host::fnv1a(
+                    patina_ir::lower::FILL_EVENT.as_bytes(),
+                    patina_host::FNV_OFFSET,
+                ) as i64;
+                let is_fill = b.bin64(BinOp::Eq, l(key), i64c(fill_key));
+                b.if_(l(is_fill), |b| {
+                    let q = b.set(ValTy::I32, Expr::Op(l(p)));
+                    let job = read_varint(b, q);
+                    b.store(MemTy::I64, l(s), WOKE_ID, l(job));
+                    b.store(MemTy::I32, l(s), WOKE_PTR, l(p));
+                    b.store(MemTy::I32, l(s), WOKE_LEN, l(n));
                 });
+                Some(b.un(UnOp::Eqz, ValTy::I32, l(is_fill)))
+            } else {
+                None
+            };
+            let parse = |b: &mut FnBuilder| {
+                // The record: `HostEventRecord { tick, event }`.
+                let q = b.set(ValTy::I32, Expr::Op(l(p)));
+                read_varint(b, q);
+                let variant = read_varint32(b, q);
+                b.store(MemTy::I64, l(s), WOKE_ID, i64c(0));
+                b.store(MemTy::I32, l(s), WOKE_PTR, i32c(0));
+                b.store(MemTy::I32, l(s), WOKE_LEN, i32c(0));
+                // A raise: `{ entity, id, key, args, … }`, summed or not.
+                for v in [script, summed].into_iter().flatten() {
+                    let is = b.bin32(BinOp::Eq, l(variant), i32c(v as i32));
+                    b.if_(l(is), |b| {
+                        read_varint(b, q);
+                        let id = read_varint(b, q);
+                        b.store(MemTy::I64, l(s), WOKE_ID, l(id));
+                        let kn = read_varint32(b, q);
+                        b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), l(kn)));
+                        let an = read_varint32(b, q);
+                        b.store(MemTy::I32, l(s), WOKE_PTR, l(q));
+                        b.store(MemTy::I32, l(s), WOKE_LEN, l(an));
+                    });
+                }
+                // An entity event: its bytes.
+                let is = b.bin32(BinOp::Eq, l(variant), i32c(entity as i32));
+                b.if_(l(is), |b| {
+                    let en = read_varint32(b, q);
+                    b.store(MemTy::I32, l(s), WOKE_PTR, l(q));
+                    b.store(MemTy::I32, l(s), WOKE_LEN, l(en));
+                });
+            };
+            match record {
+                Some(not_fill) => b.if_(l(not_fill), |b| parse(b)),
+                None => parse(b),
             }
-            // An entity event: its bytes.
-            let is = b.bin32(BinOp::Eq, l(variant), i32c(entity as i32));
-            b.if_(l(is), |b| {
-                let en = read_varint32(b, q);
-                b.store(MemTy::I32, l(s), WOKE_PTR, l(q));
-                b.store(MemTy::I32, l(s), WOKE_LEN, l(en));
-            });
             b.store(MemTy::I64, l(s), WOKE_KEY, l(key));
             b.assign(p, Expr::Op(l(end)));
         });

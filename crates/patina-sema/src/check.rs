@@ -137,6 +137,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         drag_refused: false,
         ticks_ok: false,
         loot_at: None,
+        fill_at: None,
         start_args: false,
         brush_fix: None,
     };
@@ -531,6 +532,9 @@ struct Cx<'a> {
     /// A `for` loop's list being checked, where `Loot.roll(…)` may stand [B7;
     /// blocks-1b].
     loot_at: Option<TextRange>,
+    /// A `wait`'s operand being checked, where `world.fill(…)` may stand [B6;
+    /// world-fill].
+    fill_at: Option<TextRange>,
     /// Checking a started call's arguments, which the run works out before the
     /// task starts (`start ring(count_ropes())`).
     start_args: bool,
@@ -870,6 +874,8 @@ struct HostFn {
 pub const REQUEST_SEND: &str = "guest:client.request";
 /// `Loot.roll(table)`'s target: a loop's list, given the call's place [B7; blocks-1b].
 pub const LOOT_ROLL: &str = "guest:loot.roll";
+/// `world.fill(area, with:)`'s target: only waited [B6; world-fill].
+pub const WORLD_FILL: &str = "guest:world.fill";
 
 /// The targets of `open_screen` in the prelude start so [C5; items-screens-1].
 pub const SCREEN_OPEN: &str = "guest:screen.open";
@@ -3182,7 +3188,7 @@ impl Cx<'_> {
             AK::Binary { lhs, op, rhs } => self.or_else(lhs, op, rhs, range),
             AK::OrExit { lhs, op, exit } => self.or_exit(lhs, op, exit, range),
             AK::DotCase(name) => self.dot_case(name, expected, range),
-            AK::Wait(w) => self.wait(w, expected, range, how.statement),
+            AK::Wait(w) => self.wait(w, expected, range, how.statement, how.handled),
             AK::Start(inner) => self.start(inner, range),
             // `var out: [Quest] = []`: a list a run builds starts empty [rung 13].
             AK::List(items) if items.is_empty() && matches!(expected, Some(Ty::List(_))) => Expr {
@@ -4011,6 +4017,9 @@ impl Cx<'_> {
                 op: AmountOp::Split,
                 ..
             } => self.cx.prelude.host_ty("AmountError"),
+            ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)) => {
+                self.cx.prelude.ty("FillError")
+            }
             _ => None,
         }
     }
@@ -5083,7 +5092,8 @@ impl Cx<'_> {
             Over::Values(p) => Some(p.name.clone()),
             Over::Entity | Over::Bool | Over::Plain => None,
         }
-        .filter(|name| self.cx.prelude.is_foreign(name));
+        // An area may gain shapes later, as cases of its own [world-fill].
+        .filter(|name| self.cx.prelude.is_foreign(name) || name == "Area");
         if let (false, Over::Entity | Over::Plain) = (has_else || inner_all, over) {
             let text = subject.0;
             let any = match subject.1 {
@@ -5101,15 +5111,17 @@ impl Cx<'_> {
                 )
             }));
         } else if let (false, Some(name)) = (has_else || inner_all, theirs) {
-            let owner = self.cx.prelude.mod_of(&name).to_string();
+            let said = match name.as_str() {
+                "Area" => "an `Area` may gain shapes later, each a case of its own: this match needs `else`.".to_string(),
+                _ => format!(
+                    "`{name}` belongs to `{}`, which may add a case later: this match needs `else`.",
+                    self.cx.prelude.mod_of(&name)
+                ),
+            };
             self.report(diag(|| {
                 add_else(
-                    Diagnostic::error(
-                        "P0715",
-                        range,
-                        format!("`{name}` belongs to `{owner}`, which may add a case later: this match needs `else`."),
-                    )
-                    .help("`else => {}` says the rest do nothing"),
+                    Diagnostic::error("P0715", range, said)
+                        .help("`else => {}` says the rest do nothing"),
                 )
             }));
         } else if !has_else {
@@ -5597,6 +5609,19 @@ impl Cx<'_> {
         // [B7; blocks-1b].
         if member.target.as_deref() == Some(LOOT_ROLL) {
             return self.loot_roll(receiver, member, n, args, range, how);
+        }
+        // `world.fill(…)` takes ticks: only waited [B6; world-fill].
+        if member.target.as_deref() == Some(WORLD_FILL) && self.fill_at.take() != Some(range) {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0824",
+                    range,
+                    "a fill takes ticks: it is waited for, and gives how many cells changed",
+                )
+                .help("write `wait world.fill(area, with: @base:stone) ?? 0`")
+            }));
+            self.args_alone(Some(args));
+            return error_expr(range);
         }
         // `player.open_screen(@game:auction, on: house)`: what the screen is about
         // [C5; items-screens-1].
@@ -12710,9 +12735,21 @@ impl Cx<'_> {
         expected: Option<Ty>,
         range: TextRange,
         statement: bool,
+        handled: bool,
     ) -> Expr {
         let at = w.keyword().map_or(range, |k| k.range);
         self.may_wait(at, "`wait` pauses here");
+        // `wait world.fill(area, with: @kind)`: the count it changed, or its failure
+        // [B6; world-fill].
+        if let ast::WaitKind::For(Some(e)) = w.kind()
+            && let AK::Call {
+                callee: Some(callee),
+                ..
+            } = e.kind()
+            && matches!(callee.kind(), AK::Field { name: Some(n), .. } if n.text == "fill")
+        {
+            return self.fill_wait(e, w, range, handled);
+        }
         // `wait mover.arrived`: an event, its values given back [T6; I4c].
         if let ast::WaitKind::For(Some(e)) = w.kind()
             && let Some(found) = self.event_ref(e)
@@ -13016,6 +13053,54 @@ impl Cx<'_> {
             return Some(Err(()));
         }
         Some(Ok((w, gives)))
+    }
+
+    /// `wait world.fill(area, with: @kind)` [B6; world-fill]: the call checked where
+    /// it may stand, handled when the wait is. Its failure must be handled (P0703).
+    /// Out of line, so `wait`'s frame stays small (call K).
+    #[inline(never)]
+    fn fill_wait(
+        &mut self,
+        e: ast::Expr<'_>,
+        w: ast::WaitExpr<'_>,
+        range: TextRange,
+        handled: bool,
+    ) -> Expr {
+        self.fill_at = Some(e.range());
+        self.handling = true;
+        let call = self.expr(e, None);
+        self.handling = false;
+        self.fill_at = None;
+        let fills = matches!(&call.kind, ExprKind::HostCall { binding, .. }
+            if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
+                == Some(WORLD_FILL));
+        if !fills {
+            // Some other `fill`: a time is wanted, as for any `wait`.
+            if !call.ty.is_error() {
+                let what = self.a(call.ty);
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0808",
+                        call.range,
+                        format!("`wait` takes a time, but this is {what}"),
+                    )
+                    .help("wait for a time (`wait 7s`), a condition (`wait until done`) or the first of several (`wait first { … }`)")
+                }));
+            }
+            return error_expr(range);
+        }
+        let out = Expr {
+            kind: ExprKind::Wait(Box::new(Wait {
+                kind: WaitKind::Fill(Box::new(call)),
+                site: Self::site_text(w.syntax()),
+            })),
+            ty: Ty::Int,
+            range,
+        };
+        if !handled {
+            self.unhandled(&out, "world.fill");
+        }
+        out
     }
 
     /// `wait e`, perhaps `at_most: t`: what the event gives, optional when it may not

@@ -904,3 +904,21 @@ host type Loot: unit
 // on: `for stack in Loot.roll(@game:bloom_pick) { player.receive(stack) }`. It needs
 // `item.give` [B7].
 host fn Loot.roll(table: LootTable) -> [ItemStack] = "guest:loot.roll"
+
+// ---- Areas and fills [B6; world-fill] -------------------------------------------------
+
+// An area of the world: a shape and its parts. Only boxes so far; other shapes come
+// as cases of their own, so a `match` over an area has `else`. A box holds the cells
+// from the smaller to the larger of each coordinate, both ends in, whichever corner
+// is written first: `Area.box(a, to: b)`.
+enum Area { box(from: BlockPos, to: BlockPos) }
+
+// Why a fill failed: the engine refused it, saying why (a protection, a place not
+// loaded, too many cells, too many fills at once), or another edit changed its cells
+// first, and nothing was written.
+enum FillError { refused(reason: string), conflict }
+
+// Fill an area with a block, over ticks: written `wait world.fill(area, with: @kind)`,
+// it gives how many cells changed once the fill is done. It acts as `set_block` does:
+// the player who caused the run, else the mod [B6].
+host fn World.fill(area: Area, with: Block) -> int fails FillError = "guest:world.fill"

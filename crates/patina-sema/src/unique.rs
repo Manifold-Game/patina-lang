@@ -1595,6 +1595,11 @@ impl Pass<'_> {
                         self.read(&v, None);
                         self.wait_check(e.range);
                     }
+                    WaitKind::Fill(call) => {
+                        let v = self.value(call);
+                        self.read(&v, None);
+                        self.wait_check(e.range);
+                    }
                     WaitKind::Event(ev) => {
                         for x in ev.on.iter().chain(&ev.limit) {
                             let v = self.value(x);
