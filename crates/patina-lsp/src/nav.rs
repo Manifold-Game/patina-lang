@@ -568,6 +568,12 @@ fn expr_sig(
         }
         // `soil.moisture`: a property of a block read as a type [B6; blocks-1].
         ExprKind::BlockOf { key, name, .. } => block_of_sig(a, key, name, e.ty),
+        // `block.stage`: the run's own block's property, and what its definition
+        // gives each value: light, looks, loot [B2; blocks E6].
+        ExprKind::BlockProp(i) => match comp.block.as_ref().and_then(|b| b.def.as_ref()) {
+            Some(def) => block_prop_sig(def, *i as usize, e.ty, &cx),
+            None => (None, None),
+        },
         ExprKind::TraitCall {
             trait_id, method, ..
         } => {
@@ -1021,6 +1027,58 @@ pub(crate) fn block_of_sig(
             def.file_name()
         )),
     )
+}
+
+/// What `block.<name>` is, property `i` of the run's block's definition `def`: its
+/// type, its values, and each state and part of its model that switches on it, as
+/// the definition gives them [B2; blocks E6]:
+///
+/// ```text
+/// A property of `game:glowcap`, from 0 to 2 (glowcap.block.ron).
+///
+/// Per state:
+/// - `stage 0`: its own model
+/// - `stage 2`: light 10 `#40C0FF`, loot `game:glowcap`
+///
+/// 1 part of its model is drawn only on some of its values.
+/// ```
+pub(crate) fn block_prop_sig(
+    def: &patina_sema::blocks::BlockDef,
+    i: usize,
+    ty: Ty,
+    cx: &dyn Names,
+) -> (Option<String>, Option<String>) {
+    let Some(p) = def.properties.get(i) else {
+        return (None, None);
+    };
+    let sig = format!("block.{}: {}", p.name, ty.name(cx));
+    let values = match &p.kind {
+        patina_sema::blocks::PropKind::Int { min, max } => format!(", from {min} to {max}"),
+        patina_sema::blocks::PropKind::Bool => String::new(),
+        patina_sema::blocks::PropKind::Enum(cases) => format!(", one of {}", cases.join(", ")),
+    };
+    let mut doc = format!("A property of `{}`{values} ({}).", def.key, def.file_name());
+    let states: Vec<String> = def
+        .states
+        .iter()
+        .filter(|s| s.when.names(&p.name))
+        .map(|s| format!("- `{}`: {}", s.when.words(), s.changes()))
+        .collect();
+    if !states.is_empty() {
+        doc.push_str("\n\nPer state:\n");
+        doc.push_str(&states.join("\n"));
+    }
+    let parts = def.parts.iter().filter(|w| w.names(&p.name)).count();
+    if parts > 0 {
+        let (n, are) = match parts {
+            1 => ("1 part".to_string(), "is"),
+            n => (format!("{n} parts"), "are"),
+        };
+        doc.push_str(&format!(
+            "\n\n{n} of its model {are} drawn only on some of its values."
+        ));
+    }
+    (Some(sig), Some(doc))
 }
 
 /// A host parameter's default as the prelude writes it (`none`, `true`, `.chat`), when

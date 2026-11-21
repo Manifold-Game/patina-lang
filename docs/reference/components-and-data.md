@@ -123,6 +123,21 @@ the run is about (`block.position`).
   to the definition. Changing a property needs `build.state` in the mod's `uses`.
 - **Settings** belong to the type: their values live in the definition's `settings: { … }`
   and fall back to the script's defaults.
+- **Looks, light and loot per state** are the definition's, and no script says them. A
+  definition's `states: [(when: (props: {"stage": "3"}), …)]` gives the values its `when`
+  names:
+  - their own light (`light_level: Some(7)`, `light_color: Some("#40C0FF")`);
+  - their own model (`shape: Some(Model(…))`, for a type whose shape is a model or a cross),
+    or their own textures (`textures: Some(…)`, for a cube);
+  - the loot table a break of them rolls (`loot: Some("game:glowcap_ripe")`), in place of
+    the type's one item.
+
+  A part of a model may take a `when` too, and is drawn only on those values. A script
+  changes the property, and the block looks, lights and drops as its new value says.
+  - Each `when` names properties of the definition, and a value each takes, as a string
+    (P0625).
+  - A state's `loot` names a table the mod knows (P0615).
+  - The hover on `block.stage` lists the states that switch on it.
 - **Timers** take four forms: `on every 2s` exactly; `on every ~8min`, a chance each tick
   averaging that; `on every 1s, chance: 0.05`, a roll each second; and
   `on every 6min..10min`, a random wait. A block's timer may count in ticks
@@ -260,6 +275,21 @@ Block(
     properties: [(name: "stage", kind: Int(min: 0, max: 3), default: 0)],
     settings: { "grow_time": 300.0 },
     traits: { "manifold:usable": true },
+    states: [
+        (when: (props: {"stage": "3"}), light_level: Some(7), light_color: Some("#40C0FF"),
+         loot: Some("game:glowcap_ripe")),
+    ],
+)
+```
+
+```ron mod=bloom file=data/loot_tables/glowcap_ripe.ron
+LootTable(
+    id: "game:glowcap_ripe",
+    pools: [
+        Pool(rolls: Const(1), entries: [
+            Item(item: "game:night_petal", functions: [SetCount(Const(3))]),
+        ]),
+    ],
 )
 ```
 

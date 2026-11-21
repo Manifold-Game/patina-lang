@@ -726,6 +726,34 @@ fn a_strings_operations_hover_with_their_signatures_and_words() {
     assert_eq!(c.stop(), 0);
 }
 
+/// blocks E6: a block's property hovers with what its definition gives each value
+/// (the crops' test-only glowcap, `assets/blocks/glowcap.ron`): the state that gives
+/// stage 0 its own model, the one that lights stage 2 and gives it a loot table, and
+/// the part of its model drawn only on some stages.
+#[test]
+fn a_block_property_hovers_with_its_states() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("block-states-hover");
+    let m = dir.join("patina-crops");
+    copy_test_mod("patina-crops", &m);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let glowcap = c.open(&m.join("scripts/glowcap.pta"));
+    assert!(errors(&c.diagnostics(&glowcap)).is_empty());
+    let at = c.pos(&glowcap, "block.stage == 2", 0, 7);
+    let h = c.hover(&glowcap, at);
+    let said = h["contents"]["value"].as_str().unwrap_or("").to_string();
+    for want in [
+        "block.stage: int",
+        "A property of `patina-crops:glowcap`, from 0 to 2 (glowcap.ron).",
+        "- `stage 0`: its own model",
+        "- `stage 2`: light 10 `#40C0FF`, loot `patina-crops:glowcap`",
+        "1 part of its model is drawn only on some of its values.",
+    ] {
+        assert!(said.contains(want), "{want} in {h:#}");
+    }
+    assert_eq!(c.stop(), 0);
+}
+
 #[test]
 fn the_code_in_text_hovers_goes_to_its_names_and_completes() {
     // FL C33: a `{…}` of text is in the syntax tree where it stands, so the server
