@@ -68,11 +68,6 @@ fn what_an_item_may_not_have_is_said_where_it_is_written() {
             "can't keep",
         ),
         (
-            "item Torch {\n    var heat = 0\n    upgrade(old) {\n    }\n}\n",
-            "P0878",
-            "`upgrade`",
-        ),
-        (
             "component Bag {\n    var n = 0 merge .max\n}\n",
             "P0879",
             "an item's vars",
@@ -144,6 +139,25 @@ fn an_items_state_is_written_as_its_item_components_and_its_kind_carries_them() 
         .map(|p| text(at(p, "component")).to_string())
         .collect();
     assert!(!parts.iter().any(|p| p.starts_with("lantern")), "{parts:?}");
+}
+
+/// R12.1: an item's `upgrade(old)` is declared for each of its parts that keeps
+/// vars, by local name, so the engine upgrades a stack's values saved by an older
+/// release where they migrate.
+#[test]
+fn an_items_upgrade_is_declared_for_its_parts() {
+    let Some(backend) = backend() else { return };
+    if !item_engine(&backend) {
+        return;
+    }
+    let src = "item Lantern: Carried {\n    sync var fuel = 100.0\n    var lit = 0\n\n    upgrade(old) {\n        lit = 1\n    }\n}\n";
+    let linked = linked(build(&backend, &[("lantern.pta", src)]));
+    let decls = declared(&backend, &linked);
+    let upgrades: Vec<String> = items(at(&decls, "script.upgrades"))
+        .iter()
+        .map(|u| text(at(u, "component")).to_string())
+        .collect();
+    assert_eq!(upgrades, ["lantern", "lantern--public"]);
 }
 
 #[test]
@@ -677,4 +691,72 @@ fn an_items_cooldown_is_its_holders_keyed_by_the_item() {
             }
         );
     }
+}
+
+/// R12.3: client code reads the items the player at this machine holds, `me.Wand`, as
+/// their machine shows them: a `Wand?` whose synced vars are its fields, through the
+/// engine's `held` reads. A plain `var` never leaves the server (P0884), and only
+/// client code reads `me`'s items (P0883).
+#[test]
+fn client_code_reads_the_synced_vars_of_an_item_the_player_holds() {
+    let Some(backend) = backend() else { return };
+    if !item_engine(&backend)
+        || backend
+            .bundle
+            .description
+            .member("Client", "held_items")
+            .is_err()
+    {
+        return;
+    }
+    const WAND: &str = "item Wand: Carried {
+    sync var charges = 3
+    var casts = 0
+}
+";
+    let hud = "client component WandHud {
+    var shown = 0
+
+    on frame {
+        if let w = me.Wand {
+            shown = w.charges
+        }
+    }
+}
+";
+    let b = build(&backend, &[("wand.pta", WAND), ("hud.pta", hud)]);
+    let linked = linked(b);
+    let imports: Vec<String> = linked
+        .pir
+        .imports
+        .iter()
+        .map(|i| format!("{}#{}", i.module, i.name))
+        .collect();
+    for want in ["held@", "#active-with", "#state-of"] {
+        assert!(
+            imports
+                .iter()
+                .any(|i| i.contains("manifold:item/held") && i.contains(want)),
+            "{want}: {imports:?}"
+        );
+    }
+
+    let plain = hud.replace("w.charges", "w.casts");
+    let b = build(&backend, &[("wand.pta", WAND), ("hud.pta", &plain)]);
+    let (code, msg) = first_error(&b);
+    assert_eq!(code, "P0884", "{msg}");
+
+    let server = "component Shop {
+    var seen = 0
+
+    on use(by: Player) {
+        if let w = by.Wand {
+            seen = w.charges
+        }
+    }
+}
+";
+    let b = build(&backend, &[("wand.pta", WAND), ("shop.pta", server)]);
+    let (code, msg) = first_error(&b);
+    assert_eq!(code, "P0883", "{msg}");
 }

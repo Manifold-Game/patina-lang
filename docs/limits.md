@@ -443,8 +443,18 @@ Limits are for each mod, each tick:
   session>`: two stacks of one kind and the same data share one, two Unique items never
   do, and they count toward the mod's cooldowns on that body. They aren't saved. A task
   whose item is gone reads its cooldowns as ready and starts none.
-- **Not built yet:** traits offered by items, client code reading a held item's vars,
-  and `upgrade` on items (P0878).
+- **`upgrade(old)`** runs once for each part of a stack saved by an older release, when
+  the stack loads (a chest's stacks when its chunk loads), with no world, as a
+  component's does. Between releases a development build's vars carry over by name and
+  never run it.
+- **Reloads:** a save that changes an item's vars (or any of the mod's item components)
+  while the session runs is refused, naming each changed component; the session keeps
+  the code it had until a restart.
+- **Client code:** `me.Wand` reads the local player's first active wand and its `sync var`s
+  as their machine shows them, a snapshot where it is read (each `me.Wand` reads it
+  again). Only `me`'s items, only in client code (P0883); a plain `var` never reaches the
+  player's machine (P0884). Needs an engine with `manifold:item/held`.
+- **Not built yet:** traits offered by items.
 
 ## Items and coins (one of a kind)
 

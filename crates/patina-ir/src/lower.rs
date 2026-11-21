@@ -602,6 +602,12 @@ pub fn lower_handler(
 /// Lower a body; `resumable` for a function that waits (module docs of
 /// [`crate::suspend`]).
 /// `patina.upgrade.mark(var)`: an upgrade set component var `var` [O5].
+/// The backend's function answering `me.<item>` for item component `c` (its
+/// `T?`, flat) [items-1, R12.3].
+pub fn held_item_name(c: usize) -> String {
+    format!("patina.held.{c}")
+}
+
 pub const UPGRADE_MARK: &str = "patina.upgrade.mark";
 
 /// `patina.upgrade.old.<Component>.<name>() -> (there, value…)`: an older copy's
@@ -2764,6 +2770,7 @@ impl Lw<'_> {
             TK::None => none_of(e.ty),
             TK::OptChain { .. } => self.expr_opt_chain(e),
             TK::EnumName(..) => self.expr_enum_name(e),
+            TK::HeldItem(..) => self.expr_held_item(e),
             TK::TraitName(x) => self.expr_trait_name(x),
             TK::Interp(parts) => self.interp(parts),
             TK::Start { .. } => self.expr_start(e),
@@ -6276,6 +6283,24 @@ impl Lw<'_> {
         let t = self.out.pop().expect("the branch");
         self.emit_if(some, t, vec![]);
         vec![]
+    }
+
+    /// `me.Wand` [items-1, R12.3]: the backend's function for the item answers its
+    /// `Wand?`, whether the player holds one first, then its synced vars. Out of line:
+    /// [`Self::expr`] recurses through every nested expression, and its frame is the
+    /// depth limit's (review_depth).
+    #[inline(never)]
+    fn expr_held_item(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::HeldItem(component) = e.kind else {
+            unreachable!("`expr_held_item` lowers its own kind")
+        };
+        let results: Vec<_> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        self.emit(Inst::Call {
+            callee: Callee::Func(held_item_name(component as usize)),
+            args: vec![],
+            results: results.clone(),
+        });
+        results.into_iter().map(Operand::Local).collect()
     }
 
     fn expr_enum_name(&mut self, e: &TE) -> Vec<Operand> {

@@ -402,9 +402,31 @@ The build writes the item's state as the mod's item components
 (`data/items/lantern.update.ron`). The kind's own file is the mod's, as a block's
 definition is.
 
-**Not built yet:** `on every` on an item (P0872: start a task in `on equipped`), traits
-offered by items, client code reading a held item's vars, and `upgrade` on items
-(P0878).
+An item's `upgrade(old)` runs as a component's does: once for each part of a stack saved
+by an older release, when the stack loads. A development build's vars carry over by name
+and never run it.
+
+Client code reads what the player at its machine holds: `me.Wand` is their first active
+wand, or `none`, with its `sync var`s as fields, as their machine shows them (P0883 outside
+client code; a plain `var` never reaches it, P0884).
+
+```patina
+item Wand: Carried {
+    sync var charges = 3
+}
+
+client component WandHud {
+    on frame {
+        if entity != me { return }
+        if let w = me.Wand {
+            draw.text("{w.charges} charges", at: camera.position + 2m * camera.forward, colour: .yellow)
+        }
+    }
+}
+```
+
+**Not built yet:** `on every` on an item (P0872: start a task in `on equipped`) and traits
+offered by items.
 
 ## Things that can't be copied
 

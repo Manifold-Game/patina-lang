@@ -2011,19 +2011,11 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     out.diagnostics
                         .push(editor_member(&sig, *member, comp.keyword));
                 }
-                // An item keeps no `needs`, events of its own or `upgrade` [items-1].
+                // An item keeps no `needs` or events of its own [items-1]. Its
+                // `upgrade(old)` runs where a stack's values saved by an older
+                // release migrate (R12.1).
                 Member::Needs(_) | Member::Event(_) if sig.is_item() => {
                     out.diagnostics.push(item_member(*member));
-                }
-                Member::Upgrade(u) if sig.is_item() => {
-                    out.diagnostics.push(
-                        Diagnostic::error(
-                            "P0878",
-                            u.keyword().map_or(sig.name_range, |k| k.range),
-                            "`upgrade` is not supported on items yet: an item's vars carry over by name",
-                        )
-                        .help("a var's old name goes after it: `var fuel = 0.0 was oil`"),
-                    );
                 }
                 // A block's state is its definition's [B2]; a component it needs is
                 // kept on its cell (B3; checked in [`crate::blocks::needs_on_blocks`]).
