@@ -414,35 +414,50 @@ Patina code on a local branch (`patina/base-lib-1`, unpushed until the owner's L
 `Button` and `Cooldown` to base-logic (`97b5d0d`), `Health` in base-vitals (`92fe790`) and
 `Scoreboard` in a new base-teams pack (`31c15ad`). The ladder and the e2e load the base
 packs from that checkout (K10a), and on the engine's E7 (bulk-11) a game uses each in an
-e2e: `base_coins`, `base_logic`, `base_teams`, and `base_vitals`, which waits on
-base-vitals listing `gameplay.damage`. The ladder still builds 7 of its 12 example
-folders on stand-ins ([ladder.md](ladder.md), "stand-ins").
+e2e: `base_coins`, `base_logic`, `base_teams` and `base_vitals`. base-lib-3 (base
+`patina/base-lib-3`, compiler `lang/base-lib-3`, both local) added base-vitals'
+`gameplay.damage`, the packs' shape ledgers (`.patina/shapes.txt`, written by
+`crates/patina/tests/base_release.rs`), the team kinds, `Effects`, mail, `Coins.withdraw`
+across mods (K2h), a group per `Cooldown` call (parameter defaults, P0911), models'
+sockets (K6) and two provisional traits; each has an e2e (`base_effects`, `base_mail`,
+`base_teams`). The ladder still builds 7 of its 12 example folders on stand-ins
+([ladder.md](ladder.md), "stand-ins").
 
 **Behaviour to write in Patina**
 - [ ] `Cooldown` (`per`, `group`, `ready_for`, `start_for`; dec:1766-1768). Stand-in:
   `tests/mods/patina-frost/scripts/cooldown.pta` (copies in `patina-grapple` and
   `patina-nova`). base-lib-2 (base `97b5d0d`): in base-logic, `per: .player` and
-  `.everyone`, used by a game in `base_logic` on E7 (batch I). Not yet: a group per call
-  (parameter defaults, P0911), `per: .item` (O6), a predicted start (K3, E8).
+  `.everyone`, used by a game in `base_logic` on E7 (batch I). base-lib-3: a group per
+  call (`ready_for(user, group: "dash")`; parameter defaults are built, P0911). Not yet:
+  `per: .item` (O6), a predicted start (K3, E8).
 - [ ] `Effects` (dec:381-387). Stand-in: `tests/mods/patina-frost/scripts/effects.pta`.
+  base-lib-3: in base-vitals (`p.Effects.apply(effect, for: 3s)`, on the player archetype),
+  used by a game in `base_effects`; the stand-in stays for the ladder's 03-frost.
 - [ ] `Coins` and `CoinPurse` on conserved amounts (A9, O7). Stand-ins:
   `patina-coin/scripts/coin_purse.pta`, `patina-towers/scripts/coin_purse.pta`,
   `patina-quests-gold/scripts/gold.pta`. base-lib-1: written in `base-items` (base
   `f0b06f6`); `base_coins` passes on E7 (batch I), and another mod reads `balance`
-  (base-lib-2's K2b). Not yet: `withdraw`, which fails (K2h); the stand-ins stay.
+  (base-lib-2's K2b). base-lib-3: `withdraw`, which fails, is called from another mod
+  (K2h: the call's status, then its values; a refused call undoes its nested run), used in
+  `base_mail`. The stand-ins stay.
 - [ ] `Scoreboard` and `Sides` (dec:372-379). Stand-in: `patina-koth/scripts/scoreboard.pta`.
   base-lib-2 (base `31c15ad`): `Scoreboard` in base-teams, used by a game in `base_teams`
-  on E7 (batch I). `Sides` isn't written.
+  on E7 (batch I). `Sides` isn't written: it waits on E14 (`teams.create` names the team it
+  made) and E15 (a game's base packs hold `team.manage`), `base-lib-3-engine-asks.md`.
 - [ ] Team kinds `Party`, `Guild` and `Side` (M6, dec:402-407). Stand-ins:
   `patina-quests/scripts/party.pta`; `MatchSide`, `Side` and `Zone.only_team` in the
   prelude (prelude:285-380). FL B03, C31 (king of the hill on the engine's real teams).
+  base-lib-3: the kinds `base:party`, `base:guild`, `base:side` and their components
+  `Party`, `Guild`, `Side` in base-teams; a game finds its player's party in `base_teams`.
+  The prelude's stand-ins go with `Sides` and `Zone`.
 - [ ] Motions `Pull`, `Tether`, `Dash`, `Leap`, `Launch` with their shortcuts (P4,
   dec:1137-1139). Stand-in: `patina-grapple/scripts/pull.pta`.
 - [ ] `Health`, `Button` and mail. Stand-ins: `patina-towers/scripts/health.pta`,
   `patina-towers/scripts/button.pta`, `patina-auction/scripts/mail.pta`. base-lib-2:
   `Button` in base-logic (`97b5d0d`, used in `base_logic` on E7); `Health` in base-vitals
-  (`92fe790`), whose e2e (`base_vitals`, batch I) waits for the pack to list
-  `gameplay.damage`. Mail isn't written.
+  (`92fe790`), used in `base_vitals` (base-lib-3: the pack lists `gameplay.damage`).
+  base-lib-3: `Mail` in base-items (`send_coins`, `send_item`), a world component a game
+  names, used in `base_mail`.
 - [ ] The happenings stream, `realm.happened` and `realm.report` (Q3, dec:1582-1587).
   Stand-in: `patina-quests/scripts/happenings.pta`. FL B02.
 - [ ] The questbook (O8, Q1): `examples/scripts/11-questbook` moved into the base library.
@@ -450,16 +465,25 @@ folders on stand-ins ([ladder.md](ladder.md), "stand-ins").
   `tests/mods/base-standins/scripts/freezable.pta` and the example's `base__freezable.pta`.
   base-lib-1 `c299fc4` (batch H): `Freezable` in `base-logic` (base `68b9c86`, the owner's
   L5), shared by two mods in the freeze e2e; base-standins keeps a copy for the compiler's
-  own tests, and the rest of the vocabulary isn't written.
+  own tests. base-lib-3: `Burnable` and `Powered` in base-logic (L5), **provisional**:
+  no decision gives their functions (spec 3.10), so theirs are base-lib-3's guess, unused
+  by any example, to be decided before base publishes them.
 - [ ] `Hinge` and `Zone` (dec:123). base-lib-2 (`97b5d0d`): `Hinge`, with its gizmo, in
   base-logic, used by a game in `base_logic` on E7 (batch I). `Zone` isn't written.
 
 **Data the examples borrow** (FL B01, B03-B05; unverified)
 - [ ] The magpie's `patina-magpie:` stand-ins for `base:follow`, `base:flee`, an LOD and an
-  awareness profile, `Carrier` and four item kinds (B01).
+  awareness profile, `Carrier` and four item kinds (B01). In base since base-lib-1 (base
+  `be40da9`): `base:follow` (base-creatures), the LOD and awareness profile, and the item
+  kinds (base-items' `treasure.ron`); `Carrier` stays an engine-backed host part and
+  leaves this criterion (the owner's L6). `base:flee` waits on E4, a state-tree flee task
+  (`base-lib-1-engine-asks.md`).
 - [x] Message styles `base:title`, `subtitle`, `hint` (dec:489-491; B03). base-lib-1
   (base `be40da9`, batch H): in `base-player`, which `base_packs` boots and checks.
-- [ ] A placeable `base:logic/path` (B04); `base:hand_r` on the humanoid model (B05).
+- [x] A placeable `base:logic/path` (B04); `base:hand_r` on the humanoid model (B05).
+  `base:logic/path` is in base-logic (base `be40da9`, base-lib-1; `base_packs` checks it).
+  base-lib-3: a build learns sockets from a dependency's `*.model.ron` (K6), so
+  `base:hand_r` comes from base-humanoid and the examples' `assets.txt` line is gone.
 
 **What the language must give first:** lists of players and teams (dec:372; FL C01),
 maps with team and entity keys (FL C03), screens from scripts (criterion 1).
