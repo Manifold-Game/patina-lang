@@ -62,10 +62,23 @@ component Judge {
     let players = tmp.path().join(PACK);
     player_pack(&players, PACK, &[], false);
     for (name, parts) in [
-        ("judge", vec![format!("{HILL}:judge"), format!("{HILL}:judge--settings"), format!("{HILL}:judge--public")]),
-        ("hill", vec!["base:zone".to_string(), "base:zone--settings".to_string()]),
+        (
+            "judge",
+            vec![
+                format!("{HILL}:judge"),
+                format!("{HILL}:judge--settings"),
+                format!("{HILL}:judge--public"),
+            ],
+        ),
+        (
+            "hill",
+            vec!["base:zone".to_string(), "base:zone--settings".to_string()],
+        ),
     ] {
-        let listed: String = parts.iter().map(|p| format!("        \"{p}\": (),\n")).collect();
+        let listed: String = parts
+            .iter()
+            .map(|p| format!("        \"{p}\": (),\n"))
+            .collect();
         write(
             &players,
             &format!("data/archetypes/{name}.ron"),
@@ -114,7 +127,11 @@ component Judge {
     );
     server.step_with(&mut [&mut ada], 2).unwrap();
     let public = |server: &mut manifold_mod_test::Server| {
-        ints(&support::part(server, judge, &format!("{HILL}:judge--public")))
+        ints(&support::part(
+            server,
+            judge,
+            &format!("{HILL}:judge--public"),
+        ))
     };
     support::use_entity(&mut server, body, judge);
     server.step_with(&mut [&mut ada], 4).unwrap();
