@@ -112,6 +112,11 @@ fn entries(h: &mut Scripted, kinds: std::rc::Rc<std::cell::RefCell<Vec<String>>>
         cx.u32(rp + 8, all.len() as u32);
         Ok(vec![])
     });
+    // The kind's revision, which a mod reading one kind asks before it reads its
+    // entries anew (criterion 4's C06).
+    h.on("manifold:storage/data-kinds#revision", |_, _| {
+        Ok(vec![patina_interp::Val::I64(1)])
+    });
 }
 
 #[test]

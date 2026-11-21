@@ -65,7 +65,9 @@ const POUCH_LAYOUT: &str = r#"[
 const RUNS: [(&str, u64); 5] = [
     ("a growth run that grows", 730),
     ("a growth run that returns by day", 281),
-    ("a growth run at stage 4", 674),
+    // 612 from perf/cost-items (2026-11-21, engine `cf51a64ea5`, release, pinned):
+    // the petal setting's key is fetched when the run reads it (criterion 4's C05).
+    ("a growth run at stage 4", 612),
     ("a use at stage 4", 584),
     ("a catch-up run", 370),
 ];
@@ -74,7 +76,10 @@ const RUNS: [(&str, u64); 5] = [
 /// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
 /// lower of its pin and that run's measure, so no gate rose (the compiler's
 /// optimiser, integer checks, map index and inlining).
-const TICKS: [(usize, u64); 3] = [(1, 1), (1_000, 231), (100_000, 10_255)];
+/// Re-set by perf/cost-items (2026-11-21, engine `cf51a64ea5`, release, pinned): each
+/// the lower of its pin and that run's measure, so no gate rose (criterion 4's cost
+/// items: a block's settings' keys fetched when read; the compare eight bytes at a time).
+const TICKS: [(usize, u64); 3] = [(1, 1), (1_000, 172), (100_000, 9_209)];
 /// A chunk of 1,000 catching up: its catch-ups' fuel in all.
 /// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
 /// lower of its pin and that run's measure, so no gate rose (the compiler's

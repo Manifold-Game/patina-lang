@@ -117,6 +117,12 @@ pub fn is_literal(e: &Expr) -> bool {
         | ExprKind::EnumCase(..)
         | ExprKind::None => true,
         ExprKind::Some(x) => is_literal(x),
+        // A negative number written out (`-1`): the checker gives it as a
+        // negation of the literal (criterion 4's C08, a loop item kept in the
+        // frame only because it was written with a minus).
+        ExprKind::Unary(patina_sema::thir::UnOp::Neg, x) => {
+            matches!(x.kind, ExprKind::Int(_) | ExprKind::Float(_))
+        }
         _ => false,
     }
 }

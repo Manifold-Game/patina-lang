@@ -131,6 +131,10 @@ pub struct Names {
     /// events its calls paused on ([`task_rt::EVENTS_CLEAR`]). Told by whoever
     /// knows the bodies; a mod with none has the code it always had.
     pub event_waits: bool,
+    /// The host's asset types whose settings the backend keeps as their dense ids
+    /// until code reads them: a read of one first calls [`crate::ASSET_SETTING`]
+    /// (criterion 4's C05). Empty: every setting is read as it is kept.
+    pub kept_assets: std::collections::BTreeSet<u16>,
 }
 
 /// Where one component's state is kept ([`Names::watch_parts`]) [I5].
@@ -292,6 +296,7 @@ impl Names {
             watch_parts: Default::default(),
             // Told by whoever knows the bodies: none, until then.
             event_waits: false,
+            kept_assets: Default::default(),
             need_layouts: components
                 .iter()
                 .filter(|c| c.client.is_some())
@@ -2357,6 +2362,59 @@ impl Lw<'_> {
         });
     }
 
+    /// A setting's value. (A function of its own: the dispatcher's frame is paid at
+    /// every level of nesting, so a kind's locals live in its own function.)
+    fn expr_setting(&mut self, i: usize) -> Vec<Operand> {
+        let slot = self.layout.setting(i);
+        self.asset_setting(slot);
+        self.load_slot(slot)
+    }
+
+    /// Before a setting is read: when it is an asset (or an optional asset, or a
+    /// list of them) the backend keeps as its dense id until it is read
+    /// ([`Names::kept_assets`]), make it its key now, once a run (criterion 4's C05).
+    /// Its slot says whether it still is: a negative length (or count).
+    fn asset_setting(&mut self, slot: Slot) {
+        if self.layout.brush || self.names.kept_assets.is_empty() {
+            return;
+        }
+        let kept = |t: Ty| matches!(t, Ty::Host(h) if self.names.kept_assets.contains(&h.id));
+        let (form, h, len_at) = match slot.ty {
+            Ty::Host(h) if kept(slot.ty) => ("key", h, slot.offset + 4),
+            Ty::Opt(t) if kept(*t) && matches!(stored(slot.ty), Stored::Cells(3)) => {
+                let Ty::Host(h) = *t else { unreachable!() };
+                ("opt", h, slot.offset + 2 * crate::frame::SLOT)
+            }
+            Ty::List(t) if kept(*t) => {
+                let Ty::Host(h) = *t else { unreachable!() };
+                ("list", h, slot.offset + 4)
+            }
+            _ => return,
+        };
+        let frame = Operand::Local(self.frame);
+        let len = self.set(
+            ValTy::I32,
+            Expr::Load {
+                ty: MemTy::I32,
+                addr: frame.clone(),
+                offset: len_at,
+            },
+        );
+        let still = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I32, len, Operand::I32(0)),
+        );
+        self.emit(Inst::If {
+            cond: still,
+            then: vec![Inst::Call {
+                callee: Callee::Func(format!("{}{form}.{}", crate::ASSET_SETTING, h.id)),
+                args: vec![frame, Operand::I32(slot.offset as i32)],
+                results: vec![],
+            }],
+            otherwise: vec![],
+        });
+    }
+
     /// A var's or setting's value from the frame.
     fn load_slot(&mut self, slot: Slot) -> Vec<Operand> {
         let frame = Operand::Local(self.frame);
@@ -2694,7 +2752,7 @@ impl Lw<'_> {
             TK::VecOp(..) => self.expr_vec_op(e),
             TK::Local(..) => self.expr_local(e),
             TK::Var(i) => self.expr_var(*i),
-            TK::Setting(i) => self.load_slot(self.layout.setting(*i)),
+            TK::Setting(i) => self.expr_setting(*i),
             TK::SelfEntity => vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)],
             TK::Need(_) => vec![],
             // Client code's read of a needed component's var: client components are

@@ -166,6 +166,9 @@ pub struct FrameRun<'a> {
     pub handler: &'a HandlerSig,
     /// The component, then what it needs.
     pub reach: Vec<usize>,
+    /// What its body touches: the parts the run reads and writes back
+    /// ([`crate::frames::Touch::client`]).
+    pub access: Option<&'a patina_sema::access::Access>,
 }
 
 /// One client handler of a `sync` event [C9]: the client component, its handler
@@ -176,6 +179,8 @@ pub struct SyncRun<'a> {
     pub handler: &'a HandlerSig,
     pub reach: Vec<usize>,
     pub key: String,
+    /// What its body touches, as [`FrameRun::access`].
+    pub access: Option<&'a patina_sema::access::Access>,
 }
 
 /// One client handler of this machine's press or release of an action [P1, P6;
@@ -1759,10 +1764,9 @@ impl Glue<'_> {
         let list = Self::answer_area(m, 8);
         for run in runs {
             let fr = &frames[run.component];
-            let has_vars = fr
-                .parts
-                .iter()
-                .any(|p| crate::decls::client_vars_part(fr.component, p));
+            // What the run reads and may write back: what its body touches.
+            let touch = crate::frames::Touch::client(frames, &run.reach, run.access);
+            let has_vars = touch.writes[run.component] != 0;
             if has_vars {
                 let f = self.client_flush_fn(m, frames, run.component)?;
                 crate::glue::add_once(m, f);
@@ -1814,7 +1818,6 @@ impl Glue<'_> {
                             Err(e) => failure = Err(e),
                         }
                     }
-                    let touch = crate::frames::Touch::client(frames, &run.reach);
                     let ctx = self.open_frames_touching(
                         b,
                         frames,
@@ -1975,10 +1978,8 @@ impl Glue<'_> {
                     &[ValTy::I32],
                 )[0];
                 let fr = &frames[run.component];
-                let has_vars = fr
-                    .parts
-                    .iter()
-                    .any(|p| crate::decls::client_vars_part(fr.component, p));
+                let touch = crate::frames::Touch::client(frames, &run.reach, run.access);
+                let has_vars = touch.writes[run.component] != 0;
                 if has_vars {
                     match self.client_flush_fn(m, frames, run.component) {
                         Ok(f) => crate::glue::add_once(m, f),
@@ -2012,7 +2013,6 @@ impl Glue<'_> {
                                 Err(e) => failure = Err(e),
                             }
                         }
-                        let touch = crate::frames::Touch::client(frames, &run.reach);
                         let ctx = self.open_frames_touching(
                             b,
                             frames,

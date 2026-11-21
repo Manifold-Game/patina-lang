@@ -311,9 +311,12 @@ Limits are for each mod, each tick:
 - A `let` list setting (`let liked: [Item] = [...]`) is written in data item by item and
   checked when an edit is saved, but the editor has no control for editing a list in
   place yet (the engine's list).
-- Every item setting a component has is turned from its id into its key whenever a run
-  reads its settings, whichever it reads: a creature's score that reads one pays for all
-  of them, every call (about 250 fuel an item setting).
+- An item setting (any asset setting, and a list of them) is kept as its id until a run
+  reads it, then turned into its key once for the rest of the run (about 250 fuel an
+  item; criterion 4's C05). A run that reads other settings pays nothing for it, but a
+  comparison of two items still compares their keys: a creature's score that compares
+  a drop's kind with a setting turns both into keys (item values keeping their ids is
+  on the later list).
 - A range as a setting's type (`0..100 step 5`) is a plain number, a distance, an angle
   or a time; the engine keeps every value inside it [E6]. A brush's option shows its
   step, its unit (`m`, `s`, `°`: an angle's option is in degrees in the editor) and its
@@ -611,6 +614,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - A realm component hears `player_joined` on the carrier of the realm the player is
   in when the mod's data lists it for a realm's scope
   (`data/scope_components/`); `player_left` stays the world's.
+- A mod that reads one kind of data keeps its decoded entries between runs: the first
+  run at a revision decodes them, and later runs give the same list without asking the
+  engine until a data edit moves the revision (criterion 4's C06). A mod that reads two
+  or more kinds decodes each every run. The kept entries take memory for as long as
+  the mod is loaded, as much as one run's decode.
 
 ## Waiting (`wait until`, `wait first`)
 
@@ -738,7 +746,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   held. Each read finds the action by its key in the catalog (a reload that adds an
   action renumbers them), so it costs a walk of the session's action keys.
 - It reads its settings, the `sync` vars of what it `needs`, its `entity`, `dt` and
-  `me`. A need's server-only var is refused (P0856), and so is a `sync(owner)` or
+  `me`. A run loads only the parts its body reads, and writes back its own vars only
+  when its body changes one (criterion 4's C07): an entity walked with an empty
+  `on frame` costs its needs' check and the call. A need's server-only var is refused (P0856), and so is a `sync(owner)` or
   `sync(viewers)` one (P0855): most machines don't have it, and reading one only its
   owner has waits for a test like `entity == me`. Server code, other entities' code,
   `emit`, `start`, `wait`, amounts and adding a component are refused (P0854).

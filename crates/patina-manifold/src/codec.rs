@@ -387,6 +387,10 @@ pub fn short_fn(before: (Operand, Operand), after: (Operand, Operand)) -> Functi
 /// early fail the run naming the part `short` (its key's data and length), where reading on
 /// would take whatever follows in memory for the missing fields. Longer bytes are
 /// fine: what follows the declared fields is not ours to read.
+///
+/// `keep_ids`: a settings part's assets are kept as their dense ids, each made its
+/// key when code first reads it ([`patina_ir::ASSET_SETTING`], criterion 4's C05),
+/// not all of them whenever any setting is read.
 pub fn part_decoder(
     name: &str,
     c: &ComponentSig,
@@ -394,7 +398,10 @@ pub fn part_decoder(
     frame: &FrameLayout,
     asset_glue: &dyn Fn(Ty) -> Option<String>,
     short: (Operand, Operand),
+    keep_ids: bool,
 ) -> Function {
+    let keep_ids = keep_ids && part.settings;
+    let mark = i32c(patina_ir::ASSET_ID_MARK);
     let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32, ValTy::I32], vec![]);
     let (p, f) = (b.param(0), b.param(2));
     let end = b.bin32(BinOp::Add, l(b.param(0)), l(b.param(1)));
@@ -410,9 +417,15 @@ pub fn part_decoder(
         within(&mut b, p);
         let slot = frame.slots[part.slot(c, i)];
         let (_, ty, _) = part.member(c, i);
-        // An asset setting holds a dense id: its key comes from the host.
+        // An asset setting holds a dense id: its key comes from the host, when code
+        // reads it (`keep_ids`) or now.
         if let Some(glue) = asset_glue(ty) {
             let id = read_varint32(&mut b, p);
+            if keep_ids {
+                b.store(MemTy::I32, l(f), slot.offset, l(id));
+                b.store(MemTy::I32, l(f), slot.offset + 4, mark.clone());
+                continue;
+            }
             let key = b.call_fn(&glue, vec![l(id)], &[ValTy::I32, ValTy::I32]);
             // No key: the declared default stays.
             b.if_(l(key[1]), |b| {
@@ -431,7 +444,12 @@ pub fn part_decoder(
             continue;
         }
         if let Ty::List(item) = ty {
-            decode_list(&mut b, *item, asset_glue(*item), p, f, slot.offset);
+            let glue = asset_glue(*item);
+            if keep_ids && glue.is_some() {
+                decode_id_list(&mut b, p, f, slot.offset);
+            } else {
+                decode_list(&mut b, *item, glue, p, f, slot.offset);
+            }
             continue;
         }
         // An asset that may be missing: whether it is there, then its dense id,
@@ -445,6 +463,15 @@ pub fn part_decoder(
             advance(&mut b, p, i32c(1));
             for k in 0..3 {
                 b.store(MemTy::I32, l(f), slot.offset + SLOT * k, i32c(0));
+            }
+            if keep_ids {
+                b.if_(l(tag), |b| {
+                    let id = read_varint32(b, p);
+                    b.store(MemTy::I32, l(f), slot.offset, i32c(1));
+                    b.store(MemTy::I32, l(f), slot.offset + SLOT, l(id));
+                    b.store(MemTy::I32, l(f), slot.offset + 2 * SLOT, mark.clone());
+                });
+                continue;
             }
             b.if_(l(tag), |b| {
                 let id = read_varint32(b, p);
@@ -703,6 +730,87 @@ pub fn decode_list(
     });
     b.store(MemTy::I32, l(f), offset, l(rows));
     b.store(MemTy::I32, l(f), offset + 4, l(n));
+}
+
+/// A list setting of assets kept as their dense ids (criterion 4's C05): each row's
+/// first cell the id, and the count marked with [`patina_ir::ASSET_ID_MARK`], until
+/// code reads the list ([`asset_setting_fn`] writes each row's two cells).
+fn decode_id_list(b: &mut FnBuilder, p: Local, f: Local, offset: u32) {
+    use patina_ir::frame::SLOT;
+    let stride = 2 * SLOT as i32;
+    let n = read_varint32(b, p);
+    let bytes = b.bin32(BinOp::Mul, l(n), i32c(stride));
+    let rows = b.call_fn(runtime::ALLOC, vec![l(bytes), i32c(8)], &[ValTy::I32])[0];
+    let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
+    let end = b.bin32(BinOp::Add, l(rows), l(bytes));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeU, l(row), l(end));
+        b.emit(Inst::BrIf(l(done), 1));
+        let id = read_varint32(b, p);
+        b.store(MemTy::I32, l(row), 0, l(id));
+        b.assign(
+            row,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+        );
+        b.emit(Inst::Br(0));
+    });
+    let marked = b.bin32(BinOp::Or, l(n), i32c(patina_ir::ASSET_ID_MARK));
+    b.store(MemTy::I32, l(f), offset, l(rows));
+    b.store(MemTy::I32, l(f), offset + 4, l(marked));
+}
+
+/// [`patina_ir::ASSET_SETTING`]`<form>.<host type>(frame, offset)`: the asset setting
+/// at `offset` in `frame`, kept as its dense id, made its key through `glue` and left
+/// so in the frame (criterion 4's C05). Lowering calls it only while the slot says it
+/// is still an id. `form` is `key`, `opt` or `list`, as the decoder kept it. A key
+/// `glue` doesn't give (a kind only the server knows, asked outside `server { }`,
+/// which no code reads: the checker refuses it) is empty text, or none.
+pub fn asset_setting_fn(name: &str, form: &str, glue: &str) -> Function {
+    use patina_ir::frame::SLOT;
+    let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32], vec![]);
+    let at = b.bin32(BinOp::Add, l(b.param(0)), l(b.param(1)));
+    let pair = [ValTy::I32, ValTy::I32];
+    match form {
+        "key" => {
+            let id = b.load(MemTy::I32, l(at), 0);
+            let key = b.call_fn(glue, vec![l(id)], &pair);
+            b.store(MemTy::I32, l(at), 0, l(key[0]));
+            b.store(MemTy::I32, l(at), 4, l(key[1]));
+        }
+        "opt" => {
+            let id = b.load(MemTy::I32, l(at), SLOT);
+            let key = b.call_fn(glue, vec![l(id)], &pair);
+            let none = b.un(UnOp::Eqz, ValTy::I32, l(key[1]));
+            b.if_(l(none), |b| b.store(MemTy::I32, l(at), 0, i32c(0)));
+            b.store(MemTy::I32, l(at), SLOT, l(key[0]));
+            b.store(MemTy::I32, l(at), 2 * SLOT, l(key[1]));
+        }
+        _ => {
+            let stride = 2 * SLOT as i32;
+            let rows = b.load(MemTy::I32, l(at), 0);
+            let n = b.load(MemTy::I32, l(at), 4);
+            let n = b.bin32(BinOp::And, l(n), i32c(i32::MAX));
+            let bytes = b.bin32(BinOp::Mul, l(n), i32c(stride));
+            let end = b.bin32(BinOp::Add, l(rows), l(bytes));
+            let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeU, l(row), l(end));
+                b.emit(Inst::BrIf(l(done), 1));
+                let id = b.load(MemTy::I32, l(row), 0);
+                let key = b.call_fn(glue, vec![l(id)], &pair);
+                b.store(MemTy::I32, l(row), 0, l(key[0]));
+                b.store(MemTy::I32, l(row), SLOT, l(key[1]));
+                b.assign(
+                    row,
+                    patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+                );
+                b.emit(Inst::Br(0));
+            });
+            b.store(MemTy::I32, l(at), 4, l(n));
+        }
+    }
+    b.ret(vec![]);
+    b.finish()
 }
 
 /// A list's rows from the engine's `List`: its count, then each item into a row

@@ -313,15 +313,19 @@ const PINNED: &[(&str, i64, &str, u64)] = &[
     ("scores", 1_000, "every entry", 178_750),
     ("rows", 1_000, "one key", 324_727),
     ("rows", 1_000, "every entry", 362_223),
-    ("scores, grown", 1_000, "one key", 254_888),
+    // The grown map's one-key runs from perf/cost-items (2026-11-21, engine
+    // `cf51a64ea5`, release, pinned): the write-back compares the part's bytes
+    // eight at a time (criterion 4's C04). 254,888, 1,034,883, 4,904,547, 22,183,476
+    // and 22,539,434 before.
+    ("scores, grown", 1_000, "one key", 144_954),
     ("scores, grown", 1_000, "a thousand more", 634_208),
-    ("scores, grown", 4_000, "one key", 1_034_883),
+    ("scores, grown", 4_000, "one key", 584_447),
     ("scores, grown", 4_000, "a thousand more", 1_253_735),
-    ("scores, grown", 16_000, "one key", 4_904_547),
+    ("scores, grown", 16_000, "one key", 2_648_987),
     ("scores, grown", 16_000, "a thousand more", 4_405_331),
-    ("scores, grown", 64_536, "one key", 22_183_476),
+    ("scores, grown", 64_536, "one key", 11_664_531),
     ("scores, grown", 64_536, "a thousand more", 16_936_772),
-    ("scores, grown", 65_536, "one key", 22_539_434),
+    ("scores, grown", 65_536, "one key", 11_850_281),
 ];
 
 /// Hold a run's fuel to what was pinned for it.

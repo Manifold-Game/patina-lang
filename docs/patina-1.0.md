@@ -57,7 +57,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (351 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 151 items: 89 done, 62 not (30 of them under criterion 1).
+The checklist below holds 151 items: 90 done, 61 not (30 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -582,10 +582,15 @@ which are not measured.
   client tick and frame systems have cost rows, and samples carry nanoseconds, so a call
   under 1 µs counts (`diagnostics/costs.rs`). Wall time is a report; the budget decides
   by fuel. The compiler reads a brush kernel's in `brushes_load` (`83c69e3`).
-- [ ] The known cost items fixed or accepted: maps decoded whole and searched in order
-  (FL C04; a map of more than 8 entries keeps an index since perf-opt-1 `dcd399e`), item settings decoded on every read (C05), quest chapters decoded on every run
-  (C06), client runs reading every part (C07), the byte and fuel polish list (C08), and the
-  engine's 16 cost items.
+- [x] The known cost items fixed or accepted ([performance.md](performance.md), "Criterion
+  4's cost items"; `perf/cost-items`): quest chapters kept per `revision` (C06, a
+  `happened` run −51 to −61%); an item setting's key fetched when it is read (C05, the
+  magpie's target call −23%); a client run loading what its body reads (C07, a further rope
+  −25%); the write-back's compare eight bytes at a time (C04: a map's index since
+  perf-opt-1 `dcd399e`; decoding whole accepted until the engine's E33); C08's loop item
+  fixed and the rest accepted with numbers. The engine's 16 cost items (E32–E47) are all
+  engine-side, asked in `specs/criterion-4-engine-asks.md`. Item values keeping their ids
+  through compares (C05's end state) stays on the later list.
 - [ ] Cross-mod calls: 1.1 µs native and 2.35 µs Patina to Patina are measured
   (`docs/slice-8-costs.md`); the browser's 0.5-2 µs is a projection.
 - [x] performance-goals.md rewritten with the measured numbers. `docs/criterion-7`: each
