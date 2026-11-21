@@ -287,6 +287,10 @@ impl<'t> Parser<'t> {
                 }
                 let _ = self.expect(")");
                 self.feature("modifier.deprecated");
+            } else if self.at("internal") && self.peek_at(1).is("fn") {
+                // `internal fn`: its mod's components call it, no other mod.
+                self.bump();
+                self.feature("modifier.internal");
             } else {
                 break;
             }

@@ -235,6 +235,7 @@ mod tests {
             brain_events: vec![],
             public: false,
             foreign: None,
+            internal_fns: Vec::new(),
             gizmo_for: None,
             glue_for: None,
         }

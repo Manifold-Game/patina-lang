@@ -582,6 +582,9 @@ pub struct FnSig {
     pub name: String,
     pub name_range: TextRange,
     pub public: bool,
+    /// `internal fn`: every component of its mod may call it, and no other mod;
+    /// it isn't on the mod's surface, and the engine refuses another mod's call.
+    pub internal: bool,
     pub params: Vec<HandlerParam>,
     pub ret: Ty,
     /// What it fails with: `fails AmountError` [A1].
@@ -799,6 +802,10 @@ pub struct ComponentSig {
     /// its `pub` functions' signatures, which the mod's code calls on another
     /// entity through the host (X4). None for the mod's own.
     pub foreign: Option<String>,
+    /// A dependency's component: the `internal fn`s its surface names (`// internal
+    /// fn tell`), which its own mod calls and a dependent can't (P0230). Empty for
+    /// the mod's own.
+    pub internal_fns: Vec<String>,
     /// A gizmo's component, as written (`Hinge` of `gizmo for Hinge`) [E5]. Its
     /// settings and vars are the gizmo's to read, copied in for the whole mod by
     /// [`crate::editor::gizmo_targets`]. None for anything else.
@@ -1164,6 +1171,7 @@ pub fn held_calls(
             name,
             name_range: at,
             public: false,
+            internal: false,
             params: all,
             ret: Ty::Unit,
             fails: None,
@@ -1284,6 +1292,7 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
                 name,
                 name_range: at,
                 public: true,
+                internal: false,
                 params: Vec::new(),
                 ret: ty,
                 fails: None,
@@ -1924,6 +1933,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             brain_events: Vec::new(),
             public: comp.public,
             foreign: None,
+            internal_fns: Vec::new(),
             gizmo_for: comp.gizmo_for.clone(),
             glue_for: None,
         };
@@ -2215,6 +2225,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 name: format!("{}#run", hs.event),
                                 name_range: hs.event_range,
                                 public: false,
+                                internal: false,
                                 params: Vec::new(),
                                 ret: Ty::Unit,
                                 fails: None,
@@ -2275,6 +2286,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                     name: format!("{}#wait", hs.event),
                                     name_range: hs.event_range,
                                     public: false,
+                                    internal: false,
                                     params: hs.params.clone(),
                                     ret: Ty::Unit,
                                     fails: None,
@@ -2567,6 +2579,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             brain_events: Vec::new(),
             public: false,
             foreign: None,
+            internal_fns: Vec::new(),
             gizmo_for: None,
             glue_for: None,
         };
@@ -3377,6 +3390,25 @@ pub fn check_traits(
                         )
                         .help(format!("add `{want} {{ … }}` to `{}`", s.name)),
                     )),
+                    // A trait's function is as open as the trait: any mod that
+                    // names the trait reaches it through the offer, so it can't be
+                    // limited to its own mod. The engine refuses another mod's
+                    // call of an internal function on every route, a trait's too.
+                    Some(f) if f.internal => out.push((
+                        s.file.to_string(),
+                        Diagnostic::error(
+                            "P0429",
+                            f.name_range,
+                            format!(
+                                "`{}` is `{}`'s `{}`, so it can't be `internal`",
+                                f.name, tr.name, tf.name
+                            ),
+                        )
+                        .help(format!(
+                            "drop `internal`: any mod that names `{}` calls `{}` through it",
+                            tr.name, tf.name
+                        )),
+                    )),
                     Some(f) => {
                         let params: Vec<Ty> = f.params.iter().skip(s.skip).map(|p| p.ty).collect();
                         let wanted: Vec<Ty> = tf.params.iter().map(|(_, t)| *t).collect();
@@ -3547,6 +3579,7 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                     name: tf.name.clone(),
                     name_range: at,
                     public: false,
+                    internal: false,
                     params: me
                         .into_iter()
                         .chain(tf.params.iter().cloned())
@@ -5783,6 +5816,7 @@ fn fn_sig(
         name: name.text.clone(),
         name_range: name.range,
         public: f.is_pub(),
+        internal: f.is_internal(),
         params,
         ret,
         fails,

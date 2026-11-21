@@ -616,7 +616,7 @@ fn a_call_between_mods_waits_with_the_callee() {
 // ---- What waits on the engine (specs/crossmod-1-engine-asks.md) ------------------------
 
 /// Boot `main` with `others` and the player pack, spawn a rig of `components`, use
-/// it once and give each part in `read`'s ints.
+/// it once and give each part in `read`'s ints. Nothing may go wrong.
 fn used_once(
     tmp: &std::path::Path,
     main: &std::path::Path,
@@ -624,6 +624,19 @@ fn used_once(
     components: &[&str],
     read: &[&str],
 ) -> Vec<Vec<i64>> {
+    let (out, problems) = used_once_noting(tmp, main, others, components, read);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    out
+}
+
+/// [`used_once`], giving what went wrong too.
+fn used_once_noting(
+    tmp: &std::path::Path,
+    main: &std::path::Path,
+    others: &[&std::path::Path],
+    components: &[&str],
+    read: &[&str],
+) -> (Vec<Vec<i64>>, Vec<String>) {
     let players = tmp.join(PACK);
     player_pack(&players, PACK, &[], false);
     let mut parts = String::from("        \"manifold-sim:position\": (),\n");
@@ -667,9 +680,8 @@ fn used_once(
         .map(|p| ints(&support::part(&mut server, rig, p)))
         .collect();
     let problems = support::notices(&mut server);
-    assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();
-    out
+    (out, problems)
 }
 
 #[test]
@@ -892,5 +904,99 @@ fn a_trait_is_asked_of_one_entity() {
         got,
         [vec![1], vec![1]],
         "the rig's vault asked for and poked"
+    );
+}
+
+/// `internal fn` (the owner, 2026-11-21; `specs/internal-fn.md`): its own mod's
+/// components call it, and the engine refuses any other mod's call. The clerk is built
+/// while the vault's `tell` is `pub`; then the vault makes it `internal`. The clerk's
+/// build against the new surface is refused (P0230) and leaves its component alone; the
+/// component it has still calls `tell`, and the engine refuses that call, while the
+/// vault's own teller calls it on the same use. On an engine without `internal_fns` an
+/// `internal fn` isn't declared at all, so there is no call to refuse: the test stops
+/// after the refused build.
+#[test]
+fn an_internal_fn_is_its_own_mods_and_the_engine_refuses_another() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join(VAULT);
+    let told = |tell: &str| {
+        format!(
+            "pub component Vault {{
+    sync var told = 0
+
+    {tell} tell(n: int) {{
+        told += n
+    }}
+}}
+
+component Teller {{
+    needs vault: Vault
+    var uses = 0
+
+    on use(user: Entity) {{
+        uses += 1
+        vault.tell(5)
+    }}
+}}
+"
+        )
+    };
+    a_mod(&vault, VAULT, "", &told("pub fn"));
+    let clerk = tmp.path().join(CLERK);
+    a_mod(
+        &clerk,
+        CLERK,
+        &format!("{VAULT} = \"^0.1\"\n"),
+        "component Clerk {
+    needs vault: Vault
+    var uses = 0
+
+    on use(user: Entity) {
+        uses += 1
+        vault.tell(1)
+    }
+}
+",
+    );
+    Session::open(&vault, &[])
+        .build()
+        .expect("the vault builds");
+    Session::open(&clerk, std::slice::from_ref(&vault))
+        .build()
+        .expect("the clerk builds while `tell` is `pub`");
+
+    // The vault makes `tell` its own: off its surface, so the clerk can't name it.
+    let mut provider = Session::open(&vault, &[]);
+    provider
+        .save("main.pta", &told("internal fn"))
+        .expect("the vault builds with `tell` internal");
+    let refused = Session::open(&clerk, std::slice::from_ref(&vault))
+        .build()
+        .expect_err("the clerk can't name it now");
+    assert!(refused.iter().any(|e| e.contains("P0230")), "{refused:#?}");
+    if !provider.driver.db.backend.reads_callers() {
+        return;
+    }
+
+    let names = [
+        format!("{CLERK}:clerk"),
+        format!("{VAULT}:vault"),
+        format!("{VAULT}:vault--public"),
+        format!("{VAULT}:teller"),
+    ];
+    let parts: Vec<&str> = names.iter().map(String::as_str).collect();
+    let public = format!("{VAULT}:vault--public");
+    let (got, problems) = used_once_noting(tmp.path(), &clerk, &[&vault], &parts, &[&public]);
+    assert_eq!(
+        got,
+        [vec![5]],
+        "the teller's call landed, the clerk's didn't: {problems:#?}"
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains(&format!("is internal to `{VAULT}`"))),
+        "the engine refused the clerk's call: {problems:#?}"
     );
 }

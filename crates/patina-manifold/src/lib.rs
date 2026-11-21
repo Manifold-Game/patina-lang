@@ -538,6 +538,18 @@ impl Backend {
                 || Some(h.event_id) == self.resolved.release_event)
     }
 
+    /// Whether the engine reads a declared function's callers (`internal_fns`,
+    /// declarations v18): then an `internal fn` is declared with its own mod as its
+    /// only caller.
+    pub fn reads_callers(&self) -> bool {
+        self.bundle.description.features.get("internal_fns") == Some(&true)
+            && self
+                .bundle
+                .schemas
+                .fields("FunctionDecl")
+                .is_ok_and(|fields| fields.iter().any(|f| f.name == "callers"))
+    }
+
     /// The glue that turns an asset setting of type `ty` back into its key, when
     /// the host keeps that asset type in a registry.
     fn asset_glue(&self, ty: Ty) -> Option<String> {
@@ -1233,11 +1245,16 @@ impl Backend {
                         .iter()
                         .any(|(t, _)| offers::crosses(input.prelude, *t))
             })
-            // A brain's hooks write back only what they may change [H3].
-            || input
-                .components
-                .iter()
-                .any(|c| !c.hooks.is_empty() || (c.public && c.fns.iter().any(|f| f.public)));
+            // A brain's hooks write back only what they may change [H3]; so does
+            // a function the host is told of: a `pub fn`, or an `internal fn` where
+            // the engine reads its callers.
+            || input.components.iter().any(|c| {
+                !c.hooks.is_empty()
+                    || (c.public
+                        && c.fns
+                            .iter()
+                            .any(|f| f.public || (f.internal && self.reads_callers())))
+            });
         // `print`, at each level code writes at.
         let mut levels: std::collections::BTreeSet<u8> = Default::default();
         for f in &m.functions {
@@ -2815,6 +2832,7 @@ impl Backend {
                 reads: vec![],
                 writes: vec![],
                 predicted: false,
+                callers: None,
                 domains: false,
             })
             .collect();
@@ -2978,6 +2996,7 @@ impl Backend {
                 reads: all_parts.clone(),
                 writes: all_writes.clone(),
                 predicted: true,
+                callers: None,
                 domains: true,
             });
             for &c in &p.reach {
@@ -3078,6 +3097,7 @@ impl Backend {
                     reads: vec![],
                     writes: vec![],
                     predicted: true,
+                    callers: None,
                     domains: false,
                 });
             }
@@ -3249,6 +3269,7 @@ impl Backend {
                 reads,
                 writes,
                 predicted: false,
+                callers: None,
                 domains: true,
             });
             offer_decls.push(decls::OfferDecl {
@@ -3322,16 +3343,26 @@ impl Backend {
         }
         // The `pub fn`s of the mod's own `pub` components: what a dependent's code
         // calls on an entity, through the host, by the function's id [X4; rung 13].
-        // One a trait's offer runs already is declared once.
+        // One a trait's offer runs already is declared once. An `internal fn` is
+        // declared too, its callers its own mod alone, where the engine reads a
+        // function's callers (`internal_fns`, declarations v18): the host may call
+        // it and refuses any other mod. On an engine without it, it isn't declared:
+        // no other mod can reach it, the host neither.
         {
             let key = |a: u16| glue.amount_key(&format!("#{a}")).unwrap_or_default();
+            let callers_read = self.reads_callers();
             for (ci, c) in input.components.iter().enumerate() {
                 if !c.is_component() || !c.public {
                     continue;
                 }
                 for (fi, f) in c.fns.iter().enumerate() {
                     let id = offers::function_id(input.mod_id, &f.qualified);
-                    if !xcalls::callable(input.prelude, c, f)
+                    let internal = f.internal && callers_read;
+                    let as_pub = patina_sema::items::FnSig {
+                        public: f.public || internal,
+                        ..f.clone()
+                    };
+                    if !xcalls::callable(input.prelude, c, &as_pub)
                         || functions.iter().any(|d| d.id == id)
                     {
                         continue;
@@ -3370,6 +3401,7 @@ impl Backend {
                         reads,
                         writes,
                         predicted: input.predictable.contains(&f.qualified),
+                        callers: internal.then(Vec::new),
                         domains: true,
                     });
                 }
@@ -3406,6 +3438,8 @@ impl Backend {
                         reads: all_parts.clone(),
                         writes: all_writes.clone(),
                         predicted: input.predictable.contains(&f.qualified),
+                        // A dependency's free function: any mod that lists it [K2c].
+                        callers: None,
                         domains: true,
                     });
                 }
@@ -3474,6 +3508,7 @@ impl Backend {
                     reads: reads.clone(),
                     writes: writes.clone(),
                     predicted: false,
+                    callers: None,
                     domains: true,
                 });
             }

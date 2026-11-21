@@ -458,6 +458,29 @@ pub component Ledger: Watched {
         }
     }
 
+    /// `internal fn`: the surface names it in a comment, never as a declaration, so
+    /// a released `pub fn` made internal is gone (breaking), and an internal one
+    /// added changes nothing a dependent sees.
+    #[test]
+    fn a_pub_fn_made_internal_is_gone_and_an_internal_one_added_is_nothing() {
+        let made = V1.replace(
+            "    pub fn take(n: int) -> int fails Short\n",
+            "    // internal fn take\n",
+        );
+        assert_ne!(made, V1);
+        let g = grade(V1, &made);
+        assert_eq!(g.grade, Grade::Breaking, "{g:?}");
+        assert!(g.why.is_some());
+        let added = V1.replace(
+            "    pub fn slow() // waits\n",
+            "    pub fn slow() // waits\n    // internal fn tell\n",
+        );
+        assert_ne!(added, V1);
+        assert_eq!(grade(V1, &added).grade, Grade::Internal);
+        // Made `pub` again, it is one more function: compatible.
+        assert_eq!(grade(&made, V1).grade, Grade::Compatible);
+    }
+
     #[test]
     fn deprecating_is_compatible_and_keeps_what_it_marks() {
         let marked = V1.replace(

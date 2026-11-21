@@ -367,8 +367,8 @@ pub fn is_generic(components: &[ComponentSig], component: u16, func: usize) -> b
 }
 
 /// Whether generic function `(component, func)` may be left out of the module
-/// when no call names it as itself: it isn't `pub` (an entry other entities call),
-/// and no hook or trait names it.
+/// when no call names it as itself: it isn't `pub` or `internal` (an entry other
+/// entities call), and no hook or trait names it.
 fn may_be_left_out(
     components: &[ComponentSig],
     prelude: &crate::prelude::HostPrelude,
@@ -387,6 +387,7 @@ fn may_be_left_out(
         };
     is_generic(components, component, func)
         && !f.public
+        && !f.internal
         && f.default_of.is_none()
         && !offers
         && !c

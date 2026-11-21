@@ -354,9 +354,11 @@ delegation") aren't in the 91.
   under Screens above); the engine's screen subject already takes a block cell.
 - [x] Countdowns on screen. Decided by screens-text-1 (batch M): the data is a `Moment`
   var and its look the screen's (asked, E4, under Screens above); in text a span.
-- [ ] A `pub fn` that limits which mods may call it. Decided 2026-11-21, building: `internal
-  fn`, callable by its own mod and the host only, off the published interface (the engine's
-  `callers` list, the compiler's parse, refusal and grading); named mods deferred past 1.0.
+- [ ] A `pub fn` that limits which mods may call it. Decided 2026-11-21: `internal fn`,
+  callable by its own mod and the host only, off the published interface; named mods
+  deferred past 1.0. The compiler's half is built (`lang/internal-fn`, batch P: the parse,
+  the surface, P0230, the declarations' `callers`, gated on the engine's `internal_fns`).
+  Open until the engine's half lands in a bulk and its e2e proves another mod's call refused.
 - [x] What `on settings_changed` hands its handler: `why: SettingsChange` (lang-core-3
   I8, batch E; decided by the owner, 2026-11-20).
 - [x] Conveyors, as an engine-backed base behaviour. Cut from Patina 1.0, moved to the engine

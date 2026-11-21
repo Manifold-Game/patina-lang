@@ -2074,6 +2074,16 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   version that understates it; `deprecated("…")` warns a dependent's use, P0449. Not
   built yet: renamed data keys' aliases, the engine's data registry's; `deprecated` on a
   struct's field or a trait's function.)
+- `internal fn` is one level between a component's own `fn` and `pub fn`: every
+  component of its mod calls it, and the engine, and no other mod. Its mod's surface
+  names it in a comment and doesn't declare it, so a dependent naming it is told why
+  (P0230) and a released `pub fn` made `internal` grades breaking. The engine holds the
+  limit on every route, a trait's included (a declared function's `callers`, empty for
+  its own mod; declarations v18, `internal_fns`), so a trait's function can't be one
+  (P0429). `internal` is a keyword only before `fn`, in `pub`'s place. On an engine
+  without `internal_fns` an `internal fn` isn't declared at all: no other mod reaches it,
+  nor the engine. Naming other mods it admits is past 1.0; the engine's list makes that
+  additive [the owner, 2026-11-21, decide-or-cut item 3].
 - The interface also says what each `pub fn` does: what it reads and changes, whether it
   waits or fails, whether it computes only, and whether it is safe in predicted code (P3).
   A dependent's package lists what it uses from each provider, so the check at load is
@@ -2853,7 +2863,10 @@ in the review notes), the four items this list held:
   dependent names one; a limit added to a released `pub fn` graded breaking). Base ships a
   `pub fn` any dependent could forge quest progress with (`Happenings.tell`), and closing it
   after base publishes would be a breaking release. Naming other mods in the list is deferred
-  past 1.0; the list's shape makes it additive.
+  past 1.0; the list's shape makes it additive. (The compiler's half is built since
+  `lang/internal-fn`, batch P: the parse, the surface, P0230 where a dependent calls one, the
+  declarations' `callers`, gated on the engine's `internal_fns`; the engine's half lands in a
+  later bulk.)
 - **Conveyors: cut from Patina 1.0, moved to the engine and base backlog.** No engine moves
   things on a surface yet (the solver's tangent velocity waits for Daedalus C and F); a
   conveyor is then a `base:conveyor` block as a data key, not a `pub` script type. Example

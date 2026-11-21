@@ -1221,6 +1221,13 @@ impl Db {
                 // A function its surface marks `// waits` waits, so a call to it
                 // waits with it (M3) or is refused where that isn't built (P0215).
                 let waits = patina_sema::interface::marked(text, patina_sema::interface::WAITS);
+                // Its `internal fn`s, named on its surface: a call of one is refused
+                // with why (P0230).
+                c.internal_fns = patina_sema::interface::internal_fns(text)
+                    .into_iter()
+                    .filter(|(comp, _)| *comp == c.name)
+                    .map(|(_, f)| f)
+                    .collect();
                 let holder = c.name.clone();
                 for f in &mut c.fns {
                     f.qualified = format!("{module}::{}", f.qualified);

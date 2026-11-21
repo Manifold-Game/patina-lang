@@ -40,6 +40,12 @@ Across mods only `pub` things exist: components, functions, events, traits, enum
 structs, amounts and `pub var`s. A public signature must be public all the way down: a
 `pub fn` can't take a type that isn't `pub`.
 
+An `internal fn` stays its own mod's: every component of the mod calls it, and so does
+the engine, and no other mod does. A dependent that names it gets P0230 when it is built,
+and the engine refuses another mod's call of it however it is reached, so a dependent
+built while it was `pub` can't call it either. Its mod's surface names it in a comment
+(`// internal fn tell`) and doesn't declare it.
+
 - **Calls.** `by.Purse.add(1)` calls another mod's `pub fn` on a `pub` component. The call
   runs as that mod, under its permissions, inside the caller's run and on its fuel. A
   `fails` function's failure undoes only that call and is the caller's to handle, as a
@@ -184,9 +190,10 @@ keeps in `.patina/interface.pta` with the version it went out as:
 
 - **breaking:** something a dependent may use is gone or changed: a `pub` item, a
   function's signature or its marks, an enum's case, a struct's field, a trait's
-  function, or a trait function or struct field added with no default;
+  function, or a trait function or struct field added with no default; a `pub fn` made
+  `internal` is gone;
 - **compatible:** only additions, or something newly marked `deprecated("…")`;
-- **internal:** the interface is the same.
+- **internal:** the interface is the same (an `internal fn` added or changed is).
 
 A version that understates the grade is refused before anything is packed: breaking
 needs a new major version, compatible a new minor one (below 1.0, a new minor and a new
@@ -213,4 +220,5 @@ pub component Bank {
 **Not built yet:** `import`, to rename a dependency's name; running an `if mod` block,
 which waits for the engine; `deprecated("…")` on a struct's field or a trait's function;
 aliases for renamed data keys, which the engine's data registry keeps; hearing a trait's
-events from a mod this one doesn't depend on, which waits for the engine. Still open: letting a `pub fn` limit which mods may call it.
+events from a mod this one doesn't depend on, which waits for the engine. Still open: naming other mods an `internal fn` admits besides its own (after 1.0; the
+engine's declaration already holds a list).

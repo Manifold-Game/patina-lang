@@ -28,6 +28,33 @@ pub const COMPUTES_ONLY: &str = "// computes only";
 /// for with it [M3, X4].
 pub const WAITS: &str = "// waits";
 
+/// How the surface names a `pub` component's `internal fn`, on a line of its own: a
+/// comment, not a declaration, so a dependent can't call it, and a release that
+/// makes a `pub fn` internal is graded breaking (the function is gone). A
+/// dependent's checker reads it back ([`internal_fns`]) to say why a call of it is
+/// refused (P0230).
+pub const INTERNAL: &str = "// internal fn ";
+
+/// The `internal fn`s a surface names, by component and function name.
+pub fn internal_fns(text: &str) -> BTreeSet<(String, String)> {
+    let mut out = BTreeSet::new();
+    let mut component: Option<String> = None;
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("pub component ") {
+            component = rest
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()
+                .map(str::to_string);
+            continue;
+        }
+        if let (Some(c), Some(name)) = (&component, t.strip_prefix(INTERNAL)) {
+            out.insert((c.clone(), name.trim().to_string()));
+        }
+    }
+    out
+}
+
 /// The functions of `text` (a surface) whose line carries `mark`, by component and
 /// function name: how a dependent reads [`WAITS`] and [`COMPUTES_ONLY`] back.
 pub fn marked(text: &str, mark: &str) -> BTreeSet<(String, String)> {
@@ -262,6 +289,13 @@ impl Interface {
                         continue;
                     }
                     let ast::Member::Fn(f) = m else { continue };
+                    // An `internal fn`: named in a comment, never declared.
+                    if f.is_internal()
+                        && let Some(n) = f.name()
+                    {
+                        fns.push_str(&format!("    {INTERNAL}{}\n", n.text));
+                        continue;
+                    }
                     let Some(fname) = f.name().filter(|_| f.is_pub()) else {
                         continue;
                     };

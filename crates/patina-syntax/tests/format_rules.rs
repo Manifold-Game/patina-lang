@@ -994,6 +994,17 @@ fn x6_deprecated_keeps_its_line_and_its_place() {
     );
 }
 
+// ---- `internal fn` (the owner, 2026-11-21) ------------------------------------------
+
+#[test]
+fn internal_fn_keeps_its_place_and_is_spaced_as_pub() {
+    same("component Happenings {\n    internal fn tell(n: int) => n\n}\n");
+    fmt(
+        "component Happenings {\n    internal   fn tell( n:int ) => n\n}\n",
+        "component Happenings {\n    internal fn tell(n: int) => n\n}\n",
+    );
+}
+
 #[test]
 fn x5_if_mod_formats_as_an_if() {
     same(&in_handler(
