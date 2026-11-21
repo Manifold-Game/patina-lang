@@ -8912,6 +8912,9 @@ impl Cx<'_> {
                 qualified: target.qualified,
                 args,
                 fails: target.fails,
+                // A waiting `extend` function isn't called from another mod yet: the
+                // check above refuses one that waits (`not_callable`).
+                waits: None,
             },
             ty: target.ret,
             range,
