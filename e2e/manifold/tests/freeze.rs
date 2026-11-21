@@ -342,17 +342,9 @@ impl Rig {
     }
 
     fn no_problems(&mut self) {
-        self.no_problems_but("");
-    }
-
-    /// No problem but those whose words hold `known` (none when it is empty).
-    fn no_problems_but(&mut self, known: &str) {
-        let problems: Vec<String> = support::notices(&mut self.server)
-            .into_iter()
-            .filter(|p| known.is_empty() || !p.contains(known))
-            .collect();
+        let problems = support::notices(&mut self.server);
         assert!(problems.is_empty(), "no problem: {problems:#?}");
-        support::quiet_but(&mut self.presser, known);
+        support::quiet(&mut self.presser);
     }
 }
 
@@ -418,10 +410,8 @@ fn a_nova_freezes_what_any_mod_offers() {
 
 /// The trait from the base library itself: base-logic declares `base::Freezable`, the
 /// key and shape the stand-in had (K1), and both mods build against it and find each
-/// other's things through it [base-lib-1, step 3]. Since base-logic holds code (E7), the
-/// engine calls the declaration not its own (its prefix isn't the module's id) and
-/// ignores it, which it says as a problem: let through by its words until the engine
-/// or the trait key changes (batch I's report).
+/// other's things through it [base-lib-1, step 3]. The engine owns the declaration for
+/// base-logic under its declared namespace (bulk-14), so nothing is said.
 #[test]
 fn the_base_librarys_freezable_is_the_trait_both_mods_share() {
     let mut r = rig(With {
@@ -450,8 +440,8 @@ fn the_base_librarys_freezable_is_the_trait_both_mods_share() {
         [1],
         "and its `thawed` was heard"
     );
-    // base-logic's traits (Freezable, and its Burnable and Powered): the same words.
-    r.no_problems_but("declares the trait `base::");
+    // base-logic's traits (Freezable, Burnable and Powered) are its own: no problem.
+    r.no_problems();
     r.server.shutdown().unwrap();
 }
 

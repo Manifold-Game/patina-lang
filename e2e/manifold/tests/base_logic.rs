@@ -224,13 +224,9 @@ component Bell {
         [1, 1],
         "rung once, the button's `presses` read"
     );
-    let problems: Vec<String> = support::notices(&mut server)
-        .into_iter()
-        // base-logic's traits keyed `base::` (the engine's trait-key ask, with defects-j).
-        .filter(|p| {
-            !(p.contains("declares the trait `base::") && p.contains("which is not its own"))
-        })
-        .collect();
+    // base-logic's traits keyed `base::` are its own since the engine keys a trait
+    // under the module's declared namespace (bulk-14): no problem at all.
+    let problems = support::notices(&mut server);
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();
 }

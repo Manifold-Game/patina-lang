@@ -42,7 +42,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
 | 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 6 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
-| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 116 of 157 members reached (74%), 23 left out, 18 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; 3 of 5 resources read, 2 waiting (batch K, bulk-13; `World.fill` reached by world-fill) | the waiting names: what bulk-12 added (`entity.input`, Local actions' states, `player.teams`), team changes, O8's worlds, item behaviour |
+| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 117 of 160 members reached (73%), 23 left out, 20 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; 3 of 5 resources read, 2 waiting (batch K, bulk-14; `World.fill` reached by world-fill, `Entity.apply_effect_for` by `apply_effect(…, for:)`) | the waiting names: what bulk-12 added (`entity.input`, Local actions' states, `player.teams`), bulk-14's `Entity.stat` and `remove_effect`, team changes, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`c9614c4`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 7 of 12 example folders still build on stand-in scripts and prelude stand-ins | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K) | the studio connection |
@@ -306,11 +306,12 @@ reviewed for exceptions is `PROVISIONAL-CALLS.md` in the review folder)
 ## 2. Every published engine call is reachable from Patina or left out on purpose
 
 The engine's published surface is `host.json` (`crates/manifold-wasm-abi/wit/host.json` at
-the `engine` link, contract 0.2.0): at bulk-12 `481ab72efe`, 14 kinds with 157 members
+the `engine` link, contract 0.2.0): at bulk-14 `cf51a64ea5`, 14 kinds with 160 members
 (`Events.handled_parts` came with D06, `Brain.style` and `set_style` with creatures-1's
 E1, `Amount.roll_loot` and `World.component_at`, `set_component`, `remove_component` with
 blocks-1's E2 and E3(b), `Entity.input_held`, `input_value`, `Player.teams_of_kind` and
-`World.fill` with bulk-12) and 55 events, and 5 client resources (`action_catalog` and
+`World.fill` with bulk-12, `Entity.stat`, `apply_effect_for` and `remove_effect` with
+bulk-14) and 55 events, and 5 client resources (`action_catalog` and
 `action_states` with bulk-12). Every one
 is now in exactly one place ([host-api.md](host-api.md), "Every host name, reached or
 not"), and `crates/patina-db/tests/host_reach.rs` fails on one that isn't, so a new engine
@@ -346,9 +347,12 @@ resources on bulk-11):
 | **Total** | **157** | **25** | **90** | **19** | **23** | **55** | **25** | **11** | **8** | **11** |
 
 The resources: `frame_clock`, `local_player` and `camera_view` are read by client code;
-`action_catalog` and `action_states` wait. So 116 of 157 members (74%), 36 of 55 events
-(65%) and 3 of 5 resources are reached (batch K: world-fill reaches `World.fill`), and the
-28 names that wait are the criterion's remaining work: what bulk-12 added for the
+`action_catalog` and `action_states` wait. So 117 of 160 members (73%), 36 of 55 events
+(65%) and 3 of 5 resources are reached (batch K: world-fill reaches `World.fill`, and
+`apply_effect(…, for:)` the `ApplyEffectFor` op bulk-14 lists as `Entity.apply_effect_for`),
+and the 30 names that wait are the criterion's remaining work (bulk-14's `Entity.stat`,
+for base-vitals' `Health` in base-lib-4, and `remove_effect`, with no decided form, among
+them): what bulk-12 added for the
 compiler to bind (`Entity.input_held`, `input_value` and Local actions' states:
 items-screens-1's E2, E3; `Player.teams_of_kind` and the team changes: reach-1's E1,
 E2), worlds opened at

@@ -227,6 +227,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Client.draw_frame` | A client component's `on frame` drawing [P6]. |
 | `Data.entries`, `revision` | `data.all(Chapter)`, and knowing when a kind changed [Q1]. |
 | `Diagnostics.enter`, `leave`, `failing`, `print`, `report` | Every run's frame, its failure, `print`, and a fault in client code [D11]. |
+| `Entity.apply_effect_for` | `entity.apply_effect(effect, for: 3s)`, and base's `Effects.apply(e, for:)`: the `ApplyEffectFor` op the glue writes for an effect given a time (reach-1); its own member since bulk-14 (base-lib-1's ask E9). |
 | `Entity.asset_id`, `asset_key` | An asset named or read as a setting: `@base:stone`, `world.set_block(at, to:)`, `block.near`. |
 | `Entity.call_on` | A call on a thing found by `world.all(Trait, within:, of:)`, or on a cell [X3]. |
 | `Entity.check_ops` | Every entity op, checked at the call before it is submitted [A2]. |
@@ -295,6 +296,8 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.input_held`, `input_value` | waits | `entity.input.held(…)` and `.value(…)` (P1): an action's state on a player's body this tick; in the engine since bulk-12 (items-screens-1's ask E3, `entity_input`), not bound yet. |
 | `Entity.motion` | left out | No decision reads which motion runs: `on entity.motion.ended(why:)` says when one ends, and the engine answers a kind's key, which no Patina value is. PROVISIONAL, reach-1. |
 | `Entity.play_effect`, `stop_effect` | left out | No decision plays a particle cue from server code: client code plays local effects (P6, dec:1292-1293), and `host.json`'s assets have no particle kind, so a script couldn't name one checked. PROVISIONAL, reach-1. |
+| `Entity.remove_effect` | waits | Ending an effect early: no form is decided (base-lib-1's spec 3.2: no `remove`); the engine's member since bulk-14 (base-lib-1's ask E9). |
+| `Entity.stat` | waits | An entity's final value of one stat (a `stat` asset), a resource stat's current value; server code only (predicted code reads one in `server { }`). In the engine since bulk-14 (base-lib-3's ask E10), not bound yet: base-vitals' `Health` reads its current value through it (base-lib-4). |
 | `Player.allied` | left out | Which teams are allied is the team kinds' data; no decision asks it of a script. PROVISIONAL, reach-1. |
 | `Player.teams` | waits | `player.teams(Party)` (M6): the player's teams of one kind are `Player.teams_of_kind` since bulk-12 (reach-1's ask E2); neither is bound yet. |
 | `Player.teams_of_kind` | waits | `player.teams(Party)` (M6): a player's teams of one kind, through the run's own joins and leaves; in the engine since bulk-12 (reach-1's ask E2), not bound yet. |
