@@ -622,6 +622,11 @@ pub fn base_checkout(root: &Path) -> Option<PathBuf> {
 
 /// Every `.ron` file under `dir`, in the order of their paths.
 fn ron_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    files_ending(dir, ".ron", out);
+}
+
+/// Every file under `dir` whose name ends in `ext`, in the order of their paths.
+fn files_ending(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
     let Ok(read) = std::fs::read_dir(dir) else {
         return;
     };
@@ -629,16 +634,19 @@ fn ron_files(dir: &Path, out: &mut Vec<PathBuf>) {
     entries.sort();
     for p in entries {
         if p.is_dir() {
-            ron_files(&p, out);
-        } else if p.extension().is_some_and(|e| e == "ron") {
+            files_ending(&p, ext, out);
+        } else if p
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().ends_with(ext))
+        {
             out.push(p);
         }
     }
 }
 
 /// Add what the base library's packs in `base` declare (each `base-*` pack's data,
-/// and the blocks its `data/declarations/blocks.ron` lists), as a build adds what a
-/// dependency declares [K10a].
+/// its models' sockets, and the blocks its `data/declarations/blocks.ron` lists), as
+/// a build adds what a dependency declares [K10a, K6].
 pub fn add_base(assets: &mut Assets, base: &Path) {
     let Ok(read) = std::fs::read_dir(base) else {
         return;
@@ -666,6 +674,19 @@ pub fn add_base(assets: &mut Assets, base: &Path) {
                 .to_string_lossy()
                 .replace('\\', "/");
             patina_manifold::assets::add_data_file(assets, &rel, &text);
+        }
+        // Its models' sockets (`base:hand_r`) [K6; base-lib-3].
+        let mut models = Vec::new();
+        files_ending(&pack.join("assets"), ".model.ron", &mut models);
+        for p in models {
+            if let Ok(text) = std::fs::read_to_string(&p) {
+                let rel = p
+                    .strip_prefix(&pack)
+                    .unwrap_or(&p)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                patina_manifold::assets::add_model_sockets(assets, &rel, &text);
+            }
         }
         let Ok(list) = std::fs::read_to_string(pack.join("data/declarations/blocks.ron")) else {
             continue;

@@ -63,9 +63,6 @@ prefab frostcraft:ice_golem
 action game:grapple
 action game:cast
 
-# Sockets
-socket base:hand_r
-
 # Animation plays, by their name in a creature's graph [rung 12]
 animation game:magpie_tuck
 
