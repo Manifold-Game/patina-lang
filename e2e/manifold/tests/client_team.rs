@@ -5,7 +5,9 @@
 //!
 //! - a HUD layer on a player's machine shows a var client code counts there
 //!   (`Bind("me/patina-input:sight.frames")`), read through the engine's own binding
-//!   resolver (items-screens-1 E1).
+//!   resolver (items-screens-1 E1);
+//! - client code's `requests.send` reaches the server's `on request` with its values
+//!   (E4: the harness's machines send what client code queues).
 
 mod support;
 
@@ -140,4 +142,25 @@ fn a_hud_shows_a_var_client_code_keeps_on_this_machine() {
             "client code's vars never reach the server"
         );
     }
+}
+
+/// items-screens-1 E4 (and I2 end to end): each beat the server counts, the player's
+/// own machine says back with `requests.send`, and the server's `on request` sets
+/// it; the HUD binds the synced answer too.
+#[test]
+fn client_code_s_request_reaches_the_server_s_handler() {
+    let mut r = rig();
+    r.run(40);
+    let body = r.viewer_body();
+    let gauge = support::part(&mut r.server, body, "patina-input:gauge--public");
+    let ints = support::ints(&gauge);
+    let (beats, echoed) = (ints[0], ints[1]);
+    assert!(beats >= 2, "the server beat: {ints:?}");
+    assert!(
+        echoed >= 1 && echoed <= beats,
+        "the player's machine said a beat back: {ints:?}; {:?}",
+        support::problems(&mut r.server)
+    );
+    let shown = number(r.hud("me/patina-input:gauge.echoed")).expect("the answer is shown");
+    assert!(shown >= 1.0, "{shown}");
 }
