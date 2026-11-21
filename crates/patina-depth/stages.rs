@@ -73,6 +73,7 @@ fn link(backend: &Backend, c: &Compiled) -> usize {
         amounts: &[],
         amount_owners: &[],
         foreign: &[],
+        predictable: &std::collections::BTreeSet::new(),
         prelude: &c.prelude,
         effects: Vec::new(),
         access: Default::default(),
