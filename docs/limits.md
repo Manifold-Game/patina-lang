@@ -1,9 +1,10 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch M
-(2026-11-21: on batch L's `6ca688d`, with criterion 4's cost items, its hot-reload gates
-and measures, and screens-text-1's block screens and text for each reader), against the
+to, and what a script meets at the engine's limits. As of patina-lang batch N
+(2026-11-21: on batch M's `4dd985c`, with crossmod-1's engine-backed halves (`if mod`'s run,
+contract mods published, `entity.Trait?`, a trait's event across mods) and the wide
+handler mask's compiler half), against the
 engine's slice on bulk-16 (`e4bd64faca`) and the base library at `09117a2` (base-lib-3's
 `c9614c4` with its four code packs' components rebuilt by this compiler for bulk-16, whose
 declarations changed in place: a component built before bulk-16 is refused at boot).

@@ -38,14 +38,16 @@ is [limits.md](../limits.md).
 
 ## Status
 
-The reference describes patina-lang batch M (2026-11-21), against Manifold's host as the
-engine's slice gives it (bulk-16, `e4bd64faca`). Batch M adds screens-text-1's block
-screens and text for each reader, and criterion 4's cost items, to batch L, which merged
+The reference describes patina-lang batch N (2026-11-21), against Manifold's host as the
+engine's slice gives it (bulk-16, `e4bd64faca`). Batch N runs crossmod-1's engine-backed
+halves (`if mod`, contract mods, `entity.Trait?`, a trait's event across mods) on batch M,
+which added screens-text-1's block screens and text for each reader, and criterion 4's
+cost items, to batch L, which merged
 criterion 7's language notes (late wakes, a failed resume, a divergence's effect order),
 crossmod-1's mods working together (contract and glue mods, `if mod`, `deprecated`,
 failing and waiting calls between mods, lists and maps across a call), blocks-e6's
 per-state looks, light and loot, and client-team's input reads, client code's presses, HUD
-values and team changes. Every example on these pages builds as its fence says: 754
+values and team changes. Every example on these pages builds as its fence says: 753
 examples, among them 321 mistakes that each give their code first and 7 that give their
 warning.
 

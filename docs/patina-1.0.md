@@ -38,7 +38,8 @@ base-lib-3, against bulk-14 `cf51a64ea5` and base `c9614c4`) and batch L
 bulk-14 and base `7141be0`, which is `c9614c4` with base-items' component rebuilt for
 crossmod-1's failing calls) did the same, and so did batch M (`batch/2026-11-21m`:
 cost-items, criterion-4 and screens-text-1, against bulk-16 `e4bd64faca` and base
-`09117a2`, its four code packs rebuilt for bulk-16's declarations).
+`09117a2`, its four code packs rebuilt for bulk-16's declarations), and so did batch N
+(`batch/2026-11-21n`: crossmod-unignore and host-kinds-wide, against the same).
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -59,7 +60,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (351 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 153 items: 95 done, 58 not (29 of them under criterion 1).
+The checklist below holds 153 items: 97 done, 56 not (27 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles

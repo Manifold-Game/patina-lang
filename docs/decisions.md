@@ -2261,6 +2261,19 @@ alternative]:
   feature (`mod_loaded`, `offering_on`, `trait_events`) with a plain refusal; on an
   engine without `trait_events`, `emit` raises the component's event only.
 
+How host-kinds-wide built the wide handler mask's compiler half [built 2026-11-21 for the
+engine's `host_kinds_wide`; each call decided under the owner's delegation, with its
+alternative]:
+- **The entity kinds' shift is the engine's**: 64 when `host.json` has `host_kinds_wide`,
+  else 32, so one compiler builds for either engine, and against an engine without the
+  feature every mod is byte for byte as before. The alternative: a compiler per engine.
+- **A host bit at or past the shift is refused in words** at build, since it would read
+  as an entity kind. The alternative: masking it off, a handler that silently hears
+  nothing.
+- **A trait's event declares `Entity.trait_event`'s own bit** (32 with the feature; the
+  script events' 25 before it, which hands over trait events too). The alternative: the
+  script events' bit on both, which the wide engine never wakes a trait handler by.
+
 How base-lib-1 built the base library's first code [built 2026-11-20; the owner's base-lib-1
 answers decided L4 and L5, 2026-11-20; each other call below PROVISIONAL, owner to confirm,
 with its alternative]:
