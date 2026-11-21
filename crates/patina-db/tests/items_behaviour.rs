@@ -461,8 +461,12 @@ fn press_torch(server: bool) -> Option<(Vec<(String, String)>, Writes)> {
 /// The cooldown calls a run made: which, on which body, by which key.
 type Cooldowns = Rc<RefCell<Vec<(String, i64, String)>>>;
 
+/// A press's state keys read (and by which call), the writes kept, and the cooldown
+/// calls made.
+type Pressed = (Vec<(String, String)>, Writes, Cooldowns);
+
 /// [`press_torch`] of the torch `src`, with the cooldown calls it made.
-fn press_torch_with(server: bool, src: &str) -> Option<(Vec<(String, String)>, Writes, Cooldowns)> {
+fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
     let backend = backend()?;
     if backend.bundle.description.features.get("item_predicted") != Some(&true) {
         return None;
