@@ -1573,7 +1573,13 @@ impl Backend {
         if !brushes.is_empty() {
             points.push(brushes::export(&mut m, &brushes, input.prelude)?);
         }
-        let gizmos = gizmos::of_components(&m, input.key_ns, input.components)?;
+        let gizmos = gizmos::of_components(
+            &m,
+            input.key_ns,
+            input.components,
+            input.foreign,
+            input.prelude,
+        )?;
         if !gizmos.is_empty() {
             points.push(gizmos::export(&mut m, &gizmos)?);
         }

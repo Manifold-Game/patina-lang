@@ -165,6 +165,12 @@ fn items(text: &str) -> BTreeMap<String, Item> {
                             .unwrap_or("")
                     )
                 })
+            } else if let Some(rest) = line.strip_prefix("let ") {
+                // A setting: a dependent's gizmo ties handles to it, and its data sets
+                // it [E5; ladder-on-base C2].
+                rest.split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .next()
+                    .map(|n| format!("let {n}"))
             } else if line.starts_with("pub var ") || line.starts_with("pub sync") {
                 line.split(" var ").nth(1).map(|r| {
                     format!(
@@ -324,6 +330,11 @@ pub fn grade(old: &str, new: &str) -> Graded {
         }
         for (part, (_, default)) in &n.parts {
             if o.parts.contains_key(part) {
+                continue;
+            }
+            // A setting added is no change to what a dependent named: its data and
+            // gizmos name only the settings it had [ladder-on-base C2].
+            if part.starts_with("let ") {
                 continue;
             }
             // A struct's field, or a trait's function, a dependent must now write.
@@ -516,6 +527,28 @@ pub component Ledger: Watched {
             assert_eq!(g.grade, Grade::Breaking, "{from} -> {to}: {g:?}");
             assert!(g.why.is_some());
         }
+    }
+
+    /// A `pub component`'s settings on its surface [ladder-on-base C2]: a dependent's
+    /// gizmo ties handles to them and its data sets them, so one gone or retyped
+    /// breaks it. One added changes nothing a dependent named.
+    #[test]
+    fn a_setting_gone_or_retyped_breaks_and_one_added_is_internal() {
+        let with = V1.replace(
+            "    pub var stock = 3\n",
+            "    let limit: int = 5 in 1...9\n    pub var stock = 3\n",
+        );
+        assert_eq!(grade(&with, &with).grade, Grade::Internal);
+        for to in [
+            V1.to_string(),
+            with.replace("let limit: int = 5 in 1...9", "let limit: float = 5.0"),
+            with.replace("let limit: int = 5 in 1...9", "let cap: int = 5 in 1...9"),
+        ] {
+            let g = grade(&with, &to);
+            assert_eq!(g.grade, Grade::Breaking, "{to}: {g:?}");
+            assert!(g.why.is_some());
+        }
+        assert_eq!(grade(V1, &with).grade, Grade::Internal);
     }
 
     #[test]

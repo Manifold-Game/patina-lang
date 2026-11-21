@@ -317,15 +317,11 @@ struct Standins {
     /// The experience's currency and the purse it goes into, which a quest's
     /// `Coins` reward mints into [rung 13].
     gold: Option<String>,
-    /// The base library's Hinge, whose handles a gizmo draws [E5; rung 16]: script
-    /// 1's, which says it is `base:hinge`.
-    hinge: Option<String>,
 }
 
 const HAPPENINGS: &str = "tests/mods/patina-quests/scripts/happenings.pta";
 const PARTY: &str = "tests/mods/patina-quests/scripts/party.pta";
 const GOLD: &str = "tests/mods/patina-quests-gold/scripts/gold.pta";
-const HINGE: &str = "examples/scripts/01-door/hinge.pta";
 
 const SCOREBOARD: &str = "tests/mods/patina-koth/scripts/scoreboard.pta";
 
@@ -348,7 +344,6 @@ impl Standins {
             happenings: read(HAPPENINGS),
             party: read(PARTY),
             gold: read(GOLD),
-            hinge: read(HINGE),
             towers: TOWERS
                 .iter()
                 .filter_map(|(component, file)| {
@@ -367,6 +362,7 @@ pub const ON_BASE: &[&str] = &[
     "05-auction-house",
     "08-grapple",
     "09-freeze-spell",
+    "10-scatter-brush",
     "12-frost-staff",
 ];
 
@@ -541,16 +537,6 @@ fn build_mod(
     {
         db.set_file("scripts/base__gold.pta", text.clone());
         used.insert(GOLD.to_string());
-    }
-    // The base library's Hinge: when a script draws handles for it, and none
-    // declares it [E5; rung 16].
-    let wants_hinge = scripts.iter().any(|(_, t)| t.contains("gizmo for Hinge"));
-    if wants_hinge
-        && !declares("Hinge")
-        && let Some(text) = &standins.hinge
-    {
-        db.set_file("scripts/base__hinge.pta", text.clone());
-        used.insert(HINGE.to_string());
     }
     // The questbook's stream: when a script hears it, and none declares it.
     let wants_happenings = scripts

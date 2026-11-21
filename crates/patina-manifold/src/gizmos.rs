@@ -954,6 +954,8 @@ pub fn of_components<'a>(
     m: &Module,
     mod_id: &str,
     components: &'a [ComponentSig],
+    foreign: &'a [ComponentSig],
+    prelude: &patina_sema::HostPrelude,
 ) -> Result<Vec<Gizmo<'a>>, String> {
     let mut out = Vec::new();
     for (ci, c) in components.iter().enumerate() {
@@ -963,8 +965,10 @@ pub fn of_components<'a>(
         let Some((target, _)) = &c.gizmo_for else {
             continue;
         };
+        // The mod's own component, or a dependency's (its surface's) [ladder-on-base C2].
         let Some(comp) = components
             .iter()
+            .chain(foreign)
             .find(|x| x.name == *target && x.is_component())
         else {
             return Err(format!("gizmo `{}`: no component `{target}`", c.name));
@@ -988,7 +992,12 @@ pub fn of_components<'a>(
             index: ci,
             sig: c,
             id: format!("{mod_id}:{}", decls::snake(target)),
-            component: part.key(mod_id),
+            // A dependency's component is keyed in its namespace (`base:hinge`)
+            // [ladder-on-base C2].
+            component: part.key(match &comp.foreign {
+                Some(module) => prelude.key_ns(module),
+                None => mod_id,
+            }),
             part,
             draw: h.qualified.clone(),
             layout: patina_ir::frame::layout(c),

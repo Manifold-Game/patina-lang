@@ -1383,6 +1383,14 @@ impl Db {
             };
             for c in &components {
                 let mut fields: Vec<(String, patina_sema::Ty)> = Vec::new();
+                // A dependency's component: its parts are its mod's, which this mod
+                // neither versions, drafts nor records in its ledger (its settings,
+                // on its surface since ladder-on-base C2, would otherwise be drafts
+                // here).
+                if c.foreign.is_some() {
+                    olds.push(fields);
+                    continue;
+                }
                 for part in patina_manifold::decls::parts(c) {
                     let shape: Vec<String> = part
                         .vars
