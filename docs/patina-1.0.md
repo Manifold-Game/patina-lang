@@ -507,9 +507,11 @@ happenings stream (a new base-quests pack) and the motions `Pull`, `Tether` and 
   by any example, to be decided before base publishes them.
 - [ ] `Hinge` and `Zone` (dec:123). base-lib-2 (`97b5d0d`): `Hinge`, with its gizmo, in
   base-logic, used by a game in `base_logic` on E7 (batch I). base-lib-4: `Zone` in
-  base-logic (`holds(player)`, `only_team(kind)`), which a game reaches through a setting
-  typed by it (`let hill: Zone`, K2d) in `base_zone`. Not yet: telling the players in a
-  zone (lists across mods, K2g) and retiring the prelude's `Zone` with `Sides`.
+  base-logic (`holds(player)`), which a game reaches through a setting typed by it (`let
+  hill: Zone`, K2d) in `base_zone`. Not yet: `only_team(kind)` and telling the players in a
+  zone, which list a world's players, a list the language doesn't give yet (FL C01, the
+  engine's `players-in` is there); lists across mods (K2g); retiring the prelude's `Zone`
+  with `Sides`.
 
 **Data the examples borrow** (FL B01, B03-B05; unverified)
 - [ ] The magpie's `patina-magpie:` stand-ins for `base:follow`, `base:flee`, an LOD and an

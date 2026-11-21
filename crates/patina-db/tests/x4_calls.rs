@@ -1226,12 +1226,12 @@ fn a_dependencys_extend_function_runs_as_its_mod() {
     };
     // In predicted code, on the presser's own body.
     let b = hook(
-        "    predicted on press(@game:grapple) {\n        entity.motion.pull(toward: entity.position, speed: speed, until: .released(@game:grapple))\n    }\n",
+        "    predicted on press(@game:grapple) {\n        let hit = entity.aim.trace(within: 30m, hits: .blocks) ?? return\n        entity.motion.pull(toward: hit.point, speed: speed, until: .released(@game:grapple))\n    }\n",
     );
     assert!(errors(&b).is_empty(), "{:?}", errors(&b));
     // Run: a free call of `motions::Motions.pull`, the receiver (2, 20) first.
     let b = hook(
-        "    on use(user: Player) {\n        entity.motion.pull(toward: entity.position, speed: speed, until: .itself)\n    }\n",
+        "    on use(user: Entity) {\n        entity.motion.pull(toward: .up, speed: speed, until: .itself)\n    }\n",
     );
     assert!(errors(&b).is_empty(), "{:?}", errors(&b));
     let linked = b.linked.expect("the hook links");
@@ -1267,11 +1267,6 @@ fn a_dependencys_extend_function_runs_as_its_mod() {
         cx.u32(rp + call_po + 4, 0);
         Ok(vec![])
     });
-    // Its position, read for `toward`: three f64s, at the origin.
-    h.parts.insert(
-        (2, patina_manifold::decls::type_id("manifold-sim:position")),
-        vec![0; 24],
-    );
     let mut run = Run::new(&linked, h);
     run.dispatch("Hook", "use", (2, 20), (4, 40)).unwrap();
     assert_eq!(

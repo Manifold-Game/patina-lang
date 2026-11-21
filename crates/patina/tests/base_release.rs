@@ -154,7 +154,7 @@ fn release_the_base_packs_that_hold_code() {
         let p = session
             .publish(&packer)
             .unwrap_or_else(|e| panic!("{id}: {e}"));
-        for line in p.build.notes.iter() {
+        for line in p.build.diagnostics.iter().chain(&p.build.notes) {
             eprintln!("{id}: {line}");
         }
         assert!(p.build.built, "{id} doesn't build: {}", p.summary);

@@ -1,10 +1,9 @@
 //! base-logic's `Zone` in Patina (base-lib-4), loaded as the pack, used by a game's
 //! mod through a setting typed by it (`let hill: Zone`, K2d): the game calls the
-//! zone's functions on the placed thing the setting points at (`hill.holds(user)`,
-//! `hill.only_team(Party)`, with base-teams' kind). Its key is `base:zone` (K1).
+//! zone's function on the placed thing the setting points at (`hill.holds(user)`).
+//! Its key is `base:zone` (K1). `only_team` waits on lists of players (FL C01).
 //!
-//! A judge, used by ada: she stands in the hill, on no party (held 0); in a base
-//! party (held 1); then 20 m away (neither).
+//! A judge, used by ada: she stands in the hill (1); then 20 m away (still 1).
 
 mod support;
 
@@ -37,7 +36,6 @@ data_format = 1
 
 [deps]
 base-logic = \"^0.1\"
-base-teams = \"^0.1\"
 
 [runtime]
 memory = \"scratch\"
@@ -47,22 +45,20 @@ memory = \"scratch\"
     write(
         &game,
         "scripts/judge.pta",
-        "// Asks the hill whether the user stands in it, and whose party holds it.
+        "// Asks the hill whether the user stands in it.
 component Judge {
     let hill: Zone
     sync var holds = 0
-    sync var held = 0
     on use(user: Player) {
         if hill.holds(user) { holds += 1 }
-        if let team = hill.only_team(Party) { held += 1 }
     }
 }
 ",
     );
-    let base = base_packs(&["base-logic", "base-teams"]);
+    let base = base_packs(&["base-logic"]);
     Session::open(&game, &base)
         .build()
-        .expect("the judge builds against base-logic and base-teams");
+        .expect("the judge builds against base-logic");
     let players = tmp.path().join(PACK);
     player_pack(&players, PACK, &[], false);
     for (name, parts) in [
@@ -122,38 +118,12 @@ component Judge {
     };
     support::use_entity(&mut server, body, judge);
     server.step_with(&mut [&mut ada], 4).unwrap();
-    assert_eq!(public(&mut server), [1, 0], "in the hill, on no party");
-    let uuid = server
-        .with_world(move |world| {
-            world
-                .resource::<manifold_server_state::connection_set::ConnectionSet>()
-                .iter()
-                .find(|e| e.player_id == player)
-                .map(|e| e.persistent_uuid.0)
-        })
-        .unwrap()
-        .expect("connected");
-    server
-        .with_world(move |world| {
-            let team = manifold_engine::teams::create(
-                world,
-                &["base:party"],
-                manifold_engine::teams::TeamScope::Experience,
-            )
-            .map_err(|e| format!("{e:?}"))?;
-            manifold_engine::teams::join(world, team, uuid, 0).map_err(|e| format!("{e:?}"))
-        })
-        .unwrap()
-        .expect("a base party with ada");
-    server.step_with(&mut [&mut ada], 4).unwrap();
-    support::use_entity(&mut server, body, judge);
-    server.step_with(&mut [&mut ada], 4).unwrap();
-    assert_eq!(public(&mut server), [2, 1], "her party holds the hill");
+    assert_eq!(public(&mut server), [1], "she stands in the hill");
     support::place(&mut server, body, at + glam::Vec3::new(20.0, 0.0, 0.0));
     server.step_with(&mut [&mut ada], 4).unwrap();
     support::use_entity(&mut server, body, judge);
     server.step_with(&mut [&mut ada], 4).unwrap();
-    assert_eq!(public(&mut server), [2, 1], "20 m away: in neither");
+    assert_eq!(public(&mut server), [1], "20 m away: not in it");
     let problems = support::notices(&mut server);
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();

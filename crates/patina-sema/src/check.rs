@@ -5509,14 +5509,9 @@ impl Cx<'_> {
         // A setting that points at a placed thing carrying a component (`let hill:
         // Zone`, the mod's or a dependency's): the component's function, or its `pub
         // var` read, on that thing (`hill.only_team(Side)`) [K2d; base-lib-4].
+        // Out of line (call K): `member` is a level of every nested call on a value.
         if let Some(ci) = self.carried_member(&receiver, n) {
-            let at = receiver.range;
-            let entity = Box::new(Expr {
-                kind: ExprKind::PlacedEntity(receiver),
-                ty: Ty::Entity,
-                range: at,
-            });
-            return self.remote_call(entity, ci, n, call, range, how);
+            return self.carried_call(receiver, ci, n, call, range, how);
         }
         match self.member_of(&receiver, n, call.is_some()) {
             MemberOf::HolderFn(ci) => self.holder_call(ci, receiver, n, call, range, how),
@@ -6493,6 +6488,13 @@ impl Cx<'_> {
         error_expr(range)
     }
 
+    /// Whether `base` is the bare word `realm`, the realm's [K7]. Out of line (call
+    /// K): `call` is a level of every nested call.
+    #[inline(never)]
+    fn names_realm(&self, base: ast::Expr<'_>) -> bool {
+        matches!(base.kind(), AK::Name(t) if t.text == crate::items::REALM) && self.bare_realm()
+    }
+
     /// Whether `realm` is the realm's word here: no local, member or host value
     /// takes the name.
     fn bare_realm(&self) -> bool {
@@ -6509,6 +6511,7 @@ impl Cx<'_> {
     /// call's first argument, a player, is in [K7; base-lib-4, PROVISIONAL]. The
     /// player is named by a name, so reading it for its realm and passing it read the
     /// same player once each.
+    #[inline(never)]
     fn realm_call(
         &mut self,
         at: TextRange,
@@ -6631,9 +6634,31 @@ impl Cx<'_> {
         self.remote_call(Box::new(carrier), ci as u16, n, Some(args), range, how)
     }
 
+    /// [`Self::member`] of a setting's placed thing's component: its function on that
+    /// thing, as on another entity [K2d; base-lib-4].
+    #[inline(never)]
+    fn carried_call(
+        &mut self,
+        receiver: Box<Expr>,
+        ci: u16,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let at = receiver.range;
+        let entity = Box::new(Expr {
+            kind: ExprKind::PlacedEntity(receiver),
+            ty: Ty::Entity,
+            range: at,
+        });
+        self.remote_call(entity, ci, n, call, range, how)
+    }
+
     /// The component a setting's placed thing carries (`let hill: Zone`), when `n`
     /// is one of its functions or a var it lets others read [K2d; base-lib-4]. A
     /// member of the placed thing's own type (`Marker.position`) is that type's.
+    #[inline(never)]
     fn carried_member(&self, receiver: &Expr, n: &SyntaxToken) -> Option<u16> {
         let ExprKind::Setting(si) = receiver.kind else {
             return None;
@@ -8513,6 +8538,7 @@ impl Cx<'_> {
 
     /// `v.dot(w)`: a plain number; `v.without(along: w)`: `v` less its part along
     /// `w` [K14; base-lib-4].
+    #[inline(never)]
     fn vec_call(
         &mut self,
         receiver: Box<Expr>,
@@ -8664,8 +8690,8 @@ impl Cx<'_> {
         // A dependency's `extend` function: called through the host as a free
         // function of its mod, on the value it extends, an entity's (`entity.motion`)
         // [K2c; base-lib-4, Q8].
-        if let Some(module) = self.cx.components[ci].foreign.clone() {
-            return self.foreign_extend_call(ci, module, *target, receiver, checked, n, range);
+        if self.cx.components[ci].foreign.is_some() {
+            return self.foreign_extend_call(ci, target, receiver, checked, n, range);
         }
         put_first(&mut checked, receiver);
         self.call_of(target, checked, how, range)
@@ -8674,17 +8700,18 @@ impl Cx<'_> {
     /// [`Self::holder_call`] of a dependency's `extend` function: a call through the
     /// host, its receiver an entity or a type the engine keeps as one (`Motions`),
     /// which the call carries first [K2c; base-lib-4].
-    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn foreign_extend_call(
         &mut self,
         ci: usize,
-        module: String,
-        target: CallTarget,
+        target: Box<CallTarget>,
         receiver: Box<Expr>,
         args: Vec<Expr>,
         n: &SyntaxToken,
         range: TextRange,
     ) -> Expr {
+        let module = self.cx.components[ci].foreign.clone().unwrap_or_default();
+        let target = *target;
         let on_entity = matches!(receiver.ty, Ty::Entity)
             || matches!(receiver.ty, Ty::Host(h) if h.repr == crate::ty::Repr::Entity);
         let f = &self.cx.components[ci].fns[target.func];
@@ -10166,10 +10193,7 @@ impl Cx<'_> {
             Callee::Case(base, n) => self.case_call(base, n, args, range),
             // `realm.report(player, …)`: a realm component's function, on the realm
             // the player is in [K7; base-lib-4].
-            Callee::Method(base, name)
-                if matches!(base.kind(), AK::Name(t) if t.text == crate::items::REALM)
-                    && self.bare_realm() =>
-            {
+            Callee::Method(base, name) if self.names_realm(base) => {
                 self.realm_call(base.range(), name, args, range, how)
             }
             Callee::Method(base, name) => {

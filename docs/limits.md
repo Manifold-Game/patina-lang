@@ -464,7 +464,7 @@ Limits are for each mod, each tick:
 - A setting may be typed by a dependency's `pub component` (`let hill: Zone`): it
   points at a placed thing carrying it, whose `pub event`s a handler hears (`on
   start_button.pressed`) and whose `pub fn`s and `pub var`s are called and read on that
-  thing (`hill.only_team(Side)`), as on another entity (base-lib-4, K2d). A component's
+  thing (`hill.holds(player)`), as on another entity (base-lib-4, K2d). A component's
   name wins over an engine type's there too: the setting is then a placed thing whose
   members are the component's.
 - A dependency's `extend` block's `pub fn`s are on its surface and called as the mod's
