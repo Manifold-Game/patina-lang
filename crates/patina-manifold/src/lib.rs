@@ -3325,6 +3325,8 @@ impl Backend {
                 reads,
                 writes,
                 predicted: false,
+                // A trait's offer is called through the trait, by any mod [K5].
+                callers: None,
                 domains: true,
             });
             offer_decls.push(decls::OfferDecl {
