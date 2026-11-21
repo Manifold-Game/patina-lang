@@ -2361,10 +2361,7 @@ fn stone(backend: &patina_manifold::Backend) -> impl FnOnce(&mut Scripted) {
         });
         h.on("manifold:entity/entity#asset-key", move |cx, args| {
             let registry = cx.text(args[0], args[1]);
-            assert_eq!(
-                (registry.as_str(), args[2].i32()),
-                ("manifold:block", 5)
-            );
+            assert_eq!((registry.as_str(), args[2].i32()), ("manifold:block", 5));
             let rp = args[args.len() - 1].i32() as u32;
             let at = cx.alloc(b"base:stone");
             cx.u8(rp, 0);
@@ -2402,7 +2399,10 @@ fn a_body_hears_what_it_crafted() {
 fn a_body_hears_the_blocks_it_placed_and_broke_by_their_type() {
     let Some(backend) = backend() else { return };
     let linked = linked(build(&backend, &[("tally.pta", TALLY)]));
-    for (variant, event) in [("BlockPlaced", "tally.placed"), ("BlockBroken", "tally.broke")] {
+    for (variant, event) in [
+        ("BlockPlaced", "tally.placed"),
+        ("BlockBroken", "tally.broke"),
+    ] {
         let raised = entity_system_with(
             &backend,
             &linked,

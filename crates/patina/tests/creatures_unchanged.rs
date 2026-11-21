@@ -210,12 +210,17 @@ fn mods_without_creatures_are_what_main_builds() {
 /// Motions { pub fn pull }`, 481 bytes more (454 shipped); then its motion's step
 /// reads the body's gravity (E1), 38 more (38 shipped). Every other mod is byte for
 /// byte as it was (28,862 / 21,917 before).
+///
+/// Engine bulk-17 (`9d6c963cf2`, `host_kinds_wide` on): entity-event kinds start at bit 64,
+/// so a handler mask holding one is a longer varint: the towers (`on use`) 5 bytes more
+/// and the coin (`on touch`, `on use`) 4, the same shipped; the mods without an entity
+/// kind are byte for byte as they were (74,518 / 60,967 and 33,458 / 24,927 before).
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (37_693, 28_506)),
     ("patina-belt", (27_921, 20_567)),
     ("patina-grapple", (29_381, 22_409)),
-    ("patina-towers", (74_518, 60_967)),
-    ("patina-coin", (33_458, 24_927)),
+    ("patina-towers", (74_523, 60_972)),
+    ("patina-coin", (33_462, 24_931)),
     ("patina-auction", (55_092, 44_421)),
     ("patina-beltworks", (35_079, 26_619)),
 ];

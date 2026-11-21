@@ -215,10 +215,18 @@ component Visitor {
     // base's stream tells her realm. An edit run as her player, as a use's
     // `world.set_block` is.
     let peer = ada.player_id().expect("accepted");
-    let cell = [at.x.floor() as i32 + 2, at.y.floor() as i32 + 1, at.z.floor() as i32];
+    let cell = [
+        at.x.floor() as i32 + 2,
+        at.y.floor() as i32 + 1,
+        at.z.floor() as i32,
+    ];
     let floor = format!("{PACK}:floor");
     let tally = |server: &mut manifold_mod_test::Server| {
-        ints(&support::part(server, carrier, &format!("{TALLY}:tally--public")))
+        ints(&support::part(
+            server,
+            carrier,
+            &format!("{TALLY}:tally--public"),
+        ))
     };
     for place in [true, false] {
         let floor = floor.clone();
@@ -229,11 +237,8 @@ component Visitor {
                     .resource::<std::sync::Arc<manifold_world::BlockRegistry>>()
                     .lookup_by_name(&floor)
                     .expect("the floor block");
-                let run = edit::begin_run(
-                    world,
-                    None,
-                    edit::EditActor::Player { peer, lender: None },
-                );
+                let run =
+                    edit::begin_run(world, None, edit::EditActor::Player { peer, lender: None });
                 let space = manifold_world::WorldSpaceId::DEFAULT;
                 let pos = manifold_world::BlockPos::new(cell[0], cell[1], cell[2]);
                 if place {
