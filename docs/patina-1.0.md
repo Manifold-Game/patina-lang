@@ -487,8 +487,9 @@ maps with team and entity keys (FL C03), screens from scripts (criterion 1).
 ## 4. The speed targets are measured and met
 
 The targets ([performance-goals.md](performance-goals.md)): about 2-5× native on compute,
-5-20× faster than Lua, Python or GDScript, and sub-second hot reload. That page still
-says "no compiler exists yet": every speed figure on it is a projection.
+5-20× faster than Lua, Python or GDScript, and sub-second hot reload. It now gives each
+target's measured figure ([performance.md](performance.md), the slice reports), and says
+which are not measured.
 
 - [x] A compute benchmark suite (tight loops, maths, a list walk) in Patina, Rust native
   and Rust-to-wasm: `bench/` (ints, floats, structs, strings, maps, a gameplay kernel;
@@ -518,7 +519,11 @@ says "no compiler exists yet": every speed figure on it is a projection.
   engine's 16 cost items.
 - [ ] Cross-mod calls: 1.1 µs native and 2.35 µs Patina to Patina are measured
   (`docs/slice-8-costs.md`); the browser's 0.5-2 µs is a projection.
-- [ ] performance-goals.md rewritten with the measured numbers.
+- [x] performance-goals.md rewritten with the measured numbers. `docs/criterion-7`: each
+  target beside its measure (compute after batch 1, reloads from s3-s8 and s15, calls
+  from slice-8-costs.md and the trait-call figure, about 1.1 µs plus the function's
+  work), the misses with their causes, and what isn't measured (Luau, GDScript, the
+  browser's cross-mod calls and reload, Winch).
 
 ## 5. The minimum tools exist
 
