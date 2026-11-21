@@ -17,7 +17,7 @@ use patina_sema::Assets;
 #[path = "../review_driver_support/engine.rs"]
 mod engine;
 #[allow(unused_imports)]
-pub use engine::{backend, engine, root};
+pub use engine::{add_base_sockets, backend, engine, root};
 
 pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap()
@@ -26,6 +26,8 @@ pub fn read(rel: &str) -> String {
 /// The corpus's catalog: the examples' assets, actions and player components.
 pub fn assets() -> Assets {
     let mut a = Assets::parse(&read("examples/assets.txt"));
+    // The base library's models' sockets, as a mod depending on the pack learns them.
+    engine::add_base_sockets(&mut a);
     // And the engine's blocks, as the driver adds them [rung 16].
     patina_manifold::assets::add_engine(&mut a, &engine::engine_content());
     patina_manifold::assets::finish(&mut a);
