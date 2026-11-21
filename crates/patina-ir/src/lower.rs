@@ -2769,17 +2769,7 @@ impl Lw<'_> {
             TK::Int(n) => vec![Operand::I64(*n)],
             TK::Float(b) => vec![Operand::F64(*b)],
             TK::Bool(b) => vec![Operand::I32(i32::from(*b))],
-            // Asked of the engine, which answers for the load [crossmod-1 O, E2].
-            TK::ModLoaded(id) => {
-                let (d, n) = self.words(id);
-                let loaded = self.temp(ValTy::I32);
-                self.emit(Inst::Call {
-                    callee: Callee::Func(crate::MOD_LOADED.into()),
-                    args: vec![d, n],
-                    results: vec![loaded],
-                });
-                vec![Operand::Local(loaded)]
-            }
+            TK::ModLoaded(..) => self.expr_mod_loaded(e),
             TK::Str(..) | TK::Asset(..) => self.expr_str(e),
             TK::EnumCase(_, case) => vec![Operand::I32(i32::from(*case))],
             TK::StructLit { .. } => self.expr_struct_lit(e),
@@ -2870,37 +2860,7 @@ impl Lw<'_> {
                 let v = self.expr(thing);
                 v[..2].to_vec()
             }
-            // The engine's answer for one entity: whether it has one, then the
-            // thing [crossmod-1 T, the engine's E6].
-            TK::ThingOn(entity, t) => {
-                let v = self.expr(entity);
-                // A player's body is its entity: its handle after its peer and id.
-                let handle = if entity.ty == Ty::Player {
-                    v[3].clone()
-                } else {
-                    v[0].clone()
-                };
-                let found = self.temp(ValTy::I32);
-                let thing: Vec<Local> = flat(Ty::Thing(*t))
-                    .into_iter()
-                    .map(|ty| self.temp(ty))
-                    .collect();
-                let mut results = vec![found];
-                results.extend(thing.iter().copied());
-                self.emit(Inst::Call {
-                    callee: Callee::Func(crate::thing_on_entry(*t)),
-                    args: vec![handle],
-                    results,
-                });
-                let vals: Vec<Operand> = thing.into_iter().map(Operand::Local).collect();
-                if Ty::Thing(*t).has_niche() {
-                    vals
-                } else {
-                    let mut out = vec![Operand::Local(found)];
-                    out.extend(vals);
-                    out
-                }
-            }
+            TK::ThingOn(..) => self.expr_thing_on(e),
             // A list is where it is and how many it holds.
             TK::Count(list) => {
                 let v = self.expr(list);
@@ -3866,6 +3826,59 @@ impl Lw<'_> {
     /// this run's own entity, or its code may come back to it: as for any call on
     /// another entity, the run's frames go to the host first and are read again
     /// after ([`Self::expr_remote_call`]).
+    /// `if mod name { … }`'s condition: asked of the engine, which answers for the
+    /// load [crossmod-1 O, the engine's E2]. Its own function, as every arm of
+    /// [`Self::expr`] with locals is: the dispatcher's frame is on the stack once per
+    /// level of nesting.
+    fn expr_mod_loaded(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ModLoaded(id) = &e.kind else {
+            unreachable!("expr_mod_loaded on {:?}", e.kind)
+        };
+        let (d, n) = self.words(id);
+        let loaded = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::MOD_LOADED.into()),
+            args: vec![d, n],
+            results: vec![loaded],
+        });
+        vec![Operand::Local(loaded)]
+    }
+
+    /// `entity.Trait?`: the engine's answer for one entity, whether it has one, then
+    /// the thing [crossmod-1 T, the engine's E6].
+    fn expr_thing_on(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ThingOn(entity, t) = &e.kind else {
+            unreachable!("expr_thing_on on {:?}", e.kind)
+        };
+        let v = self.expr(entity);
+        // A player's body is its entity: its handle after its peer and id.
+        let handle = if entity.ty == Ty::Player {
+            v[3].clone()
+        } else {
+            v[0].clone()
+        };
+        let found = self.temp(ValTy::I32);
+        let thing: Vec<Local> = flat(Ty::Thing(*t))
+            .into_iter()
+            .map(|ty| self.temp(ty))
+            .collect();
+        let mut results = vec![found];
+        results.extend(thing.iter().copied());
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::thing_on_entry(*t)),
+            args: vec![handle],
+            results,
+        });
+        let vals: Vec<Operand> = thing.into_iter().map(Operand::Local).collect();
+        if Ty::Thing(*t).has_niche() {
+            vals
+        } else {
+            let mut out = vec![Operand::Local(found)];
+            out.extend(vals);
+            out
+        }
+    }
+
     fn expr_trait_call(&mut self, e: &TE) -> Vec<Operand> {
         let TK::TraitCall {
             thing,

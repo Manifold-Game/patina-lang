@@ -1343,7 +1343,10 @@ pub fn event_values(
                     Diagnostic::error(
                         "P0853",
                         h.event_range,
-                        format!("`{}` stays on the server: client code hears an event marked `sync`", h.event),
+                        format!(
+                            "`{}` stays on the server: client code hears an event marked `sync`",
+                            h.event
+                        ),
                     )
                     .help("hear a trait's event in server code"),
                 ));
@@ -5996,7 +5999,7 @@ fn handler_sig(
                 t.name == tr.text
                     && (prelude.is_foreign(&t.name) || prelude.publics.contains(&t.name))
             })
-            .filter(|t| t.events.iter().any(|e| *e == ev.text))
+            .filter(|t| t.events.contains(&ev.text))
             .map(|t| (trait_owner(&t.name), ev.text.clone())),
         _ => None,
     });

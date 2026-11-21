@@ -872,7 +872,9 @@ impl Backend {
             for (hi, h) in c.handlers.iter().enumerate() {
                 let event = match &h.script {
                     // A trait's event, keyed under the trait [crossmod-1 E1].
-                    Some((owner, ev)) if let Some(name) = patina_sema::items::owner_trait(owner) => {
+                    Some((owner, ev))
+                        if let Some(name) = patina_sema::items::owner_trait(owner) =>
+                    {
                         if self.bundle.description.features.get("trait_events") != Some(&true) {
                             return Err(format!(
                                 "this engine carries no trait's event to another mod (`trait_events`, crossmod-1 E1): `on {name}.{ev}` isn't built against it"

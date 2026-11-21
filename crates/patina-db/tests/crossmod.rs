@@ -906,11 +906,17 @@ component Ice: Freezable {
     );
     assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
     let linked = b.linked.expect("it links");
-    let names: Vec<&str> = linked.pir.functions.iter().map(|f| f.name.as_str()).collect();
+    let names: Vec<&str> = linked
+        .pir
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
     assert!(
         names
             .iter()
-            .any(|n| n.starts_with("patina.dispatch.Listener.trait.") && n.ends_with("::Freezable.thawed")),
+            .any(|n| n.starts_with("patina.dispatch.Listener.trait.")
+                && n.ends_with("::Freezable.thawed")),
         "the trait's event dispatched: {names:#?}"
     );
     assert!(
@@ -918,7 +924,10 @@ component Ice: Freezable {
         "the offerer raises the trait's event: {names:#?}"
     );
     // The thing is the event's one value, a `Freezable`.
-    for (params, code) in [("n: int", "P0503"), ("thing: Freezable, more: int", "P0502")] {
+    for (params, code) in [
+        ("n: int", "P0503"),
+        ("thing: Freezable, more: int", "P0502"),
+    ] {
         let b = dependent(
             &backend,
             &format!(

@@ -3525,7 +3525,8 @@ impl<'a> Glue<'a> {
                 _ => skips.skip(b, &f.ty, p),
             }
         }
-        let (Some(entity), Some(id), Some((kp, kn)), Some(component)) = (entity, id, key, component)
+        let (Some(entity), Some(id), Some((kp, kn)), Some(component)) =
+            (entity, id, key, component)
         else {
             return Err("`HostEvent::TraitEvent` lacks its entity, id, key or component".into());
         };
@@ -4030,14 +4031,9 @@ impl<'a> Glue<'a> {
                 // component that offers the trait, which `user` carries
                 // [crossmod-1 E1].
                 DispatchEvent::Trait(_) if h.params.is_empty() => vec![],
-                DispatchEvent::Trait(_) if patina_ir::lower::wide_things() => vec![
-                    l(target),
-                    l(user),
-                    l(target_id),
-                    i64c(0),
-                    i64c(0),
-                    i64c(0),
-                ],
+                DispatchEvent::Trait(_) if patina_ir::lower::wide_things() => {
+                    vec![l(target), l(user), l(target_id), i64c(0), i64c(0), i64c(0)]
+                }
                 DispatchEvent::Trait(_) => vec![l(target), l(target_id), l(user)],
             };
             run(&mut b, h, label, args);

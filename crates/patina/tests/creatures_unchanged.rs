@@ -204,9 +204,14 @@ fn mods_without_creatures_are_what_main_builds() {
 /// text's. Then engine bulk-16 (`e4bd64faca`): the declarations end with `item_scopes`
 /// (an item component's handler scopes, added to v16 in place), which a mod with none
 /// writes as an empty list: one byte each, the same shipped.
+///
+/// crossmod engine-backed (2026-11-21): the belt's conveyor offers `Freezable`, a
+/// `pub` trait, and its `emit thawed` raises the trait's event too (the engine's E1),
+/// for mods that offer the trait without depending on the belt: `raise-trait`'s import
+/// and the function that calls it, 718 bytes, 520 shipped. Re-set from 27,921 / 20,567.
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (37_693, 28_506)),
-    ("patina-belt", (27_921, 20_567)),
+    ("patina-belt", (28_639, 21_087)),
     ("patina-grapple", (28_862, 21_917)),
     ("patina-towers", (74_518, 60_967)),
     ("patina-coin", (33_458, 24_927)),
