@@ -14,6 +14,8 @@ use crate::schema::{Payload, Prim, Schemas, Ty, TypeDef};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Uint(u64),
+    /// A `u128` past what a `u64` holds (a handler mask's entity kinds past 32).
+    Uint128(u128),
     Int(i64),
     F32(f32),
     F64(f64),
@@ -67,6 +69,19 @@ impl Value {
     }
 }
 
+/// [`write_varint`] of a `u128`: postcard's varint, as wide as it needs.
+pub fn write_varint128(mut v: u128, out: &mut Vec<u8>) {
+    loop {
+        let byte = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
 pub fn write_varint(mut v: u64, out: &mut Vec<u8>) {
     loop {
         let byte = (v & 0x7f) as u8;
@@ -117,7 +132,11 @@ impl Encoder<'_> {
                 (Prim::I8, Some(Value::Int(n))) => out.push(*n as i8 as u8),
                 (Prim::Bool, Some(Value::Bool(b))) => out.push(u8::from(*b)),
                 (Prim::U16 | Prim::U32 | Prim::U64, None) => out.push(0),
-                (Prim::U16 | Prim::U32 | Prim::U64, Some(Value::Uint(n))) => write_varint(*n, out),
+                (Prim::U16 | Prim::U32 | Prim::U64 | Prim::U128, Some(Value::Uint(n))) => {
+                    write_varint(*n, out)
+                }
+                (Prim::U128, None) => out.push(0),
+                (Prim::U128, Some(Value::Uint128(n))) => write_varint128(*n, out),
                 (Prim::I16 | Prim::I32 | Prim::I64, None) => out.push(0),
                 (Prim::I16 | Prim::I32 | Prim::I64, Some(Value::Int(n))) => {
                     write_varint(zigzag(*n), out)
@@ -332,6 +351,22 @@ impl Decoder<'_, '_> {
         self.pos += 1;
         Ok(b)
     }
+    fn varint128(&mut self) -> Result<u128, String> {
+        let mut out = 0u128;
+        let mut shift = 0;
+        loop {
+            let b = self.byte()?;
+            out |= u128::from(b & 0x7f) << shift;
+            if b & 0x80 == 0 {
+                return Ok(out);
+            }
+            shift += 7;
+            if shift > 127 {
+                return Err("an overlong varint".into());
+            }
+        }
+    }
+
     fn varint(&mut self) -> Result<u64, String> {
         let mut out = 0u64;
         let mut shift = 0;
@@ -359,6 +394,13 @@ impl Decoder<'_, '_> {
                 Prim::I8 => Value::Int(i64::from(self.byte()? as i8)),
                 Prim::Bool => Value::Bool(self.byte()? != 0),
                 Prim::U16 | Prim::U32 | Prim::U64 => Value::Uint(self.varint()?),
+                Prim::U128 => {
+                    let v = self.varint128()?;
+                    match u64::try_from(v) {
+                        Ok(n) => Value::Uint(n),
+                        Err(_) => Value::Uint128(v),
+                    }
+                }
                 Prim::I16 | Prim::I32 | Prim::I64 => Value::Int(unzigzag(self.varint()?)),
                 Prim::F32 => Value::F32(f32::from_le_bytes(self.take(4)?.try_into().unwrap())),
                 Prim::F64 => Value::F64(f64::from_le_bytes(self.take(8)?.try_into().unwrap())),
