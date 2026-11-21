@@ -2900,6 +2900,23 @@ impl Backend {
                 name: p.sig.display_name(&p.comp.name),
             });
         }
+        // A `pub` component whose `pub fn` predicted code in another mod may call (K3)
+        // runs it on the presser's machine too, where it reads its settings: its
+        // settings part goes there as a predicted handler's reach does [E8;
+        // ladder-on-base: base-logic's Cooldown, called from a game's predicted press].
+        for c in input.components {
+            if c.is_component()
+                && c.public
+                && c.fns
+                    .iter()
+                    .any(|f| f.public && input.predictable.contains(&f.qualified))
+            {
+                let s = decls::snake(&c.name);
+                if !replicated.contains(&s) {
+                    replicated.push(s);
+                }
+            }
+        }
         // Motions [P4]: each struct offering the prelude's `Motion` is a motion
         // kind, its `step` a function the engine calls through `plugin-calls` in
         // its compute-only mode, on both machines.
@@ -3147,7 +3164,14 @@ impl Backend {
                     }
                     let access = input.access.get(&(ci, BodyRef::Fn(fi)));
                     let creach = reach(input.components, ci);
-                    let e = glue.component_fn_entry(&mut m, &frames, &creach, f, access)?;
+                    let e = glue.component_fn_entry(
+                        &mut m,
+                        &frames,
+                        &creach,
+                        f,
+                        access,
+                        input.predictable.contains(&f.qualified),
+                    )?;
                     if f.fails.is_some() {
                         failing_entries.insert(e.name.clone());
                     }
