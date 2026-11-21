@@ -888,9 +888,15 @@ fn apply_fn(
             if !names_asset(s.ty) {
                 continue;
             }
-            if let Err(e) =
-                Glue::store_start(b, m, frame, gz.layout.setting(si).offset, s.ty, &s.init)
-            {
+            if let Err(e) = Glue::store_start(
+                b,
+                m,
+                frame,
+                gz.layout.setting(si).offset,
+                s.ty,
+                &s.init,
+                None,
+            ) {
                 fail.get_or_insert(e);
             }
         }

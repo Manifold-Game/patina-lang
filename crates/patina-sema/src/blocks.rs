@@ -801,7 +801,9 @@ pub fn block_schema_kind(ty: crate::ty::Ty) -> Option<String> {
         Ty::Int | Ty::Moment | Ty::TimeOfDay => "I64".into(),
         Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => "F64".into(),
         Ty::Bool => "Bool".into(),
-        Ty::Str | Ty::Text => "String".into(),
+        Ty::Str => "String".into(),
+        // Text is its message's bytes, a key and its arguments [C11; screens-text-1].
+        Ty::Text => "List(U8)".into(),
         Ty::Enum(_) => "U32".into(),
         Ty::Entity => "EntityRef".into(),
         Ty::List(item) => format!("List({})", block_schema_kind(*item)?),

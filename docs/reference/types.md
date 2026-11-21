@@ -107,13 +107,33 @@ component Shop {
 
 ## Text and strings
 
-`text` is for players: it is collected for translation, and each `{…}` in it is a value
-put in for each reader. `string` is internal: keys, ids, names in data. A literal is
-`text` or `string` by where it goes. A `{…}` in text takes an `int`, a `string` or
-`text`, an `angle` (as whole degrees, `90°`), a `Moment` (as `2026-11-20 14:05 UTC`), a
-`TimeOfDay` (as `20:00`) or an enum case (by its name); a `float` or another quantity
-is made an `int` or text first. An enum's `.name` is its case as players read it
-(`in_out` is "In out").
+`text` is for players, and each player reads it in their own language. `string` is
+internal: keys, ids, names in data. A literal is `text` or `string` by where it goes.
+
+- **A text literal is a message of the mod's catalog.** The build writes the catalog,
+  `locales/en/patina-text.ftl`, one message for each text the scripts write, keyed by its
+  words: the same words are one message, and words that change are a new one. A
+  translation is a file of the same keys in `locales/<language>/`; where it has none, a
+  player reads the mod's own words.
+- **Each `{…}` is put in for each reader**, on their machine:
+  - an `int` or a `float`, in the reader's way of writing numbers;
+  - a `time`, as a span (`1:30`);
+  - a `Moment`, as a date and time in the reader's form;
+  - a `string`, as written;
+  - `text`, itself translated;
+  - an enum case, by its name, which is a message of the catalog too.
+
+  Others are words the same for every reader: an `angle` (whole degrees, `90°`) and a
+  `TimeOfDay` (`20:00`). A distance, a speed, a rate or a `bool` is made an `int` or
+  text first (P0328). In the catalog a value is a variable named for what it shows:
+  `{petals}` is `$petals`, `{p.name}` is `$p_name`, `{winner}` (a case) is
+  `$winner_name`.
+- **Text never goes into a `string`** (P0328): a string's words are the same for every
+  reader. A `string` in text is shown as written.
+- **Words written for the log**, `print("…")`, are a string, and never in the catalog.
+
+An enum's `.name` is its case as players read it (`in_out` is "In out"), a message of
+the catalog, so it is translated too.
 
 A `string` has `length`, `trimmed`, `lowercased` and `uppercased` (ASCII letters only),
 `starts_with(s)`, `ends_with(s)`, `contains(s)`, `after(prefix)` and `before(suffix)`

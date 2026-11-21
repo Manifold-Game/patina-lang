@@ -552,6 +552,9 @@ pub enum StrOp {
     MomentText,
     /// Not written: a time of day (`s`) as it stands in text, `20:00` [A8].
     ClockText,
+    /// Not written: a text's key, where only words can go (client code's label,
+    /// screens-text-1 ask E6) [C11].
+    TextKey,
 }
 
 impl StrOp {
@@ -586,7 +589,7 @@ impl StrOp {
             StrOp::Split => "split",
             StrOp::Lowercased => "lowercased",
             StrOp::Uppercased => "uppercased",
-            StrOp::MomentText | StrOp::ClockText => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
         }
     }
 
@@ -610,7 +613,7 @@ impl StrOp {
             StrOp::First => "fn string.first(n: int) -> string",
             StrOp::Last => "fn string.last(n: int) -> string",
             StrOp::Split => "fn string.split(by: string) -> [string]",
-            StrOp::MomentText | StrOp::ClockText => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
         }
     }
 
@@ -652,7 +655,7 @@ impl StrOp {
                  a query's: looped over, counted, kept in a `let`; not kept in a `var` or across \
                  a `wait`."
             }
-            StrOp::MomentText | StrOp::ClockText => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
         }
     }
 

@@ -141,3 +141,14 @@ fn a_blocks_screen_shows_a_component_its_blocks_need() {
     let screen = jar_screen("game:contents", "subject/game:contents.fills");
     assert_eq!(errors(&plain, Some(&screen)), ["P0603"]);
 }
+
+#[test]
+fn a_block_doesnt_hear_its_screen_close() {
+    // The engine sends a block screen's close to no block (screens-text-1 ask E3).
+    let src = jar("player.open_screen(@game:jar, on: block)").replace(
+        "    on use(player: Player) {",
+        "    on screen_closed(player: Player, screen: Screen) {\n        contents.fill()\n    }\n\n    on use(player: Player) {",
+    );
+    let got = errors(&src, None);
+    assert!(!got.is_empty(), "refused: {got:?}");
+}

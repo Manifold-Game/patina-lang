@@ -7,6 +7,10 @@
 //! - `a_block_screen_draws_its_record` (I1, ignored on the engine's ask E1): the
 //!   screen reaches the player's machine, whose screen check doesn't know block
 //!   components yet.
+//! - `a_tell_reaches_the_player_as_the_mods_message` (I2, I3): the jar's use tells
+//!   the player three texts (words; words with a number; a countdown, a time put in
+//!   as a span), which arrive as the mod's messages, their keys those of the catalog
+//!   its build wrote, whose words are the script's.
 
 mod support;
 
@@ -26,34 +30,70 @@ struct Rig {
     server: Server,
     /// A whole client: it draws, and runs the screens a server opens.
     viewer: Viewer,
-    /// Its connection and its body.
+    /// Its connection, and its body with the body's lasting id.
     peer: u64,
-    body: u64,
+    body: (u64, u64),
     at: glam::Vec3,
     _tmp: tempfile::TempDir,
 }
 
-fn rig() -> Rig {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join(MOD);
+/// The mod built under `tmp`, served with a floor and bodies for its players.
+fn boot(tmp: &std::path::Path) -> (Session, Server) {
+    let dir = tmp.join(MOD);
     copy_sources(MOD, &dir);
     let mut session = Session::open(&dir, &[]);
     session
         .build()
         .unwrap_or_else(|e| panic!("the mod compiles: {e:#?}"));
-    let pack = tmp.path().join(PACK);
+    let pack = tmp.join(PACK);
     player_pack(&pack, PACK, &[], true);
     let booted = ModTest::at(&dir)
         .with_dev_mod(&pack)
         .boot()
         .expect("the mods boot");
-    let mut server = booted
+    let server = booted
         .serve_with(
             ServeOptions::default()
                 .development()
                 .fill_block(format!("{PACK}:floor")),
         )
         .expect("a development session");
+    (session, server)
+}
+
+/// The jar placed `dx` blocks from `at` and used by the player `(peer, body)`, the body
+/// with its lasting id.
+fn use_jar(server: &mut Server, at: glam::Vec3, dx: i32, peer: u64, body: (u64, u64)) -> [i32; 3] {
+    let pos = [
+        at.x.floor() as i32 + dx,
+        at.y.floor() as i32,
+        at.z.floor() as i32,
+    ];
+    server.set_block(pos, JAR).unwrap();
+    server.step(2).unwrap();
+    let heard = server
+        .with_world(move |world| {
+            let at = BlockPos::new(pos[0], pos[1], pos[2]);
+            let value =
+                manifold_server_state::script_edit::block_at(world, WorldSpaceId::DEFAULT, at)
+                    .expect("a block there");
+            manifold_server_state::block_events::queue_use(
+                world,
+                WorldSpaceId::DEFAULT,
+                at,
+                value,
+                body,
+                peer,
+            )
+        })
+        .unwrap();
+    assert!(heard, "a handler hears the use");
+    pos
+}
+
+fn rig() -> Rig {
+    let tmp = tempfile::tempdir().unwrap();
+    let (session, mut server) = boot(tmp.path());
     let mut viewer = server
         .join_viewer("Reader", ViewerOptions { player_model: None })
         .expect("a player joins");
@@ -61,8 +101,9 @@ fn rig() -> Rig {
         .step_with_viewers(&mut [], &mut [&mut viewer], 60)
         .unwrap();
     let peer = viewer.player_id().expect("joined");
-    let body = support::body_of(&mut server, peer).expect("the player's body");
-    let at = support::position(&mut server, body);
+    let entity = support::body_of(&mut server, peer).expect("the player's body");
+    let at = support::position(&mut server, entity);
+    let body = (entity, support::durable(&mut server, entity));
     Rig {
         _session: session,
         server,
@@ -136,7 +177,7 @@ impl Rig {
                     .expect("a player")
                     .persistent_uuid
                     .0;
-                let player = manifold_engine::visibility::PlayerKey(uuid);
+                let player: manifold_engine::visibility::PlayerKey = uuid;
                 (
                     is_open(world, player, JAR_SCREEN),
                     has_open_on_block(world, &player, WorldSpaceId::DEFAULT, pos),
@@ -202,4 +243,38 @@ fn a_block_screen_draws_its_record() {
     let errors = manifold_client_state::screens::check_screen(&view, &root);
     assert_eq!(errors, Vec::<String>::new(), "its binding is known");
     r.server.shutdown().unwrap();
+}
+
+/// I2: the jar's use tells the player two texts: words, and words with a number. Each
+/// arrives as the mod's message (a harness's client records a message by its key),
+/// keyed as the catalog the build wrote keys the script's words. The number is put
+/// in on the player's machine; the harness records no message's arguments (the
+/// engine's ask E7).
+#[test]
+fn a_tell_reaches_the_player_as_the_mods_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_session, mut server) = boot(tmp.path());
+    let mut client = server.join("Reader").expect("a player joins");
+    server.step_with(&mut [&mut client], 60).unwrap();
+    let peer = client.player_id().expect("joined");
+    let entity = support::body_of(&mut server, peer).expect("the player's body");
+    let at = support::position(&mut server, entity);
+    let body = (entity, support::durable(&mut server, entity));
+    use_jar(&mut server, at, 3, peer, body);
+    server.step_with(&mut [&mut client], 10).unwrap();
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    let dir = tmp.path().join(MOD);
+    let told: Vec<&str> = client.messages().iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(
+        told,
+        [
+            support::text_key(&dir, MOD, "The jar is filled").as_str(),
+            support::text_key(&dir, MOD, "{ $spoons } spoonfuls went in").as_str(),
+            // I3: the countdown in text, its span an argument.
+            support::text_key(&dir, MOD, "Full again in { $left }").as_str(),
+        ],
+        "told as the mod's messages"
+    );
+    server.shutdown().unwrap();
 }

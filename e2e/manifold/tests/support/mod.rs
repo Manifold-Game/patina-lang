@@ -152,6 +152,67 @@ pub fn write(dir: &Path, rel: &str, text: &str) {
     std::fs::write(p, text).unwrap();
 }
 
+/// The key mod `id`, built in `dir`, tells the text of `words` by: the message of its
+/// catalog (`locales/en/patina-text.ftl`, written by its build) whose words are
+/// `words`, as the catalog writes them (`{ $n } left`). A harness's client records a
+/// told message by its key, and its words only when it is shown as written
+/// [C11; screens-text-1].
+#[allow(dead_code)]
+pub fn text_key(dir: &Path, id: &str, words: &str) -> String {
+    let path = dir.join("locales/en/patina-text.ftl");
+    let catalog =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let message = catalog
+        .lines()
+        .find_map(|l| l.strip_suffix(words)?.strip_suffix(" = "))
+        .unwrap_or_else(|| panic!("no message `{words}` in {}:\n{catalog}", path.display()));
+    format!("{id}.{}", message.replace('-', "."))
+}
+
+/// The hash a mod's text is keyed by (`patina_ir::text`): 32-bit FNV-1a.
+fn text_hash(bytes: &[u8]) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in bytes {
+        h ^= u32::from(*b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
+/// Whether a told message, as a harness's client records it (`MessageFrame.text`: its
+/// words when it is shown as written, else its key), is the text `words` a script
+/// wrote with no value in it: the mod's message keyed by those words [C11;
+/// screens-text-1].
+#[allow(dead_code)]
+pub fn is_text(told: &str, words: &str) -> bool {
+    told == words || told.ends_with(&format!(".text.t{:08x}", text_hash(words.as_bytes())))
+}
+
+/// [`is_text`] for a text with values in it, given as its pieces: words, and each
+/// value by the name the catalog gives it, written `$name` (`["You bought ", "$name",
+/// "."]`). Its arguments travel apart and the harness records none (screens-text-1
+/// ask E7), so only which message it is can be checked.
+#[allow(dead_code)]
+pub fn is_template(told: &str, pieces: &[&str]) -> bool {
+    let mut hashed = Vec::new();
+    for (i, p) in pieces.iter().enumerate() {
+        if i > 0 {
+            hashed.push(0);
+        }
+        match p.strip_prefix('$') {
+            Some(name) => {
+                hashed.push(b'V');
+                hashed.extend_from_slice(name.as_bytes());
+            }
+            None => {
+                hashed.push(b'L');
+                hashed.extend_from_slice(p.as_bytes());
+            }
+        }
+    }
+    told.ends_with(&format!(".text.t{:08x}", text_hash(&hashed)))
+}
+
 /// Copy the sources of `tests/mods/<name>` to `to`: what a fresh clone holds (the
 /// committed shape ledger with them), never what a build left in the checkout.
 pub fn copy_sources(name: &str, to: &Path) {

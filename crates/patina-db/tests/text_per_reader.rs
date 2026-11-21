@@ -1,0 +1,123 @@
+//! `text` for each reader (C11; screens-text-1 I2, `specs/screens-text-1.md`). Against
+//! Manifold's real host bundle; without an engine it fails
+//! (`review_driver_support/engine.rs`).
+//!
+//! - A text value is the engine's message: a literal's key is a hash of its words,
+//!   and a `{…}` an argument of its kind, named for what it shows.
+//! - The build writes the mod's catalog, `locales/en/patina-text.ftl`, one message
+//!   for each text its scripts write; words for the log (`print`) are not in it.
+//! - A float and a time are written for the reader; a distance stays P0328; text
+//!   doesn't go into a `string`.
+
+mod review_backend_support;
+
+use review_backend_support::*;
+
+/// The errors of a build of `src`, by code (each said, should a test fail).
+fn errors(src: &str) -> Vec<&'static str> {
+    let backend = backend().expect("an engine");
+    let b = build(&backend, &[("mod.pta", src)]);
+    b.diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| {
+            eprintln!("{}: {}", d.code, d.message);
+            d.code
+        })
+        .collect()
+}
+
+/// The catalog a build of `src` writes, if any.
+fn catalog(src: &str) -> Option<String> {
+    let backend = backend().expect("an engine");
+    let l = linked(build(&backend, &[("mod.pta", src)]));
+    l.data_files
+        .iter()
+        .find(|(p, _)| p == "locales/en/patina-text.ftl")
+        .map(|(_, t)| t.clone())
+}
+
+const TELLER: &str = "component Teller {
+    var count = 0
+
+    on use(player: Player) {
+        let petals = 3
+        let reach = 2.5
+        let wait_for = 90s
+        player.tell(\"Welcome back\")
+        player.tell(\"{petals} petals, {reach} metres, back in {wait_for}\")
+        world.tell(\"Welcome back\")
+        print(\"told {petals}\")
+        count += 1
+    }
+}
+";
+
+#[test]
+fn text_is_its_message_and_the_build_writes_its_catalog() {
+    assert_eq!(errors(TELLER), Vec::<&str>::new());
+    let cat = catalog(TELLER).expect("a catalog");
+    eprintln!("{cat}");
+    let lines: Vec<&str> = cat
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .collect();
+    // The same words twice are one message; the log's words are none.
+    assert_eq!(lines.len(), 2, "{cat}");
+    assert!(
+        lines.iter().any(|l| l.ends_with(" = Welcome back")),
+        "{cat}"
+    );
+    assert!(
+        lines.iter().any(|l| l
+            .ends_with(" = { $petals } petals, { $reach } metres, back in { $wait_for }")),
+        "{cat}"
+    );
+    assert!(lines.iter().all(|l| l.starts_with("text-t")), "{cat}");
+    assert!(!cat.contains("told"), "{cat}");
+    // A message's key is in the module, its words are not.
+    let backend = backend().expect("an engine");
+    let l = linked(build(&backend, &[("mod.pta", TELLER)]));
+    let key = lines[0].split(" = ").next().unwrap().replace('-', ".");
+    let data: Vec<u8> = l.pir.data.iter().flatten().copied().collect();
+    let has = |needle: &[u8]| data.windows(needle.len()).any(|w| w == needle);
+    assert!(
+        has(format!("game.{key}").as_bytes()),
+        "the key is the module's"
+    );
+    assert!(!has(b"Welcome back"), "the words are the catalog's");
+}
+
+#[test]
+fn a_mod_with_no_text_writes_no_catalog() {
+    let src = "component Quiet {\n    var n = 0\n\n    on use(player: Player) {\n        n += 1\n    }\n}\n";
+    assert_eq!(errors(src), Vec::<&str>::new());
+    assert_eq!(catalog(src), None);
+}
+
+#[test]
+fn floats_and_times_are_written_for_the_reader() {
+    let line = |s: &str| {
+        format!("component Teller {{\n    on use(player: Player) {{\n        {s}\n    }}\n}}\n")
+    };
+    assert_eq!(
+        errors(&line("let x = 1.5\n        player.tell(\"{x} left\")")),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        errors(&line("let t = 3s\n        player.tell(\"{t} left\")")),
+        Vec::<&str>::new()
+    );
+    // A distance has no reader's form yet.
+    assert_eq!(
+        errors(&line("let d = 3m\n        player.tell(\"{d} away\")")),
+        ["P0328"]
+    );
+    // Text is each reader's words: it doesn't go into a string.
+    assert_eq!(
+        errors(&line(
+            "let t: text = \"hi\"\n        let s: string = \"{t}\"\n        print(s)"
+        )),
+        ["P0328"]
+    );
+}

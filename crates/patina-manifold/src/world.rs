@@ -297,6 +297,15 @@ fn full_ids(
             .flatten()
             .is_some_and(|t| !roots.contains(&t.as_str()));
         match *ty {
+            // Text in data: the words as written, a message shown so in every
+            // language [C11; screens-text-1].
+            Ty::Text => {
+                let p = b.load(MemTy::I32, l(at), off);
+                let n = b.load(MemTy::I32, l(at), off + 8);
+                let made = b.call_fn(patina_ir::text::PLAIN, vec![l(p), l(n)], &[ValTy::I32; 2]);
+                b.store(MemTy::I32, l(at), off, l(made[0]));
+                b.store(MemTy::I32, l(at), off + 8, l(made[1]));
+            }
             Ty::Str if (name == "id" && !root) || to_record => full(b, at, off),
             Ty::List(item) if *item == Ty::Str && to_record => {
                 each(b, at, off, 16, &|b, row| full(b, row, 0));
