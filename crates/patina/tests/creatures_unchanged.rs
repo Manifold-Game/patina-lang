@@ -19,6 +19,59 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The base library checkout (`PATINA_MANIFOLD_BASE`, or the `base/` link), whose
+/// packs a test mod on base is built with (ladder-on-base); this test fails without
+/// one, as without an engine.
+fn base_checkout() -> PathBuf {
+    let dir = std::env::var_os("PATINA_MANIFOLD_BASE")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("base"));
+    assert!(
+        dir.join("base-logic/mod.toml").is_file(),
+        "no base library at {}: link a manifold-base checkout there or set PATINA_MANIFOLD_BASE",
+        dir.display()
+    );
+    dir
+}
+
+/// The folders `with` names: a test mod, or a base pack (from the base checkout) with
+/// every pack it requires before it.
+fn with_dirs(with: &[&str]) -> Vec<PathBuf> {
+    fn visit(base: &std::path::Path, name: &str, out: &mut Vec<PathBuf>) {
+        let dir = base.join(name);
+        if out.contains(&dir) {
+            return;
+        }
+        let toml = std::fs::read_to_string(dir.join("mod.toml"))
+            .unwrap_or_else(|e| panic!("no base pack `{name}`: {e}"));
+        let mut in_deps = false;
+        for line in toml.lines() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            if line.starts_with('[') {
+                in_deps = line == "[deps]";
+                continue;
+            }
+            if let Some((key, value)) = line.split_once('=').filter(|_| in_deps)
+                && !(value.contains("optional") && value.contains("true"))
+            {
+                visit(base, key.trim().trim_matches('"'), out);
+            }
+        }
+        out.push(dir);
+    }
+    let mods = root().join("tests/mods");
+    let mut out = Vec::new();
+    for w in with {
+        if w.starts_with("base-") && !mods.join(w).is_dir() {
+            visit(&base_checkout(), w, &mut out);
+        } else {
+            out.push(mods.join(w));
+        }
+    }
+    out
+}
+
 /// Test mod `name`, built with the folders of `with`: its component's bytes and
 /// its shipped bytes.
 fn built(
@@ -27,7 +80,7 @@ fn built(
     with: &[&str],
 ) -> (usize, usize) {
     let mods = root().join("tests/mods");
-    let with: Vec<PathBuf> = with.iter().map(|w| mods.join(w)).collect();
+    let with = with_dirs(with);
     let host = Rc::new(FixedHost::new(std::sync::Arc::clone(backend)));
     let mut s = Session::open(Rc::new(RealDisk), host, &mods.join(name), &with)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -57,14 +110,14 @@ fn built(
 
 /// The mods, each with what it depends on.
 const MODS: [(&str, &[&str]); 8] = [
-    ("patina-nova", &["base-standins"]),
-    ("patina-belt", &["base-standins"]),
+    ("patina-nova", &["base-standins", "base-logic"]),
+    ("patina-belt", &["base-standins", "base-logic"]),
     ("patina-grapple", &["base-standins"]),
     ("patina-towers", &["test-patina"]),
     ("patina-coin", &["test-patina"]),
     ("patina-auction", &["test-patina"]),
     ("patina-crops", &[]),
-    ("patina-beltworks", &["base-standins"]),
+    ("patina-beltworks", &["base-standins", "base-logic"]),
 ];
 
 #[test]
@@ -209,15 +262,24 @@ fn mods_without_creatures_are_what_main_builds() {
 /// a free function other mods call, declared and exported: the grapple's `extend
 /// Motions { pub fn pull }`, 481 bytes more (454 shipped; 28,778 / 21,833 before).
 /// Every other mod is byte for byte as it was. Then its motion's step reads the
-/// body's gravity (E1): 38 bytes more (38 shipped; 29,259 / 22,287 before).
+/// body's gravity (E1): 38 bytes more (38 shipped; 29,259 / 22,287 before). Joined to
+/// batch M's, the grapple is 29,322 / 22,350 as measured (not the sum predicted at the
+/// merge, 29,381 / 22,409).
+///
+/// ladder-on-base (2026-11-21, base `c9419a7`): the freeze spell's mods build on the
+/// base library's base-logic, not the stand-ins. The nova's recharge is base-logic's
+/// `Cooldown`, called across mods: its own copy's code is gone, 1,543 bytes fewer (984
+/// shipped). The belt and the conveyor block, built against base-logic's surface for
+/// `Freezable` instead of the stand-ins', are 24 bytes more each (24 shipped; 27,921 /
+/// 20,567 and 35,079 / 26,619 before; measured, not traced to the byte).
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (37_693, 28_506)),
-    ("patina-belt", (27_921, 20_567)),
-    ("patina-grapple", (29_381, 22_409)),
+    ("patina-nova", (36_150, 27_522)),
+    ("patina-belt", (27_945, 20_591)),
+    ("patina-grapple", (29_322, 22_350)),
     ("patina-towers", (74_518, 60_967)),
     ("patina-coin", (33_458, 24_927)),
     ("patina-auction", (55_092, 44_421)),
-    ("patina-beltworks", (35_079, 26_619)),
+    ("patina-beltworks", (35_103, 26_643)),
 ];
 
 /// The mods gated rather than pinned: at most these bytes (component, shipped). Batch

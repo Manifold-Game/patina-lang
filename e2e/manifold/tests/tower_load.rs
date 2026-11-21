@@ -162,7 +162,9 @@ struct Rig {
 /// session with one player. Every bench tower's timer runs `rate` times a second.
 fn rig(rate: f64) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
-    let standins = repo().join("tests/mods/base-standins");
+    // The stand-ins' data and base-logic, whose trait the bench's tower and the belt
+    // name (ladder-on-base).
+    let deps = support::standins_and_base(&["base-logic"]);
     let content = repo().join("tests/mods/test-patina");
     let dir = tmp.path().join(MOD);
     copy_sources(MOD, &dir);
@@ -175,16 +177,19 @@ fn rig(rate: f64) -> Rig {
     let manifest = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
     let with_base = manifest.replace(
         "test-patina = \"^0.1\"\n",
-        "test-patina = \"^0.1\"\nbase-standins = \"^0.1\"\n",
+        "test-patina = \"^0.1\"\nbase-logic = \"^0.1\"\n",
     );
     assert_ne!(with_base, manifest);
     std::fs::write(dir.join("mod.toml"), with_base).unwrap();
-    Session::open(&dir, &[content.clone(), standins.clone()])
+    let with: Vec<std::path::PathBuf> = std::iter::once(content.clone())
+        .chain(deps.iter().cloned())
+        .collect();
+    Session::open(&dir, &with)
         .build()
         .unwrap_or_else(|e| panic!("the towers and the bench compile: {e:#?}"));
     let belt = tmp.path().join(BELT);
     copy_sources(BELT, &belt);
-    Session::open(&belt, std::slice::from_ref(&standins))
+    Session::open(&belt, &deps)
         .build()
         .unwrap_or_else(|e| panic!("the belt compiles: {e:#?}"));
 
@@ -252,9 +257,11 @@ fn rig(rate: f64) -> Rig {
 "#
         ),
     );
-    let booted = ModTest::at(&dir)
-        .with_dev_mod(&content)
-        .with_dev_mod(&standins)
+    let mut test = ModTest::at(&dir).with_dev_mod(&content);
+    for d in &deps {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(&belt)
         .with_dev_mod(&pack)
         .boot()

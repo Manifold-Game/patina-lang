@@ -2,14 +2,15 @@
 //! `examples/scripts/09-freeze-spell`.
 //!
 //! Three mods, as the example has them: the trait `Freezable` in the base library
-//! (here `tests/mods/base-standins`, a data pack with one script and nothing to
-//! run), the caster `tests/mods/patina-nova` (the example's frost nova on the
-//! player's body, with the mod's own action; and a `Puddle` that offers the trait
+//! (base-logic, loaded as the pack, which also gives the nova its `Cooldown`;
+//! ladder-on-base), the caster `tests/mods/patina-nova` (the example's frost nova on
+//! the player's body, with the mod's own action; and a `Puddle` that offers the trait
 //! in the caster's own mod), and `tests/mods/patina-belt` (a `Conveyor` with the
 //! example's body and a `Crate` that leaves `is_frozen` to the trait's default).
-//! The nova and the belt each depend on the stand-ins and not on each other: the
+//! The nova and the belt each depend on base-logic and not on each other: the
 //! nova's call reaches the belt's code through the engine's calls between mods, by
-//! ids both compilers derive from the trait alone.
+//! ids both compilers derive from the trait alone. `tests/mods/base-standins` gives
+//! the nova's sound.
 //!
 //! The nova's press is server code (no `predicted`): the player's machine relays
 //! the key and the server's handler runs a tick later.
@@ -88,34 +89,32 @@ struct With<'a> {
     actions: Option<&'a str>,
     /// Build both mods as they are shipped (`patina build --ship`).
     ship: bool,
-    /// Build the belt against this text of the base stand-ins' `freezable.pta`,
-    /// not the one the nova is built against and the session loads.
+    /// Build the belt against this text of base-logic's `freezable.pta`, in a copy of
+    /// the pack, not the one the nova is built against and the session loads.
     belt_trait: Option<&'a str>,
-    /// The trait from the base library's base-logic: both mods depend on it, and the
-    /// stand-ins (still the nova's sound) lose their copy [base-lib-1, step 3].
-    base_logic: bool,
 }
 
-/// `dir`'s `mod.toml` with `dep` added to its `[deps]`.
-fn add_dep(dir: &std::path::Path, dep: &str) {
-    let path = dir.join("mod.toml");
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(
-        text.contains("[deps]\n"),
-        "{} has a [deps] table",
-        path.display()
-    );
-    let text = text.replacen("[deps]\n", &format!("[deps]\n{dep} = \"^0.1\"\n"), 1);
-    std::fs::write(path, text).unwrap();
+/// Every file under `from` copied to `to`, folders and all.
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dest = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
 }
 
 struct Rig {
     #[allow(dead_code)]
     nova: Session,
     belt: Option<Session>,
-    /// The copy of the base stand-ins the belt was built against, when it is not
-    /// the session's own ([`With::belt_trait`]).
-    belt_standins: Option<std::path::PathBuf>,
+    /// The copy of base-logic the belt was built against, when it is not the
+    /// session's own ([`With::belt_trait`]).
+    belt_base: Option<std::path::PathBuf>,
     server: Server,
     presser: Presser,
     /// The presser's body, and where it stands.
@@ -126,29 +125,20 @@ struct Rig {
 
 fn rig(with: With<'_>) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
-    let mut standins = repo().join("tests/mods/base-standins");
-    // The base library's trait: base-logic, with the packs it needs (base-use since
-    // base-logic holds code), and the stand-ins without theirs.
-    let base_logic = with.base_logic.then(|| {
-        let own = tmp.path().join("base-standins");
-        copy_sources("base-standins", &own);
-        std::fs::remove_file(own.join("scripts/freezable.pta")).unwrap();
-        standins = own;
-        base_packs(&["base-logic"])
-    });
+    let standins = repo().join("tests/mods/base-standins");
+    // The base library's base-logic: the trait and the nova's Cooldown, with the packs
+    // it needs (base-use since base-logic holds code).
+    let base = base_packs(&["base-logic"]);
     let deps: Vec<std::path::PathBuf> = std::iter::once(standins.clone())
-        .chain(base_logic.iter().flatten().cloned())
+        .chain(base.iter().cloned())
         .collect();
     let nova_dir = tmp.path().join(NOVA_MOD);
     copy_sources(NOVA_MOD, &nova_dir);
-    if base_logic.is_some() {
-        add_dep(&nova_dir, "base-logic");
-    }
     let mut carried = vec![
         "patina-nova:frost_nova",
         "patina-nova:frost_nova--settings",
-        "patina-nova:cooldown",
-        "patina-nova:cooldown--settings",
+        "base:cooldown",
+        "base:cooldown--settings",
         "patina-nova:census",
         "patina-nova:census--public",
         "patina-nova:census--settings",
@@ -182,14 +172,11 @@ fn rig(with: With<'_>) -> Rig {
         archetypes.push(archetype(name, parts));
     }
     let belt_dir = tmp.path().join(BELT_MOD);
-    let mut belt_standins = None;
+    let mut belt_base = None;
     let belt = if with.no_belt {
         None
     } else {
         copy_sources(BELT_MOD, &belt_dir);
-        if base_logic.is_some() {
-            add_dep(&belt_dir, "base-logic");
-        }
         archetypes.push(archetype(
             "conveyor",
             &[
@@ -207,16 +194,19 @@ fn rig(with: With<'_>) -> Rig {
             std::fs::write(belt_dir.join("scripts").join(file), text).unwrap();
             archetypes.push(archetype(name, parts));
         }
-        // The belt's own copy of the base stand-ins, when it is built against
-        // another text of the trait than the one the session loads.
+        // The belt's own copy of base-logic, when it is built against another text
+        // of the trait than the one the session loads.
         if let Some(text) = with.belt_trait {
-            let own = tmp.path().join("base-standins-as-the-belt-has-it");
-            copy_sources("base-standins", &own);
+            let own = tmp.path().join("base-logic-as-the-belt-has-it");
+            copy_tree(&support::base_checkout().join("base-logic"), &own);
             std::fs::write(own.join("scripts/freezable.pta"), text).unwrap();
-            belt_standins = Some(own);
+            belt_base = Some(own);
         }
-        let belt_deps: Vec<std::path::PathBuf> = match &belt_standins {
-            Some(own) => vec![own.clone()],
+        let belt_deps: Vec<std::path::PathBuf> = match &belt_base {
+            Some(own) => deps
+                .iter()
+                .map(|d| if d.ends_with("base-logic") { own.clone() } else { d.clone() })
+                .collect(),
             None => deps.clone(),
         };
         let mut belt = Session::open(&belt_dir, &belt_deps);
@@ -236,7 +226,7 @@ fn rig(with: With<'_>) -> Rig {
     }
 
     let mut test = ModTest::at(&nova_dir).with_dev_mod(&standins);
-    for dir in base_logic.iter().flatten() {
+    for dir in &base {
         test = test.with_dev_mod(dir);
     }
     if belt.is_some() {
@@ -270,7 +260,7 @@ fn rig(with: With<'_>) -> Rig {
     Rig {
         nova,
         belt,
-        belt_standins,
+        belt_base,
         server,
         presser,
         body,
@@ -411,13 +401,11 @@ fn a_nova_freezes_what_any_mod_offers() {
 /// The trait from the base library itself: base-logic declares `base::Freezable`, the
 /// key and shape the stand-in had (K1), and both mods build against it and find each
 /// other's things through it [base-lib-1, step 3]. The engine owns the declaration for
-/// base-logic under its declared namespace (bulk-14), so nothing is said.
+/// base-logic under its declared namespace (bulk-14), so nothing is said. Every rig
+/// here is on base-logic since ladder-on-base; this one says so by name.
 #[test]
 fn the_base_librarys_freezable_is_the_trait_both_mods_share() {
-    let mut r = rig(With {
-        base_logic: true,
-        ..With::default()
-    });
+    let mut r = rig(With::default());
     let puddle = r.put("puddle", 1.0, 0.0);
     let conveyor = r.put("conveyor", 0.0, 2.0);
     let crate_ = r.put("crate", -3.0, 0.0);
@@ -605,8 +593,8 @@ fn an_offerer_that_crashes_undoes_the_cast() {
 /// Two mods built against different shapes of one trait do not find each other,
 /// and the engine tells the creator once, by name. The belt is built against a
 /// `Freezable` with one more function than the nova's (the base library moved on
-/// under one of them); the trait's own mod is a data pack and declares nothing, so
-/// the engine compares who offers with who asks.
+/// under one of them); the trait's own mod is base-logic, which declares it, so the
+/// engine names it to the belt.
 ///
 /// - At load: one problem for each of the belt's offering components, on the
 ///   belt, in the engine's words.
@@ -617,9 +605,10 @@ fn an_offerer_that_crashes_undoes_the_cast() {
 ///   again, and the next cast finds its things.
 #[test]
 fn mods_built_against_different_versions_of_a_trait_are_told() {
-    let trait_text =
-        std::fs::read_to_string(repo().join("tests/mods/base-standins/scripts/freezable.pta"))
-            .unwrap();
+    let trait_text = std::fs::read_to_string(
+        support::base_checkout().join("base-logic/scripts/freezable.pta"),
+    )
+    .unwrap();
     let newer = trait_text.replace(
         "    event thawed()",
         "    fn warmth() -> int => 0          // one more function: another shape\n    event thawed()",
@@ -647,11 +636,14 @@ fn mods_built_against_different_versions_of_a_trait_are_told() {
     for (module, reason) in &at_load {
         eprintln!("{module}: {reason}");
     }
+    // The trait's own mod is base-logic, which declares it, so the engine names the
+    // declarer (defects-j's E13; with the stand-ins' data pack it compared offers
+    // with uses instead).
     let said = |component: &str| {
         (
             BELT_MOD.to_string(),
             format!(
-                "`patina-belt:{component}` and `patina-nova` were built against different versions of `base` `Freezable`, so `patina-nova` won't find it. Rebuild both against the same `base`."
+                "`patina-belt:{component}` offers another version of `base-logic`'s `Freezable`, so `patina-nova` won't find it. Rebuild `patina-belt` against the `base-logic` it is installed with."
             ),
         )
     };
@@ -687,7 +679,7 @@ fn mods_built_against_different_versions_of_a_trait_are_told() {
 
     // The belt rebuilt against the shape the nova was built against, and reloaded.
     std::fs::write(
-        r.belt_standins
+        r.belt_base
             .as_ref()
             .unwrap()
             .join("scripts/freezable.pta"),

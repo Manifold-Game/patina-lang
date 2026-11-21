@@ -95,8 +95,13 @@ fn examples(root: &std::path::Path) -> Vec<(String, PathBuf)> {
     // The rest as their own tests build them.
     let mut built = vec![("grapple".to_string(), grapple, vec![standins.clone()])];
     for (name, id, with) in [
-        ("nova", "patina-nova", vec![standins.clone()]),
-        ("beltworks", "patina-beltworks", vec![standins.clone()]),
+        // On base-logic: the nova's Cooldown, the trait (ladder-on-base).
+        ("nova", "patina-nova", support::standins_and_base(&["base-logic"])),
+        (
+            "beltworks",
+            "patina-beltworks",
+            support::standins_and_base(&["base-logic"]),
+        ),
         ("crops", "patina-crops", vec![]),
         ("koth", "patina-koth", vec![]),
         (

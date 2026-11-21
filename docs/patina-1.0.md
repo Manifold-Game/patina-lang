@@ -516,14 +516,16 @@ known (base-lib-4's report). The ladder still builds 7 of its 12 example folders
 ([ladder.md](ladder.md), "stand-ins"): each waits on something named below.
 
 **Behaviour to write in Patina**
-- [ ] `Cooldown` (`per`, `group`, `ready_for`, `start_for`; dec:1766-1768). Stand-in:
-  `tests/mods/patina-frost/scripts/cooldown.pta` (copies in `patina-grapple` and
-  `patina-nova`). base-lib-2 (base `97b5d0d`): in base-logic, `per: .player` and
-  `.everyone`, used by a game in `base_logic` on E7 (batch I). base-lib-3: a group per
-  call (`ready_for(user, group: "dash")`; parameter defaults are built, P0911). Not yet:
-  `per: .item` (O6), and a predicted check: K3 marks a dependency's function predictable
-  by its body, and `ready_for` reads `per: .everyone`'s plain var, so 08, 09 and 12 keep
-  the stand-in until `.everyone` lives elsewhere (a design call) and E8.
+- [ ] `Cooldown` (`per`, `group`, `ready_for`, `start_for`; dec:1766-1768). Stand-in left:
+  `tests/mods/patina-grapple/scripts/cooldown.pta` (08's test mod). base-lib-2 (base
+  `97b5d0d`): in base-logic, `per: .player` and `.everyone`, used by a game in `base_logic`
+  on E7 (batch I). base-lib-3: a group per call (`ready_for(user, group: "dash")`;
+  parameter defaults are built, P0911). ladder-on-base: `per: .everyone` keeps its time on
+  the reaction cooldowns of the Cooldown's own entity (the orchestrator's call; base
+  `7286e31`), so both functions are predicted on their first, and predicted code in
+  another mod calls them on both machines (the frost e2e; compiler `4692946`). The ladder's
+  08, 09 and 12 and the test mods `patina-frost` and `patina-nova` build on it. Not yet:
+  `per: .item` (O6), and 08's test mod.
 - [x] `Effects` (dec:381-387). base-lib-3: in base-vitals (`p.Effects.apply(effect, for:
   3s)`, on the player archetype), used by a game in `base_effects`. ladder-on-base: the
   ladder's 12 and its test mod `patina-frost` build on base-vitals' (the stand-in
@@ -574,11 +576,13 @@ known (base-lib-4's report). The ladder still builds 7 of its 12 example folders
   Waits on a dependency's `pub data` kinds and a dependent's structs in its trait-typed
   fields (K5) and the engine's side of both (E5), and on which key a code pack's screen
   has (E17).
-- [ ] `Freezable` and the base vocabulary of traits (X2). Today
-  `tests/mods/base-standins/scripts/freezable.pta` and the example's `base__freezable.pta`.
-  base-lib-1 `c299fc4` (batch H): `Freezable` in `base-logic` (base `68b9c86`, the owner's
-  L5), shared by two mods in the freeze e2e; base-standins keeps a copy for the compiler's
-  own tests. base-lib-3: `Burnable` and `Powered` in base-logic (L5), **provisional**:
+- [ ] `Freezable` and the base vocabulary of traits (X2). base-lib-1 `c299fc4` (batch H):
+  `Freezable` in `base-logic` (base `68b9c86`, the owner's L5), shared by two mods in the
+  freeze e2e. ladder-on-base: the stand-ins are gone. `patina-nova`, `patina-belt` and
+  `patina-beltworks` build on base-logic's, the base-standins copy is gone, and the
+  ladder's 09 builds frostcraft and beltworks against base-logic. The example's
+  `base__freezable.pta`, base-logic's trait as it shows it, is still checked as a mod of its
+  own. base-lib-3: `Burnable` and `Powered` in base-logic (L5), **provisional**:
   no decision gives their functions (spec 3.10), so theirs are base-lib-3's guess, unused
   by any example, to be decided before base publishes them.
 - [ ] `Hinge` and `Zone` (dec:123). base-lib-2 (`97b5d0d`): `Hinge`, with its gizmo, in
