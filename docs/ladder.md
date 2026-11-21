@@ -155,6 +155,7 @@ These scripts, in a folder's `compare/`, show an option a decision rejected, wri
 
 These folders are built on the base library's code: each sees the `pub` surface of every base code pack in the `base` checkout, with no stand-in:
 
+- `examples/scripts/05-auction-house`
 - `examples/scripts/08-grapple`
 - `examples/scripts/09-freeze-spell`
 - `examples/scripts/12-frost-staff`
@@ -165,6 +166,5 @@ The base library is not written yet. These folders were built with stand-ins for
 
 - `examples/scripts/03-minigame`: `tests/mods/patina-koth/scripts/scoreboard.pta`
 - `examples/scripts/04-tower-defense`: `tests/mods/patina-towers/scripts/button.pta`, `tests/mods/patina-towers/scripts/coin_purse.pta`, `tests/mods/patina-towers/scripts/health.pta`
-- `examples/scripts/05-auction-house`: `tests/mods/patina-auction/scripts/mail.pta`, `tests/mods/patina-coin/scripts/coin_purse.pta`
 - `examples/scripts/10-scatter-brush`: `examples/scripts/01-door/hinge.pta`
 - `examples/scripts/11-questbook`: `tests/mods/patina-quests-gold/scripts/gold.pta`, `tests/mods/patina-quests/scripts/happenings.pta`, `tests/mods/patina-quests/scripts/party.pta`

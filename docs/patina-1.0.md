@@ -54,7 +54,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 |---|---|---|---|---|
 | 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 5 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 126 of 168 members reached (75%), 24 left out, 18 waiting; 37 of 59 events reached (63%), 11 left out, 11 waiting; 5 of 5 resources read (crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: bulk-16's item state (`Item.*`) and crossmod's `call_each`, bulk-15's `crafted`, `block_placed` and `block_broken` (E16), a team made from a script, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, item behaviour |
-| 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 5 of 12 example folders still build on stand-in scripts and prelude stand-ins (03, 04, 05, 10, 11; 08, 09 and 12 build on base's code since ladder-on-base) | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
+| 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 4 of 12 example folders still build on stand-in scripts and prelude stand-ins (03, 04, 10, 11; 05, 08, 09 and 12 build on base's code since ladder-on-base) | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L); a block's screen opened `on: block`, hovered as `open_screen` (batch M) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
@@ -541,7 +541,10 @@ known (base-lib-4's report). The ladder still builds 7 of its 12 example folders
   `f0b06f6`); `base_coins` passes on E7 (batch I), and another mod reads `balance`
   (base-lib-2's K2b). base-lib-3: `withdraw`, which fails, is called from another mod
   (K2h: the call's status, then its values; a refused call undoes its nested run), used in
-  `base_mail`. The stand-ins stay.
+  `base_mail`. ladder-on-base: the ladder's 05 and `patina-auction` build on base-items'
+  purse (the auction's copy gone). `patina-coin/scripts/coin_purse.pta` is example 02's
+  own script, which no folder takes as a stand-in any more. Stand-ins left:
+  `patina-towers/scripts/coin_purse.pta` (04) and `patina-quests-gold/scripts/gold.pta` (11).
 - [ ] `Scoreboard` and `Sides` (dec:372-379). Stand-in: `patina-koth/scripts/scoreboard.pta`.
   base-lib-2 (base `31c15ad`): `Scoreboard` in base-teams, used by a game in `base_teams`
   on E7 (batch I). `Sides` isn't written: it waits on E14 (`teams.create` names the team it
@@ -566,12 +569,16 @@ known (base-lib-4's report). The ladder still builds 7 of its 12 example folders
   end); the stand-in `pull.pta` is gone (the compiler's one-mod tests keep a fixture,
   `crates/patina-db/tests/fixtures/pull.pta`). Waiting on K1c: a game starting base's struct
   itself.
-- [ ] `Health`, `Button` and mail. Stand-ins: `patina-towers/scripts/health.pta`,
-  `patina-towers/scripts/button.pta`, `patina-auction/scripts/mail.pta`. base-lib-2:
+- [ ] `Health`, `Button` and mail. Stand-ins left: `patina-towers/scripts/health.pta` and
+  `patina-towers/scripts/button.pta` (04's test mod). base-lib-2:
   `Button` in base-logic (`97b5d0d`, used in `base_logic` on E7); `Health` in base-vitals
   (`92fe790`), used in `base_vitals` (base-lib-3: the pack lists `gameplay.damage`).
   base-lib-3: `Mail` in base-items (`send_coins`, `send_item`), a world component a game
-  names, used in `base_mail`.
+  names, used in `base_mail`. ladder-on-base: the ladder's 05 and its test mod
+  `patina-auction` build on base-items' `Mail` and `CoinPurse`, an expired listing mailed
+  home through `Mail.send_item` (an item stack in a call between mods, C1; compiler
+  `ladder-on-base`); the mail's stand-in is gone (the compiler's one-mod tests keep a
+  fixture, `crates/patina-db/tests/fixtures/mail.pta`).
 - [ ] The happenings stream, `realm.happened` and `realm.report` (Q3, dec:1582-1587).
   Stand-in: `patina-quests/scripts/happenings.pta`. FL B02. base-lib-4: `Happenings` and
   `Happened` in a new base-quests pack (L3), on the realm's carrier and every player's body

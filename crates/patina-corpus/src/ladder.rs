@@ -30,10 +30,7 @@
 //! A folder whose scripts use the base library's Scoreboard or Sides is compiled
 //! with the stand-ins the test mods carry (`tests/mods/patina-koth/scripts/
 //! scoreboard.pta`), as the assets come from `examples/assets.txt`, where the base
-//! library's code doesn't give what the folder needs yet. One that sends by
-//! `world.Mail`, or takes coins with `CoinPurse.withdraw`, is compiled with the
-//! auction house's mail and rung 3's coin purse (`tests/mods/patina-auction/
-//! scripts/mail.pta`, `tests/mods/patina-coin/scripts/coin_purse.pta`). The report names the
+//! library's code doesn't give what the folder needs yet. The report names the
 //! stand-ins each folder was built with. A script that declares a component
 //! another script of its folder declares too is an alternative (12's `match.pta`
 //! beside `frost_staff.pta`): it is built in a mod of its own, as a mistake is.
@@ -313,9 +310,6 @@ struct Standins {
     /// Health, Button and a CoinPurse that can be added to: each by the name of
     /// its component, its file and its text.
     towers: Vec<(&'static str, String, String)>,
-    /// The auction house's mail, and the coin purse it pays into.
-    mail: Option<String>,
-    purse: Option<String>,
     /// The questbook's stream of what happened to players [rung 13].
     happenings: Option<String>,
     /// The party team's component, whose key names its kind [rung 13].
@@ -328,10 +322,8 @@ struct Standins {
     hinge: Option<String>,
 }
 
-const MAIL: &str = "tests/mods/patina-auction/scripts/mail.pta";
 const HAPPENINGS: &str = "tests/mods/patina-quests/scripts/happenings.pta";
 const PARTY: &str = "tests/mods/patina-quests/scripts/party.pta";
-const PURSE: &str = "tests/mods/patina-coin/scripts/coin_purse.pta";
 const GOLD: &str = "tests/mods/patina-quests-gold/scripts/gold.pta";
 const HINGE: &str = "examples/scripts/01-door/hinge.pta";
 
@@ -353,8 +345,6 @@ impl Standins {
         let read = |rel: &str| std::fs::read_to_string(root.join(rel)).ok();
         Standins {
             scoreboard: read(SCOREBOARD),
-            mail: read(MAIL),
-            purse: read(PURSE),
             happenings: read(HAPPENINGS),
             party: read(PARTY),
             gold: read(GOLD),
@@ -373,7 +363,12 @@ impl Standins {
 /// [ladder-on-base]: each of their mods sees every base code pack's `pub` surface
 /// and is given no stand-in. A folder joins once it builds on base as it did on its
 /// stand-ins, its e2e test mod too.
-pub const ON_BASE: &[&str] = &["08-grapple", "09-freeze-spell", "12-frost-staff"];
+pub const ON_BASE: &[&str] = &[
+    "05-auction-house",
+    "08-grapple",
+    "09-freeze-spell",
+    "12-frost-staff",
+];
 
 /// A base pack's `mod.toml`: its id and namespace (`[package]`), and the ids of the
 /// mods it depends on (`[deps]`).
@@ -531,34 +526,11 @@ fn build_mod(
             used.insert(towers_standin(file));
         }
     }
-    // The auction house's: the mail when a script sends by it, and the purse
-    // that can be taken from when a script takes from one (or the mail pays
-    // into one), each when no script declares it.
     let declares = |c: &str| {
         scripts
             .iter()
             .any(|(_, t)| t.contains(&format!("component {c}")))
     };
-    let wants_mail = scripts.iter().any(|(_, t)| t.contains("world.Mail"));
-    if wants_mail
-        && !declares("Mail")
-        && let Some(text) = &standins.mail
-    {
-        db.set_file("scripts/base__mail.pta", text.clone());
-        used.insert(MAIL.to_string());
-    }
-    let wants_purse = wants_mail
-        || scripts
-            .iter()
-            .any(|(_, t)| t.contains("CoinPurse.withdraw(") || t.contains("CoinPurse.earn("));
-    if wants_purse
-        && !declares("CoinPurse")
-        && !used.contains(&towers_standin("coin_purse"))
-        && let Some(text) = &standins.purse
-    {
-        db.set_file("scripts/base__purse.pta", text.clone());
-        used.insert(PURSE.to_string());
-    }
     // The currency a quest's reward mints into its purse: when a script mints
     // it, and none declares it [rung 13].
     let wants_gold = scripts.iter().any(|(_, t)| t.contains("Gold.mint("));

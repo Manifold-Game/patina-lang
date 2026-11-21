@@ -118,7 +118,7 @@ const MODS: [(&str, &[&str]); 8] = [
     ),
     ("patina-towers", &["test-patina"]),
     ("patina-coin", &["test-patina"]),
-    ("patina-auction", &["test-patina"]),
+    ("patina-auction", &["test-patina", "base-items"]),
     ("patina-crops", &[]),
     ("patina-beltworks", &["base-standins", "base-logic"]),
 ];
@@ -285,13 +285,18 @@ fn mods_without_creatures_are_what_main_builds() {
 /// ladder-on-base, 08 (2026-11-21): the grapple builds on base-logic's Cooldown and
 /// base-player's Pull and `motion.pull`, called across mods: its own copies' code is
 /// gone, 3,753 bytes fewer (3,002 shipped; 29,322 / 22,350 before).
+///
+/// ladder-on-base, 05 (2026-11-21): the auction house builds on base-items' CoinPurse and
+/// Mail, its items mailed through `Mail.send_item` (an item stack in a call between mods,
+/// C1): its own purse's and mail's code is gone, 9,127 bytes fewer (8,757 shipped;
+/// 55,092 / 44,421 before).
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (36_150, 27_522)),
     ("patina-belt", (28_663, 21_111)),
     ("patina-grapple", (25_569, 19_348)),
     ("patina-towers", (74_518, 60_967)),
     ("patina-coin", (33_458, 24_927)),
-    ("patina-auction", (55_092, 44_421)),
+    ("patina-auction", (45_965, 35_664)),
     ("patina-beltworks", (35_103, 26_643)),
 ];
 

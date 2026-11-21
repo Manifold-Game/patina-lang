@@ -16,6 +16,8 @@ data_format = 1
 
 [deps]
 test-patina = "^0.1"
+# The purse and the mail: the base library's (base-items; ladder-on-base).
+base-items = "^0.1"
 
 # Taking a stack out of a player's bag (`lift`) needs `item.edit`; reaching a bag
 # whose layout lets mods in needs `container.access`; the mail tells players.
