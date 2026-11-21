@@ -52,12 +52,12 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 6 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 123 of 160 members reached (77%), 24 left out, 13 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; 5 of 5 resources read (batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: a team made from a script, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`7141be0`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 7 of 12 example folders still build on stand-in scripts and prelude stand-ins | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
-| 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; performance-goals.md on measured numbers | hot reload as a gate; cross-mod calls in the browser; Luau and GDScript measured |
+| 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (351 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 151 items: 90 done, 61 not (30 of them under criterion 1).
+The checklist below holds 151 items: 92 done, 59 not (30 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -567,14 +567,23 @@ which are not measured.
 - [ ] Measured against Lua, Luau, Python and GDScript: goal 5-20× faster. Measured against
   CPython (ints 25×, floats 17×, structs 74×, maps 7.1×; strings 4.0× misses) and Lua 5.4
   (ints 6.8×, strings 6.3×, structs 93×; floats 3.4× and maps 0.77× miss); Luau and
-  GDScript not measured.
+  GDScript not measured: they are the owner's installs (`sudo pacman -S luau godot`),
+  and `bench/run.sh` runs them once installed. perf-speed `115d8ec`.
 - [x] Sub-second hot reload on native, measured on the examples: a save reaches live code
   in 92-594 ms headless and 0.46-0.7 s in the game, the watch polling twice a second; a
   build takes 22-50 ms (s3:233, s4:320, s5:302-303, s6:311, s7:350-351, s8:340).
-- [ ] Hot reload as a gate: a pinned test on the largest example, native and browser.
-  The browser reload works (rung 15's E4) and is untimed (s15 §4, §7).
+- [x] Hot reload as a gate: a pinned test on the largest example, native and browser.
+  `e2e/manifold/release-gates.sh`, rung crit4: the questbook natively (saves live in
+  372–500 ms; the build's and the reload step's medians gated) and the grapple in the
+  browser (saves live in 253–812 ms; the page's own work gated)
+  ([performance.md](performance.md)). perf-speed `43df944`, `73d3db8`.
 - [ ] The two compile tiers: Winch while editing, Cranelift at publish (performance-goals.md,
-  "Iteration"). The engine has no Winch configuration.
+  "Iteration"). The engine has no Winch configuration. Its ask is specced (a tier per
+  load path) and its win measured without it: Winch compiles the examples 1.5–3.3×
+  faster and its code runs 1.06–1.43× slower, so a save of the largest example would be
+  live about 14 ms sooner, of 372–500 ms that the code watch's 500 ms poll mostly takes
+  ([performance.md](performance.md)). The owner's call, beside a code watch the file
+  system wakes. perf-speed `49d83c8`.
 - [x] A run's wall time read at all: the cost ledger's `measured_us` is never set, so costs
   are fuel only (FL D42, T04). Engine D42 (`864347ef3e`, merged with defects-a
   `291e429fb1`): every server-side guest call, label and timer row carries wall time, and
@@ -591,8 +600,14 @@ which are not measured.
   fixed and the rest accepted with numbers. The engine's 16 cost items (E32–E47) are all
   engine-side, asked in `specs/criterion-4-engine-asks.md`. Item values keeping their ids
   through compares (C05's end state) stays on the later list.
-- [ ] Cross-mod calls: 1.1 µs native and 2.35 µs Patina to Patina are measured
-  (`docs/slice-8-costs.md`); the browser's 0.5-2 µs is a projection.
+- [x] Cross-mod calls: 1.1 µs native and 2.35 µs Patina to Patina are measured
+  (`docs/slice-8-costs.md`); the browser's 0.5-2 µs was a projection. Measured
+  (`bench/browser-calls`): Patina to Patina natively 2.09 µs (stores) and 1.57 µs
+  (answers) direct, 2.02 and 1.48 µs through a trait; in the browser 19.4 and 14.8 µs
+  through the trait, ten times native, most of it in the callee's own entry. The direct
+  way doesn't run in browser singleplayer: the page's server never tells baked server
+  mods of the player's join (an engine finding) ([performance.md](performance.md)).
+  perf-speed `bbc5966`.
 - [x] performance-goals.md rewritten with the measured numbers. `docs/criterion-7`: each
   target beside its measure (compute after batch 1, reloads from s3-s8 and s15, calls
   from slice-8-costs.md and the trait-call figure, about 1.1 µs plus the function's

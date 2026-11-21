@@ -417,17 +417,152 @@ same laptop (CPUs 0–3, the lease alone) against engine `cf51a64ea5`, before
   167 in a mod with one; keeping a kind of data 398 in the questbook; a client run's
   narrower load 65 fewer in the grapple's rope mod.
 
+## Hot reload, compile tiers and calls between mods (criterion 4, 2026-11-21)
+
+Measured on the same laptop, pinned to CPUs 0–3, the lease alone, `power-check` first,
+against the slice engine `cf51a64ea5`; patina-lang `perf/criterion-4` (main `d0f4149`).
+
+### Hot reload, as a release gate
+
+Sub-second hot reload is now a release gate (`e2e/manifold/release-gates.sh`, rung
+`crit4`), native and in the browser, each at what was measured and a tenth.
+
+**Native: the questbook** (`e2e/manifold/tests/reload_load.rs`). The largest example
+(467 lines; 71,676 bytes shipped, 88,427 with names as the watch builds it) runs in a
+development session with one player. Seven saves are made, each a new edit (a
+warning's text, stamped with the run's clock, so no compile cache answers it). Each is
+timed by its parts:
+
+| Part | What it is | Median (range), three runs | Gate |
+|---|---|---|---|
+| Build | the compiler's build of the save, in the session `patina watch` holds open | 15.1, 15.2, 15.8 ms (14.7–16.4) | 17.4 ms |
+| Seen | the engine's code watch finding the written component (it looks every 500 ms) | 414, 414, 424 ms (323–434) | none: 0–500 ms whatever the code |
+| Reload step | the server's step that takes the save: reads the folder, meters and compiles the component with Cranelift, instantiates it, moves the state across, runs the tick | 34.9, 35.0, 49.1 ms (34.0–50.2) | 54.0 ms |
+| Save to live | the three added up | 470, 470, 474 ms (372–500) | under 1 s, every save |
+
+A plain step with the player is 2.5–2.8 ms, so the reload costs a step of about 32 or
+47 ms. That step takes about 35 ms or about 49 ms, both in every run (the cause isn't
+found; neither mode is near a gate). A run's median can land on either, so the gate's
+measure is the higher: 49,125 µs. Compiling the questbook is 20–24 ms of it
+(Cranelift, below). A fourth run with the gates set passed: build 15.3 ms, reload step
+35.5 ms. The gates and the watch's whole interval add up to 571 ms (17.4 + 500 + 54.0),
+under a second, and each run's saves were seen at about the same point in the watch's
+interval (the next save follows a reload by about 80 ms), near its worst.
+
+**In the browser: the grapple** (`e2e/manifold/tests/browser_reload.rs` with
+`e2e/browser/reload.mjs`). The grapple with its rope is the largest example a browser
+runs (about 13,500 artifact bytes; the questbook has no client code to swap). It runs
+as a dev mod on the engine's harness host, and a headless, muted Chromium page on the
+no-game page joins it. Fifteen saves a run, each a new value of the rope's sag, each
+timed from inside the page:
+
+| Part | What it is | Median (range), three runs | Gate |
+|---|---|---|---|
+| Build | the compiler's build of the save | 7.9, 7.9, 8.2 ms (7.2–9.9) | none |
+| Announced | from the save to the page hearing the server announce the reload: the host's 500 ms code watch, then its reload | 186, 201, 216 ms (145–687) | none: the watch's interval |
+| The page's work | what the page measures itself (`reloadCosts`): the fetched artifact checked, its glue generated in the page's worker, instantiated by jco; wall time on the page's main thread | 60, 67, 78 ms (48–120) | 102 ms |
+| Announced to live | the artifact's fetch, the page's work, and the wait for a tick boundary | 90, 101, 120 ms (83–156) | none |
+| Save to live | the build, then the save to the page running the new code | 304, 306, 308 ms (257–812) | under 1 s, every save |
+
+The page's work has a floor of about 50 ms in every run, with saves above it up to
+twice that. Runs' medians spread wider than a tenth: seven runs gave 60–93 ms (the
+first four at seven saves a run; one of them, gated at 82.5 ms, measured 93 ms and
+failed). The cause isn't found. The page's frames held 16.7 ms throughout (timed in
+each run), so the work does not wait behind long frames. The likeliest source, not
+shown: the page draws with SwiftShader, in software, on the same four pinned cores
+(`release-gates.sh` pins the test and everything it starts). The gate's measure is
+therefore the highest of all seven runs' medians, 93 ms, and the gate (102 ms) catches
+a regression of about a third over a typical run, not a tenth. A run with the gate set
+passed (60 ms). Timing the page's own work in the engine, without its main thread's
+waits, would allow a tighter gate.
+
+The harness host is a debug build (`canary-mp-host`, as `e2e/browser/build-bundle.sh`
+builds it), so "announced" holds a debug server's reload: the slowest saves, about
+810 ms, waited most of the watch's interval and then about 150 ms for the host.
+
+**What a pass means.** In both, every save must be live within a second (asserted on
+each). Natively the two gates plus the watch's whole 500 ms interval add up to under a
+second (asserted too), so a save is live within a second wherever in the interval it
+lands. In the browser the page's part, the one a player's machine pays, is gated.
+
+### The two compile tiers: what Winch would buy
+
+The goals plan Winch (Wasmtime's baseline compiler) while editing and Cranelift at
+publish; the engine compiles everything with Cranelift. Winch's win is measured
+without changing the engine (`e2e/manifold/tests/compile_tiers.rs` and
+`bench/compile-tiers`): the bytes the engine compiles for each example, compiled on the
+game-module sandbox's configuration with the engine's Wasmtime 48 (Cranelift) and with
+Wasmtime 44.0.1's Cranelift and Winch (44 is the newest with Winch on hand; its
+Cranelift is within 8% of 48's on every example). The median of seven compiles:
+
+| Example | Bytes compiled | Cranelift 48 | Cranelift 44 | Winch 44 |
+|---|---|---|---|---|
+| questbook | 111,479 | 20.1 ms | 20.9 ms | 6.3 ms (3.3× faster) |
+| crops | 74,327 | 12.1 ms | 11.3 ms | 5.1 ms (2.2×) |
+| koth | 55,820 | 8.9 ms | 8.5 ms | 3.2 ms (2.6×) |
+| nova | 46,499 | 7.1 ms | 6.6 ms | 3.7 ms (1.8×) |
+| beltworks | 43,673 | 7.0 ms | 7.3 ms | 3.2 ms (2.3×) |
+| coin | 42,528 | 6.9 ms | 6.4 ms | 4.2 ms (1.5×) |
+| grapple, with its rope | 42,317 | 6.2 ms | 5.8 ms | 3.3 ms (1.7×) |
+
+Winch's code runs slower: the speed kernels 1.06× (ints), 1.28× (maps), 1.30×
+(structs), 1.39× (strings) and 1.43× (floats). Winch 44 has no tail calls; its engine
+is the sandbox's without them, and no Patina component uses one.
+
+On the largest example, Winch would make a save live about 14 ms sooner (a reload step
+of about 21–35 ms instead of 35–49 ms), where save to live is 372–500 ms, most of it
+the code watch's 500 ms poll. The engine ask (a tier per load path) is specced for the
+owner with that number, beside a code watch woken by the file system, which would take
+off far more.
+
+### Calls between mods, in the browser
+
+The goals projected a call into another mod at 0.5–2 µs in the browser; it is measured
+now (`bench/browser-calls`). A callee mod offers two functions, `add` (stores a var) and
+`read` (answers), two ways: on each joining player's `Tally` (a direct call on another
+entity's component) and as its world `Ledger`'s trait `Tallying` (reached through
+`world.all`). Caller mods loop 2,000 turns a second, and one call is the loop less the
+same way's empty loop, over 2,000, from the server's own cost ledger (the median of
+three readings a window apart). Natively the same mods run in a headless server
+(`e2e/manifold/tests/call_costs.rs`); in the browser, in browser singleplayer, the
+server in the page's worker, on a page with the mods baked in.
+
+| A call into another mod | Native | Browser |
+|---|---|---|
+| Direct, the callee stores a var | 2.09 µs (3,857 fuel) | not run (below) |
+| Direct, the callee only answers | 1.57 µs (3,240 fuel) | not run |
+| Through the trait, stores | 2.02 µs (1,988 fuel) | 19.4 µs |
+| Through the trait, only answers | 1.48 µs (1,371 fuel) | 14.8 µs |
+| The empty loop of 2,000 turns (the trait way's) | 52–57 µs a run | 343–371 µs a run |
+
+In the browser a call through the trait costs about ten times native, and seven to
+forty times the projection. Most of it is inside the callee's own entry: the ledger's
+rows give about 12.7 µs a store and 8.2 µs an answer there. It isn't broken down
+further: the browser's ledger counts no fuel (every row reads 0), and the time between
+the two instances (jco's glue in the page's worker) isn't timed on its own. A few calls
+per event stay small (20 calls are 0.4 ms); a tight loop over another mod's function is
+the risk the goals named, and in the browser it is ten times the native one.
+
+**The direct way doesn't run in browser singleplayer.** The page's server never tells
+the baked server mods of the local player's join: no `player_joined` handler runs (the
+callee gives no tally and the callers keep no player) and no script problem is
+reported. The trait way needs no player, so the browser is measured through it, and the
+direct way is reported as not run until the engine delivers the join there.
+
 ## Not measured, and what this doesn't say
 
-- **One machine.** The browser host (V8, the same bytes) and the Windows desktop
-  aren't measured; their ratios may differ. Winch, the baseline tier the goals plan
-  for editing, isn't measured: the game-module sandbox compiles with Cranelift.
+- **One machine.** The browser host's compute (V8, the same bytes) and the Windows
+  desktop aren't measured; their ratios may differ. The browser's hot reload and its
+  calls between mods are measured (above). Winch, the baseline tier the goals plan for
+  editing, is measured as a proxy, on Wasmtime 44 rather than the engine's 48 ("The two
+  compile tiers"); the game-module sandbox compiles with Cranelift.
 - **One size per kernel**, a few to tens of milliseconds a run. A run's strings are
   never freed until it ends; a run that makes many more would meet the 64 MiB run
   memory first. Not measured.
 - **The Rust guest's `scouts`** uses the SDK as a mod author would; not a hand-tuned
   Rust floor.
-- GDScript and Luau: not installed, not measured.
+- GDScript and Luau: not installed, not measured. They are the owner's installs
+  (`sudo pacman -S luau godot`); `bench/run.sh` runs their rows once they are.
 
 ## How to rerun it
 
@@ -445,6 +580,20 @@ a throttled machine refuses the run. Each run writes `bench/results/<date>-<head
 (a `--check` run's file is not kept) and prints these tables (`bench/table.py`).
 On the laptop, with the build cached: about 3 minutes, most of it CPython and Lua 5.4;
 a cold engine build adds about 20.
+
+Criterion 4's measures (above), each pinned and on the lease alone:
+
+```sh
+e2e/manifold/release-gates.sh crit4     # the reload gates, compile tiers and native calls
+cd bench/compile-tiers && cargo build --release --offline && \
+  taskset -c 0-3 target/release/patina-bench-compile-tiers ../../target/compile-tiers \
+    ../target/wasm32-unknown-unknown/release/patina_bench_kernels_wasm.wasm
+```
+
+`release-gates.sh`'s `compile_tiers` writes `target/compile-tiers/` first, and the
+kernels module is `bench/kernels-wasm` built for wasm32 at release. The browser's calls
+are `bench/browser-calls` ([its README](../bench/browser-calls/README.md)); the browser
+reload gate needs what `e2e/browser/build-bundle.sh` builds.
 
 The speed test is not a release gate (`e2e/manifold/release-gates.sh`): it is
 `#[ignore]`d and only `bench/run.sh` runs it. A gate on it would hold the ratios to
