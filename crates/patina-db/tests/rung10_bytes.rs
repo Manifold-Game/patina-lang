@@ -128,7 +128,10 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // 74,438); then engine bulk-16, whose declarations end with `item_scopes` (an item
     // component's handler scopes, added to v16 in place), which a mod with none writes
     // as an empty list: one byte each.
-    assert_eq!((coin, towers), (33_552, 74_439));
+    // Engine bulk-17 (`9d6c963cf2`, `host_kinds_wide`; 33,552 and 74,439 before):
+    // entity-event kinds start at bit 64, so a handler mask holding one is a longer
+    // varint: the coin (`on touch`, `on use`) 4 bytes, the towers (`on use`) 5.
+    assert_eq!((coin, towers), (33_556, 74_444));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one
