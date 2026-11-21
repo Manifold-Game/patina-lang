@@ -804,3 +804,14 @@ fn map_literals_unique_structs_ticks_and_loot_rolls_format() {
         "unique struct Ticket {\n    seat: int\n}\n\ncomponent Booth {\n    var held: [int: Ticket] = [:]\n\n    on use(by: Player) {\n        let names = [1: \"a\", 2: \"b\"]\n        let t = Ticket(seat: 3)\n        t.destroy()\n    }\n}\n\nblock Pinata {\n    on every 20t, chance: 0.5 { block.stage = 1 }\n\n    on broken {\n        for stack in Loot.roll(@m:pinata) { world.drop(stack, at: block.position) }\n    }\n}\n",
     );
 }
+
+/// client-team's syntax [P1, P6, M6]: client code's `on press`, a body's input read, and
+/// a team's changes with a `match` on the join, spaced as any handler, call and arm are
+/// (its arrows aligned, rule R2).
+#[test]
+fn client_presses_input_reads_and_team_changes_format() {
+    fmt(
+        "client component Scope {\n    var zooms=0\n\n    on press( @m:zoom ) { zooms+=1 }\n\n    on frame {\n        if me.input.held( @m:zoom ) { zooms+=0 }\n    }\n}\n\ncomponent Party {\n    on request shuffle(player:Player) {\n        let x=entity.input.value(@m:steer).x/1m\n        if let t=player.team( Party ) {\n            t.leave( player )\n            match t.join(player) {\n                .already_member=>{ }\n                else=>{}\n            }\n            t.disband( )\n        }\n    }\n}\n",
+        "client component Scope {\n    var zooms = 0\n\n    on press(@m:zoom) { zooms += 1 }\n\n    on frame {\n        if me.input.held(@m:zoom) { zooms += 0 }\n    }\n}\n\ncomponent Party {\n    on request shuffle(player: Player) {\n        let x = entity.input.value(@m:steer).x / 1m\n        if let t = player.team(Party) {\n            t.leave(player)\n            match t.join(player) {\n                .already_member => {}\n                else            => {}\n            }\n            t.disband()\n        }\n    }\n}\n",
+    );
+}

@@ -1238,3 +1238,92 @@ component Booth {
     assert!(h.contains("Counter.add() -> int"), "{h}");
     assert_eq!(c.stop(), 0);
 }
+
+/// client-team's names [P1, P6, M6]: a body's input (`entity.input.held`, `.value`,
+/// `me.input` in client code), client code's `on press`, and a team kind's changes
+/// (`team.join`, `leave`, `disband`, `player.teams`) check clean, complete and hover.
+#[test]
+fn input_reads_client_presses_and_team_changes_complete_and_hover() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("client-team-names");
+    let m = dir.join("patina-input");
+    copy_test_mod("patina-input", &m);
+    write(
+        &m,
+        "data/team_kinds/party.ron",
+        "(id: \"patina-input:party\", per_player: One)\n",
+    );
+    write(
+        &m,
+        "scripts/party.pta",
+        "// Test-only (client-team's language-server check).
+component Party {
+    var held = 0
+    var steer = 0.0
+    var listed = 0
+
+    on request shuffle(player: Player) {
+        if entity.input.held(@patina-input:charge) { held += 1 }
+        steer = player.input.value(@patina-input:charge).x / 1m
+        listed = player.teams(Party).count
+        if let t = player.team(Party) {
+            t.leave(player)
+            t.join(player) ?? return
+        }
+    }
+}
+",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let t = c.open(&m.join("scripts/party.pta"));
+    c.drain();
+    let d = c.diagnostics(&t);
+    // A button's value is the one mistake here (P0515), at its key.
+    let codes: Vec<String> = errors(&d)
+        .iter()
+        .map(|e| e["code"].as_str().unwrap_or("").to_string())
+        .collect();
+    assert_eq!(codes, ["P0515"], "{d:#?}");
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+
+    let h = md(&c.hover(&t, c.pos(&t, "input.held", 0, 7)));
+    assert!(h.contains("fn Input.held(action: Action) -> bool"), "{h}");
+    let h = md(&c.hover(&t, c.pos(&t, "teams(Party)", 0, 2)));
+    assert!(
+        h.contains("fn Player.teams(kind: TeamKind) -> [Team]"),
+        "{h}"
+    );
+    let h = md(&c.hover(&t, c.pos(&t, "t.join", 0, 3)));
+    assert!(
+        h.contains("fn Team.join(player: Player)") && h.contains("TeamError"),
+        "{h}"
+    );
+
+    edit(
+        &mut c,
+        &t,
+        "            t.leave(player)",
+        "            t.\n            t.leave(player)",
+    );
+    let got = labels(&c.completion(&t, after(&c, &t, "            t.")));
+    for want in ["join", "leave", "disband"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    edit(
+        &mut c,
+        &t,
+        "        if entity.input.held",
+        "        entity.input.\n        if entity.input.held",
+    );
+    let got = labels(&c.completion(&t, after(&c, &t, "        entity.input.")));
+    for want in ["held", "value"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+
+    // Client code's own press and input: `me.input` hovers as the player's.
+    let s = c.open(&m.join("scripts/sight.pta"));
+    c.drain();
+    let h = md(&c.hover(&s, c.pos(&s, "me.input", 0, 4)));
+    assert!(h.contains("Player.input"), "{h}");
+    assert_eq!(c.stop(), 0);
+}
