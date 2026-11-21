@@ -822,7 +822,7 @@ fn fields_and_a_wait_changed_together() {
     assert_eq!(before.len(), 1);
     let starts = titles(&ada)
         .iter()
-        .filter(|t| *t == "Round starting!")
+        .filter(|t| support::is_text(t, "Round starting!"))
         .count();
     // One save: a new synced var (the fields change), a local `wait 1s` keeps (the
     // wait changes), and `on load` to restart what is lost.
@@ -855,7 +855,7 @@ fn fields_and_a_wait_changed_together() {
     step(&mut server, &mut ada, 2);
     let again = titles(&ada)
         .iter()
-        .filter(|t| *t == "Round starting!")
+        .filter(|t| support::is_text(t, "Round starting!"))
         .count();
     assert_eq!(
         again,
@@ -1011,7 +1011,7 @@ fn field_changes_across_a_save_and_a_restart() {
     assert_eq!(tasks(&mut server)[0].0, before[0].0, "the same task");
     let starts = titles(&ada)
         .iter()
-        .filter(|t| *t == "Round starting!")
+        .filter(|t| support::is_text(t, "Round starting!"))
         .count();
     ada.leave();
     server.shutdown().expect("a clean shutdown");
@@ -1041,7 +1041,7 @@ fn field_changes_across_a_save_and_a_restart() {
     step(&mut server, &mut ada, 2);
     let again = titles(&ada)
         .iter()
-        .filter(|t| *t == "Round starting!")
+        .filter(|t| support::is_text(t, "Round starting!"))
         .count();
     eprintln!(
         "titles after the second restart: {:?} ({starts} before)",

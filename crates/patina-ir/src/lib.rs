@@ -22,6 +22,7 @@ pub mod print;
 pub mod runtime;
 pub mod strings;
 pub mod suspend;
+pub mod text;
 pub mod verify;
 
 use patina_host::BindingId;
@@ -549,6 +550,17 @@ pub const DATA_ALL: &str = "patina.data.all.";
 /// `patina.data.revision.<k>() -> revision`: [`DATA_ALL`]'s kind's revision, as
 /// `data-kinds.revision` gives it [rung 13].
 pub const DATA_REVISION: &str = "patina.data.revision.";
+/// `patina.asset_setting.<form>.<host type>(frame, offset)`: an asset setting kept as
+/// its dense id ([`ASSET_ID_MARK`]) made its key, in its slot, the first time a run
+/// reads it (criterion 4's C05). `form` is `key` (the slot's two cells), `opt` (a tag,
+/// then the two cells) or `list` (the rows, each so, and their count, marked while
+/// any row is). The backend makes one for each called; lowering calls it only for
+/// the host types [`lower::Names::kept_assets`] names.
+pub const ASSET_SETTING: &str = "patina.asset_setting.";
+/// The length an asset setting's slot holds while it is still its dense id (the
+/// pointer cell then holds the id), and the bit a list setting's count holds while
+/// its rows are: no key or list is that long.
+pub const ASSET_ID_MARK: i32 = i32::MIN;
 /// `patina.print.<level>(text, len, site)`: a line in the script log, at level 0
 /// (info), 1 (warn) or 2 (error), with the print's site.
 pub const PRINT: &str = "patina.print.";

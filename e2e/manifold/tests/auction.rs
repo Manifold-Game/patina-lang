@@ -334,12 +334,23 @@ impl Game {
             .1
     }
 
-    /// How often `name` has been told `text`.
+    /// How often `name` has been told `text`, words with no value in them.
     fn told(&self, name: &str, text: &str) -> usize {
         self.client(name)
             .messages()
             .iter()
-            .filter(|m| m.text == text)
+            .filter(|m| support::is_text(&m.text, text))
+            .count()
+    }
+
+    /// How often `name` has been told the text of `pieces` (words, and each value by
+    /// its catalog name, `$name`): which message it is, since the harness records no
+    /// message's arguments (screens-text-1 ask E7).
+    fn told_like(&self, name: &str, pieces: &[&str]) -> usize {
+        self.client(name)
+            .messages()
+            .iter()
+            .filter(|m| support::is_template(&m.text, pieces))
             .count()
     }
 
@@ -542,16 +553,18 @@ impl Game {
     }
 }
 
-fn listed(kind: &str, price: i64) -> String {
-    format!("Listed {kind} for {price} coins.")
-}
+/// "Listed {name} for {price} coins.", the house's message for a listing: the
+/// item's name and its price are its arguments.
+const LISTED: [&str; 5] = ["Listed ", "$name", " for ", "$price", " coins."];
+/// "You bought {kind.name}.".
+const BOUGHT: [&str; 3] = ["You bought ", "$kind_name", "."];
 
 #[test]
 fn a_player_lists_an_item() {
     let mut g = Game::boot();
     g.sell("ada", APPLE, 5, 30);
     assert_eq!(
-        g.told("ada", &listed(APPLE, 30)),
+        g.told_like("ada", &LISTED),
         1,
         "{:#?}",
         g.client("ada").messages()
@@ -595,7 +608,10 @@ fn a_tampered_sell_changes_nothing() {
     // An eleventh.
     g.ask("ada", HOUSE, "sell", &[0, 5]);
     assert_eq!(
-        g.told("ada", "You already have 10 listings."),
+        g.told_like(
+            "ada",
+            &["You already have ", "$max_per_seller", " listings."]
+        ),
         1,
         "{:#?}",
         g.client("ada").messages()
@@ -618,7 +634,7 @@ fn a_buyer_buys() {
     assert_eq!(g.balance("bo"), 100);
     g.ask("bo", HOUSE, "buy", &[1]);
     assert_eq!(
-        g.told("bo", &format!("You bought {APPLE}.")),
+        g.told_like("bo", &BOUGHT),
         1,
         "{:#?}",
         g.client("bo").messages()
@@ -664,7 +680,7 @@ fn each_failed_purchase_says_why_and_changes_nothing() {
     unchanged(&mut g, 0, 0);
     // `.too_poor(need)`
     g.ask("bo", HOUSE, "buy", &[1]);
-    assert_eq!(g.told("bo", "That costs 30 coins."), 1);
+    assert_eq!(g.told_like("bo", &["That costs ", "$need", " coins."]), 1);
     unchanged(&mut g, 0, 0);
     // `.bag_full`: six slots of pebbles.
     g.coins("bo", 100);
@@ -693,11 +709,10 @@ fn two_buyers_on_one_tick() {
     g.send("bo", HOUSE, "buy", ints(&[1]));
     g.send("cy", HOUSE, "buy", ints(&[1]));
     g.step(4);
-    let bought = format!("You bought {APPLE}.");
     let first = "Someone else got there first.";
     let (bo, cy) = (
-        (g.told("bo", &bought), g.told("bo", first)),
-        (g.told("cy", &bought), g.told("cy", first)),
+        (g.told_like("bo", &BOUGHT), g.told("bo", first)),
+        (g.told_like("cy", &BOUGHT), g.told("cy", first)),
     );
     assert!(
         (bo, cy) == ((1, 0), (0, 1)) || (bo, cy) == ((0, 1), (1, 0)),
@@ -765,7 +780,7 @@ fn an_offline_seller_is_paid_when_they_come_back() {
     g.coins("bo", 100);
     g.ask("bo", HOUSE, "buy", &[1]);
     assert_eq!(
-        g.told("bo", &format!("You bought {APPLE}.")),
+        g.told_like("bo", &BOUGHT),
         1,
         "{:#?}",
         g.client("bo").messages()
@@ -836,7 +851,7 @@ fn a_live_edit_keeps_the_listings() {
     g.coins("bo", 100);
     g.ask("bo", HOUSE, "buy", &[1]);
     assert_eq!(
-        g.told("bo", &format!("Bought {APPLE}.")),
+        g.told_like("bo", &["Bought ", "$kind_name", "."]),
         1,
         "{:#?}",
         g.client("bo").messages()
@@ -941,7 +956,7 @@ fn a_place_that_does_not_fit_after_its_check() {
     g.send("bo", HOUSE, "buy", ints(&[1]));
     g.send("bo", HOUSE, "buy", ints(&[2]));
     g.step(4);
-    let bought = g.told("bo", &format!("You bought {APPLE}."));
+    let bought = g.told_like("bo", &BOUGHT);
     let full = g.told("bo", "Make room in your bag first.");
     let (apples, cells, listings) = (
         g.holds("bo", APPLE),

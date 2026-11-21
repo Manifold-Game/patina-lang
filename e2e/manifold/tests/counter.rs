@@ -173,7 +173,7 @@ fn laps_told(server: &mut Server, ada: &mut manifold_mod_test::Client) -> usize 
     server.step_with(&mut [ada], 3).unwrap();
     ada.messages()
         .iter()
-        .filter(|m| m.text == "Ten more!")
+        .filter(|m| support::is_text(&m.text, "Ten more!"))
         .count()
 }
 

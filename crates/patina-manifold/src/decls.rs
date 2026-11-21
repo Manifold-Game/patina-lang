@@ -335,6 +335,10 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
                 ])
             })),
         ),
+        // Text: the engine's message, a key and its arguments, as its bytes, with
+        // the role `Text` at its path: a screen shows it in its reader's language
+        // [C11; screens-text-1].
+        Ty::Text => Value::variant("List", Value::unit("U8")),
         _ => Value::unit("String"),
     }
 }
@@ -374,6 +378,13 @@ pub fn part_schema(
         .iter()
         .map(|&i| {
             let (name, ty, _) = part.member(c, i);
+            // A setting's text is its words, as data writes them: a string to the
+            // engine [C11; screens-text-1].
+            let ty = if part.settings && ty == Ty::Text {
+                Ty::Str
+            } else {
+                ty
+            };
             (name.to_string(), field_kind(ty, prelude, registries))
         })
         .collect()
@@ -391,8 +402,11 @@ pub fn default_bytes(
     part: &Part,
     prelude: &HostPrelude,
     registries: &BTreeMap<String, String>,
+    text: Option<&patina_ir::text::TextForm>,
 ) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
+    // A setting's text is its words, as data writes them [C11; screens-text-1].
+    let text = if part.settings { None } else { text };
     for &i in &part.vars {
         let (name, ty, init) = part.member(c, i);
         // An asset, or a list of them: no reference (a dense id of 0, a list of
@@ -416,7 +430,7 @@ pub fn default_bytes(
             }
             continue;
         }
-        let cells = crate::start::cells(ty, init).map_err(|e| format!("`{name}`: {e}"))?;
+        let cells = crate::start::cells(ty, init, text).map_err(|e| format!("`{name}`: {e}"))?;
         crate::start::encode(ty, &cells, &mut out).map_err(|e| format!("`{name}`: {e}"))?;
     }
     Ok(out)
@@ -434,6 +448,7 @@ pub fn element_defaults(
     c: &ComponentSig,
     part: &Part,
     prelude: &HostPrelude,
+    text: Option<&patina_ir::text::TextForm>,
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut out = Vec::new();
     if part.settings {
@@ -451,7 +466,8 @@ pub fn element_defaults(
         };
         if let Some(record) = record.filter(|r| has_default(*r, prelude)) {
             let mut bytes = Vec::new();
-            record_bytes(record, prelude, &mut bytes).map_err(|e| format!("`{name}`: {e}"))?;
+            record_bytes(record, prelude, text, &mut bytes)
+                .map_err(|e| format!("`{name}`: {e}"))?;
             out.push((name.to_string(), bytes));
         }
         // The records of a list or a map deeper inside the var, each at its own
@@ -464,7 +480,8 @@ pub fn element_defaults(
                 continue;
             }
             let mut bytes = Vec::new();
-            record_bytes(record, prelude, &mut bytes).map_err(|e| format!("`{path}`: {e}"))?;
+            record_bytes(record, prelude, text, &mut bytes)
+                .map_err(|e| format!("`{path}`: {e}"))?;
             out.push((path, bytes));
         }
     }
@@ -526,17 +543,22 @@ fn has_default(ty: Ty, prelude: &HostPrelude) -> bool {
 /// The postcard bytes of a record of type `ty` at its start: each struct field at
 /// its written default, else as its own type starts (a struct's own defaults
 /// inside it), else at its kind's zero.
-fn record_bytes(ty: Ty, prelude: &HostPrelude, out: &mut Vec<u8>) -> Result<(), String> {
+fn record_bytes(
+    ty: Ty,
+    prelude: &HostPrelude,
+    text: Option<&patina_ir::text::TextForm>,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
     match ty {
         Ty::Struct(s) => {
             let defaults = struct_sig(ty, prelude).map(|sig| sig.defaults.clone());
             for (i, (_, t)) in s.fields.iter().enumerate() {
                 match defaults.as_ref().and_then(|d| d.get(i).cloned().flatten()) {
                     Some(c) => {
-                        let cells = crate::start::cells(*t, &c)?;
+                        let cells = crate::start::cells(*t, &c, text)?;
                         crate::start::encode(*t, &cells, out)?;
                     }
-                    None => record_bytes(*t, prelude, out)?,
+                    None => record_bytes(*t, prelude, text, out)?,
                 }
             }
         }
@@ -720,8 +742,9 @@ pub struct SystemDecl {
 #[derive(Clone, Debug)]
 pub struct HandlerDecl {
     pub system: String,
-    /// Entity-event kinds, as the entity interface's `event-kinds` bits.
-    pub entity_kinds: u32,
+    /// Entity-event kinds, as the entity interface's `event-kinds` bits (past 32
+    /// since base-lib-4's E16: crafted, block-placed, block-broken).
+    pub entity_kinds: u64,
     /// Host-event kinds, as `HostEvent` variant bits (the mod's script events).
     pub host_kinds: u32,
     /// What the system hears beyond its kinds (`ScriptDecls.handler_scopes`,
@@ -779,6 +802,9 @@ pub struct BrainHookRow {
 }
 
 pub struct DeclInput<'a> {
+    /// How the mod's text is made for each reader: a text var's starting value is
+    /// its message [C11; screens-text-1].
+    pub text: Option<&'a patina_ir::text::TextForm>,
     /// The mod's brain hooks [H2].
     pub brain_hooks: &'a [BrainHookRow],
     /// The mod's code calls the engine's brain interface (`follow-path`): its
@@ -1293,20 +1319,23 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                         &p,
                         input.prelude,
                         input.asset_registries,
+                        input.text,
                     )?)),
                 ),
                 ("opaque", Value::Bool(false)),
                 ("settings", settings),
                 (
                     "element_defaults",
-                    Value::list(element_defaults(c, &p, input.prelude)?.into_iter().map(
-                        |(path, bytes)| {
-                            Value::record([
-                                ("path", Value::str(path)),
-                                ("value", Value::Bytes(bytes)),
-                            ])
-                        },
-                    )),
+                    Value::list(
+                        element_defaults(c, &p, input.prelude, input.text)?
+                            .into_iter()
+                            .map(|(path, bytes)| {
+                                Value::record([
+                                    ("path", Value::str(path)),
+                                    ("value", Value::Bytes(bytes)),
+                                ])
+                            }),
+                    ),
                 ),
                 (
                     "default_data",
@@ -1471,12 +1500,14 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         .map(|h| {
             Value::record([
                 ("system", Value::str(h.system.clone())),
-                (
-                    "kinds",
-                    Value::Uint(
-                        (u64::from(h.entity_kinds) << ENTITY_KINDS_SHIFT) | u64::from(h.host_kinds),
-                    ),
-                ),
+                ("kinds", {
+                    let kinds = (u128::from(h.entity_kinds) << ENTITY_KINDS_SHIFT)
+                        | u128::from(h.host_kinds);
+                    match u64::try_from(kinds) {
+                        Ok(n) => Value::Uint(n),
+                        Err(_) => Value::Uint128(kinds),
+                    }
+                }),
                 ("spaces", Value::List(vec![])),
             ])
         })
@@ -1912,6 +1943,8 @@ fn role_paths(ty: Ty, path: String, out: &mut Vec<(String, &'static str)>) {
     match ty {
         Ty::Player => out.push((path, "Player")),
         Ty::Moment => out.push((path, "Moment")),
+        // Text: the engine's message [C11; screens-text-1].
+        Ty::Text => out.push((path, "Text")),
         Ty::Opt(t) => role_paths(*t, path, out),
         Ty::Struct(s) => {
             for (n, t) in &s.fields {

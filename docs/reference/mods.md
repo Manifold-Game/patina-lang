@@ -63,8 +63,9 @@ structs, amounts and `pub var`s. A public signature must be public all the way d
   write it.
 - **Events.** A `pub event` reaches handlers in mods that depend on its raiser, and so do
   the events of the `pub` traits a dependency's component offers (`on belt.thawed`, through
-  `needs`). Hearing a trait's event from a mod that offers it, without depending on that
-  mod, is not built yet.
+  `needs`). A trait's event is heard from whatever offers the trait, in any mod:
+  `on Watched.changed(thing: Watched)` runs on the entity that raised it, given the thing
+  that offers the trait there. A component offering the trait raises it with `emit`.
 - **Traits.** A `pub trait` in one mod can be offered by components, blocks and structs of
   any mod that depends on it, and `world.all(Trait)` finds things of every loaded mod
   that offers it. Values cross as plain values and quantities, `bool`, `string`, `text`,

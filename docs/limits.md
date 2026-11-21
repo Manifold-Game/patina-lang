@@ -1,12 +1,12 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch L
-(2026-11-21: on batch K's `a34255e`, with criterion 7's language notes, crossmod-1's mods
-working together, blocks-e6's per-state looks, light and loot, and client-team's input,
-HUD values and team changes), against the engine's
-slice on bulk-14 (`cf51a64ea5`) and the base library at `7141be0` (base-lib-3's `c9614c4`
-with base-items' component rebuilt by this compiler).
+to, and what a script meets at the engine's limits. As of patina-lang batch M
+(2026-11-21: on batch L's `6ca688d`, with criterion 4's cost items, its hot-reload gates
+and measures, and screens-text-1's block screens and text for each reader), against the
+engine's slice on bulk-16 (`e4bd64faca`) and the base library at `09117a2` (base-lib-3's
+`c9614c4` with its four code packs' components rebuilt by this compiler for bulk-16, whose
+declarations changed in place: a component built before bulk-16 is refused at boot).
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
@@ -43,10 +43,10 @@ Each is an error today, with the code it gives.
   default yet (P0409). An enum case's values may have defaults too.
 - **A var starts at a literal**: a number, a quantity, a bool, text, an enum case, `none`,
   `[]` or `[:]`. A struct or a worked-out value is refused (P0409): start it at `none`.
-- **Text takes in `{…}`** an int, a string, text, an angle (whole degrees), a moment, a
-  time of day or an enum case. A float, a time, a distance or another quantity is refused
-  (P0328): `round` it, or divide a quantity by its unit first. A setting's text is fixed:
-  `{…}` in a setting's value isn't filled in (P0479).
+- **Text takes in `{…}`** an int, a float, a time (a span), a string, text, an angle
+  (whole degrees), a moment, a time of day or an enum case. A distance, a speed, a rate
+  or a bool is refused (P0328): `round` it, or divide it by its unit first. A setting's
+  text is fixed: `{…}` in a setting's value isn't filled in (P0479).
 - **A name two dependencies share** is in scope from neither (P0609); naming which one
   (`beltworks.Conveyor`) isn't built.
 - **A trait function that `fails`** is offered by a struct or a component (its failure
@@ -311,9 +311,12 @@ Limits are for each mod, each tick:
 - A `let` list setting (`let liked: [Item] = [...]`) is written in data item by item and
   checked when an edit is saved, but the editor has no control for editing a list in
   place yet (the engine's list).
-- Every item setting a component has is turned from its id into its key whenever a run
-  reads its settings, whichever it reads: a creature's score that reads one pays for all
-  of them, every call (about 250 fuel an item setting).
+- An item setting (any asset setting, and a list of them) is kept as its id until a run
+  reads it, then turned into its key once for the rest of the run (about 250 fuel an
+  item; criterion 4's C05). A run that reads other settings pays nothing for it, but a
+  comparison of two items still compares their keys: a creature's score that compares
+  a drop's kind with a setting turns both into keys (item values keeping their ids is
+  on the later list).
 - A range as a setting's type (`0..100 step 5`) is a plain number, a distance, an angle
   or a time; the engine keeps every value inside it [E6]. A brush's option shows its
   step, its unit (`m`, `s`, `°`: an angle's option is in degrees in the editor) and its
@@ -434,8 +437,8 @@ Limits are for each mod, each tick:
 - `split` of coins the run holds can't fail; asking for more than it holds fails the
   run: "`payment` holds 50 coins and can't give 51." `split` of a var can fail
   (`AmountError`), and must be handled.
-- **Players see an item kind's key** (`patina-auction:apple`), not its name, until
-  text is translated (C11).
+- **`Item.name`** is the kind's name in each player's own language (the engine's name
+  for the kind, `manifold:name`).
 - `give` fails `BagFull` when the bag has no room for the stack, and the stack is
   still the run's. Room is checked at the call, against what the tick's earlier runs
   put in the bag, so `has_room_for` and `give` agree within a tick.
@@ -481,8 +484,11 @@ Limits are for each mod, each tick:
   of entities, a list or a map in an optional or an enum's case, a trait's value, and a
   list or a map in an event's values or a trait's call.
 - The events of a `pub` trait a dependency's component offers are heard through `needs`
-  (`on belt.thawed`), as its `pub event`s are. Hearing a trait's event from a mod that
-  offers it, without depending on that mod, waits on the engine (crossmod-1's E1).
+  (`on belt.thawed`), as its `pub event`s are. A trait's event is also heard from whatever
+  offers the trait, in any mod (`on Watched.changed(thing: Watched)`, crossmod-1's E1): a
+  component offering the trait raises it with each `emit`, and the handler runs on the
+  entity it was raised on, given the thing. A trait's event carries no values. Until the
+  engine widens its host-event mask, it shares the script events' bit (25).
 - A contract mod (`kind = "contract"`) holds traits, enums and structs only (P0448). It
   builds no component: its package holds its surface (`interface.pta`), and `patina
   publish` packs it as a mod without code. Its `mod.toml` names no `wasm`, `[runtime]` or
@@ -523,6 +529,29 @@ Limits are for each mod, each tick:
   it is. Only a value the event carries itself sums, not one inside a struct or a list,
   and one event carries at most one value whose cases sum. A block's raise has no summed
   form: it is raised as it is.
+
+## Text for each reader
+
+- **The catalog is the build's.** `locales/en/patina-text.ftl` is written at each build,
+  one message for each text literal the scripts write and each text var's starting
+  words. A key is the mod's, `<mod>.text.t` and eight hex digits of a hash of the words,
+  so a message moves to a new key when its words change, and its translations with
+  it. `mod.toml`'s `default_locale` isn't read: the catalog is `en`'s.
+- **A translation** is a file of the same keys in `locales/<language>/`, or a
+  translation pack. Where it has no key, a player reads the mod's own words.
+- **Shown as written in every language:**
+  - a text setting's words (data may write them);
+  - the `text` fields of the mod's data files, a quest's title among them. Data words
+    shown by key, once the build collects them, are a follow-up;
+  - a `string` put into text.
+- **A text var** is kept as the engine's message (a list of bytes to the engine, with the
+  role `Text`). The kind changed with this compiler, so a part with a text var takes a
+  new persist version; what an older save of it becomes is the engine's migration's.
+- **Printed text** (`print(title)`) shows its key: the log takes words only (asked of
+  the engine, screens-text-1 E5). Words written in the call are the log's own.
+- **Client code's `draw.text`** draws its words in the mod's own language when they are
+  written at the call; a text value from elsewhere draws its key. The engine's world label
+  takes words only (asked, E6).
 
 ## Strings
 
@@ -613,6 +642,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - A realm component hears `player_joined` on the carrier of the realm the player is
   in when the mod's data lists it for a realm's scope
   (`data/scope_components/`); `player_left` stays the world's.
+- A mod that reads one kind of data keeps its decoded entries between runs: the first
+  run at a revision decodes them, and later runs give the same list without asking the
+  engine until a data edit moves the revision (criterion 4's C06). A mod that reads two
+  or more kinds decodes each every run. The kept entries take memory for as long as
+  the mod is loaded, as much as one run's decode.
 
 ## Waiting (`wait until`, `wait first`)
 
@@ -704,7 +738,12 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   screen opened is written out (P0870): what it is about is read from its document's
   `subject:`. A screen about an entity takes it `on:` (P0866); any other refuses `on:`
   (P0867). A screen about a team opens on the team, `team.open_screen(@…)` (P0868);
-  one about a block isn't opened from scripts (P0869).
+  one about a block opens from that block's own code, `on: block` (P0869; see
+  "Blocks").
+- **A countdown on a screen** ("ends in 3 h") isn't built: a bound `Moment` shows its
+  date and time, and nothing redraws it from the player's clock (asked of the engine,
+  screens-text-1 E4). In text a `time` is a span written for each reader, fixed when
+  it is sent: `player.tell("Full again in {left}")`.
 - `player.open_screen(@s, on:)` opens when the run succeeds, not if it fails; the
   engine checks it at the call (the screen, the player connected, the permission it
   `requires`, the subject) and a refusal fails the run in its words. At most 8 open
@@ -740,7 +779,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   held. Each read finds the action by its key in the catalog (a reload that adds an
   action renumbers them), so it costs a walk of the session's action keys.
 - It reads its settings, the `sync` vars of what it `needs`, its `entity`, `dt` and
-  `me`. A need's server-only var is refused (P0856), and so is a `sync(owner)` or
+  `me`. A run loads only the parts its body reads, and writes back its own vars only
+  when its body changes one (criterion 4's C07): an entity walked with an empty
+  `on frame` costs its needs' check and the call. A need's server-only var is refused (P0856), and so is a `sync(owner)` or
   `sync(viewers)` one (P0855): most machines don't have it, and reading one only its
   owner has waits for a test like `entity == me`. Server code, other entities' code,
   `emit`, `start`, `wait`, amounts and adding a component are refused (P0854).
@@ -820,9 +861,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 
 - `now()` is the real time, the same for the whole tick; a `Moment` plus or minus a
   time that would pass the largest or the smallest moment is held there.
-- A `Moment` in text is its date and time in UTC, `2026-11-20 14:05 UTC`, the same for
-  every reader: text is not yet formatted for each reader. A year before 1000 is
-  written with its zeros (`0110-05-09`).
+- A `Moment` in text is its date and time written on the reader's machine, in their
+  form. In a `string` it is its date and time in UTC, `2026-11-20 14:05 UTC`, the same
+  for every reader; a year before 1000 is written with its zeros (`0110-05-09`).
 - A `Moment` setting may be `none` and is written so (`let opens: Moment? = none`):
   the editor sets it, as a date and time. One that can't be `none` is refused, since
   no default can be written for it.
@@ -906,6 +947,15 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `world.break_block` and `world.can_edit` without `by:`. The build doesn't ask for
   either node, since who caused a run is known only when it runs: a run that lacks one
   fails at the call, in the engine's words.
+- **A screen about a block** (`subject: Block(with: …)` in its document) opens for one
+  player from that block's own code, `player.open_screen(@game:oven, on: block)`;
+  anywhere else it is P0869.
+  - Its `with:` names a component the mod's blocks need, by the engine's key
+    (`game:heat--public` for one of `sync` vars), and its `subject/…` bindings that
+    component's synced vars (P0601, P0602, P0603). `sync(viewers)` stays P0406.
+  - The block's record of it must be there when it opens: an earlier run of the block
+    wrote the component (asked of the engine, screens-text-1 E2).
+  - The block doesn't hear its screen close (asked, E3).
 - **`world.can_edit(p)`** is `false` for any refusal, a place not loaded included;
   it says nothing of why. **`world.break_block`** gives nothing back: read
   `world.block_at` before it to know what was there.

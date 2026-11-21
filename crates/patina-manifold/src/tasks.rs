@@ -1831,7 +1831,7 @@ impl Glue<'_> {
     }
 
     /// `world.tell(text, as:)`: everyone in the world, in a style (`.chat` is none;
-    /// the others are the base library's `base:<style>`) [M7].
+    /// the others are the base library's `base:<style>`) [M7; C11].
     pub fn world_tell(
         &self,
         m: &mut Module,
@@ -1840,26 +1840,6 @@ impl Glue<'_> {
         styles: &[String],
     ) -> Result<Function, String> {
         let (callee, sig) = self.import(m, iface, func)?;
-        let mut prefix = patina_host::value::encode(
-            &self.bundle.schemas,
-            &patina_host::schema::Ty::Ref(self.resolved.text_type.clone()),
-            &patina_host::Value::record([
-                (
-                    "key",
-                    patina_host::Value::str(self.resolved.plain_key.clone()),
-                ),
-                (
-                    "args",
-                    patina_host::Value::list([patina_host::Value::Tuple(vec![
-                        patina_host::Value::str("text"),
-                        patina_host::Value::variant("Str", patina_host::Value::str("")),
-                    ])]),
-                ),
-            ]),
-        )?;
-        prefix.pop();
-        let prefix_len = prefix.len() as i32;
-        let prefix = m.data(prefix);
         let to = self.types.param_of(iface, func, "to")?;
         let space_case = self.types.case(&to, "space")?;
         let to_flat = self.types.flat(&to)?;
@@ -1878,29 +1858,10 @@ impl Glue<'_> {
             })
             .collect();
 
+        // The text is the engine's message as it is: a key and its arguments,
+        // translated on each player's machine [C11; screens-text-1].
         let mut b = FnBuilder::new(WORLD_TELL, vec![ValTy::I32, ValTy::I32, ValTy::I32], vec![]);
-        let (ptr, len, style) = (b.param(0), b.param(1), b.param(2));
-        let size = b.bin32(BinOp::Add, l(len), i32c(prefix_len + 5));
-        let buf = b.call_fn(
-            patina_ir::runtime::ALLOC,
-            vec![l(size), i32c(1)],
-            &[ValTy::I32],
-        )[0];
-        b.emit(Inst::Copy {
-            dst: l(buf),
-            src: Operand::Data(prefix),
-            len: i32c(prefix_len),
-        });
-        let p = b.bin32(BinOp::Add, l(buf), i32c(prefix_len));
-        let len64 = b.un(UnOp::ExtendU, ValTy::I32, l(len));
-        let p = b.call_fn(VARINT_WRITE, vec![l(p), l(len64)], &[ValTy::I32])[0];
-        b.emit(Inst::Copy {
-            dst: l(p),
-            src: l(ptr),
-            len: l(len),
-        });
-        let end = b.bin32(BinOp::Add, l(p), l(len));
-        let n = b.bin32(BinOp::Sub, l(end), l(buf));
+        let (buf, n, style) = (b.param(0), b.param(1), b.param(2));
         let (has, kp, kl) = (
             b.set(ValTy::I32, Expr::Op(i32c(0))),
             b.set(ValTy::I32, Expr::Op(i32c(0))),

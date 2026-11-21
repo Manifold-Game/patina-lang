@@ -281,7 +281,8 @@ fn optional_vars_of_any_type_are_saved_and_read_back() {
         ("best", "Option(I64)"),
         ("stamp", "Option(I64)"),
         ("name", "Option(String)"),
-        ("label", "Option(String)"),
+        // Text is the engine's message, a list of its bytes [C11; screens-text-1].
+        ("label", "Option(List)"),
         ("ratio", "Option(F64)"),
         ("wait_for", "Option(F64)"),
         ("flag", "Option(Bool)"),
@@ -292,6 +293,12 @@ fn optional_vars_of_any_type_are_saved_and_read_back() {
     .collect();
     assert_eq!(kinds, want);
     let text = |s: &str| Bytes::default().text(s).done();
+    // `"hi"` as text: its message, the literal's key and no arguments.
+    let hi = String::from_utf8(patina_ir::text::head(
+        &patina_ir::text::Template::words("hi").key("game.text"),
+        0,
+    ))
+    .unwrap();
     let f64b = |x: f64| x.to_le_bytes().to_vec();
     let fresh = default_of(&decls, "keep");
     let mut want = vec![0, 0];
@@ -307,7 +314,7 @@ fn optional_vars_of_any_type_are_saved_and_read_back() {
     let mut once = some(Bytes::default().int(10).done());
     once.push(0);
     once.push(0);
-    once.extend(some(text("hi")));
+    once.extend(some(text(&hi)));
     once.extend(some(f64b(1.0)));
     once.extend(some(f64b(2.0)));
     once.extend([1, 1]);
@@ -317,7 +324,7 @@ fn optional_vars_of_any_type_are_saved_and_read_back() {
     let mut twice = some(Bytes::default().int(11).done());
     twice.push(0);
     twice.extend(some(text("again")));
-    twice.extend(some(text("hi")));
+    twice.extend(some(text(&hi)));
     twice.extend(some(f64b(2.0)));
     twice.push(0);
     twice.extend([1, 0]);

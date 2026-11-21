@@ -620,7 +620,7 @@ fn a_handler_that_waits_finishes_later() {
         w.ada
             .messages()
             .iter()
-            .filter(|m| m.text == "Rung twice")
+            .filter(|m| support::is_text(&m.text, "Rung twice"))
             .count()
     };
 

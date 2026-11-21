@@ -1532,10 +1532,15 @@ fn a_live_edit_reaches_the_next_wave() {
     // Seven goblins in wave 1 and nine in wave 2, each a life: none came twice,
     // none was lost to the edit.
     assert_eq!(waves(&mut r.server, carrier), (false, 2, 20 - 7 - 9));
-    assert_eq!(
-        titles(&r.ada),
-        ["Wave 1", "Round 2", "You held the castle!"],
-        "wave 1 was named by the code it began in; wave 2 by the new"
+    // Each title is the message of the code that told it: the wave's number is its
+    // argument, which the harness doesn't record (screens-text-1 ask E7).
+    let told = titles(&r.ada);
+    assert!(
+        told.len() == 3
+            && support::is_template(&told[0], &["Wave ", "$number"])
+            && support::is_template(&told[1], &["Round ", "$number"])
+            && support::is_text(&told[2], "You held the castle!"),
+        "wave 1 was named by the code it began in; wave 2 by the new: {told:?}"
     );
     r.server.shutdown().unwrap();
 }

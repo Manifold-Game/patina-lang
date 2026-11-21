@@ -410,9 +410,13 @@ fn the_cost_of_a_motion_in_code() {
     // D09 (25,521 and 14,475 before): built with no ledger, every part is a draft of 1:
     // the declarations list them (the engine's E1), 70 bytes, and the shape the
     // component carries marks each and gives its version, 40 more.
+    // perf/cost-items (25,631 and 14,545 before): the write-back's compare eight bytes
+    // at a time, then four (criterion 4's C04), 83 bytes, all of it core.
+    // Engine bulk-16 (25,714 and 14,628 before): bulk-16's declarations end with `item_scopes` (an item component's handler scopes, added to
+    // v16 in place), which a mod with none writes as an empty list: one byte, in the core.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (25_631, 14_545),
+        (25_715, 14_629),
         "the grapple"
     );
     let s1 = sizes(&one.core);

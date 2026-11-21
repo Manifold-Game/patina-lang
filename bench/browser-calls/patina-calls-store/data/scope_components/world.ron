@@ -1,0 +1,6 @@
+// The bench, one per world.
+ScopeComponents(
+    id: "patina-calls-store:world",
+    scope: World,
+    components: ["patina-calls-store:bench"],
+)

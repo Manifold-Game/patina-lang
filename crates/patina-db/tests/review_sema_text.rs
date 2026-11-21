@@ -21,16 +21,17 @@ fn sy5_an_escape_in_checked_text_is_the_lexer_s() {
     ) else {
         return;
     };
-    // The text's constant pieces, as the program holds them: `A`, then the int,
-    // then `{x}`; and `B{y}` whole.
+    // The text's words, as the mod's catalog holds them: `A`, then the int, then
+    // `{x}`, a brace written as a string; and `B{y}` whole (C11; screens-text-1).
     let linked = o.clean().build.linked.as_ref().expect("it links");
-    let data: Vec<String> = linked
-        .pir
-        .data
+    let catalog = linked
+        .data_files
         .iter()
-        .map(|d| String::from_utf8_lossy(d).into_owned())
-        .collect();
-    assert_eq!(data[..3], ["A", "{x}", "B{y}"], "{data:?}");
+        .find(|(p, _)| p == "locales/en/patina-text.ftl")
+        .map(|(_, t)| t.as_str())
+        .unwrap_or_default();
+    assert!(catalog.contains(" = A{ $n }{\"{\"}x{\"}\"}\n"), "{catalog}");
+    assert!(catalog.contains(" = B{\"{\"}y{\"}\"}\n"), "{catalog}");
 }
 
 #[test]

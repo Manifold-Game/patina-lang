@@ -1,0 +1,16 @@
+# The call bench's callee (bench/browser-calls/README.md): a world component that
+# offers two functions, one storing a var and one answering.
+[package]
+id = "patina-callee"
+name = "patina-callee"
+display_name = "Patina call bench: callee"
+version = "0.1.0"
+sdk = "0.2"
+side = "server-only"
+kind = "game-module"
+wasm = "patina_callee.component.wasm"
+data_format = 1
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

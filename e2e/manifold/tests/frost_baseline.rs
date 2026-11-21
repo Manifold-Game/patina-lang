@@ -119,6 +119,12 @@ fn told(client: &Client) -> Vec<String> {
     client.messages().iter().map(|m| m.text.clone()).collect()
 }
 
+/// Whether `told` is the texts `words`, in order, each the mod's message of those
+/// words [C11; screens-text-1].
+fn told_is(told: &[String], words: &[&str]) -> bool {
+    told.len() == words.len() && told.iter().zip(words).all(|(t, w)| support::is_text(t, w))
+}
+
 #[test]
 fn the_baseline_staff_end_to_end() {
     let tmp = tempfile::tempdir().unwrap();
@@ -252,10 +258,10 @@ fn the_baseline_staff_end_to_end() {
     use_staff(&mut server, &mut [&mut caster, &mut target], me, staff);
     assert_eq!(applied(&mut server, them), 1);
     assert_eq!(applied(&mut server, me), 1);
-    assert_eq!(
-        told(&caster),
-        ["The staff is still recharging."],
-        "the caster is told, and nothing else"
+    assert!(
+        told_is(&told(&caster), &["The staff is still recharging."]),
+        "the caster is told, and nothing else: {:?}",
+        told(&caster)
     );
     assert!(told(&target).is_empty(), "the target is told nothing");
     assert_eq!(
@@ -295,10 +301,13 @@ fn the_baseline_staff_end_to_end() {
         .unwrap();
     steps(&mut server, &mut caster, &mut target, 50);
     use_staff(&mut server, &mut [&mut caster, &mut target], me, staff);
-    assert_eq!(
-        told(&caster),
-        ["The staff is still recharging.", "Nothing in range."],
-        "the caster is told so"
+    assert!(
+        told_is(
+            &told(&caster),
+            &["The staff is still recharging.", "Nothing in range."]
+        ),
+        "the caster is told so: {:?}",
+        told(&caster)
     );
     assert_eq!(applied(&mut server, them), 2);
     assert_eq!(applied(&mut server, me), 2, "nobody was hastened either");

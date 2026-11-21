@@ -1,0 +1,9 @@
+// A jar (scripts/jar.pta): its contents are a component kept on its cell, which its
+// screen shows (assets/ui/screens/jar.ui.ron).
+Block(
+    name: "patina-screens-text:jar",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-screens-text:block/jar"),
+    traits: { "manifold:usable": true },
+)

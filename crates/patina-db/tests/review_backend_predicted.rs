@@ -59,10 +59,13 @@ fn asset_keys(h: &mut Scripted) {
     });
 }
 
-/// The frost staff's two asset settings (a sound and an effect) are resolved when
-/// its frames open, on either machine. (Until the second engine wave only the
-/// server answered `entity.asset-key`, and this test pinned that a predicted run
-/// never asked outside `server { }`: the frost failure of 2026-11-13.)
+/// The frost staff's two asset settings (two effects) are each made their key when
+/// code reads it, on either machine (criterion 4's C05). Its trace meets nothing
+/// here, so the run returns before it reads either: neither is asked. (Until C05
+/// every asset setting was asked when the frames opened, `[3, 5]` here; until the
+/// second engine wave only the server answered `entity.asset-key`, and this test
+/// pinned that a predicted run never asked outside `server { }`: the frost failure
+/// of 2026-11-13.)
 #[test]
 fn a_predicted_entry_resolves_its_asset_settings_on_both_machines() {
     let Some(backend) = backend() else { return };
@@ -72,12 +75,10 @@ fn a_predicted_entry_resolves_its_asset_settings_on_both_machines() {
         run.predicted("FrostStaff.press@game:cast", PRESSER, Trigger::Press)
             .unwrap_or_else(|e| panic!("server {server}: {e:?}"));
         let asked = run.host().asked("manifold:entity/entity#asset-key");
-        assert_eq!(
-            asked.iter().map(|a| a.args[2]).collect::<Vec<_>>(),
-            [Val::I32(3), Val::I32(5)],
-            "server {server}: each asset setting's id, once"
+        assert!(
+            asked.is_empty(),
+            "server {server}: no setting read, none asked: {asked:?}"
         );
-        assert!(asked.iter().all(|a| a.depth == 0), "outside any block");
         // The handler ran to its trace.
         assert_eq!(run.host().asked("manifold:entity/entity#trace").len(), 1);
     }

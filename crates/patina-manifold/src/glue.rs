@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use patina_host::HostBundle;
 use patina_host::schema::{Payload, Prim, Ty as STy};
-use patina_host::{HostBundle, Value};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::FrameLayout;
 use patina_ir::{
@@ -974,6 +974,7 @@ impl<'a> Glue<'a> {
                     self.receive_fn(m)?
                 }
                 Lowering::BlockPosition => self.position_of_block_fn(m)?,
+                Lowering::ItemName => self.item_name_fn(m)?,
                 Lowering::BlockAt => {
                     used.fail = true;
                     self.block_at_fn(m)?
@@ -1481,7 +1482,12 @@ impl<'a> Glue<'a> {
                         }
                         Lowering::StackKind => copy(out, &args[1..3], &results),
                         Lowering::StackCount => copy(out, &args[3..4], &results),
-                        Lowering::ItemName => copy(out, &args[0..2], &results),
+                        // A kind's name in each reader's language: the engine's
+                        // verbatim message of its key as an item [C11; screens-text-1].
+                        Lowering::ItemName => {
+                            needed.insert(binding);
+                            out.push(call(crate::items::ITEM_NAME, args[0..2].to_vec(), results));
+                        }
                         Lowering::HitPoint => copy(out, &args[0..3], &results),
                         Lowering::HitDistance => copy(out, &args[3..4], &results),
                         Lowering::HitEntity => copy(out, &args[4..7], &results),
@@ -1904,28 +1910,11 @@ impl<'a> Glue<'a> {
         Ok(())
     }
 
-    /// `patina.host.player.tell(peer, hi, lo, text, len)`: one chat line for one player.
+    /// `patina.host.player.tell(peer, hi, lo, text, len)`: one chat line for one player,
+    /// the text the engine's message as it is (a key and its arguments, translated
+    /// on the player's machine) [M7; C11, screens-text-1].
     fn tell(&self, m: &mut Module, iface: &str, func: &str) -> Result<Function, String> {
         let (callee, sig) = self.import(m, iface, func)?;
-        // The message's bytes before its text: a `LocalizedText` with the verbatim key
-        // and one `text` argument, encoded with an empty text and the length cut off.
-        let mut prefix = patina_host::value::encode(
-            &self.bundle.schemas,
-            &STy::Ref(self.resolved.text_type.clone()),
-            &Value::record([
-                ("key", Value::str(self.resolved.plain_key.clone())),
-                (
-                    "args",
-                    Value::list([Value::Tuple(vec![
-                        Value::str("text"),
-                        Value::variant("Str", Value::str("")),
-                    ])]),
-                ),
-            ]),
-        )?;
-        prefix.pop();
-        let prefix_len = prefix.len() as i32;
-        let prefix = m.data(prefix);
         let to = self.types.param_of(iface, func, "to")?;
         let player_case = self.types.case(&to, "player")?;
         let ret = self.types.result_of(iface, func)?;
@@ -1935,24 +1924,7 @@ impl<'a> Glue<'a> {
             vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
             vec![],
         );
-        let (hi, lo, ptr, len) = (b.param(1), b.param(2), b.param(3), b.param(4));
-        let size = b.bin32(BinOp::Add, l(len), i32c(prefix_len + 5));
-        let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(1)], &[ValTy::I32])[0];
-        b.emit(Inst::Copy {
-            dst: l(buf),
-            src: Operand::Data(prefix),
-            len: i32c(prefix_len),
-        });
-        let p = b.bin32(BinOp::Add, l(buf), i32c(prefix_len));
-        let len64 = b.un(UnOp::ExtendU, ValTy::I32, l(len));
-        let p = b.call_fn(codec::VARINT_WRITE, vec![l(p), l(len64)], &[ValTy::I32])[0];
-        b.emit(Inst::Copy {
-            dst: l(p),
-            src: l(ptr),
-            len: l(len),
-        });
-        let end = b.bin32(BinOp::Add, l(p), l(len));
-        let n = b.bin32(BinOp::Sub, l(end), l(buf));
+        let (hi, lo, buf, n) = (b.param(1), b.param(2), b.param(3), b.param(4));
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         // to: player(id), text, style: none, lifetime: none, the return area.
         let mut args = vec![i32c(player_case as i32), l(hi), l(lo), l(buf), l(n)];
@@ -3590,18 +3562,20 @@ impl<'a> Glue<'a> {
         offset: u32,
         ty: Ty,
         c: &Const,
+        text: Option<&patina_ir::text::TextForm>,
     ) -> Result<(), String> {
         use crate::start::Cell;
-        for (k, cell) in crate::start::cells(ty, c)?.into_iter().enumerate() {
+        for (k, cell) in crate::start::cells(ty, c, text)?.into_iter().enumerate() {
             let at = offset + patina_ir::frame::SLOT * k as u32;
             match cell {
                 Cell::I32(n) => b.store(MemTy::I32, l(frame), at, i32c(n)),
                 Cell::I64(n) => b.store(MemTy::I64, l(frame), at, i64c(n)),
                 Cell::F64(bits) => b.store(MemTy::F64, l(frame), at, Operand::F64(bits)),
                 Cell::Text(s) => {
-                    let d = m.data(s.as_bytes().to_vec());
+                    let n = s.len() as i32;
+                    let d = m.data(s);
                     b.store(MemTy::I32, l(frame), at, Operand::Data(d));
-                    b.store(MemTy::I32, l(frame), at + 4, i32c(s.len() as i32));
+                    b.store(MemTy::I32, l(frame), at + 4, i32c(n));
                 }
                 // A list setting's declared items, built in this run's memory as a
                 // list's rows are: each item's flat values eight bytes apart, a
@@ -3624,7 +3598,7 @@ impl<'a> Glue<'a> {
                                     b.store(MemTy::F64, l(rows), row_at, Operand::F64(*bits))
                                 }
                                 Cell::Text(s) => {
-                                    let d = m.data(s.as_bytes().to_vec());
+                                    let d = m.data(s.clone());
                                     b.store(MemTy::I32, l(rows), row_at, Operand::Data(d));
                                     row_at += patina_ir::frame::SLOT;
                                     b.store(MemTy::I32, l(rows), row_at, i32c(s.len() as i32));
@@ -4337,4 +4311,12 @@ pub fn decode_name(mod_id: &str, part: &Part) -> String {
 
 pub fn encode_name(mod_id: &str, part: &Part) -> String {
     format!("patina.part.encode.{}", part.key(mod_id))
+}
+
+impl Glue<'_> {
+    /// How the mod's text is made for each reader, as its starting values need it
+    /// (a literal's message) [C11; screens-text-1].
+    pub(crate) fn text_form(&self) -> Option<patina_ir::text::TextForm> {
+        crate::text_form_of(self.bundle, &self.resolved.plain_key, self.key_ns, None)
+    }
 }
