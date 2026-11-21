@@ -8,13 +8,16 @@ import json
 import statistics
 import sys
 
-LANGS = ["native", "rust-wasm", "patina", "luajit", "lua54", "cpython"]
+LANGS = ["native", "rust-wasm", "patina", "luajit", "luau-codegen", "luau", "lua54", "gdscript", "cpython"]
 NAMES = {
     "native": "native Rust",
     "rust-wasm": "Rust wasm guest",
     "patina": "Patina",
     "luajit": "LuaJIT 2.1",
     "lua54": "Lua 5.4",
+    "luau": "Luau",
+    "luau-codegen": "Luau --codegen",
+    "gdscript": "GDScript",
     "cpython": "CPython 3.14",
 }
 KERNELS = ["ints", "floats", "structs", "maps", "strings"]
@@ -87,7 +90,11 @@ def main():
         ("lua54", "patina"),
         ("cpython", "patina"),
         ("luajit", "patina"),
+        ("luau", "patina"),
+        ("luau-codegen", "patina"),
+        ("gdscript", "patina"),
     ]
+    cols = [(a, b) for a, b in cols if any(ratio(a, b, k) is not None for k in KERNELS)]
     print("| Kernel | " + " | ".join(f"{NAMES[a]} / {NAMES[b]}" for a, b in cols) + " |")
     print("|---|" + "---:|" * len(cols))
     for k in KERNELS:
