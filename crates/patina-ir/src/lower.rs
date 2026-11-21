@@ -2770,7 +2770,7 @@ impl Lw<'_> {
             TK::None => none_of(e.ty),
             TK::OptChain { .. } => self.expr_opt_chain(e),
             TK::EnumName(..) => self.expr_enum_name(e),
-            TK::HeldItem(c) => self.expr_held_item(*c, e.ty),
+            TK::HeldItem(..) => self.expr_held_item(e),
             TK::TraitName(x) => self.expr_trait_name(x),
             TK::Interp(parts) => self.interp(parts),
             TK::Start { .. } => self.expr_start(e),
@@ -6286,9 +6286,15 @@ impl Lw<'_> {
     }
 
     /// `me.Wand` [items-1, R12.3]: the backend's function for the item answers its
-    /// `Wand?`, whether the player holds one first, then its synced vars.
-    fn expr_held_item(&mut self, component: u16, ty: Ty) -> Vec<Operand> {
-        let results: Vec<_> = flat(ty).into_iter().map(|t| self.temp(t)).collect();
+    /// `Wand?`, whether the player holds one first, then its synced vars. Out of line:
+    /// [`Self::expr`] recurses through every nested expression, and its frame is the
+    /// depth limit's (review_depth).
+    #[inline(never)]
+    fn expr_held_item(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::HeldItem(component) = e.kind else {
+            unreachable!("`expr_held_item` lowers its own kind")
+        };
+        let results: Vec<_> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
         self.emit(Inst::Call {
             callee: Callee::Func(held_item_name(component as usize)),
             args: vec![],
