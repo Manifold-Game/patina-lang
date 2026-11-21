@@ -575,14 +575,19 @@ impl HostPrelude {
 
     /// What a `pub fn` of a `pub` component may take and give in a call from
     /// another mod [X4; rung 13]: what crosses, a player, an asset by its key, and
-    /// a unique amount, which the callee holds from then on.
+    /// a unique amount or item stack, which the callee holds from then on (unique
+    /// values pass across such calls freely, X4; the stack built in ladder-on-base,
+    /// C1).
     ///
     /// Structs, cases and optionals holding assets and players travel too, as an
     /// event carries them (`until: .released(@game:grapple)`) [K2g; base-lib-4].
     /// A list or a map of what crosses travels too, in a call to a `pub fn`, which an
     /// event's raise doesn't carry yet [crossmod-1 V].
     pub fn travels(&self, ty: Ty) -> bool {
-        self.crosses(ty) || self.carries(ty) || matches!(ty, Ty::Amount(_))
+        self.crosses(ty)
+            || self.carries(ty)
+            || matches!(ty, Ty::Amount(_))
+            || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Stack)
     }
 
     /// Why another mod can't call `f`, a `pub fn` of a `pub` component, if it
