@@ -5709,11 +5709,7 @@ impl Cx<'_> {
             MemberOf::Place => self.vec_member(receiver, n, range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
             MemberOf::EntityComponent(ci) => remote_of(receiver, ci, range),
-            MemberOf::HeldItem(ci) => Expr {
-                kind: ExprKind::HeldItem(ci),
-                ty: Ty::opt(held_view(&self.cx.components[ci as usize])),
-                range,
-            },
+            MemberOf::HeldItem(ci) => self.held_item_expr(ci, range),
             MemberOf::Amount => self.amount_op(receiver, n, call, range, how),
             MemberOf::EnumName => enum_name_of(receiver, range),
             MemberOf::Query => self.query(n, call.unwrap_or(&[]), range),
@@ -6748,6 +6744,17 @@ impl Cx<'_> {
     /// player's machine shows them, which only client code reads, on `me` alone
     /// (P0883) [items-1, R12.3].
     #[inline(never)]
+    /// `me.Wand`'s expression [items-1, R12.3]. Out of line: the member dispatch is
+    /// on the stack at every level of a nested call (review_depth).
+    #[inline(never)]
+    fn held_item_expr(&self, ci: u16, range: TextRange) -> Expr {
+        Expr {
+            kind: ExprKind::HeldItem(ci),
+            ty: Ty::opt(held_view(&self.cx.components[ci as usize])),
+            range,
+        }
+    }
+
     fn held_member(&mut self, receiver: &Expr, ci: usize, n: &SyntaxToken) -> MemberOf {
         let on_me = matches!(&receiver.kind, ExprKind::HostCall { binding, .. }
             if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref()) == Some("guest:me"));
@@ -10692,16 +10699,10 @@ impl Cx<'_> {
         how: How,
     ) -> Expr {
         // `item.Glowing?.glow()` in an item's code: a trait function on the run's
-        // own stack [items-1, R12.5].
-        if let AK::Field {
-            base: Some(stack),
-            name: Some(tr),
-        } = base.kind()
-            && self.component.is_item()
-            && matches!(stack.kind(), AK::Name(s) if s.text == "item")
-            && let Some(t) = self.cx.prelude.traits.iter().position(|x| x.name == tr.text)
-        {
-            return self.item_trait_call(stack, t as u16, name, args, range, how);
+        // own stack [items-1, R12.5]. Told apart out of line: this frame is on the
+        // stack while `base` and the call are checked (review_depth).
+        if self.on_item_trait(base) {
+            return self.item_trait_call(base, name, args, range, how);
         }
         let value = self.expr(base, None);
         let inner = match value.ty {
@@ -10763,13 +10764,23 @@ impl Cx<'_> {
     #[inline(never)]
     fn item_trait_call(
         &mut self,
-        stack: ast::Expr<'_>,
-        t: u16,
+        base: ast::Expr<'_>,
         name: &SyntaxToken,
         args: &[ast::Arg<'_>],
         range: TextRange,
         how: How,
     ) -> Expr {
+        let AK::Field {
+            base: Some(stack),
+            name: Some(tr),
+        } = base.kind()
+        else {
+            unreachable!("told apart by `on_item_trait`")
+        };
+        let Some(t) = self.cx.prelude.traits.iter().position(|x| x.name == tr.text) else {
+            unreachable!("told apart by `on_item_trait`")
+        };
+        let t = t as u16;
         if self.component.offers.iter().any(|(o, _)| *o == t) {
             return self.component_call(self.comp_index, name, Some(args), range, how);
         }
@@ -10792,6 +10803,23 @@ impl Cx<'_> {
             return error_expr(range);
         }
         self.trait_call(receiver, t, mi, Some(args), range, how)
+    }
+
+    /// Whether `base` of a `?.` call is `item.<Trait>` in an item's code
+    /// ([`Self::item_trait_call`]).
+    #[inline(never)]
+    fn on_item_trait(&self, base: ast::Expr<'_>) -> bool {
+        if let AK::Field {
+            base: Some(stack),
+            name: Some(tr),
+        } = base.kind()
+        {
+            self.component.is_item()
+                && matches!(stack.kind(), AK::Name(s) if s.text == "item")
+                && self.cx.prelude.traits.iter().any(|x| x.name == tr.text)
+        } else {
+            false
+        }
     }
 
     /// The value a member is read from or called on.
