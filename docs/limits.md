@@ -219,6 +219,13 @@ Limits are for each mod, each tick:
   fails the run at the line. Not built: one whose offering mod is no longer loaded
   still reads as kept, and a call on it fails at the call ("the thing is gone, or no
   longer offers it").
+- A mod's own function taking a trait that structs offer has a copy for each struct
+  type its calls give it (`Board.add#Square`), whose trait calls go straight to that
+  struct's functions. A function that waits, a call on another entity and a trait
+  value whose struct isn't known where it is passed (a field's) use the function
+  itself, which finds the struct by its name and decodes it from its bytes. A function
+  with more than one trait parameter has a copy only for a call that gives a struct for
+  each.
 - A `sync var` that names an entity (or a thing, or a list of them) is sent to
   players' machines, and each reads it as its own entity, `none` when it has none
   (the engine's E1).

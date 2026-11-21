@@ -98,7 +98,8 @@ delegation") aren't in the 91.
   (dec:1350-1355). FL C17, C19. A thing in a `var` and a list of things are built
   (lang-core-2 `09b0812`, batch D). lang-core-4: a thing as a struct's field or a map's
   value (I3), and the mod's own functions taking a trait that structs offer, called
-  with any struct offering it (I4); which traits are things is PROVISIONAL.
+  with any struct offering it (I4), a copy per struct type (generics per type); which
+  traits are things is PROVISIONAL.
 - [ ] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
   dec:214-215, 1726-1728). lim:220-221.
 - [x] A `Moment` in text and as a setting (A8, dec:476-479). lang-core-3 (I9): UTC date

@@ -1545,9 +1545,14 @@ How creatures-1 built these [built 2026-11-20; each call below decided by the ow
 - Generics go as far as traits need, and no further in this compiler: a parameter whose
   type is a trait (`motion: Motion`) takes any struct offering it, and the call is made
   for the struct's type (the host's `entity.motion.start` gets the struct's name and its
-  value as bytes; each struct offering `Motion` gets its own step entry). Only the
-  host's functions take one yet; a mod's own generic functions, and a trait as a field's
-  type, come with the freeze spell [decided under the owner's delegation, 2026-11-11]. A
+  value as bytes; each struct offering `Motion` gets its own step entry) [decided under
+  the owner's delegation, 2026-11-11]. A mod's own function taking one has a copy for
+  each struct type it is called with (`Board.add#Square`), and a trait call in a copy
+  goes straight to the struct's function, keeping the promise above. A trait value
+  whose struct isn't known where it is passed (a field's) calls the function itself,
+  which finds the struct by its name [per-type copies decided by the owner, 2026-11-20;
+  built 2026-11-20, lang-core-4 and generics per type]. A struct's field of a trait
+  that a struct offers holds any struct offering it (built 2026-11-20, lang-core-4). A
   trait as a `var`'s or a list's type, a thing kept, is built (below; 2026-11-19).
 - `extend Motions { fn … }` adds functions to a type of the host's (or a struct) within
   a mod: inside, the value is `self` and the type's functions are called bare
