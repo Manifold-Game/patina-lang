@@ -515,6 +515,9 @@ pub struct Db {
     assets: Assets,
     /// The platform nodes the mod's own operations use (`[permissions] uses`).
     uses: Vec<String>,
+    /// The mod's `mod.toml` as written, for the fix that adds a permission to it
+    /// (P0445); none when the build has no such file.
+    manifest: Option<String>,
     /// Scripts by path relative to the mod root (`scripts/counter.pta`).
     files: BTreeMap<String, String>,
     /// Screen and HUD files by path (`assets/ui/hud/counter.ui.ron`).
@@ -584,6 +587,7 @@ impl Db {
             prelude,
             assets: Assets::default(),
             uses: Vec::new(),
+            manifest: None,
             backend,
             files: BTreeMap::new(),
             screens: BTreeMap::new(),
@@ -738,6 +742,13 @@ impl Db {
     /// uses`), declared with the mod.
     pub fn set_uses(&mut self, uses: Vec<String>) {
         self.uses = uses;
+    }
+
+    /// The mod's `mod.toml` as written. A build that has it holds the mod's calls
+    /// against its `[permissions] uses` (P0445), and the quick fix edits it; give its
+    /// `uses` with [`Db::set_uses`] too.
+    pub fn set_manifest(&mut self, manifest: Option<String>) {
+        self.manifest = manifest;
     }
 
     pub fn set_screen(&mut self, path: &str, text: String) {
@@ -985,6 +996,8 @@ impl Db {
                     origin: None,
                 }))
                 .collect();
+            // A struct's field may name a conserved amount [A6; lang-core-4].
+            prelude.amount_names = amounts.clone();
             for (file, d) in patina_sema::prelude::declare_types_from(&mut prelude, &trees) {
                 diagnostics.push(d.in_file(&file));
             }
@@ -1742,6 +1755,24 @@ impl Db {
             ));
         }
 
+        // What the mod's calls need of the platform, against what its `mod.toml`
+        // asks for in `uses` [FL C09]: in a build that read one (a mod folder's, the
+        // language server's). With none there is nothing to hold the calls against.
+        if let Some(manifest) = self.manifest.as_deref() {
+            let ins: Vec<patina_sema::permissions::BodyIn<'_>> = bodies
+                .iter()
+                .map(|(_, _, body, file)| patina_sema::permissions::BodyIn { body, file })
+                .collect();
+            diagnostics.extend(patina_sema::permissions::check(
+                &prelude,
+                &ins,
+                &patina_sema::permissions::Asked {
+                    uses: &self.uses,
+                    manifest: Some(manifest),
+                    block_state: patina_manifold::blocks::BUILD_STATE,
+                },
+            ));
+        }
         // Minting a dependency's amount takes its owner's grant, which the mod asks
         // for in its `uses` [E7; rung 13]. The grant itself is the owner's data,
         // which the engine checks at load and at the mint.
@@ -1823,15 +1854,19 @@ impl Db {
         // [X3, E7]. Everywhere else a thing is as narrow as it was.
         {
             use patina_sema::thir::{ExprKind, Node, QueryOf};
-            let thing = |t: patina_sema::Ty| match t {
-                patina_sema::Ty::Thing(_) => true,
-                patina_sema::Ty::Opt(i) => matches!(*i, patina_sema::Ty::Thing(_)),
-                _ => false,
-            };
+            // A thing, or a value holding one: in a list, a map's value or a struct's
+            // field [C19; lang-core-2, lang-core-4].
+            fn thing(t: patina_sema::Ty) -> bool {
+                match t {
+                    patina_sema::Ty::Thing(_) => true,
+                    patina_sema::Ty::Opt(i) | patina_sema::Ty::List(i) => thing(*i),
+                    patina_sema::Ty::Map(kv) => thing(kv.1),
+                    patina_sema::Ty::Struct(s) => s.fields.iter().any(|(_, f)| thing(*f)),
+                    _ => false,
+                }
+            }
             // A thing in a list kept across a wait, or in a component's var, is
             // kept past the tick too [C19; lang-core-2].
-            let thing =
-                |t: patina_sema::Ty| thing(t) || matches!(t, patina_sema::Ty::List(i) if thing(*i));
             let kept = bodies.iter().any(|(ci, which, body, _)| {
                 matches!(which, BodyRef::Fn(fi) if components[*ci].fns[*fi].waits)
                     && body.locals.iter().any(|l| thing(l.ty))

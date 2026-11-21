@@ -383,6 +383,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         // What a mod's build adds: none of the host's own.
         module: _,
         deps: _,
+        amount_names: _,
         origins: _,
         publics: _,
         clashes: _,
@@ -419,6 +420,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         server_assets: _,
         module,
         deps,
+        amount_names,
         origins,
         publics,
         clashes,
@@ -438,6 +440,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
     s.what(&(
         module,
         deps,
+        amount_names,
         origins,
         publics,
         clashes,

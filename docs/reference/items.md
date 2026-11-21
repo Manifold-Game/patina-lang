@@ -20,7 +20,7 @@ name is Capitalized, and the mod's items make one namespace across its files.
 ([Mods and dependencies](mods.md)).
 
 **Not built yet:** `import`, type aliases (`type Critter = Entity with Health`),
-`unique struct`, `item Name { … }` (an item kind's behaviour), `deprecated("…")`,
+`item Name { … }` (an item kind's behaviour), `deprecated("…")`,
 functions and constants outside a component, and `if mod name { … }`. They are decided
 and parse in no file today.
 

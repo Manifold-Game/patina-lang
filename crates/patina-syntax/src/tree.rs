@@ -66,6 +66,13 @@ pub enum SyntaxKind {
     Punct,
     /// A character the lexer does not know, or an unterminated string.
     ErrorToken,
+    /// Text of a [`SyntaxKind::Text`] literal around its interpolations, as written:
+    /// `"Bought ` and `."` in `"Bought {count}."` [FL C33].
+    TextPiece,
+    /// The `{` that opens an interpolation in text.
+    InterpOpen,
+    /// The `}` that closes an interpolation in text.
+    InterpClose,
 
     // ---- nodes ----
     SourceFile,
@@ -155,6 +162,10 @@ pub enum SyntaxKind {
     WithClause,
     /// `fails AmountError` after a function's result [A1].
     FailsClause,
+    /// `needs "item.give"` or `needs "entity.others" when owner` on a host function:
+    /// the permission node a mod lists in its `[permissions] uses` for the call, and
+    /// the parameter whose argument, when given, is what needs it [FL C09].
+    NeedsClause,
     /// `try expr`: pass a failure up unchanged [A1].
     TryExpr,
     /// `match x { … }` [O1].
@@ -217,6 +228,13 @@ pub enum SyntaxKind {
     /// `request sell` in `on request sell(…)`: a request from a player's screen or
     /// client code [A7].
     RequestRef,
+    /// Text with `{…}` in it, where a value stands: its [`SyntaxKind::TextPiece`]s and
+    /// an [`SyntaxKind::Interp`] for each `{…}`, so the code inside is in the tree as
+    /// any code is [C11; FL C33]. Text with no `{…}` is a [`SyntaxKind::Str`] token
+    /// in a [`SyntaxKind::Literal`].
+    Text,
+    /// One `{…}` of a [`SyntaxKind::Text`]: the braces and the expression between.
+    Interp,
     /// Something the parser could not read; its tokens are kept.
     Error,
 }
@@ -251,6 +269,7 @@ impl SyntaxKind {
                 | SyntaxKind::ClosureExpr
                 | SyntaxKind::IndexExpr
                 | SyntaxKind::MapExpr
+                | SyntaxKind::Text
         )
     }
 
@@ -658,6 +677,19 @@ impl Builder {
     pub fn token(&mut self, token: SyntaxToken) {
         let open = self.stack.last_mut().expect("an open node");
         open.children.push(SyntaxElement::Token(token));
+    }
+
+    /// A child built by another parse (an interpolation's code, read where it
+    /// stands), put in the open node as it is, with the levels it nests.
+    pub fn element(&mut self, element: SyntaxElement) {
+        let open = self.stack.last_mut().expect("an open node");
+        if let SyntaxElement::Node(n) = &element {
+            let height = n.nesting_depth();
+            if height > 0 {
+                open.heights.push((open.children.len(), height));
+            }
+        }
+        open.children.push(element);
     }
 
     pub fn finish(&mut self, at: u32) {

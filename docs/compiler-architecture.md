@@ -116,6 +116,12 @@ children by kind.
   structure). The lexer keeps every newline as trivia; the parser decides where one ends
   a statement, using the same continuation rules the draft lexer implements. Keeping the
   decision in the parser, not the lexer, is what makes the tree lossless.
+- **Code in text is in the tree.** A text literal with `{…}` in it, where a value
+  stands, is a `Text` node: its text as written (`TextPiece` tokens) and an `Interp` node
+  for each `{…}`, whose code the parser reads where it stands, counting nesting on from
+  the text (FL C33). Hover, definition and completion inside text read the tree as they
+  do anywhere else; the checker types each `{…}` from it. Text with no `{…}` is one `Str`
+  token, and the formatter prints any literal as written.
 - **Whole-file reparse.** Patina files are small, so a save reparses the file (well
   under a millisecond). Incremental reparsing of edited ranges (red-green trees, as
   rust-analyzer does) was weighed: it saves microseconds on files this size and costs a
@@ -167,6 +173,27 @@ text bound to a local above the statement being typed (code being typed rarely p
 4.2 ms on the questbook); a definition outside the mod opens the host's prelude, written
 read-only once, or the dependency's own files; data and screen files hover and go to the
 scripts' declarations they name.
+
+**Completion in data files** (Q2; criterion 5). A data file being typed rarely reads as
+RON, and the checker's reader (`patina_sema::data::read`) rightly refuses it, so
+completion doesn't parse the file. It reads only the text *before the cursor*, with a
+tolerant scanner that keeps strings, comments and brackets apart and needs nothing to
+close, into the path from the file's top to the cursor: each record still open, with the
+struct it names (`Collect(`) or none, the fields it has written, and the label being
+filled (`count:`); each list still open. That path is walked from the kind's root struct,
+as hover walks a whole file, to what the cursor stands in:
+
+- in a record, where a field's name goes (after `(` or `,`): the struct's fields not
+  written yet, each with its type;
+- where a value goes (after `label:`, in a list, at the top): by the type wanted. A
+  struct: its name, to open with `(`; a trait: the structs of the mod and its dependencies
+  that offer it, as the checker accepts; an enum: its cases; an asset: the catalog's keys
+  of its kind (inside the string's quotes too); a `bool`: `true` and `false`; an optional:
+  what its value takes, and `None` and `Some`.
+
+It costs one scan of the text before the cursor and the analysis the server already holds
+(the kinds, the structs, the catalog): no check or build runs. It stays within the
+language server. Screens (`.ui.ron`) are a grammar of their own, and are not completed.
 
 **Salsa or our own.** Salsa (rust-analyzer's and ty's query engine, which runs in the
 browser in ty's playground) was weighed against a small database of our own. The design

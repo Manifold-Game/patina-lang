@@ -101,6 +101,19 @@ pub struct HostMember {
     /// Said by the backend; false until then, so a member no host describes is the
     /// server's [P6; rung 14].
     pub client: bool,
+    /// The permission node a mod lists in its `[permissions] uses` for this call:
+    /// `needs "item.give"` in the prelude [FL C09].
+    pub needs: Option<HostNeeds>,
+}
+
+/// What a host function needs of the mod that calls it [FL C09].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostNeeds {
+    /// The permission node: `item.give`.
+    pub node: String,
+    /// The parameter whose argument, when given, is what needs the node (`when
+    /// owner` of `World.spawn`): a call that leaves it out needs nothing.
+    pub when: Option<usize>,
 }
 
 /// A `host event`: what a component's `on` handler hears.
@@ -214,6 +227,10 @@ pub struct HostPrelude {
     /// it is about (`world`, `me`, …): where a screen's close is heard
     /// [C5; items-screens-1].
     pub screens: Vec<(String, String)>,
+    /// The mod's conserved amount types and its dependencies', by name, in the
+    /// order a `Ty::Amount` numbers them: a struct's field may be one
+    /// [A6; lang-core-4]. Empty for a host's prelude alone.
+    pub amount_names: Vec<String>,
     /// The mods it lists as dependencies, by id [X1]. A mod not among them is
     /// unknown here.
     pub deps: Vec<String>,
@@ -810,6 +827,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
                 reads: false,
                 pending: false,
                 client: false,
+                needs: None,
             });
             continue;
         }
@@ -844,6 +862,26 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             result = Ty::Unit;
         }
         let fails = item.fails().map(|t| ty_of(Some(t), &mut diags));
+        let needs = item.needs().and_then(|(node, when)| {
+            let when = match when {
+                None => None,
+                Some(w) => match params.iter().position(|p| p.name == w.text) {
+                    Some(i) => Some(i),
+                    None => {
+                        diags.push(Diagnostic::error(
+                            "P0823",
+                            w.range,
+                            format!(
+                                "`needs … when {}` names no parameter of this host function",
+                                w.text
+                            ),
+                        ));
+                        return None;
+                    }
+                },
+            };
+            Some(HostNeeds { node, when })
+        });
         p.members.push(HostMember {
             receiver: receiver_ty,
             name: name.text.clone(),
@@ -862,6 +900,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             reads: false,
             pending: false,
             client: false,
+            needs,
         });
     }
     // Everything declared so far is the host's own: a mod's types come after.
@@ -1102,6 +1141,22 @@ pub fn declare_types_from(
         Payload(&'a str, ast::EnumItem<'a>),
     }
     let mut pending: Vec<Pending<'_>> = Vec::new();
+    // The traits some struct offers, the mod's or its dependencies': a field of one is
+    // any struct offering it (a data record's); a field of any other trait is a thing
+    // found in the world, which components and blocks offer [X3; lang-core-4, PROVISIONAL].
+    let mut struct_offered: std::collections::BTreeSet<String> = prelude
+        .structs
+        .iter()
+        .flat_map(|s| s.traits.iter())
+        .filter_map(|t| prelude.traits.get(*t as usize).map(|t| t.name.clone()))
+        .collect();
+    for (_, tree) in files {
+        if let Some(sf) = ast::SourceFile::cast(tree) {
+            for s in sf.structs() {
+                struct_offered.extend(s.traits().iter().map(|t| t.text.clone()));
+            }
+        }
+    }
     for (file, tree) in files {
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
@@ -1121,14 +1176,18 @@ pub fn declare_types_from(
     }
     // A struct's field may also be a list, a trait (any struct offering it, from
     // data) or a `ref` (a record's id); a field naming a type not yet known waits.
-    fn resolve_field(p: &HostPrelude, t: Option<ast::TypeRef<'_>>) -> Option<(Ty, Option<String>)> {
+    fn resolve_field(
+        p: &HostPrelude,
+        offered: &std::collections::BTreeSet<String>,
+        t: Option<ast::TypeRef<'_>>,
+    ) -> Option<(Ty, Option<String>)> {
         let t = t?;
         let wrap = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
         // A map whose keys a map takes and whose values hold nothing unique
         // [A5; lang-core-2].
         if t.is_map() {
-            let (key, _) = resolve_field(p, t.item())?;
-            let (value, r) = resolve_field(p, t.map_value())?;
+            let (key, _) = resolve_field(p, offered, t.item())?;
+            let (value, r) = resolve_field(p, offered, t.map_value())?;
             let key_ok = matches!(key, Ty::Int | Ty::Str | Ty::Player | Ty::Enum(_))
                 || matches!(key, Ty::Host(h) if h.repr == crate::ty::Repr::Placed);
             if !key_ok || value.is_unique() {
@@ -1137,7 +1196,7 @@ pub fn declare_types_from(
             return Some((wrap(Ty::map(key, value)), r));
         }
         if t.is_list() {
-            let (inner, r) = resolve_field(p, t.item())?;
+            let (inner, r) = resolve_field(p, offered, t.item())?;
             if matches!(inner, Ty::List(_) | Ty::Opt(_)) {
                 return None;
             }
@@ -1147,7 +1206,16 @@ pub fn declare_types_from(
         if t.is_ref() {
             return Some((wrap(Ty::Str), Some(n.text.clone())));
         }
+        // A conserved amount (`price: Coins`): a struct holding one is unique
+        // [A6; lang-core-4].
+        if p.ty(&n.text).is_none()
+            && let Some(i) = p.amount_names.iter().position(|a| *a == n.text)
+        {
+            return Some((wrap(Ty::Amount(i as u16)), None));
+        }
         match p.ty(&n.text)? {
+            // A thing found in the world, kept by its lasting form [lang-core-4].
+            Ty::Trait(i) if !offered.contains(&n.text) => Some((wrap(Ty::Thing(i)), None)),
             Ty::Trait(i) if !t.optional() => Some((Ty::Trait(i), None)),
             Ty::Trait(_) => None,
             ty => Some((wrap(ty), None)),
@@ -1261,7 +1329,7 @@ pub fn declare_types_from(
                             found.push(twice(fname, &owner));
                             continue;
                         }
-                        match resolve_field(prelude, f.ty()) {
+                        match resolve_field(prelude, &struct_offered, f.ty()) {
                             Some((ty, r)) => {
                                 let default = f.default().and_then(|d| {
                                     field_default(d, &fname.text, ty, prelude, &mut found)
@@ -1283,6 +1351,7 @@ pub fn declare_types_from(
                             let ty = Ty::strukt(StructTy {
                                 name: n.text.clone(),
                                 fields,
+                                unique: s.is_unique(),
                             });
                             prelude.structs.push(StructSig {
                                 name: n.text.clone(),

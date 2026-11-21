@@ -1,0 +1,10 @@
+// Test-only: a block whose timer is counted in ticks (blocks-1b; scripts/tally.pta).
+Block(
+    name: "patina-crops:tally",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-crops:block/ticker"),
+    properties: [
+        (name: "count", kind: Int(min: 0, max: 15), default: 0),
+    ],
+)

@@ -212,6 +212,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Amount.put`, `take`, `value_of` | An amount kept in a var, or a map entry holding one: `self.coins.merge(x)`, `.split(n)`, `.value` [O7]. |
 | `Amount.held_kind`, `lift` | `inventory.take(slot)`, `carrier.take()`, a `given` stack [A6, H6]. |
 | `Amount.mint_stack` | `ItemStack.mint(kind, count:, reason:)`. |
+| `Amount.roll_loot` | `for stack in Loot.roll(@table)`, each stack read with `held_kind` and `held_value` [B7; blocks-1b]. |
 | `Amount.place` | `inventory.give(stack)`, `container.put`, `put_or_drop`, `world.drop`. |
 | `Block.default_value` | `world.set_block(at, to: @…)` [B6]. |
 | `Block.prop`, `prop_slot`, `with_prop` | Reading and writing a block's properties: `block.lit`, `block.lit = true` [B1]. |
@@ -248,6 +249,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Screen.open`, `open_for`, `open_local`, `close`, `close_local`, `is_open` | `player.open_screen(@s, on:)`, `team.open_screen`, `world.open_screen` (`open_for`), `me.open_screen` and `me.close_screen` in client code (`open_local`, `close_local`), `close_screen`, `has_screen_open` [C5; items-screens-1]. |
 | `Team.members` | `entity.players` on a team's entity [M6]. |
 | `World.block_at`, `set_block`, `break_block`, `can_edit`, `count_near` | `world.block_at`, `is_empty`, `set_block`, `break_block`, `can_edit`, `block.near` [B6]. |
+| `World.component_at`, `set_component` | A block's `needs`: the component's record on the cell, read when a run starts and written back when it changed [B3; blocks-1b]. |
 | `World.now`, `tick`, `tick_rate`, `sun`, `random` | `now()`, `wait`, `on every`, `world.clock`, `random` [A8, T5]. |
 | `World.player_by_id`, `player_by_peer`, `player_of` | A player kept across a `wait`, or handed by an event (feature `player_lookup`). |
 | `World.players`, `scope_carrier` | `world.players.count`, `zone.only_team`, `world.carrier`. |
@@ -283,23 +285,25 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Reaction.cooldown_ready`, `start_cooldown` | left out | The `_of` forms, which name the entity. |
 | `Brain.hold_look` | left out | `entity.look_at` turns a creature's head; a task's look is let go when the task ends (dec:1121-1123). A look held past every task is the brain's data, not a script's (creatures-1). |
 | `Brain.pause_path` | left out | A script follows a path through `mover`. A brain's own path is the brain's: a script changes what it wants (a memory, a style), never pauses it (dec:1148-1149; creatures-1). |
-| `Amount.roll_loot` | waits | `Loot.roll` (B7): a loot table's stacks held in the run, seeded by the world, the table, the site and the tick. blocks-1's engine ask E2, in the engine since bulk-11; the compiler doesn't bind it yet. |
 | `Amount.read` | left out | An amount is read where it is kept (a var's `.value`, a held one's); an amount in a block's cell isn't decided. PROVISIONAL, reach-1. |
 | `Block.pause_timer`, `resume_timer` | left out | A block's timers run while its chunk is loaded and are the engine's (B4, dec:962-963, 893-896); no decision pauses one from a script. PROVISIONAL, reach-1. |
 | `Block.sim_clock` | left out | Time away reaches block code as `on catch_up(missed:, away:)` (B5). PROVISIONAL, reach-1. |
 | `Client.stop_cue` | waits | Stopping a cue client code played (P6): items-screens-1 plays a cue on this machine and keeps no cue to stop; no decided form names one. |
 | `Data.entry` | left out | Code reads a kind's files with `data.all(Chapter)` (dec:1795-1796); no decision reads one by key. PROVISIONAL, reach-1. |
+| `Entity.input_held`, `input_value` | waits | `entity.input.held(…)` and `.value(…)` (P1): an action's state on a player's body this tick; in the engine since bulk-12 (items-screens-1's ask E3, `entity_input`), not bound yet. |
 | `Entity.motion` | left out | No decision reads which motion runs: `on entity.motion.ended(why:)` says when one ends, and the engine answers a kind's key, which no Patina value is. PROVISIONAL, reach-1. |
 | `Entity.play_effect`, `stop_effect` | left out | No decision plays a particle cue from server code: client code plays local effects (P6, dec:1292-1293), and `host.json`'s assets have no particle kind, so a script couldn't name one checked. PROVISIONAL, reach-1. |
 | `Player.allied` | left out | Which teams are allied is the team kinds' data; no decision asks it of a script. PROVISIONAL, reach-1. |
-| `Player.teams` | waits | `player.teams(Party)` (M6): engine ask reach-1 E2, a player's teams of one kind. |
+| `Player.teams` | waits | `player.teams(Party)` (M6): the player's teams of one kind are `Player.teams_of_kind` since bulk-12 (reach-1's ask E2); neither is bound yet. |
+| `Player.teams_of_kind` | waits | `player.teams(Party)` (M6): a player's teams of one kind, through the run's own joins and leaves; in the engine since bulk-12 (reach-1's ask E2), not bound yet. |
 | `Reaction.has_tag`, `set_tag` | waits | Predicted code may change tags on its own body (P3, dec:1261-1262), but no decision spells setting a tag; `entity.has_tag` reads one through `Entity.has_tag`. |
-| `Team.create`, `join`, `leave`, `disband` | waits | Changing teams from a team kind's code (M6, dec:384-394): engine ask reach-1 E1, a run reading its own team changes back. |
+| `Team.create`, `join`, `leave`, `disband` | waits | Changing teams from a team kind's code (M6, dec:384-394): the engine reads a run's own team changes back since bulk-12 (reach-1's ask E1, `team_drafts_read_back`); the compiler doesn't bind them yet. |
+| `World.fill` | waits | `wait world.fill(area, with:)` (B6): a box filled over ticks, a task waiting on its job (`World.fill_done`); in the engine since bulk-12 (blocks-1's ask E1, `world_fill`); the compiler's half isn't built (batch J's report). |
 | `World.info`, `send_entity`, `send_player`, `open`, `reopen`, `close`, `of_kind` | waits | Worlds opened at runtime and reached through `experience.worlds(kind)` (O8, dec:109-113): experience components aren't built. |
-| `World.component_at`, `set_component`, `remove_component` | waits | A block's `needs` of an engine block component on its cell (B3, P0456): its record read and drafted with the run's block edits. blocks-1's engine ask E3(b), in the engine since bulk-11; the compiler doesn't bind them yet. |
 | `World.downtime` | left out | How long the server was off is `now()` against a kept `Moment` (dec:477-485); code that was away is handed `away:` in `on catch_up`. PROVISIONAL, reach-1. |
 | `World.seed` | left out | Randomness is `random`, seeded by the engine (dec:962-963); predicted code never sees the terrain seed (dec:1359-1360). |
 | `World.set_time_of_day` | left out | The time of day is read (`world.clock.now`, `on dawn`; A8, dec:841-843); no decision sets it from a script, and `/time` is the admin's. PROVISIONAL, reach-1. |
+| `World.remove_component` | left out | A needed component's record goes with its block (the engine removes it on a break); no decision removes one from a script while the block stands (blocks-1b). |
 | `World.surface_at` | left out | In a brush, `world.surface_at` reads the stroke's own area (rung 16), never the live world; no decision reads the surface from server code. PROVISIONAL, reach-1. |
 
 ### Events
@@ -319,6 +323,12 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `World.player_changed_realm` | left out | `on player_entered_realm` is the same move, with the player's lasting id. |
 | `World.edit_refused` | left out | An edit is checked in its run (`set_block` fails `EditError`, `can_edit`); this event says the engine let one through that it then refused, an engine defect (its own words). |
 | `World.overflow` | left out | Records dropped past a handler inbox's limit: the engine's to report, not a script's to hear. PROVISIONAL, reach-1. |
+
+### Resources
+
+| Resource | Status | Why |
+|---|---|---|
+| `action_catalog`, `action_states` | waits | A Local action's state in client code (P6): items-screens-1's ask E2, in the engine since bulk-12 (`action_states`); client code doesn't read them yet. |
 
 ## Checking the corpus against the host
 

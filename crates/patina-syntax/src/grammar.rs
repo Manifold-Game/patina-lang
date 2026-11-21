@@ -44,9 +44,8 @@ pub fn parse_expr(src: &str) -> Parse {
     parse_expr_at(src, 0, 0)
 }
 
-/// Parse one expression: the inside of a `{…}` in text, as
-/// [`ast::string_parts`](crate::ast::string_parts) hands it out. The tree's root holds
-/// the expression.
+/// Parse one expression: the inside of a `{…}` in text, which the tree parser puts in
+/// a [`K::Interp`] node where the text stands. The tree's root holds the expression.
 ///
 /// - `offset` is where `src` starts in its file, so every range in the tree and in the
 ///   errors is the file's.
@@ -70,6 +69,19 @@ pub fn parse_expr_at(src: &str, offset: u32, depth: usize) -> Parse {
         tree,
         errors: p.errors,
     }
+}
+
+/// Whether a text literal holds a `{…}`: an unescaped `{` and the `}` that closes it.
+fn interpolates(text: &str) -> bool {
+    struct Seen(bool);
+    impl Sink for Seen {
+        fn interpolation(&mut self, _open: usize, _close: usize) {
+            self.0 = true;
+        }
+    }
+    let mut seen = Seen(false);
+    scan(text, &mut seen);
+    seen.0
 }
 
 /// Binary operators by binding power (higher binds tighter) [grammar, Expressions].
@@ -244,6 +256,60 @@ impl Parser {
             self.builder.token(t);
             self.emitted += 1;
         }
+    }
+
+    /// Text with `{…}` in it, where a value stands [C11; FL C33]: a
+    /// [`K::Text`] node of the text as written ([`K::TextPiece`]s) and an [`K::Interp`]
+    /// for each `{…}`, whose code is read as [`parse_expr_at`] reads a piece (from its
+    /// offset in the file, nesting on from the text, its errors the file's) and put in
+    /// the tree where it stands. Every byte of the literal is in one token, so the tree
+    /// still prints back to the file.
+    fn text_literal(&mut self) {
+        self.flush_trivia();
+        let i = self.pos;
+        self.check_text(i);
+        let t = self.tokens[i].clone();
+        self.pos += 1;
+        self.emitted = self.pos;
+        struct Pieces(Vec<(usize, usize)>);
+        impl Sink for Pieces {
+            fn interpolation(&mut self, open: usize, close: usize) {
+                self.0.push((open, close));
+            }
+        }
+        let mut pieces = Pieces(Vec::new());
+        scan(&t.text, &mut pieces);
+        let base = t.range.start;
+        let token = |kind: K, from: usize, to: usize| SyntaxToken {
+            kind,
+            range: TextRange::new(base + from as u32, base + to as u32),
+            text: t.text[from..to].to_string(),
+        };
+        self.builder.start(K::Text);
+        let mut at = 0;
+        for (open, close) in pieces.0 {
+            if open > at {
+                self.builder.token(token(K::TextPiece, at, open));
+            }
+            self.builder.start(K::Interp);
+            self.builder.token(token(K::InterpOpen, open, open + 1));
+            let mut piece = parse_expr_at(
+                &t.text[open + 1..close],
+                base + open as u32 + 1,
+                self.builder.nesting(),
+            );
+            self.errors.append(&mut piece.errors);
+            for child in std::mem::take(&mut piece.tree.children) {
+                self.builder.element(child);
+            }
+            self.builder.token(token(K::InterpClose, close, close + 1));
+            self.builder.finish(base + close as u32 + 1);
+            at = close + 1;
+        }
+        if at < t.text.len() {
+            self.builder.token(token(K::TextPiece, at, t.text.len()));
+        }
+        self.builder.finish(t.range.end);
     }
 
     fn bump(&mut self) {
@@ -662,7 +728,7 @@ impl Parser {
                 self.peek_nth(word).is_some_and(|t| t.text == "for")
             } {
                 self.gizmo_item();
-            } else if modified(self, "struct") {
+            } else if modified(self, "struct") || self.unique_struct_ahead() {
                 self.struct_item();
             } else if modified(self, "trait") {
                 self.trait_item();
@@ -781,9 +847,18 @@ impl Parser {
     }
 
     /// `struct Pull: Motion { toward: Vec3 … fn step(…) { … } }` [A4].
+    /// `unique struct Ticket`, perhaps `pub` first [A6; lang-core-4]. `unique` is no
+    /// keyword: anywhere else it is a name.
+    fn unique_struct_ahead(&mut self) -> bool {
+        let at = usize::from(self.at("pub"));
+        self.peek_nth(at).is_some_and(|t| t.text == "unique")
+            && self.peek_nth(at + 1).is_some_and(|t| t.text == "struct")
+    }
+
     fn struct_item(&mut self) {
         self.start(K::StructItem);
         self.eat("pub");
+        self.eat("unique");
         self.bump();
         self.declared_name();
         self.trait_list();
@@ -1100,6 +1175,26 @@ impl Parser {
                     self.start(K::FailsClause);
                     self.bump();
                     self.type_ref();
+                    self.finish();
+                }
+                // `needs "item.give"`, `needs "entity.others" when owner`: the
+                // permission node the call needs [FL C09].
+                if self.at("needs") {
+                    self.start(K::NeedsClause);
+                    self.bump();
+                    if self.at_kind(K::Str) {
+                        self.start(K::Literal);
+                        self.bump();
+                        self.finish();
+                    } else {
+                        let found = self.found();
+                        self.error_here(format!(
+                            "expected the permission node as a string, found {found}"
+                        ));
+                    }
+                    if self.eat("when") {
+                        self.name();
+                    }
                     self.finish();
                 }
             }
@@ -1989,6 +2084,17 @@ impl Parser {
                 self.start(K::Error);
                 self.bump();
                 self.finish();
+                true
+            }
+            // Text with `{…}` in it: a node of its pieces, the code in the tree [FL C33].
+            K::Str if interpolates(&t.text) => {
+                if self.too_deep {
+                    self.start(K::Literal);
+                    self.bump();
+                    self.finish();
+                } else {
+                    self.text_literal();
+                }
                 true
             }
             // `20:00`: a time of day [A8].

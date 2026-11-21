@@ -1,10 +1,9 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch I
-(2026-11-20: on `main` at `858e550`, with base-lib-2's compiler side), against the
-engine's bulk-11 (`654aa0764a`, which keys a code module's components in its namespace)
-and the base library at `31c15ad`.
+to, and what a script meets at the engine's limits. As of patina-lang batch J
+(2026-11-20: on batch I's `30347c2`, with lang-core-4, blocks-1b and criterion-5),
+against the engine's bulk-12 (`481ab72efe`) and the base library at `31c15ad`.
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
@@ -16,11 +15,12 @@ Syntax and features [decisions.md](decisions.md) settles that this compiler does
 Each is an error today, with the code it gives.
 
 - **Declarations:** `import` (renaming a dependency's name), type aliases
-  (`type Critter = Entity with Health`), `unique struct`, an item kind's behaviour
+  (`type Critter = Entity with Health`), an item kind's behaviour
   (`item Name { … }`), `deprecated("…")`, optional dependencies with `if mod name { … }`,
   and functions or constants outside a component. None of them parses (P0101).
-- **`pub var`** doesn't parse (P0101). A var is changed through its component's `pub fn`s
-  only, as it would be anyway, and is read from elsewhere through a function.
+- **`pub var`'s opt-out inside its mod** isn't built: another component of the mod still
+  can't change it, only its own component does. (Other mods read a `pub var`: see
+  "Mods working together".)
 - **Reading another component's var** (`c.Counter.count`, or a needed component's) is
   refused (P0909): call a function of it that gives the value.
 - **A component that may be missing** (`player.CoinPurse?.add(1)`) isn't built. A
@@ -44,7 +44,9 @@ Each is an error today, with the code it gives.
   (`beltworks.Conveyor`) isn't built.
 - **A trait function that `fails`** is offered by a struct only; a component offering one
   is refused (P0439).
-- **A block's `needs`** (an engine block component on its cell) is refused (P0456).
+- **A block's `needs` of a component that hears events, has settings, raises events or
+  waits**, or holds an optional, a struct, a map, an asset or a place, is refused
+  (P0456): the component a block needs keeps plain vars on its cell (blocks-1b).
 - **A function that waits, of another entity's component** (P0804) or of a dependency
   (P0215), can't be called: call it on the entity's own code, or `emit` an event its
   component hears.
@@ -183,7 +185,7 @@ Limits are for each mod, each tick:
 - `world.spawn(kind, at: place, owner: player)` makes the new entity that player's
   own; without `owner:` it is the mod's. Spawning for a player needs `entity.others`
   under `[permissions] uses` in the mod's `mod.toml`; without it the run fails at the
-  spawn and says so.
+  spawn and says so, and the build says so first (P0445).
 
 ## Damage, healing and effects
 
@@ -226,10 +228,14 @@ Limits are for each mod, each tick:
   older copy's plain vars only: an optional var's is not kept for it ("no earlier
   version of `Keep` saved a var `best`").
 - A thing found through a trait may be kept in a `var` (`var kept: Hot? = none`),
-  synced or not, and a list of things too: the engine's `Option` of an enum, an
+  synced or not, and a list of things, a map of things and a struct holding one as
+  optional (`t: Hot?`) too: the engine's `Option` of an enum, an
   entity's offer and reference or a block's offer and cell, so it is the same thing
   after a save and a load. One whose entity is gone reads `none` (and drops out of a
-  list). A block's cell that no longer holds the block is found at the call, which
+  list, and its entry out of a map). A struct with a thing field that isn't optional is
+  made and passed in code, not kept in a var (P0407). A struct's field of a trait that a
+  struct offers (the mod's or a dependency's) holds any struct offering it, as a data
+  record's does; a field of any other trait is a thing. A block's cell that no longer holds the block is found at the call, which
   fails the run at the line. Not built: one whose offering mod is no longer loaded
   still reads as kept, and a call on it fails at the call ("the thing is gone, or no
   longer offers it").
@@ -285,8 +291,9 @@ Limits are for each mod, each tick:
   id; the editor's own picker for it is not used yet.
 - A rate is a number over a time unit glued to it (`2/s`, `30/min`, `5/h`, `1/d`,
   `10/ms`), and a speed a distance over one (`5m/min`); both are kept per second. A
-  rate or a time in ticks (`2/t`, `20t`) is refused: how long a tick lasts is the
-  world's. A rate's unit glued to a call (`2/min(a, b)`) is a division by the call.
+  rate or a time in ticks (`2/t`, `20t`) is refused outside a block's timer: how long
+  a tick lasts is the world's. A rate's unit glued to a call (`2/min(a, b)`) is a
+  division by the call.
 - A `let` list setting (`let liked: [Item] = [...]`) is written in data item by item and
   checked when an edit is saved, but the editor has no control for editing a list in
   place yet (the engine's list).
@@ -301,12 +308,13 @@ Limits are for each mod, each tick:
 
 ## Maps
 
-- A map's keys are `int`s, `string`s, `Player`s, enum cases or teams: "a map's keys
-  are ints, strings, players, enum cases or teams in this compiler". A string key is
-  found by its bytes (`"{quest}/{task}"` made twice is one key), a player by their
-  lasting id, a team by its; `player.id` is that id as text, for a key that joins it
-  with something else. Floats, quantities, bools, text and structs are not keys, and
-  entity keys are not built. A map that holds items or coins has `int` keys (its entries'
+- A map's keys are `int`s, `string`s, `Player`s, entities, enum cases or teams: "a
+  map's keys are ints, strings, players, entities, enum cases or teams in this
+  compiler". A string key is found by its bytes (`"{quest}/{task}"` made twice is one
+  key), a player by their lasting id, an entity and a team by theirs; `player.id` is
+  that id as text, for a key that joins it with something else. An entity key whose
+  entity is gone drops out when a run reads the map from its var. Floats, quantities,
+  bools, text and structs are not keys. A map that holds items or coins has `int` keys (its entries'
   cells are named by the key): "a map that holds items or coins has int keys in this
   compiler".
 - A map is a value: kept in a local, passed, given back, in a struct's field, a
@@ -320,9 +328,11 @@ Limits are for each mod, each tick:
   whole as the map is, a struct's field added with a default starting at it inside
   them. The engine keeps composites at most 8 deep (a list, an optional and a
   struct count one each, a map two): a var deeper is refused, naming how deep.
-- A map is written out empty, `[:]`, where its type is known (a var's type, a
-  parameter's, a field's); entries are put in with `m[key] = value`. `==` on a map,
-  or on a struct holding one, is refused.
+- A map is written out with its entries (`[1: "a", 2: "b"]`), or empty, `[:]`, where
+  its type is known (a var's type, a parameter's, a field's). A repeated key replaces
+  the value and keeps its first place, as `m[key] = value` does. A map of items or coins
+  isn't written out: its entries go into its var one at a time. A var's starting value
+  is still `[:]`. `==` on a map, or on a struct holding one, is refused.
 - Its entries are in the order they were added; setting a key that is there keeps
   its place.
 - `m[k]` is `V?`, and `m[k, or: d]` a `V` (`d` worked out only when the key has no
@@ -397,8 +407,13 @@ Limits are for each mod, each tick:
   is given: the function must hand it on, on every path. `look` before a parameter's
   type is a word of the host's functions only.
 - Nothing is held across a `wait`: a wait ends the run.
-- A struct in a map holds at most one item stack. An amount can't be a struct's
-  field yet.
+- A `unique struct` of plain values is kept in flight and in a map's entry, not in a
+  plain `var` (P0407): nothing takes it out of one. `destroy()` spends one; one that
+  holds an item stack or coins isn't destroyed (P0727).
+- A struct whose fields hold coins or item stacks is kept in flight and in a map's
+  entry, not in a plain `var` or a list. In a map, each such field is in a cell of its
+  own, named after the var, the key and the field (`sales/7/price`); a struct with one
+  keeps it in the entry's cell (`sales/7`).
 - `split` of coins the run holds can't fail; asking for more than it holds fails the
   run: "`payment` holds 50 coins and can't give 51." `split` of a var can fail
   (`AmountError`), and must be handled.
@@ -410,7 +425,8 @@ Limits are for each mod, each tick:
 - The auction house's item calls reach only a bag whose layout lets a mod in: an entry
   `(principal: Node("container.access"), allow: [View, Deposit, Withdraw])`, and
   `container.access` in the mod's `[permissions] uses`; taking from a slot needs
-  `item.edit` too.
+  `item.edit` too, which the build checks (P0445; `container.access` depends on the
+  bag, and is the engine's alone).
 - **Saves.** A var that holds items or coins can't be removed ("`listings` holds
   items: removing it would lose them. Empty it in one release, remove it in the
   next."), and neither can its component: the build is refused (the engine would send
@@ -477,7 +493,8 @@ Limits are for each mod, each tick:
   namespace by K1) is "not its own" to the engine, which owns a trait declaration only
   when its key's prefix is the module's id: the engine says so as a problem and ignores
   the declaration, comparing offers with uses instead, so a shape that differs is still
-  found. Offering and finding the trait work. Which side changes is open (batch I).
+  found. Offering and finding the trait work. The owner kept the namespace key
+  (2026-11-20): the engine is to take such a declaration (an E7 follow-up).
 - A dependency's `pub amount` is minted only where its owner grants it (its
   `data/declarations/mint_grants.ron`) and the mod lists `item.mint-granted` under
   `[permissions] uses`; without the node the build is refused (P0472).
@@ -814,8 +831,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 
 - A mod that changes a block's properties (`block.stage = 2`) needs `build.state` in
   `[permissions] uses` in its `mod.toml`: a block whose properties aren't its type's
-  defaults needs it. Without it the run fails at the line, in the engine's words. The
-  compiler does not check a mod's `uses` when it builds.
+  defaults needs it. Without it the run fails at the line, in the engine's words, and
+  the build of a mod folder says so first (P0445).
 - **`world.set_block` in a run a player caused** (a block's `on use`, or an
   `on placed`, `on broken` or `on neighbour_changed` whose `by` is a player) acts as
   that player: the mod needs `build.act-as-player`, and the player's own rights and
@@ -838,16 +855,38 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - **`on broken`** reads the block as it was, and refuses writing its properties
   (P0498): its cell holds what replaced it. A function it calls is not checked for
   that, and a property it sets would put the broken block back.
-- **`needs` on a block** is refused (P0456): the engine keeps block components on a
-  cell, but a run can neither read nor write one yet (blocks-1 E3).
+- **`needs` on a block** keeps a component of the mod on the block's cell, in a block
+  component the build declares (`data/block_components/<part>.ron`, sent with the
+  chunk when its vars are `sync`). A run reads the cell's record when it starts (the
+  component's starting values when it has none) and writes it back when it ends, if
+  it changed, as the mod. The block changes it through the component's functions;
+  its vars aren't read from the block (C3). The component hears no events, has no
+  settings, raises no event and doesn't wait, and its code has no `entity`; its
+  vars are numbers, bools, text, plain enums, entities or lists of them, all of one
+  audience (P0456, P0465). A block that needs one offers no trait and doesn't wait.
+- **A needed component's record goes with its block:** a break removes it, and `on
+  broken` reads the starting values; what `on broken` changes in it is not kept. Items kept in it, dropping on a break, wait on
+  the engine (blocks-1 E3(c)). A change of its vars' types needs its persist version
+  to rise, as an entity's part does (O5).
 - **In the game a block's stages look the same:** a definition gives one look and one
   light to every state of a type until the engine draws states apart (E14). A
   nightbloom grows, but a player sees it only by using it.
-- **A block's timer is taken when the mod loads.** Its interval comes from the
-  definition's setting (else the script's default) as it was then: a data patch of
-  `grow_time`, or a live edit that changes how often a timer runs or takes one away,
-  is felt after a restart (E10). The edit is warned (P0970) and saved. A live edit of
-  the timer's code is felt at its next run.
+- **A block's timer follows its setting** when its interval is the setting times or
+  over a number (`~grow_time`, `grow_time / 2`, `stages * 20t`): a data patch or a
+  live edit of the definition's `grow_time` changes how often it runs. An interval
+  that uses a setting another way (`1 / rate`, `grow_time + 30s`) and a `chance:`
+  that names one are worked out when the mod loads, so a change of that setting is
+  felt after a restart; the build warns of the interval (P0446). A live edit that
+  changes how a timer is written, or takes one away, is felt after a restart (E10),
+  warned (P0970) and saved. A live edit of the timer's code is felt at its next run.
+- **A block's timer in ticks** (`on every 20t`, `~200t`, `20t..40t`) counts whole
+  ticks, at least one: `0.5t` and a sum of seconds and ticks are P0475. Ticks are a
+  block timer's only: `wait 20t` and an entity's `on every 20t` are P0902.
+- **`Loot.roll(@table)`** is a `for` loop's list (P0728): each turn hands its stack
+  on (P0706), and the loop can't `break`, `return` or `wait` while stacks are still
+  to come (P0726). A roll gives at most 64 stacks; it needs `item.give`. Two rolls in
+  one tick at one call's place draw apart, and the roll has no entity, luck or block
+  of its own: a table's conditions on those don't hold.
 - **A block's other settings are its kind's**, read when its code runs, so a change
   to them in data reaches the code without building the mod again.
 - **A failed run of a block** is undone alone: each cell of a timer's runs (or of a
@@ -902,7 +941,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   without it).
 - **A creature's `take`, and a gift's lift in `on given`, need `item.edit`** in the
   mod's `[permissions] uses`; without it the run fails ("the mod may not take what the
-  creature was given: item.edit"). `put` and `put_or_drop` need the container's layout to
+  creature was given: item.edit"). The build checks a carrier's `take` (P0445); a
+  gift's lift in `on given` is the engine's alone to check. `put` and `put_or_drop`
+  need the container's layout to
   let the mod in (`container.access`).
 - **A memory of a tag is the tag's key** (`brain.remember(@game:mark, value:
   @game:tag/shiny)`, `recall` a `Tag?`): the engine keeps the tag's id in this world, and

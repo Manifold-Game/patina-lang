@@ -471,19 +471,94 @@ pub struct HandlerSig {
     pub block_timer: Option<BlockTimer>,
 }
 
-/// How a block's timer runs, as the engine is told it [B4], in seconds (each a
-/// float's bits, so a signature stays comparable): the numbers and settings it is
-/// written with, each setting's value its definition's, else its default.
+/// How a block's timer runs, as the engine is told it [B4]: its intervals, and a
+/// chance (a float's bits, so a signature stays comparable) worked out from the
+/// numbers and settings it is written with, each setting's value its definition's,
+/// else its default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BlockTimer {
     /// `on every 2s`: every block, each at its own place in the interval.
-    Exact(u64),
+    Exact(Interval),
     /// `on every ~8min`: the same small chance every tick, averaging this.
-    Memoryless(u64),
+    Memoryless(Interval),
     /// `on every 20t, chance: 0.05`: a roll each step.
-    Chance { step: u64, chance: u64 },
+    Chance { step: Interval, chance: u64 },
     /// `on every 6min..10min`: a wait drawn between the two.
-    Range(u64, u64),
+    Range(Interval, Interval),
+}
+
+/// One interval of a block's timer [B4; blocks-1b]: a time, a count of ticks, or one
+/// of the block's settings times a number, which the engine follows when the
+/// setting changes (a data patch, a live edit of the definition).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Interval {
+    /// Seconds (a float's bits).
+    Secs(u64),
+    /// Ticks (`20t`), at least one.
+    Ticks(u32),
+    /// `grow_time / 2`: the block's setting (its index among the block's settings)
+    /// times `scale` (a float's bits), in seconds, or in ticks for a number times a
+    /// count of ticks (`stages * 20t`). `now` is its value with the setting's
+    /// value now (a float's bits): what an engine that can't follow a setting is
+    /// told.
+    Setting {
+        setting: u16,
+        scale: u64,
+        ticks: bool,
+        now: u64,
+    },
+}
+
+impl Interval {
+    /// The interval as the engine is told it when it can't follow a setting.
+    pub fn fixed(self) -> Interval {
+        match self {
+            Interval::Setting {
+                ticks: false, now, ..
+            } => Interval::Secs(now),
+            Interval::Setting {
+                ticks: true, now, ..
+            } => Interval::Ticks(f64::from_bits(now).round().max(1.0) as u32),
+            x => x,
+        }
+    }
+
+    /// Whether it is counted in ticks.
+    pub fn in_ticks(self) -> bool {
+        matches!(
+            self,
+            Interval::Ticks(_) | Interval::Setting { ticks: true, .. }
+        )
+    }
+
+    /// Whether it follows a setting.
+    pub fn follows_a_setting(self) -> bool {
+        matches!(self, Interval::Setting { .. })
+    }
+}
+
+impl BlockTimer {
+    /// Its intervals.
+    pub fn intervals(self) -> Vec<Interval> {
+        match self {
+            BlockTimer::Exact(x) | BlockTimer::Memoryless(x) => vec![x],
+            BlockTimer::Chance { step, .. } => vec![step],
+            BlockTimer::Range(lo, hi) => vec![lo, hi],
+        }
+    }
+
+    /// The timer with each interval [`Interval::fixed`].
+    pub fn fixed(self) -> BlockTimer {
+        match self {
+            BlockTimer::Exact(x) => BlockTimer::Exact(x.fixed()),
+            BlockTimer::Memoryless(x) => BlockTimer::Memoryless(x.fixed()),
+            BlockTimer::Chance { step, chance } => BlockTimer::Chance {
+                step: step.fixed(),
+                chance,
+            },
+            BlockTimer::Range(lo, hi) => BlockTimer::Range(lo.fixed(), hi.fixed()),
+        }
+    }
 }
 
 impl HandlerSig {
@@ -1870,18 +1945,11 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     out.diagnostics
                         .push(editor_member(&sig, *member, comp.keyword));
                 }
-                // A block's state is its definition's [B2]; a block component (B3)
-                // is not built.
+                // A block's state is its definition's [B2]; a component it needs is
+                // kept on its cell (B3; checked in [`crate::blocks::needs_on_blocks`]).
                 Member::Var(v) if sig.is_block() => {
                     out.diagnostics
                         .push(crate::blocks::var_in_block(v, &sig, cx.src));
-                }
-                Member::Needs(n) if sig.is_block() => {
-                    out.diagnostics.push(Diagnostic::error(
-                        "P0456",
-                        n.syntax().token_text("needs").map_or(n.range(), |t| t.range),
-                        "a block's `needs` (a component kept on the block's cell) isn't built in this compiler yet",
-                    ));
                 }
                 // A member whose declaration is a mistake (reported) stays declared,
                 // of no type, so that each use of it is not one more error.
@@ -2814,6 +2882,31 @@ fn needs_and_events(
             }
         }
         for n in &c.needs {
+            if let Some(held) = real(&n.component)
+                && c.is_block()
+            {
+                // Kept on the block's cell [B3; blocks-1b].
+                out.extend(
+                    crate::blocks::needed_by_block(c, n, held)
+                        .into_iter()
+                        .map(|d| (c.file.clone(), d)),
+                );
+                continue;
+            }
+            if c.is_block() && host_part(prelude, &n.component) {
+                out.push((
+                    c.file.clone(),
+                    Diagnostic::error(
+                        "P0456",
+                        n.component_range,
+                        format!(
+                            "`{}` is the engine's, kept on an entity: a block needs a component of its own mod, kept on its cell",
+                            n.component
+                        ),
+                    ),
+                ));
+                continue;
+            }
             if real(&n.component).is_some() || host_part(prelude, &n.component) {
                 continue;
             }
@@ -3648,7 +3741,10 @@ fn var_type_ok(ty: Ty) -> bool {
             // again each time the component's state is read [T6].
             Ty::Entity => true,
             Ty::Host(h) => matches!(h.repr, crate::ty::Repr::Point | crate::ty::Repr::Placed),
-            Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
+            // A `unique struct` isn't kept in a plain var: nothing takes it out of one,
+            // so reading it would copy it. A map holds one, and `remove` takes it out
+            // [A6; lang-core-4].
+            Ty::Struct(s) => !s.unique && s.fields.iter().all(|(_, f)| record_field_ok(*f)),
             // A plain value, text or a player that may be missing: the engine's
             // `Option` of its kind, saved and synced (dec:226-234; lang-core-1).
             Ty::Int
@@ -3680,9 +3776,9 @@ fn synced_value_ok(ty: Ty) -> bool {
 }
 
 /// What a map's value may be in this compiler: what a saved record's field may be,
-/// a player, an item stack or an amount, or a struct of those holding at most one
-/// stack or amount. A unique value in a map is kept in a cell of the map's own for
-/// its key, and a key has one cell [A5, A6].
+/// a player, an item stack or an amount, or a struct of those. A unique value in a
+/// map is kept in a cell of the map's own for its key; a struct holding more than
+/// one keeps each in a cell for its key and field [A5, A6; lang-core-4].
 fn map_value_ok(ty: Ty) -> bool {
     let field_ok = |t: Ty| match t {
         // A string, in a map's value or a record kept in one [rung 13, after stage 6].
@@ -3690,25 +3786,29 @@ fn map_value_ok(ty: Ty) -> bool {
         Ty::Host(h) if h.repr == crate::ty::Repr::Stack => true,
         // A list or a map, of what a kept list holds [lang-core-2].
         Ty::List(_) | Ty::Map(_) => list_item_ok(t),
+        // A thing found through a trait: an entry whose thing is gone drops out
+        // [lang-core-4].
+        Ty::Thing(_) => true,
         other => record_field_ok(other),
     };
+    // A struct may hold several unique values: each is kept in a cell of the entry's
+    // own, named after its field [A6; lang-core-4].
     match ty {
-        Ty::Struct(s) => {
-            s.fields.iter().filter(|(_, f)| f.is_unique()).count() <= 1
-                && s.fields.iter().all(|(_, f)| match f {
-                    Ty::Struct(_) => !f.is_unique() && record_field_ok(*f),
-                    other => field_ok(*other),
-                })
-        }
+        Ty::Struct(s) => s.fields.iter().all(|(_, f)| match f {
+            Ty::Struct(_) => !f.is_unique() && record_field_ok(*f),
+            other => field_ok(*other),
+        }),
         other => field_ok(other),
     }
 }
 
 /// A map's key: an int, a string (`<quest>/<task>`), a player, an enum's case or a
 /// team (a placed thing, by its lasting id) [A5; rung 13; lang-core-2].
-fn map_key_ok(ty: Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Str | Ty::Player | Ty::Enum(_))
-        || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
+pub(crate) fn map_key_ok(ty: Ty) -> bool {
+    matches!(
+        ty,
+        Ty::Int | Ty::Str | Ty::Player | Ty::Entity | Ty::Enum(_)
+    ) || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
 }
 
 /// What a list kept in a var may hold [T3; lang-core-2]: what a saved record's
@@ -3782,6 +3882,9 @@ fn record_field_ok(ty: Ty) -> bool {
         | Ty::TimeOfDay => true,
         Ty::Host(h) => h.repr == crate::ty::Repr::Point,
         Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
+        // A thing a kept record holds may be missing: it reads `none` once its entity
+        // is gone [lang-core-4, PROVISIONAL].
+        Ty::Opt(t) => matches!(*t, Ty::Thing(_)),
         _ => false,
     }
 }
@@ -3933,6 +4036,11 @@ pub(crate) fn written(
         ExprKind::Paren(Some(inner)) => written(inner, want, prelude, diags),
         ExprKind::Literal(t) if t.kind == SyntaxKind::Asset => Written::Not,
         ExprKind::Literal(t) if !fixed_text(t, diags) => Written::Reported,
+        // Text with `{…}` written here: nothing fills them in (P0479).
+        ExprKind::Text(lit) => {
+            fixed_text(&lit.token(), diags);
+            Written::Reported
+        }
         ExprKind::Literal(t) => {
             let before = diags.len();
             match literal(t, diags) {
@@ -4685,6 +4793,13 @@ fn setting_value(
             let part_member = model_member.and_then(|m| cx.prelude.member(m.result, &part.text));
             let arg = args.first().and_then(|a| a.value());
             match (is_entity, part_member, arg.map(|a| a.kind())) {
+                // A part named by text with `{…}`: nothing fills them in (P0479).
+                (true, Some(pm), Some(ExprKind::Text(lit)))
+                    if pm.target.as_deref() == Some("guest:part") && args.len() == 1 =>
+                {
+                    fixed_text(&lit.token(), diags);
+                    None
+                }
                 (true, Some(pm), Some(ExprKind::Literal(t)))
                     if t.kind == SyntaxKind::Str
                         && pm.target.as_deref() == Some("guest:part")
@@ -5026,7 +5141,7 @@ pub fn literal(t: &SyntaxToken, diags: &mut Vec<Diagnostic>) -> Option<(Const, T
                         "P0902",
                         t.range,
                         format!(
-                            "`{}` is counted in ticks, and how long a tick lasts is the world's: this compiler takes times in `ms`, `s`, `min`, `h` and `d`",
+                            "`{}` is counted in ticks, and how long a tick lasts is the world's: outside a block's timer (`on every 20t`), this compiler takes times in `ms`, `s`, `min`, `h` and `d`",
                             t.text
                         ),
                     )
@@ -5107,7 +5222,7 @@ pub fn written_type(
                 "P0920",
                 key_ref.range(),
                 format!(
-                    "a map's keys are ints, strings, players, enum cases or teams in this compiler, and this is {}",
+                    "a map's keys are ints, strings, players, entities, enum cases or teams in this compiler, and this is {}",
                     a_type(prelude, key)
                 ),
             ));
@@ -5156,6 +5271,12 @@ pub fn written_type(
             .map(|i| Ty::Amount(i as u16))
     });
     Some(match found {
+        // A trait some struct offers is a value of any struct offering it: a
+        // function taking one is the mod's own generic function [X3; lang-core-4].
+        // Any other trait is a thing found in the world (PROVISIONAL).
+        Some(Ty::Trait(i)) if prelude.structs.iter().any(|s| s.traits.contains(&i)) => {
+            optional(Ty::Trait(i))
+        }
         Some(Ty::Trait(i)) => optional(Ty::Thing(i)),
         Some(ty) => optional(ty),
         None => {
@@ -5603,9 +5724,9 @@ fn handler_sig(
                 Diagnostic::error(
                     "P0475",
                     range,
-                    "a block's timers are counted in seconds in this compiler: how long a tick lasts is the world's",
+                    "a block has no `on tick`: its timers run at an interval the engine keeps",
                 )
-                .help("write how often it runs: `on every 0.05s`"),
+                .help("write how often it runs: `on every 1t`, or `on every 0.05s`"),
             );
             return None;
         }
@@ -5680,6 +5801,8 @@ fn handler_sig(
                 let form = crate::blocks::timer_form(h, sig);
                 if form.is_none() {
                     diags.extend(crate::blocks::timer_refused(h, sig, how_often.range()));
+                } else {
+                    diags.extend(crate::blocks::timer_fixed(h, sig));
                 }
                 form
             } else {

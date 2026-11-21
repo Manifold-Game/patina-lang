@@ -28,6 +28,11 @@ use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
 use crate::glue::{Glue, fill};
 use crate::glue_ext::{CallWords, FAIL_HERE, Gives};
 
+/// The platform node a mod lists under `[permissions] uses` to change a block's
+/// properties: a block whose properties aren't its type's defaults needs it, and the
+/// engine refuses the write without it. The build says so first (P0445, FL C09).
+pub const BUILD_STATE: &str = "build.state";
+
 pub const CELL_SPACE_HIGH: u32 = 0;
 pub const CELL_SPACE_LOW: u32 = 8;
 pub const CELL_X: u32 = 16;
@@ -41,6 +46,19 @@ pub const CELL_PLAYER_HIGH: u32 = 48;
 pub const CELL_PLAYER_LOW: u32 = 56;
 /// The record's size in bytes.
 pub const CELL_SIZE: u32 = 64;
+
+/// A component a block needs, kept on its cell in a block component of the mod's
+/// (`data/block_components/`) [B3; blocks-1b]: its place in the run's frame table,
+/// its part's codec, the block component's key, and the part's starting bytes (what
+/// a cell with no record holds).
+pub struct HeldNeed {
+    pub index: u16,
+    pub name: String,
+    pub decode: String,
+    pub encode: String,
+    pub key: String,
+    pub default: Vec<u8>,
+}
 
 /// `(kind, len, within) -> bool`: whether a block of the kind is within `within`
 /// blocks of the run's cell along each axis, the cell left out [B6].
@@ -1660,6 +1678,8 @@ pub struct BlockRuns<'a> {
     pub placed: Option<(&'a patina_sema::HandlerSig, u32)>,
     pub broken: Option<(&'a patina_sema::HandlerSig, u32)>,
     pub neighbour: Option<(&'a patina_sema::HandlerSig, u32)>,
+    /// The components the block needs, kept on its cells [B3; blocks-1b].
+    pub held: Vec<HeldNeed>,
 }
 
 impl BlockRuns<'_> {
@@ -1751,6 +1771,7 @@ impl Glue<'_> {
         by: By,
         ctx: Operand,
         was: Option<Local>,
+        held: (&[HeldNeed], usize, &[crate::glue::Frame<'_>]),
     ) -> Result<(), String> {
         b.emit(Inst::Call {
             callee: enter.clone(),
@@ -1782,10 +1803,25 @@ impl Glue<'_> {
             b.store(MemTy::I64, l(rec), CELL_PLAYER_HIGH, l(hi));
             b.store(MemTy::I64, l(rec), CELL_PLAYER_LOW, l(lo));
         }
+        // The components it needs, kept on its cell: read before its code, written
+        // after it when they changed [B3; blocks-1b].
+        let (needs, component, frames) = held;
+        let (ctx, started) = if needs.is_empty() {
+            (ctx, Vec::new())
+        } else {
+            self.held_read(m, b, needs, component, frames, ctx)?
+        };
         let subject = cell_subject(b, cell);
         let mut args = vec![ctx, i64c(0), l(subject)];
         args.extend(values);
         b.call_fn(function, args, &[]);
+        // A broken block's cell holds what replaced it, and its records went with
+        // it: nothing is written back.
+        if was.is_none() {
+            for (h, (fr, sp, sl)) in needs.iter().zip(started) {
+                self.held_write(m, b, h, fr, sp, sl)?;
+            }
+        }
         let g = self.cell_global(m);
         b.emit(Inst::SetGlobal(g, l(before)));
         b.emit(Inst::Call {
@@ -1794,6 +1830,168 @@ impl Glue<'_> {
             results: vec![],
         });
         Ok(())
+    }
+
+    /// The run's frame table with the frame of each component the block needs: its
+    /// cell's record (`world-edit.component-at`, through this tick's drafts), else
+    /// the part's starting values. Gives the table and, for each, its frame and the
+    /// bytes it started from [B3; blocks-1b].
+    #[allow(clippy::type_complexity)]
+    fn held_read(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        needs: &[HeldNeed],
+        component: usize,
+        frames: &[crate::glue::Frame<'_>],
+        ctx: Operand,
+    ) -> Result<(Operand, Vec<(Local, Local, Local)>), String> {
+        let edit = self.edit_if();
+        let (at, sig) = self.import(m, &edit, "component-at")?;
+        let ret = self.types.result_of(&edit, "component-at")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (opt_po, _) = self
+            .types
+            .option_payload(&ok.ok_or("`world-edit.component-at` gives nothing")?)?;
+        let top = needs
+            .iter()
+            .map(|h| h.index)
+            .chain([component as u16])
+            .max()
+            .unwrap_or(0);
+        let size = patina_ir::lower::ctx_offset(top) + 8;
+        let table = Self::alloc(b, size, 8);
+        for k in 0..=top {
+            b.store(
+                MemTy::I32,
+                l(table),
+                patina_ir::lower::ctx_offset(k),
+                i32c(0),
+            );
+        }
+        // The block's own frame (its settings), when it has one.
+        let own = b.set(ValTy::I32, Expr::Op(ctx));
+        let own_at = patina_ir::lower::ctx_offset(component as u16);
+        b.if_(l(own), |b| {
+            let f = b.load(MemTy::I32, l(own), own_at);
+            b.store(MemTy::I32, l(table), own_at, l(f));
+        });
+        let mut out = Vec::new();
+        for h in needs {
+            let layout = &frames
+                .get(h.index as usize)
+                .ok_or_else(|| format!("`{}` has no frame", h.name))?
+                .layout;
+            let fr = Self::alloc(b, layout.size.max(8), 8);
+            let (hi, lo) = self.run_space(m, b);
+            let c = b.set(ValTy::I32, Expr::Op(Operand::Global(self.cell_global(m))));
+            let (key, key_len) = Self::text(m, &h.key);
+            let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+            let mut args = vec![l(hi), l(lo)];
+            for at in [CELL_X, CELL_Y, CELL_Z] {
+                args.push(l(b.load(MemTy::I32, l(c), at)));
+            }
+            args.extend([key, key_len, l(rp)]);
+            self.checked_read(&sig, &args, b)?;
+            b.emit(Inst::Call {
+                callee: at.clone(),
+                args,
+                results: vec![],
+            });
+            self.refuse_saying(
+                b,
+                m,
+                &ret,
+                rp,
+                &format!("the block's `{}` was not read from its cell", h.name),
+                &[],
+                &EDIT_WORDS,
+            )?;
+            let (def, def_len) = (
+                Operand::Data(m.data(h.default.clone())),
+                i32c(h.default.len() as i32),
+            );
+            let sp = b.set(ValTy::I32, Expr::Op(def));
+            let sl = b.set(ValTy::I32, Expr::Op(def_len));
+            let some = b.load(MemTy::U8, l(rp), po);
+            b.if_(l(some), |b| {
+                let p = b.load(MemTy::I32, l(rp), po + opt_po);
+                let n = b.load(MemTy::I32, l(rp), po + opt_po + 4);
+                b.assign(sp, Expr::Op(l(p)));
+                b.assign(sl, Expr::Op(l(n)));
+            });
+            b.call_fn(&h.decode, vec![l(sp), l(sl), l(fr)], &[]);
+            b.store(
+                MemTy::I32,
+                l(table),
+                patina_ir::lower::ctx_offset(h.index),
+                l(fr),
+            );
+            out.push((fr, sp, sl));
+        }
+        Ok((l(table), out))
+    }
+
+    /// A needed component's frame written back to the cell's record when it differs
+    /// from what the run started from (`world-edit.set-component`, as the mod: the
+    /// block's own cell) [B3; blocks-1b].
+    fn held_write(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        h: &HeldNeed,
+        fr: Local,
+        sp: Local,
+        sl: Local,
+    ) -> Result<(), String> {
+        let edit = self.edit_if();
+        let (set, sig) = self.import(m, &edit, "set-component")?;
+        let ret = self.types.result_of(&edit, "set-component")?;
+        let actor = self.types.param_of(&edit, "set-component", "actor")?;
+        let mod_self = self.types.case(&actor, "mod-self")?;
+        let actor_flat = self.types.flat(&actor)?;
+        let r = b.call_fn(&h.encode, vec![l(fr)], &[ValTy::I32, ValTy::I32]);
+        let (bytes, len) = (r[0], r[1]);
+        let same = b.call_fn(
+            patina_ir::runtime::STR_EQ,
+            vec![l(bytes), l(len), l(sp), l(sl)],
+            &[ValTy::I32],
+        )[0];
+        let changed = b.un(UnOp::Eqz, ValTy::I32, l(same));
+        let (hi, lo) = self.run_space(m, b);
+        let c = b.set(ValTy::I32, Expr::Op(Operand::Global(self.cell_global(m))));
+        let (key, key_len) = Self::text(m, &h.key);
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let mut args = fill(
+            vec![i32c(mod_self as i32), i64c(0), i64c(0), i64c(0)],
+            &actor_flat,
+        );
+        args.extend([l(hi), l(lo)]);
+        let place: Vec<Local> = [CELL_X, CELL_Y, CELL_Z]
+            .iter()
+            .map(|at| b.load(MemTy::I32, l(c), *at))
+            .collect();
+        args.extend(place.iter().map(|v| l(*v)));
+        args.extend([key, key_len, l(bytes), l(len), l(rp)]);
+        self.checked_read(&sig, &args, b)?;
+        let mut failed = Ok(());
+        b.if_(l(changed), |b| {
+            b.emit(Inst::Call {
+                callee: set.clone(),
+                args,
+                results: vec![],
+            });
+            failed = self.refuse_saying(
+                b,
+                m,
+                &ret,
+                rp,
+                &format!("the block's `{}` was not kept on its cell", h.name),
+                &[],
+                &EDIT_WORDS,
+            );
+        });
+        failed
     }
 
     /// [`SYSTEM_BLOCKS_FN`]`(bundle)`: the block handler system. It takes the mod's
@@ -1994,6 +2192,7 @@ impl Glue<'_> {
                                         By::Player([peer, hi, lo]),
                                         ctx,
                                         None,
+                                        (&r.held, r.component, frames),
                                     ) {
                                         failure = Err(e);
                                     }
@@ -2057,6 +2256,7 @@ impl Glue<'_> {
                                             By::Nobody,
                                             ctx,
                                             None,
+                                            (&r.held, r.component, frames),
                                         ) {
                                             failure = Err(e);
                                         }
@@ -2117,6 +2317,7 @@ impl Glue<'_> {
                                             By::Nobody,
                                             l(ctx),
                                             None,
+                                            (&r.held, r.component, frames),
                                         ) {
                                             failure = Err(e);
                                         }
@@ -2214,6 +2415,7 @@ impl Glue<'_> {
                                         By::Nobody,
                                         l(ctx),
                                         None,
+                                        (&r.held, r.component, frames),
                                     ) {
                                         failure = Err(e);
                                     }
@@ -2487,6 +2689,7 @@ impl Glue<'_> {
                                 ctx,
                                 // A broken block reads as it was.
                                 (code == 1).then_some(value),
+                                (&r.held, r.component, frames),
                             ) {
                                 failure = Err(e);
                             }

@@ -1,0 +1,8 @@
+// Test-only: a block that rolls a loot table when it breaks (blocks-1b;
+// scripts/pinata.pta).
+Block(
+    name: "patina-crops:pinata",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-crops:block/ticker"),
+)

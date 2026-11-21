@@ -351,17 +351,35 @@ fn text_in_text(levels: usize) -> String {
 
 #[test]
 fn text_inside_text() {
-    // The inside of a `{…}` is parsed on its own, counting on from the text it is
-    // in (SY5, SY8): text nested in text is as deep as it looks. The checker parsed
-    // each piece as if nothing were around it, so no limit held through text.
+    // The inside of a `{…}` is parsed where it stands, counting on from the text it
+    // is in (SY5, SY8; FL C33): text nested in text is as deep as it looks. The
+    // checker once parsed each piece as if nothing were around it, so no limit held
+    // through text.
     deep(
         "text in text",
         format!("user.tell({})", text_in_text(MAX_NESTING - 16)),
     );
+    // The parser reads each `{…}` where it stands (FL C33), so the limit is its own:
+    // one error where the text goes too deep, before the checker sees the file.
     on_small_stack(|| {
         let src = component(&format!("user.tell({})", text_in_text(2 * MAX_NESTING)));
-        assert_eq!(check(&src), 1, "one error where it goes too deep");
+        too_deep_once(&src);
     });
+}
+
+/// The parser's one error for `src`, where it goes too deep.
+fn too_deep_once(src: &str) {
+    let errors = parse_file(src).errors;
+    assert_eq!(
+        errors.len(),
+        1,
+        "one error where it goes too deep: {errors:?}"
+    );
+    assert!(
+        errors[0].message.contains("nested more than"),
+        "{:?}",
+        errors[0]
+    );
 }
 
 /// `inside` in `levels` pairs of parentheses.
@@ -383,6 +401,6 @@ fn deep_code_in_text_in_deep_code() {
     );
     on_small_stack(|| {
         let src = component(&parens_in_text_in_parens(MAX_NESTING - 8));
-        assert_eq!(check(&src), 1, "one error where it goes too deep");
+        too_deep_once(&src);
     });
 }

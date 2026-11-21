@@ -820,6 +820,10 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.stack_mint_fn(m)?
                 }
+                Lowering::LootRoll => {
+                    used.fail = true;
+                    self.loot_roll_fn(m)?
+                }
                 Lowering::ItemTake => self.item_take(m)?,
                 Lowering::ItemRoom => self.item_room(m)?,
                 Lowering::ItemGive => self.item_give(m)?,
@@ -1529,6 +1533,12 @@ impl<'a> Glue<'a> {
                         Lowering::StackMint => {
                             needed.insert(binding);
                             out.push(call(crate::world::STACK_MINT, args, results));
+                        }
+                        // A loot table's stacks, held [B7; blocks-1 E2]: the table's
+                        // key, then the call's place (the checker's).
+                        Lowering::LootRoll => {
+                            needed.insert(binding);
+                            out.push(call(crate::world::LOOT_ROLL, args, results));
                         }
                         // A stack ended on purpose: the amount's own burn, of the
                         // held value, with its reason (the stack's kind and count

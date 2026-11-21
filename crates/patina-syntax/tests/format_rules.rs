@@ -793,3 +793,14 @@ fn screens_damage_styles_and_client_looks_format() {
         "client component Hud {\n    on frame {\n        draw.text(\n            \"hi\",\n            at: camera.position,\n            colour: .rgb(255, 200, 0, alpha: 0.5),\n            on_top: true,\n        )\n        camera.shake(strength: 2deg, for: 0.5s)\n        entity.play_particles(@m:sparks, at: camera.position + camera.forward * 2m)\n        requests.send(Shop.buy, n: 1)\n    }\n}\n",
     );
 }
+
+/// Batch J's syntax [A5, A6, B4, B7; lang-core-4, blocks-1b]: a map written out with
+/// entries, a `unique struct` and `destroy()`, a block timer in ticks with a chance, and
+/// `Loot.roll` as a loop's list, spaced as any literal, call and handler are.
+#[test]
+fn map_literals_unique_structs_ticks_and_loot_rolls_format() {
+    fmt(
+        "unique struct Ticket{\n    seat:int\n}\n\ncomponent Booth {\n    var held : [int: Ticket] = [ : ]\n\n    on use(by:Player) {\n        let names=[ 1:\"a\" , 2 : \"b\" ]\n        let t=Ticket( seat:3 )\n        t.destroy( )\n    }\n}\n\nblock Pinata {\n    on every 20t,chance:0.5 { block.stage=1 }\n\n    on broken {\n        for stack in Loot.roll( @m:pinata ) { world.drop( stack,at:block.position ) }\n    }\n}\n",
+        "unique struct Ticket {\n    seat: int\n}\n\ncomponent Booth {\n    var held: [int: Ticket] = [:]\n\n    on use(by: Player) {\n        let names = [1: \"a\", 2: \"b\"]\n        let t = Ticket(seat: 3)\n        t.destroy()\n    }\n}\n\nblock Pinata {\n    on every 20t, chance: 0.5 { block.stage = 1 }\n\n    on broken {\n        for stack in Loot.roll(@m:pinata) { world.drop(stack, at: block.position) }\n    }\n}\n",
+    );
+}

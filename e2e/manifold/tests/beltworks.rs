@@ -18,9 +18,9 @@
 //!   cancelled: nothing runs on the empty cell, and nothing is said.
 //! - `a_frozen_conveyor_survives_a_restart`: the waiting thaw is saved with the
 //!   chunk, and thaws the conveyor after a restart.
-//! - `a_mod_without_build_state_fails_its_run_at_the_line`: setting a block's
-//!   property needs `build.state`; without it the engine refuses the edit at the
-//!   call, and the run fails there, in words, at the line, with no alarm.
+//! - `a_mod_without_build_state_is_refused_at_the_line`: setting a block's
+//!   property needs `build.state`; without it the build refuses the conveyor at the
+//!   line (P0445), as the engine would refuse the edit at the call.
 
 mod support;
 
@@ -36,8 +36,6 @@ const BELT_MOD: &str = "patina-beltworks";
 const PACK: &str = "patina-e2e-blocks";
 const NOVA: &str = "patina-nova:nova";
 const CONVEYOR: &str = "beltworks:conveyor";
-/// The conveyor mod's id.
-const BELTWORKS: &str = "beltworks";
 /// Latency, in harness steps (ticks), each way a server message waits.
 const LATENCY: u32 = 6;
 
@@ -55,9 +53,8 @@ struct Rig {
     tmp: tempfile::TempDir,
 }
 
-/// The session. Without `build_state`, the conveyor mod's copy lists no
-/// `build.state` in its `uses`.
-fn rig(build_state: bool) -> Rig {
+/// The session.
+fn rig() -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let standins = repo().join("tests/mods/base-standins");
     let nova_dir = tmp.path().join(NOVA_MOD);
@@ -69,13 +66,6 @@ fn rig(build_state: bool) -> Rig {
         .unwrap_or_else(|e| panic!("the nova compiles: {e:#?}"));
     let belt_dir = tmp.path().join(BELT_MOD);
     copy_sources(BELT_MOD, &belt_dir);
-    if !build_state {
-        let manifest = belt_dir.join("mod.toml");
-        let text = std::fs::read_to_string(&manifest).unwrap();
-        let without = text.replace("uses = [\"build.state\"]", "uses = []");
-        assert_ne!(text, without, "the conveyor mod lists `build.state`");
-        std::fs::write(&manifest, without).unwrap();
-    }
     let mut belt = Session::open(&belt_dir, std::slice::from_ref(&standins));
     let built = belt
         .build()
@@ -243,7 +233,7 @@ impl Rig {
 
 #[test]
 fn the_nova_freezes_a_conveyor_block() {
-    let mut r = rig(true);
+    let mut r = rig();
     // A conveyor 2 blocks from the caster, and one out of range (the radius is
     // 6 m).
     let (near, far) = (r.cell(2), r.cell(9));
@@ -276,7 +266,7 @@ fn the_nova_freezes_a_conveyor_block() {
 
 #[test]
 fn a_broken_conveyor_drops_its_thaw() {
-    let mut r = rig(true);
+    let mut r = rig();
     let near = r.cell(2);
     r.put(near);
     r.press(NOVA);
@@ -302,7 +292,7 @@ fn a_broken_conveyor_drops_its_thaw() {
 
 #[test]
 fn a_frozen_conveyor_survives_a_restart() {
-    let mut r = rig(true);
+    let mut r = rig();
     let near = r.cell(2);
     r.put(near);
     r.press(NOVA);
@@ -321,47 +311,36 @@ fn a_frozen_conveyor_survives_a_restart() {
     r.server.shutdown().unwrap();
 }
 
+/// Setting a block's property needs `build.state`. Since the build checks a mod's
+/// `[permissions] uses` against its calls (criterion-5, P0445), a conveyor whose
+/// `mod.toml` doesn't list the node isn't built: the error is at the line that sets the
+/// property, and names the node. (Before, it was built, and the engine refused the edit
+/// at the call; the engine's refusal is its own tests'.)
 #[test]
-fn a_mod_without_build_state_fails_its_run_at_the_line() {
-    let mut r = rig(false);
-    let near = r.cell(2);
-    r.put(near);
-    r.press(NOVA);
-    // Refused at the call: nothing of the run applies.
-    assert_eq!(r.frozen(near).as_deref(), Some("false"), "nothing applied");
-    let problems = support::problems(&mut r.server);
-    for p in &problems {
-        eprintln!("{}", p.notice());
-    }
-    // A refusal at the apply would be the engine's defect, said as an alarm.
-    assert!(
-        !problems.iter().any(|p| p.reason.contains("edits alarm")),
-        "no alarm: {problems:#?}"
-    );
-    let theirs: Vec<_> = problems.iter().filter(|p| p.module == BELTWORKS).collect();
-    assert_eq!(
-        theirs.len(),
-        1,
-        "one problem of the conveyor mod's: {problems:#?}"
-    );
-    assert!(
-        theirs[0]
-            .reason
-            .contains("the block's `frozen` was not set")
-            && theirs[0].reason.contains("build.state"),
-        "{}",
-        theirs[0].reason
-    );
+fn a_mod_without_build_state_is_refused_at_the_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let standins = repo().join("tests/mods/base-standins");
+    let belt_dir = tmp.path().join(BELT_MOD);
+    copy_sources(BELT_MOD, &belt_dir);
+    let manifest = belt_dir.join("mod.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let without = text.replace("uses = [\"build.state\"]", "uses = []");
+    assert_ne!(text, without, "the conveyor mod lists `build.state`");
+    std::fs::write(&manifest, without).unwrap();
+    let errors = Session::open(&belt_dir, std::slice::from_ref(&standins))
+        .build()
+        .err()
+        .expect("a conveyor without `build.state` isn't built");
     let script =
         std::fs::read_to_string(repo().join("tests/mods/patina-beltworks/scripts/conveyor.pta"))
             .unwrap();
-    let at = theirs[0].primary_position().expect("a source position");
-    assert_eq!(
-        (at.path.as_str(), at.line),
-        (
-            "scripts/conveyor.pta",
-            support::line_of(&script, "block.frozen = true")
-        )
+    let line = support::line_of(&script, "block.frozen = true");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.starts_with(&format!("scripts/conveyor.pta:{line}:"))
+                && e.contains("P0445")
+                && e.contains("build.state")),
+        "{errors:#?}"
     );
-    r.server.shutdown().unwrap();
 }

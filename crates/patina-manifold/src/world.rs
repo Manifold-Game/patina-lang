@@ -47,6 +47,8 @@ pub const RANDOM: &str = "patina.world.random";
 /// `(kind, len, count, reason, len) -> (held, kind, len, count)`: new items of a
 /// kind from the experience, a held stack [B7].
 pub const STACK_MINT: &str = "patina.stack.mint";
+/// `Loot.roll(table)` [B7; blocks-1 E2].
+pub const LOOT_ROLL: &str = "patina.loot.roll";
 
 /// `(high, low) -> (ptr, len)`: a player's lasting id as the text of a UUID,
 /// `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`, lowercase: `high` is its first eight
@@ -445,6 +447,106 @@ impl Glue<'_> {
         )?;
         b.ret(vec![l(r[0]), l(kind), l(kind_len), l(count)]);
         Ok(b.finish())
+    }
+
+    /// [`LOOT_ROLL`]: `amounts.roll-loot` of the table at the call's place, and each
+    /// stack it holds as a row of the list the loop walks: the held value, its
+    /// kind's key and its count, eight bytes each [B7; blocks-1 E2]. A refusal fails
+    /// the run in words: nothing was rolled.
+    pub fn loot_roll_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let mut b = FnBuilder::new(
+            LOOT_ROLL,
+            vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let words = crate::glue_ext::CallWords {
+            not_permitted: Some("the mod may not make items: its `uses` needs `item.give`"),
+            unknown_kind: Some("this world has no such loot table"),
+            other: Some("the loot table was not rolled"),
+            ..Default::default()
+        };
+        let args = (0..4).map(|k| l(b.param(k))).collect();
+        let r = self.amount_call_with(
+            m,
+            &mut b,
+            "roll-loot",
+            args,
+            crate::glue_ext::Gives::List,
+            false,
+            &words,
+        )?;
+        let (held, n) = (r[0], r[1]);
+        let amounts = self.amounts_if();
+        let (kind_of, kind_sig) = self.import(m, &amounts, "held-kind")?;
+        let kind_ret = self.types.result_of(&amounts, "held-kind")?;
+        let (kind_po, _, _) = self.types.result_payload(&kind_ret)?;
+        let size = b.bin32(BinOp::Mul, l(n), i32c(32));
+        let size = b.bin32(BinOp::Add, l(size), i32c(8));
+        let rows = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let kp = Self::alloc(&mut b, self.types.size(&kind_ret).max(16), 8);
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let mut done: Result<(), String> = Ok(());
+        b.loop_(|b| {
+            let end = b.bin32(BinOp::GeU, l(i), l(n));
+            b.emit(Inst::BrIf(l(end), 1));
+            let at = b.bin32(BinOp::Mul, l(i), i32c(4));
+            let at = b.bin32(BinOp::Add, l(held), l(at));
+            let h = b.load(MemTy::I32, l(at), 0);
+            let row = b.bin32(BinOp::Mul, l(i), i32c(32));
+            let row = b.bin32(BinOp::Add, l(rows), l(row));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            done = self.loot_row(m, b, h, row, kp, (&kind_of, &kind_sig, &kind_ret, kind_po));
+            b.emit(Inst::Br(0));
+        });
+        done?;
+        b.ret(vec![l(rows), l(n)]);
+        Ok(b.finish())
+    }
+
+    /// One row of [`LOOT_ROLL`]'s list: held value `h`'s kind (`held-kind`, into
+    /// `kp`) and count (`held-value`), each read failing the run in words.
+    fn loot_row(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        h: Local,
+        row: Local,
+        kp: Local,
+        kind: (
+            &patina_ir::Callee,
+            &patina_wasm::abi::CoreSig,
+            &wit_parser::Type,
+            u32,
+        ),
+    ) -> Result<(), String> {
+        let (kind_of, kind_sig, kind_ret, kind_po) = kind;
+        let args = vec![l(h), l(kp)];
+        self.checked_read(kind_sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: kind_of.clone(),
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(b, m, kind_ret, kp, "a rolled stack's kind was not read")?;
+        let k = b.load(MemTy::I32, l(kp), kind_po);
+        let k_len = b.load(MemTy::I32, l(kp), kind_po + 4);
+        let count = self.amount_call(
+            m,
+            b,
+            "held-value",
+            vec![l(h)],
+            crate::glue_ext::Gives::Value,
+            false,
+        )?[0];
+        b.store(MemTy::I32, l(row), 0, l(h));
+        b.store(MemTy::I32, l(row), 8, l(k));
+        b.store(MemTy::I32, l(row), 16, l(k_len));
+        b.store(MemTy::I64, l(row), 24, l(count));
+        Ok(())
     }
 
     /// The function behind one of this module's lowerings.

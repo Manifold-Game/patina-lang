@@ -725,3 +725,98 @@ fn a_strings_operations_hover_with_their_signatures_and_words() {
     );
     assert_eq!(c.stop(), 0);
 }
+
+#[test]
+fn the_code_in_text_hovers_goes_to_its_names_and_completes() {
+    // FL C33: a `{…}` of text is in the syntax tree where it stands, so the server
+    // reads the code in it as it reads any code.
+    let Some(engine) = engine() else { return };
+    let dir = folder("text-code");
+    let m = example_mod(&dir, "04-tower-defense");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let waves = c.open(&m.join("scripts/waves.pta"));
+    c.drain();
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+    // A local named in text: its type, and where it is declared.
+    let at = c.pos(&waves, "{number}\"", 0, 2);
+    let h = c.hover(&waves, at.clone());
+    assert!(md(&h).contains("int"), "{h:#}");
+    let got = c.request(
+        "textDocument/definition",
+        json!({ "textDocument": { "uri": waves }, "position": at }),
+    )["result"]
+        .clone();
+    assert_eq!(
+        got["range"]["start"],
+        c.pos(&waves, "number in 1..wave_count", 0, 0),
+        "{got:#}"
+    );
+    // Completion in the code of a `{…}`: a member after a dot, and a name.
+    let text = c
+        .text(&waves)
+        .replacen("\"Wave {number}\"", "\"Wave {spawn_point.}\"", 1);
+    c.change(&waves, &text);
+    let at = c.pos(&waves, "{spawn_point.}", 0, 13);
+    let items = c.completion(&waves, at);
+    assert!(items.iter().any(|i| i["label"] == "position"), "{items:#?}");
+    let text = c.text(&waves).replacen("{spawn_point.}", "{wave_c}", 1);
+    c.change(&waves, &text);
+    let at = c.pos(&waves, "{wave_c}", 0, 7);
+    let items = c.completion(&waves, at);
+    assert!(
+        items.iter().any(|i| i["label"] == "wave_count"),
+        "{items:#?}"
+    );
+    // The text around it completes nothing.
+    let at = c.pos(&waves, "Wave {", 0, 3);
+    assert!(c.completion(&waves, at).is_empty());
+    assert_eq!(c.stop(), 0);
+}
+
+#[test]
+fn a_data_file_being_typed_completes_fields_structs_and_keys() {
+    // Q2, criterion 5: completion in a data file reads the text before the cursor
+    // as typed (it rarely reads as RON), walked with the kind's structs.
+    let Some(engine) = engine() else { return };
+    let dir = folder("data-completion");
+    let m = questbook(&dir);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let quests = c.open(&m.join("data/quests/harvest.ron"));
+    c.drain();
+    let labels = |items: &[Value]| -> Vec<String> {
+        items
+            .iter()
+            .map(|i| i["label"].as_str().unwrap_or("").to_string())
+            .collect()
+    };
+    let original = c.text(&quests).to_string();
+    let seeds = r#"Collect(item: "base:wheat_seeds", count: 16)"#;
+    // A field's name in a record: the struct's fields not written yet.
+    let text = original.replacen(seeds, r#"Collect(item: "base:wheat_seeds", co"#, 1);
+    c.change(&quests, &text);
+    let at = c.pos(&quests, "wheat_seeds\", co", 0, 16);
+    let got = labels(&c.completion(&quests, at));
+    assert!(got.contains(&"count".to_string()), "{got:?}");
+    assert!(!got.contains(&"item".to_string()), "{got:?}");
+    // A value a trait types: the structs of the mod that offer it, and no others.
+    let text = original.replacen(seeds, "Co", 1);
+    c.change(&quests, &text);
+    let at = c.pos(&quests, "kind: Co", 0, 8);
+    let got = labels(&c.completion(&quests, at));
+    assert!(
+        got.contains(&"Collect".to_string()) && got.contains(&"Kill".to_string()),
+        "{got:?}"
+    );
+    assert!(!got.contains(&"Items".to_string()), "{got:?}");
+    // An asset's key inside its quotes: the catalog's keys of the field's kind.
+    let text = original.replacen(seeds, r#"Collect(item: "ba"#, 1);
+    c.change(&quests, &text);
+    let at = c.pos(&quests, r#"item: "ba"#, 0, 9);
+    let got = labels(&c.completion(&quests, at));
+    assert!(got.contains(&"base:wheat_seeds".to_string()), "{got:?}");
+    assert!(
+        !got.contains(&"frostcraft:ice_golem".to_string()),
+        "{got:?}"
+    );
+    assert_eq!(c.stop(), 0);
+}

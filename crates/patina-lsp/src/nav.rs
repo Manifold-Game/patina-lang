@@ -703,6 +703,10 @@ pub(crate) fn list_ops(list: &str, item: &str) -> Vec<Op> {
     ]
 }
 
+/// What `destroy()` says on hover and in completion: a unique struct's value spent on
+/// purpose [A6; lang-core-4].
+pub(crate) const DESTROY_DOC: &str = "Spends this unique value on purpose: it is gone after the call. One that holds coins or an item stack can't be destroyed (P0727): burn its coins with a reason, or hand its stack on, first.";
+
 /// What a map of type `map` (keys `key`, values `value`) is asked [A5; lang-core-2].
 pub(crate) fn map_ops(map: &str, key: &str, value: &str) -> Vec<Op> {
     let let_ = |name, ty: String, doc| Op {
@@ -816,6 +820,11 @@ fn list_or_map_sig(
             };
             map_key(map, *op, or.is_some())
         }
+        // `ticket.destroy()` [A6; lang-core-4].
+        ExprKind::Destroy(v) => Some((
+            Some(format!("fn {}.destroy()", v.ty.name(cx))),
+            Some(DESTROY_DOC.into()),
+        )),
         _ => None,
     }
 }

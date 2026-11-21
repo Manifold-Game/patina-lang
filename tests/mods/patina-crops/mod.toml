@@ -3,7 +3,9 @@
 # in the engine's form under assets/blocks: the nightbloom (its `stage`, usable,
 # and a `grow_time` of a second, so a test sees it grow), and water and grass,
 # which stand in for the base library's. Its petal is an item kind of its own.
-# scripts/ticker.pta, watcher.pta and breaker.pta are for the tests alone.
+# scripts/ticker.pta, watcher.pta, breaker.pta, tally.pta, pinata.pta (with its
+# loot table, data/loot_tables/pinata.ron) and keeper.pta (its component kept on
+# its cells, data/block_components/, which the build writes) are for the tests alone.
 [package]
 id = "patina-crops"
 name = "patina-crops"

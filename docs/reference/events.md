@@ -131,8 +131,8 @@ component Beacon {
 ```
 
 A block's timers also take a random form: `on every ~8min` (a chance on every tick
-averaging that interval), `on every 1s, chance: 0.05`, and `on every 6min..10min`
-([Components and data](components-and-data.md#blocks)).
+averaging that interval), `on every 1s, chance: 0.05`, and `on every 6min..10min`, and
+may count in ticks (`on every 20t`) ([Components and data](components-and-data.md#blocks)).
 
 ## Time of day
 

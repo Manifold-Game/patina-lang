@@ -25,7 +25,7 @@ under.
 | Code | Severity | What it says | Raised in |
 |---|---|---|---|
 | [P0100](p01.md#p0100-a-script-is-not-utf-8-text) | error | A script is not UTF-8 text | `patina/driver.rs` |
-| [P0101](p01.md#p0101-the-text-doesnt-have-the-shape-of-patina) | error | The text doesn't have the shape of Patina | `patina-db/lib.rs`, `patina-interp/front.rs`, `patina-lsp/server.rs`, `patina-sema/check.rs`, `patina-sema/prelude.rs` |
+| [P0101](p01.md#p0101-the-text-doesnt-have-the-shape-of-patina) | error | The text doesn't have the shape of Patina | `patina-db/lib.rs`, `patina-interp/front.rs`, `patina-lsp/server.rs`, `patina-sema/prelude.rs` |
 | [P0201](p02.md#p0201-there-is-no-type-by-that-name) | error | There is no type by that name | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0202](p02.md#p0202-a-local-or-a-parameter-has-a-members-name) | error | A local or a parameter has a member's name | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0203](p02.md#p0203-nothing-has-that-name-here) | error | Nothing has that name here | `patina-sema/check.rs` |
@@ -122,13 +122,15 @@ under.
 | [P0441](p04.md#p0441-code-that-computes-only-reads-entity) | error | Code that computes only reads `entity` | `patina-sema/check.rs` |
 | [P0443](p04.md#p0443-a-pub-traits-function-takes-or-gives-what-cant-cross-between-mods) | error | A `pub` trait's function takes or gives what can't cross between mods | `patina-sema/prelude.rs` |
 | [P0444](p04.md#p0444-acts-on-a-function-that-offers-no-acting-trait-function) | error | `acts` on a function that offers no acting trait function | `patina-sema/items.rs` |
+| [P0445](p04.md#p0445-a-call-needs-a-permission-the-mods-modtoml-doesnt-ask-for) | error | A call needs a permission the mod's `mod.toml` doesn't ask for | `patina-sema/permissions.rs` |
+| [P0446](p04.md#p0446-a-block-timers-interval-uses-a-setting-the-engine-cant-follow) | warning | A block timer's interval uses a setting the engine can't follow | `patina-sema/blocks.rs` |
 | [P0450](p04.md#p0450-the-type-a-block-is-read-as-is-not-written-out) | error | The type a block is read as is not written out | `patina-sema/check.rs` |
 | [P0451](p04.md#p0451-a-components-timer-has--or-chance) | error | A component's timer has `~` or `chance:` | `patina-sema/items.rs` |
 | [P0452](p04.md#p0452-a-word-stands-before-block) | error | A word stands before `block` | `patina-sema/blocks.rs` |
 | [P0453](p04.md#p0453-a-block-has-no-definition) | error | A block has no definition | `patina-sema/blocks.rs` |
 | [P0454](p04.md#p0454-two-definitions-have-the-blocks-name) | error | Two definitions have the block's name | `patina-sema/blocks.rs` |
 | [P0455](p04.md#p0455-a-block-has-a-var) | error | A block has a `var` | `patina-sema/blocks.rs` |
-| [P0456](p04.md#p0456-a-block-needs-a-component) | error | A block `needs` a component | `patina-sema/items.rs` |
+| [P0456](p04.md#p0456-a-component-a-block-needs-cant-be-kept-on-its-cell) | error | A component a block needs can't be kept on its cell | `patina-sema/blocks.rs`, `patina-sema/items.rs` |
 | [P0457](p04.md#p0457-a-block-has-an-upgrade) | error | A block has an `upgrade` | `patina-sema/items.rs` |
 | [P0458](p04.md#p0458-a-block-hears-a-request) | error | A block hears a request | `patina-sema/items.rs` |
 | [P0459](p04.md#p0459-on-catch_up-counts-no-single-timer) | error | `on catch_up` counts no single timer | `patina-sema/blocks.rs` |
@@ -147,7 +149,7 @@ under.
 | [P0472](p04.md#p0472-a-mod-mints-a-dependencys-amount-without-the-grant) | error | A mod mints a dependency's amount without the grant | `patina-db/lib.rs` |
 | [P0473](p04.md#p0473-a-comparison-with-a-property-can-never-hold) | error | A comparison with a property can never hold | `patina-sema/ranges.rs` |
 | [P0474](p04.md#p0474-a-write-could-take-a-property-out-of-its-range) | error | A write could take a property out of its range | `patina-sema/ranges.rs` |
-| [P0475](p04.md#p0475-a-blocks-timer-is-not-counted-in-seconds) | error | A block's timer is not counted in seconds | `patina-sema/blocks.rs`, `patina-sema/items.rs` |
+| [P0475](p04.md#p0475-a-blocks-timer-runs-at-no-interval-the-compiler-can-work-out) | error | A block's timer runs at no interval the compiler can work out | `patina-sema/blocks.rs`, `patina-sema/items.rs` |
 | [P0476](p04.md#p0476-blocknear-looks-too-far-or-not-a-fixed-distance) | error | `block.near` looks too far, or not a fixed distance | `patina-sema/check.rs` |
 | [P0477](p04.md#p0477-a-property-takes-a-name-the-engine-keeps) | error | A property takes a name the engine keeps | `patina-sema/blocks.rs` |
 | [P0478](p04.md#p0478-a-block-hears-another-holders-event) | error | A block hears another holder's event | `patina-sema/items.rs` |
@@ -228,6 +230,9 @@ under.
 | [P0723](p07.md#p0723-a-unique-value-is-handed-over-inside-a-loop) | error | A unique value is handed over inside a loop | `patina-sema/unique.rs` |
 | [P0724](p07.md#p0724-a-unique-value-is-held-across-a-wait) | error | A unique value is held across a `wait` | `patina-sema/unique.rs` |
 | [P0725](p07.md#p0725-a-closure-hands-over-a-unique-value) | error | A closure hands over a unique value | `patina-sema/unique.rs` |
+| [P0726](p07.md#p0726-a-loop-over-a-roll-stops-early-or-waits) | error | A loop over a roll stops early or waits | `patina-sema/check.rs`, `patina-sema/unique.rs` |
+| [P0727](p07.md#p0727-a-unique-value-that-is-counted-cant-be-destroyed) | error | A unique value that is counted can't be destroyed | `patina-sema/check.rs` |
+| [P0728](p07.md#p0728-lootroll-is-not-a-loops-list) | error | `Loot.roll` is not a loop's list | `patina-sema/check.rs` |
 | [P0801](p08.md#p0801-the-hosts-prelude-declares-a-type-of-a-kind-it-has-no-name-for) | error | The host's prelude declares a type of a kind it has no name for | `patina-sema/prelude.rs` |
 | [P0802](p08.md#p0802-the-hosts-prelude-names-a-type-it-doesnt-declare) | error | The host's prelude names a type it doesn't declare | `patina-sema/prelude.rs` |
 | [P0803](p08.md#p0803-a-host-function-or-field-in-the-prelude-names-no-receiver) | error | A host function or field in the prelude names no receiver | `patina-sema/prelude.rs` |
@@ -250,6 +255,7 @@ under.
 | [P0820](p08.md#p0820-a-wait-for-an-event-this-compiler-doesnt-wait-for) | error | A wait for an event this compiler doesn't wait for | `patina-sema/check.rs` |
 | [P0821](p08.md#p0821-a-loop-never-waits-and-never-ends) | error | A loop never waits and never ends | `patina-sema/check.rs` |
 | [P0822](p08.md#p0822-a-closure-waits) | error | A closure waits | `patina-sema/check.rs` |
+| [P0823](p08.md#p0823-the-hosts-prelude-says-a-call-needs-a-permission-when-a-parameter-it-lacks-is-given) | error | The host's prelude says a call needs a permission when a parameter it lacks is given | `patina-sema/prelude.rs` |
 | [P0830](p08.md#p0830-only-a-press-a-release-or-a-motions-end-can-be-predicted) | error | Only a press, a release or a motion's end can be predicted | `patina-sema/items.rs` |
 | [P0831](p08.md#p0831-server---outside-a-predicted-handler) | error | `server { }` outside a predicted handler | `patina-sema/check.rs` |
 | [P0832](p08.md#p0832-predicted-code-reads-a-plain-var) | error | Predicted code reads a plain var | `patina-sema/predict.rs` |

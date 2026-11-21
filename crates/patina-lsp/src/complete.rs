@@ -66,7 +66,7 @@ pub struct Item {
 }
 
 impl Item {
-    fn new(label: impl Into<String>, kind: u8, detail: impl Into<String>) -> Self {
+    pub(crate) fn new(label: impl Into<String>, kind: u8, detail: impl Into<String>) -> Self {
         Item {
             label: label.into(),
             kind,
@@ -208,22 +208,50 @@ pub fn context(text: &str, offset: u32) -> Option<Context> {
     Some(Context::Name { from: from as u32 })
 }
 
-/// Whether `at` is inside a `//` comment or a string literal on its line.
+/// Whether `at` is inside a `//` comment or a string literal's text on its line. The
+/// code in a `{…}` of text is code, in the tree as any code is, so it completes as any
+/// code does (FL C33); a literal inside that code is text again.
 fn in_comment_or_string(text: &str, at: usize) -> bool {
+    /// What stands open: text, or an interpolation's code with the `{` open in it.
+    enum Open {
+        Text,
+        Code(usize),
+    }
     let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let mut quoted = false;
+    let mut open: Vec<Open> = Vec::new();
     let b = text.as_bytes();
     let mut i = line;
     while i < at {
-        match b[i] {
-            b'\\' if quoted => i += 1,
-            b'"' => quoted = !quoted,
-            b'/' if !quoted && b.get(i + 1) == Some(&b'/') => return true,
-            _ => {}
+        match open.last_mut() {
+            Some(Open::Text) => match b[i] {
+                b'\\' => i += 1,
+                b'"' => {
+                    open.pop();
+                }
+                b'{' => open.push(Open::Code(0)),
+                _ => {}
+            },
+            code => match b[i] {
+                b'"' => open.push(Open::Text),
+                b'/' if b.get(i + 1) == Some(&b'/') => return true,
+                b'{' => {
+                    if let Some(Open::Code(braces)) = code {
+                        *braces += 1;
+                    }
+                }
+                b'}' => match code {
+                    Some(Open::Code(0)) => {
+                        open.pop();
+                    }
+                    Some(Open::Code(braces)) => *braces -= 1,
+                    _ => {}
+                },
+                _ => {}
+            },
         }
         i += 1;
     }
-    quoted
+    matches!(open.last(), Some(Open::Text))
 }
 
 /// The members a value of type `ty` has, that code of `holder` may call.
@@ -251,6 +279,14 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
             // The functions an `extend` (or the struct) gives it.
             for c in a.components.iter().filter(|c| c.name == s.name) {
                 fns_of(a, c, &mut out);
+            }
+            // A `unique struct`'s value is spent with `destroy()`, unless its own type
+            // has a function of that name [A6; lang-core-4].
+            if s.unique && !out.iter().any(|i| i.label == "destroy") {
+                out.push(
+                    Item::new("destroy", kind::METHOD, format!("fn {}.destroy()", s.name))
+                        .doc(Some(nav::DESTROY_DOC.into())),
+                );
             }
         }
         Ty::Trait(t) | Ty::Thing(t) => {
@@ -1090,6 +1126,35 @@ mod tests {
         assert_eq!(ctx("    let n = co|"), Some(Context::Name { from: 12 }));
         assert_eq!(ctx("    // player.|"), None);
         assert_eq!(ctx("    tell(\"a.|"), None);
+    }
+
+    #[test]
+    fn the_code_in_text_completes_and_the_text_does_not() {
+        // A `{…}` of text is code (FL C33).
+        assert_eq!(
+            ctx("    tell(\"Wave {spawn.|"),
+            Some(Context::Member {
+                recv: (16, 21),
+                from: 22
+            })
+        );
+        assert_eq!(
+            ctx("    tell(\"Wave {wa|}\")"),
+            Some(Context::Name { from: 16 })
+        );
+        // Text again: after the `}`, an escaped brace, and a literal inside the code.
+        assert_eq!(ctx("    tell(\"{n} and.|"), None);
+        assert_eq!(ctx("    tell(\"\\{n.|"), None);
+        assert_eq!(ctx("    tell(\"{pick(\"a.|"), None);
+        // Braces of the code itself don't close it.
+        assert_eq!(
+            ctx("    tell(\"{if b { 1 } else { x.|"),
+            Some(Context::Member {
+                recv: (29, 30),
+                from: 31
+            })
+        );
+        assert_eq!(ctx("    tell(\"{n} // not a comment|"), None);
     }
 
     #[test]

@@ -26,7 +26,9 @@ creatures-1b, reach-1, items-screens-1 and base-lib-1's compiler side, against t
 criterion 2 from reach-1's test, and marked its own calls PROVISIONAL again in
 decisions.md for the owner. Batch I (`batch/2026-11-20i`: base-lib-2's compiler side and
 base's code packs end to end, against the engine's bulk-11 `654aa0764a`, which keys a code
-module's components in its namespace (E7), and base `31c15ad`) did the same.
+module's components in its namespace (E7), and base `31c15ad`) did the same. Batch J
+(`batch/2026-11-20j`: lang-core-4, blocks-1b and criterion-5, against bulk-12) did the
+same; the sketchbook IDs' count is lang-core-4's, not recounted for blocks-1b.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -39,15 +41,15 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 334 decided entries; 40 of the 91 sketchbook IDs (44%) have a part not built; 6 entries still open; the built rules' provisional calls accepted as final by the owner (2026-11-20); batch H's calls PROVISIONAL, owner to confirm | maps' entity keys (C03), then the rest by section |
-| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 112 of 153 members reached (73%), 22 left out, 19 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; all 3 resources read (batch I, bulk-11) | the waiting names: blocks-1's new members (`Loot.roll`, a block's `needs`), team changes (engine asks reach-1 E1, E2), O8's worlds, item behaviour |
+| 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 6 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
+| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 115 of 157 members reached (73%), 23 left out, 19 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; 3 of 5 resources read, 2 waiting (batch J, bulk-12) | the waiting names: what bulk-12 added (`entity.input`, Local actions' states, `player.teams`, `wait world.fill`), team changes, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch: `CoinPurse` and `Coins` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (base-logic), `Health` (base-vitals), `Scoreboard` (base-teams); each used by a game in an e2e on E7 (batch I), Health's waiting on its pack's `gameplay.damage` permission; 7 of 12 example folders still build on 12 stand-in scripts and 3 prelude stand-ins | the stand-ins retired for what base now has; Effects, Sides, the team kinds, the motions, mail, Zone |
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H) | completion in data files; the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
-| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (331 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
+| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (337 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
 
-The checklist below holds 150 items: 69 done, 81 not (42 of them under criterion 1).
+The checklist below holds 150 items: 80 done, 70 not (34 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -61,8 +63,8 @@ are what is decided and not built yet. Each needs building, or cutting with a re
 decision. Studio and editor promises are under criterion 5; base library content is under
 criterion 3.
 
-The sketchbook IDs with a part below not built (40 of 91; batch A finished A4, C12 and
-T4): A5 A6 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11 E1-E7 H3 H6 H7 M3 O4 O5 O6 O8 P1 P5 P6 Q2 Q7 T3
+The sketchbook IDs with a part below not built (39 of 91; batch A finished A4, C12 and
+T4, lang-core-4 A6): A5 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11 E1-E7 H3 H6 H7 M3 O4 O5 O6 O8 P1 P5 P6 Q2 Q7 T3
 T5 T6 X2 X3 X4 X5 X6. Counted by
 reading this list against the IDs; entries without an ID (those "decided under the owner's
 delegation") aren't in the 91.
@@ -72,12 +74,13 @@ delegation") aren't in the 91.
   `sort_by`, `map`; lists written out or changed (T3, dec:702-731). FL C01. lang-core-2
   `dad0ea7`, `3902bd3`, `2322a51` (batch D); `==` on lists isn't built, and a `for` over
   a list of entities or things can't `wait` inside it.
-- [ ] Maps in full: keys of enums, teams and entities; any value type; `m[k, or: d]` and
-  `+=` through a key; a map as a value (A5, dec:735-774). FL C03. Built in lang-core-2
+- [x] Maps in full: keys of enums, teams and entities; any value type; `m[k, or: d]` and
+  `+=` through a key; a map as a value (A5, dec:710-749). FL C03. Built in lang-core-2
   `aaf52bc`, `269bd1f` (batch D): keys of ints, strings, players, enum cases and teams,
-  maps as values, holding maps and lists, `m[k, or: d]`, kept across a `wait`. Not
-  built: entity keys, a map written out with entries (only `[:]`), `==` on maps.
-- [ ] A synced map sent entry by entry (A5, dec:745-747). Engine E4; FL C04.
+  maps as values, holding maps and lists, `m[k, or: d]`, kept across a `wait`.
+  lang-core-4 (I1): entity keys (a gone one drops out) and a map written out with
+  entries. `==` on maps is refused (dec:810-811).
+- [ ] A synced map sent entry by entry (A5, dec:720-722). Engine E4; FL C04.
 - [x] Ranges: `until`, `down_to`, `step`, a range as a value (`wave in 15..20`,
   `random(in: 1s..3s)`) (T4, dec:778-782). lang-core-1 `17ef43b` (batch A); a range
   lives in locals, `in`, `for` and `random(in:)`, with no written type (decided 2026-11-20).
@@ -90,17 +93,20 @@ delegation") aren't in the 91.
   `T?` `bb90280` (batch A).
 - [x] Struct fields with defaults (A4, dec:604-605): they reach the engine as element
   defaults. lang-core-1 `faafc1d` (batch A); a default is a value written out.
-- [ ] `unique struct` and `destroy()` (A6, dec:638-644). Only the draft parser knows
-  `unique` (`patina-syntax/src/parser.rs:277`); the checker has neither.
-- [ ] An amount as a struct's field, and more than one stack in a struct (A6, dec:696-698).
-  FL C25, lim:215-216.
-- [x] `fn min(values: ..int)`: a parameter taking any number of values (C12, dec:160),
+- [x] `unique struct` and `destroy()` (A6, dec:613-619). lang-core-4 (I2): kept in
+  flight and in a map's entry, not in a plain `var`; one holding a stack or coins isn't
+  destroyed (P0727).
+- [x] An amount as a struct's field, and more than one stack in a struct (A6, dec:671-673).
+  lang-core-4 (I5): in flight and in a map's entry, each in a cell of its own
+  (`sales/7/price`); not in a plain `var`.
+- [x] `fn min(values: ..int)`: a parameter taking any number of values (C12, dec:152),
   and `min`/`max` of two or more. lang-core-1 `5bc37ee` (batch A); on the mod's own
   components' and structs' functions.
-- [ ] A mod's own generic functions, and a trait as a `var`'s, field's or list's type
-  (dec:1378-1383). FL C17, C19. A thing in a `var` and a list of things are built
-  (lang-core-2 `09b0812`, batch D); a thing as a struct's field or a map's value, and the
-  mod's own generic functions, are not.
+- [x] A mod's own generic functions, and a trait as a `var`'s, field's or list's type
+  (dec:1350-1355). FL C17, C19. A thing in a `var` and a list of things are built
+  (lang-core-2 `09b0812`, batch D). lang-core-4: a thing as a struct's field or a map's
+  value (I3), and the mod's own functions taking a trait that structs offer, called
+  with any struct offering it (I4); which traits are things is PROVISIONAL.
 - [ ] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
   dec:230-231, 1726-1728). lim:220-221.
 - [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9): UTC date
@@ -153,12 +159,13 @@ delegation") aren't in the 91.
 - [ ] Client code beyond drawing: `requests.send`, `me.open_screen`, Local actions,
   sounds, local effects, camera shake, HUD values, `draw.text`, colours and widths (P6,
   dec:1148-1155, 1185-1188). FL C22, lim:316-346. items-screens-1 `117214e`, `6301c67`
-  (batch H): all but Local actions and HUD values, which wait for the engine
-  (items-screens-1 asks E2, E1); `requests.send` is checked on a scripted host, not end
-  to end (E4).
+  (batch H): all but Local actions and HUD values, which the engine has since bulk-12
+  (items-screens-1 asks E2, E1) and the compiler doesn't read or set yet; `requests.send`
+  is checked on a scripted host, and the test harness sends client requests since bulk-12
+  (E4), not yet tried.
 - [ ] `entity.input.held(…)` and `entity.input.value(…)`, and a server `on release`'s
   `held` (P1, dec:1103-1109, 1248-1249). items-screens-1 `117214e` (batch H): a server
-  release's `held`; `entity.input` waits for the engine (ask E3).
+  release's `held`; `entity.input` is in the engine since bulk-12 (ask E3), not bound.
 - [x] `world.trace(from:, to:)` (P5, dec:1145-1146). Only `Aim.trace` is bound
   (prelude:162). items-screens-1 `117214e` (batch H): `world.trace(from:, to:, hits:)`.
 - [ ] Item behaviour: `item Name { }`, per-stack vars, `on equipped`, `Carried`,
@@ -171,10 +178,14 @@ delegation") aren't in the 91.
   `117214e` (batch H): the mod's glue says a dropped request in its script log.
 
 **Blocks**
-- [ ] A block's states look different: per-state models, light and drops (B2,
-  dec:854-863). Engine E14 (blocks-1 ask E6; no compiler work).
-- [ ] Block timers counted in ticks (`20t`); an interval felt when its setting changes
-  (B4, dec:905-911). Engine E10 (blocks-1 asks E4, E5).
+- [x] A block's states look different: per-state models, light and drops (B2,
+  dec:854-863). Engine E14 (blocks-1 ask E6; no compiler work). The engine's bulk-12
+  (blocks asks 2: E6.1 `0dd75f2a11`, E6.2 `de7d69d8ea`, E6.3 `aff25a6ee1`): block RON
+  the compiler doesn't read (batch J).
+- [x] Block timers counted in ticks (`20t`); an interval felt when its setting changes
+  (B4, dec:905-911). Engine E10 (blocks-1 asks E4, E5). blocks-1b `f67719b` (batch J):
+  ticks in a block timer's interval; an interval that is a setting, or one times or over
+  a number, followed; another use warned (P0446).
 - [x] A failed block run undone alone and said once with a count (dec:912-916). blocks-1
   `70c1b1b` (batch F), on the engine's D06 `handled-parts`: each cell of a timer's or
   catch-up's record runs alone, and the feed says a repeat once with a count.
@@ -183,13 +194,14 @@ delegation") aren't in the 91.
   or a dependency's (decided 2026-11-20).
 - [ ] `world.can_edit`, `world.break_block`, `wait world.fill` (B6, dec:945-951).
   blocks-1 `0c9319b` (batch F): `world.can_edit` and `world.break_block`. `wait
-  world.fill` waits on the engine (blocks-1 ask E1).
-- [ ] `Loot.roll` and `world.drop` (B7, dec:972-979). blocks-1 `0c9319b` (batch F):
-  `world.drop`. `Loot.roll` waits on the engine (blocks-1 ask E2).
-- [ ] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
+  world.fill`: the engine's half is in bulk-12 (blocks-1 ask E1, `world_fill`); the
+  compiler's isn't built (batch J's report).
+- [x] `Loot.roll` and `world.drop` (B7, dec:972-979). blocks-1 `0c9319b` (batch F):
+  `world.drop`. blocks-1b `f67719b` (batch J): `Loot.roll(@table)` as a `for` loop's list.
+- [x] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
   dec:883-889). FL C23. blocks-1 `70c1b1b` (batch F): the three events, by `by:` the
-  player who did it (decided 2026-11-20). `needs` on a block waits on the engine (blocks-1 ask
-  E3).
+  player who did it (decided 2026-11-20). blocks-1b `f67719b` (batch J): `needs` on a
+  block, kept on its cell (E3b); items held in one wait on the engine (E3(c)).
 
 **Creatures**
 - [x] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
@@ -291,10 +303,12 @@ reviewed for exceptions is `PROVISIONAL-CALLS.md` in the review folder)
 ## 2. Every published engine call is reachable from Patina or left out on purpose
 
 The engine's published surface is `host.json` (`crates/manifold-wasm-abi/wit/host.json` at
-the `engine` link, contract 0.2.0): at bulk-11 `654aa0764a`, 14 kinds with 153 members
+the `engine` link, contract 0.2.0): at bulk-12 `481ab72efe`, 14 kinds with 157 members
 (`Events.handled_parts` came with D06, `Brain.style` and `set_style` with creatures-1's
 E1, `Amount.roll_loot` and `World.component_at`, `set_component`, `remove_component` with
-blocks-1's E2 and E3(b)) and 55 events, and 3 client resources. Every one
+blocks-1's E2 and E3(b), `Entity.input_held`, `input_value`, `Player.teams_of_kind` and
+`World.fill` with bulk-12) and 55 events, and 5 client resources (`action_catalog` and
+`action_states` with bulk-12). Every one
 is now in exactly one place ([host-api.md](host-api.md), "Every host name, reached or
 not"), and `crates/patina-db/tests/host_reach.rs` fails on one that isn't, so a new engine
 call can't go unnoticed (reach-1, batch G):
@@ -307,37 +321,38 @@ call can't go unnoticed (reach-1, batch G):
   builds it is named;
 - **left out**: on purpose, with why.
 
-Counted by the test at batch I (bulk-11 `654aa0764a`; batch H counted 149 members on the
-slice, before blocks-1's four new members and base-lib-2's `Vitals` events):
+Counted by the test at batch J (bulk-12 `481ab72efe`; batch I counted 153 members and 3
+resources on bulk-11):
 
 | Kind | Members | Bound | Reached | Waits | Left out | Events | Bound | Reached | Waits | Left out |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Amount | 14 | 0 | 12 | 1 | 1 | 0 | | | | |
+| Amount | 14 | 0 | 13 | 0 | 1 | 0 | | | | |
 | Block | 10 | 0 | 7 | 0 | 3 | 10 | 5 | 4 | 0 | 1 |
 | Brain | 16 | 8 | 6 | 0 | 2 | 0 | | | | |
 | Client | 6 | 1 | 4 | 1 | 0 | 0 | | | | |
 | Data | 3 | 0 | 2 | 0 | 1 | 0 | | | | |
 | Diagnostics | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
-| Entity | 35 | 9 | 19 | 0 | 7 | 27 | 13 | 5 | 4 | 5 |
+| Entity | 37 | 9 | 19 | 2 | 7 | 27 | 13 | 5 | 4 | 5 |
 | Events | 4 | 0 | 3 | 0 | 1 | 0 | | | | |
 | Inventory | 4 | 1 | 3 | 0 | 0 | 0 | | | | |
-| Player | 7 | 3 | 2 | 1 | 1 | 0 | | | | |
+| Player | 8 | 3 | 2 | 2 | 1 | 0 | | | | |
 | Reaction | 8 | 2 | 2 | 2 | 2 | 0 | | | | |
 | Screen | 6 | 0 | 6 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
 | Team | 5 | 0 | 1 | 4 | 0 | 4 | 2 | 0 | 0 | 2 |
-| World | 30 | 1 | 15 | 10 | 4 | 12 | 5 | 0 | 4 | 3 |
-| **Total** | **153** | **25** | **87** | **19** | **22** | **55** | **25** | **11** | **8** | **11** |
+| World | 31 | 1 | 17 | 8 | 5 | 12 | 5 | 0 | 4 | 3 |
+| **Total** | **157** | **25** | **90** | **19** | **23** | **55** | **25** | **11** | **8** | **11** |
 
-The resources: `frame_clock`, `local_player` and `camera_view` are all read by client
-code. So 112 of 153 members (73%) and 36 of 55 events (65%) are reached, and the 27 names
-that wait are the criterion's remaining work: `Amount.roll_loot` and
-`World.component_at`, `set_component`, `remove_component` (blocks-1's `Loot.roll` and a
-block's `needs`, in the engine since bulk-11), Team changes and `player.teams` (M6: engine
-asks reach-1 E1, E2), worlds opened at runtime (O8), `Reaction.has_tag`/`set_tag` (P3, no
-decided spelling), `Client.stop_cue` (no decided form), a hit's region (`hit_region`),
-item behaviour (`equipped`, `unequipped`: O6) and a creature's `on catch_up`
-(`lod_changed`: H7). `Entity.died`, `damaged` and `healed` are bound since base-lib-2,
-through `Vitals`.
+The resources: `frame_clock`, `local_player` and `camera_view` are read by client code;
+`action_catalog` and `action_states` wait. So 115 of 157 members (73%), 36 of 55 events
+(65%) and 3 of 5 resources are reached, and the 29 names that wait are the criterion's
+remaining work: what bulk-12 added for the compiler to bind (`Entity.input_held`,
+`input_value` and Local actions' states: items-screens-1's E2, E3; `Player.teams_of_kind`
+and the team changes: reach-1's E1, E2; `World.fill`: blocks-1's E1), worlds opened at
+runtime (O8), `Reaction.has_tag`/`set_tag` (P3, no decided spelling), `Client.stop_cue`
+(no decided form), a hit's region (`hit_region`), item behaviour (`equipped`,
+`unequipped`: O6) and a creature's `on catch_up` (`lod_changed`: H7). blocks-1b reaches
+`Amount.roll_loot`, `World.component_at` and `set_component`, and leaves out
+`remove_component`.
 
 **Keeping it true**
 - [x] A written left-out list: each member and event not reached, with why.
@@ -384,8 +399,8 @@ through `Vitals`.
   `settings_changed` is handled (lang-core-3, batch E); `equipped` and `unequipped` wait
   for item behaviour (O6).
 - [ ] `Team.create`, `join`, `leave`, `disband` and `player.teams(Party)` (M6,
-  dec:384-394): engine asks reach-1 E1 (a run reads its own team changes back) and E2 (a
-  player's teams of one kind).
+  dec:384-394): the engine's reach-1 asks E1 (a run reads its own team changes back) and
+  E2 (a player's teams of one kind) are in bulk-12; the compiler doesn't bind them yet.
 - [ ] `Reaction.has_tag`, `set_tag`: predicted code may change tags on its own body (P3,
   dec:1261-1262), but no decision spells setting one.
 
@@ -568,9 +583,15 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   gizmo's names as rung 18 checks them (batch D); a block's events by their short names,
   a block read `as:` a type, `world.block_at`'s two forms, the brain's members and events
   through its need, and host calls' defaults (batch F).
-- [ ] Completion in data files (Q2, dec:1579-1580): it needs an error-tolerant read of a
+- [x] Completion in data files (Q2, dec:1579-1580): it needs an error-tolerant read of a
   file being typed. Hover and definition in data and screen files are built (tools-lsp-2
-  `e522f16`).
+  `e522f16`). tools/criterion-5: specified in docs/compiler-architecture.md
+  ("Completion in data files") and built in the language server alone: the text before
+  the cursor is read as typed into what stands open, walked with the kind's structs, and
+  completes a record's unwritten fields, the structs a trait-typed value takes, an
+  enum's cases, an asset's keys (inside its quotes too), `true`/`false`, and
+  `None`/`Some` (`lsp_protocol`'s `a_data_file_being_typed_…`). Screens are not
+  completed.
 - [x] Quick fixes as code actions (milestone 1), covering the decided ones: missing match
   arms (dec:261), a bare value into `return` (dec:264-265), wrap in `server { }`
   (dec:1229-1230), add `sync` to a bound var (dec:437), add a block property (dec:857-858),
@@ -578,7 +599,12 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   value (dec:694-695). Code actions built (tools-lsp `fd67c79`, batch A): each fix the
   checker attaches is one. The last two, the missing arms (O1, P0712) and `sync` (C5,
   P0603), in milestone 2 (tools-lsp-2 `e522f16`).
-- [ ] Interpolations as nodes of the syntax tree, for hover and rename inside text (FL C33).
+- [x] Interpolations as nodes of the syntax tree, for hover and rename inside text (FL C33).
+  tools/criterion-5: a `{…}` of text where a value stands is an `Interp` node of a `Text`
+  node, its code parsed in place; the checker types it from the tree, and the language
+  server hovers, goes to definition and completes inside text (`lsp_protocol`'s
+  `the_code_in_text_…`). The server has no rename yet, anywhere: inside text it will
+  need nothing more than the tree now holds.
 - [x] The formatter: `patina fmt [--check]` and `patina_syntax::format::format`,
   `tools/fmt` `02973f7` (3.3 ms per 1,000 lines, idempotent over 155 files), with
   lang-core-1's syntax, in batch A. The owner's review of rules R1 and R2 is pending.
@@ -589,8 +615,24 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   Manifold Studio session; FL K06), the inspector's list control (K01) and placed-thing
   picker (K02), renames that follow into screens and brain files (T03), costs per handler,
   hook, timer and stroke (dec:1788-1789), and the problems view's filter (K05).
-- [ ] The build checks a mod's `[permissions] uses` against the calls it makes (FL C09):
-  today a forgotten permission fails in the game.
+  Left to the Studio (tools/criterion-5). What it would need of the compiler: the
+  language server as its connection (a browser studio implements `patina_lsp::Mods`
+  over its own files, a native one runs `patina lsp`); rename, which the server has
+  none of yet, over the typed bodies (the tree now holds code in text, C33) and then
+  into screens' bound paths and brain files' `Script(…)` names (T03); costs read back
+  to their source through the debug section's labels, once the engine measures wall
+  time; and the settings' parts the build already declares (`<mod>:<component>--settings`)
+  for the inspector's list control and picker (K01, K02). The problems view's filter
+  (K05) is the studio's alone.
+- [x] The build checks a mod's `[permissions] uses` against the calls it makes (FL C09):
+  today a forgotten permission fails in the game. tools/criterion-5: P0445 at the call,
+  naming the node, with a quick fix that adds it to `mod.toml`. The host's prelude marks
+  what always needs a node (`needs "item.give"`; `when owner` for `world.spawn`'s
+  `entity.others`), and a block's property write needs `build.state`. Left to the
+  engine: nodes a call needs in some runs only (`build.act-as-player`, `look_at`'s
+  `entity.others`, `container.access`, a gift's lift) and the script host's nodes a
+  game module holds without asking. The engine's host description names no node per
+  function yet: once it does, the prelude's marks can be checked against it.
 
 ## 6. Outside creators have built real things without compiler changes
 

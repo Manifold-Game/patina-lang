@@ -42,6 +42,8 @@ pub enum Repr {
 pub struct StructTy {
     pub name: String,
     pub fields: Vec<(String, Ty)>,
+    /// `unique struct`: unique whatever its fields hold [A6; lang-core-4].
+    pub unique: bool,
 }
 
 impl StructTy {
@@ -453,7 +455,7 @@ impl Ty {
             Ty::Amount(_) => true,
             Ty::Host(h) => h.repr == Repr::Stack,
             Ty::Opt(t) => t.is_unique(),
-            Ty::Struct(s) => s.fields.iter().any(|(_, t)| t.is_unique()),
+            Ty::Struct(s) => s.unique || s.fields.iter().any(|(_, t)| t.is_unique()),
             _ => false,
         }
     }

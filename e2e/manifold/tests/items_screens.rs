@@ -184,5 +184,8 @@ fn a_server_release_is_given_how_long_and_a_trace_finds_the_floor() {
         .unwrap();
     let (_, _, held, depth) = book(&r.presser).expect("the book's synced part");
     assert!(held > 0.2 && held < 1.0, "held for about 12 ticks: {held}");
-    assert!(depth > 0.5 && depth < 2.5, "the floor is under the body: {depth}");
+    assert!(
+        depth > 0.5 && depth < 2.5,
+        "the floor is under the body: {depth}"
+    );
 }

@@ -480,6 +480,8 @@ impl Session {
             .collect();
         self.db
             .set_uses(patina_manifold::package::uses_of_mod_toml(&text));
+        // What a permission's quick fix edits (P0445).
+        self.db.set_manifest(Some(text.clone()));
         self.db.set_namespace(namespace_of_mod_toml(&text));
         Ok(())
     }

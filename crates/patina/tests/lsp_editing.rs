@@ -1170,3 +1170,71 @@ fn a_brains_style_completes_and_hovers() {
     );
     assert_eq!(c.stop(), 0);
 }
+
+/// Batch J's names [A5, A6, B3, B7; lang-core-4, blocks-1b]: a map written out with
+/// entries, a `unique struct` kept in a map's entry and spent with `destroy()` (which
+/// completes and hovers on the struct's value), `Loot.roll` as a loop's list, and a
+/// block's needed component's function.
+#[test]
+fn unique_structs_map_literals_and_loot_rolls_complete_and_hover() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("batch-j-names");
+    let m = dir.join("patina-crops");
+    copy_test_mod("patina-crops", &m);
+    write(
+        &m,
+        "scripts/tickets.pta",
+        "// Test-only (batch J's language-server check).
+unique struct Ticket {
+    seat: int
+}
+
+component Booth {
+    var held: [int: Ticket] = [:]
+
+    on use(by: Player) {
+        let names = [1: \"a\", 2: \"b\"]
+        held[names.count] = Ticket(seat: 3)
+        if let back = held.remove(1) {
+            back.destroy()
+        }
+    }
+}
+",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let t = c.open(&m.join("scripts/tickets.pta"));
+    c.drain();
+    let d = c.diagnostics(&t);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+
+    // `destroy()`: hover, and among a unique struct's members.
+    let h = md(&c.hover(&t, c.pos(&t, "back.destroy", 0, 6)));
+    assert!(h.contains("fn Ticket.destroy()"), "{h}");
+    edit(
+        &mut c,
+        &t,
+        "            back.destroy()",
+        "            back.\n            back.destroy()",
+    );
+    let items = c.completion(&t, after(&c, &t, "            back."));
+    let got = labels(&items);
+    for want in ["seat", "destroy"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+
+    // A roll in a block's loop, and a block's needed component.
+    let p = c.open(&m.join("scripts/pinata.pta"));
+    c.drain();
+    let h = md(&c.hover(&p, c.pos(&p, "Loot.roll", 0, 6)));
+    assert!(
+        h.contains("fn Loot.roll(table: LootTable) -> [ItemStack]"),
+        "{h}"
+    );
+    let k = c.open(&m.join("scripts/keeper.pta"));
+    c.drain();
+    let h = md(&c.hover(&k, c.pos(&k, "counter.add", 0, 9)));
+    assert!(h.contains("Counter.add() -> int"), "{h}");
+    assert_eq!(c.stop(), 0);
+}

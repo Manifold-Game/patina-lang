@@ -89,7 +89,8 @@ the kind's base unit.
 | `rate` | a bare number over a time unit: `2/s`, `30/min`, `1/d` | times a second |
 
 The unit is glued: `8min`, never `8 min`. `2 / s` divides by something named `s`, and
-`2/min(a, b)` divides by a call. A rate over ticks (`2/t`) is refused. A bare `0` is a
+`2/min(a, b)` divides by a call. Ticks count only a block timer's interval
+(`on every 20t`); a rate over ticks (`2/t`) and a tick anywhere else are refused (P0902). A bare `0` is a
 quantity of any kind, so `time_left > 0` reads as you'd expect. There is no percent unit:
 a fraction is a decimal (`0.05`), and `%` is the remainder.
 

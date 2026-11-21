@@ -8,6 +8,13 @@
 // The checker reads only this file. How each target's arguments become the host
 // call's stays in the Manifold backend (`patina-manifold/src/bindings.rs`) until the
 // language has the records, variants and lists a foreign-function form needs.
+//
+// `needs "item.give"` after a function's signature: the engine refuses the call unless
+// the mod lists that permission node under `[permissions] uses` in its `mod.toml`, and
+// the build says so first (P0445). `when owner`: only a call that gives that argument
+// something other than `none`. Only what always needs a node is marked: a node a call
+// needs for some runs only (who caused it, whose entity, a bag's layout) is refused by
+// the engine alone.
 
 // Assets, named by key: `@base:brass_key`.
 host type Item: asset(item)
@@ -362,7 +369,7 @@ host let Marker.position: Vec3 = "guest:placed.position"
 // `owner:` makes it that player's own, as a thing they built is. Without it the
 // entity is the mod's. Spawning for someone else needs the mod's `mod.toml` to ask
 // for `entity.others`; without that the run fails at the call.
-host fn World.spawn(prefab: Prefab, at: Vec3, owner: Player? = none) -> Entity = "guest:spawn"
+host fn World.spawn(prefab: Prefab, at: Vec3, owner: Player? = none) -> Entity needs "entity.others" when owner = "guest:spawn"
 
 // Whether the entity was spawned in this run and is not in the world yet. A call
 // that gives nothing, made on it in the function that spawned it, is made when it
@@ -416,7 +423,7 @@ host let Item.name: text = "guest:item.name"
 enum BagFull { full }
 
 // Take the items out of a slot of the inventory: none when the slot is empty.
-host fn Inventory.take(slot: int) -> ItemStack? = "guest:inventory.take"
+host fn Inventory.take(slot: int) -> ItemStack? needs "item.edit" = "guest:inventory.take"
 // Whether the inventory could take these items now. It only looks at them.
 host fn Inventory.has_room_for(stack: look ItemStack) -> bool = "guest:inventory.room_for"
 // Put the items into the inventory. When they don't fit it fails, and they are
@@ -497,7 +504,7 @@ host let Clock.is_night: bool = "guest:clock.is_night"
 // Make new items, from the experience: written `ItemStack.mint(kind, count: 3,
 // reason: "…")`. The reason is fixed text, the source's name in the economy
 // report [B7].
-host fn ItemStack.mint(kind: Item, count: int, reason: string) -> ItemStack = "guest:stack.mint"
+host fn ItemStack.mint(kind: Item, count: int, reason: string) -> ItemStack needs "item.give" = "guest:stack.mint"
 // Give the items to the player, by the experience's rule for rewards: into their
 // bag, and what doesn't fit at their feet. It can't fail [B7].
 host fn Player.receive(stack: ItemStack) = "guest:player.receive"
@@ -546,7 +553,7 @@ host let Entity.Carrier: Carrier = "guest:carrier"
 host let Carrier.held: ItemDrop? = "guest:carrier.held"
 // Take the items it carries: they are the run's to hand on, and the drop is gone
 // when the run succeeds. Carrying nothing fails the run.
-host fn Carrier.take() -> ItemStack = "guest:carrier.take"
+host fn Carrier.take() -> ItemStack needs "item.edit" = "guest:carrier.take"
 // Let go of what it carries, at its feet.
 host fn Carrier.drop_here() = "guest:carrier.drop"
 
@@ -565,7 +572,7 @@ host fn Container.put_or_drop(stack: ItemStack) = "guest:container.put_or_drop"
 // Turn the entity to look at a place.
 host fn Entity.look_at(at: Vec3) = "guest:face"
 // Play a play of the entity's animation graph once. It doesn't wait.
-host fn Entity.play_animation(play: Animation) = "guest:play"
+host fn Entity.play_animation(play: Animation) needs "gameplay.presentation" = "guest:play"
 
 // Why a creature's step failed: the engine's fail codes, as its brain's trace says.
 // The host lists them (`exports.brain_hooks.fail_codes`, E10), and its cases are
@@ -884,3 +891,16 @@ host event Vitals.damaged(amount: float, by: Entity?, left: float) = "Entity.dam
 
 // It was healed: how much, by whom (none for the world), and how much it has now.
 host event Vitals.healed(amount: float, by: Entity?, left: float) = "Entity.healed"
+
+// ---- Loot tables [B7; blocks-1b] -------------------------------------------------------
+
+// A loot table: what a roll of it gives, a data file under `data/loot_tables/`
+// (`LootTable(id: "game:bloom_pick", pools: […])`), the mod's own or a dependency's.
+host type LootTable: asset(loot_table)
+host type Loot: unit
+
+// Roll a loot table: the stacks it gives, made by the experience and logged under the
+// table, drawn from the world's seed, so a replay rolls the same. A loop hands each one
+// on: `for stack in Loot.roll(@game:bloom_pick) { player.receive(stack) }`. It needs
+// `item.give` [B7].
+host fn Loot.roll(table: LootTable) -> [ItemStack] = "guest:loot.roll"

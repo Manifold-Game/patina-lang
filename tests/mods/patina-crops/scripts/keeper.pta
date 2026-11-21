@@ -1,0 +1,20 @@
+// Test-only (blocks-1b): a block that needs a component, kept on its cell. Its
+// timer counts in the component and shows the count as a property, so a test sees
+// the record kept from one run to the next, and gone with the block.
+
+component Counter {
+    var runs = 0
+
+    pub fn add() -> int {
+        runs += 1
+        return runs
+    }
+}
+
+block Keeper {
+    needs counter: Counter
+
+    on every 2t {
+        block.count = min(max(counter.add(), 0), 15)
+    }
+}

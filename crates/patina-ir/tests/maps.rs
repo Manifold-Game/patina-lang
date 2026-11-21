@@ -279,7 +279,7 @@ fn what_a_map_is_not() {
     );
     assert_eq!(
         e[0].2,
-        "a map's keys are ints, strings, players, enum cases or teams in this compiler, and this is a float"
+        "a map's keys are ints, strings, players, entities, enum cases or teams in this compiler, and this is a float"
     );
     assert_eq!(e[1].2, "a map starts empty in this compiler: `[:]`");
     assert_eq!(

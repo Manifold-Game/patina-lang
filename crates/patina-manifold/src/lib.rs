@@ -1960,7 +1960,36 @@ impl Backend {
                 .and_then(|b| b.def.as_ref())
                 .map(|d| d.key.clone())
                 .ok_or_else(|| format!("the block `{}` has no definition", c.name))?;
+            // The components it needs, kept on its cells [B3; blocks-1b].
+            let mut held = Vec::new();
+            for n in &c.needs {
+                let Some(ni) = input
+                    .components
+                    .iter()
+                    .position(|x| x.name == n.component && x.is_component() && x.foreign.is_none())
+                else {
+                    continue;
+                };
+                let hc = &input.components[ni];
+                let Some(part) = decls::held_part(hc) else {
+                    continue;
+                };
+                held.push(blocks::HeldNeed {
+                    index: ni as u16,
+                    name: hc.name.clone(),
+                    decode: glue::decode_name(input.key_ns, &part),
+                    encode: glue::encode_name(input.key_ns, &part),
+                    key: decls::held_key(input.key_ns, &part),
+                    default: decls::default_bytes(
+                        hc,
+                        &part,
+                        input.prelude,
+                        &self.resolved.asset_registries,
+                    )?,
+                });
+            }
             let mut r = blocks::BlockRuns {
+                held,
                 component: ci,
                 key: key.clone(),
                 on_use: None,
@@ -1985,9 +2014,29 @@ impl Backend {
                     else {
                         continue;
                     };
-                    let form = h
+                    let mut form = h
                         .block_timer
                         .ok_or_else(|| format!("`{}` has no form the engine runs", h.qualified))?;
+                    // An engine that can't follow a setting is told its value now; one
+                    // that counts only seconds takes no ticks [blocks-1 E4, E5].
+                    let features = &self.bundle.description.features;
+                    let has = |f: &str| features.get(f) == Some(&true);
+                    if !has("block_timer_settings") {
+                        form = form.fixed();
+                    }
+                    let ticks = form.intervals().iter().filter(|i| i.in_ticks()).count();
+                    if ticks > 0 && !has("block_timer_ticks") {
+                        return Err(format!(
+                            "this engine counts a block's timers in seconds (`block_timer_ticks`, blocks-1 E4): `{}` is counted in ticks",
+                            h.qualified
+                        ));
+                    }
+                    if ticks > 0 && ticks < form.intervals().len() && !has("block_timer_settings") {
+                        return Err(format!(
+                            "this engine takes a block timer's range in one count (`block_timer_settings`, blocks-1 E5): `{}` runs from seconds to ticks",
+                            h.qualified
+                        ));
+                    }
                     let label = labels.get(&(ci, BodyRef::Fn(fi))).copied().unwrap_or(0);
                     r.timers.push((
                         format!("{}:{}", input.mod_id, h.qualified),
@@ -1998,6 +2047,7 @@ impl Backend {
                         name: h.qualified.clone(),
                         block_type: key.clone(),
                         form,
+                        settings: c.settings.iter().map(|s| s.name.clone()).collect(),
                     });
                 } else if h.event == "use" {
                     r.on_use = Some((h, label));
@@ -3383,6 +3433,11 @@ impl Backend {
             )
             .into_iter()
             .chain(data_kinds::file(input.prelude))
+            .chain(decls::block_component_files(
+                input.key_ns,
+                input.components,
+                input.persist,
+            ))
             .collect(),
             component,
             core: core.bytes,
