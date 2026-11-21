@@ -29,6 +29,10 @@ base's code packs end to end, against the engine's bulk-11 `654aa0764a`, which k
 module's components in its namespace (E7), and base `31c15ad`) did the same. Batch J
 (`batch/2026-11-20j`: lang-core-4, blocks-1b and criterion-5, against bulk-12) did the
 same; the sketchbook IDs' count is lang-core-4's, not recounted for blocks-1b.
+`docs/criterion-7` (from `d0f4149`, against the slice `cf51a64ea5`, found by reading
+the engine) wrote the three language notes still owed, rewrote performance-goals.md
+with the measured numbers, closed block screens from the code, and ticked the wall time
+the slice already records.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -44,12 +48,12 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 6 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 117 of 160 members reached (73%), 23 left out, 20 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; 3 of 5 resources read, 2 waiting (batch K, bulk-14; `World.fill` reached by world-fill, `Entity.apply_effect_for` by `apply_effect(…, for:)`) | the waiting names: what bulk-12 added (`entity.input`, Local actions' states, `player.teams`), bulk-14's `Entity.stat` and `remove_effect`, team changes, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`c9614c4`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 7 of 12 example folders still build on stand-in scripts and prelude stand-ins | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
-| 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
+| 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; performance-goals.md on measured numbers | hot reload as a gate; cross-mod calls in the browser; Luau and GDScript measured |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
-| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (338 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
+| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (338 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 150 items: 82 done, 68 not (33 of them under criterion 1).
+The checklist below holds 151 items: 86 done, 65 not (33 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -157,7 +161,10 @@ delegation") aren't in the 91.
   `on screen_closed` (C5, dec:441-451). s10 §11. The screen files' bindings are checked
   already (`patina-manifold/src/screens.rs`). items-screens-1 `6301c67` (batch H): a
   player's, a team's and the world's, `me.open_screen` in client code, the close heard on
-  what the screen is about; a block's screen is still open (below).
+  what the screen is about; a block's screen is decided (below).
+- [ ] A screen about a block opened from a script, `on:` the block (decided 2026-11-20;
+  P0869 refuses it). The engine takes a block cell as a screen's subject
+  (`ui/screens.wit` `screen-subject.block`, `screens_port.rs:42`): the compiler's half.
 - [ ] Client code beyond drawing: `requests.send`, `me.open_screen`, Local actions,
   sounds, local effects, camera shake, HUD values, `draw.text`, colours and widths (P6,
   dec:1148-1155, 1185-1188). FL C22, lim:316-346. items-screens-1 `117214e`, `6301c67`
@@ -279,10 +286,12 @@ delegation") aren't in the 91.
   (O5, dec:1692-1702). FL C21 (`variants_were` is always empty, `decls.rs:873`).
 - [ ] `patina publish --strip-debug` (dec:1790-1791).
 
-**Still open in decisions.md: decide or cut** (dec:1793-1802)
+**Still open in decisions.md: decide or cut** (dec:2375-2381)
 - [ ] Senses from scripts, once the engine opens sensor hooks.
 - [ ] Gizmos for brushes and blocks, not only components.
-- [ ] Screens whose subject is a block.
+- [x] Screens whose subject is a block. Decided from the code (`docs/criterion-7`): the
+  block's own, opened by the engine on use, and by a script `on:` the block (not built,
+  under Screens above); the engine's screen subject already takes a block cell.
 - [ ] Countdowns on screen.
 - [ ] A `pub fn` that limits which mods may call it.
 - [x] What `on settings_changed` hands its handler: `why: SettingsChange` (lang-core-3
@@ -514,8 +523,9 @@ maps with team and entity keys (FL C03), screens from scripts (criterion 1).
 ## 4. The speed targets are measured and met
 
 The targets ([performance-goals.md](performance-goals.md)): about 2-5× native on compute,
-5-20× faster than Lua, Python or GDScript, and sub-second hot reload. That page still
-says "no compiler exists yet": every speed figure on it is a projection.
+5-20× faster than Lua, Python or GDScript, and sub-second hot reload. It now gives each
+target's measured figure ([performance.md](performance.md), the slice reports), and says
+which are not measured.
 
 - [x] A compute benchmark suite (tight loops, maths, a list walk) in Patina, Rust native
   and Rust-to-wasm: `bench/` (ints, floats, structs, strings, maps, a gameplay kernel;
@@ -537,15 +547,24 @@ says "no compiler exists yet": every speed figure on it is a projection.
   The browser reload works (rung 15's E4) and is untimed (s15 §4, §7).
 - [ ] The two compile tiers: Winch while editing, Cranelift at publish (performance-goals.md,
   "Iteration"). The engine has no Winch configuration.
-- [ ] A run's wall time read at all: the cost ledger's `measured_us` is never set, so costs
-  are fuel only (FL D42, T04).
+- [x] A run's wall time read at all: the cost ledger's `measured_us` is never set, so costs
+  are fuel only (FL D42, T04). Engine D42 (`864347ef3e`, merged with defects-a
+  `291e429fb1`): every server-side guest call, label and timer row carries wall time, and
+  the AI block sets `measured_us` (`manifold-server-state/src/ai/systems.rs:186-215`); lane-7 (`981d77645d`, merged `a94dd28444`, in bulk-12):
+  client tick and frame systems have cost rows, and samples carry nanoseconds, so a call
+  under 1 µs counts (`diagnostics/costs.rs`). Wall time is a report; the budget decides
+  by fuel. The compiler reads a brush kernel's in `brushes_load` (`83c69e3`).
 - [ ] The known cost items fixed or accepted: maps decoded whole and searched in order
   (FL C04; a map of more than 8 entries keeps an index since perf-opt-1 `dcd399e`), item settings decoded on every read (C05), quest chapters decoded on every run
   (C06), client runs reading every part (C07), the byte and fuel polish list (C08), and the
   engine's 16 cost items.
 - [ ] Cross-mod calls: 1.1 µs native and 2.35 µs Patina to Patina are measured
   (`docs/slice-8-costs.md`); the browser's 0.5-2 µs is a projection.
-- [ ] performance-goals.md rewritten with the measured numbers.
+- [x] performance-goals.md rewritten with the measured numbers. `docs/criterion-7`: each
+  target beside its measure (compute after batch 1, reloads from s3-s8 and s15, calls
+  from slice-8-costs.md and the trait-call figure, about 1.1 µs plus the function's
+  work), the misses with their causes, and what isn't measured (Luau, GDScript, the
+  browser's cross-mod calls and reload, Winch).
 
 ## 5. The minimum tools exist
 
@@ -668,10 +687,20 @@ the owner ([reference/change.md](reference/change.md)).
   decided rule the compiler refuses says "not built yet" beside it. Batch H gave P0328's
   second meaning (`if let` naming the wrong type) its own code, P0331, and wrote
   items-screens-1's P0862-P0870: 331 codes.
-- [ ] The language notes still owed (FL C40). Written: block screens and `pub fn` callers
+- [x] The language notes still owed (FL C40). Written: block screens and `pub fn` callers
   (still open), `settings_changed`'s value, `wait 0s` against a `0s` race arm, the
-  trait-call figure (performance-goals.md). Not yet: late wakes, an out-of-fuel task
-  cancelled, a divergence's effect order.
+  trait-call figure (performance-goals.md). Then still owed: late wakes, an out-of-fuel
+  task cancelled, a divergence's effect order. `docs/criterion-7`, each read from the engine
+  at the slice `cf51a64ea5` and written into the reference with an example its test
+  compiles: late wakes (waits-and-tasks.md, "Away, then back": one wake at the first
+  tick back, no catch-up, the first written of a late race's passed time arms wins),
+  a failed or out-of-fuel resume (waits-and-tasks.md, "When a resume fails": undone to
+  its wait, resumed once more on fresh fuel to run its `defer`s), and a divergence's
+  effect order (events.md, "Predicted handlers": synced writes first, then calls in
+  order); decisions.md cites the engine for each. Block screens are decided from the
+  code (`on:` the block, not built, P0869); `pub fn` callers stay open, since the
+  engine passes the caller's mod (`plugin-calls.wit` `caller`) and nothing in the
+  language reads it.
 - [x] The README's status current: it says "sixth slice running". reference-1
   (`f9f7b36`).
 - [ ] A promise about change: what a new compiler may and may not break (source, built

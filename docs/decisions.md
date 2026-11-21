@@ -366,7 +366,17 @@ not listed here is still open.
   beak. The rule is the same however the failure is handled, with `??`, `match` or
   `if let`; with `try` the whole function is undone anyway [decided by the owner,
   2026-11-16; amends A2's "a failure that is handled undoes only the failed call"]. A
-  run stopped by fuel metering is undone back to its last `wait`.
+  run stopped by fuel metering is undone back to its last `wait`. A paused call whose
+  stretch fails or runs out of fuel is then cancelled at that wait: it is resumed once
+  more, on a fresh grant of fuel, only to stop, so its `defer`s run, innermost first,
+  and it ends. If that resume fails too, the call is dropped and the problem says so;
+  the function's other paused calls go on [guest-runtime Q1, accepted 2026-11-10; as
+  built in the engine `cf51a64ea5`: `manifold-server-state/src/guest_tasks.rs:680-740`,
+  and the rerun at `manifold-wasm-host-core/src/orchestrator.rs:1982-1986`, which comes
+  in the same tick unless the task system has rerun eight times (`journal.rs:112`); held
+  by the engine's
+  `a_failed_resume_cancels_its_task_and_a_second_failure_drops_it` and the compiler's
+  `a_refused_pause_is_one_failed_resume_and_the_task_cleans_up`].
 - A predicted run (P2) follows the same rule on both machines. When it fails on the
   server, nothing it did happens and the presser's copy is undone; when it fails only on
   the presser's machine, nothing shows until the server's answer. No `defer` runs in
@@ -530,6 +540,14 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   about a block isn't opened from scripts (P0869). A dependency's screen needs no `pub`.
   `close_screen` gives nothing back. The alternatives: a screen chosen at run time and
   checked by the engine; `pub` on screens; `close_screen` saying whether one was open.
+- **A screen about a block** (a chest's own block component) is the block's: the engine
+  opens it when a player uses the block, and a script will open it `on:` the block, as
+  one about an entity `on:` the entity. Not built yet (P0869): the engine already takes a
+  block cell as a screen's subject (engine `cf51a64ea5`:
+  `manifold-wasm-abi/wit/ui/screens.wit` `screen-subject.block`, passed on by
+  `manifold-server-state/src/script_host/screens_port.rs:42`) [decided 2026-11-20 from
+  the code, writing criterion 7's notes, closing the still-open item; the alternative:
+  only the engine opens a block's screen, on use].
 - **`on screen_closed(player:, screen:)`** is heard on what the screen is about: an entity's
   or a team's screen by its lasting id, a world's screen on the world's carrier (by the
   mod's own knowledge of its screens), anything else on the player's body. The
@@ -586,6 +604,26 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   paused game does [M2]. Code that schedules a later call instead (`after(7s, then: f)`)
   is refused with an explanation of M2: code waits where it stands (P0861) [built
   2026-11-19, rung 17; decided by the owner, 2026-11-20, accepting the provisional call].
+- A paused call waits with its owner. While the owner is away (unloaded, its player
+  offline, its mod not running) nothing of it runs and play time goes on; going away
+  cancels nothing, so no `defer` runs. Back after its time, the call wakes once, at the
+  first tick it is back, and doesn't catch up: its next wait counts from then. An event
+  raised while it was away isn't seen. `on every` keeps its place in its interval: back
+  after its time, it runs at the first whole interval after now, never twice to make up
+  [guest-runtime Q6, accepted 2026-11-10; as built in the engine `cf51a64ea5`, in
+  `manifold-server-state/src/`: a due tick at or before now wakes the task
+  (`guest_tasks.rs:1280-1281`; `WokeBy::Time`'s `due` is earlier than now after an
+  unload, `manifold-mod-types/src/tasks.rs:204-205`), an unloaded owner's tasks wait in
+  its record (`guest_tasks.rs:59-66`), a mod not running leaves its records untouched
+  (`guest_tasks.rs:1347-1349`), timers keep their place (`entity_timers.rs:31-36`,
+  `keep_place` in `manifold-mod-types/src/timers.rs:140-150`); a wait's next due tick is
+  now plus its time (`patina-ir/src/lower.rs` `site_wait`); held by the engine's block
+  task test that loads a cell back after its due tick (`block_tasks/tests.rs:262-288`)].
+- A `wait first` that wakes late finds every time arm whose time passed has happened, and
+  the first written of them wins, as any tie does (O4), not the one due first [decided
+  2026-11-20 as built (`patina-ir/src/lower.rs` `race_check`, "among arms that have
+  happened, the first written wins"), writing criterion 7's notes; the alternative: the
+  arm due first wins, which needs the race to compare due ticks when it resumes].
 - Calling a function that waits makes the caller wait. `start f()` runs it alongside
   instead and returns a `Task` you can keep and `cancel()`. A component's tasks stop when
   it, or its entity, goes away [M3].
@@ -1640,7 +1678,17 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   player, the press's input tick and the handler, and then counts its calls; `now()` is
   an error. Maths functions compile to the engine's deterministic versions (bit-identical
   on native and browser); every collection and query has a fixed order. The studio
-  compares predicted runs on both sides and shows where they diverged. The same rules
+  compares predicted runs on both sides and shows where they diverged: the first effect
+  that differs, in the engine's journal order, not the source's. A run's synced writes
+  come first (component by component in type-id order, each component's changed vars in
+  declaration order, once each with the last value; a var put back counts for nothing),
+  then its cooldowns, motions, cues and tags in the order the code made them, so the
+  effect named can be a line below the first line that differed [as built in the
+  engine `cf51a64ea5`: `manifold-host-core/src/predicted.rs:486-530` writes the staged
+  synced changes, `:563-603` replays the buffered calls,
+  `manifold-wasm-host-core/src/capability/script.rs:2189-2197` buffers a cooldown;
+  pinned by the compiler's `e2e/manifold/tests/frost.rs`, where `casts += 1` is effect
+  0 below the cooldown it started]. The same rules
   keep server code repeatable for replays; only `now()` and client code may differ per
   machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09].
 
@@ -2455,7 +2503,6 @@ except where marked]:
 
 - Senses from scripts, once the engine opens sensor hooks.
 - Gizmos for brushes and blocks, not only components.
-- Screens whose subject is a block (a chest's own block component), not an entity.
 - Countdowns on screen ("ends in 3 h"); a `Moment` shows as a date and time for now.
 - Letting a `pub fn` limit which mods may call it (the engine already passes the caller).
 - Conveyors, as an engine-backed base behaviour.
