@@ -84,13 +84,66 @@ after = next(int(l.split()[1]) for l in open("/proc/meminfo") if l.startswith("M
 print(f"memory: {free // 1024} MB free, {after // 1024} MB after making room for the gate")
 ' "${RELEASE_GATES_HEADROOM_MB:-6144}"
 }
+# CI on this machine (2026-11-21): the laptop's self-hosted GitHub runner works outside the
+# lease queue. Its job hooks call `lease ci-start <machine>` and `ci-stop`, so `lease status`
+# shows `<machine> (jobs N) CI: <job>` while one runs, and the lease log records `ci_start`
+# and `ci_stop`. A CI job beside a timed gate is interference (PR #583's host-web-render ran
+# beside tower_load's runs on 2026-11-21: siblings 38-79% busy, memory stalled 950 ms), so a
+# timed gate waits for it to end: woken by the log's next `ci_stop` for this machine (no
+# poll), checked again (another job may start), at most RELEASE_GATES_CI_WAIT_MIN minutes
+# (45), then run with a warning. Nothing happens without `lease`, its log or the lease's
+# machine (`LEASE_MACHINE`, set by `lease run`).
+ci_log="${XDG_STATE_HOME:-$HOME/.local/state}/bellows-lease/log.jsonl"
+ci_machine="${LEASE_MACHINE:-}"
+ci_job() {
+    [ -n "$ci_machine" ] && [ -r "$ci_log" ] && command -v lease >/dev/null 2>&1 || return 0
+    lease status 2>/dev/null | sed -n "s/^${ci_machine} (jobs [0-9]*) CI: //p" | head -1
+}
+wait_for_ci() {
+    [ -n "$ci_machine" ] && [ -r "$ci_log" ] && command -v lease >/dev/null 2>&1 || return 0
+    local job first start deadline left sentinel watcher
+    start=$(date +%s)
+    deadline=$((start + ${RELEASE_GATES_CI_WAIT_MIN:-45} * 60))
+    while :; do
+        left=$((deadline - $(date +%s)))
+        # The watch starts before the look, so a stop between the two isn't missed. A
+        # sleep to the deadline is its sentinel: `tail --pid` ends when it does, so killing
+        # it (or its end) ends the watch, and no tail outlives it.
+        sleep "$((left > 0 ? left : 1))" &
+        sentinel=$!
+        tail -n0 -F --pid="$sentinel" "$ci_log" 2>/dev/null |
+            grep --line-buffered -m1 "\"event\":\"ci_stop\".*\"machine\":\"$ci_machine\"" >/dev/null &
+        watcher=$!
+        job=$(ci_job)
+        if [ -z "$job" ] || [ "$left" -le 0 ]; then
+            # The watch ends within a second of its sentinel, in the background.
+            kill "$sentinel" 2>/dev/null
+            [ -z "$job" ] && break
+            echo "WARNING: CI still running on $ci_machine after ${RELEASE_GATES_CI_WAIT_MIN:-45} min ($job): the gate runs beside it"
+            return 0
+        fi
+        [ -n "${first:-}" ] || { first=$job; echo "waiting for CI on $ci_machine: $job"; }
+        wait "$watcher" 2>/dev/null
+        kill "$sentinel" 2>/dev/null
+    done
+    [ -z "${first:-}" ] || echo "waited $(($(date +%s) - start)) s for CI on $ci_machine ($first)"
+}
+
 # What the gate's CPUs did while it ran (2026-11-20): a sampler, every 100 ms until its stop
 # file appears, then one line: the pinned CPUs' mean and lowest clock, how busy their SMT
 # siblings were (other work on a sibling shares the gate's physical core), and the hottest
 # CPU temperature. A gate that misses then says whether the machine was slow, not the code.
 SAMPLER='
-import os, sys, time, glob
+import os, sys, time, glob, json
 cpus = sys.argv[1]; stop = sys.argv[2]
+# The lease log, the lease name of this machine and the CI job running at the start (2026-11-21):
+# a CI job that started or ran during the gate is interference.
+ci_log = sys.argv[3] if len(sys.argv) > 3 else ""; ci_machine = sys.argv[4] if len(sys.argv) > 4 else ""
+ci_at_start = sys.argv[5] if len(sys.argv) > 5 else ""
+try:
+    ci_from = os.path.getsize(ci_log) if ci_log and ci_machine else None
+except OSError:
+    ci_from = None
 def parse(spec):
     out = []
     for part in spec.split(","):
@@ -179,6 +232,27 @@ if temps:
     parts.append(f"hottest {max(temps):.0f} C")
 if battery:
     parts.append(f"ON BATTERY for {battery} of {samples} samples")
+ci = []
+if ci_at_start:
+    ci.append(f"{ci_at_start} running at the start")
+if ci_from is not None:
+    try:
+        with open(ci_log, "rb") as f:
+            f.seek(ci_from)
+            for line in f.read().decode(errors="replace").splitlines():
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("machine") == ci_machine and e.get("event") in ("ci_start", "ci_stop"):
+                    at = e.get("at_ms", 0) / 1000 - t0
+                    how = "started" if e["event"] == "ci_start" else "stopped"
+                    label = e.get("label")
+                    ci.append(f"{label} {how} {at:.0f} s in")
+    except OSError:
+        pass
+if ci:
+    parts.append("CI DURING THE GATE: " + ", ".join(ci))
 rates = sorted(((i1[k] - i0.get(k, 0)) / dt, k) for k in i1)
 if rates:
     total = sum(r for r, _ in rates)
@@ -189,7 +263,8 @@ print("machine: " + "; ".join(parts) if parts else "machine: no readings")
 sample_start() {
     sample_stop=$(mktemp -u)
     sample_out=$(mktemp)
-    python3 -I -c "$SAMPLER" "${RELEASE_GATES_CPUS:-0-3}" "$sample_stop" >"$sample_out" 2>&1 &
+    python3 -I -c "$SAMPLER" "${RELEASE_GATES_CPUS:-0-3}" "$sample_stop" \
+        "$ci_log" "$ci_machine" "$(ci_job)" >"$sample_out" 2>&1 &
     sample_pid=$!
 }
 # Sets `machine` (not run in a subshell: only this shell can wait for the sampler).
@@ -227,6 +302,8 @@ for gate in "${GATES[@]}"; do
     if [ "$pin" != unpinned ]; then
         # shellcheck disable=SC2086
         cargo test --release --no-run $target 2>&1 | grep -E '^error' || true
+        # CI waited out before the headroom, so the memory it frees is the gate's.
+        wait_for_ci
         headroom
     fi
     before=$(stalled_ms)
