@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use patina_db::Build;
 use patina_sema::Assets;
-use review_driver_support::{Session, assets, backend, scripts};
+use review_driver_support::{Session, assets, backend, read, scripts};
 
 type Files = BTreeMap<String, String>;
 
@@ -253,6 +253,20 @@ fn r9_what_becomes_of_a_value_is_decided_on_declared_kinds() {
     );
 }
 
+/// The frost staff's scripts beside a cooldown and effects of its own mod (the
+/// compiler's fixtures; the test mod takes base-logic's and base-vitals', across
+/// mods): these tests are about the mod's own parts.
+fn frost_alone() -> BTreeMap<String, String> {
+    let mut frost = scripts("patina-frost");
+    for f in ["cooldown", "effects"] {
+        frost.insert(
+            format!("scripts/{f}.pta"),
+            read(&format!("crates/patina-db/tests/fixtures/{f}.pta")),
+        );
+    }
+    frost
+}
+
 #[test]
 fn r9_a_part_that_starts_or_stops_being_sent_to_players_needs_a_restart() {
     let Some(backend) = backend() else { return };
@@ -261,7 +275,7 @@ fn r9_a_part_that_starts_or_stops_being_sent_to_players_needs_a_restart() {
         "patina-frost",
         assets(&["patina-frost", "base-standins"]),
     );
-    let frost = scripts("patina-frost");
+    let frost = frost_alone();
     assert_eq!(saved(&mut s, &frost), []);
     // The predicted handler no longer uses Cooldown: its settings stay on the server.
     let mut apart = frost.clone();
@@ -305,7 +319,7 @@ fn r8_a_built_component_carries_its_shape_and_is_still_a_component() {
         "patina-frost",
         assets(&["patina-frost", "base-standins"]),
     );
-    let b = s.save(&scripts("patina-frost"));
+    let b = s.save(&frost_alone());
     let linked = b.linked.expect("it links");
     let shape = patina_db::ReloadShape::from_component(&linked.component).expect("the section");
     assert_eq!(Some(&shape), s.db.running());

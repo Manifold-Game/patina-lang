@@ -598,7 +598,7 @@ pub trait Probe {
 const FOLDER: &str = "examples/scripts/09-freeze-spell";
 
 /// The example's frost nova as its own mod, `frostcraft`: the script as written,
-/// the Cooldown stand-in, and the base library's surface.
+/// the compiler's cooldown fixture, and the base library's surface.
 fn nova(backend: &Arc<Backend>) -> Linked {
     let base = base(backend, &read(&format!("{FOLDER}/base__freezable.pta")));
     let mut db = a_mod(
@@ -607,7 +607,7 @@ fn nova(backend: &Arc<Backend>) -> Linked {
             ("frost_nova.pta", &read(&format!("{FOLDER}/frost_nova.pta"))),
             (
                 "cooldown.pta",
-                &read("tests/mods/patina-frost/scripts/cooldown.pta"),
+                &read("crates/patina-db/tests/fixtures/cooldown.pta"),
             ),
         ],
         &[base],
@@ -1219,11 +1219,11 @@ fn a_match_on_an_entity_builds_and_asks_who_the_players_are() {
             ),
             (
                 "cooldown.pta",
-                &read("tests/mods/patina-frost/scripts/cooldown.pta"),
+                &read("crates/patina-db/tests/fixtures/cooldown.pta"),
             ),
             (
                 "effects.pta",
-                &read("tests/mods/patina-frost/scripts/effects.pta"),
+                &read("crates/patina-db/tests/fixtures/effects.pta"),
             ),
         ],
         &[],
@@ -1732,16 +1732,23 @@ fn print_grown(label: &str, a: &Linked, b: &Linked) {
 }
 
 /// The rung's two mods as the end-to-end test builds them: the scripts of
-/// `tests/mods/patina-nova` and `patina-belt` against the base stand-ins' trait.
+/// `tests/mods/patina-nova` and `patina-belt` against the base library's trait (the
+/// example's `base__freezable.pta`, base-logic's as it shows it). The nova's
+/// `cooldown.pta` is the compiler's fixture, a component of its own mod: the test mod
+/// takes base-logic's, across mods (ladder-on-base).
 fn test_mod(backend: &Arc<Backend>, name: &str, scripts: &[&str]) -> Linked {
-    let trait_text = read("tests/mods/base-standins/scripts/freezable.pta");
+    let trait_text = read(&format!("{FOLDER}/base__freezable.pta"));
     let surface = a_mod(backend, &[("freezable.pta", &trait_text)], &[]).interface("base-standins");
     let texts: Vec<(String, String)> = scripts
         .iter()
         .map(|s| {
             (
                 s.to_string(),
-                read(&format!("tests/mods/{name}/scripts/{s}")),
+                if *s == "cooldown.pta" {
+                    read("crates/patina-db/tests/fixtures/cooldown.pta")
+                } else {
+                    read(&format!("tests/mods/{name}/scripts/{s}"))
+                },
             )
         })
         .collect();

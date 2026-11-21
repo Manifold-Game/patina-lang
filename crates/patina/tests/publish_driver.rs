@@ -17,7 +17,7 @@ use patina::disk::{Disk, MemDisk, Refuse};
 use patina::publish::{self, Packer};
 use patina_db::ReloadShape;
 use patina_manifold::Backend;
-use review_driver_support::{backend, edit, open, snapshot};
+use review_driver_support::{backend, edit, frost_with, open, root, snapshot};
 
 const LEDGER: &str = "mod/.patina/shapes.txt";
 const COMPONENT: &str = "mod/patina_frost.component.wasm";
@@ -33,8 +33,15 @@ fn declared(disk: &MemDisk, part: &str) -> (u16, bool) {
     (p.version.expect("format 2 gives a version"), p.draft)
 }
 
-/// Frost's `Effects` with a var more: a shape no release has had.
+/// Frost's own `Effects` with a var more: a shape no release has had. The test mod
+/// takes base-vitals' Effects across mods (ladder-on-base); these tests are about a
+/// mod's own part, so its copy gets the compiler's fixture, which its ledger's
+/// released `effects` rows are the shape of.
 fn a_var_more(disk: &MemDisk) {
+    disk.put(
+        "mod/scripts/effects.pta",
+        std::fs::read(root().join("crates/patina-db/tests/fixtures/effects.pta")).unwrap(),
+    );
     edit(
         disk,
         "mod/scripts/effects.pta",
@@ -116,7 +123,9 @@ impl Packer for FakePacker {
 #[test]
 fn a_publish_builds_to_ship_and_its_archive_is_the_packers() {
     let Some(backend) = backend() else { return };
-    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    let frost = frost_with();
+    let frost: Vec<&str> = frost.iter().map(String::as_str).collect();
+    let (disk, mut s) = open(&backend, "patina-frost", &frost);
     disk.remove("mod/.patina/shapes.txt");
     let packer = FakePacker::new(&disk, &backend);
     let p = s.publish(&packer).unwrap();
@@ -141,7 +150,10 @@ fn a_publish_builds_to_ship_and_its_archive_is_the_packers() {
     // Handed the mods it was built with, for its parity gate's stage.
     assert_eq!(
         *packer.deps.borrow(),
-        [vec![PathBuf::from("with/base-standins")]]
+        [frost_with()
+            .iter()
+            .map(|w| PathBuf::from(format!("with/{w}")))
+            .collect::<Vec<_>>()]
     );
     // Handed the component as it is shipped: without its names.
     assert_eq!(
@@ -174,7 +186,9 @@ fn a_publish_builds_to_ship_and_its_archive_is_the_packers() {
 #[test]
 fn a_build_that_does_not_compile_is_handed_to_no_packer() {
     let Some(backend) = backend() else { return };
-    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    let frost = frost_with();
+    let frost: Vec<&str> = frost.iter().map(String::as_str).collect();
+    let (disk, mut s) = open(&backend, "patina-frost", &frost);
     edit(
         &disk,
         "mod/scripts/frost_staff.pta",
@@ -198,7 +212,9 @@ fn a_build_that_does_not_compile_is_handed_to_no_packer() {
 #[test]
 fn a_packer_that_refuses_publishes_nothing_and_says_why() {
     let Some(backend) = backend() else { return };
-    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    let frost = frost_with();
+    let frost: Vec<&str> = frost.iter().map(String::as_str).collect();
+    let (disk, mut s) = open(&backend, "patina-frost", &frost);
     let mut packer = FakePacker::new(&disk, &backend);
     let why = vec![
         "cargo-mod: proving Wasmtime/jco parity in Chromium...".to_string(),
@@ -242,7 +258,9 @@ fn a_packer_that_refuses_publishes_nothing_and_says_why() {
 #[test]
 fn d09_a_publish_records_its_drafts_and_a_refused_one_records_nothing() {
     let Some(backend) = backend() else { return };
-    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    let frost = frost_with();
+    let frost: Vec<&str> = frost.iter().map(String::as_str).collect();
+    let (disk, mut s) = open(&backend, "patina-frost", &frost);
     let released = disk.get(LEDGER).unwrap();
     a_var_more(&disk);
     assert!(s.build(true, false).unwrap().built);
@@ -296,7 +314,9 @@ fn d09_a_publish_records_its_drafts_and_a_refused_one_records_nothing() {
 #[test]
 fn x6_a_release_whose_version_understates_its_change_is_refused() {
     let Some(backend) = backend() else { return };
-    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    let frost = frost_with();
+    let frost: Vec<&str> = frost.iter().map(String::as_str).collect();
+    let (disk, mut s) = open(&backend, "patina-frost", &frost);
     disk.put(
         "mod/scripts/tally.pta",
         "pub component Tally {\n    var n = 0\n\n    pub fn count() -> int {\n        return n\n    }\n}\n",
@@ -350,7 +370,9 @@ fn x6_a_release_whose_version_understates_its_change_is_refused() {
 #[test]
 fn d09_a_ledger_not_written_removes_the_archive_and_a_lost_one_is_refused() {
     let Some(backend) = backend() else { return };
-    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    let frost = frost_with();
+    let frost: Vec<&str> = frost.iter().map(String::as_str).collect();
+    let (disk, mut s) = open(&backend, "patina-frost", &frost);
     let released = disk.get(LEDGER).unwrap();
     a_var_more(&disk);
     let packer = FakePacker::new(&disk, &backend);
@@ -395,7 +417,9 @@ fn d09_a_ledger_not_written_removes_the_archive_and_a_lost_one_is_refused() {
 #[test]
 fn a_packer_of_another_sdk_or_none_is_refused_before_anything_is_built() {
     let Some(backend) = backend() else { return };
-    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    let frost = frost_with();
+    let frost: Vec<&str> = frost.iter().map(String::as_str).collect();
+    let (disk, mut s) = open(&backend, "patina-frost", &frost);
     let before = snapshot(&disk);
     let want = publish::track_of(&backend.resolved.version).unwrap();
 

@@ -19,6 +19,9 @@ data_format = 1
 # base-standins: a mod names its own assets and its dependencies'.
 [deps]
 base-standins = "^0.1"
+# The staff's recharge and effects: the base library's (ladder-on-base).
+base-logic = "^0.1"
+base-vitals = "^0.1"
 
 [assets]
 dir = "assets"

@@ -29,8 +29,7 @@
 //!
 //! A folder whose scripts use the base library's Scoreboard or Sides is compiled
 //! with the stand-ins the test mods carry (`tests/mods/patina-koth/scripts/
-//! scoreboard.pta`), and one that uses its Cooldown or Effects with those of
-//! `tests/mods/patina-frost/scripts/`, and one that pulls with `motion.pull` with
+//! scoreboard.pta`), and one that pulls with `motion.pull` with
 //! `tests/mods/patina-grapple/scripts/pull.pta`, as the assets come from `examples/assets.txt`:
 //! the base library is written in Patina and isn't written yet. One that sends by
 //! `world.Mail`, or takes coins with `CoinPurse.withdraw`, is compiled with the
@@ -312,8 +311,6 @@ fn first_key(name: &str, text: &str) -> Option<String> {
 struct Standins {
     /// Scoreboard and Sides.
     scoreboard: Option<String>,
-    /// Cooldown and Effects, by name.
-    frost: Vec<(String, String)>,
     /// The Pull motion and `Motions.pull` shortcut.
     pull: Option<String>,
     /// Health, Button and a CoinPurse that can be added to: each by the name of
@@ -344,10 +341,6 @@ const HINGE: &str = "examples/scripts/01-door/hinge.pta";
 const SCOREBOARD: &str = "tests/mods/patina-koth/scripts/scoreboard.pta";
 const PULL: &str = "tests/mods/patina-grapple/scripts/pull.pta";
 
-fn frost_standin(name: &str) -> String {
-    format!("tests/mods/patina-frost/scripts/{name}.pta")
-}
-
 /// The tower defense's stand-ins: a component's name, and its file's.
 const TOWERS: &[(&str, &str)] = &[
     ("Health", "health"),
@@ -364,10 +357,6 @@ impl Standins {
         let read = |rel: &str| std::fs::read_to_string(root.join(rel)).ok();
         Standins {
             scoreboard: read(SCOREBOARD),
-            frost: ["cooldown", "effects"]
-                .iter()
-                .filter_map(|n| read(&frost_standin(n)).map(|t| (n.to_string(), t)))
-                .collect(),
             pull: read(PULL),
             mail: read(MAIL),
             purse: read(PURSE),
@@ -527,20 +516,6 @@ fn build_mod(
     if wants_base && let Some(text) = &standins.scoreboard {
         db.set_file("scripts/base__scoreboard.pta", text.clone());
         used.insert(SCOREBOARD.to_string());
-    }
-    for (name, text) in &standins.frost {
-        let component = if name == "cooldown" {
-            "Cooldown"
-        } else {
-            "Effects"
-        };
-        let declares = scripts
-            .iter()
-            .any(|(_, t)| t.contains(&format!("component {component}")));
-        if !declares && scripts.iter().any(|(_, t)| t.contains(component)) {
-            db.set_file(&format!("scripts/base__{name}.pta"), text.clone());
-            used.insert(frost_standin(name));
-        }
     }
     // The tower defense's: each when the scripts name its component and none of
     // them declares it. The purse is the one that can be added to, so it stands in

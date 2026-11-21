@@ -1,13 +1,13 @@
 //! Rung 7's engine piece for the baseline staff: the server-only frost staff of
 //! `examples/scripts/12-frost-staff/frost_staff.pta`, as written, end to end. Its
-//! Cooldown (the base library's, standing in as Patina in `tests/mods/patina-frost`)
-//! is the engine's reaction cooldown on the caster's body, which server code now
+//! Cooldown (base-logic's, loaded as the pack; ladder-on-base) keeps its time on the
+//! engine's reaction cooldown on the caster's body, which server code now
 //! reads and starts too (`predicted.cooldown-ready-of`, `start-cooldown-of`), from the
 //! player's next input tick, and which reaches the caster's machine by replication.
 //!
 //! - `the_baseline_staff_end_to_end`: a staff stands in the world; its caster uses
 //!   it, looking at another player 3 m off: the target is slowed and the caster
-//!   hastened (the Effects stand-in counts what it is given), the cast sound plays
+//!   hastened (base-vitals' Effects puts the engine's effects on them), the cast sound plays
 //!   and the recharge starts on the caster's body; a second use at once is refused
 //!   ("The staff is still recharging."), and a third, a second later, casts again.
 //!   Aimed at nothing, the staff says so.
@@ -21,7 +21,6 @@ use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
 use support::{Session, copy_sources, player_pack, repo};
 
 const MOD_ID: &str = "patina-frost";
-const EFFECTS_PUBLIC: &str = "patina-frost:effects--public";
 const COOLDOWN: &str = "patina-frost:cooldown";
 
 fn body_of(server: &mut Server, player: u64) -> (u64, glam::Vec3) {
@@ -42,31 +41,9 @@ fn body_of(server: &mut Server, player: u64) -> (u64, glam::Vec3) {
         .unwrap()
 }
 
+/// How many effects base-vitals' `Effects` applied to `entity`, on the server.
 fn applied(server: &mut Server, entity: u64) -> i64 {
-    let bytes = server
-        .with_world(move |world| {
-            world
-                .hecs_ref()
-                .get::<&manifold_engine::DynComponents>(Entity::from_bits(entity).unwrap().0)
-                .ok()
-                .and_then(|c| {
-                    c.get_bytes(patina_manifold::decls::type_id(EFFECTS_PUBLIC))
-                        .map(<[u8]>::to_vec)
-                })
-                .unwrap_or_default()
-        })
-        .unwrap();
-    let (mut v, mut shift, mut at) = (0u64, 0, 0);
-    loop {
-        let x = bytes[at];
-        at += 1;
-        v |= u64::from(x & 0x7f) << shift;
-        shift += 7;
-        if x & 0x80 == 0 {
-            break;
-        }
-    }
-    ((v >> 1) as i64) ^ -((v & 1) as i64)
+    support::effects_applied(server, entity)
 }
 
 /// The staff's recharge as the caster's body holds it (the engine's reaction
@@ -141,12 +118,13 @@ fn the_baseline_staff_end_to_end() {
     )
     .unwrap();
     let players = tmp.path().join("patina-e2e-staff");
-    // The test's players (a body carrying Effects) and the staff: an entity carrying
-    // the staff and its Cooldown, which a player uses.
+    // The test's players (a body carrying base's Effects, and the stats an effect acts
+    // on) and the staff: an entity carrying the staff and base's Cooldown, which a
+    // player uses.
     player_pack(
         &players,
         "patina-e2e-staff",
-        &["patina-frost:effects", "patina-frost:effects--public"],
+        &["base:effects", "manifold-gameplay:stats"],
         true,
     );
     support::write(
@@ -157,22 +135,25 @@ fn the_baseline_staff_end_to_end() {
         "manifold-sim:position": (),
         "patina-frost:frost_staff": (),
         "patina-frost:frost_staff--settings": (),
-        "patina-frost:cooldown": (),
-        "patina-frost:cooldown--settings": (),
+        "base:cooldown": (),
+        "base:cooldown--settings": (),
     })
 "#,
     );
-    Session::open(
-        &dir,
-        &[repo().join("tests/mods/base-standins"), players.clone()],
-    )
-    .build()
-    .unwrap_or_else(|e| panic!("the baseline staff compiles: {e:#?}"));
-    let booted = ModTest::at(&dir)
-        .with_dev_mod(repo().join("tests/mods/base-standins"))
-        .with_dev_mod(&players)
-        .boot()
-        .expect("the mod boots");
+    // base-logic's Cooldown and base-vitals' Effects, with what they need.
+    let base = support::base_packs(&["base-logic", "base-vitals"]);
+    let deps: Vec<std::path::PathBuf> = std::iter::once(repo().join("tests/mods/base-standins"))
+        .chain(base.iter().cloned())
+        .chain([players.clone()])
+        .collect();
+    Session::open(&dir, &deps)
+        .build()
+        .unwrap_or_else(|e| panic!("the baseline staff compiles: {e:#?}"));
+    let mut test = ModTest::at(&dir);
+    for d in &deps {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test.boot().expect("the mod boots");
     let mut server = booted
         .serve_with(
             ServeOptions::default()

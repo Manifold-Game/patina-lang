@@ -10,11 +10,11 @@ use patina_interp::scripted::Scripted;
 use review_backend_support::*;
 
 fn cooldown() -> String {
-    read("tests/mods/patina-frost/scripts/cooldown.pta")
+    read("crates/patina-db/tests/fixtures/cooldown.pta")
 }
 
 fn effects() -> String {
-    read("tests/mods/patina-frost/scripts/effects.pta")
+    read("crates/patina-db/tests/fixtures/effects.pta")
 }
 
 fn staff() -> String {

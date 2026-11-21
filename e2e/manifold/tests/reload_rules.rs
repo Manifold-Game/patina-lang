@@ -34,9 +34,21 @@ struct Live {
 /// `mod_id` built by the driver (its scripts may name `with`'s assets) and booted
 /// with `with` in a development session, one player whose body carries `parts`.
 fn live(mod_id: &str, with: &str, parts: &[&str], options: ServeOptions) -> Live {
+    live_prepared(mod_id, with, parts, options, |_| {})
+}
+
+/// [`live`], with the test's copy of the mod changed by `prepare` before it is built.
+fn live_prepared(
+    mod_id: &str,
+    with: &str,
+    parts: &[&str],
+    options: ServeOptions,
+    prepare: impl FnOnce(&Path),
+) -> Live {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(mod_id);
     copy_sources(mod_id, &dir);
+    prepare(&dir);
     let with = repo().join("tests/mods").join(with);
     let mut session = Session::open(&dir, std::slice::from_ref(&with));
     session
@@ -231,10 +243,30 @@ fn changed_types_keep_or_reset_as_the_check_says() {
 /// R9d: predicted code that stops reaching a component with settings changes how
 /// that component's settings part is replicated (to the owner's machine or not).
 /// The build warns that the edit needs a restart, and the engine refuses it.
+///
+/// The rule is about the mod's own parts, so the staff here needs a cooldown and
+/// effects of its own mod: the compiler's fixtures in place of base's, which the test
+/// mod takes across mods (ladder-on-base).
 #[test]
 fn dropping_the_cooldown_is_refused_for_replication() {
     const MOD_ID: &str = "patina-frost";
-    let mut w = live(
+    let own = |dir: &Path| {
+        for f in ["cooldown", "effects"] {
+            std::fs::copy(
+                repo().join(format!("crates/patina-db/tests/fixtures/{f}.pta")),
+                dir.join(format!("scripts/{f}.pta")),
+            )
+            .unwrap();
+        }
+        let toml = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
+        let toml: String = toml
+            .lines()
+            .filter(|l| !l.starts_with("base-logic =") && !l.starts_with("base-vitals ="))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        std::fs::write(dir.join("mod.toml"), toml).unwrap();
+    };
+    let mut w = live_prepared(
         MOD_ID,
         "base-standins",
         &[
@@ -247,6 +279,7 @@ fn dropping_the_cooldown_is_refused_for_replication() {
             "patina-frost:effects--public",
         ],
         ServeOptions::default(),
+        own,
     );
     let warnings = w.save("frost_staff.pta", |s| {
         s.replace(

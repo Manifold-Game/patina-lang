@@ -71,6 +71,15 @@ pub fn base_packs(names: &[&str]) -> Vec<PathBuf> {
     out
 }
 
+/// What a test mod on the base library is built with and loaded beside: the
+/// stand-ins' data pack (`tests/mods/base-standins`: sounds, styles, effects) and the
+/// base packs `names` with every pack they need (ladder-on-base).
+pub fn standins_and_base(names: &[&str]) -> Vec<PathBuf> {
+    std::iter::once(repo().join("tests/mods/base-standins"))
+        .chain(base_packs(names))
+        .collect()
+}
+
 /// The mods a `mod.toml`'s `[deps]` requires: each key whose value is a version, or a
 /// table without `optional = true`.
 fn required_deps(toml: &str) -> Vec<String> {
@@ -536,6 +545,41 @@ pub fn part_or_none(server: &mut Server, entity: u64, key: &str) -> Option<Vec<u
 pub fn part(server: &mut Server, entity: u64, key: &str) -> Vec<u8> {
     part_or_none(server, entity, key)
         .unwrap_or_else(|| panic!("the entity carries no `{key}` on the server"))
+}
+
+/// How many effects were applied to `entity` on the server, as far as this test has
+/// looked: every engine effect instance it holds now, and every one an earlier call saw
+/// (by its id and the tick it was applied), so an effect that ran out since still
+/// counts. Asked right after a cast, it counts what each cast applied: the base
+/// library's `Effects` puts the engine's effects on a thing (base-vitals).
+pub fn effects_applied(server: &mut manifold_mod_test::Server, entity: u64) -> i64 {
+    use std::cell::RefCell;
+    use std::collections::{BTreeMap, BTreeSet};
+    thread_local! {
+        static SEEN: RefCell<BTreeMap<u64, BTreeSet<(u64, String)>>> = RefCell::default();
+    }
+    let now: Vec<(u64, String)> = server
+        .with_world(move |world| {
+            world
+                .hecs_ref()
+                .get::<&manifold_gameplay::effects::ActiveEffects>(
+                    manifold_ecs::Entity::from_bits(entity).unwrap().0,
+                )
+                .map(|a| {
+                    a.instances()
+                        .iter()
+                        .map(|i| (i.applied_tick, format!("{:?}", i.id)))
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .unwrap();
+    SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        let mine = seen.entry(entity).or_default();
+        mine.extend(now);
+        mine.len() as i64
+    })
 }
 
 /// The first `i64` of part `key` on `entity`.
