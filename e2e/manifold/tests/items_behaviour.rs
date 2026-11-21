@@ -14,7 +14,9 @@
 //!   and the item's own cooldown holds a second cast for a second; its plain release
 //!   runs on the server, in the release's reaction;
 //! - a charm, one of a kind, keeps its vars through a save and a restart, and its
-//!   holder coming back into the world runs `on load`, not `on equipped`.
+//!   holder coming back into the world runs `on load`, not `on equipped`;
+//! - a save that changes an item's vars in a running session is refused, naming its
+//!   item component (the session's are fixed), and the code that ran keeps running.
 //!
 //! Scrolling a hotbar past an item (an unequip, then an equip) is the engine's
 //! `items_activity` test: this mod's players carry a bag, not a hotbar.
@@ -44,7 +46,7 @@ fn one() -> std::sync::MutexGuard<'static, ()> {
 
 /// The mod built under a temp folder, with the players' pack beside it.
 struct Built {
-    _session: Session,
+    session: Session,
     tmp: tempfile::TempDir,
 }
 
@@ -92,10 +94,7 @@ fn build() -> Built {
 "#
         ),
     );
-    Built {
-        _session: session,
-        tmp,
-    }
+    Built { session, tmp }
 }
 
 /// A development session of the built mod, its world saved under the temp folder
@@ -117,7 +116,7 @@ fn serve(built: &Built, saved: bool) -> Server {
 struct Rig {
     server: Server,
     client: Client,
-    _built: Built,
+    built: Built,
     // Last, so the server is stopped before the next rig boots.
     _one: std::sync::MutexGuard<'static, ()>,
 }
@@ -131,7 +130,7 @@ fn rig() -> Rig {
     Rig {
         server,
         client,
-        _built: built,
+        built,
         _one: one,
     }
 }
@@ -472,4 +471,38 @@ fn a_unique_items_vars_save_and_its_holders_return_runs_on_load() {
     assert_eq!(charm(&mut server), Some(loaded_once));
     let warnings = run_warnings(&server);
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// I-E6 (step 1): a session's item components are fixed, so a save that changes an
+/// item's vars is refused, naming its component, and the code that ran keeps running.
+/// (Before, the new code read each stack's state against the old shape: a var put
+/// before another read the other's bytes.)
+#[test]
+fn a_save_that_changes_an_items_vars_is_refused_and_the_old_code_keeps_running() {
+    let mut rig = rig();
+    let lantern = rig.built.session.file("lantern.pta");
+    let edited = lantern.replace(
+        "    var lightings = 0\n",
+        "    var wicks = 2\n    var lightings = 0\n",
+    );
+    assert_ne!(edited, lantern);
+    rig.built
+        .session
+        .save("lantern.pta", &edited)
+        .expect("the edit compiles");
+    support::reload::refused_with(&mut rig.server, &mut [&mut rig.client], MOD);
+    let words = support::reload::refusal_words(&rig.client);
+    assert!(
+        words.contains("item component `patina-items:lantern`"),
+        "{words}"
+    );
+    // The code that ran keeps running against the stacks' state: lit once.
+    give(&mut rig.server, 1);
+    rig.server.step_with(&mut [&mut rig.client], 10).unwrap();
+    let stacks = bag(&mut rig.server);
+    assert_eq!(
+        entry(&stacks[0], "patina-items:lantern"),
+        Some(zigzag(1).as_slice()),
+        "{stacks:?}"
+    );
 }
