@@ -58,15 +58,15 @@ pub fn add(
     body_of: &dyn Fn(usize, usize) -> Option<TypedBody>,
 ) -> Vec<(usize, usize, TypedBody)> {
     let mut out = Vec::new();
-    for ci in 0..components.len() {
-        let served: Vec<usize> = (0..components[ci].fns.len())
-            .filter(|&fi| served(&components[ci], &components[ci].fns[fi]))
+    for (ci, comp) in components.iter_mut().enumerate() {
+        let served: Vec<usize> = (0..comp.fns.len())
+            .filter(|&fi| served(comp, &comp.fns[fi]))
             .collect();
         for fi in served {
             let Some(body) = body_of(ci, fi) else {
                 continue;
             };
-            let f = components[ci].fns[fi].clone();
+            let f = comp.fns[fi].clone();
             let n = f.params.len();
             // The wrapper: the function's call, waiting, then the end of the task.
             let mut wrapper = f.clone();
@@ -88,9 +88,9 @@ pub fn add(
             begin.ret = Ty::Task;
             begin.waits = false;
             begin.calls = Vec::new();
-            let wi = components[ci].fns.len();
-            components[ci].fns.push(wrapper.clone());
-            components[ci].fns.push(begin.clone());
+            let wi = comp.fns.len();
+            comp.fns.push(wrapper.clone());
+            comp.fns.push(begin.clone());
             let bi = wi + 1;
 
             let mut locals: Vec<Local> = body
@@ -160,7 +160,7 @@ pub fn add(
                 wi,
                 TypedBody {
                     qualified: wrapper.qualified.clone(),
-                    component: components[ci].name.clone(),
+                    component: comp.name.clone(),
                     component_index: ci as u16,
                     kind: BodyKind::Fn,
                     event: String::new(),
@@ -191,7 +191,7 @@ pub fn add(
                 bi,
                 TypedBody {
                     qualified: begin.qualified.clone(),
-                    component: components[ci].name.clone(),
+                    component: comp.name.clone(),
                     component_index: ci as u16,
                     kind: BodyKind::Fn,
                     event: String::new(),
