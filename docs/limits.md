@@ -680,10 +680,22 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 ## Client code (rung 14)
 
 - A `client component` runs on every native client that sees its entity, never on the
-  server. It hears `on frame` (with `dt` or without) and the `sync` events of what it
-  needs (below), and nothing else: no `on start` or `on stop`,
-  no Local actions (engine E2). A mod's
-  client components run in one frame system, in source order.
+  server. It hears `on frame` (with `dt` or without), the `sync` events of what it
+  needs (below) and this machine's own presses (below), and nothing else: no `on start`
+  or `on stop`. A mod's client components run in one frame system, in source order.
+- It hears `on press(@a)` and `on release(@a)` for the key this machine's player
+  pressed, Local actions and Simulation ones alike, once per input tick, on the player's
+  own body only, from the engine's action states (`action_states`, `action_catalog`;
+  items-screens-1's E2). They run in a client tick system of their own, in source
+  order, with the body's frames opened as an `on frame`'s are: they can't draw (a press
+  comes once) and set a var `on frame` draws. They are given nothing: a release's
+  `held` is P0517, and `predicted` is P0516. Two presses of one key in one tick are
+  heard as one.
+- `me.input.held(@a)` (a key held this tick, an axis off its rest) and
+  `me.input.value(@a)` (an axis's value) read this machine's own action states, as
+  they stood at the last input tick; another player's or entity's input reads nothing
+  held. Each read finds the action by its key in the catalog (a reload that adds an
+  action renumbers them), so it costs a walk of the session's action keys.
 - It reads its settings, the `sync` vars of what it `needs`, its `entity`, `dt` and
   `me`. A need's server-only var is refused (P0856), and so is a `sync(owner)` or
   `sync(viewers)` one (P0855): most machines don't have it, and reading one only its
@@ -713,7 +725,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   reading `me` ends that entity's frame. On a client an entity's id is this machine's
   handle (its lasting id isn't sent), so ids compare only on one machine.
 - A client component's `var`s are each machine's own, kept on the entity there and
-  gone when it leaves view; they are never synced or saved (a `sync var` is P0857).
+  gone when it leaves view; they are never synced or saved (a `sync var` is P0857). A
+  HUD layer or a screen on that machine binds them with a subject
+  (`Bind("me/game:scope.zooms")`; the engine's E1, `hud_client_parts`). A var a press
+  or a `sync` event sets shows in that frame; one `on frame` sets shows the next frame
+  (the hosts draw the HUD before they walk the frame systems).
 - A fault in one entity's `on frame` is a problem in that machine's script log with
   its line; that entity's shapes and var changes for the frame are dropped, and the
   others draw.
@@ -782,6 +798,38 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - A player kept in a map is their id. Comparing two never looks them up; telling
   them, or reaching their components or their bag, finds them first. One who is away
   is still who they are: `online` is false, and their bag and purse can't be reached.
+
+## Input (`entity.input`)
+
+- `entity.input.held(@a)` and `entity.input.value(@a)` in server code read what the
+  server played for the body this tick (`Entity.input_held`, `input_value`; the
+  engine's E3): its last played step, a press held for its whole tick, nothing for a
+  body no player controls or that has sent no input yet. `player.input` is their
+  body's. In predicted code they read the presser's own body, as both machines played
+  the reaction's input tick; another entity is P0845.
+- The action must be a Simulation action: a Local one is P0514, and so is `on press`
+  of one in server code. A button's `value` is P0515. An action the session doesn't
+  declare fails the run (`unknown-action`).
+- `value` is a `Vec3`: one axis in `x`, a stick's two in `x` and `y`, each -1 to 1 of
+  a metre (`.x / 1m` for the number), a delta axis its whole steps.
+
+## Teams
+
+- `player.team(Kind)` is the player's team of the kind in their realm, and
+  `player.teams(Kind)` every team of the kind they are on, in the order they joined (a
+  realm-scoped kind's in every realm), each through the run's own changes.
+- `team.join(player)`, `team.leave(player)` and `team.disband()` compile only in a
+  component that is a kind of team, its key declared in the mod's `data/team_kinds/`
+  (P0447). Each is drafted (reach-1's E1, `team_drafts_read_back`): this run and every
+  later run this tick read it back, and a failed run undoes it. A join the commit
+  would refuse fails at the call with `TeamError`: `.gone` (disbanded, this run
+  included), `.already_member`, `.one_per_player`, `.too_many_teams`. A leave of a
+  player who isn't on the team, and a leave or disband of a team that is gone, do
+  nothing. A mod that isn't a game module is refused by the engine unless the operator
+  grants it `team.manage`; the run fails.
+- Making a team from a script isn't built: `Team.create` gives nothing, and no script
+  hears `Team.created`, so the code that made a team could never name it. A team kind's
+  code reaches teams made by the experience's own tools.
 
 ## Motions and aim
 

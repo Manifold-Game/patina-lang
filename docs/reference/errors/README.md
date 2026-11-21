@@ -124,6 +124,7 @@ under.
 | [P0444](p04.md#p0444-acts-on-a-function-that-offers-no-acting-trait-function) | error | `acts` on a function that offers no acting trait function | `patina-sema/items.rs` |
 | [P0445](p04.md#p0445-a-call-needs-a-permission-the-mods-modtoml-doesnt-ask-for) | error | A call needs a permission the mod's `mod.toml` doesn't ask for | `patina-sema/permissions.rs` |
 | [P0446](p04.md#p0446-a-block-timers-interval-uses-a-setting-the-engine-cant-follow) | warning | A block timer's interval uses a setting the engine can't follow | `patina-sema/blocks.rs` |
+| [P0447](p04.md#p0447-a-teams-members-are-changed-outside-a-team-kinds-component) | error | A team's members are changed outside a team kind's component | `patina-sema/check.rs` |
 | [P0450](p04.md#p0450-the-type-a-block-is-read-as-is-not-written-out) | error | The type a block is read as is not written out | `patina-sema/check.rs` |
 | [P0451](p04.md#p0451-a-components-timer-has--or-chance) | error | A component's timer has `~` or `chance:` | `patina-sema/items.rs` |
 | [P0452](p04.md#p0452-a-word-stands-before-block) | error | A word stands before `block` | `patina-sema/blocks.rs` |
@@ -187,6 +188,10 @@ under.
 | [P0511](p05.md#p0511-an-event-carries-a-value-of-a-type-it-cant-send) | error | An event carries a value of a type it can't send | `patina-sema/items.rs` |
 | [P0512](p05.md#p0512-a-requests-value-is-of-a-kind-a-request-cant-carry) | error | A request's value is of a kind a request can't carry | `patina-sema/items.rs` |
 | [P0513](p05.md#p0513-a-requests-first-value-isnt-the-player-who-sent-it) | error | A request's first value isn't the player who sent it | `patina-sema/items.rs` |
+| [P0514](p05.md#p0514-a-local-action-is-heard-outside-client-code) | error | A Local action is heard outside client code | `patina-sema/items.rs` |
+| [P0515](p05.md#p0515-a-buttons-value-is-read) | error | A button's value is read | `patina-sema/check.rs` |
+| [P0516](p05.md#p0516-client-codes-press-is-marked-predicted) | error | Client code's press is marked `predicted` | `patina-sema/items.rs` |
+| [P0517](p05.md#p0517-client-codes-release-names-how-long-it-was-held) | error | Client code's release names how long it was held | `patina-sema/items.rs` |
 | [P0601](p06.md#p0601-there-is-no-asset-or-no-component-by-that-name) | error | There is no asset, or no component, by that name | `patina-manifold/screens.rs`, `patina-sema/items.rs` |
 | [P0602](p06.md#p0602-a-screen-names-a-var-the-component-doesnt-have) | error | A screen names a var the component doesn't have | `patina-manifold/screens.rs`, `patina-sema/items.rs` |
 | [P0603](p06.md#p0603-a-screen-shows-a-var-that-isnt-sync) | error | A screen shows a var that isn't `sync` | `patina-manifold/screens.rs` |

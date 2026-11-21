@@ -42,14 +42,14 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
 | 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 6 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
-| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 115 of 157 members reached (73%), 23 left out, 19 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; 3 of 5 resources read, 2 waiting (batch J, bulk-12) | the waiting names: what bulk-12 added (`entity.input`, Local actions' states, `player.teams`, `wait world.fill`), team changes, O8's worlds, item behaviour |
+| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 122 of 160 members reached (76%), 24 left out, 14 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; 5 of 5 resources read (client-team, bulk-14) | the waiting names: `wait world.fill`, a team made from a script, bulk-14's stats and effect removal, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch: `CoinPurse` and `Coins` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (base-logic), `Health` (base-vitals), `Scoreboard` (base-teams); each used by a game in an e2e on E7 (batch I), Health's waiting on its pack's `gameplay.damage` permission; 7 of 12 example folders still build on 12 stand-in scripts and 3 prelude stand-ins | the stand-ins retired for what base now has; Effects, Sides, the team kinds, the motions, mail, Zone |
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H) | completion in data files; the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (337 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
 
-The checklist below holds 150 items: 80 done, 70 not (34 of them under criterion 1).
+The checklist below holds 150 items: 82 done, 68 not (32 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -156,16 +156,15 @@ delegation") aren't in the 91.
   already (`patina-manifold/src/screens.rs`). items-screens-1 `6301c67` (batch H): a
   player's, a team's and the world's, `me.open_screen` in client code, the close heard on
   what the screen is about; a block's screen is still open (below).
-- [ ] Client code beyond drawing: `requests.send`, `me.open_screen`, Local actions,
+- [x] Client code beyond drawing: `requests.send`, `me.open_screen`, Local actions,
   sounds, local effects, camera shake, HUD values, `draw.text`, colours and widths (P6,
   dec:1148-1155, 1185-1188). FL C22, lim:316-346. items-screens-1 `117214e`, `6301c67`
-  (batch H): all but Local actions and HUD values, which the engine has since bulk-12
-  (items-screens-1 asks E2, E1) and the compiler doesn't read or set yet; `requests.send`
-  is checked on a scripted host, and the test harness sends client requests since bulk-12
-  (E4), not yet tried.
-- [ ] `entity.input.held(…)` and `entity.input.value(…)`, and a server `on release`'s
+  (batch H): all but Local actions and HUD values. client-team: HUD values (a client
+  var a HUD binds), Local actions (`on press` in client code, `me.input`), and
+  `requests.send` end to end.
+- [x] `entity.input.held(…)` and `entity.input.value(…)`, and a server `on release`'s
   `held` (P1, dec:1103-1109, 1248-1249). items-screens-1 `117214e` (batch H): a server
-  release's `held`; `entity.input` is in the engine since bulk-12 (ask E3), not bound.
+  release's `held`; client-team: `entity.input` (the engine's E3).
 - [x] `world.trace(from:, to:)` (P5, dec:1145-1146). Only `Aim.trace` is bound
   (prelude:162). items-screens-1 `117214e` (batch H): `world.trace(from:, to:, hits:)`.
 - [ ] Item behaviour: `item Name { }`, per-stack vars, `on equipped`, `Carried`,
@@ -303,12 +302,13 @@ reviewed for exceptions is `PROVISIONAL-CALLS.md` in the review folder)
 ## 2. Every published engine call is reachable from Patina or left out on purpose
 
 The engine's published surface is `host.json` (`crates/manifold-wasm-abi/wit/host.json` at
-the `engine` link, contract 0.2.0): at bulk-12 `481ab72efe`, 14 kinds with 157 members
-(`Events.handled_parts` came with D06, `Brain.style` and `set_style` with creatures-1's
-E1, `Amount.roll_loot` and `World.component_at`, `set_component`, `remove_component` with
-blocks-1's E2 and E3(b), `Entity.input_held`, `input_value`, `Player.teams_of_kind` and
-`World.fill` with bulk-12) and 55 events, and 5 client resources (`action_catalog` and
-`action_states` with bulk-12). Every one
+the `engine` link, contract 0.2.0): at the slice `cf51a64ea5` (bulk-14), 14 kinds with 160
+members (`Events.handled_parts` came with D06, `Brain.style` and `set_style` with
+creatures-1's E1, `Amount.roll_loot` and `World.component_at`, `set_component`,
+`remove_component` with blocks-1's E2 and E3(b), `Entity.input_held`, `input_value`,
+`Player.teams_of_kind` and `World.fill` with bulk-12, `Entity.apply_effect_for`,
+`remove_effect` and `stat` with bulk-14) and 55 events, and 5 client resources
+(`action_catalog` and `action_states` with bulk-12). Every one
 is now in exactly one place ([host-api.md](host-api.md), "Every host name, reached or
 not"), and `crates/patina-db/tests/host_reach.rs` fails on one that isn't, so a new engine
 call can't go unnoticed (reach-1, batch G):
@@ -321,8 +321,8 @@ call can't go unnoticed (reach-1, batch G):
   builds it is named;
 - **left out**: on purpose, with why.
 
-Counted by the test at batch J (bulk-12 `481ab72efe`; batch I counted 153 members and 3
-resources on bulk-11):
+Counted at client-team (the slice `cf51a64ea5`, bulk-14; batch J counted 157 members on
+bulk-12, batch I 153 members and 3 resources on bulk-11):
 
 | Kind | Members | Bound | Reached | Waits | Left out | Events | Bound | Reached | Waits | Left out |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -332,25 +332,26 @@ resources on bulk-11):
 | Client | 6 | 1 | 4 | 1 | 0 | 0 | | | | |
 | Data | 3 | 0 | 2 | 0 | 1 | 0 | | | | |
 | Diagnostics | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
-| Entity | 37 | 9 | 19 | 2 | 7 | 27 | 13 | 5 | 4 | 5 |
+| Entity | 40 | 9 | 22 | 2 | 7 | 27 | 13 | 5 | 4 | 5 |
 | Events | 4 | 0 | 3 | 0 | 1 | 0 | | | | |
 | Inventory | 4 | 1 | 3 | 0 | 0 | 0 | | | | |
-| Player | 8 | 3 | 2 | 2 | 1 | 0 | | | | |
+| Player | 8 | 4 | 2 | 0 | 2 | 0 | | | | |
 | Reaction | 8 | 2 | 2 | 2 | 2 | 0 | | | | |
 | Screen | 6 | 0 | 6 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
-| Team | 5 | 0 | 1 | 4 | 0 | 4 | 2 | 0 | 0 | 2 |
+| Team | 5 | 3 | 1 | 1 | 0 | 4 | 2 | 0 | 0 | 2 |
 | World | 31 | 1 | 17 | 8 | 5 | 12 | 5 | 0 | 4 | 3 |
-| **Total** | **157** | **25** | **90** | **19** | **23** | **55** | **25** | **11** | **8** | **11** |
+| **Total** | **160** | **29** | **93** | **14** | **24** | **55** | **25** | **11** | **8** | **11** |
 
-The resources: `frame_clock`, `local_player` and `camera_view` are read by client code;
-`action_catalog` and `action_states` wait. So 115 of 157 members (73%), 36 of 55 events
-(65%) and 3 of 5 resources are reached, and the 29 names that wait are the criterion's
-remaining work: what bulk-12 added for the compiler to bind (`Entity.input_held`,
-`input_value` and Local actions' states: items-screens-1's E2, E3; `Player.teams_of_kind`
-and the team changes: reach-1's E1, E2; `World.fill`: blocks-1's E1), worlds opened at
-runtime (O8), `Reaction.has_tag`/`set_tag` (P3, no decided spelling), `Client.stop_cue`
-(no decided form), a hit's region (`hit_region`), item behaviour (`equipped`,
-`unequipped`: O6) and a creature's `on catch_up` (`lod_changed`: H7). blocks-1b reaches
+The resources: `frame_clock`, `local_player`, `camera_view`, `action_catalog` and
+`action_states` are read by client code. So 122 of 160 members (76%), 36 of 55 events
+(65%) and 5 of 5 resources are reached, and the 22 names that wait are the criterion's
+remaining work: `World.fill` (blocks-1's E1), a team made from a script (`Team.create`:
+who hears a team made isn't decided), bulk-14's `Entity.stat` and `remove_effect`, worlds
+opened at runtime (O8), `Reaction.has_tag`/`set_tag` (P3, no decided spelling),
+`Client.stop_cue` (no decided form), a hit's region (`hit_region`), item behaviour
+(`equipped`, `unequipped`: O6) and a creature's `on catch_up` (`lod_changed`: H7).
+client-team bound `entity.input`, client code's action states, the team changes and
+`player.teams(Kind)`, and left out `Player.teams` (every team of any kind). blocks-1b reaches
 `Amount.roll_loot`, `World.component_at` and `set_component`, and leaves out
 `remove_component`.
 
@@ -399,8 +400,9 @@ runtime (O8), `Reaction.has_tag`/`set_tag` (P3, no decided spelling), `Client.st
   `settings_changed` is handled (lang-core-3, batch E); `equipped` and `unequipped` wait
   for item behaviour (O6).
 - [ ] `Team.create`, `join`, `leave`, `disband` and `player.teams(Party)` (M6,
-  dec:384-394): the engine's reach-1 asks E1 (a run reads its own team changes back) and
-  E2 (a player's teams of one kind) are in bulk-12; the compiler doesn't bind them yet.
+  dec:384-394). client-team: `join`, `leave`, `disband` from a team kind's code, read
+  back in the run (the engine's reach-1 E1), and `player.teams(Party)` (E2). `create`
+  waits: a script couldn't name the team it made (`Team.created` is left out).
 - [ ] `Reaction.has_tag`, `set_tag`: predicted code may change tags on its own body (P3,
   dec:1261-1262), but no decision spells setting one.
 

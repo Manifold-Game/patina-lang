@@ -192,11 +192,20 @@ client component ShopSign {
 
 ## Input
 
-Input actions are declared in data (key, kind, default bindings) and named like assets.
-`on press(@game:grapple)` and `on release(@game:grapple, held: time)` run on the server,
-for components on the body of the player who pressed, a tick after the press;
-`held` is how long the key was held. **Not built yet:** `entity.input.held(…)` and
-`entity.input.value(…)`, an action's state, which wait on the engine.
+Input actions are declared in data (key, kind, scope, default bindings) and named like
+assets. `on press(@game:grapple)` and `on release(@game:grapple, held: time)` run on the
+server, for components on the body of the player who pressed, a tick after the press;
+`held` is how long the key was held.
+
+`entity.input.held(@game:charge)` is whether the body's player holds an action this tick
+(a press holds for its whole tick; an axis is held off its rest), and
+`entity.input.value(@game:steer)` an axis's value, a `Vec3` with one axis in `x` and a
+stick's two in `x` and `y` (each from -1 to 1 of a metre). Server code reads what the
+server played for the body this tick: nothing for a body no player controls.
+`player.input` is their body's. A button has no value (P0515).
+
+A Local action (`scope: Local`: a zoom, a hotbar key) stays on the player's machine, so
+only client code hears it (P0514).
 
 ### Predicted handlers
 
@@ -240,6 +249,14 @@ and asks the server with a request.
   `entity.play_particles(@fx, at:)` a particle effect; `camera.shake(strength:, for:)`
   shakes this player's camera, scaled by their own setting.
 - `me.open_screen(@s)` and `me.close_screen(@s)` open and close a screen on this machine.
+- It hears this machine's own presses: `on press(@game:zoom)` and `on release(@game:zoom)`
+  run once per input tick on the player's own body, Local actions and Simulation ones
+  alike, and are given nothing (P0517) and never predicted (P0516). Like a `sync` event's
+  handler, a press handler can't draw: it sets a var `on frame` draws.
+- `me.input.held(@a)` and `me.input.value(@a)` read this machine's own input this tick;
+  another player's input reads nothing held.
+- A HUD layer or a screen on this machine binds its vars as it binds synced ones:
+  `Bind("me/game:scope.zooms")`.
 - Each of these in server code is an error: drawing and this machine's effects P0860,
   `me` and `camera` P0859.
 
@@ -260,6 +277,37 @@ client component BookHud {
         draw.text("opened {book.opens}", at: hand, colour: .yellow, on_top: true)
     }
 }
+```
+
+A press client code hears, and a key it reads held, both this machine's own:
+
+```patina mod=scope file=scripts/scope.pta
+component Rifle {
+    sync var steady = false
+}
+
+client component Scope {
+    needs rifle: Rifle
+    var zooms = 0
+    var zoomed_for = 0s
+
+    on press(@game:zoom) {
+        zooms += 1
+    }
+
+    on frame(dt: time) {
+        if entity != me {
+            return
+        }
+        if me.input.held(@game:zoom) {
+            zoomed_for += dt
+        }
+    }
+}
+```
+
+```ron mod=scope file=data/declarations/actions.ron
+[(key: "game:zoom", kind: Button, scope: Local)]
 ```
 
 ## Synced and public events

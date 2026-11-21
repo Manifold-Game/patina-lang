@@ -377,7 +377,9 @@ path that says whose state it is (`me/game:quest_progress.open`, an entity in a 
 can list the entities with a component (`all(game:counter, first: 4)`). The compiler
 checks each binding against the scripts: a wrong component or var is an error in the
 screen file, and binding a var that isn't synced is an error whose quick fix adds `sync`
-to the var. Scripts never push to a screen; the screen follows the state. A player's screen reaches
+to the var. A `client component`'s vars are each machine's own, kept on the entity there,
+so a HUD layer or a screen on that machine binds them too (`me/game:scope.zooms`): they
+show what client code counts on that machine and never reach the server. Scripts never push to a screen; the screen follows the state. A player's screen reaches
 the server only through [requests](events.md#requests).
 
 A script opens a screen for a player with `player.open_screen(@game:board)`, for each
