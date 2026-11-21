@@ -435,7 +435,7 @@ timed by its parts:
 
 | Part | What it is | Median (range), three runs | Gate |
 |---|---|---|---|
-| Build | the compiler's build of the save, in the session `patina watch` holds open | 15.1, 15.2, 15.8 ms (14.7–16.4) | 17.4 ms |
+| Build | the compiler's build of the save, in the session `patina watch` holds open | 15.1, 15.2, 15.8 ms (14.7–16.4) | 18.4 ms (17.4 until batch P) |
 | Seen | the engine's code watch finding the written component (it looks every 500 ms) | 414, 414, 424 ms (323–434) | none: 0–500 ms whatever the code |
 | Reload step | the server's step that takes the save: reads the folder, meters and compiles the component with Cranelift, instantiates it, moves the state across, runs the tick | 34.9, 35.0, 49.1 ms (34.0–50.2) | 54.0 ms |
 | Save to live | the three added up | 470, 470, 474 ms (372–500) | under 1 s, every save |
@@ -445,9 +445,16 @@ A plain step with the player is 2.5–2.8 ms, so the reload costs a step of abou
 found; neither mode is near a gate). A run's median can land on either, so the gate's
 measure is the higher: 49,125 µs. Compiling the questbook is 20–24 ms of it
 (Cranelift, below). A fourth run with the gates set passed: build 15.3 ms, reload step
-35.5 ms. The gates and the watch's whole interval add up to 571 ms (17.4 + 500 + 54.0),
+35.5 ms. The gates and the watch's whole interval add up to 572 ms (18.4 + 500 + 54.0),
 under a second, and each run's saves were seen at about the same point in the watch's
 interval (the next save follows a reload by about 80 ms), near its worst.
+
+The build's gate was re-set in batch P (2026-11-21) for a decided feature's cost:
+versioning-1's rename code in the questbook's script (Q7, O5), compiled on every save,
+makes the build about 5% slower, and the compiler's own changes at most about 1.5%. The
+measure is the old one scaled by that share only (15,799 µs x 1.06 = 16,747, gate
+18,421), from an A/B/C run alternately on one machine state: main 17.1 and 17.3 ms,
+batch P's head 18.2 and 18.1 ms, that head with main's questbook 17.1 and 17.5 ms.
 
 **In the browser: the grapple** (`e2e/manifold/tests/browser_reload.rs` with
 `e2e/browser/reload.mjs`). The grapple with its rope is the largest example a browser
