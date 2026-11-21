@@ -700,7 +700,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
     let mut diags: Vec<Diagnostic> = parse
         .errors
         .iter()
-        .map(|e| Diagnostic::error("P0101", e.range, e.message.clone()))
+        .map(|e| Diagnostic::error(e.code, e.range, e.message.clone()))
         .collect();
     let mut p = HostPrelude::default();
     let Some(sf) = ast::SourceFile::cast(&parse.tree) else {

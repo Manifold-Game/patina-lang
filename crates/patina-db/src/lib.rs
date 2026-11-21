@@ -459,7 +459,7 @@ fn moved_out(qualified: &str, start: u32) -> Diagnostic {
 pub fn said_once(diagnostics: &mut Vec<Diagnostic>) {
     let syntax: Vec<(String, patina_syntax::TextRange)> = diagnostics
         .iter()
-        .filter(|d| d.code == "P0101")
+        .filter(|d| d.code == "P0101" || d.code == "P0102")
         .map(|d| (d.file.clone(), d.range))
         .collect();
     if syntax.is_empty() {
@@ -467,6 +467,7 @@ pub fn said_once(diagnostics: &mut Vec<Diagnostic>) {
     }
     diagnostics.retain(|d| {
         d.code == "P0101"
+            || d.code == "P0102"
             || !syntax
                 .iter()
                 .any(|(file, range)| *file == d.file && *range == d.range)
@@ -1141,7 +1142,7 @@ impl Db {
         for (path, text, parse) in parses {
             for e in &parse.errors {
                 diagnostics
-                    .push(Diagnostic::error("P0101", e.range, e.message.clone()).in_file(path));
+                    .push(Diagnostic::error(e.code, e.range, e.message.clone()).in_file(path));
             }
             if self.contract {
                 for d in patina_sema::interface::contract_check(&parse.tree) {

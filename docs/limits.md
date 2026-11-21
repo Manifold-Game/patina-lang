@@ -287,6 +287,15 @@ Limits are for each mod, each tick:
 - A `while` that nothing inside it can end is an error when the checker can see that;
   it says nothing when it cannot tell.
 
+## Nesting
+
+- Code may nest 256 levels: each expression, block and `else` branch around a piece of
+  code is a level, so `a + b + c` is two. Deeper code is P0102 at the place it goes too
+  deep; split it with a `let` or a function.
+- The compiler runs on 16 MiB of stack wherever it runs, and the deepest code the
+  language allows needs at most a quarter of that in any one stage. A wasm build of the
+  compiler must be linked with that stack (`-C link-arg=-zstack-size=16777216`).
+
 ## Names
 
 - A mod's own type may take the name of one of the engine's types (`enum Aim`), but

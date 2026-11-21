@@ -54,10 +54,11 @@ use patina_sema::predict::{BodyIn, Which};
 use patina_sema::{Assets, BodySyntax, CheckCx, ItemCx, check_body, file_items};
 use patina_syntax::{MAX_NESTING, ast, parse_file};
 
-/// The stack the checker must fit in, with the parser's tree on it: what a Windows
-/// main thread and a default wasm link give (call K, answer 8). `PATINA_DEPTH_STACK_KB`
-/// overrides it, to measure.
-const STACK: usize = 1024 * 1024;
+/// The stack the checker must fit in, with the parser's tree on it: a quarter of the stack
+/// every host gives the compiler (`patina_syntax::STAGE_STACK`, 4 MiB; 1 MiB until
+/// 2026-11-21, `specs/compiler-depth.md`).
+/// `PATINA_DEPTH_STACK_KB` overrides it, to measure.
+const STACK: usize = patina_syntax::STAGE_STACK;
 
 /// How deep the shapes below nest: just under [`MAX_NESTING`], leaving the levels a
 /// handler's body and a statement already use.
