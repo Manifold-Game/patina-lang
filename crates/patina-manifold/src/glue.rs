@@ -191,6 +191,13 @@ pub enum DispatchEvent {
     /// The entity's hit killed something (`on killed`), heard on the killer's
     /// side (E3) [rung 13, spec 1.9].
     Killed,
+    /// The entity crafted something (`on crafted`), heard on the crafter's side
+    /// [base-lib-4, E16].
+    Crafted,
+    /// The entity placed a block, or broke one (`on block_placed`, `on
+    /// block_broken`) [base-lib-4, E16].
+    BlockPlaced,
+    BlockBroken,
     /// The component's settings changed (`on settings_changed`) [dec:71-76].
     SettingsChanged,
     /// What the creature's brain runs changed (`on brain.activity_changed`) [H6;
@@ -2214,6 +2221,35 @@ impl<'a> Glue<'a> {
             }
             _ => None,
         };
+        // What a body crafted, placed and broke [base-lib-4, E16].
+        let crafted = match self.resolved.crafted_event {
+            Some(_) if dispatches.iter().any(|d| d.event == DispatchEvent::Crafted) => {
+                Some(entity_fields("Crafted")?)
+            }
+            _ => None,
+        };
+        let mut block_records = Vec::new();
+        for (event, bound, variant) in [
+            (
+                DispatchEvent::BlockPlaced,
+                self.resolved.block_placed_event,
+                "BlockPlaced",
+            ),
+            (
+                DispatchEvent::BlockBroken,
+                self.resolved.block_broken_event,
+                "BlockBroken",
+            ),
+        ] {
+            if bound.is_some() && dispatches.iter().any(|d| d.event == event) {
+                let (index, fields) = entity_fields(variant)?;
+                block_records.push((event, index, fields));
+            }
+        }
+        if !block_records.is_empty() {
+            let f = self.block_key_fn(m)?;
+            add_once(m, f);
+        }
         let brain_changes = [
             (
                 DispatchEvent::ActivityChanged,
@@ -2452,6 +2488,26 @@ impl<'a> Glue<'a> {
                         b.if_(l(is), |b| {
                             if let Err(e) = self.picked_up_event(
                                 b, fields, p, handle, dispatches, frames, &mut skips,
+                            ) {
+                                failure = Err(e);
+                            }
+                        });
+                    }
+                    if let Some((index, fields)) = &crafted {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*index as i32));
+                        b.if_(l(is), |b| {
+                            if let Err(e) = self
+                                .crafted_event(b, fields, p, handle, dispatches, frames, &mut skips)
+                            {
+                                failure = Err(e);
+                            }
+                        });
+                    }
+                    for (event, index, fields) in &block_records {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*index as i32));
+                        b.if_(l(is), |b| {
+                            if let Err(e) = self.block_event(
+                                b, fields, p, handle, dispatches, frames, &mut skips, event,
                             ) {
                                 failure = Err(e);
                             }
@@ -3031,6 +3087,132 @@ impl<'a> Glue<'a> {
             b.call_fn(&dispatch_name(&frames[d.component], &d.event), args, &[]);
         }
         Ok(())
+    }
+
+    /// An `EntityEvent::Crafted` record at `p`: the crafter (whose components hear
+    /// it), the item's key and the count; the recipe skipped. Each component's
+    /// `crafted` dispatch run on the crafter, as a pickup's is [base-lib-4, E16].
+    #[allow(clippy::too_many_arguments)]
+    fn crafted_event(
+        &self,
+        b: &mut FnBuilder,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        handle: Local,
+        dispatches: &[UseDispatch<'_>],
+        frames: &[Frame<'_>],
+        skips: &mut Skips<'_>,
+    ) -> Result<(), String> {
+        let (mut crafter, mut item, mut count) = (None, None, None);
+        for f in fields {
+            match (f.name.as_str(), &f.ty) {
+                ("crafter", STy::Ref(r)) => crafter = Some(self.entity_ref(b, r, p, skips)?),
+                ("item", _) => {
+                    let n = read_varint32(b, p);
+                    let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                    item = Some((at, n));
+                }
+                ("count", _) => count = Some(read_varint32(b, p)),
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let (Some(crafter), Some(item), Some(count)) = (crafter, item, count) else {
+            return Err("a craft's event lacks its crafter, item or count".into());
+        };
+        for d in dispatches
+            .iter()
+            .filter(|d| d.event == DispatchEvent::Crafted)
+        {
+            b.call_fn(
+                &dispatch_name(&frames[d.component], &d.event),
+                vec![
+                    l(handle),
+                    l(crafter.0),
+                    l(crafter.1),
+                    i64c(0),
+                    i64c(0),
+                    l(item.0),
+                    l(item.1),
+                    l(count),
+                ],
+                &[],
+            );
+        }
+        Ok(())
+    }
+
+    /// An `EntityEvent::BlockPlaced` or `BlockBroken` record at `p`: the body whose
+    /// edit it was (whose components hear it) and the block's value, named by its
+    /// type's key ([`crate::blocks::BLOCK_KEY`]); the space and the cell skipped.
+    /// Each component's dispatch of `event` run on the body [base-lib-4, E16].
+    #[allow(clippy::too_many_arguments)]
+    fn block_event(
+        &self,
+        b: &mut FnBuilder,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        handle: Local,
+        dispatches: &[UseDispatch<'_>],
+        frames: &[Frame<'_>],
+        skips: &mut Skips<'_>,
+        event: &DispatchEvent,
+    ) -> Result<(), String> {
+        let (mut by, mut value) = (None, None);
+        for f in fields {
+            match (f.name.as_str(), &f.ty) {
+                ("by", STy::Ref(r)) => by = Some(self.entity_ref(b, r, p, skips)?),
+                ("block", _) => value = Some(read_varint32(b, p)),
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let (Some(by), Some(value)) = (by, value) else {
+            return Err("a block's event lacks the body or the block".into());
+        };
+        let key = b.call_fn(
+            crate::blocks::BLOCK_KEY,
+            vec![l(value)],
+            &[ValTy::I32, ValTy::I32],
+        );
+        for d in dispatches.iter().filter(|d| d.event == *event) {
+            b.call_fn(
+                &dispatch_name(&frames[d.component], &d.event),
+                vec![
+                    l(handle),
+                    l(by.0),
+                    l(by.1),
+                    i64c(0),
+                    i64c(0),
+                    l(key[0]),
+                    l(key[1]),
+                    i32c(0),
+                ],
+                &[],
+            );
+        }
+        Ok(())
+    }
+
+    /// An `EntityRef` record at `p`: its handle and lasting id.
+    fn entity_ref(
+        &self,
+        b: &mut FnBuilder,
+        r: &str,
+        p: Local,
+        skips: &mut Skips<'_>,
+    ) -> Result<(Local, Local), String> {
+        let mut pair = (None, None);
+        for rf in self.bundle.schemas.fields(r)? {
+            match (rf.name.as_str(), &rf.ty) {
+                ("entity", STy::Prim(Prim::U64)) => pair.0 = Some(read_varint(b, p)),
+                ("id", STy::Prim(Prim::U64)) => pair.1 = Some(read_varint(b, p)),
+                _ => skips.skip(b, &rf.ty, p),
+            }
+        }
+        Ok((
+            pair.0.ok_or("an entity reference without its handle")?,
+            pair.1.ok_or("an entity reference without its id")?,
+        ))
     }
 
     /// An `EntityEvent::Killed` record at `p`: the killer (whose components hear
@@ -3711,7 +3893,12 @@ impl<'a> Glue<'a> {
         let name = dispatch_name(&frames[d.component], &d.event);
         let picked = matches!(
             d.event,
-            DispatchEvent::PickedUp | DispatchEvent::Killed | DispatchEvent::SettingsChanged
+            DispatchEvent::PickedUp
+                | DispatchEvent::Killed
+                | DispatchEvent::SettingsChanged
+                | DispatchEvent::Crafted
+                | DispatchEvent::BlockPlaced
+                | DispatchEvent::BlockBroken
         );
         let mut b = if matches!(d.event, DispatchEvent::Vital(_)) {
             // No other entity: the amount, who did it (an `Entity?`) and what is left
@@ -3850,6 +4037,15 @@ impl<'a> Glue<'a> {
                 }
                 // The victim's kind: an `Archetype?`, its tag then its key.
                 DispatchEvent::Killed => vec![l(b.param(5)), l(b.param(6)), l(b.param(7))],
+                // A craft: the item's key and the count, as a pickup's [E16].
+                DispatchEvent::Crafted => {
+                    let count = b.un(UnOp::ExtendU, ValTy::I32, l(b.param(7)));
+                    vec![l(b.param(5)), l(b.param(6)), l(count)]
+                }
+                // A block placed or broken: its type's key [E16].
+                DispatchEvent::BlockPlaced | DispatchEvent::BlockBroken => {
+                    vec![l(b.param(5)), l(b.param(6))]
+                }
                 // Why, when the handler names it: a case of `SettingsChange`.
                 DispatchEvent::SettingsChanged if h.params.is_empty() => vec![],
                 DispatchEvent::SettingsChanged => vec![l(b.param(5))],
@@ -4147,6 +4343,9 @@ pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
         DispatchEvent::Given => format!("patina.dispatch.{c}.given"),
         DispatchEvent::PickedUp => format!("patina.dispatch.{c}.picked_up"),
         DispatchEvent::Killed => format!("patina.dispatch.{c}.killed"),
+        DispatchEvent::Crafted => format!("patina.dispatch.{c}.crafted"),
+        DispatchEvent::BlockPlaced => format!("patina.dispatch.{c}.block_placed"),
+        DispatchEvent::BlockBroken => format!("patina.dispatch.{c}.block_broken"),
         DispatchEvent::SettingsChanged => format!("patina.dispatch.{c}.settings_changed"),
         DispatchEvent::ActivityChanged => format!("patina.dispatch.{c}.activity_changed"),
         DispatchEvent::TargetChanged => format!("patina.dispatch.{c}.target_changed"),

@@ -320,9 +320,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 |---|---|---|
 | `Block.timer` | left out | A block's `on every` hears `timer_runs`, its whole-id shape. |
 | `Entity.ability_started`, `ability_ended` | left out | Abilities are the engine's verbs, declared in data; no decision hears one from a script. PROVISIONAL, reach-1. |
-| `Entity.block_broken`, `block_placed`, `crafted` | waits | A body's player broke or placed a block, or crafted (base-lib-4's ask E16, in the engine since bulk-15 `a4e4da8646`): not bound yet; each needs a prelude event, a binding and its record's decoder, as `killed` has (base-lib-4's report). |
 | `Entity.block_hit` | left out | No decision hears a hit stopping on a block. PROVISIONAL, reach-1. |
-| `Entity.crafted`, `block_placed`, `block_broken` | waits | What a body crafted, placed and broke, heard on its side (the engine's E16, bulk-15): base-quests' happenings stream tells its player's realm, as it does pickups and kills (Q3). Each needs a binding, a dispatch and its record's decoder, as `killed` has (base-lib-4). |
 | `Entity.hit_region` | waits | Which region of a body a hit struck: the base library's `Health` (criterion 3) once it tells hits apart. `Entity.died`, `damaged` and `healed` are bound as the `Vitals` host part's events (base-lib-2), which `Health` re-raises (`on health.died(by:)`, dec:146-150); a plain `on died` is no event (T7). |
 | `Entity.despawned` | left out | A despawned entity drops out of every list and var on its own (dec:701-702); no decision has a component hear its own end. PROVISIONAL, reach-1. |
 | `Entity.equipped`, `unequipped` | waits | Item behaviour (O6, dec:1990-1993). |

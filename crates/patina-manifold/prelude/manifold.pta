@@ -643,6 +643,16 @@ host event picked_up(item: Item, count: int) = "Entity.picked_up"
 // killing hit's owner (a player's body) [rung 13, spec 1.9].
 host event killed(kind: Archetype?) = "Entity.killed"
 
+// What this entity crafted: the item kind and how many (a craft's stack reaching its
+// player). Heard on the crafter's side, its player's body [base-lib-4, the engine's
+// E16].
+host event crafted(item: Item, count: int) = "Entity.crafted"
+
+// A block this entity placed, and one it broke: the block's type. Heard on its side,
+// the player's body whose edit it was [base-lib-4, the engine's E16].
+host event block_placed(block: Block) = "Entity.block_placed"
+host event block_broken(block: Block) = "Entity.block_broken"
+
 // ---- Editor code [E1 to E7; rung 16] ----------------------------------------------------
 // (Last, so every binding above keeps its place.) A `brush` paints the world and a
 // `gizmo for` a component draws handles on its entities. Both run in the editor only,

@@ -1639,6 +1639,17 @@ fn entity_system_of(
     gives: &[(u64, &str)],
     batch: Vec<u8>,
 ) -> Raised {
+    entity_system_with(backend, linked, gives, batch, |_| {})
+}
+
+/// [`entity_system_of`], with `extra`'s answers over the engine's.
+fn entity_system_with(
+    backend: &Arc<patina_manifold::Backend>,
+    linked: &patina_manifold::Linked,
+    gives: &[(u64, &str)],
+    batch: Vec<u8>,
+    extra: impl FnOnce(&mut Scripted),
+) -> Raised {
     let decls = declared(backend, linked);
     let world = Rc::new(RefCell::new(World {
         players: vec![ANNE],
@@ -1673,6 +1684,7 @@ fn entity_system_of(
             Ok(vec![])
         });
     }
+    extra(&mut h);
     let mut run = Run::new(linked, h);
     run.call("patina.sys.entity", &[Val::I32(1)]).unwrap();
     run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
@@ -2273,5 +2285,179 @@ fn the_pipelines_events_are_heard_through_vitals() {
         b.diagnostics.iter().any(|d| d.is_error()),
         "{:?}",
         b.diagnostics
+    );
+}
+
+/// What a body crafted, placed and broke (base-lib-4, the engine's E16): a component
+/// on the body hears each and says it again.
+const TALLY: &str = "component Tally {
+    event made(item: Item, count: int)
+    event placed(block: Block)
+    event broke(block: Block)
+
+    on crafted(item: Item, count: int) {
+        emit made(item, count: count)
+    }
+
+    on block_placed(block: Block) {
+        emit placed(block)
+    }
+
+    on block_broken(block: Block) {
+        emit broke(block)
+    }
+}
+";
+
+/// One `HostEvent::Entity` record of `variant`, its fields after the variant's index
+/// written by `fields`, as the entity system takes a batch of one.
+fn entity_batch(
+    backend: &patina_manifold::Backend,
+    variant: &str,
+    fields: impl FnOnce(Bytes) -> Bytes,
+) -> Vec<u8> {
+    let s = &backend.bundle.schemas;
+    let entity = s.variant("HostEvent", "Entity").unwrap().index as u64;
+    let index = s.variant("EntityEvent", variant).unwrap().index as u64;
+    let event = fields(Bytes::default().uint(index)).done();
+    let mut out = Bytes::default()
+        .uint(1)
+        .uint(1)
+        .uint(entity)
+        .uint(event.len() as u64);
+    out.0.extend_from_slice(&event);
+    out.done()
+}
+
+/// A block edit by Anne's body: the space, the cell and the block value `value`.
+fn edit_batch(backend: &patina_manifold::Backend, variant: &str, value: u64) -> Vec<u8> {
+    entity_batch(backend, variant, |b| {
+        let mut b = b.uint(ANNE.body).uint(ANNE.body_id);
+        b.0.extend_from_slice(&[7; 16]);
+        b.int(3).int(-64).int(12).uint(value)
+    })
+}
+
+/// The block types' answers: value 41 is of type 5, `base:stone`.
+fn stone(backend: &patina_manifold::Backend) -> impl FnOnce(&mut Scripted) {
+    let t = Types::new(&backend.resolve);
+    let v = backend.resolved.version.clone();
+    let values = format!("manifold:world/block-values@{v}");
+    let (tpo, _, _) = t
+        .result_payload(&t.result_of(&values, "type-of").unwrap())
+        .unwrap();
+    let ret = t
+        .result_of(&format!("manifold:entity/entity@{v}"), "asset-key")
+        .unwrap();
+    let (kpo, ok, _) = t.result_payload(&ret).unwrap();
+    let (kopo, _) = t.option_payload(&ok.unwrap()).unwrap();
+    move |h: &mut Scripted| {
+        h.on("manifold:world/block-values#type-of", move |cx, args| {
+            assert_eq!(args[0].i32(), 41, "the block's value");
+            let rp = args[args.len() - 1].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + tpo, 5);
+            Ok(vec![])
+        });
+        h.on("manifold:entity/entity#asset-key", move |cx, args| {
+            let registry = cx.text(args[0], args[1]);
+            assert_eq!(
+                (registry.as_str(), args[2].i32()),
+                ("manifold:block", 5)
+            );
+            let rp = args[args.len() - 1].i32() as u32;
+            let at = cx.alloc(b"base:stone");
+            cx.u8(rp, 0);
+            cx.u8(rp + kpo, 1);
+            cx.u32(rp + kpo + kopo, at);
+            cx.u32(rp + kpo + kopo + 4, 10);
+            Ok(vec![])
+        });
+    }
+}
+
+#[test]
+fn a_body_hears_what_it_crafted() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("tally.pta", TALLY)]));
+    let batch = entity_batch(&backend, "Crafted", |b| {
+        b.uint(ANNE.body)
+            .uint(ANNE.body_id)
+            .text("base:bread")
+            .uint(3)
+            .text("base:bread_from_wheat")
+    });
+    let raised = entity_system_of(&backend, &linked, &[(ANNE.body, "tally")], batch);
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [(
+            ANNE.body_id,
+            "tally.made".to_string(),
+            Bytes::default().text("base:bread").int(3).done()
+        )]
+    );
+}
+
+#[test]
+fn a_body_hears_the_blocks_it_placed_and_broke_by_their_type() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("tally.pta", TALLY)]));
+    for (variant, event) in [("BlockPlaced", "tally.placed"), ("BlockBroken", "tally.broke")] {
+        let raised = entity_system_with(
+            &backend,
+            &linked,
+            &[(ANNE.body, "tally")],
+            edit_batch(&backend, variant, 41),
+            stone(&backend),
+        );
+        assert_eq!(
+            raised.borrow().as_slice(),
+            [(
+                ANNE.body_id,
+                event.to_string(),
+                Bytes::default().text("base:stone").done()
+            )],
+            "{variant}"
+        );
+    }
+}
+
+#[test]
+fn a_bodys_crafted_and_block_kinds_are_entity_kinds_past_32() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("tally.pta", TALLY)]));
+    let decls = declared(&backend, &linked);
+    let shift = if backend.bundle.description.features.get("host_kinds_wide") == Some(&true) {
+        64
+    } else {
+        32
+    };
+    let entity = items(at(&decls, "script.handlers"))
+        .iter()
+        .find(|h| text(at(h, "system")) == "entity_events")
+        .expect("the entity system")
+        .clone();
+    let kinds = match at(&entity, "kinds") {
+        patina_host::Value::Uint(n) => u128::from(*n),
+        patina_host::Value::Uint128(n) => *n,
+        other => panic!("kinds: {other:?}"),
+    };
+    let bits = |name: &str| -> u32 {
+        let (_, bit, _) = match name {
+            "crafted" => backend.resolved.crafted_event,
+            "block_placed" => backend.resolved.block_placed_event,
+            _ => backend.resolved.block_broken_event,
+        }
+        .expect("the engine raises it");
+        bit
+    };
+    assert_eq!(
+        (bits("crafted"), bits("block_placed"), bits("block_broken")),
+        (32, 33, 34)
+    );
+    assert_eq!(
+        kinds >> shift,
+        0b111 << 32,
+        "crafted, placed and broken from bit {shift}: {kinds:#x}"
     );
 }

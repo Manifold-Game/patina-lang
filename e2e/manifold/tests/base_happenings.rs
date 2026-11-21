@@ -81,10 +81,14 @@ ScopeComponents(id: \"{TALLY}:realm\", scope: Realm(\"manifold:default\"),
 component Tally {
     sync var reported = 0
     sync var heard = 0
+    sync var placed = 0
+    sync var broken = 0
     on realm.happened(player: Player, what: Happened) {
         heard += 1
         match what {
             .reported(key, amount) => { reported += amount }
+            .placed(block, amount) => { placed += amount }
+            .broken(block, amount) => { broken += amount }
             else => {}
         }
     }
@@ -113,7 +117,9 @@ component Visitor {
         .build()
         .expect("the tally builds against base-quests");
     let players = tmp.path().join(PACK);
-    player_pack(&players, PACK, &[], true);
+    // The body carries base's stream, as base-quests' patch gives base-player's body:
+    // what it picks up, kills, crafts, places and breaks goes to its realm.
+    player_pack(&players, PACK, &["base:happenings"], true);
     // Its body replaces base-player's designation of the player: it builds on it.
     write(
         &players,
@@ -205,6 +211,43 @@ component Visitor {
     eprintln!(
         "tally after realm.report (a summed raise): {after_report:?}; after a told kill (a plain raise): {after_probe:?}"
     );
+    // A block ada places, then breaks (the engine's E16): her body hears each, and
+    // base's stream tells her realm. An edit run as her player, as a use's
+    // `world.set_block` is.
+    let peer = ada.player_id().expect("accepted");
+    let cell = [at.x.floor() as i32 + 2, at.y.floor() as i32 + 1, at.z.floor() as i32];
+    let floor = format!("{PACK}:floor");
+    let tally = |server: &mut manifold_mod_test::Server| {
+        ints(&support::part(server, carrier, &format!("{TALLY}:tally--public")))
+    };
+    for place in [true, false] {
+        let floor = floor.clone();
+        server
+            .with_world(move |world| {
+                use manifold_server_state::script_edit as edit;
+                let id = world
+                    .resource::<std::sync::Arc<manifold_world::BlockRegistry>>()
+                    .lookup_by_name(&floor)
+                    .expect("the floor block");
+                let run = edit::begin_run(
+                    world,
+                    None,
+                    edit::EditActor::Player { peer, lender: None },
+                );
+                let space = manifold_world::WorldSpaceId::DEFAULT;
+                let pos = manifold_world::BlockPos::new(cell[0], cell[1], cell[2]);
+                if place {
+                    edit::set_block(world, run, space, pos, id).expect("ada places it");
+                } else {
+                    edit::break_block(world, run, space, pos, edit::Drops::No)
+                        .expect("ada breaks it");
+                }
+                edit::commit_run(world, run);
+            })
+            .unwrap();
+        server.step_with(&mut [&mut ada], 4).unwrap();
+    }
+    let after_edits = tally(&mut server);
     let problems = support::notices(&mut server);
     let visits = ints(&support::part(
         &mut server,
@@ -213,13 +256,18 @@ component Visitor {
     ));
     assert_eq!(
         after_report,
-        [2, 1],
+        [2, 1, 0, 0],
         "the realm's tally heard base's stream; visits {visits:?}; after the probe {after_probe:?}; the carrier carries base:happenings: {has_stream}; {problems:#?}"
     );
     assert_eq!(
         after_probe,
-        [2, 2],
+        [2, 2, 0, 0],
         "a told kill (a plain raise) is heard too"
+    );
+    assert_eq!(
+        after_edits,
+        [2, 4, 1, 1],
+        "the block ada placed and broke, heard on her body (E16): {problems:#?}"
     );
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();

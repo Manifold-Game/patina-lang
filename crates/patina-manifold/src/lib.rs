@@ -908,6 +908,19 @@ impl Backend {
                     None if self.resolved.killed_event.map(|g| g.0) == Some(h.event_id) => {
                         DispatchEvent::Killed
                     }
+                    None if self.resolved.crafted_event.map(|g| g.0) == Some(h.event_id) => {
+                        DispatchEvent::Crafted
+                    }
+                    None if self.resolved.block_placed_event.map(|g| g.0)
+                        == Some(h.event_id) =>
+                    {
+                        DispatchEvent::BlockPlaced
+                    }
+                    None if self.resolved.block_broken_event.map(|g| g.0)
+                        == Some(h.event_id) =>
+                    {
+                        DispatchEvent::BlockBroken
+                    }
                     None if self.resolved.settings_changed_event.map(|g| g.0)
                         == Some(h.event_id) =>
                     {
@@ -2517,6 +2530,19 @@ impl Backend {
                         None => 0,
                     },
                     DispatchEvent::Killed => match self.resolved.killed_event {
+                        Some(g) => 1 << g.1,
+                        None => 0,
+                    },
+                    // Bits past 32 (E16): the entity kinds are a u64.
+                    DispatchEvent::Crafted => match self.resolved.crafted_event {
+                        Some(g) => 1 << g.1,
+                        None => 0,
+                    },
+                    DispatchEvent::BlockPlaced => match self.resolved.block_placed_event {
+                        Some(g) => 1 << g.1,
+                        None => 0,
+                    },
+                    DispatchEvent::BlockBroken => match self.resolved.block_broken_event {
                         Some(g) => 1 << g.1,
                         None => 0,
                     },

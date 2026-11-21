@@ -425,6 +425,12 @@ pub struct Resolved {
     /// The prelude's `killed` event, heard on the killer's side (E3) [rung 13, spec
     /// 1.9], with its entity-channel bit and its `EntityEvent::Killed` variant.
     pub killed_event: Option<(BindingId, u32, u32)>,
+    /// The prelude's `crafted`, `block_placed` and `block_broken` events, heard on
+    /// the acting body [base-lib-4, E16]: each with its binding, its entity-channel
+    /// bit and its `EntityEvent` variant.
+    pub crafted_event: Option<(BindingId, u32, u32)>,
+    pub block_placed_event: Option<(BindingId, u32, u32)>,
+    pub block_broken_event: Option<(BindingId, u32, u32)>,
     /// The prelude's `Vitals` events (`died`, `damaged`, `healed`), heard on the
     /// entity they happened to [base-lib-2]: each with its binding, its
     /// entity-channel bit and its `EntityEvent` variant.
@@ -1300,6 +1306,27 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         ));
     }
     // A kill, heard on the killer's side (E3) [rung 13, spec 1.9].
+    // An entity event the prelude names, bound to its bit and its `EntityEvent`
+    // variant [base-lib-4, E16].
+    let entity_event = |name: &str| -> Result<Option<(BindingId, u32, u32)>, String> {
+        let Some(g) = prelude.event(name) else {
+            return Ok(None);
+        };
+        let target = g.target.as_deref().unwrap_or_default();
+        let (kind, ev_name) = target
+            .split_once('.')
+            .ok_or_else(|| format!("the `{name}` event names `{target}`, not a host event"))?;
+        let ev = d.event(kind, ev_name)?;
+        let variant = ev.payload.rsplit("::").next().unwrap_or(&ev.payload);
+        Ok(Some((
+            g.id,
+            ev.bit,
+            bundle.schemas.variant("EntityEvent", variant)?.index,
+        )))
+    };
+    let crafted_event = entity_event("crafted")?;
+    let block_placed_event = entity_event("block_placed")?;
+    let block_broken_event = entity_event("block_broken")?;
     let killed_event = match prelude.event("killed") {
         Some(g) => {
             let target = g.target.as_deref().unwrap_or_default();
@@ -1493,6 +1520,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         given_event,
         picked_up_event,
         killed_event,
+        crafted_event,
+        block_placed_event,
+        block_broken_event,
         vitals_events,
         settings_changed_event,
         activity_changed_event,
