@@ -60,6 +60,8 @@ const FUEL_GATES: [(usize, u64); 3] = [(1, 1_846), (10, 10_549), (100, 97_570)];
 // 160 and 167 µs at full power (engine `44c802c4dd`, 2026-11-18). Re-set by the
 // orchestrator to the higher + 10%, from 1,533: that gate was set while the laptop's
 // cores were locked at about 600 MHz (2026-11-17 17:34 to 2026-11-18 12:18).
+// Held by the median of [`support::WINDOWS`] windows of [`FRAMES`] frames since
+// ENG-363 (gates/median-windows): one disrupted window can't fail it.
 const TIME_GATE_100_US: Option<u64> = Some(183);
 
 const STILL: &str = "// The rope's need, walked, and nothing drawn.
@@ -168,6 +170,8 @@ fn ropes_in_view() {
     let (mut server, mut viewer, origin, _tmp) = rig(false);
     let mut things = Vec::new();
     let mut rows: Vec<(usize, u64, u64)> = Vec::new();
+    // Each row's windows' µs a frame.
+    let mut windows: Vec<Vec<f64>> = Vec::new();
     for n in [1usize, 10, 100] {
         while things.len() < n {
             let k = things.len();
@@ -188,21 +192,30 @@ fn ropes_in_view() {
             .filter(|s| matches!(s.shape, FrameShape::Rope { .. }))
             .count();
         assert_eq!(drawn, n, "{n} ropes drawn");
-        let (fuel, us) = measure(&mut viewer);
-        rows.push((n, fuel, us));
+        // [`support::WINDOWS`] windows back to back, and the median of each figure
+        // (ENG-363): the time is an `Instant`'s, not the engine's rolling ledger.
+        let each: Vec<(u64, u64)> = (0..support::WINDOWS)
+            .map(|_| measure(&mut viewer))
+            .collect();
+        let median = |of: fn(&(u64, u64)) -> u64| {
+            support::median_of(&each.iter().map(|w| of(w) as f64).collect::<Vec<_>>()) as u64
+        };
+        rows.push((n, median(|w| w.0), median(|w| w.1)));
+        windows.push(each.iter().map(|w| w.1 as f64).collect::<Vec<_>>());
     }
     println!("| Ropes in view | Fuel a frame | Fuel a further rope | The observer's frame |");
     println!("|---|---|---|---|");
     let mut prev: Option<(usize, u64)> = None;
     let mut further = Vec::new();
-    for (n, fuel, us) in &rows {
+    for ((n, fuel, us), w) in rows.iter().zip(&windows) {
         let per = prev.map(|(pn, pf)| (fuel - pf) / (*n - pn) as u64);
         if let Some(p) = per {
             further.push(p);
         }
         println!(
-            "| {n} | {fuel} | {} | {us} µs |",
-            per.map_or("".into(), |p| p.to_string())
+            "| {n} | {fuel} | {} | {us} µs (windows {}) |",
+            per.map_or("".into(), |p| p.to_string()),
+            support::spread(w, 0)
         );
         prev = Some((*n, *fuel));
     }
@@ -224,7 +237,8 @@ fn ropes_in_view() {
     if let Some(gate) = TIME_GATE_100_US {
         assert!(
             us100 <= gate,
-            "100 ropes: {us100} µs a frame over its gate {gate}"
+            "100 ropes: {us100} µs a frame (the median of its windows {}) over its gate {gate}",
+            support::spread(&windows[2], 0)
         );
     }
 }

@@ -597,6 +597,15 @@ cd bench/compile-tiers && cargo build --release --offline && \
     ../target/wasm32-unknown-unknown/release/patina_bench_kernels_wasm.wasm
 ```
 
+A timed gate row that took the mean of one short window (tower_load's firings,
+freeze's call across mods, rope_load's frames) is measured as three independent windows
+and held by their median, each window as long as the one window was; the row prints its
+three windows (ENG-363). One disruption on a pinned CPU moves one window and can't fail
+the row; a regression moves all three. tower_load gives each window a rig of its own,
+since the engine's cost ledger is a rolling 600 ticks with no reset. Rows that already
+took several samples (the browser loads, the reloads, the brushes) keep their median or
+least; fuel rows, deterministic, are unchanged.
+
 `release-gates.sh`'s `compile_tiers` writes `target/compile-tiers/` first, and the
 kernels module is `bench/kernels-wasm` built for wasm32 at release. The browser's calls
 are `bench/browser-calls` ([its README](../bench/browser-calls/README.md)); the browser

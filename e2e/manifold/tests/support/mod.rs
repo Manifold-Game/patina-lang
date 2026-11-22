@@ -488,6 +488,28 @@ impl patina::publish::Packer for InPlace {
     }
 }
 
+/// How many independent windows a timed release-gate row is measured over (ENG-363):
+/// each window as long as the row's one window was, and the row gated on the median
+/// of the windows' means. One disruption (a preemption, an interrupt burst on a pinned
+/// CPU) moves one window and can't fail the row; a regression moves every window.
+pub const WINDOWS: usize = 3;
+
+/// The median of `of`: its middle value once sorted (of an even count, the upper
+/// middle one).
+pub fn median_of(of: &[f64]) -> f64 {
+    let mut sorted = of.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
+}
+
+/// `of` as a timed row prints its windows: `a / b / c`, `places` decimals each.
+pub fn spread(of: &[f64], places: usize) -> String {
+    of.iter()
+        .map(|x| format!("{x:.places$}"))
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
 pub fn varint(b: &[u8], at: &mut usize) -> u64 {
     let (mut v, mut shift) = (0u64, 0);
     loop {

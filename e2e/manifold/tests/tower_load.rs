@@ -416,14 +416,37 @@ struct Firing {
     own_fuel: f64,
     engine_us: f64,
     tick_us: f64,
+    /// Each window's `engine_us`, of which `engine_us` is the median (ENG-363).
+    windows: Vec<f64>,
 }
 
 fn firing(kind: Kind, near: usize, ticks: u32) -> Firing {
     firing_of(kind, near, ticks, 10)
 }
 
-/// [`firing`], with `count` towers.
+/// [`firing`], with `count` towers: [`support::WINDOWS`] windows, each on a rig of its
+/// own, and each figure the median of the windows' (ENG-363). The engine's cost
+/// ledger keeps a rolling 600 ticks and has no reset, so windows back to back in one
+/// rig would reach past it; a rig a window keeps each window's span as one window's
+/// was. The fuel is the same in every window.
 fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
+    let each: Vec<Firing> = (0..support::WINDOWS)
+        .map(|_| firing_window(kind, near, ticks, count))
+        .collect();
+    let median =
+        |of: fn(&Firing) -> f64| support::median_of(&each.iter().map(of).collect::<Vec<_>>());
+    Firing {
+        fuel: median(|f| f.fuel),
+        own_fuel: median(|f| f.own_fuel),
+        engine_us: median(|f| f.engine_us),
+        tick_us: median(|f| f.tick_us),
+        windows: each.iter().map(|f| f.engine_us).collect(),
+    }
+}
+
+/// One window of [`firing_of`]: a rig of its own, `count` towers firing over `ticks`
+/// ticks.
+fn firing_window(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
     let mut r = rig(40.0);
     if kind.name == ACROSS.name {
         r.block("crate", near, 32, 0.5, 4.0);
@@ -476,6 +499,7 @@ fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
         fuel: (now.fuel - row.fuel) as f64 / runs as f64,
         engine_us: (now.wall_us - row.wall_us) as f64 / runs as f64,
         tick_us: (with - without) / count as f64,
+        windows: Vec::new(),
     }
 }
 
@@ -523,6 +547,11 @@ fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
 /// the highest of three runs on bulk-17 `9d6c963cf2` (laptop, release, CPUs 0-3, the
 /// lease held alone, on mains): 9.1, 8.0 and 9.2 us, fuel unchanged. The engine's
 /// settings-check fix (about 17% less system time, a later bulk) re-pins it lower.
+///
+/// Since ENG-363 (gates/median-windows) each time is held by the median of
+/// [`support::WINDOWS`] windows, each a rig of its own measured as one window was
+/// ([`firing_of`]), and a row prints its windows: a disrupted window can't fail a row
+/// that its other windows hold, and a regression moves all of them.
 const PINNED: &[(&str, usize, f64, f64)] = &[
     ("bench_timer", 100, 892.0, 4.0),
     ("bench_find", 100, 3324.0, 13.0),
@@ -569,9 +598,10 @@ fn held_to_its_pin(kind: Kind, near: usize, f: &Firing) {
     if !cfg!(debug_assertions) {
         assert!(
             f.engine_us <= us * 1.1 + 3.0,
-            "{} with {near} in reach: {:.1} us is over the {us:.1} pinned by more than a tenth and 3 us",
+            "{} with {near} in reach: {:.1} us (the median of its windows {}) is over the {us:.1} pinned by more than a tenth and 3 us",
             kind.what,
-            f.engine_us
+            f.engine_us,
+            support::spread(&f.windows, 1)
         );
     }
 }
@@ -593,8 +623,13 @@ fn what_each_step_of_a_firing_costs() {
         for kind in [TIMER, FIND, FIRST, NEAREST, STRONGEST, SHOOT, SPLASH] {
             let f = firing(kind, near, ticks);
             eprintln!(
-                "[{p}] {near} in reach, {}: {:.0} fuel ({:.0} of it in the timer's own row), {:.1} us by the engine's ledger, {:.1} us of the tick",
-                kind.what, f.fuel, f.own_fuel, f.engine_us, f.tick_us
+                "[{p}] {near} in reach, {}: {:.0} fuel ({:.0} of it in the timer's own row), {:.1} us by the engine's ledger (windows {}), {:.1} us of the tick",
+                kind.what,
+                f.fuel,
+                f.own_fuel,
+                f.engine_us,
+                support::spread(&f.windows, 1),
+                f.tick_us
             );
             held_to_its_pin(kind, near, &f);
             table.push((kind, near, f));
@@ -603,8 +638,12 @@ fn what_each_step_of_a_firing_costs() {
     // One tower alone: the timer system's run is all its own to pay for.
     let alone = firing_of(TIMER, sizes[0], ticks, 1);
     eprintln!(
-        "[{p}] one tower alone, {}: {:.0} fuel a firing ({:.0} of it in the timer's own row), {:.1} us by the engine's ledger",
-        TIMER.what, alone.fuel, alone.own_fuel, alone.engine_us
+        "[{p}] one tower alone, {}: {:.0} fuel a firing ({:.0} of it in the timer's own row), {:.1} us by the engine's ledger (windows {})",
+        TIMER.what,
+        alone.fuel,
+        alone.own_fuel,
+        alone.engine_us,
+        support::spread(&alone.windows, 1)
     );
     assert!(
         alone.fuel <= ALONE * 1.1,
@@ -618,8 +657,12 @@ fn what_each_step_of_a_firing_costs() {
     {
         let f = firing(ACROSS, near, ticks);
         eprintln!(
-            "[{p}] {near} of another mod's in reach, {}: {:.0} fuel, {:.1} us by the engine's ledger, {:.1} us of the tick",
-            ACROSS.what, f.fuel, f.engine_us, f.tick_us
+            "[{p}] {near} of another mod's in reach, {}: {:.0} fuel, {:.1} us by the engine's ledger (windows {}), {:.1} us of the tick",
+            ACROSS.what,
+            f.fuel,
+            f.engine_us,
+            support::spread(&f.windows, 1),
+            f.tick_us
         );
         held_to_its_pin(ACROSS, near, &f);
         table.push((ACROSS, near, f));
@@ -630,8 +673,12 @@ fn what_each_step_of_a_firing_costs() {
     for (kind, ticks) in [(RANGE, ticks.min(40)), (SPAWN, 20)] {
         let f = firing(kind, 0, ticks);
         eprintln!(
-            "[{p}] {}: {:.0} fuel ({:.0} of it in the timer's own row), {:.1} us by the engine's ledger",
-            kind.what, f.fuel, f.own_fuel, f.engine_us
+            "[{p}] {}: {:.0} fuel ({:.0} of it in the timer's own row), {:.1} us by the engine's ledger (windows {})",
+            kind.what,
+            f.fuel,
+            f.own_fuel,
+            f.engine_us,
+            support::spread(&f.windows, 1)
         );
         held_to_its_pin(kind, 0, &f);
         table.push((kind, 0, f));
