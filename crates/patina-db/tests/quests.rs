@@ -482,7 +482,7 @@ fn what_the_questbooks_mod_ships() {
     a.add("player_component", "base:coin_purse");
     a.add("player_component", "game:quest_progress");
     // The mod's own data: its entries are assets its scripts and chapters name (the
-    // tag `game:tag/visits` a `Report` task counts), as the driver reads them.
+    // tag `game:visits` a `Report` task counts), as the driver reads them.
     let root = root();
     let data = root.join("tests/mods/patina-quests/data");
     let mut files = Vec::new();

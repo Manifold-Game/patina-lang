@@ -170,6 +170,12 @@ pub fn hover(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<Hover> 
         }
         Found::Case(ty, case) => (format!("{}.{case}", ty.name(&cx)), None),
         Found::Asset(key, kind) => {
+            // A data file names a tag by its engine key; the catalog, as code does
+            // [item 657].
+            let key = match kind.as_deref() {
+                Some("tag") => patina_sema::items::tag_source_key(&key),
+                _ => key,
+            };
             let said = match kind {
                 Some(k) if a.assets.has(&key, &k) => format!("A `{k}` the catalog has"),
                 Some(k) => format!("The catalog has no `{k}` `{key}`"),
@@ -402,6 +408,18 @@ fn wanted(a: &Analysis, root: Ty, open: &[Open]) -> Option<Wanted> {
 /// Completion in a data file of a kind the mod declares [Q2; criterion 5]: where the
 /// cursor's word starts, and what goes there (docs/compiler-architecture.md,
 /// "Completion in data files"). Screens are not completed.
+/// The keys a data file may write for an asset of kind `kind`: a tag's as the engine
+/// knows it (`game:visits`), which is what data names it by [item 657].
+fn data_assets(a: &Analysis, kind: &str) -> Vec<Item> {
+    let mut items = crate::complete::assets(a, Some(kind));
+    if kind == "tag" {
+        for i in &mut items {
+            i.label = patina_sema::items::tag_engine_key(&i.label);
+        }
+    }
+    items
+}
+
 pub fn completion(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<(u32, Vec<Item>)> {
     if is_screen(rel) {
         return None;
@@ -431,7 +449,7 @@ pub fn completion(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<(u
             if let Some(start) = seen.in_string {
                 // Inside a string: an asset's key, of the kind the value takes.
                 let k = crate::complete::asset_kind(a, ty)?;
-                return Some((start as u32, crate::complete::assets(a, Some(k.as_str()))));
+                return Some((start as u32, data_assets(a, &k)));
             }
             let mut items = Vec::new();
             let inner = match ty {
@@ -477,14 +495,10 @@ pub fn completion(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<(u
                 t => {
                     // An asset outside its quotes: the key, quoted.
                     if let Some(k) = crate::complete::asset_kind(a, t) {
-                        items.extend(
-                            crate::complete::assets(a, Some(k.as_str()))
-                                .into_iter()
-                                .map(|mut i| {
-                                    i.label = format!("\"{}\"", i.label);
-                                    i
-                                }),
-                        );
+                        items.extend(data_assets(a, &k).into_iter().map(|mut i| {
+                            i.label = format!("\"{}\"", i.label);
+                            i
+                        }));
                     }
                 }
             }

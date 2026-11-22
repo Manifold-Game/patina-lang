@@ -1006,6 +1006,7 @@ fn a_report_is_raised_on_the_realms_carrier() {
         .unwrap();
     // On the carrier, by its lasting id, as `<component>.<event>` (the raising
     // mod's own): Anne, then `.reported(@game:tag/visits)`, its amount, 2, summed apart.
+    // The tag travels as its key, `game:visits` (item 657).
     let values = Bytes::default()
         .uint(ANNE.peer)
         .uint(ANNE.high)
@@ -1013,7 +1014,7 @@ fn a_report_is_raised_on_the_realms_carrier() {
         .uint(ANNE.body)
         .uint(ANNE.body_id)
         .uint(2)
-        .text("game:tag/visits")
+        .text("game:visits")
         .done();
     assert_eq!(
         raised.borrow().as_slice(),

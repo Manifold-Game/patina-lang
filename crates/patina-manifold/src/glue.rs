@@ -859,14 +859,10 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     let f = self.has_tag(m, has)?;
                     add(m, f);
-                    let f = self.tag_key_fn();
-                    add(m, f);
                     self.tags_contains_fn(m, pred)?
                 }
                 Lowering::TagsSet { func, .. } => {
                     used.fail = true;
-                    let f = self.tag_key_fn();
-                    add(m, f);
                     self.tags_set_fn(m, func)?
                 }
                 Lowering::Input { value, func } => {

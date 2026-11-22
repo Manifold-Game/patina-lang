@@ -25,11 +25,9 @@ fn registry_of(kind: &str) -> Option<&'static str> {
         "team_kind" => "manifold:team-kind",
         "block" => "manifold:block",
         "effect" => "manifold:effect",
-        // No `tag`: a tag in a data file is written as Patina names it
-        // (`ns:tag/a/b`), the value code compares with `@ns:tag/a/b`, and the host's
-        // tag registry keys it `ns:a.b`. So the schema says `String`: the engine
-        // keeps it as written, and the compiler checks it names a tag (P0615)
-        // [item 657, Q11; PROVISIONAL].
+        // A tag by its key, as the engine knows it (`ns:a.b`), which the engine
+        // checks at load (owner, 2026-11-22; item 657).
+        "tag" => "manifold:tag",
         "loot_table" => "manifold:loot-table",
         _ => return None,
     })
