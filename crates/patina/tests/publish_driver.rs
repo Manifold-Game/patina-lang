@@ -202,7 +202,10 @@ fn a_publish_builds_to_ship_and_its_archive_is_the_packers() {
 fn a_publish_with_strip_debug_ships_no_debug_section() {
     let Some(backend) = backend() else { return };
     let find = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
-    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    // The frost staff builds on base's packs (ladder-on-base), as the tests above.
+    let frost = frost_with();
+    let frost: Vec<&str> = frost.iter().map(String::as_str).collect();
+    let (disk, mut s) = open(&backend, "patina-frost", &frost);
     disk.remove("mod/.patina/shapes.txt");
     let packer = FakePacker::new(&disk, &backend);
     let p = s.publish(&packer).unwrap();
@@ -210,7 +213,7 @@ fn a_publish_with_strip_debug_ships_no_debug_section() {
     let kept = packer.asked.borrow()[0].2.clone();
     assert!(find(&kept, b"manifold.debug"), "a release keeps its lines");
 
-    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    let (disk, mut s) = open(&backend, "patina-frost", &frost);
     disk.remove("mod/.patina/shapes.txt");
     let packer = FakePacker::new(&disk, &backend);
     s.strip_debug = true;
