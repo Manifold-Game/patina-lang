@@ -40,7 +40,7 @@ fn completion_offers_members_cases_keys_events_and_names() {
     );
     let at = after(&c, &door, "        player.");
     let got = labels(&c.completion(&door, at));
-    for want in ["inventory", "tell", "has_tag"] {
+    for want in ["inventory", "tell", "has_tag", "tags"] {
         assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
     }
     // What a member is: its signature and its doc.

@@ -876,6 +876,12 @@ struct HostFn {
 
 /// The target of `requests.send` in the prelude [A7, P6; items-screens-1].
 pub const REQUEST_SEND: &str = "guest:client.request";
+/// `play_cue`'s target: in client code it gives the `Cue` it played [tags-and-cues].
+pub const PLAY_CUE: &str = "Client.play_sound";
+/// `tags.add` and `tags.remove`: a tag changed through the press's reaction [P3;
+/// tags-and-cues].
+pub const TAGS_ADD: &str = "guest:tags.add";
+pub const TAGS_REMOVE: &str = "guest:tags.remove";
 /// `Loot.roll(table)`'s target: a loop's list, given the call's place [B7; blocks-1b].
 pub const LOOT_ROLL: &str = "guest:loot.roll";
 /// `world.fill(area, with:)`'s target: only waited [B6; world-fill].
@@ -1191,8 +1197,16 @@ impl Cx<'_> {
             None => init.ty,
         };
         if ty == Ty::Unit {
+            // A cue, kept outside client code [P6; tags-and-cues].
+            let cue = matches!(&init.kind, ExprKind::HostCall { binding, .. }
+                if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref()) == Some(PLAY_CUE));
             self.report(diag(|| {
-                Diagnostic::error("P0303", init.range, "this gives no value to keep")
+                let d = Diagnostic::error("P0303", init.range, "this gives no value to keep");
+                if cue {
+                    d.help("a cue is kept only in client code: there `play_cue` plays on that machine and gives the `Cue`, which `stop` ends; here it plays for the players near it")
+                } else {
+                    d
+                }
             }));
         }
         // `none` alone doesn't say what is missing.
@@ -8708,6 +8722,14 @@ impl Cx<'_> {
             }
         }
         let missing = self.missing(&member, at);
+        // Client code's `play_cue` plays on this machine and gives the cue, which
+        // `stop` ends; elsewhere it gives nothing [P6; owner 2026-11-21; tags-and-cues].
+        let ty = match member.target.as_deref() {
+            Some(PLAY_CUE) if self.component.client.is_some() => {
+                self.cx.prelude.ty("Cue").unwrap_or(member.result)
+            }
+            _ => member.result,
+        };
         Expr {
             kind: ExprKind::HostCall {
                 binding: member.id,
@@ -8715,7 +8737,7 @@ impl Cx<'_> {
                 args,
                 missing,
             },
-            ty: member.result,
+            ty,
             range,
         }
     }

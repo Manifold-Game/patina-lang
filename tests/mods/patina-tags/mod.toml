@@ -1,0 +1,21 @@
+# tags-and-cues' e2e mod: a cloak a key press hides the body with (a tag, changed by
+# predicted code on its own body) and the next press shows again, which the server's
+# code reads; and a hum this machine's client code plays while the body is hidden,
+# keeps (a `Cue`) and stops. Fixture content in its own namespace.
+[package]
+id = "patina-tags"
+name = "patina-tags"
+display_name = "Patina Tags"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_tags.component.wasm"
+data_format = 1
+
+[deps]
+base-standins = "^0.1"
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

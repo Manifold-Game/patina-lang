@@ -196,6 +196,13 @@ enum Op {
     SetOuter(LocalId),
     /// The entity a trace hit, passed to a function or put into a value.
     PassesHit,
+    /// `tags.add(@t)` or `tags.remove(@t)` (by its name): on the handler's own body,
+    /// or not; the tag's engine key, when written out [P3; tags-and-cues].
+    TagWrite {
+        name: String,
+        own: bool,
+        key: Option<String>,
+    },
 }
 
 struct Walk<'w> {
@@ -496,6 +503,36 @@ impl Pass<'_> {
                 ..
             } => {
                 if let Some(m) = self.prelude.binding(*binding) {
+                    // A tag is changed through the press's reaction, on the presser's
+                    // body: never another's, even in `server { }` [P3; tags-and-cues].
+                    if matches!(
+                        m.target.as_deref(),
+                        Some(crate::check::TAGS_ADD | crate::check::TAGS_REMOVE)
+                    ) {
+                        let own = match whose(receiver, w.params) {
+                            Whose::Own => true,
+                            Whose::Param(i) => {
+                                (w.found)(Op::OnParam(i), at, w.in_server, w.stmt);
+                                true
+                            }
+                            Whose::Other => false,
+                        };
+                        let key = args.first().and_then(|a| match &a.kind {
+                            ExprKind::Asset(s) => Some(engine_tag_key(s)),
+                            _ => None,
+                        });
+                        (w.found)(
+                            Op::TagWrite {
+                                name: m.name.clone(),
+                                own,
+                                key,
+                            },
+                            at,
+                            w.in_server,
+                            w.stmt,
+                        );
+                        return;
+                    }
                     // The reaction is the presser's: its motions, cooldowns and tags
                     // are predicted on the handler's own body and on no other.
                     if m.predicted == Predicted::Route {
@@ -629,6 +666,18 @@ impl Pass<'_> {
             "Client.play_fx" => Some((6, key?.to_string(), 0)),
             _ => None,
         }
+    }
+}
+
+/// A tag's key as the engine knows it: `@ns:tag/a/b` is `ns:a.b` [tags-and-cues].
+pub fn engine_tag_key(asset: &str) -> String {
+    let key = asset.trim_start_matches('@');
+    match key.split_once(':') {
+        Some((ns, rest)) => {
+            let rest = rest.strip_prefix("tag/").unwrap_or(rest);
+            format!("{ns}:{}", rest.replace('/', "."))
+        }
+        None => key.replace('/', "."),
     }
 }
 
@@ -794,7 +843,10 @@ pub fn check(
                         }
                         None
                     }
-                    Op::SetOuter(_) | Op::PassesHit => None,
+                    Op::TagWrite {
+                        name, own: false, ..
+                    } => Some(format!("changes a tag on another entity (`{name}`)")),
+                    Op::SetOuter(_) | Op::PassesHit | Op::TagWrite { .. } => None,
                 };
                 if let Some(what) = what
                     && s.unsafe_.is_none()
@@ -1000,6 +1052,18 @@ pub fn check(
                     // here, or by a function called here.
                     if matches!(b.which, Which::Handler(_) | Which::Other) {
                         match &op {
+                            // A tag is changed only through a press's reaction
+                            // [P3; tags-and-cues]. Client code's is P0854.
+                            Op::TagWrite { name, .. } if comp.client.is_none() => out.push(
+                                Diagnostic::error(
+                                    "P0825",
+                                    at,
+                                    format!(
+                                        "`{name}` changes a tag through a press's reaction: only predicted code changes one, on its own body"
+                                    ),
+                                )
+                                .help("change it in `predicted on press`, on `entity`, where both machines change it alike; the engine has no other way to change a tag"),
+                            ),
                             Op::Aim(_) => out.push(
                                 Diagnostic::error(
                                     "P0842",
@@ -1053,6 +1117,38 @@ pub fn check(
                             .help("Make it `sync var` so the player's machine has it too, or read it inside `server { }`."),
                         );
                     }
+                    // A tag changes through the press's reaction: on the presser's
+                    // own body, where both machines change it [P3; tags-and-cues].
+                    Op::TagWrite {
+                        name, own: false, ..
+                    } => out.push(
+                        Diagnostic::error(
+                            "P0825",
+                            at,
+                            format!(
+                                "`{name}` changes a tag only on the player's own body (`entity`): the engine changes a tag through the press's reaction, even in `server {{ }}`"
+                            ),
+                        )
+                        .help("change the presser's own tags here; another entity's tags can't be changed by a script"),
+                    ),
+                    Op::TagWrite { name, .. } if in_server => out.push(
+                        Diagnostic::error(
+                            "P0826",
+                            at,
+                            format!(
+                                "`{name}` in `server {{ }}` would change the tag on the server only, and the player's machine skips the block, so the two machines would disagree"
+                            ),
+                        )
+                        .help("Change it outside `server { }`, where both machines run the same code."),
+                    ),
+                    Op::TagWrite { key: Some(key), .. } => sites.push(EffectSite {
+                        kind: 2,
+                        key,
+                        field: 0,
+                        file: file.to_string(),
+                        range: at,
+                    }),
+                    Op::TagWrite { .. } => {}
                     Op::PassesHit if !in_server => {
                         out.push(
                             Diagnostic::error(

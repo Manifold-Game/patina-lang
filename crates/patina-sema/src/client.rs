@@ -159,6 +159,11 @@ pub fn check(
                             "P0860",
                             e.range,
                             match m.target.as_deref() {
+                                // A cue is the machine's that played it [tags-and-cues].
+                                Some("guest:client.stop_cue") => format!(
+                                    "`{}` is client code's: a cue is the machine's that played it",
+                                    m.name
+                                ),
                                 Some(t) if t.starts_with("guest:client.") => format!(
                                     "`{}` is client code's: it plays on players' machines",
                                     m.name
@@ -210,6 +215,23 @@ pub fn check(
             let refused = match node {
                 Node::Expr(e) => match &e.kind {
                     ExprKind::HostCall { binding, .. } => match prelude.binding(*binding) {
+                        // An entity's tags are the server's, and a press's [P3;
+                        // tags-and-cues].
+                        Some(m)
+                            if !m.client
+                                && m.target
+                                    .as_deref()
+                                    .is_some_and(|t| t.starts_with("guest:tags.")) =>
+                        {
+                            Some((
+                                e.range,
+                                format!(
+                                    "`{}` is the server's: client code has no entity's tags, to read \
+                                     or change. A synced var the server sets can say what a tag would.",
+                                    m.name
+                                ),
+                            ))
+                        }
                         Some(m) if !m.client => Some((
                             e.range,
                             format!(

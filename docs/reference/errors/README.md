@@ -274,6 +274,8 @@ under.
 | [P0822](p08.md#p0822-a-closure-waits) | error | A closure waits | `patina-sema/check.rs` |
 | [P0823](p08.md#p0823-the-hosts-prelude-says-a-call-needs-a-permission-when-a-parameter-it-lacks-is-given) | error | The host's prelude says a call needs a permission when a parameter it lacks is given | `patina-sema/prelude.rs` |
 | [P0824](p08.md#p0824-a-fill-isnt-waited-for) | error | A fill isn't waited for | `patina-sema/check.rs` |
+| [P0825](p08.md#p0825-a-tag-is-changed-outside-a-press-or-on-another-entity) | error | A tag is changed outside a press, or on another entity | `patina-sema/predict.rs` |
+| [P0826](p08.md#p0826-a-tag-is-changed-inside-server--) | error | A tag is changed inside `server { }` | `patina-sema/predict.rs` |
 | [P0830](p08.md#p0830-only-a-press-a-release-or-a-motions-end-can-be-predicted) | error | Only a press, a release or a motion's end can be predicted | `patina-sema/items.rs` |
 | [P0831](p08.md#p0831-server---outside-a-predicted-handler) | error | `server { }` outside a predicted handler | `patina-sema/check.rs` |
 | [P0832](p08.md#p0832-predicted-code-reads-a-plain-var) | error | Predicted code reads a plain var | `patina-sema/predict.rs` |

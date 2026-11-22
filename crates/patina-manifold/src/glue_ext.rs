@@ -119,6 +119,17 @@ pub fn fail_joined_fn() -> Function {
 }
 pub const SUBMIT_CHECKED: &str = "patina.host.submit_checked";
 pub const HAS_TAG: &str = "patina.host.entity.has_tag";
+/// `(handle, id, key, len) -> bool`: `tags.contains(@t)`. In a predicted run outside
+/// `server { }`, `predicted.has-tag`, the presser's own body's as both machines have
+/// it; anywhere else [`HAS_TAG`] [P3; tags-and-cues].
+pub const TAGS_CONTAINS: &str = "patina.host.tags.contains";
+/// `(handle, id, key, len, on)`: `tags.add(@t)` (`on`) or `tags.remove(@t)`,
+/// `predicted.set-tag` on the presser's body; outside a press's run it fails the run
+/// [P3; tags-and-cues].
+pub const TAGS_SET: &str = "patina.host.tags.set";
+/// `(key, len) -> (key, len)`: a tag's key as the host keys it, `@ns:tag/a/b` as
+/// `ns:a.b` [tags-and-cues].
+pub const TAG_KEY: &str = "patina.host.tag_key";
 /// `(handle, id, key, len) -> held`: `entity.input-held` [P1, D5; client-team].
 pub const INPUT_HELD: &str = "patina.host.entity.input_held";
 /// `(handle, id, key, len) -> (x, y, z)`: `entity.input-value` [P1, D5; client-team].
@@ -870,6 +881,118 @@ impl Glue<'_> {
         });
         let v = b.load(MemTy::U8, l(rp), po);
         b.ret(vec![l(v)]);
+        Ok(b.finish())
+    }
+
+    /// [`TAG_KEY`]: the key copied, `tag/` after the `:` dropped and each `/` a `.`,
+    /// as [`Glue::has_tag`] sends it [tags-and-cues].
+    pub fn tag_key_fn(&self) -> Function {
+        let mut b = FnBuilder::new(
+            TAG_KEY,
+            vec![ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let (key, len) = (b.param(0), b.param(1));
+        let out = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(len), i32c(1)],
+            &[ValTy::I32],
+        )[0];
+        let (i, o) = (
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+        );
+        let after_colon = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(len));
+            b.emit(Inst::BrIf(l(done), 1));
+            let at = b.bin32(BinOp::Add, l(key), l(i));
+            let c = b.load(MemTy::U8, l(at), 0);
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            let just = b.bin32(BinOp::Eq, l(after_colon), i32c(1));
+            let rest = b.bin32(BinOp::Sub, l(len), l(i));
+            let room = b.bin32(BinOp::GeS, l(rest), i32c(3));
+            let check = b.bin32(BinOp::And, l(just), l(room));
+            b.assign(after_colon, Expr::Op(i32c(0)));
+            b.if_(l(check), |b| {
+                let w = b.load(MemTy::I32, l(at), 0);
+                // "tag/" little-endian.
+                let is = b.bin32(BinOp::Eq, l(w), i32c(i32::from_le_bytes(*b"tag/")));
+                b.if_(l(is), |b| {
+                    b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(3)));
+                    b.emit(Inst::Br(2));
+                });
+            });
+            let colon = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b':')));
+            b.if_(l(colon), |b| b.assign(after_colon, Expr::Op(i32c(1))));
+            let slash = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b'/')));
+            let ch = b.set(ValTy::I32, Expr::Op(l(c)));
+            b.if_(l(slash), |b| b.assign(ch, Expr::Op(i32c(i32::from(b'.')))));
+            let dst = b.bin32(BinOp::Add, l(out), l(o));
+            b.store(MemTy::U8, l(dst), 0, l(ch));
+            b.assign(o, Expr::Bin(BinOp::Add, ValTy::I32, l(o), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![l(out), l(o)]);
+        b.finish()
+    }
+
+    /// [`TAGS_CONTAINS`], given `predicted.has-tag` (`pred`). [`HAS_TAG`] answers the
+    /// server's question [P3; tags-and-cues].
+    pub fn tags_contains_fn(
+        &self,
+        m: &mut Module,
+        pred: &(String, String),
+    ) -> Result<Function, String> {
+        let (callee, sig) = self.import(m, &pred.0, &pred.1)?;
+        let mut b = FnBuilder::new(
+            TAGS_CONTAINS,
+            vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32],
+        );
+        let (handle, id, key, len) = (b.param(0), b.param(1), b.param(2), b.param(3));
+        let server = b.call_fn(crate::predicted::SERVER_SIDE, vec![], &[ValTy::I32])[0];
+        b.if_(l(server), |b| {
+            let r = b.call_fn(
+                HAS_TAG,
+                vec![l(handle), l(id), l(key), l(len)],
+                &[ValTy::I32],
+            );
+            b.ret(vec![l(r[0])]);
+        });
+        let k = b.call_fn(TAG_KEY, vec![l(key), l(len)], &[ValTy::I32, ValTy::I32]);
+        let args = vec![l(k[0]), l(k[1])];
+        self.checked_read(&sig, &args, &b)?;
+        let r = b.call(callee, args, &[ValTy::I32]);
+        b.ret(vec![l(r[0])]);
+        Ok(b.finish())
+    }
+
+    /// [`TAGS_SET`], given `predicted.set-tag`. Outside a press's run there is no
+    /// reaction to change a tag through, so the run fails, in words [P3;
+    /// tags-and-cues].
+    pub fn tags_set_fn(&self, m: &mut Module, func: &(String, String)) -> Result<Function, String> {
+        let (callee, sig) = self.import(m, &func.0, &func.1)?;
+        let (why, wlen) = Self::text(
+            m,
+            "a tag is changed only by a press's predicted code, on the presser's own body, and this run isn't a press's",
+        );
+        let mut b = FnBuilder::new(
+            TAGS_SET,
+            vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![],
+        );
+        let (key, len, on) = (b.param(2), b.param(3), b.param(4));
+        let run = b.set(ValTy::I32, Expr::Op(Operand::Global(self.pred_global)));
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(run));
+        b.if_(l(none), |b| {
+            b.call_fn(FAIL_HERE, vec![why.clone(), wlen.clone()], &[]);
+        });
+        let k = b.call_fn(TAG_KEY, vec![l(key), l(len)], &[ValTy::I32, ValTy::I32]);
+        let args = vec![l(k[0]), l(k[1]), l(on)];
+        self.checked(&sig, &args, &b)?;
+        b.call(callee, args, &[]);
+        b.ret(vec![]);
         Ok(b.finish())
     }
 
