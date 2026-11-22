@@ -4,7 +4,7 @@
 //! patina build <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir]
 //! patina check <mod folder> [--engine <engine checkout>] [--with <mod folder>]...
 //! patina watch <mod folder> [--engine <engine checkout>] [--with <mod folder>]...
-//! patina publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--cargo-mod <path>] [--allow-uncompared]
+//! patina publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--cargo-mod <path>] [--allow-uncompared] [--strip-debug]
 //! patina fmt [--check] [paths]
 //! patina lsp [--engine <engine checkout>] [--with <mod folder>]...
 //! ```
@@ -44,7 +44,7 @@ use patina::publish::CargoMod;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: patina build|check|watch|publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir] [--ship] [--cargo-mod <path>] [--allow-uncompared]\n       patina fmt [--check] [paths]\n       patina lsp [--engine <engine checkout>] [--with <mod folder>]..."
+        "usage: patina build|check|watch|publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir] [--ship] [--cargo-mod <path>] [--allow-uncompared] [--strip-debug]\n       patina fmt [--check] [paths]\n       patina lsp [--engine <engine checkout>] [--with <mod folder>]..."
     );
     std::process::exit(2)
 }
@@ -87,6 +87,7 @@ fn run() -> Result<i32, String> {
     let mut ship = false;
     let mut cargo_mod = None;
     let mut allow_uncompared = false;
+    let mut strip_debug = false;
     let mut with: Vec<PathBuf> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -102,6 +103,8 @@ fn run() -> Result<i32, String> {
                 cargo_mod = Some(it.next().map(PathBuf::from).unwrap_or_else(|| usage()))
             }
             "--allow-uncompared" if cmd == "publish" => allow_uncompared = true,
+            // A release without its file names and lines (dec:1790-1791).
+            "--strip-debug" if cmd == "publish" => strip_debug = true,
             other if dir.is_none() => dir = Some(PathBuf::from(other)),
             _ => usage(),
         }
@@ -113,6 +116,7 @@ fn run() -> Result<i32, String> {
     let host = Rc::new(EngineCheckout(engine.clone()));
     let mut session = Session::open(Rc::new(RealDisk), host, &dir, &with)?;
     session.ship = ship;
+    session.strip_debug = strip_debug;
     eprintln!(
         "patina: host bundle from {} (contract {}) read in {} ms",
         engine.display(),

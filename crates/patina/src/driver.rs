@@ -447,6 +447,9 @@ pub struct Session {
     /// Write the component as it is shipped, without its names
     /// (`patina build --ship`).
     pub ship: bool,
+    /// Ship without the `manifold.debug` section too: no file names or lines in the
+    /// release (`patina publish --strip-debug`, dec:1790-1791).
+    pub strip_debug: bool,
     /// Each `--with` dependency, opened as a mod of its own and kept: its surface
     /// says which of its functions compute only, which needs it checked [H3, X4].
     dep_sessions: BTreeMap<PathBuf, Session>,
@@ -499,6 +502,7 @@ impl Session {
             held: BTreeSet::new(),
             record: Record::new(),
             ship: false,
+            strip_debug: false,
             dep_sessions: BTreeMap::new(),
             editor: None,
             running_stamp: None,
@@ -1077,7 +1081,7 @@ impl Session {
         surface: Option<&patina_sema::Interface>,
     ) -> Result<Vec<u8>, String> {
         let component = if self.ship {
-            patina_manifold::ship::without_names(&linked.component)
+            patina_manifold::ship::shipped(&linked.component, self.strip_debug)
                 .map_err(|e| format!("the built component could not be read back: {e}"))?
         } else {
             linked.component.clone()

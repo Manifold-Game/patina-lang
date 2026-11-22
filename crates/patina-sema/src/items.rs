@@ -308,6 +308,9 @@ pub struct UpgradeSig {
     /// with the type it had in the newest earlier version that saved it. The build
     /// fills it from its shape ledger; empty until then.
     pub old_fields: Vec<(String, Ty)>,
+    /// The old fields its body reads (`old.phase`), each once. The build fills it
+    /// once the body is checked; empty until then [versioning-2].
+    pub reads: Vec<String>,
 }
 
 /// A setting (`let` in a component): tuned per entity in the inspector, read by code.
@@ -2347,6 +2350,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         keyword_range,
                         member_index,
                         old_fields: Vec::new(),
+                        reads: Vec::new(),
                     });
                 }
                 _ => {}

@@ -184,6 +184,36 @@ fn a_publish_builds_to_ship_and_its_archive_is_the_packers() {
     assert_ne!(named.component.as_ref(), Some(bytes));
 }
 
+/// `patina publish --strip-debug` (dec:1790-1791): the release keeps no file names or
+/// lines. A plain publish keeps the `manifold.debug` section its errors point with.
+#[test]
+fn a_publish_with_strip_debug_ships_no_debug_section() {
+    let Some(backend) = backend() else { return };
+    let find = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
+    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    disk.remove("mod/.patina/shapes.txt");
+    let packer = FakePacker::new(&disk, &backend);
+    let p = s.publish(&packer).unwrap();
+    assert!(p.build.built, "{:#?}", p.build.diagnostics);
+    let kept = packer.asked.borrow()[0].2.clone();
+    assert!(find(&kept, b"manifold.debug"), "a release keeps its lines");
+
+    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    disk.remove("mod/.patina/shapes.txt");
+    let packer = FakePacker::new(&disk, &backend);
+    s.strip_debug = true;
+    let p = s.publish(&packer).unwrap();
+    assert!(p.build.built, "{:#?}", p.build.diagnostics);
+    let stripped = packer.asked.borrow()[0].2.clone();
+    assert!(!find(&stripped, b"manifold.debug"), "stripped of its lines");
+    assert_eq!(
+        patina_manifold::ship::shipped(&kept, true).unwrap(),
+        stripped,
+        "the same release, its debug section gone"
+    );
+    assert!(p.archive.is_some());
+}
+
 #[test]
 fn a_build_that_does_not_compile_is_handed_to_no_packer() {
     let Some(backend) = backend() else { return };

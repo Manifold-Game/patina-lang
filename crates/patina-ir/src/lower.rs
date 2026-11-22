@@ -4289,6 +4289,22 @@ impl Lw<'_> {
             args: vec![],
             results: outs.clone(),
         });
+        // A `T?` carried as a `T` (an enum's case, whose none is -1): the value when
+        // the older copy had it, else none [O5; versioning-2].
+        if inner.has_niche() {
+            let missing = self.set(
+                ValTy::I32,
+                Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(outs[0])),
+            );
+            let vals: Vec<Local> = outs[1..].to_vec();
+            let none: Vec<Inst> = vals
+                .iter()
+                .zip(none_of(e.ty))
+                .map(|(v, n)| Inst::Set(*v, Expr::Op(n)))
+                .collect();
+            self.emit_if(missing, none, Vec::new());
+            return vals.into_iter().map(Operand::Local).collect();
+        }
         outs.into_iter().map(Operand::Local).collect()
     }
 

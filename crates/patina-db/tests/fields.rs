@@ -237,13 +237,14 @@ fn upgrade_mistakes_give_their_diagnostics() {
                 "",
             ),
         ),
+        // An enum's case can be set (versioning-2, the engine's E2); a paused call can't.
         (
-            "        phase = .waiting",
+            "        rounds = none",
             (
                 28,
-                "phase = .waiting",
-                "an upgrade can't set `phase`: it sets ints, floats, times, angles, bools and text",
-                "`phase` keeps its saved value by name (or a `was` name), else starts at its starting value",
+                "rounds = none",
+                "an upgrade can't set `rounds`: it sets ints, floats, times, angles, bools, text and enum cases",
+                "`rounds` keeps its saved value by name (or a `was` name), else starts at its starting value",
                 "",
             ),
         ),

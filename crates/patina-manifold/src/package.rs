@@ -520,6 +520,17 @@ impl ShapeLedger {
             .unwrap_or_default()
     }
 
+    /// The declared kinds of `part` at `version` ([`kinds_text`]), when its row has
+    /// them [O5; versioning-2].
+    pub fn kinds_of(&self, part: &str, version: u16) -> Option<&str> {
+        self.rows
+            .get(part)?
+            .iter()
+            .find(|r| r.version == version)?
+            .kinds
+            .as_deref()
+    }
+
     /// The newest row of `part`: the one with its highest version.
     pub fn newest(&self, part: &str) -> Option<&Row> {
         self.rows.get(part)?.last()
