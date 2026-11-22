@@ -342,7 +342,7 @@ fn another_entity_s_function_that_computes_only_writes_nothing_back() {
 
 /// X6, renamed data keys: a style its data lists `was: ["game:docile"]` is named by
 /// the old key with a warning (P0449) and the fix, and the build is the build that
-/// names it by its key now.
+/// names it by its key now (but for the source hash in its debug section).
 #[test]
 fn a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now() {
     let Some(backend) = backend() else { return };
@@ -382,5 +382,12 @@ fn a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now() {
     );
     let old = linked(old);
     let now = linked(build(STYLED));
-    assert_eq!(old.component, now.component, "the same component");
+    // The `manifold.debug` section holds a hash of the source, which differs; the
+    // code is compared as it ships without it.
+    let code = |c: &[u8]| patina_wasm::ship::shipped(c, true).expect("a component");
+    assert_eq!(
+        code(&old.component),
+        code(&now.component),
+        "the same component"
+    );
 }
