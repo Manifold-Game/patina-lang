@@ -61,9 +61,33 @@ pub enum Near {
     RegionAndEverywhere,
 }
 
-/// The most things one query asks the engine for (its own cap for one call).
+/// The engine's cap on the things one search answers.
 const MAX_FOUND: i32 = 4096;
 impl Glue<'_> {
+    /// How many things a search asks the engine for. On an engine that refuses a
+    /// search past its cap (`tick_limit_refused`, final list D01), one more than
+    /// the cap: a search that matches more is refused `too-large(4096)` and fails
+    /// at its line, never cut short. A caller's own `max` is no cut to the engine,
+    /// so asking for the cap itself answered the first 4,096 and said nothing.
+    /// Before that engine, the cap (its answer then was cut at it either way).
+    fn search_max(&self) -> i32 {
+        if self.resolved.tick_limit_refused {
+            MAX_FOUND + 1
+        } else {
+            MAX_FOUND
+        }
+    }
+
+    /// What the engine's `too-large` means at a search ([`Self::search_max`]): on an
+    /// engine that says a tick's limits as `tick-limit`, the search's own limits.
+    fn search_too_large(&self) -> &'static str {
+        if self.resolved.tick_limit_refused {
+            Self::TOO_MANY_OR_WIDE
+        } else {
+            Self::TOO_MUCH_OR_WIDE
+        }
+    }
+
     fn entity_if(&self) -> String {
         format!("manifold:entity/entity@{}", self.resolved.version)
     }
@@ -111,6 +135,7 @@ impl Glue<'_> {
         let zero = Operand::F64(0f64.to_bits());
         self.tick_limit(
             &mut b,
+            m,
             &ret,
             rp,
             None,
@@ -188,7 +213,7 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        self.tick_limit(&mut b, &ret, rp, None, nobody.clone())?;
+        self.tick_limit(&mut b, m, &ret, rp, None, nobody.clone())?;
         self.refuse_saying(
             &mut b,
             m,
@@ -335,7 +360,7 @@ impl Glue<'_> {
             // Players' bodies among them, as everywhere-searches have them.
             b.store(MemTy::U8, l(args), at[3] + players_at, i32c(1));
         });
-        b.store(MemTy::I32, l(args), at[4], i32c(MAX_FOUND));
+        b.store(MemTy::I32, l(args), at[4], i32c(self.search_max()));
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         b.emit(Inst::Call {
             callee: find,
@@ -344,6 +369,7 @@ impl Glue<'_> {
         });
         self.tick_limit(
             &mut b,
+            m,
             &ret,
             rp,
             Some((l(has_region), l(within))),
@@ -356,7 +382,7 @@ impl Glue<'_> {
             rp,
             "the world was not searched",
             &[],
-            &[("too-large", Self::TOO_MUCH_OR_WIDE)],
+            &[("too-large", self.search_too_large())],
         )?;
         let rows = b.load(MemTy::I32, l(rp), po);
         let n = b.load(MemTy::I32, l(rp), po + 4);
@@ -453,7 +479,7 @@ impl Glue<'_> {
         b.store(MemTy::I32, l(args), sphere_at + 24, l(radius));
         // Players' bodies among them, as an entity search has them.
         b.store(MemTy::U8, l(args), at[3] + players_at, i32c(1));
-        b.store(MemTy::I32, l(args), at[4], i32c(MAX_FOUND));
+        b.store(MemTy::I32, l(args), at[4], i32c(self.search_max()));
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         b.emit(Inst::Call {
             callee: near,
@@ -462,6 +488,7 @@ impl Glue<'_> {
         });
         self.tick_limit(
             &mut b,
+            m,
             &ret,
             rp,
             Some((i32c(1), l(within))),
@@ -474,7 +501,7 @@ impl Glue<'_> {
             rp,
             "the world was not searched",
             &[],
-            &[("too-large", Self::TOO_MUCH_OR_WIDE)],
+            &[("too-large", self.search_too_large())],
         )?;
         let rows = b.load(MemTy::I32, l(rp), po);
         let n = b.load(MemTy::I32, l(rp), po + 4);
