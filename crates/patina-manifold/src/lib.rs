@@ -264,6 +264,7 @@ fn data_fns(
                         || n.starts_with(patina_ir::DATA_OFFER)
                         || n.starts_with(world::DATA_FIND)
                         || n.starts_with(codec::DATA_SKIP)
+                        || n.starts_with(codec::DATA_BYTES)
                         || n.starts_with(patina_ir::TRAIT_NAMES))
                     && !have.contains(n)
                 {
@@ -313,6 +314,10 @@ fn data_fns(
                 let offers = patina_ir::lower::trait_offers(prelude, t);
                 let f = codec::data_skipper(t, &offers, m);
                 m.functions.push(f);
+            } else if let Some(t) = n.strip_prefix(codec::DATA_BYTES) {
+                let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
+                let offers = patina_ir::lower::trait_offers(prelude, t);
+                m.functions.push(codec::data_bytes_fn(t, &offers));
             } else if let Some(t) = n.strip_prefix(patina_ir::DATA_OFFER) {
                 let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
                 let offers = patina_ir::lower::trait_offers(prelude, t);
@@ -1181,6 +1186,38 @@ impl Backend {
         let wide = patina_ir::lower::wide_things();
         let part_id =
             |c: &ComponentSig| type_id(&format!("{}:{}", input.key_ns, decls::snake(&c.name)));
+        // A loop's calls on each of a list of things, before the trait's entries
+        // are gathered: each calls its trait's entry for the mod's own things
+        // [lists-seams S6].
+        for name in calling::called_with_prefix(&m, "patina.each.") {
+            let found = name.split_once('.').and_then(|(tname, fname)| {
+                let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
+                let method = input.prelude.traits[t]
+                    .fns
+                    .iter()
+                    .position(|f| f.name == fname)?;
+                Some((t as u16, method, tname, fname))
+            });
+            let Some((t, method, tname, fname)) = found else {
+                return Err(format!(
+                    "a body calls `{name}`, which is no trait's function"
+                ));
+            };
+            let own: Vec<u64> = input
+                .components
+                .iter()
+                .filter(|c| {
+                    c.is_component()
+                        && c.offers.iter().any(|(o, _)| *o == t)
+                        && c.func(fname).is_some()
+                })
+                .map(part_id)
+                .collect();
+            let id = offers::crosses(input.prelude, t)
+                .then(|| offers::method_id(offers::owner(input.prelude, t), tname, fname));
+            let f = glue.trait_each_fn(&mut m, input.prelude, t, method, &own, id)?;
+            m.functions.push(f);
+        }
         let mut thunks: Vec<Thunk> = Vec::new();
         for name in calling::called_with_prefix(&m, "patina.trait.") {
             let found = name.split_once('.').and_then(|(tname, fname)| {

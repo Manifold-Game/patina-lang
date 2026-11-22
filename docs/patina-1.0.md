@@ -105,7 +105,11 @@ delegation") aren't in the 91.
   maps as values, holding maps and lists, `m[k, or: d]`, kept across a `wait`.
   lang-core-4 (I1): entity keys (a gone one drops out) and a map written out with
   entries. `==` on maps is refused (dec:810-811).
-- [ ] A synced map sent entry by entry (A5, dec:720-722). Engine E4; FL C04.
+- [ ] A synced map sent entry by entry (A5, dec:720-722). Engine E4; FL C04. lists-seams
+  S8 (engine `patina/lists-seams`, for the stack): a replicated guest record with list
+  fields (a synced map is a list of `{ key, value }` records) is sent as element changes,
+  one a field and one a list item, when its revisions can travel alike; no compiler
+  change.
 - [x] Ranges: `until`, `down_to`, `step`, a range as a value (`wave in 15..20`,
   `random(in: 1s..3s)`) (T4, dec:778-782). lang-core-1 `17ef43b` (batch A); a range
   lives in locals, `in`, `for` and `random(in:)`, with no written type (decided 2026-11-20).
@@ -304,7 +308,11 @@ delegation") aren't in the 91.
   crossmod-1: a call that fails (its failure crosses as its error's value and undoes
   only the call; the signature names the error), and lists and maps across a call to a
   `pub fn`; and a call that waits (W: the caller waits with the callee's task). Not yet:
-  lists of entities, trait values, a started or raced call that waits.
+  lists of entities, trait values, a started or raced call that waits. lists-seams
+  (lang-core-2, for the stack): lists and maps of entities and players (S1), things
+  alone, in lists and optionals (S2), a struct's trait value alone and in a list (S3), a
+  started waiting call and one raced in `wait first` (S4, S5); crate tests in
+  `crossmod.rs`, e2e `crossmod`'s four new tests.
 - [ ] Each release's interface graded against the last (breaking, compatible, internal),
   a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,
   dec:1417-1423). crossmod-1: grading at `patina publish` (`.patina/interface.pta`) and
@@ -329,7 +337,11 @@ delegation") aren't in the 91.
   defects-b `d8715aeaec`; another mod's sound is refused at the call
   (`other("not-a-dependency")`).
 - [ ] One call for a list of things (`call-each`) and a bulk read of one value from many
-  entities (dec:1499-1508): decided to build after the ladder.
+  entities (dec:1499-1508): decided to build after the ladder. lists-seams S6 (for the
+  stack): a loop of trait calls on narrow things is one `call-each`
+  (`a_loop_of_trait_calls_is_one_call_each`). The bulk read is written
+  (`lang/lists-seams-s7`) and held: its entry function breaks the list functions' size
+  budgets (OWNER-QUEUE).
 
 **Editor code**
 - [x] Brushes (E1-E4, E6, E7; dec:1532-1564): rung 16, batch C `8eefada` (engine E1-E4,
