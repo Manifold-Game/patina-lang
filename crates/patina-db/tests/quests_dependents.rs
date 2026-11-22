@@ -571,3 +571,51 @@ fn the_games_struct_answers_from_its_bytes() {
         Bytes::default().int(2).done()
     );
 }
+
+/// The pack's code calls a trait function on the structs its chapters hold, and a
+/// dependent's struct among them goes through the host (`calls.call-struct`): every
+/// system declares that trait function (`CallRef::Method`), so the engine stages what
+/// each offer of it reads and writes. Undeclared, a dependent's acting function (a
+/// game's `QuestReward.give`) ran with none of its writes staged, and changed
+/// nothing (questbook-rest, batch V).
+#[test]
+fn the_packs_calls_on_its_datas_structs_declare_the_trait_function() {
+    let Some(backend) = backend() else { return };
+    let tally = format!(
+        "{PACK}
+component Tally {{
+    var n = 0
+
+    on use(user: Player) {{
+        for chapter in data.all(Chapter) {{
+            for task in chapter.tasks {{ n += task.kind.counts(.picked_up(@base:wheat_seeds, amount: 1)) }}
+        }}
+    }}
+}}
+"
+    );
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_verify(true);
+    db.set_assets(assets());
+    db.set_namespace(Some("base".to_string()));
+    db.set_file("scripts/quests.pta", tally);
+    let linked = linked(db.build("base-quests", &Default::default()));
+    let decls = declared(&backend, &linked);
+    let counts = type_id("base::QuestTask::counts");
+    let systems = items(at(at(&decls, "calls"), "systems"));
+    assert!(!systems.is_empty(), "the pack has a system: {decls:#?}");
+    for system in systems {
+        let declared: Vec<u64> = items(at(system, "calls"))
+            .iter()
+            .filter_map(|c| match c {
+                patina_host::Value::Variant(name, Some(id)) if name == "Method" => Some(uint(id)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            declared.contains(&counts),
+            "`{}` declares `QuestTask.counts`: {declared:x?}",
+            text(at(system, "system"))
+        );
+    }
+}

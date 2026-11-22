@@ -803,7 +803,10 @@ base-teams and base-items.
   base's in the same lists, and ada claims once
   (`a_games_own_task_and_reward_run_in_base_questbook_and_are_claimed_once`: the game's
   `Hunt` counted, base's `Kill` after it, the game's `Medal` given, a second claim gives
-  nothing). The questbook's screen (K8, base-quests' `assets/ui/screens/questbook.ui.ron`,
+  nothing). A library's call on a dependent's struct is declared (`CallRef::Method`), so
+  the engine stages the game's writes in `give`
+  (`quests_dependents::the_packs_calls_on_its_datas_structs_declare_the_trait_function`).
+  The questbook's screen (K8, base-quests' `assets/ui/screens/questbook.ui.ron`,
   `@base:questbook`): the book's open and done quests (the party's, else the player's),
   and a Claim button per done quest; the screen is about the realm, and the engine sends
   such a screen's requests to that carrier (`manifold-client-state` `send_request`), so
