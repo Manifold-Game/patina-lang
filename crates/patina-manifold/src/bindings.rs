@@ -193,6 +193,11 @@ pub enum Lowering {
     Lowered,
     /// The block a run is about: where it is, and what is near it [B1, B6].
     BlockPosition,
+    /// The run's stack's count, kind and slot (`item.count`, `item.kind`,
+    /// `item.slot`) [items-1].
+    ItemCount,
+    ItemKindKey,
+    ItemSlot,
     BlockNear,
     /// The world's blocks, through this tick's edits [B6].
     BlockAt,
@@ -361,6 +366,16 @@ pub enum Lowering {
         func: (String, String),
         tick_rate: (String, String),
     },
+    /// The item's reaction cooldown on its holder (`item.cooldown_ready`,
+    /// `item.start_cooldown`): the holder's, by a key for the item alone
+    /// [items-1, R5].
+    ItemCooldownReady {
+        func: (String, String),
+    },
+    ItemStartCooldown {
+        func: (String, String),
+        tick_rate: (String, String),
+    },
     /// `entity.motion.start(m, until:)`: the motion's kind and bytes, ended as
     /// `until` says (`motion.start`, or `start-until-released`) [P4].
     StartMotion {
@@ -412,6 +427,24 @@ pub struct Resolved {
     pub arrived: Option<(BindingId, u32, u32, u32)>,
     /// The `use` event: `interacted`'s bit in the entity channel's kinds.
     pub interacted_bit: u32,
+    /// The engine runs items' code (`features.item_scopes`, items-1): item scopes,
+    /// `EntityEvent::ItemActive` and `amounts.read-state` / `write-state`.
+    pub item_scopes: bool,
+    /// The engine keeps tasks an item owns and answers `amounts.active-with` and
+    /// `state-of` (`features.item_tasks`, `item_predicted`; items-1, I-E5).
+    pub item_tasks: bool,
+    pub item_predicted: bool,
+    /// `amounts.write-state` in a predicted run is the reaction's: the server
+    /// applies it at once and the player's machine shows it until the container
+    /// covers it (`features.item_predicted_writes`; items-1, R12.4).
+    pub item_predicted_writes: bool,
+    /// Items offer traits on their stacks: `plugin-item-calls`,
+    /// `calls.call-on-item` (`features.item_offers`; items-1, R12.5).
+    pub item_offers: bool,
+    /// `Entity.equipped`'s and `Entity.unequipped`'s bits in the entity channel's
+    /// kinds: what an item scope hears (0 on an engine without them).
+    pub equipped_bit: u32,
+    pub unequipped_bit: u32,
     /// `EntityEvent::Interacted`'s variant index in the `entity-events` payload.
     pub interacted_variant: u32,
     /// `HostEvent::Entity`'s variant index in the `host-events` payload: how a
@@ -664,10 +697,14 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:stack.count"
         | "guest:player.id"
         | "guest:block.position"
+        | "guest:item.count"
+        | "guest:item.kind"
+        | "guest:item.slot"
         | "guest:entity.pending"
         | "guest:input"
         | "guest:player.input"
         | "guest:tags" => true,
+        "guest:item.cooldown_ready" => read_mode("manifold:entity/predicted#cooldown-ready-of"),
         "guest:input.held" => read_mode("manifold:entity/entity#input-held"),
         // A tag's question: the server's, or a press's [P3; tags-and-cues].
         "guest:tags.contains" => {
@@ -1016,7 +1053,13 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:part"
                 | "guest:input"
                 | "guest:player.input"
-                | "guest:tags",
+                | "guest:tags"
+                // The run's stack: the presser's machine has its record too
+                // [items-1, I-E5].
+                | "guest:item"
+                | "guest:item.count"
+                | "guest:item.kind"
+                | "guest:item.slot",
             ) => Predicted::Read,
             // The presser's own body's tags, as both machines have them, and changed
             // through the press's reaction [P3; tags-and-cues].
@@ -1033,6 +1076,13 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:input.value") => d
                 .predicted_of("manifold:entity/entity#input-value")
                 .map_or(Predicted::Server, class),
+            // The item's cooldown is its holder's, as the host says a body's is.
+            Some("guest:item.cooldown_ready") => d
+                .member("Reaction", "cooldown_ready_of")
+                .map_or(Predicted::Server, |x| class(&x.predicted)),
+            Some("guest:item.start_cooldown") => d
+                .member("Reaction", "start_cooldown_of")
+                .map_or(Predicted::Server, |x| class(&x.predicted)),
             Some(t)
                 if patina_ir::lower::Pure::of_target(t).is_some()
                     && t != "guest:world.random_offset" =>
@@ -1171,6 +1221,16 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:inventory") => Lowering::Inventory,
             Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => Lowering::Lowered,
             Some("guest:block.position") => Lowering::BlockPosition,
+            Some("guest:item.count") => Lowering::ItemCount,
+            Some("guest:item.kind") => Lowering::ItemKindKey,
+            Some("guest:item.slot") => Lowering::ItemSlot,
+            Some("guest:item.cooldown_ready") => Lowering::ItemCooldownReady {
+                func: any_fn("Reaction", "cooldown_ready_of")?,
+            },
+            Some("guest:item.start_cooldown") => Lowering::ItemStartCooldown {
+                func: any_fn("Reaction", "start_cooldown_of")?,
+                tick_rate: split_function("manifold:world/world-time#tick-rate", &version)?,
+            },
             Some("guest:block.near") => Lowering::BlockNear,
             Some("guest:world.block_at") => Lowering::BlockAt,
             Some("guest:world.is_empty") => Lowering::IsEmpty,
@@ -1608,6 +1668,13 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         pending,
         client,
         interacted_bit: interacted.bit,
+        item_scopes: d.features.get("item_scopes") == Some(&true),
+        item_tasks: d.features.get("item_tasks") == Some(&true),
+        item_predicted: d.features.get("item_predicted") == Some(&true),
+        item_predicted_writes: d.features.get("item_predicted_writes") == Some(&true),
+        item_offers: d.features.get("item_offers") == Some(&true),
+        equipped_bit: d.event("Entity", "equipped").map_or(0, |e| e.bit),
+        unequipped_bit: d.event("Entity", "unequipped").map_or(0, |e| e.bit),
         interacted_variant: variant.index,
         entity_record_variant,
         use_kinds,

@@ -418,6 +418,20 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
             ));
         }
     }
+    // The items the player at this machine holds, in client code: `me.Wand`
+    // [items-1, R12.3].
+    if ty == Ty::Player {
+        for c in a.components.iter().filter(|c| c.is_item()) {
+            out.push(Item::new(
+                c.name.clone(),
+                kind::CLASS,
+                format!(
+                    "item {}? (client code: the one this machine's player holds)",
+                    c.name
+                ),
+            ));
+        }
+    }
     dedupe(out)
 }
 
@@ -551,6 +565,11 @@ fn component_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a Compo
                         .and_then(|b| b.name())
                 })
                 .or_else(|| {
+                    sf.item_kinds()
+                        .find(|i| holds(i.range(), offset))
+                        .and_then(|i| i.name())
+                })
+                .or_else(|| {
                     sf.brushes()
                         .find(|b| holds(b.range(), offset))
                         .and_then(|b| b.name())
@@ -593,12 +612,23 @@ pub fn events(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
         None => !editors.contains(&Some(name)),
     };
     let block = comp.is_some_and(|c| c.is_block());
+    // An item hears its own events by their short names [items-1].
+    let item = comp.is_some_and(|c| c.is_item());
     // The name a handler writes for a host event, as the checker finds it
     // (`patina_sema::items`, handler_sig): a block hears `Block.placed` as `placed`, and
     // nothing an entity hears [B1, B3]; a component hears an event of something of the
     // host's it needs through that need (`brain.activity_changed` with `needs brain:
     // Brain`, `mover.arrived`) [H6; creatures-1], and never a block's.
     let written = |name: &str| -> Vec<String> {
+        if item {
+            return name
+                .strip_prefix("Item.")
+                .map(|short| vec![short.to_string()])
+                .unwrap_or_default();
+        }
+        if name.starts_with("Item.") {
+            return Vec::new();
+        }
         if block {
             return name
                 .strip_prefix("Block.")
@@ -726,9 +756,15 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
     for c in a
         .components
         .iter()
-        .filter(|c| c.is_component() || c.is_block())
+        .filter(|c| c.is_component() || c.is_block() || c.is_item())
     {
-        let word = if c.is_block() { "block" } else { "component" };
+        let word = if c.is_block() {
+            "block"
+        } else if c.is_item() {
+            "item"
+        } else {
+            "component"
+        };
         out.push(Item::new(
             c.name.clone(),
             kind::CLASS,

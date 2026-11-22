@@ -980,6 +980,19 @@ fn map_literals_unique_structs_ticks_and_loot_rolls_format() {
     );
 }
 
+/// items-1: an item formats as a component does, and its merge rule keeps the space
+/// before its dot (`merge.mean` would read as a member).
+#[test]
+fn an_item_and_its_merge_rules_format_as_written() {
+    same(
+        "item Lantern: Carried {\n    sync var fuel = 100.0 merge .mean\n    var lit = 0 was flame merge .keep\n\n    on equipped(slot: Slot) {\n        lit += 1\n    }\n}\n",
+    );
+    fmt(
+        "item Lantern {\n    sync var fuel = 100.0   merge   .mean\n}\n",
+        "item Lantern {\n    sync var fuel = 100.0 merge .mean\n}\n",
+    );
+}
+
 // ---- crossmod-1 I: `deprecated("…")` -------------------------------------------------
 
 #[test]

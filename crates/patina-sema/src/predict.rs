@@ -1203,6 +1203,10 @@ pub fn check(
                             .help("Change it outside `server { }`, where both machines run the same code."),
                         );
                     }
+                    // An item's synced var is its stack's state: predicted code changes
+                    // the presser's own on both machines, the reaction's write
+                    // [items-1, R12.4]. The journals name it in words, so no site.
+                    Op::WriteSynced(_) if comp.is_item() => {}
                     Op::WriteSynced(i) => {
                         let (key, field) = var_field(prelude.key_ns(mod_id), comp, i);
                         sites.push(EffectSite {

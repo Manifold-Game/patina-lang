@@ -205,8 +205,11 @@ fn spaced(f: &Flat, a: &Tok, b: &Tok) -> bool {
             // A parameter that takes any number of values: `values: ..int` [C12].
             ".." if pb == K::Param => return true,
             "," | ";" | ")" | "]" | ":" | "?" | ".." => return false,
-            // A member's dot; a case's dot (`.waiting`) is spaced like any value.
-            "." | "?." if !matches!(pb, K::DotCase | K::Pattern) => return false,
+            // A member's dot; a case's dot (`.waiting`) and a merge rule's
+            // (`merge .mean`, items-1) are spaced like any value.
+            "." | "?." if !matches!(pb, K::DotCase | K::Pattern | K::MergeClause) => {
+                return false;
+            }
             // A call's, a declaration's or a case's own brackets.
             "(" if matches!(
                 pb,

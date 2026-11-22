@@ -278,6 +278,7 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         client,
         offers,
         block,
+        item,
         brains,
         hooks,
         brain_events,
@@ -287,6 +288,11 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         gizmo_for,
         glue_for,
     } = c;
+    // An item's merge rules and `Carried` [items-1]: said only for an item.
+    if let Some(item) = item {
+        s.what(&(item.carried, &item.merge));
+        s.place(&item.keyword);
+    }
     s.what(&(name, file, holder, client.is_some(), up.is_some(), foreign));
     // A dependency's `internal fn`s: said only when it has some.
     if !internal_fns.is_empty() {

@@ -99,6 +99,9 @@ pub enum SyntaxKind {
     /// `block Nightbloom { … }`: behaviour for a type of block [B1]. Its members are
     /// read as a component's; the checker says which a block may have.
     BlockItem,
+    /// `item Lantern { … }`: behaviour for an item kind [O6; items-1]. Its members are
+    /// read as a component's; the checker says which an item may have.
+    ItemItem,
     /// `, chance: 0.05` after an `on every` interval: a roll each time [B4].
     ChanceClause,
     /// `brush ScatterTrees { … }`: editor code that paints the world [E1]. Its members
@@ -118,6 +121,9 @@ pub enum SyntaxKind {
     SyncModifier,
     /// `was items_on_belt, load`: a var's old names, newest first [O5].
     WasClause,
+    /// `merge .mean` after an item var's starting value: what a merged stack holds
+    /// [items-1, R2].
+    MergeClause,
     /// `upgrade(old) { … }`: how a saved component from an older release becomes
     /// this one [O5].
     UpgradeMember,

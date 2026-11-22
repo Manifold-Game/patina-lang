@@ -741,13 +741,58 @@ pub enum Holder {
     /// entity with the component. Its code reads the component's settings and vars
     /// and its entity; it changes nothing but a setting, by a handle's drag.
     Gizmo,
+    /// An item kind's behaviour [O6; items-1]: the engine runs it for one active
+    /// stack at a time, which its code names `item`, held by `holder`. Its vars are
+    /// per stack, kept in the mod's item components.
+    Item,
+}
+
+/// What a stack merged from two holds of an item var [items-1, R2].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MergeRule {
+    /// The value of the stack merged into.
+    #[default]
+    Keep,
+    /// The count-weighted mean (a number).
+    Mean,
+    /// The smaller (a number).
+    Min,
+    /// The larger (a number).
+    Max,
+    /// Stacks whose values differ don't merge (a `sync var`).
+    Equal,
+}
+
+impl MergeRule {
+    pub fn word(self) -> &'static str {
+        match self {
+            MergeRule::Keep => "keep",
+            MergeRule::Mean => "mean",
+            MergeRule::Min => "min",
+            MergeRule::Max => "max",
+            MergeRule::Equal => "equal",
+        }
+    }
+}
+
+/// What an item's holder knows of it [O6; items-1].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ItemSig {
+    /// `item Lantern: Carried`: active anywhere in the holder's inventory.
+    pub carried: bool,
+    /// Each var's merge rule, by the var's index.
+    pub merge: Vec<MergeRule>,
+    /// The `item` word.
+    pub keyword: TextRange,
 }
 
 impl Holder {
     /// The type of `self` in the holder's functions, if they have one.
     pub fn self_ty(self) -> Option<Ty> {
         match self {
-            Holder::Component | Holder::Block | Holder::Brush | Holder::Gizmo => None,
+            Holder::Component | Holder::Block | Holder::Brush | Holder::Gizmo | Holder::Item => {
+                None
+            }
             Holder::Struct(t) | Holder::Extend(t) => Some(t),
         }
     }
@@ -784,6 +829,8 @@ pub struct ComponentSig {
     pub offers: Vec<(u16, TextRange)>,
     /// A block type's: its definition [B1, B2]. `None` for anything else.
     pub block: Option<BlockSig>,
+    /// An item's [O6; items-1]. `None` for anything else.
+    pub item: Option<ItemSig>,
     /// The mod's brains that name one of its members, by key [H2]: what its
     /// `brain.recall` and `remember` are checked against. Set for the whole mod by
     /// [`crate::brains::check_mod`].
@@ -836,6 +883,10 @@ impl ComponentSig {
     /// A block type's behaviour [B1].
     pub fn is_block(&self) -> bool {
         self.holder == Holder::Block
+    }
+    /// An item kind's behaviour [O6; items-1].
+    pub fn is_item(&self) -> bool {
+        self.holder == Holder::Item
     }
     /// A brush [E1].
     pub fn is_brush(&self) -> bool {
@@ -1798,6 +1849,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         members: Vec<Member<'t>>,
         client: Option<TextRange>,
         block: Option<ast::BlockItem<'t>>,
+        item: Option<ast::ItemItem<'t>>,
         holder: Holder,
         /// A gizmo's component, as written, and where.
         gizmo_for: Option<(String, TextRange)>,
@@ -1839,6 +1891,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             members: c.members().collect(),
             client: c.client().map(|t| t.range),
             block: None,
+            item: None,
             holder: Holder::Component,
             gizmo_for: None,
             keyword: None,
@@ -1850,9 +1903,22 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             members: b.members().collect(),
             client: None,
             block: Some(b),
+            item: None,
             holder: Holder::Block,
             gizmo_for: None,
             keyword: None,
+            public: false,
+        }))
+        .chain(sf.item_kinds().map(|i| Runs {
+            name: i.name(),
+            traits: i.traits(),
+            members: i.members().collect(),
+            client: None,
+            block: None,
+            item: Some(i),
+            holder: Holder::Item,
+            gizmo_for: None,
+            keyword: i.keyword().map(|t| t.range),
             public: false,
         }))
         .chain(sf.brushes().map(|b| Runs {
@@ -1861,6 +1927,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             members: b.members().collect(),
             client: None,
             block: None,
+            item: None,
             holder: Holder::Brush,
             gizmo_for: None,
             keyword: b.keyword().map(|t| t.range),
@@ -1884,6 +1951,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 members: g.members().collect(),
                 client: None,
                 block: None,
+                item: None,
                 holder: Holder::Gizmo,
                 gizmo_for: Some((t.text.clone(), t.range)),
                 keyword: g.keyword().map(|k| k.range),
@@ -1903,6 +1971,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     match holder {
                         Holder::Block => "block",
                         Holder::Brush => "brush",
+                        Holder::Item => "item",
                         _ => "component",
                     },
                     name,
@@ -1928,6 +1997,11 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             block: comp
                 .block
                 .map(|b| crate::blocks::block_sig(b, name, cx, &mut out.diagnostics)),
+            item: comp.item.map(|i| ItemSig {
+                carried: false,
+                merge: Vec::new(),
+                keyword: i.keyword().map_or(name.range, |k| k.range),
+            }),
             brains: Vec::new(),
             hooks: Vec::new(),
             brain_events: Vec::new(),
@@ -1937,8 +2011,25 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             gizmo_for: comp.gizmo_for.clone(),
             glue_for: None,
         };
+        // An item's `Carried` is no trait: where it is active [O6; items-1]. The
+        // traits an item offers are offered on its stacks [items-1, R12.5]. It
+        // takes no `pub` or `client`.
+        let mut traits = comp.traits.clone();
+        if let Some(item) = sig.item.as_mut() {
+            if let Some(i) = traits.iter().position(|t| t.text == "Carried") {
+                item.carried = true;
+                traits.remove(i);
+            }
+            if let Some(m) = comp.item.and_then(|i| i.modifier()) {
+                out.diagnostics.push(
+                    Diagnostic::error("P0881", m.range, format!("an item takes no `{}`", m.text))
+                        .help("an item's code runs on the server, for its kind's stacks")
+                        .fix(format!("Remove {}", m.text), m.range, String::new()),
+                );
+            }
+        }
         // What it says it offers [X3]. A trait's events are the offerer's own.
-        for t in comp.traits.iter().copied() {
+        for t in traits.iter().copied() {
             match cx.prelude.traits.iter().position(|x| x.name == t.text) {
                 Some(i) if sig.offers.iter().any(|(have, _)| *have == i as u16) => {
                     out.diagnostics.push(Diagnostic::error(
@@ -2011,6 +2102,12 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     out.diagnostics
                         .push(editor_member(&sig, *member, comp.keyword));
                 }
+                // An item keeps no `needs` or events of its own [items-1]. Its
+                // `upgrade(old)` runs where a stack's values saved by an older
+                // release migrate (R12.1).
+                Member::Needs(_) | Member::Event(_) if sig.is_item() => {
+                    out.diagnostics.push(item_member(*member));
+                }
                 // A block's state is its definition's [B2]; a component it needs is
                 // kept on its cell (B3; checked in [`crate::blocks::needs_on_blocks`]).
                 Member::Var(v) if sig.is_block() => {
@@ -2021,16 +2118,37 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 // of no type, so that each use of it is not one more error.
                 Member::Var(v) => {
                     match var_sig(v, cx, sig.client.is_some(), &mut out.diagnostics) {
-                        Some(var) => sig.vars.push(var),
-                        None => sig.vars.extend(v.name().map(|n| VarSig {
-                            name: n.text.clone(),
-                            name_range: n.range,
-                            ty: Ty::Error,
-                            audience: Audience::Server,
-                            init: Const::Int(0),
-                            was: Vec::new(),
-                            public: false,
-                        })),
+                        Some(var) => {
+                            if let Some(item) = sig.item.as_mut() {
+                                item.merge.push(item_var(
+                                    v,
+                                    &var,
+                                    cx.prelude,
+                                    &mut out.diagnostics,
+                                ));
+                            } else if let Some(at) = v.merge_clause() {
+                                out.diagnostics.push(
+                                    Diagnostic::error("P0879", at, "`merge` is for an item's vars")
+                                        .help("it says what a stack merged from two holds")
+                                        .fix("Remove the merge rule", at, String::new()),
+                                );
+                            }
+                            sig.vars.push(var)
+                        }
+                        None => {
+                            if let (Some(item), Some(_)) = (sig.item.as_mut(), v.name()) {
+                                item.merge.push(MergeRule::Keep);
+                            }
+                            sig.vars.extend(v.name().map(|n| VarSig {
+                                name: n.text.clone(),
+                                name_range: n.range,
+                                ty: Ty::Error,
+                                audience: Audience::Server,
+                                init: Const::Int(0),
+                                was: Vec::new(),
+                                public: false,
+                            }))
+                        }
                     }
                 }
                 Member::Setting(s) => match setting_sig(s, cx, &mut out.diagnostics) {
@@ -2576,6 +2694,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             client: None,
             offers: Vec::new(),
             block: None,
+            item: None,
             brains: Vec::new(),
             hooks: Vec::new(),
             brain_events: Vec::new(),
@@ -5942,15 +6061,58 @@ fn handler_sig(
         return None;
     }
     if let Some(name) = h.request() {
-        if sig.is_block() {
+        if sig.is_block() || sig.is_item() {
             diags.push(Diagnostic::error(
                 "P0458",
                 name.range,
-                "a request to a block isn't built in this compiler yet",
+                format!(
+                    "a request to {} isn't built in this compiler yet",
+                    if sig.is_item() { "an item" } else { "a block" }
+                ),
             ));
             return None;
         }
         return request_sig(sig, members, h, name, member_index, cx, diags);
+    }
+    // An item hears its own events, `equipped`, `unequipped` and `load`, by their
+    // short names, and no timer: it starts a task instead [O6; items-1].
+    if sig.is_item() {
+        let heard_words: Vec<&str> = h.event().iter().map(|t| t.text.as_str()).collect();
+        let heard = heard_words.join(".");
+        if heard == "every" {
+            diags.push(
+                Diagnostic::error(
+                    "P0872",
+                    h.event_range(),
+                    "items have no `on every`: `start` a task in `on equipped`, and it ends on unequip",
+                )
+                .help("a task an item starts belongs to the item, and stops when it does"),
+            );
+            return None;
+        }
+        // A press or a release of an action is heard by the item it is pressed for:
+        // a predicted handler on both machines, a plain one on the server, in the
+        // press's own reaction [items-1, R8].
+        if !matches!(heard.as_str(), "press" | "release")
+            && prelude.event(&format!("Item.{heard}")).is_none()
+        {
+            let known: Vec<&str> = prelude
+                .events
+                .iter()
+                .filter_map(|e| e.name.strip_prefix("Item."))
+                .collect();
+            let mut d = Diagnostic::error(
+                "P0873",
+                h.event_range(),
+                format!("an item hears only its own events: `on {heard}` is not one"),
+            )
+            .help(format!("events an item hears: {}", known.join(", ")));
+            if let Some(close) = closest(&heard, known.iter().copied()) {
+                d = d.fix(format!("change it to `{close}`"), h.event_range(), close);
+            }
+            diags.push(d);
+            return None;
+        }
     }
     let words = h.event();
     let event_name: Vec<&str> = words.iter().map(|t| t.text.as_str()).collect();
@@ -6193,7 +6355,9 @@ fn handler_sig(
     // never hears a block's.
     let found = if sig.is_block() {
         prelude.event(&format!("Block.{event_name}"))
-    } else if event_name.starts_with("Block.") {
+    } else if sig.is_item() && !matches!(event_name.as_str(), "press" | "release") {
+        prelude.event(&format!("Item.{event_name}"))
+    } else if event_name.starts_with("Block.") || event_name.starts_with("Item.") {
         None
     } else {
         prelude.event(&event_name)
@@ -6204,7 +6368,7 @@ fn handler_sig(
             .iter()
             .filter_map(|e| match e.name.strip_prefix("Block.") {
                 Some(short) if sig.is_block() => Some(short),
-                None if !sig.is_block() => Some(e.name.as_str()),
+                None if !sig.is_block() && !e.name.starts_with("Item.") => Some(e.name.as_str()),
                 _ => None,
             })
             .collect();
@@ -6804,6 +6968,147 @@ fn distance(a: &str, b: &str) -> usize {
 }
 
 /// A member editor code can't have [E1 to E6]: said at its first word.
+/// A member an item can't have [items-1]: `needs` or an event of its own.
+fn item_member(member: Member<'_>) -> Diagnostic {
+    let (what, at) = match member {
+        Member::Needs(n) => ("a `needs`", n.syntax().range),
+        Member::Event(e) => ("events of its own", e.syntax().range),
+        _ => ("this", TextRange::default()),
+    };
+    Diagnostic::error(
+        "P0880",
+        at,
+        format!("an item has no {what} in this compiler yet"),
+    )
+    .help("an item keeps vars and settings, and hears `equipped`, `unequipped` and `load`")
+}
+
+/// Whether an item var of type `ty` can be kept on a stack (as an item field type):
+/// numbers, quantities, text, enums, places, assets, records and collections of them;
+/// never an entity, a player, a held value or a task [items-1, P0877].
+pub fn item_keepable(ty: Ty) -> bool {
+    use crate::ty::Repr;
+    match ty {
+        Ty::Int
+        | Ty::Float
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Rate
+        | Ty::Moment
+        | Ty::TimeOfDay
+        | Ty::Enum(_)
+        | Ty::Error => true,
+        Ty::Host(h) => matches!(h.repr, Repr::Asset | Repr::Point | Repr::BlockPos),
+        Ty::Opt(inner) | Ty::List(inner) => item_keepable(*inner),
+        Ty::Map(kv) => item_keepable(kv.0) && item_keepable(kv.1),
+        Ty::Struct(st) => st.fields.iter().all(|(_, t)| item_keepable(*t)),
+        Ty::Payload(p) => p
+            .cases
+            .iter()
+            .flat_map(|c| c.1.iter())
+            .all(|(_, t)| item_keepable(*t)),
+        _ => false,
+    }
+}
+
+/// Whether a value of `ty` merges by `.mean`, `.min` and `.max`: a number.
+fn item_number(ty: Ty) -> bool {
+    matches!(
+        ty,
+        Ty::Int
+            | Ty::Float
+            | Ty::Angle
+            | Ty::Time
+            | Ty::Distance
+            | Ty::Speed
+            | Ty::Rate
+            | Ty::Moment
+            | Ty::TimeOfDay
+            | Ty::Error
+    )
+}
+
+/// An item var's merge rule, checked [items-1, R2], and its type checked as one a
+/// stack keeps [P0877].
+fn item_var(
+    v: ast::VarMember<'_>,
+    var: &VarSig,
+    prelude: &HostPrelude,
+    diags: &mut Vec<Diagnostic>,
+) -> MergeRule {
+    if !item_keepable(var.ty) {
+        diags.push(
+            Diagnostic::error(
+                "P0877",
+                v.ty().map_or(var.name_range, |t| t.range()),
+                format!(
+                    "a stack can't keep {}: an item var holds numbers, text, enums, places, \
+                     assets, records and lists of them",
+                    a_type(prelude, var.ty)
+                ),
+            )
+            .help("an entity or a player stays with its component: keep it on the holder's"),
+        );
+    }
+    let Some(word) = v.merge_rule() else {
+        return MergeRule::Keep;
+    };
+    let rule = match word.text.as_str() {
+        "keep" => MergeRule::Keep,
+        "mean" => MergeRule::Mean,
+        "min" => MergeRule::Min,
+        "max" => MergeRule::Max,
+        "equal" => MergeRule::Equal,
+        other => {
+            let mut d = Diagnostic::error(
+                "P0874",
+                word.range,
+                format!(
+                    "there is no merge rule `.{other}`: `.keep`, `.mean`, `.min`, `.max` or `.equal`"
+                ),
+            );
+            if let Some(c) = closest(other, ["keep", "mean", "min", "max", "equal"].into_iter()) {
+                d = d.fix(format!("change it to `.{c}`"), word.range, c.to_string());
+            }
+            diags.push(d);
+            return MergeRule::Keep;
+        }
+    };
+    if matches!(rule, MergeRule::Mean | MergeRule::Min | MergeRule::Max) && !item_number(var.ty) {
+        diags.push(
+            Diagnostic::error(
+                "P0874",
+                word.range,
+                format!(
+                    "`.mean`, `.min` and `.max` merge numbers; `{}` is {}",
+                    var.name,
+                    a_type(prelude, var.ty)
+                ),
+            )
+            .help("`.keep` keeps the value of the stack merged into; `.equal` keeps stacks apart"),
+        );
+    }
+    if rule == MergeRule::Equal && var.audience == Audience::Server {
+        diags.push(
+            Diagnostic::error(
+                "P0875",
+                word.range,
+                format!(
+                    "`.equal` makes `{}` decide whether stacks merge, so the player's machine \
+                     must see it: make it `sync var`",
+                    var.name
+                ),
+            )
+            .help("the player's machine predicts merges, and sees only synced vars"),
+        );
+    }
+    rule
+}
+
 fn editor_member(sig: &ComponentSig, member: Member<'_>, keyword: Option<TextRange>) -> Diagnostic {
     let (word, at) = match member {
         Member::Var(v) => ("var", v.syntax().tokens().next().map(|t| t.range)),

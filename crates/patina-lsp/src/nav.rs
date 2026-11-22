@@ -1363,7 +1363,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
     if let Some(c) = a
         .components
         .iter()
-        .find(|c| c.name == name && (c.is_component() || c.is_block()))
+        .find(|c| c.name == name && (c.is_component() || c.is_block() || c.is_item()))
     {
         let doc = (c.foreign.is_none())
             .then(|| member_doc(a, &c.file, c.name_range))
@@ -1781,6 +1781,7 @@ pub fn find_decl(tree: &SyntaxNode, decl: &Decl) -> Option<TextRange> {
             .components()
             .find_map(|c| named(c.name(), n))
             .or_else(|| sf.blocks().find_map(|b| named(b.name(), n)))
+            .or_else(|| sf.item_kinds().find_map(|i| named(i.name(), n)))
             .or_else(|| sf.structs().find_map(|s| named(s.name(), n)))
             .or_else(|| sf.enums().find_map(|e| named(e.name(), n)))
             .or_else(|| sf.traits().find_map(|t| named(t.name(), n)))

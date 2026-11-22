@@ -76,6 +76,22 @@ pub struct Handler<'a> {
     pub sig: &'a HandlerSig,
     /// The components a run reaches on the presser's body.
     pub reach: Vec<usize>,
+    /// An item's handler: each part's starting bytes ([`crate::item_kinds::item_defaults`]).
+    pub item_defaults: Vec<Vec<u8>>,
+    /// An item's plain `on press`/`on release`: server code, run in the press's own
+    /// reaction on the server alone, inside one server block, for the stack the
+    /// reaction names; the presser's machine does nothing [items-1, R8].
+    pub server_only: bool,
+}
+
+/// A predicted item handler's run: its frame table and frame, its stack's record,
+/// the item global before it, and the parts read with the bytes they started from.
+pub struct ItemRun {
+    ctx: patina_ir::Local,
+    frame: patina_ir::Local,
+    rec: patina_ir::Local,
+    before: patina_ir::Local,
+    started: crate::item_kinds::StartedParts,
 }
 
 /// The function's name as the engine knows it: `<mod>::<qualified>`.
@@ -581,6 +597,97 @@ impl Glue<'_> {
     /// `patina.predicted.<handler>(bundle, args, len)`: decode the
     /// `ReactionCallWire`, keep the aim, load the presser's frames from the call's
     /// bundle, run the handler, write back what it changed (module docs).
+    /// A predicted item handler's frame: the `ordinal`th of the presser's active
+    /// items carrying the item's component (`amounts.active-with`, answered alike on
+    /// both machines), its record at the item global, its frame read from its stack
+    /// ([`crate::item_kinds::ReadVia::Predicted`]). One that isn't there fails the run.
+    #[allow(clippy::too_many_arguments)]
+    fn predicted_item_open(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        frames: &[Frame<'_>],
+        h: &Handler<'_>,
+        entity: patina_ir::Local,
+        id: patina_ir::Local,
+        ordinal: patina_ir::Local,
+        bundle: patina_ir::Local,
+        via: crate::item_kinds::ReadVia,
+    ) -> Result<ItemRun, String> {
+        use crate::item_kinds::REC_SIZE;
+        let fr = &frames[h.component];
+        let kind = format!("{}:{}", self.key_ns, crate::decls::snake(&h.comp.name));
+        let defaults = &h.item_defaults;
+        let list = self.active_with(m, b, &kind, entity)?;
+        let n = b.load(MemTy::I32, l(list), 4);
+        let missing = b.bin32(BinOp::GeU, l(ordinal), l(n));
+        let (why, wlen) = (
+            m.data(b"the item pressed for is no longer active".to_vec()),
+            40,
+        );
+        b.if_(l(missing), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(why), i32c(wlen)],
+                &[],
+            );
+        });
+        let rec = Self::alloc(b, REC_SIZE, 8);
+        for at in (0..REC_SIZE).step_by(8) {
+            b.store(MemTy::I64, l(rec), at, i64c(0));
+        }
+        self.active_item_at(b, list, ordinal, entity, id, rec)?;
+        let g = self.item_global(m);
+        let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        b.emit(Inst::SetGlobal(g, l(rec)));
+        let (ctx, frame, started) = self.item_open(
+            m,
+            b,
+            h.component,
+            fr,
+            &kind,
+            rec,
+            entity,
+            bundle,
+            defaults,
+            None,
+            via,
+        )?;
+        Ok(ItemRun {
+            ctx,
+            frame,
+            rec,
+            before,
+            started,
+        })
+    }
+
+    /// The parts a predicted item handler changed, written on the server; the item
+    /// global as it was.
+    fn predicted_item_close(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        frames: &[Frame<'_>],
+        h: &Handler<'_>,
+        run: ItemRun,
+        via: crate::item_kinds::ReadVia,
+    ) -> Result<(), String> {
+        self.item_close(
+            m,
+            b,
+            frames[h.component].component,
+            run.rec,
+            run.frame,
+            &run.started,
+            None,
+            via,
+        )?;
+        let g = self.item_global(m);
+        b.emit(Inst::SetGlobal(g, l(run.before)));
+        Ok(())
+    }
+
     pub fn predicted_entry(
         &self,
         m: &mut Module,
@@ -607,7 +714,17 @@ impl Glue<'_> {
         let entity = read_varint(&mut b, p);
         let item = b.load(MemTy::U8, l(p), 0);
         b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        // For an item target, its ordinal among the presser's active items
+        // carrying the item's component [items-1, I-E5].
+        let ordinal = h
+            .comp
+            .is_item()
+            .then(|| b.set(ValTy::I32, Expr::Op(i32c(0))));
         b.if_(l(item), |b| {
+            if let Some(ordinal) = ordinal {
+                let o = b.load(MemTy::U8, l(p), 0);
+                b.assign(ordinal, Expr::Op(l(o)));
+            }
             b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)))
         });
         let trigger = read_varint32(&mut b, p);
@@ -704,8 +821,77 @@ impl Glue<'_> {
             b.call_fn(SERVER_END, vec![], &[]);
         });
 
-        let ctx = self.open_frames(&mut b, frames, &h.reach, l(bundle), l(entity));
-        b.store(MemTy::I32, l(s), FRAMES, l(ctx));
+        // An item's plain press: on the server alone, the whole handler in one server
+        // block, its stack read and written as the server's [items-1, R8].
+        if h.server_only {
+            use crate::item_kinds::ReadVia;
+            let ordinal = ordinal.ok_or("a press relayed in its reaction is an item's")?;
+            let on_server = b.call_fn(SERVER_BEGIN, vec![], &[ValTy::I32])[0];
+            let mut failure = Ok(());
+            b.if_(l(on_server), |b| {
+                let run = match self.predicted_item_open(
+                    m,
+                    b,
+                    frames,
+                    h,
+                    entity,
+                    id,
+                    ordinal,
+                    bundle,
+                    ReadVia::Drafts,
+                ) {
+                    Ok(run) => run,
+                    Err(e) => {
+                        failure = Err(e);
+                        return;
+                    }
+                };
+                let mut call_args = vec![l(run.ctx), l(entity), l(id)];
+                // `on release(@a, held: time)`: the ticks held, as a time.
+                if h.sig.params.len() == 1 {
+                    match self.held_secs(m, b, held, rate) {
+                        Ok(secs) => call_args.push(l(secs)),
+                        Err(e) => failure = Err(e),
+                    }
+                }
+                b.call_fn(&h.sig.qualified, call_args, &[]);
+                if let Err(e) = self.predicted_item_close(m, b, frames, h, run, ReadVia::Drafts) {
+                    failure = Err(e);
+                }
+                b.call_fn(SERVER_END, vec![], &[]);
+            });
+            failure?;
+            b.emit(Inst::SetGlobal(pred, i32c(0)));
+            b.ret(vec![]);
+            return Ok(b.finish());
+        }
+
+        // An item's handler runs for the stack of the active item the call names: its
+        // frame from that stack, written back on the server [items-1, I-E5]. The
+        // run's frame table stays out of the state block: a server block opens no
+        // body frame for it.
+        let item_run = match ordinal {
+            Some(ordinal) => Some(self.predicted_item_open(
+                m,
+                &mut b,
+                frames,
+                h,
+                entity,
+                id,
+                ordinal,
+                bundle,
+                crate::item_kinds::ReadVia::Predicted,
+            )?),
+            None => None,
+        };
+        let ctx = match &item_run {
+            Some(run) => run.ctx,
+            None => {
+                let ctx = self.open_frames(&mut b, frames, &h.reach, l(bundle), l(entity));
+                b.store(MemTy::I32, l(s), FRAMES, l(ctx));
+                ctx
+            }
+        };
         let mut call_args = vec![l(ctx), l(entity), l(id)];
         // `on entity.motion.ended(why:)`: the reason.
         if h.sig.event == "entity.motion.ended" {
@@ -714,18 +900,39 @@ impl Glue<'_> {
             }
         // `on release(@a, held: time)`: the ticks held, as a time.
         } else if h.sig.params.len() == 1 {
-            let (rate_c, _) = self.import(m, &rate.0, &rate.1)?;
-            let hz = b.call(rate_c, vec![], &[ValTy::I32]);
-            let hz64 = b.un(UnOp::ExtendU, ValTy::I32, l(hz[0]));
-            let hzf = b.un(UnOp::I64ToF64, ValTy::I64, l(hz64));
-            let n = b.un(UnOp::I64ToF64, ValTy::I64, l(held));
-            let secs = b.set(ValTy::F64, Expr::Bin(BinOp::DivS, ValTy::F64, l(n), l(hzf)));
+            let secs = self.held_secs(m, &mut b, held, rate)?;
             call_args.push(l(secs));
         }
         b.call_fn(&h.sig.qualified, call_args, &[]);
-        Self::flush_frames(&mut b, ctx);
+        match item_run {
+            Some(run) => self.predicted_item_close(
+                m,
+                &mut b,
+                frames,
+                h,
+                run,
+                crate::item_kinds::ReadVia::Predicted,
+            )?,
+            None => Self::flush_frames(&mut b, ctx),
+        }
         b.emit(Inst::SetGlobal(pred, i32c(0)));
         b.ret(vec![]);
         Ok(b.finish())
+    }
+
+    /// The `held` ticks of a release, as a time at the session's rate.
+    fn held_secs(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        held: patina_ir::Local,
+        rate: &(String, String),
+    ) -> Result<patina_ir::Local, String> {
+        let (rate_c, _) = self.import(m, &rate.0, &rate.1)?;
+        let hz = b.call(rate_c, vec![], &[ValTy::I32]);
+        let hz64 = b.un(UnOp::ExtendU, ValTy::I32, l(hz[0]));
+        let hzf = b.un(UnOp::I64ToF64, ValTy::I64, l(hz64));
+        let n = b.un(UnOp::I64ToF64, ValTy::I64, l(held));
+        Ok(b.set(ValTy::F64, Expr::Bin(BinOp::DivS, ValTy::F64, l(n), l(hzf))))
     }
 }

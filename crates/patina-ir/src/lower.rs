@@ -178,7 +178,7 @@ impl Pure {
     /// The member a host target names, when the compiled code works it out.
     pub fn of_target(target: &str) -> Option<Pure> {
         Some(match target {
-            "guest:block" | "guest:world.clock" => Pure::Nothing,
+            "guest:block" | "guest:world.clock" | "guest:item" => Pure::Nothing,
             "guest:pos.x" => Pure::Axis(0),
             "guest:pos.y" => Pure::Axis(1),
             "guest:pos.z" => Pure::Axis(2),
@@ -636,6 +636,12 @@ pub fn lower_handler(
 /// Lower a body; `resumable` for a function that waits (module docs of
 /// [`crate::suspend`]).
 /// `patina.upgrade.mark(var)`: an upgrade set component var `var` [O5].
+/// The backend's function answering `me.<item>` for item component `c` (its
+/// `T?`, flat) [items-1, R12.3].
+pub fn held_item_name(c: usize) -> String {
+    format!("patina.held.{c}")
+}
+
 pub const UPGRADE_MARK: &str = "patina.upgrade.mark";
 
 /// `patina.upgrade.old.<Component>.<name>() -> (there, value…)`: an older copy's
@@ -2844,6 +2850,7 @@ impl Lw<'_> {
             TK::None => self.expr_leaf(e),
             TK::OptChain { .. } => self.expr_opt_chain(e),
             TK::EnumName(..) => self.expr_enum_name(e),
+            TK::HeldItem(..) => self.expr_held_item(e),
             TK::TraitName(x) => self.expr_trait_name(x),
             TK::TraitNames(x) => self.expr_trait_names(x),
             TK::Interp(parts) => self.interp(parts, e),
@@ -3941,6 +3948,11 @@ impl Lw<'_> {
         if let Ty::Trait(t) = thing.ty {
             return self.expr_trait_value_call(e, t);
         }
+        // On the item run's own stack (`item.Glowing?.glow()`), which is carried
+        // as nothing: through the host, by the stack's place [items-1, R12.5].
+        if matches!(thing.ty, Ty::Host(_)) {
+            return self.expr_item_trait_call(e);
+        }
         // A call that can fail and its arguments are one nested run, as a remote
         // call's are [A2; crossmod-1].
         let opened = (fails.is_some() && (self.works(thing) || args.iter().any(|a| self.works(a))))
@@ -3970,6 +3982,29 @@ impl Lw<'_> {
             self.restore_if_failed(&out, saved);
         }
         out
+    }
+
+    /// `item.Glowing?.glow(…)`: the trait's function on the item run's own stack,
+    /// through the host ([`crate::item_trait_entry`]), which calls the one item
+    /// component of its kind that offers it and does nothing when none does
+    /// [items-1, R12.5]. It gives nothing and can't fail (P0908).
+    #[inline(never)]
+    fn expr_item_trait_call(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::TraitCall { name, args, .. } = &e.kind else {
+            unreachable!("`expr_item_trait_call` lowers a trait call")
+        };
+        let mut flat_args = Vec::new();
+        for a in args {
+            flat_args.extend(self.expr(a));
+        }
+        self.call_fn_in(
+            Callee::Func(crate::item_trait_entry(name)),
+            flat_args,
+            e.ty,
+            None,
+            false,
+            None,
+        )
     }
 
     /// A call through a trait on a struct a data record holds (`task.kind.counts(…)`):
@@ -6584,6 +6619,24 @@ impl Lw<'_> {
         let t = self.out.pop().expect("the branch");
         self.emit_if(some, t, vec![]);
         vec![]
+    }
+
+    /// `me.Wand` [items-1, R12.3]: the backend's function for the item answers its
+    /// `Wand?`, whether the player holds one first, then its synced vars. Out of line:
+    /// [`Self::expr`] recurses through every nested expression, and its frame is the
+    /// depth limit's (review_depth).
+    #[inline(never)]
+    fn expr_held_item(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::HeldItem(component) = e.kind else {
+            unreachable!("`expr_held_item` lowers its own kind")
+        };
+        let results: Vec<_> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        self.emit(Inst::Call {
+            callee: Callee::Func(held_item_name(component as usize)),
+            args: vec![],
+            results: results.clone(),
+        });
+        results.into_iter().map(Operand::Local).collect()
     }
 
     #[inline(never)]

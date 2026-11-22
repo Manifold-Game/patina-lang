@@ -19,9 +19,8 @@ Syntax and features [decisions.md](decisions.md) settles that this compiler does
 Each is an error today, with the code it gives.
 
 - **Declarations:** `import` (renaming a dependency's name), type aliases
-  (`type Critter = Entity with Health`), an item kind's behaviour
-  (`item Name { … }`), and functions or constants outside a component. None of them
-  parses (P0101).
+  (`type Critter = Entity with Health`), and functions or constants outside a component.
+  None of them parses (P0101).
 - **`if mod name { … }`** runs its block when the optional dependency loaded, as the engine
   says for the load (its names exist only inside, P0621). It stands where a statement
   does; a whole handler or component kept only when a mod is there isn't built.
@@ -427,6 +426,68 @@ Limits are for each mod, each tick:
   item." An entry whose cell doesn't hold what it shows (only an engine fault makes
   one) fails a run that takes it out: "`listings[id]` shows an item stack its cell
   doesn't hold: the entry and its cell disagree".
+
+## Item behaviour (`item Name { … }`)
+
+- **Engine:** items run on an engine with item scopes (`features.item_scopes`), which
+  delivers each stack's activity to the mod's handler system. An older engine refuses
+  a mod with an item that has handlers, in words.
+- **Where it runs:** an item's handlers run on the server, one stack at a time, in their
+  own runs. An unequip runs before an equip of the same slot, and scrolling the hotbar
+  past an item runs both.
+- **"This stack":** a stack in an equipment slot is that stack, all of its count. A
+  `Carried` item's stacks of one identity are one active entry: its first stack in the
+  holder's container order is the one its runs read and write; the rest are spares.
+- **Writing:** a run reads its stack's state when it starts and writes back each part
+  that changed when it ends. A write is checked at the call (the stack must still be the
+  one the run saw) and applied when the run commits; a failed run writes nothing.
+- **Size:** each part (`var`s, `sync var`s, `sync(owner) var`s) is at most 1,024 bytes
+  saved, and a stack's patch at most 4 KiB with every mod's together; a list or map in
+  an item var holds at most 256 entries. A write over either fails the run in the
+  engine's words.
+- **A var written every tick** re-sends its slot to the container's viewers every tick:
+  keep a start time and work the rest out when it is read.
+- **Tasks:** a function an item `start`s may wait. Its task belongs to the item: it is
+  owned on the holder by the item and its lasting identity, saved with the holder, and
+  cancelled when the item stops being active (an unequip, its last stack leaving, the
+  holder gone), so its `defer` runs. That cancelled resume's item is gone: its vars read
+  their starting values there and nothing it changes is kept. An item's handler doesn't
+  wait in its own code (P0882): `start` a function that does. Needs an engine with item
+  tasks (`features.item_tasks`).
+- **Predicted handlers:** `predicted on press(@…)` and `on release` run for each of the
+  presser's active items carrying the item, on the player's machine and on the server.
+  Outside `server { }` they read the item's synced vars as the player's machine shows
+  them and change them on both machines: the server applies the change at once, and
+  the player's machine shows it until the item's container brings it, or takes it back
+  when the server's answer differs. A synced var changed inside `server { }` would
+  differ between the machines (P0834). A plain `var` is read and changed only inside
+  `server { }` (P0832, P0833). Needs `features.item_predicted`, and
+  `features.item_predicted_writes` to change a synced var.
+- **Traits:** an item offers `pub` traits on its stacks (`features.item_offers`), each
+  call one run of the function on one stack inside the caller's run. `item.Trait?.f()`
+  calls on the item's own stack only, and only a function that gives nothing and can't
+  fail (P0908): another of a holder's stacks can't be named yet.
+- **Plain presses:** an item's `on press` / `on release` without `predicted` is server
+  code. It runs on the server alone, in the press's own reaction (the same tick, not a
+  tick later as a component's does), for the stack the press names, and keeps what it
+  changes. It doesn't wait (P0882); a function it `start`s may.
+- **Cooldowns:** `item.cooldown_ready(group)` and `item.start_cooldown(group, for:)` are
+  a reaction cooldown on the holder's body, keyed `<group>#<the item's identity in this
+  session>`: two stacks of one kind and the same data share one, two Unique items never
+  do, and they count toward the mod's cooldowns on that body. They aren't saved. A task
+  whose item is gone reads its cooldowns as ready and starts none.
+- **`upgrade(old)`** runs once for each part of a stack saved by an older release, when
+  the stack loads (a chest's stacks when its chunk loads), with no world, as a
+  component's does. Between releases a development build's vars carry over by name and
+  never run it.
+- **Reloads:** a save that changes an item's vars (or any of the mod's item components)
+  while the session runs is refused, naming each changed component; the session keeps
+  the code it had until a restart.
+- **Client code:** `me.Wand` reads the local player's first active wand and its `sync var`s
+  as their machine shows them, a snapshot where it is read (each `me.Wand` reads it
+  again). Only `me`'s items, only in client code (P0883); a plain `var` never reaches the
+  player's machine (P0884). Needs an engine with `manifold:item/held`.
+- **Not built yet:** traits offered by items.
 
 ## Items and coins (one of a kind)
 

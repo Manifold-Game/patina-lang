@@ -373,10 +373,26 @@ impl Glue<'_> {
         }
         // The owning component's base part's type id.
         let tid = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let items = components
+            .iter()
+            .any(|c| c.is_item())
+            .then(|| self.item_global(m));
         for (k, c) in components.iter().enumerate() {
             let is = b.bin32(BinOp::Eq, l(ci), i32c(k as i32));
             let id = type_id(&format!("{}:{}", self.key_ns, crate::decls::snake(&c.name))) as i64;
-            b.if_(l(is), |b| b.assign(tid, Expr::Op(i64c(id))));
+            match items.filter(|_| c.is_item()) {
+                // An item's task is owned by the item: its component's type id xor its
+                // lasting identity, on its holder [items-1, I-E5].
+                Some(g) => b.if_(l(is), |b| {
+                    let rec = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+                    let identity = b.load(MemTy::I64, l(rec), crate::item_kinds::REC_IDENTITY);
+                    b.assign(
+                        tid,
+                        Expr::Bin(BinOp::Xor, ValTy::I64, i64c(id), l(identity)),
+                    );
+                }),
+                None => b.if_(l(is), |b| b.assign(tid, Expr::Op(i64c(id)))),
+            }
         }
         // TaskSpawn { owner { entity, component }, stack: [frame] }
         let room = b.bin32(BinOp::Add, l(len), i32c(80));
@@ -452,6 +468,7 @@ impl Glue<'_> {
     /// components into their frames, the outermost frame's function resumed, the
     /// state written back, then the task paused again or finished.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub fn task_system(
         &self,
         m: &mut Module,
@@ -460,6 +477,7 @@ impl Glue<'_> {
         frames: &[Frame<'_>],
         reaches: &[Vec<usize>],
         loads: &[WorldDispatch<'_>],
+        item_defaults: &std::collections::BTreeMap<usize, Vec<Vec<u8>>>,
     ) -> Result<Function, String> {
         let v = &self.resolved.version;
         let iface = self.tasks_if();
@@ -678,7 +696,7 @@ impl Glue<'_> {
             b.call(io.begin.clone(), vec![], &[ValTy::I32]);
             let task = read_varint(b, p);
             let owner = read_varint(b, p);
-            let _component = read_varint(b, p);
+            let comp = read_varint(b, p);
             let (inp, nframes) = read_stack(b, p);
             let cancelled = self.woke(b, p, s);
             // The task, for a waiting call's end; not ended yet [crossmod-1 W].
@@ -715,6 +733,20 @@ impl Glue<'_> {
                 for (ri, res) in resumables.iter().enumerate() {
                     // A block's tasks are its cell's, resumed above.
                     if frames[res.component].component.is_block() {
+                        continue;
+                    }
+                    // An item's tasks are the item's, on its holder [items-1, I-E5].
+                    if frames[res.component].component.is_item() {
+                        let defaults = item_defaults
+                            .get(&res.component)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default();
+                        if let Err(e) = self.item_resume(
+                            b, m, &io, res, frames, defaults, handle, target, owner, comp,
+                            cancelled, status, outer,
+                        ) {
+                            failure = Err(e);
+                        }
                         continue;
                     }
                     let is = b.bin32(BinOp::Eq, l(outer), i32c(res.fid as i32));
@@ -774,6 +806,112 @@ impl Glue<'_> {
         failure?;
         b.ret(vec![]);
         Ok(b.finish())
+    }
+
+    /// One due task of an item, when its outermost frame is `res`'s: the item found
+    /// on its holder (`target`, lasting id `owner`) by the identity its owner
+    /// component carries (`comp` xor the item component's type id), its frame opened
+    /// from its stack, the call resumed, and what it changed written back. An item
+    /// that stopped being active ends the task, unless this is the resume that cleans
+    /// up after it was cancelled: then its vars read their starting values and
+    /// nothing is kept [items-1, I-E5].
+    #[allow(clippy::too_many_arguments)]
+    fn item_resume(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        io: &TaskImports,
+        res: &Resumable,
+        frames: &[Frame<'_>],
+        defaults: &[Vec<u8>],
+        handle: Local,
+        target: Local,
+        owner: Local,
+        comp: Local,
+        cancelled: Local,
+        status: Local,
+        outer: Local,
+    ) -> Result<(), String> {
+        use crate::item_kinds::{REC_IDENTITY, REC_SIZE};
+        let fr = &frames[res.component];
+        let kind = format!(
+            "{}:{}",
+            self.key_ns,
+            crate::decls::snake(&fr.component.name)
+        );
+        let tid = type_id(&kind) as i64;
+        let g = self.item_global(m);
+        let is = b.bin32(BinOp::Eq, l(outer), i32c(res.fid as i32));
+        let mut failure = Ok(());
+        b.if_(l(is), |b| {
+            let rec = Self::alloc(b, REC_SIZE, 8);
+            for at in (0..REC_SIZE).step_by(8) {
+                b.store(MemTy::I64, l(rec), at, i64c(0));
+            }
+            let identity = b.bin64(BinOp::Xor, l(comp), i64c(tid));
+            let found = match self.item_find(m, b, &kind, target, owner, identity, rec) {
+                Ok(f) => f,
+                Err(e) => {
+                    failure = Err(e);
+                    return;
+                }
+            };
+            b.store(MemTy::I64, l(rec), REC_IDENTITY, l(identity));
+            let missing = b.un(UnOp::Eqz, ValTy::I32, l(found));
+            let live = b.un(UnOp::Eqz, ValTy::I32, l(cancelled));
+            let gone = b.bin32(BinOp::And, l(missing), l(live));
+            b.if_(l(gone), |b| b.emit(Inst::Br(1)));
+            b.emit(Inst::Call {
+                callee: io.enter.clone(),
+                args: vec![i32c(res.label as i32), i64c(0)],
+                results: vec![],
+            });
+            let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+            b.emit(Inst::SetGlobal(g, l(rec)));
+            match self.item_open(
+                m,
+                b,
+                res.component,
+                fr,
+                &kind,
+                rec,
+                target,
+                handle,
+                defaults,
+                Some(found),
+                crate::item_kinds::ReadVia::Drafts,
+            ) {
+                Ok((ctx, frame, started)) => {
+                    let mut args = vec![l(ctx), l(target), l(owner)];
+                    args.extend(res.params.iter().map(|t| zero_op(*t)));
+                    args.push(i32c(1));
+                    let mut rs = vec![ValTy::I32];
+                    rs.extend(res.results.iter().copied());
+                    let r = b.call_fn(&res.qualified, args, &rs);
+                    b.assign(status, Expr::Op(l(r[0])));
+                    if let Err(e) = self.item_close(
+                        m,
+                        b,
+                        fr.component,
+                        rec,
+                        frame,
+                        &started,
+                        Some(found),
+                        crate::item_kinds::ReadVia::Drafts,
+                    ) {
+                        failure = Err(e);
+                    }
+                }
+                Err(e) => failure = Err(e),
+            }
+            b.emit(Inst::SetGlobal(g, l(before)));
+            b.emit(Inst::Call {
+                callee: io.leave.clone(),
+                args: vec![i64c(0)],
+                results: vec![],
+            });
+        });
+        failure
     }
 
     /// The end of a resumed stretch: the task paused again (`TaskPause { stack,

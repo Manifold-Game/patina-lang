@@ -983,6 +983,38 @@ host type Loot: unit
 // `item.give` [B7].
 host fn Loot.roll(table: LootTable) -> [ItemStack] = "guest:loot.roll"
 
+// ---- Items [O6; items-1] ------------------------------------------------------------
+
+// Where an item is active: an equipment slot, by its key (`base:main_hand`; the main
+// hand is the selected hotbar slot), or anywhere in the holder's inventory (`Carried`).
+enum Slot { equipment(key: string), carried }
+
+// The stack an item's code runs for (`item Lantern { … }`): `item` inside an item's
+// code, as `block` is inside a block's.
+host type ThisItem: unit
+host let item: ThisItem = "guest:item"
+// Its kind.
+host let ThisItem.kind: Item = "guest:item.kind"
+// How many items the stack holds.
+host let ThisItem.count: int = "guest:item.count"
+// The slot it is active in.
+host let ThisItem.slot: Slot = "guest:item.slot"
+// Whether the item's reaction cooldown `group` has run out: a cooldown on its holder's
+// body for this item alone. Two stacks of one kind and the same data are one item and
+// share it; two Unique items never do. In predicted code, the presser's own [items-1].
+host fn ThisItem.cooldown_ready(group: string) -> bool = "guest:item.cooldown_ready"
+// Start the item's reaction cooldown `group`, for a time: on its holder's body, for this
+// item alone, as `Entity.start_cooldown` starts a body's.
+host fn ThisItem.start_cooldown(group: string, for: time) = "guest:item.start_cooldown"
+
+// An item became active on its holder: put in a slot it is active in, selected in the
+// hotbar, or (`Carried`) anywhere in the holder's inventory. Not at a load: `on load`.
+host event Item.equipped(slot: Slot) = "guest:item.equipped"
+// It stopped being active: moved, scrolled away, used up, dropped. Not at a logout.
+host event Item.unequipped(slot: Slot) = "guest:item.unequipped"
+// Its holder came into the world holding it: a load, a join [items-1, R7].
+host event Item.load(slot: Slot) = "guest:item.load"
+
 // ---- Areas and fills [B6; world-fill] -------------------------------------------------
 
 // An area of the world: a shape and its parts. Only boxes so far; other shapes come

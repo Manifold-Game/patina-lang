@@ -760,6 +760,13 @@ impl Parser {
                 // `block Nightbloom { … }` [B1], read as a component is. `block` is
                 // no keyword: inside a block's code it is the block a run is about.
                 self.component(K::BlockItem);
+            } else if modified(self, "item") && {
+                let name = usize::from(!self.at("item")) + 1;
+                self.peek_nth(name).is_some_and(|t| t.kind == K::Ident)
+            } {
+                // `item Lantern { … }` [O6; items-1], read as a component is. `item`
+                // is no keyword: inside an item's code it is the stack a run is about.
+                self.component(K::ItemItem);
             } else if modified(self, "brush") && {
                 let name = usize::from(!self.at("brush")) + 1;
                 self.peek_nth(name).is_some_and(|t| t.kind == K::Ident)
@@ -1345,14 +1352,25 @@ impl Parser {
         if self.eat("=") {
             self.expr();
         }
-        if self.at("was") {
-            self.start(K::WasClause);
-            self.bump();
-            self.name();
-            while self.eat(",") {
+        // `merge .mean` [items-1, R2] and `was old` [O5], in either order.
+        loop {
+            if self.at("merge") && self.peek_nth(1).is_some_and(|t| t.text == ".") {
+                self.start(K::MergeClause);
+                self.bump();
+                self.bump();
                 self.name();
+                self.finish();
+            } else if self.at("was") {
+                self.start(K::WasClause);
+                self.bump();
+                self.name();
+                while self.eat(",") {
+                    self.name();
+                }
+                self.finish();
+            } else {
+                break;
             }
-            self.finish();
         }
         self.end_of_statement();
         self.finish();

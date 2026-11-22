@@ -27,6 +27,7 @@ pub use patina_wasm::ship;
 pub mod glue;
 pub mod glue_ext;
 pub mod hooks;
+pub mod item_kinds;
 pub mod items;
 pub mod motion;
 pub mod offers;
@@ -50,7 +51,7 @@ use patina_sema::{ComponentSig, HostPrelude, Ty};
 use wit_parser::{Resolve, WorldId};
 
 use crate::bindings::Resolved;
-use crate::decls::{DeclInput, HandlerDecl, SystemDecl, parts, type_id};
+use crate::decls::{DeclInput, HandlerDecl, Part, SystemDecl, parts, type_id};
 use crate::glue::{DispatchEvent, Frame, Glue, SYSTEM_ENTITY, UseDispatch};
 
 /// The producer named in the debug section.
@@ -66,6 +67,9 @@ pub struct Backend {
     pub world_calls: WorldId,
     /// And of a mod whose block types offer a trait: `plugin-block-calls` too [E7].
     pub world_block_calls: WorldId,
+    /// And of a mod whose items offer a trait: `plugin-item-calls` too [items-1,
+    /// R12.5]; the block calls' world on an engine without them.
+    pub world_item_calls: WorldId,
     /// The same three worlds for a mod that declares no system on either side: without
     /// `plugin-systems`, which the engine never calls for it [rung 15].
     pub without_systems: Worlds,
@@ -109,13 +113,26 @@ fn block_calls_world(version: &str) -> String {
     )
 }
 
+/// The worlds of a mod whose items offer a trait [items-1, R12.5]: the block
+/// calls' worlds with `plugin-item-calls`, with `plugin-systems` and without it,
+/// and with brushes, in a package of its own, so that every other mod's
+/// component is byte for byte what it was. Pushed only for an engine with
+/// `features.item_offers`.
+fn item_calls_worlds(version: &str) -> String {
+    format!(
+        "package patina:guest-items;\n\nworld guest-item-calls-no-systems {{\n    include manifold:worlds/imports@{version};\n    export manifold:core/plugin-lifecycle@{version};\n    export manifold:ecs/plugin-calls@{version};\n    export manifold:ecs/plugin-block-calls@{version};\n    export manifold:ecs/plugin-item-calls@{version};\n}}\n\nworld guest-item-calls {{\n    include guest-item-calls-no-systems;\n    export manifold:ecs/plugin-systems@{version};\n}}\n\nworld guest-item-calls-brushes-no-systems {{\n    include guest-item-calls-no-systems;\n    export manifold:interop/plugin-extensions@{version};\n}}\n\nworld guest-item-calls-brushes {{\n    include guest-item-calls-brushes-no-systems;\n    export manifold:ecs/plugin-systems@{version};\n}}\n"
+    )
+}
+
 /// The worlds of a mod without systems: as [`Backend::world`],
-/// [`Backend::world_calls`] and [`Backend::world_block_calls`].
+/// [`Backend::world_calls`], [`Backend::world_block_calls`] and
+/// [`Backend::world_item_calls`].
 #[derive(Clone, Copy, Debug)]
 pub struct Worlds {
     pub plain: WorldId,
     pub calls: WorldId,
     pub block_calls: WorldId,
+    pub item_calls: WorldId,
 }
 
 /// The worlds of a mod that declares no system on either side: the three above
@@ -692,6 +709,7 @@ impl Backend {
             plain: quiet("guest")?,
             calls: quiet("guest-calls")?,
             block_calls: quiet("guest-block-calls")?,
+            item_calls: quiet("guest-block-calls")?,
         };
         let brushes_pkg = resolve
             .push_source("patina-guest-brushes.wit", &brush_worlds(&resolved.version))
@@ -705,18 +723,43 @@ impl Backend {
             plain: brush("guest-brushes")?,
             calls: brush("guest-calls-brushes")?,
             block_calls: brush("guest-block-calls-brushes")?,
+            item_calls: brush("guest-block-calls-brushes")?,
         };
         let brushes_without_systems = Worlds {
             plain: brush("guest-brushes-no-systems")?,
             calls: brush("guest-calls-brushes-no-systems")?,
             block_calls: brush("guest-block-calls-brushes-no-systems")?,
+            item_calls: brush("guest-block-calls-brushes-no-systems")?,
         };
+        // Items that offer a trait [items-1, R12.5]: their own package, on an
+        // engine that has them.
+        let mut world_item_calls = world_block_calls;
+        let (mut without_systems, mut brushes, mut brushes_without_systems) =
+            (without_systems, brushes, brushes_without_systems);
+        if resolved.item_offers {
+            let items_pkg = resolve
+                .push_source(
+                    "patina-guest-items.wit",
+                    &item_calls_worlds(&resolved.version),
+                )
+                .map_err(|e| format!("the guest worlds for item calls: {e:#}"))?;
+            let item = |name: &str| {
+                resolve
+                    .select_world(&[items_pkg], Some(name))
+                    .map_err(|e| format!("the guest worlds for item calls: {e:#}"))
+            };
+            world_item_calls = item("guest-item-calls")?;
+            without_systems.item_calls = item("guest-item-calls-no-systems")?;
+            brushes.item_calls = item("guest-item-calls-brushes")?;
+            brushes_without_systems.item_calls = item("guest-item-calls-brushes-no-systems")?;
+        }
         Ok(Backend {
             bundle,
             resolve,
             world,
             world_calls,
             world_block_calls,
+            world_item_calls,
             without_systems,
             brushes,
             brushes_without_systems,
@@ -877,11 +920,14 @@ impl Backend {
         if input.components[game..].iter().any(|c| !c.is_editor()) {
             return Err("a component of the game comes after editor code".into());
         }
+        // An item's state is on its stacks, never an entity's part: its frame has
+        // no parts of the table's, and its runs read and write it themselves
+        // [items-1].
         let frames: Vec<Frame<'_>> = input.components[..game]
             .iter()
             .map(|c| Frame {
                 component: c,
-                parts: parts(c),
+                parts: if c.is_item() { Vec::new() } else { parts(c) },
                 layout: frame::layout(c),
             })
             .collect();
@@ -897,7 +943,7 @@ impl Backend {
             // A block's handlers are heard by the block system (below); a brush's
             // stroke is its extender's call, never the engine's event [rung 16].
             // Client code's handlers are heard on players' machines (below) [C9].
-            if c.is_block() || c.is_editor() || c.client.is_some() {
+            if c.is_block() || c.is_editor() || c.client.is_some() || c.is_item() {
                 continue;
             }
             for (hi, h) in c.handlers.iter().enumerate() {
@@ -1200,6 +1246,49 @@ impl Backend {
                         &too_many,
                     ));
                 }
+            }
+        }
+        // An item's state parts: decoded from its stack's state into its frame, and
+        // encoded back, with the same codecs an entity's parts have [items-1].
+        let item_frames: Vec<&Frame<'_>> =
+            frames.iter().filter(|fr| fr.component.is_item()).collect();
+        if item_frames
+            .iter()
+            .any(|fr| fr.component.vars.iter().any(|_| true))
+            && m.function(codec::SHORT).is_none()
+        {
+            let before = text(&mut m, "the engine's bytes for `");
+            let after = text(&mut m, "` are shorter than its declared fields");
+            m.functions.push(codec::short_fn(before, after));
+        }
+        for fr in item_frames {
+            for part in item_kinds::item_parts(fr.component) {
+                if part.settings || part.vars.is_empty() {
+                    continue;
+                }
+                let short = part.key(input.key_ns);
+                let short = (
+                    patina_ir::Operand::Data(m.data(short.as_bytes().to_vec())),
+                    patina_ir::Operand::I32(short.len() as i32),
+                );
+                // An item's settings come from its kind's own, not a decoded part.
+                let decoder = codec::part_decoder(
+                    &glue::decode_name(input.key_ns, &part),
+                    fr.component,
+                    &part,
+                    &fr.layout,
+                    &|ty| self.asset_glue(ty),
+                    short,
+                    false,
+                );
+                m.functions.push(decoder);
+                m.functions.push(codec::part_encoder(
+                    &glue::encode_name(input.key_ns, &part),
+                    fr.component,
+                    &part,
+                    &fr.layout,
+                    &[],
+                ));
             }
         }
         // What a data record holds, decoded where a trait call or a read names it
@@ -1821,6 +1910,29 @@ impl Backend {
         // The trait functions called on things other mods may offer, by id: what
         // every system of the mod declares it may call.
         let mut method_calls: Vec<u64> = thunks.iter().filter_map(|t| t.id).collect();
+        // The trait functions the mod's items call on their own stacks, through
+        // `calls.call-on-item` [items-1, R12.5].
+        for name in calling::called_with_prefix(&m, "patina.item_trait.") {
+            let found = name.split_once('.').and_then(|(tname, fname)| {
+                let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
+                let method = input.prelude.traits[t]
+                    .fns
+                    .iter()
+                    .position(|f| f.name == fname)?;
+                Some((t as u16, method, tname, fname))
+            });
+            let Some((t, method, tname, fname)) = found else {
+                return Err(format!(
+                    "a body calls `{name}`, which is no trait's function"
+                ));
+            };
+            // A trait only this mod can name is offered by no other mod's item.
+            let method_id = offers::crosses(input.prelude, t)
+                .then(|| offers::method_id(offers::owner(input.prelude, t), tname, fname));
+            method_calls.extend(method_id);
+            let f = glue.item_trait_thunk(&mut m, input.prelude, t, method, method_id)?;
+            m.functions.push(f);
+        }
         method_calls.sort_unstable();
         method_calls.dedup();
         // A trait other mods can name that the mod offers nowhere itself is
@@ -2252,7 +2364,38 @@ impl Backend {
                 let f = glue.world_dispatch(&mut m, d, &frames)?;
                 m.functions.push(f);
             }
-            let sys = glue.task_system(&mut m, state, &resumables, &frames, &reaches, &loads)?;
+            // An item's tasks: its parts' starting bytes, for a resume whose item
+            // stopped being active [items-1, I-E5].
+            let mut item_defaults = std::collections::BTreeMap::new();
+            for r in &resumables {
+                let c = &input.components[r.component];
+                if c.is_item() && !item_defaults.contains_key(&r.component) {
+                    if !self.resolved.item_tasks {
+                        return Err(format!(
+                            "this engine keeps no task an item starts (`{}`): its contract lacks `features.item_tasks`",
+                            c.name
+                        ));
+                    }
+                    item_defaults.insert(
+                        r.component,
+                        item_kinds::item_defaults(
+                            c,
+                            input.prelude,
+                            &self.resolved.asset_registries,
+                            self.text_form(input.key_ns).as_ref(),
+                        )?,
+                    );
+                }
+            }
+            let sys = glue.task_system(
+                &mut m,
+                state,
+                &resumables,
+                &frames,
+                &reaches,
+                &loads,
+                &item_defaults,
+            )?;
             system_fns.push(sys.name.clone());
             m.functions.push(sys);
             systems.push(SystemDecl {
@@ -2596,7 +2739,53 @@ impl Backend {
                 m.functions.push(f);
             }
         }
-        if !dispatches.is_empty() || !requests.is_empty() || !closes.is_empty() {
+        // Each item's runs, by its kind and its handlers [items-1].
+        let mut item_runs: Vec<item_kinds::ItemRun<'_>> = Vec::new();
+        for (ci, c) in input.components.iter().enumerate() {
+            if !c.is_item() || c.handlers.is_empty() {
+                continue;
+            }
+            let mut run = item_kinds::ItemRun {
+                component: ci,
+                kind: format!("{}:{}", input.key_ns, decls::snake(&c.name)),
+                equipped: None,
+                unequipped: None,
+                load: None,
+            };
+            for (hi, h) in c.handlers.iter().enumerate() {
+                let Some(label) = labels.get(&(ci, BodyRef::Handler(hi))) else {
+                    continue;
+                };
+                let slot = match h.event.as_str() {
+                    "equipped" => &mut run.equipped,
+                    "unequipped" => &mut run.unequipped,
+                    "load" => &mut run.load,
+                    _ => continue,
+                };
+                *slot = Some((h, *label));
+            }
+            item_runs.push(run);
+        }
+        if !item_runs.is_empty() {
+            if !self.resolved.item_scopes {
+                return Err("this engine runs no item's code: its contract lacks item scopes (`features.item_scopes`)".into());
+            }
+            for run in &item_runs {
+                let f = glue.item_dispatch_fn(
+                    &mut m,
+                    run,
+                    &frames,
+                    input.prelude,
+                    &self.resolved.asset_registries,
+                )?;
+                m.functions.push(f);
+            }
+        }
+        if !dispatches.is_empty()
+            || !requests.is_empty()
+            || !closes.is_empty()
+            || !item_runs.is_empty()
+        {
             for d in &dispatches {
                 let f = glue.dispatch(&mut m, d, &frames)?;
                 m.functions.push(f);
@@ -2620,7 +2809,8 @@ impl Backend {
                 let fp = glue.find_player_fn(&mut m)?;
                 m.functions.push(fp);
             }
-            let sys = glue.entity_system(&mut m, &dispatches, &requests, &closes, &frames)?;
+            let sys =
+                glue.entity_system(&mut m, &dispatches, &requests, &closes, &frames, &item_runs)?;
             // A world's screen closing is heard on the world's carrier.
             if calls(&sys.body, world::WORLD_CARRIER) && m.function(world::WORLD_CARRIER).is_none()
             {
@@ -2751,6 +2941,22 @@ impl Backend {
                 }
             }
             scope.entity.sort();
+            // Item scopes: the equip events of each item's stacks, whoever holds
+            // them, by its base component's key [items-1].
+            for run in &item_runs {
+                let c = &input.components[run.component];
+                let mut kinds = 0u64;
+                if run.equipped.is_some() || run.load.is_some() {
+                    kinds |= 1 << self.resolved.equipped_bit;
+                }
+                if run.unequipped.is_some() {
+                    kinds |= 1 << self.resolved.unequipped_bit;
+                }
+                entity_kinds |= kinds;
+                scope
+                    .items
+                    .push((item_kinds::item_parts(c)[0].key(input.key_ns), kinds));
+            }
             handlers.push(HandlerDecl {
                 system: SYSTEM_ENTITY.into(),
                 entity_kinds,
@@ -2824,6 +3030,24 @@ impl Backend {
                     .collect();
             }
         }
+        // `me.<item>` in client code: the item's synced vars as the local player's
+        // machine shows them [items-1, R12.3].
+        for (ci, c) in input.components.iter().enumerate() {
+            let name = patina_ir::lower::held_item_name(ci);
+            if c.is_item()
+                && m.function(&name).is_none()
+                && m.functions.iter().any(|f| calls(&f.body, &name))
+            {
+                let f = glue.held_item_fn(
+                    &mut m,
+                    ci,
+                    &frames,
+                    input.prelude,
+                    &self.resolved.asset_registries,
+                )?;
+                m.functions.push(f);
+            }
+        }
         // A match on what an entity is asks whether it is a player's body.
         if m.function(patina_ir::PLAYER_OF).is_none()
             && m.functions
@@ -2850,7 +3074,7 @@ impl Backend {
             .iter()
             .flat_map(|u| {
                 let id = upgrade::function_id(input.mod_id, &u.sig.name);
-                parts(u.sig)
+                upgrade::upgrade_parts(u.sig)
                     .into_iter()
                     .filter(|p| !p.settings)
                     .map(move |p| (p.local_id, id))
@@ -2878,9 +3102,16 @@ impl Backend {
         // hears }`. The handler then runs as any event's does, a tick later, in
         // the handler system; on the presser's machine the relay does nothing.
         let mut relays: Vec<(usize, usize, patina_sema::items::HandlerSig)> = Vec::new();
+        // An item's plain press runs in its reaction instead, for the stack it names
+        // (below) [items-1, R8].
+        let mut item_presses: Vec<(usize, usize)> = Vec::new();
         for (ci, c) in input.components.iter().enumerate() {
             for (hi, h) in c.handlers.iter().enumerate() {
                 if !self.server_press(c, h) || !labels.contains_key(&(ci, BodyRef::Handler(hi))) {
+                    continue;
+                }
+                if c.is_item() {
+                    item_presses.push((ci, hi));
                     continue;
                 }
                 let mut sig = h.clone();
@@ -2988,6 +3219,25 @@ impl Backend {
                 sig,
                 // It reads and changes nothing of the body's.
                 reach: Vec::new(),
+                item_defaults: Vec::new(),
+                server_only: false,
+            });
+        }
+        for &(ci, hi) in &item_presses {
+            let c = &input.components[ci];
+            preds.push(predicted::Handler {
+                component: ci,
+                index: hi,
+                comp: c,
+                sig: &c.handlers[hi],
+                reach: Vec::new(),
+                item_defaults: item_kinds::item_defaults(
+                    c,
+                    input.prelude,
+                    &self.resolved.asset_registries,
+                    self.text_form(input.key_ns).as_ref(),
+                )?,
+                server_only: true,
             });
         }
         for (ci, c) in input.components.iter().enumerate() {
@@ -3005,7 +3255,23 @@ impl Backend {
                         index: hi,
                         comp: c,
                         sig: h,
-                        reach: reach(input.components, ci),
+                        // An item's frame comes from its stack, not the body.
+                        reach: if c.is_item() {
+                            Vec::new()
+                        } else {
+                            reach(input.components, ci)
+                        },
+                        item_defaults: if c.is_item() {
+                            item_kinds::item_defaults(
+                                c,
+                                input.prelude,
+                                &self.resolved.asset_registries,
+                                self.text_form(input.key_ns).as_ref(),
+                            )?
+                        } else {
+                            Vec::new()
+                        },
+                        server_only: false,
                     });
                 }
             }
@@ -3063,6 +3329,25 @@ impl Backend {
             // base part then says the handler applies, on the server, where it
             // does all it does.
             let relay = p.sig.qualified.ends_with("#relay");
+            if p.comp.is_item() {
+                if !self.resolved.item_predicted {
+                    return Err(format!(
+                        "this engine runs no predicted item handler (`{}`): its contract lacks `features.item_predicted`",
+                        p.comp.name
+                    ));
+                }
+                pred_decls.push(decls::PredictedDecl {
+                    function: id,
+                    target: format!("{}:{}", input.key_ns, decls::snake(&p.comp.name)),
+                    release: Some(p.sig.event_id) == self.resolved.release_event,
+                    motion_ended: false,
+                    action: p.sig.action.clone().unwrap_or_default(),
+                    writes: Vec::new(),
+                    name: p.sig.display_name(&p.comp.name),
+                    item: true,
+                });
+                continue;
+            }
             let target = synced(p.comp)
                 .first()
                 .cloned()
@@ -3082,6 +3367,7 @@ impl Backend {
                 action: p.sig.action.clone().unwrap_or_default(),
                 writes,
                 name: p.sig.display_name(&p.comp.name),
+                item: false,
             });
         }
         // A `pub` component whose `pub fn` predicted code in another mod may call (K3)
@@ -3188,6 +3474,9 @@ impl Backend {
         // ([`xcalls::FAILED_BIT`]) [crossmod-1].
         let mut failing_entries: std::collections::BTreeSet<String> = Default::default();
         let mut block_offer_entries: Vec<(u64, String)> = Vec::new();
+        // An item's offers run on a stack, through `plugin-item-calls` [items-1,
+        // R12.5].
+        let mut item_offer_entries: Vec<(u64, String)> = Vec::new();
         let mut offer_decls: Vec<decls::OfferDecl> = Vec::new();
         let part_id =
             |c: &ComponentSig| type_id(&format!("{}:{}", input.key_ns, decls::snake(&c.name)));
@@ -3227,6 +3516,15 @@ impl Backend {
                     .map_or(module, String::as_str);
                 return Ok(xcalls::component_type(ns, &dep.name));
             }
+            // An item's are under its item component's offer id: `<key>#item`
+            // [items-1, R12.5].
+            if c.is_item() {
+                return Ok(type_id(&format!(
+                    "{}:{}#item",
+                    input.key_ns,
+                    decls::snake(&c.name)
+                )));
+            }
             if !c.is_block() {
                 return Ok(part_id(c));
             }
@@ -3234,11 +3532,9 @@ impl Backend {
             let def = def.ok_or_else(|| format!("the block `{}` has no definition", c.name))?;
             Ok(blocks::block_offer_id(&def.key))
         };
-        for c in input
-            .components
-            .iter()
-            .filter(|c| c.is_component() || c.is_block() || patina_sema::items::is_glue(c))
-        {
+        for c in input.components.iter().filter(|c| {
+            c.is_component() || c.is_block() || c.is_item() || patina_sema::items::is_glue(c)
+        }) {
             for &(t, _) in &c.offers {
                 if offers::crosses(input.prelude, t) {
                     trait_decls.push(decls::TraitDecl {
@@ -3270,6 +3566,26 @@ impl Backend {
                 let f = glue.block_offer_entry(&mut m, o, input.prelude, &frames)?;
                 block_offer_entries.push((id, f.name.clone()));
                 f
+            } else if o.comp.is_item() {
+                // An item's: called on one of its stacks, through its own export
+                // [items-1, R12.5].
+                if !self.resolved.item_offers {
+                    return Err(format!(
+                        "this engine calls no trait on an item's stacks (`{}`): its contract lacks `features.item_offers`",
+                        o.comp.name
+                    ));
+                }
+                let kind = format!("{}:{}", input.key_ns, decls::snake(&o.comp.name));
+                let defaults = item_kinds::item_defaults(
+                    o.comp,
+                    input.prelude,
+                    &self.resolved.asset_registries,
+                    self.text_form(input.key_ns).as_ref(),
+                )?;
+                let f =
+                    glue.item_offer_entry(&mut m, o, input.prelude, &frames, &kind, &defaults)?;
+                item_offer_entries.push((id, f.name.clone()));
+                f
             } else if patina_sema::items::is_glue(o.comp) {
                 let f = glue.glue_offer_entry(&mut m, o, input.prelude)?;
                 offer_entries.push((id, f.name.clone()));
@@ -3280,7 +3596,7 @@ impl Backend {
                 f
             };
             // One that can fail answers its failure marked [crossmod-1].
-            if tf.fails.is_some() && !o.comp.is_block() {
+            if tf.fails.is_some() && !o.comp.is_block() && !o.comp.is_item() {
                 failing_entries.insert(f.name.clone());
             }
             m.functions.push(f);
@@ -3293,6 +3609,9 @@ impl Backend {
                 // it does to the dependency's component goes through the host, under
                 // that mod's own declarations [crossmod-1 G].
                 _ if patina_sema::items::is_glue(o.comp) => (Vec::new(), Vec::new()),
+                // An item's state is its stack's, through `amounts`: nothing of an
+                // entity's [items-1, R12.5].
+                _ if o.comp.is_item() => (Vec::new(), Vec::new()),
                 Some(a) if !a.reaches && !a.everything => {
                     let touch = frames::Touch::of(&frames, a);
                     let (mut reads, mut writes) = (Vec::new(), Vec::new());
@@ -3846,9 +4165,10 @@ impl Backend {
         for f in glue.loads_asked_for(&mut m, &frames)? {
             m.functions.push(f);
         }
-        // A mod whose block types offer exports `plugin-block-calls`, in a world that
-        // has `plugin-calls` too.
-        let block_calls = !block_offer_entries.is_empty();
+        // A mod whose block types or items offer exports `plugin-block-calls` and
+        // `plugin-item-calls`, in a world that has `plugin-calls` too.
+        let item_calls = !item_offer_entries.is_empty();
+        let block_calls = !block_offer_entries.is_empty() || item_calls;
         let engine_calls = !ups.is_empty()
             || !preds.is_empty()
             || !motion_entries.is_empty()
@@ -3868,6 +4188,9 @@ impl Backend {
         }
         if block_calls {
             glue.block_calls_export(&mut m, &block_offer_entries)?;
+            if item_calls {
+                glue.item_calls_export(&mut m, &item_offer_entries)?;
+            }
         }
         // A failure said in pieces joins them here.
         if calling::calls(&m, glue_ext::FAIL_REFUSED) {
@@ -4104,12 +4427,14 @@ impl Backend {
                 plain: self.world,
                 calls: self.world_calls,
                 block_calls: self.world_block_calls,
+                item_calls: self.world_item_calls,
             },
             (true, false) => self.without_systems,
             (false, true) => self.brushes,
             (true, true) => self.brushes_without_systems,
         };
         let world = match (block_calls, engine_calls) {
+            (true, _) if item_calls => worlds.item_calls,
             (true, _) => worlds.block_calls,
             (false, true) => worlds.calls,
             (false, false) => worlds.plain,
@@ -4136,6 +4461,25 @@ impl Backend {
                 fuel: Some(brushes::FUEL),
             }]
         };
+        // Each item's state, declared as the mod's item components, and its kind's
+        // patch that carries them [items-1].
+        let mut item_files = Vec::new();
+        for c in input.components.iter().filter(|c| c.is_item()) {
+            let version_of = |part: &Part| {
+                (
+                    u32::from((input.persist)(&part.local_id).max(1)),
+                    input.drafts.contains(&part.local_id),
+                )
+            };
+            item_files.push(item_kinds::component_file(
+                input.key_ns,
+                c,
+                input.prelude,
+                &self.resolved.asset_registries,
+                &version_of,
+            )?);
+            item_files.push(item_kinds::kind_patch(input.key_ns, c));
+        }
         Ok(Linked {
             replicated_parts,
             extends,
@@ -4157,6 +4501,7 @@ impl Backend {
                 input.components,
                 input.persist,
             ))
+            .chain(item_files)
             .chain(self.catalog(input))
             .collect(),
             component,

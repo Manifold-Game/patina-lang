@@ -247,6 +247,10 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.start_motion_until_released` | `entity.motion.start(m, until: .released(@action))` [P4]. |
 | `Events.take`, `handled`, `handled_parts` | Every declared handler's events; a block's timer and catch-up cells, each run alone [D06]. |
 | `Inventory.of`, `layout`, `room_for` | `inventory.has`, `count`, `take(slot)`, `has_room_for` [A6]. |
+| `Item.read_state`, `write_state` | An item's vars (`item Lantern { var fuel = … }`): read from the run's stack when it starts, each changed part written back when it ends [O6; items-1]. |
+| `Item.active_with`, `state_of` | The run's item found among its holder's active items: an item task's by its lasting identity, a predicted handler's by the call's ordinal; a predicted handler's synced vars read as the player's machine shows them [O6; items-1]. |
+| `Item.call_on` | `item.Trait?.f(…)` in an item's code: a trait's function on the run's own stack, through the one item component of its kind that offers it; nothing when none does [items-1, R12.5]. |
+| `Client.held_items`, `held_state` | `me.Wand` in client code: the local player's first active wand and its synced vars, as their machine shows them [items-1, R12.3]. |
 | `Player.realm` | `player.realm` [O8; rung 13]. |
 | `Player.receive` | `player.receive(stack)`. |
 | `Reaction.server_begin`, `server_end` | `server { }` in predicted code [P2]. |
@@ -269,6 +273,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 |---|---|
 | `Block.event`, `timer_runs`, `catch_ups`, `script_event` | A block's `on use`, `placed`, `broken`, `neighbour_changed`, `on every`, `on catch_up` and its own events, in their whole-id shapes [B3, B4, B5]. |
 | `Entity.motion_ended` | `predicted on entity.motion.ended(why:)`, a predicted handler's trigger [P4]. |
+| `Entity.equipped`, `unequipped` | An item's `on equipped`, `on unequipped` and `on load`: the bits of its item scope, whose records are `EntityEvent::ItemActive` [O6; items-1]. |
 | `Entity.request`, `Screen.request` | A component's `request` handler, from client code or a screen [A7]. |
 | `Entity.script_event`, `script_event_summed` | `on <event>` for an event a component emits [T7]. |
 | `Entity.synced` | A client component's handler of a `sync` event [C9]. |
@@ -293,6 +298,8 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.all`, `count`, `nearby` | left out | Finding is one `entity.offering` question: `world.all`, `entity.nearby(Component)`. |
 | `Entity.spawn` | left out | A spawned entity is made `SpawnAs` with reserved ids, so a script can keep it. |
 | `Events.log` | left out | `print` goes to `Diagnostics.log`. |
+| `Item.call_on_waiting` | left out | A trait's function on a stack that may wait: `item.Trait?.f()` gives nothing and doesn't wait (P0908), and an item's handler doesn't wait (P0882). |
+| `Item.offering_on` | left out | Which item component of a stack's kind offers a trait's function: `item.Trait?.f()` calls it and does nothing when none does, so nothing asks first; no stack is kept as a thing. |
 | `Reaction.cooldown_ready`, `start_cooldown` | left out | The `_of` forms, which name the entity. |
 | `Brain.hold_look` | left out | `entity.look_at` turns a creature's head; a task's look is let go when the task ends (dec:1121-1123). A look held past every task is the brain's data, not a script's (creatures-1). |
 | `Brain.pause_path` | left out | A script follows a path through `mover`. A brain's own path is the brain's: a script changes what it wants (a memory, a style), never pauses it (dec:1148-1149; creatures-1). |
@@ -305,7 +312,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.remove_effect` | waits | Ending an effect early: no form is decided (base-lib-1's spec 3.2: no `remove`); the engine's member since bulk-14 (base-lib-1's ask E9). |
 | `Entity.stat` | waits | An entity's final value of one stat (a `stat` asset), a resource stat's current value; server code only (predicted code reads one in `server { }`). In the engine since bulk-14 (base-lib-3's ask E10), not bound yet: base-vitals' `Health` reads its current value through it (base-lib-4). |
 | `Entity.call_each` | waits | One call of a trait's function onto each of a list of things (the batch call, `specs/trait-calls.md` B1): decided by the owner 2026-11-15, to build when a rung needs it; in the engine since bulk-16 (crossmod-1's ask E4); not bound yet. |
-| `Item.active_with`, `read_state`, `state_of`, `write_state` | waits | Item behaviour's state on a stack (O6, items-1's engine asks), in the engine since bulk-16; the compiler's half is items-1's. |
 | `Player.allied` | left out | Which teams are allied is the team kinds' data; no decision asks it of a script. PROVISIONAL, reach-1. |
 | `Player.teams` | left out | Every team of any kind: no decision asks it. `player.teams(Party)` (M6) is `Player.teams_of_kind`, bound (client-team). |
 | `World.info`, `send_entity`, `send_player`, `open`, `reopen`, `close`, `of_kind` | waits | Worlds opened at runtime and reached through `experience.worlds(kind)` (O8, dec:109-113): experience components aren't built. |
@@ -324,7 +330,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.block_hit` | left out | No decision hears a hit stopping on a block. PROVISIONAL, reach-1. |
 | `Entity.hit_region` | waits | Which region of a body a hit struck: the base library's `Health` (criterion 3) once it tells hits apart. `Entity.died`, `damaged` and `healed` are bound as the `Vitals` host part's events (base-lib-2), which `Health` re-raises (`on health.died(by:)`, dec:146-150); a plain `on died` is no event (T7). |
 | `Entity.despawned` | left out | A despawned entity drops out of every list and var on its own (dec:701-702); no decision has a component hear its own end. PROVISIONAL, reach-1. |
-| `Entity.equipped`, `unequipped` | waits | Item behaviour (O6, dec:1990-1993). |
 | `Entity.lod_changed` | waits | A creature's components get `on catch_up` on waking (H7, dec:1203-1205; B5). |
 | `Entity.spawned` | left out | No decided form hears it: the examples that wrote `on spawned` are rejected (T5, T7), and a component starts from its vars' values. PROVISIONAL, reach-1. |
 | `Team.created`, `disbanded` | left out | A team is made and ended by its own kind's code (M6, dec:387), which knows; no decision hears it elsewhere. PROVISIONAL, reach-1. |

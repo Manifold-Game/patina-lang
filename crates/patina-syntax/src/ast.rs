@@ -27,6 +27,7 @@ macro_rules! view {
 view!(SourceFile, SourceFile);
 view!(Component, Component);
 view!(BlockItem, BlockItem);
+view!(ItemItem, ItemItem);
 view!(BrushItem, BrushItem);
 view!(GizmoItem, GizmoItem);
 view!(RangeType, RangeType);
@@ -126,6 +127,10 @@ impl<'a> SourceFile<'a> {
     /// `block Nightbloom { … }` [B1].
     pub fn blocks(self) -> impl Iterator<Item = BlockItem<'a>> {
         self.0.nodes().filter_map(BlockItem::cast)
+    }
+    /// `item Lantern { … }` [O6; items-1].
+    pub fn item_kinds(self) -> impl Iterator<Item = ItemItem<'a>> {
+        self.0.nodes().filter_map(ItemItem::cast)
     }
     /// `brush ScatterTrees { … }` [E1].
     pub fn brushes(self) -> impl Iterator<Item = BrushItem<'a>> {
@@ -783,6 +788,31 @@ impl<'a> BlockItem<'a> {
     }
 }
 
+impl<'a> ItemItem<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    /// The `item` word, where what is said of the item as a whole points.
+    pub fn keyword(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("item")
+    }
+    /// A word written before `item` (`pub`, `client`), which an item can't take.
+    pub fn modifier(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .tokens()
+            .take_while(|t| t.text != "item")
+            .find(|t| t.kind == K::Ident)
+    }
+    /// `Carried` and the traits it offers.
+    pub fn traits(self) -> Vec<&'a SyntaxToken> {
+        trait_names(self.0)
+    }
+    /// Its members, read as a component's: the checker says which an item may have.
+    pub fn members(self) -> impl Iterator<Item = Member<'a>> {
+        members_of(self.0)
+    }
+}
+
 impl<'a> BrushItem<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
@@ -884,6 +914,16 @@ impl<'a> VarMember<'a> {
     }
     pub fn init(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
+    }
+    /// Its merge rule: `mean` of `merge .mean` [items-1, R2].
+    pub fn merge_rule(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .node(K::MergeClause)
+            .and_then(|m| m.nodes().find_map(|n| n.token_kind(K::Ident)))
+    }
+    /// The whole `merge .mean` clause, where its diagnostics point.
+    pub fn merge_clause(self) -> Option<TextRange> {
+        self.0.node(K::MergeClause).map(|m| m.range)
     }
     /// Its old names, newest first: `was items_on_belt` [O5].
     pub fn was(self) -> Vec<&'a SyntaxToken> {

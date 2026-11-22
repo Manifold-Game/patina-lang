@@ -316,6 +316,126 @@ block Glowcap {
 }
 ```
 
+## Items
+
+`item Lantern { … }` is behaviour for the mod's item kind of that name in snake case
+(`game:lantern`), as `block` is for a block type. One script serves every stack of the
+kind, and runs only while a stack is active: in an equipment slot its kind lists (both
+hands by default; the main hand is the selected hotbar slot), or anywhere in its
+holder's inventory with `Carried`. In a chest a stack is an inert value.
+
+```patina
+item Lantern: Carried {
+    let burn_rate = 1.0
+    sync var fuel = 100.0 merge .mean
+    var lightings = 0
+
+    on equipped(slot: Slot) {
+        lightings += 1
+        if item.count > 1 {
+            fuel -= burn_rate
+        }
+    }
+    on unequipped {
+        fuel -= 0.5
+    }
+    on load(slot: Slot) {
+        lightings += 1
+    }
+}
+```
+
+- `item` is the stack the run is about (`item.kind`, `item.count`, `item.slot`) and
+  `holder` the entity holding it. An item is no entity: `entity` is an error (P0465).
+- Its `let`s are its kind's settings, valued in the kind's `settings: { … }`.
+- Its vars are per stack. A `var` is the server's, a `sync var` every viewer's, a
+  `sync(owner) var` the holder's alone. They save with the stack and travel with it
+  through chests and trades.
+- Stacks of one kind still merge, by the kind and their other data. Each var says what
+  a merged stack holds: `.keep` (the default: the stack merged into keeps its value),
+  `.mean`, `.min` or `.max` for a number, or `.equal`, which keeps stacks with different
+  values apart (a `sync var` only). A split gives both halves the same vars.
+- It hears `on equipped(slot:)` and `on unequipped` when its stack becomes active and
+  stops, and `on load(slot:)` when its holder comes into the world holding it. A
+  logout runs nothing, and its vars are still there at the next load.
+- What a var can hold: numbers, quantities, text, enums, places, assets, records and
+  lists of them (P0877).
+- A function it `start`s may wait: the task belongs to the item and is cancelled when
+  the item stops being active, so its `defer` runs (its vars are gone by then). Its
+  handlers don't wait in their own code (P0882).
+- `predicted on press(@…)` and `on release` run for each of the presser's active items
+  carrying it, on both machines. They read and change its synced vars as the player's
+  machine shows them: the player sees a change at once, and the server's answer keeps
+  it or takes it back. Its plain vars are read and changed only inside `server { }`.
+  A plain `on press` is server code: it runs on the server, in the press's own
+  reaction, for that stack.
+- It offers traits as a component does (`item Lamp: Carried, Glowing { … }`). Another
+  mod's call runs the function on one stack, as `item`, inside the caller's run: it
+  reads and changes that stack's vars. Inside an item's code, `item.Glowing?.glow()`
+  calls `glow` on the item's own stack through whichever other item on its kind offers
+  `Glowing`, and does nothing when none does. Two items on one kind can't offer the
+  same function: the later mod is refused when the mods load.
+- `item.cooldown_ready("zap")` and `item.start_cooldown("zap", for: 2s)` are a reaction
+  cooldown on the holder for this item alone: two stacks of one kind and the same data
+  share it, and two Unique items never do. In predicted code the presser sees it at
+  once.
+
+```patina
+item Candle: Carried {
+    sync var wax = 10.0
+    var burnt = 0
+
+    on equipped(slot: Slot) {
+        start burn()
+    }
+    fn burn() {
+        defer { world.tell("The candle went out.") }
+        while wax > 0.0 {
+            wait 1s
+            burnt += 1
+            wax -= 0.1
+        }
+    }
+    predicted on press(@game:cast) {
+        if wax > 1.0 && item.cooldown_ready("flare") {
+            item.start_cooldown("flare", for: 3s)
+            wax -= 1.0
+        }
+    }
+}
+```
+
+The build writes the item's state as the mod's item components
+(`data/item_components/lantern.ron`) and the patch that lists them on its kind
+(`data/items/lantern.update.ron`). The kind's own file is the mod's, as a block's
+definition is.
+
+An item's `upgrade(old)` runs as a component's does: once for each part of a stack saved
+by an older release, when the stack loads. A development build's vars carry over by name
+and never run it.
+
+Client code reads what the player at its machine holds: `me.Wand` is their first active
+wand, or `none`, with its `sync var`s as fields, as their machine shows them (P0883 outside
+client code; a plain `var` never reaches it, P0884).
+
+```patina
+item Wand: Carried {
+    sync var charges = 3
+}
+
+client component WandHud {
+    on frame {
+        if entity != me { return }
+        if let w = me.Wand {
+            draw.text("{w.charges} charges", at: camera.position + 2m * camera.forward, colour: .yellow)
+        }
+    }
+}
+```
+
+**Not built yet:** `on every` on an item (P0872: start a task in `on equipped`) and traits
+offered by items.
+
 ## Things that can't be copied
 
 An `ItemStack` and a conserved amount are **unique**: they can't be copied, only handed

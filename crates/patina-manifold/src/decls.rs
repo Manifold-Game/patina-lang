@@ -193,6 +193,16 @@ fn asset_registry<'r>(
     registries.get(kind)
 }
 
+/// The registry an asset type `ty` resolves in, if it is one (items-1: an item
+/// var's field type).
+pub fn asset_registry_of<'r>(
+    ty: Ty,
+    prelude: &HostPrelude,
+    registries: &'r BTreeMap<String, String>,
+) -> Option<&'r String> {
+    asset_registry(ty, prelude, registries)
+}
+
 /// An asset key as its registry spells it: Patina names a tag `ns:tag/a/b`, the
 /// host's tag registry `ns:a.b`.
 pub fn host_key(registry: &str, key: &str) -> String {
@@ -766,6 +776,10 @@ pub struct HandlerScope {
     /// component's logical name and the kinds' bits (the engine's `u64`). Every kind
     /// the system declares must be in one of these, or the engine never delivers it.
     pub entity: Vec<(String, u64)>,
+    /// Item scopes (`ScriptDecls.item_scopes`, items-1): each item component's full
+    /// key and the equip kinds' bits; the system hears the activity of the stacks
+    /// of kinds carrying it, whoever holds them.
+    pub items: Vec<(String, u64)>,
 }
 
 /// A part's renamed enum cases, as the engine's `variants_were` rows: the place of
@@ -1223,6 +1237,9 @@ pub struct PredictedDecl {
     pub writes: Vec<String>,
     /// `FrostStaff.on press(@game:cast)`.
     pub name: String,
+    /// An item's handler: `target` is its item component's key, and the handler
+    /// runs for each of the presser's active items carrying it [items-1, I-E5].
+    pub item: bool,
 }
 
 /// The data files declaring the mod's amount types (`data/amount_kinds/coins.ron`
@@ -1322,6 +1339,7 @@ fn script_fields(
     mut fields: Vec<(&'static str, Value)>,
     scopes: Option<Value>,
     timers: Option<(Value, Value)>,
+    item_scopes: Option<Value>,
 ) -> Vec<(&'static str, Value)> {
     if let Some(scopes) = scopes {
         fields.push(("handler_scopes", scopes));
@@ -1329,6 +1347,9 @@ fn script_fields(
     if let Some((timers, system)) = timers {
         fields.push(("entity_timers", timers));
         fields.push(("timer_system", system));
+    }
+    if let Some(items) = item_scopes {
+        fields.push(("item_scopes", items));
     }
     fields
 }
@@ -1648,6 +1669,33 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 ]))
             }))
         });
+    // Its item scopes (declarations v16, added in place; items-1): an engine with
+    // the field is always told, a mod with no item too.
+    let has_item_scopes = bundle
+        .schemas
+        .fields("ScriptDecls")
+        .is_ok_and(|fields| fields.iter().any(|f| f.name == "item_scopes"));
+    let item_scopes: Option<Value> = has_item_scopes.then(|| {
+        Value::list(input.handlers.iter().flat_map(|h| {
+            h.scope.iter().flat_map(move |scope| {
+                scope.items.iter().map(move |(component, kinds)| {
+                    Value::record([
+                        ("system", Value::str(h.system.clone())),
+                        ("component", Value::str(component.clone())),
+                        ("kinds", Value::Uint(*kinds)),
+                    ])
+                })
+            })
+        }))
+    });
+    if !has_item_scopes
+        && input
+            .handlers
+            .iter()
+            .any(|h| h.scope.as_ref().is_some_and(|s| !s.items.is_empty()))
+    {
+        return Err("this engine runs no item's code (no `ScriptDecls.item_scopes`)".into());
+    }
     // The mod's timers and the system that runs them (declarations v15, added in
     // place): an engine with the fields is always told, a mod with no timer too.
     let has_timers = bundle
@@ -1757,23 +1805,55 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ),
                     (
                         "kind_settings",
-                        Value::list(input.block_kinds.iter().map(|(key, ci)| {
-                            let c = &input.components[*ci];
-                            Value::record([
-                                ("registry", Value::str("manifold:block")),
-                                ("kind", Value::str(key.clone())),
-                                (
-                                    "settings",
-                                    Value::list(c.settings.iter().enumerate().map(|(i, s)| {
-                                        Value::record([
-                                            ("name", Value::str(s.name.clone())),
-                                            ("meta", setting_meta(c, i, input)),
-                                            ("value", Value::str(crate::blocks::ron_text(&s.init))),
-                                        ])
-                                    })),
-                                ),
-                            ])
-                        })),
+                        Value::list(
+                            input
+                                .block_kinds
+                                .iter()
+                                .map(|(key, ci)| (key.clone(), *ci, "manifold:block"))
+                                .chain(
+                                    // An item's settings are its kind's [O6; items-1].
+                                    input
+                                        .components
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|(_, c)| c.is_item() && !c.settings.is_empty())
+                                        .map(|(ci, c)| {
+                                            (
+                                                format!(
+                                                    "{}:{}",
+                                                    input.prelude.key_ns(input.mod_id),
+                                                    snake(&c.name)
+                                                ),
+                                                ci,
+                                                "manifold:item-kind",
+                                            )
+                                        }),
+                                )
+                                .map(|(key, ci, registry)| {
+                                    let c = &input.components[ci];
+                                    Value::record([
+                                        ("registry", Value::str(registry)),
+                                        ("kind", Value::str(key.clone())),
+                                        (
+                                            "settings",
+                                            Value::list(c.settings.iter().enumerate().map(
+                                                |(i, s)| {
+                                                    Value::record([
+                                                        ("name", Value::str(s.name.clone())),
+                                                        ("meta", setting_meta(c, i, input)),
+                                                        (
+                                                            "value",
+                                                            Value::str(crate::blocks::ron_text(
+                                                                &s.init,
+                                                            )),
+                                                        ),
+                                                    ])
+                                                },
+                                            )),
+                                        ),
+                                    ])
+                                }),
+                        ),
                     ),
                     (
                         "block_catch_ups",
@@ -1875,7 +1955,10 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                                 ("function", Value::Uint(p.function)),
                                 (
                                     "target",
-                                    Value::variant("Component", Value::str(p.target.clone())),
+                                    Value::variant(
+                                        if p.item { "Item" } else { "Component" },
+                                        Value::str(p.target.clone()),
+                                    ),
                                 ),
                                 (
                                     "trigger",
@@ -1899,6 +1982,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 ],
                 scopes,
                 timers,
+                item_scopes,
             ))),
         ),
         (

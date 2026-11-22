@@ -117,6 +117,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         old_ok: false,
         predicted: false,
         in_server: false,
+        handler_fn: false,
         let_bound: Vec::new(),
         stmt_node: TextRange::default(),
         list_loops: Vec::new(),
@@ -210,6 +211,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         BodySyntax::HandlerFn(i, h) => {
             let sig = &comp.fns[i];
             c.kind = BodyKind::Fn;
+            c.handler_fn = true;
             (
                 &sig.params,
                 h.body(),
@@ -476,6 +478,8 @@ struct Cx<'a> {
     let_bound: Vec<LocalId>,
     /// Inside `server { }`.
     in_server: bool,
+    /// A handler whose code waits, checked as the function it runs as [M2].
+    handler_fn: bool,
     /// The statement being checked, its line end and `;` included.
     stmt_node: TextRange,
     /// The loops over a list (`for x in world.all(…)`) or a map (`for k, v in
@@ -798,6 +802,8 @@ enum MemberOf {
     Remote(u16),
     /// A component of the mod on an entity: `player.CoinPurse`.
     EntityComponent(u16),
+    /// An item of the mod the local player holds, in client code: `me.Wand`.
+    HeldItem(u16),
     /// An amount's op.
     Amount,
     /// An enum value's `.name`.
@@ -5515,6 +5521,38 @@ impl Cx<'_> {
                 range,
             };
         }
+        // `item` is the stack an item's code runs for [O6; items-1]: anywhere else it
+        // is a name like any other.
+        if t.text == "item"
+            && !self.component.is_item()
+            && self.lookup("item").is_none()
+            && !self.component.vars.iter().any(|v| v.name == "item")
+            && !self.component.settings.iter().any(|v| v.name == "item")
+            && !self.component.needs.iter().any(|v| v.name == "item")
+        {
+            self.unknown_name(t);
+            return error_expr(range);
+        }
+        // An item's code runs for a stack its holder holds: `holder` is the holder,
+        // `item` the stack; the stack is no entity [items-1].
+        if t.text == "entity" && self.component.is_item() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0465",
+                    t.range,
+                    "an item is not an entity: `holder` is who holds it, and `item` the stack",
+                )
+                .fix("change it to `holder`", t.range, "holder")
+            }));
+            return error_expr(range);
+        }
+        if t.text == "holder" && self.component.is_item() {
+            return Expr {
+                kind: ExprKind::SelfEntity,
+                ty: Ty::Entity,
+                range,
+            };
+        }
         if (t.text == "entity" || t.text == "holder") && self.component.is_block() {
             let name = self.holder_name();
             self.report(diag(|| {
@@ -5718,6 +5756,7 @@ impl Cx<'_> {
             MemberOf::VecCall => self.vec_call(receiver, n, call.unwrap_or_default(), range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
             MemberOf::EntityComponent(ci) => remote_of(receiver, ci, range),
+            MemberOf::HeldItem(ci) => self.held_item_expr(ci, range),
             MemberOf::Amount => self.amount_op(receiver, n, call, range, how),
             MemberOf::EnumName => enum_name_of(receiver, range),
             MemberOf::Query => self.query(n, call.unwrap_or(&[]), range),
@@ -6948,8 +6987,72 @@ impl Cx<'_> {
         (has && self.cx.prelude.member(receiver.ty, &n.text).is_none()).then_some(ci as u16)
     }
 
+    /// `me.Wand`'s expression [items-1, R12.3]. Out of line: the member dispatch is
+    /// on the stack at every level of a nested call (review_depth).
+    #[inline(never)]
+    fn held_item_expr(&self, ci: u16, range: TextRange) -> Expr {
+        Expr {
+            kind: ExprKind::HeldItem(ci),
+            ty: Ty::opt(held_view(&self.cx.components[ci as usize])),
+            range,
+        }
+    }
+
     /// The mod's component named `name` (its own or a dependency's): never a
     /// struct's or an `extend`'s functions, whose holders carry their type's name.
+    /// `me.Item` (`receiver.Item` for item `ci`): the item's synced vars as the local
+    /// player's machine shows them, which only client code reads, on `me` alone
+    /// (P0883) [items-1, R12.3].
+    #[inline(never)]
+    fn held_member(&mut self, receiver: &Expr, ci: usize, n: &SyntaxToken) -> MemberOf {
+        let on_me = matches!(&receiver.kind, ExprKind::HostCall { binding, .. }
+            if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref()) == Some("guest:me"));
+        if self.component.client.is_some() && on_me {
+            return MemberOf::HeldItem(ci as u16);
+        }
+        let name = self.cx.components[ci].name.clone();
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0883",
+                n.range,
+                format!("`me.{name}` is client code's: the items the player at this machine holds"),
+            )
+            .help("an item's own code reads its vars; another player's items are theirs")
+        }));
+        MemberOf::Refused
+    }
+
+    /// P0884 when struct `s` is a held item's view (`me.Wand`) and `n` one of that
+    /// item's plain vars, which never leave the server.
+    #[inline(never)]
+    fn held_plain_var(
+        &mut self,
+        s: crate::ty::Interned<crate::ty::StructTy>,
+        n: &SyntaxToken,
+    ) -> Option<MemberOf> {
+        let item = self
+            .cx
+            .components
+            .iter()
+            .find(|c| c.is_item() && c.name == s.name)?;
+        let var = item
+            .vars
+            .iter()
+            .find(|v| v.name == n.text && v.audience == crate::items::Audience::Server)?;
+        let (item_name, var_name) = (item.name.clone(), var.name.clone());
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0884",
+                n.range,
+                format!(
+                    "`{var_name}` is a plain `var` of `{item_name}`: it never leaves the server"
+                ),
+            )
+            .help("make it `sync var` for the player's machine to see it")
+        }));
+        Some(MemberOf::Refused)
+    }
+
     fn component_named(&self, name: &str) -> Option<usize> {
         self.cx
             .components
@@ -7928,6 +8031,10 @@ impl Cx<'_> {
             if !called && let Some((index, ty)) = s.field(&n.text) {
                 return MemberOf::Field(index, ty);
             }
+            // A held item's plain var: the server's alone [items-1, R12.3].
+            if !called && let Some(m) = self.held_plain_var(s, n) {
+                return m;
+            }
             // Its own function, or one an `extend` adds to it.
             if let Some(ci) = self
                 .holder_of(Holder::Struct(receiver.ty), &n.text)
@@ -7956,6 +8063,17 @@ impl Cx<'_> {
         // A component on another entity: `player.CoinPurse.earn(1)`.
         if let Ty::Remote(ci) = receiver.ty {
             return MemberOf::Remote(ci);
+        }
+        // An item of the mod the local player holds: `me.Wand` [items-1, R12.3].
+        if receiver.ty == Ty::Player
+            && !called
+            && let Some(ci) = self
+                .cx
+                .components
+                .iter()
+                .position(|c| c.is_item() && c.name == n.text)
+        {
+            return self.held_member(receiver, ci, n);
         }
         // Another entity's component: `player.CoinPurse` [C2].
         if matches!(receiver.ty, Ty::Entity | Ty::Player)
@@ -10990,6 +11108,12 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
+        // `item.Glowing?.glow()` in an item's code: a trait function on the run's
+        // own stack [items-1, R12.5]. Told apart out of line: this frame is on the
+        // stack while `base` and the call are checked (review_depth).
+        if self.on_item_trait(base) {
+            return self.item_trait_call(base, name, args, range, how);
+        }
         let value = self.expr(base, None);
         let inner = match value.ty {
             Ty::Opt(t) => *t,
@@ -11039,6 +11163,78 @@ impl Cx<'_> {
             },
             ty: Ty::Unit,
             range,
+        }
+    }
+
+    /// `item.Glowing?.glow(…)`: a function trait `t` promises, called on the item
+    /// run's own stack through the one item component of its kind that offers it
+    /// (another mod's, on the same kind); nothing when none does [items-1, R12.5].
+    /// The item's own offer is its own function, called directly. Like every `?.`
+    /// call, it gives nothing; here it can't fail either (P0908).
+    #[inline(never)]
+    fn item_trait_call(
+        &mut self,
+        base: ast::Expr<'_>,
+        name: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let AK::Field {
+            base: Some(stack),
+            name: Some(tr),
+        } = base.kind()
+        else {
+            unreachable!("told apart by `on_item_trait`")
+        };
+        let Some(t) = self
+            .cx
+            .prelude
+            .traits
+            .iter()
+            .position(|x| x.name == tr.text)
+        else {
+            unreachable!("told apart by `on_item_trait`")
+        };
+        let t = t as u16;
+        if self.component.offers.iter().any(|(o, _)| *o == t) {
+            return self.component_call(self.comp_index, name, Some(args), range, how);
+        }
+        let receiver = self.receiver(stack);
+        let MemberOf::TraitFn(_, mi) = self.trait_value_member(t, name, true) else {
+            return error_expr(range);
+        };
+        let (gives, fails) = {
+            let f = &self.cx.prelude.traits[t as usize].fns[mi];
+            (f.ret, f.fails.is_some())
+        };
+        if gives != Ty::Unit || fails {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0908",
+                    name.range,
+                    "this compiler takes `?.` only to call a function that gives nothing and can't fail",
+                )
+            }));
+            return error_expr(range);
+        }
+        self.trait_call(receiver, t, mi, Some(args), range, how)
+    }
+
+    /// Whether `base` of a `?.` call is `item.<Trait>` in an item's code
+    /// ([`Self::item_trait_call`]).
+    #[inline(never)]
+    fn on_item_trait(&self, base: ast::Expr<'_>) -> bool {
+        if let AK::Field {
+            base: Some(stack),
+            name: Some(tr),
+        } = base.kind()
+        {
+            self.component.is_item()
+                && matches!(stack.kind(), AK::Name(s) if s.text == "item")
+                && self.cx.prelude.traits.iter().any(|x| x.name == tr.text)
+        } else {
+            false
         }
     }
 
@@ -13224,11 +13420,33 @@ impl Cx<'_> {
         binary_of(op, a, b, ty, range)
     }
 
+    /// P0882: an item's handler waits in its own code [items-1]. Out of line: `may_wait`
+    /// sits on the expression path, whose frames the depth tests bound.
+    #[inline(never)]
+    fn item_waits(&mut self, at: TextRange, what: &str) {
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0882",
+                at,
+                format!("{what}, and an item's handler doesn't wait in this compiler yet"),
+            )
+            .help("put the waiting part in a function and `start` it: the task belongs to the item, and ends when it stops being active")
+        }));
+    }
+
     /// Whether a wait may stand here: in a component's function (not a struct's or an
     /// extended type's), one that can't fail, or a handler's or a timer's own code,
     /// which runs as a task; never among a started call's arguments or inside `defer`
     /// [M2, A2, A4, H5, T5].
     fn may_wait(&mut self, at: TextRange, what: &str) {
+        // A task an item starts belongs to the item, and ends when the item stops
+        // being active; its handlers' own code doesn't wait yet [O6; items-1].
+        if self.component.is_item()
+            && (self.timer || self.kind == BodyKind::Handler || self.handler_fn)
+        {
+            self.item_waits(at, what);
+            return;
+        }
         // A closure computes a value and nothing else [T3]: said alone, since the
         // closure is the one thing wrong.
         if self.closure.is_some() {
@@ -14533,6 +14751,21 @@ fn thing_entity(thing: Box<Expr>, range: TextRange) -> Expr {
         ty: Ty::Entity,
         range,
     }
+}
+
+/// What client code reads of item `c` the local player holds (`me.Wand`): its synced
+/// vars, in their order, as a struct named after the item [items-1, R12.3].
+pub fn held_view(c: &crate::items::ComponentSig) -> Ty {
+    Ty::strukt(crate::ty::StructTy {
+        name: c.name.clone(),
+        fields: c
+            .vars
+            .iter()
+            .filter(|v| v.audience != crate::items::Audience::Server)
+            .map(|v| (v.name.clone(), v.ty))
+            .collect(),
+        unique: false,
+    })
 }
 
 /// Component `ci` on the entity `receiver`: `player.CoinPurse` [C2].

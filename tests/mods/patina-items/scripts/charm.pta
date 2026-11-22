@@ -1,0 +1,13 @@
+// A charm, one of a kind: it counts the times it was put on and the times its holder
+// came into the world carrying it. Both save with it.
+item Charm: Carried {
+    var worn = 0
+    var loads = 0
+
+    on equipped(slot: Slot) {
+        worn += 1
+    }
+    on load(slot: Slot) {
+        loads += 1
+    }
+}

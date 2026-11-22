@@ -275,6 +275,10 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
                 Some(b) => b.members().collect(),
                 None => continue,
             },
+            patina_sema::Holder::Item => match sf.item_kinds().find(|i| named(i.name())) {
+                Some(i) => i.members().collect(),
+                None => continue,
+            },
             // A gizmo is named for its component [E5].
             patina_sema::Holder::Gizmo => match sf.gizmos().find(|g| {
                 g.target()
