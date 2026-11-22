@@ -219,7 +219,11 @@ fn the_largest_example_is_live_within_a_second_of_a_save() {
     );
     gated("the build of a save, µs (median)", build, BUILD_US);
     gated("the reload step, µs (median)", reload, RELOAD_US);
-    gated("the watch seeing a save, µs (median)", median(seens.clone()), SEEN_US);
+    gated(
+        "the watch seeing a save, µs (median)",
+        median(seens.clone()),
+        SEEN_US,
+    );
     if BUILD_US > 0 && RELOAD_US > 0 && SEEN_US > 0 {
         let sum = gate(BUILD_US) + gate(SEEN_US) + gate(RELOAD_US);
         eprintln!("gate: the three gates: {sum} µs (under 1,000,000)");
