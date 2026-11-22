@@ -816,8 +816,9 @@ away, owner to confirm, with its alternative]:
   delegation, 2026-11-14; the machine's own entity built 2026-11-20 (engine E1,
   lang-core-2)].
 - A paused call on a player's body survives a rejoin and a restart, as one on any other
-  entity does [decided by the owner, 2026-11-15; not built: the engine's player record
-  does not keep it yet].
+  entity does [decided by the owner, 2026-11-15; built on the engine's bulk-19, whose
+  player record keeps it (lane-5; in draft PR #591, not yet in `next`), and proven by the
+  Patina e2e `player_paused_calls` (batch T)].
 - `entity.owner` is the engine's own owner of an entity (the world, a player or a mod),
   which the engine records for every entity whether or not a script pays anyone by it
   [decided by the owner, 2026-11-15; not built: the engine's rows do not carry it out to

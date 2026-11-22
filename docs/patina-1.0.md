@@ -166,8 +166,11 @@ delegation") aren't in the 91.
 - [ ] A call on another entity's function that waits (M3, dec:510-520). FL C13.
 - [ ] Held calls on a just-spawned entity outside the function that spawned it
   (dec:391-396). s9 §11.
-- [ ] A paused call on a player's body survives a rejoin (dec:568-570). Decided by the
-  owner 2026-11-15 (dec:804); engine work, in flight.
+- [x] A paused call on a player's body survives a rejoin (dec:568-570). Decided by the
+  owner 2026-11-15 (dec:818). The engine's half is bulk-19's (lane-5: the player record
+  keeps the call; bulk-19 is in draft PR #591, not yet in `next`), and the Patina e2e
+  `player_paused_calls` (editor-r16, `d4f87cb`, batch T) proves it: a rejoin, and a restart
+  and a rejoin.
 
 **Components, scopes and things kept**
 - [ ] Experience components, `experience.worlds(kind)`, `realm.open_world(…)` (O8,
