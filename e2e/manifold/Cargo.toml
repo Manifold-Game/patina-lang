@@ -36,6 +36,9 @@ manifold-item = { path = "../../engine/crates/manifold-item" }
 # takes a box and a reason of these crates' types).
 manifold-mod-types = { path = "../../engine/crates/manifold-mod-types" }
 manifold-l10n-types = { path = "../../engine/crates/manifold-l10n-types" }
+# data-text-keys: a chapter title read in each reader's language, as a client's
+# catalogs resolve it.
+manifold-l10n = { path = "../../engine/crates/manifold-l10n" }
 manifold-gameplay = { path = "../../engine/crates/manifold-gameplay" }
 manifold-ai = { path = "../../engine/crates/manifold-ai" }
 manifold-player = { path = "../../engine/crates/manifold-player" }

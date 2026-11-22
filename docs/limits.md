@@ -664,19 +664,18 @@ Limits are for each mod, each tick:
 - **A translation** is a file of the same keys in `locales/<language>/`, or a
   translation pack. Where it has no key, a player reads the mod's own words.
 - **Words in data are keyed by the engine as it loads them,** as their writer's (the mod
-  whose file holds them), when that mod's catalog has their key. This compiler is built
-  for that behind the engine's features, which the engine doesn't have yet
-  (data-text-keys E1, E2):
+  whose file holds them), when that mod's catalog has their key. This compiler reads
+  them so behind the engine's features (data-text-keys E1, E2):
   - with `data_words`, a `text` field is `Words` in the schema, and code reads the
     engine's message as it is, at any depth;
   - with `component_words`, a text setting is the engine's message, as a text var is
     (a list of bytes with the role `Text`, so a screen shows it translated), starting at
     its words' message.
 - **Shown as written in every language:**
-  - on an engine without those features (today's): a text setting's words, and the
-    `text` fields of data files, a quest's title among them. A trait value's `text`
-    field, and one two records below the entry's or deeper, holds the words
-    themselves, not a message;
+  - on an engine built before those features: a text setting's words, and the `text`
+    fields of data files, a quest's title among them. A trait value's `text` field, and
+    one two records below the entry's or deeper, holds the words themselves, not a
+    message;
   - words no build gathered: a data-kind patch's (`*.update.ron`, not read by this
     compiler), a block definition's `settings`, and the files of a mod with no Patina
     build;

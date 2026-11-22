@@ -6,7 +6,7 @@ pub data Chapter in "quests/"
 
 pub struct Chapter {
     id: string                       // the chapter's key: `game:harvest`
-    title: string
+    title: text
     icon: Item
     order: int = 0
     quests: [Quest]
@@ -23,7 +23,7 @@ pub enum Visible { always, when_open, when_done }
 pub struct Quest {
     id: string
     was: [string] = []               // ids it had before: its progress follows
-    title: string
+    title: text
     at: MapAt
     requires: [ref Quest] = []       // every one of them done
     requires_any: [ref Quest] = []   // one of them done

@@ -36,6 +36,17 @@ fn backend_with(features: &[&str]) -> Arc<Backend> {
     Arc::new(Backend::new(bundle).expect("the backend"))
 }
 
+/// The engine's bundle with `features` off, as an engine built before them says (the
+/// engine advertises both since data-text-keys E1 and E2).
+fn backend_without(features: &[&str]) -> Arc<Backend> {
+    let mut bundle =
+        HostBundle::read_manifold_checkout(&engine().expect("an engine")).expect("the host bundle");
+    for f in features {
+        bundle.description.features.remove(*f);
+    }
+    Arc::new(Backend::new(bundle).expect("the backend"))
+}
+
 /// A mod `mod_id` keyed in `namespace` (its id when none), of `scripts` and `data`
 /// (path under `data/`, text), built.
 fn build_mod(
@@ -130,7 +141,7 @@ const HARVEST: &str = "Chapter(
 
 #[test]
 fn a_mods_data_words_are_its_catalogs_keyed_by_their_words() {
-    let backend = backend().expect("an engine");
+    let backend = backend_without(&["data_words"]);
     let l = linked(build_mod(
         &backend,
         "game",
@@ -395,7 +406,7 @@ fn with_data_words_a_text_field_is_the_engines_message() {
     assert_eq!(shown_after(&words, field.clone()), field);
 
     // Without it: the words, shown as written in every language.
-    let before = backend().expect("an engine");
+    let before = backend_without(&["data_words"]);
     let l = linked(build_mod(
         &before,
         "game",
@@ -474,7 +485,7 @@ fn with_component_words_a_text_setting_is_the_engines_message() {
     );
 
     // Without it: a string of its words, wrapped as a run reads it.
-    let before = backend().expect("an engine");
+    let before = backend_without(&["component_words"]);
     let l = linked(build_mod(
         &before,
         "game",
