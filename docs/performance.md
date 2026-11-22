@@ -399,6 +399,9 @@ same laptop (CPUs 0–3, the lease alone) against engine `cf51a64ea5`, before
   9,975 → 9,544; 1,000 players over the window 440.9M → 360.8M (−18%). The questbook
   ships 92 bytes smaller (74,637); a kind whose entries hold trait values reads in 145
   bytes more (2,035), and a trait call site is smaller (258 / 34, was 301 / 111).
+  Merged in batch Q with batch P's optional `TaskEntry.was` (~9 fuel a task), on bulk-18
+  the gates read and hold: the counts call 113, a happened run of 1 quest 2,467, of 5
+  quests 8,913, a completion 10,376, a claim 9,544; 1,000 players 361.8M.
 - **Item settings decoded on every read (C05): fixed for settings.** An asset setting
   (an item, a sound, an effect, a list of them, an optional one) is kept as its dense id
   until code reads it, and turned into its key then, once for the run; the key's answer
