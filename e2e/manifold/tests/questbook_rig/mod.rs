@@ -249,7 +249,9 @@ pub fn write_all(root: &Path, setup: Setup) -> Dirs {
         "base:coin_purse",
         "base:coin_purse--owner",
         "\"manifold-item:container\": (layout: \"patina-e2e-quests:pouch\")",
-        "\"manifold-item:collector\": (radius: Const(300))",
+        // 5 m: a drop comes to rest on the floor's top, about 3 m above where a body
+        // spawns in it (the others stand 30 m and more away).
+        "\"manifold-item:collector\": (radius: Const(500))",
     ];
     player_pack(&dirs.pack, PACK, &body, true);
     // Its body replaces base-player's designation of the player (base-quests needs
