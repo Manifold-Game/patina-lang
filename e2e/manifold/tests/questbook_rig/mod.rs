@@ -88,6 +88,14 @@ pub const DROP_CONFIG: &str = r#"[ Patch(target: "manifold:config", ops: [
 ]) ]
 "#;
 
+/// The test world has no ground: a drop lies where it is put, as the engine's policy
+/// has it, not scattered and lifted as base-items' (which would fall out of reach).
+pub const DROP_POLICY: &str = r#"[ Patch(target: "manifold:entity_death", ops: [
+    Set(path: ["scatter_cm"], value: 0),
+    Set(path: ["lift_cm"], value: 0),
+]) ]
+"#;
+
 /// Another mod that reports to the questbook, through base-quests' stream: a visit,
 /// two at a time.
 pub const REPORTER_MANIFEST: &str = r#"[package]
@@ -260,6 +268,11 @@ pub fn write_all(root: &Path, setup: Setup) -> Dirs {
     write(&dirs.pack, "data/archetypes/item_drop.ron", DROP);
     write(&dirs.pack, "data/spatial-layers/item.ron", DROP_LAYER);
     write(&dirs.pack, "data/gameplay/config.update.ron", DROP_CONFIG);
+    write(
+        &dirs.pack,
+        "data/drop_policies/policies.update.ron",
+        DROP_POLICY,
+    );
     write_quests(&dirs.quests, setup);
     write(&dirs.reporter, "mod.toml", REPORTER_MANIFEST);
     write(&dirs.reporter, "scripts/reporter.pta", REPORTER);
