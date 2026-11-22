@@ -62,9 +62,12 @@ const EVERY: u32 = 80;
 /// (113 → 142), each part profiled (rung 18's report): +9 is base-quests' `Happened`,
 /// whose six cases pass flattened, 24 values to each `counts` where the example's own
 /// three-case enum passed 15 (the questbook's PIR, and an A/B on one compiler and
-/// engine: 133 with the example's enum, 142 with base's); +20 is the engine's, between
-/// bulk-19 `7dd998da91` and bulk-20 (batch T's compiler and questbook: 113 on bulk-19,
-/// 133 on bulk-20; which of its 20 commits is not isolated).
+/// engine: 133 with the example's enum, 142 with base's); +20 is the engine's
+/// data-text-keys E1/E2 (`a76e8ec978`, words in data keyed as their writer's), and no
+/// call costs more: it made the one-task happened run this row subtracts 20 cheaper
+/// (2,467 → 2,447) and left the two-task run at 2,580 (batch T's compiler and
+/// questbook, the engine bisected at test-fast: 113 on bulk-19 `7dd998da91`, on E19's
+/// line `da29828fc2` and on `d6f4042b42`; 133 from `ea8096fc4a`, its merge).
 const RUNS: [(&str, u64); 6] = [
     (
         "a happened run, 1 open quest of 1 task, nothing counts",
