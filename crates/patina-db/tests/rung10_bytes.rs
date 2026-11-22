@@ -141,7 +141,9 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // tick's limit as the code `tick-limit`, 120 bytes more; the coin searches nothing.
     // Engine bulk-20 (batch U; 33,556 and 70,095 before): the declarations'
     // `component_catch_ups` (catchup-countdown E-C1), an empty list: one byte each.
-    assert_eq!((coin, towers), (33_557, 70_096));
+    // m3-waiting-calls (editor-r16, batch U; 70,096 before): the towers 15 bytes fewer,
+    // measured at its merge against bulk-20; a shrink, taken as measured.
+    assert_eq!((coin, towers), (33_557, 70_081));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

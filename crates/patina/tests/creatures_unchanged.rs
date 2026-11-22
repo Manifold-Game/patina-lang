@@ -333,11 +333,15 @@ fn mods_without_creatures_are_what_main_builds() {
 /// Engine bulk-20 (batch U; each one byte fewer before): the declarations end with
 /// `component_catch_ups` (catchup-countdown E-C1), an empty list for a mod with none:
 /// one byte each, the same shipped.
+///
+/// m3-waiting-calls (editor-r16, batch U; 70,175 / 57,129 before): the towers 15 bytes
+/// fewer, the same shipped, measured at its merge (26306e9 -> 6bf4050) against bulk-20
+/// and batch U's base; a shrink, taken as measured.
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (36_201, 27_573)),
     ("patina-belt", (28_668, 21_116)),
     ("patina-grapple", (25_567, 19_346)),
-    ("patina-towers", (70_175, 57_129)),
+    ("patina-towers", (70_160, 57_114)),
     ("patina-coin", (33_463, 24_932)),
     ("patina-auction", (45_958, 35_657)),
     ("patina-beltworks", (35_106, 26_646)),
