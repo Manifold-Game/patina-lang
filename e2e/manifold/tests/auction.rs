@@ -995,11 +995,17 @@ fn a_place_that_does_not_fit_after_its_check() {
 type Ledger = Vec<(String, u64, u64, u64)>;
 
 fn ledger(server: &mut Server) -> Ledger {
+    ledger_of(server, MOD_ID)
+}
+
+/// [`ledger`] for the mod `module`: the mail is base-items' (ladder-on-base), so its
+/// runs are charged to base-items.
+fn ledger_of(server: &mut Server, module: &'static str) -> Ledger {
     server
-        .with_world(|world| {
+        .with_world(move |world| {
             world
                 .resource::<manifold_wasm_host_core::diagnostics::ScriptCosts>()
-                .labels(Some(MOD_ID))
+                .labels(Some(module))
                 .iter()
                 .map(|r| {
                     (
@@ -1067,10 +1073,15 @@ impl Game {
     /// Step until a run of the label holding `what` has the window to itself:
     /// its fuel, at most `seconds` on.
     fn next_run(&mut self, what: &str, seconds: u32) -> Option<u64> {
+        self.next_run_in(MOD_ID, what, seconds)
+    }
+
+    /// [`Self::next_run`], for a label of the mod `module`.
+    fn next_run_in(&mut self, module: &'static str, what: &str, seconds: u32) -> Option<u64> {
         self.quiet();
         for _ in 0..(seconds * self.second / 10) {
             self.step(10);
-            if let Some((calls, fuel, _)) = row(&ledger(&mut self.server), what)
+            if let Some((calls, fuel, _)) = row(&ledger_of(&mut self.server, module), what)
                 && calls > 0
             {
                 return Some(fuel / calls);
@@ -1098,7 +1109,8 @@ impl Game {
         for _ in 0..(10 * second / 10) {
             self.step(10);
             if in_cells(&mut self.server, APPLE) == 0 {
-                mail = row(&ledger(&mut self.server), "Mail.every 5s").map(|r| r.2);
+                mail =
+                    row(&ledger_of(&mut self.server, "base-items"), "Mail.every 5s").map(|r| r.2);
                 break;
             }
         }
@@ -1183,7 +1195,8 @@ fn the_house_under_load_and_its_257th_listing() {
         next_id += 1;
         assert_eq!(g.listings(), held, "bought one");
         let timer = g.next_run("every 1min", 70);
-        let mail = g.next_run("Mail.every 5s", 10);
+        // The mail is base-items' (ladder-on-base): its runs are in base-items' ledger.
+        let mail = g.next_run_in("base-items", "Mail.every 5s", 10);
         eprintln!(
             "at {at} listings: a sell {sell} fuel (its tick {sell_us} us); a buy {buy} fuel (its tick {buy_us} us; with it {with:?}); the timer, none due, {timer:?}; the mail, empty, {mail:?}"
         );
