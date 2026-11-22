@@ -8,7 +8,7 @@
 //   singleplayer's baked server mods are never told of the local player's join.
 
 pub trait Tallying {
-    fn add(n: int)
+    fn add(n: int) acts
     fn read() -> int
 }
 
@@ -35,7 +35,7 @@ pub component Tally {
 component Ledger: Tallying {
     var total = 0
 
-    fn add(n: int) {
+    fn add(n: int) acts {
         total += n
     }
 
