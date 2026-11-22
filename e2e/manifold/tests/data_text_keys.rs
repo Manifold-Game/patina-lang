@@ -150,7 +150,10 @@ Chapter(
     let en = std::fs::read_to_string(game.join("locales/en/patina-text.ftl"))
         .expect("the build writes the game's catalog");
     let hunt_key = support::text_key(&game, GAME, "The Hunt");
-    assert!(hunt_key.starts_with(&format!("{GAME}.text.t")), "{hunt_key}");
+    assert!(
+        hunt_key.starts_with(&format!("{GAME}.text.t")),
+        "{hunt_key}"
+    );
     let fr = en
         .replace("= The Hunt", "= La Chasse")
         .replace("= First Blood", "= Premier Sang")
