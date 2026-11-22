@@ -871,10 +871,7 @@ pub struct Marker {
         .iter()
         .find(|(p, _)| p == "data/declarations/data_kinds.ron")
         .expect("the schema is written");
-    assert!(
-        schema.contains("(name: \"key\", ty: String),"),
-        "{schema}"
-    );
+    assert!(schema.contains("(name: \"key\", ty: String),"), "{schema}");
     assert!(!schema.contains("manifold:tag"), "{schema}");
     // The host's spelling of the same tag names none.
     let Some(o) = build_types(
