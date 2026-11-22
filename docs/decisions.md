@@ -2104,9 +2104,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   mid-game. `deprecated("…")` keeps old items working with a warning until the next
   major version; renamed data keys can carry an alias [X6]. (Built since crossmod-1:
   `patina publish` grades the release against the last one's interface and refuses a
-  version that understates it; `deprecated("…")` warns a dependent's use, P0449. Not
-  built yet: renamed data keys' aliases, the engine's data registry's; `deprecated` on a
-  struct's field or a trait's function.)
+  version that understates it; `deprecated("…")` warns a dependent's use, P0449; public
+  data keys are in the graded interface, 2026-11-22. Not built yet: renamed data keys'
+  aliases, the engine's data registry's (EA2); `deprecated` on a struct's field or a
+  trait's function.)
 - `internal fn` is one level between a component's own `fn` and `pub fn`: every
   component of its mod calls it, and the engine, and no other mod. Its mod's surface
   names it in a comment and doesn't declare it, so a dependent naming it is told why
@@ -2225,7 +2226,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   else of it. The surface is one value (the mod's `pub` enums, structs' fields and traits,
   defaults included), made from the dependency's scripts, or, for a dependency given as a
   built component's folder (`mod.toml` and the component, no `scripts/`), from the
-  component's `patina:interface` section (crossmod-1 P; a `.mod` not yet). `[deps]` decides what exists: a mod not listed gives nothing, and
+  component's `patina:interface` section (crossmod-1 P), or from its published package
+  (`--with pumps.mod`, read as the folder it was packed from). `[deps]` decides what exists: a mod not listed gives nothing, and
   naming its type is "frostcraft doesn't depend on beltworks." `mod.Type` names a
   dependency's type (not built yet, P0609). A mod's own names win over a dependency's; a
   name two dependencies share is an error where it is used. A match on another mod's enum
@@ -2287,7 +2289,31 @@ asks E1-E6 in the crossmod-1 engine asks]:
   `pub` surface and the build is to ship (`--ship`, publish), so a development build
   keeps every byte pin; a dependency folder with no `scripts/` is read from its
   component. The alternative: a separate file in the package, which the packer, not the
-  compiler, decides on. Reading a `.mod` needs a zip reader (the orchestrator's Q1).
+  compiler, decides on.
+- **A published package is read as the folder it was packed from** (2026-11-22, the
+  orchestrator's Q1: the `zip` crate at the engine's pin, `=2.4.2`, with its reader's
+  limits). A path inside a `.mod` file is one of its entries. A dependency given as
+  `--with pumps.mod` is read as `pumps/` would be: its `mod.toml`, its surface from the
+  component the package names `mod.wasm`, and its `data/`. A package replaced is a change to
+  the build, which `patina watch` sees. A package is never written to, and one that can't be
+  read is refused when the dependent opens. The alternative, the engine's
+  `manifold-mod-archive` as a path dependency, would tie every compiler build to an engine
+  checkout. A contract's package carries its surface as `interface.pta` at its root: the
+  engine's packer packs it beside `mod.toml` and refuses a contract without one (EA1,
+  2026-11-22). No host reads it.
+- **A release's public data keys are graded with its interface** (2026-11-22, X6's "public
+  data keys"; PROVISIONAL, owner to confirm): the release's record
+  (`.patina/interface.pta`) lists, after its surface, a `// data keys` line and one
+  `// data key <kind> <key>` line for each key the mod's own data and assets declare in
+  its namespace, of a registry's kind (not the build's own bookkeeping). A key gone is
+  breaking, one added compatible, and a key the replacing entry of the same kind lists as
+  an alias (`was <old key>`) compatible, the day the engine's registry has aliases (EA2).
+  Keys a mod lists by hand in `assets.txt` aren't its own and aren't graded. A record
+  without the `// data keys` line was written before keys were listed, and compares none,
+  so the first release after this isn't refused for keys it always had. The surface a
+  dependent compiles against lists no keys: they reach it through the package's data.
+  The alternative, keys in the surface itself, would put data into every dependent's
+  build.
 - **A call between mods that waits** (W): the callee answers from a task of its own mod,
   a wrapper the compiler adds per waiting `pub fn` (`F~begin` starts `F~waits`, which
   calls the function and hands the result to `finish-waiting`), so its body before its

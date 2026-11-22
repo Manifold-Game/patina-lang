@@ -307,16 +307,34 @@ delegation") aren't in the 91.
   lists of entities, trait values, a started or raced call that waits.
 - [ ] Each release's interface graded against the last (breaking, compatible, internal),
   a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,
-  dec:1417-1423). crossmod-1: grading at `patina publish` (`.patina/interface.pta`) and
-  `deprecated("…")` on items and members (P0449) are built. Data-key aliases are left to
-  the engine's data registry, which owns keys (spec decision).
-- [ ] Building against a published package instead of the dependency's source; a joint
+  dec:1417-1423).
+  - Built (crossmod-1): grading at `patina publish` (`.patina/interface.pta`), a contract's
+    release included, and `deprecated("…")` on items and members (P0449).
+  - An understated version refused: built and tested (`grade.rs`'s
+    `a_version_that_understates_its_grade_is_refused`, `publish_driver`'s
+    `x6_a_release_whose_version_understates_its_change_is_refused`, and, for a contract,
+    `a_contract_mod_publishes_its_surface_without_code`, 2026-11-22).
+  - Public data keys in the graded interface (2026-11-22, `tools/published-packages`): the
+    release's record lists the keys its own data declares, by kind; one gone is breaking,
+    one added compatible, one its replacing entry keeps as an alias compatible
+    (`grade.rs`'s `a_public_data_key_gone_breaks_and_one_kept_as_an_alias_does_not`,
+    `publish_driver`'s `x6_a_public_data_key_gone_is_graded_breaking`).
+  - Left: data-key aliases themselves, the engine data registry's (engine ask EA2,
+    `specs/packages-grading-engine-asks.md`): an entry's `was` keys resolved and warned,
+    and the compiler reading them into the record. Grading already reads them.
+- [x] Building against a published package instead of the dependency's source; a joint
   swap of a provider and its dependents at reload (X6, dec:1424-1432, 1489-1493). FL C15.
-  crossmod-1: a component built to ship carries its surface (`patina:interface`, only for
-  a mod with a `pub` surface), and a folder with `mod.toml` and the component is built
-  against. Reading
-  a `.mod` waits on Q1 (a zip reader is a new dependency); the joint swap is the engine's
-  and built.
+  - crossmod-1: a component built to ship carries its surface (`patina:interface`, only for
+    a mod with a `pub` surface), and a folder with `mod.toml` and the component is built
+    against.
+  - 2026-11-22 (`tools/published-packages`): a `.mod` is read as the folder it was packed
+    from (`--with pumps.mod`, `patina::archive`, the `zip` crate at the engine's pin, as the
+    orchestrator answered Q1). A replaced package rebuilds a watched dependent. The joint swap
+    is the engine's and built.
+  - A contract's package carries its surface: the engine's packer packs `interface.pta` at
+    the root and refuses a contract without one (EA1, engine `patina/published-packages`,
+    `data_pack`'s `a_contract_packs_its_surface_at_the_root_and_is_refused_without_it`);
+    `crossmod_driver`'s `p_a_contract_given_as_its_published_package_is_built_against`.
 - [x] A handler of another mod's `pub event` checked against `[deps]` (dec:49-54):
   recorded, not built. crossmod-1: built by construction: a handler names another mod's
   event only through `needs` on its component, which only a `[deps]` surface gives

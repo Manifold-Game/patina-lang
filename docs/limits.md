@@ -577,7 +577,21 @@ Limits are for each mod, each tick:
 - A contract mod (`kind = "contract"`) holds traits, enums and structs only (P0448). It
   builds no component: its package holds its surface (`interface.pta`), and `patina
   publish` packs it as a mod without code. Its `mod.toml` names no `wasm`, `[runtime]` or
-  `[permissions]`, which the engine refuses for a contract.
+  `[permissions]`, which the engine refuses for a contract. Its published `.mod` carries
+  `interface.pta` at its root (the engine's packer, EA1), so a dependent builds against
+  the contract's package as against its folder.
+- A release's public data keys are graded with its interface: the keys its own data and
+  assets declare in its namespace, by kind. A key gone is breaking. Renamed keys can't keep
+  an alias yet (the engine's data registry has none, engine ask EA2), so a rename is
+  breaking too. Keys listed by hand in `assets.txt` aren't graded, and a release recorded
+  before keys were graded compares none.
+- A dependency may be given as its published package (`--with pumps.mod`): it is read as
+  the folder it was packed from, its surface from the component the package names
+  `mod.wasm`. A package that isn't a zip archive, has an entry that leaves it, or passes
+  the engine reader's limits (65,536 entries, 256 MiB an entry, 1 GiB in all) is refused
+  when the dependent opens. The language server takes a package in
+  `initializationOptions.with`. It doesn't yet find a sibling `.mod` on its own, as it
+  finds a sibling folder.
 - A glue mod's `extend Pump: Watched { … }` offers a trait for a dependency's `pub
   component` (crossmod-1). Its functions reach the component through the host only; the
   trait's events stay the component's to raise; a trait function with a default it doesn't
