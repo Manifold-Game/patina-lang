@@ -1087,11 +1087,6 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   press that reads it is predicted wrong and taken back when the server answers. The
   build doesn't check a tag's `replicate`. On the presser's machine a tag's descendants
   aren't counted: it reads the tag itself.
-- Not yet in the engine: a body's owner tags reach its player's machine when a tag lands
-  on it at runtime (tags-and-cues' engine ask E1). Until then a press that reads a tag an
-  earlier press added (or removed) on the same body is predicted wrong on the presser's
-  machine and taken back; the server's answer stands. A press on a body that has never
-  had the tag (it reads absent on both machines) is predicted right.
 - `entity.tags.add(@t)` and `remove(@t)` change a tag only through a press's reaction:
   in predicted code, on its own body, outside `server { }` (P0825 elsewhere, P0826 in a
   block). A function that changes a tag, called from server code, fails its run in
