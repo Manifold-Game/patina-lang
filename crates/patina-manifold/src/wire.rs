@@ -12,7 +12,10 @@
 //! run holds it by, which the callee holds from then on; a stack then its kind's key
 //! and its count. A list is postcard's sequence (its length, then each item) and
 //! a map a sequence of its entries in order, each its key then its value; each side
-//! builds its own rows from them [crossmod-1].
+//! builds its own rows from them [crossmod-1], a list of entities at an entity row's
+//! width [lists-seams S1]. In a call to a `pub fn` a thing is the engine's reference to
+//! it ([`encode_thing`]), and a struct's trait value its struct's name and its bytes,
+//! each a length and bytes [lists-seams S2, S3].
 //!
 //! Only what a `pub` trait's functions may take and give is here
 //! (`HostPrelude::crosses`), and what a component's event may carry besides
@@ -77,6 +80,20 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
         Ty::Player => {
             *k += 5;
             50
+        }
+        // A thing: its case, handle and offer, then the entity's lasting id or the
+        // cell's world and place, eight varints at most [lists-seams S2].
+        Ty::Thing(_) => {
+            *k += flat(ty).len();
+            80
+        }
+        // A trait value held as bytes: its struct's name, then its bytes, each a
+        // length and bytes. [`sized`] gives a decoded one's [lists-seams S3].
+        Ty::Trait(_) => {
+            texts.push(vals[*k + 1]);
+            texts.push(vals[*k + 3]);
+            *k += 4;
+            10
         }
         Ty::Struct(s) => s.fields.iter().map(|(_, t)| room(*t, vals, k, texts)).sum(),
         Ty::Payload(p) => {
@@ -176,6 +193,25 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
                 put_varint(b, p, l(vals[*k + i]));
             }
             *k += 5;
+        }
+        Ty::Thing(_) => {
+            encode_thing(b, &vals[*k..], p);
+            *k += flat(ty).len();
+        }
+        Ty::Trait(t) => {
+            let (name, nlen) = (vals[*k], vals[*k + 1]);
+            let (bytes, n) = trait_bytes(b, t, vals[*k + 2], vals[*k + 3]);
+            for (at, len) in [(name, nlen), (bytes, n)] {
+                let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(len));
+                put_varint(b, p, l(n64));
+                b.emit(Inst::Copy {
+                    dst: l(p),
+                    src: l(at),
+                    len: l(len),
+                });
+                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)));
+            }
+            *k += 4;
         }
         Ty::Struct(s) => {
             for (_, t) in &s.fields {
@@ -329,6 +365,25 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             }
             *k += 5;
         }
+        Ty::Thing(_) => {
+            decode_thing(b, &outs[*k..], p);
+            *k += flat(ty).len();
+        }
+        // A trait value as bytes, its name and bytes where the answer holds them:
+        // a call through it finds its struct by the name, as a data value's does
+        // [lists-seams S3].
+        Ty::Trait(_) => {
+            for j in [0, 2] {
+                let n = read_varint(b, p);
+                b.assign(outs[*k + j], Expr::Op(l(p)));
+                b.assign(outs[*k + j + 1], Expr::Un(UnOp::Wrap, ValTy::I64, l(n)));
+                b.assign(
+                    p,
+                    Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(outs[*k + j + 1])),
+                );
+            }
+            *k += 4;
+        }
         Ty::Struct(s) => {
             for (_, t) in &s.fields {
                 decode(b, *t, outs, k, p);
@@ -435,6 +490,143 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
     }
 }
 
+/// A trait value's bytes and their length: as they are when it holds bytes, or made
+/// from its struct's cells when a kept data row decoded it (its length cell
+/// `-(offer + 1)`, its bytes cell the cells; [`crate::codec::DATA_BYTES`])
+/// [lists-seams S3].
+fn trait_bytes(b: &mut FnBuilder, t: u16, bytes: Local, n: Local) -> (Local, Local) {
+    let (at, len) = (b.local(ValTy::I32), b.local(ValTy::I32));
+    b.assign(at, Expr::Op(l(bytes)));
+    b.assign(len, Expr::Op(l(n)));
+    let decoded = b.bin32(BinOp::LtS, l(n), i32c(0));
+    b.if_(l(decoded), |b| {
+        let offer = b.bin32(BinOp::Sub, i32c(-1), l(n));
+        let r = b.call_fn(
+            &format!("{}{t}", crate::codec::DATA_BYTES),
+            vec![l(offer), l(bytes)],
+            &[ValTy::I32, ValTy::I32],
+        );
+        b.assign(at, Expr::Op(l(r[0])));
+        b.assign(len, Expr::Op(l(r[1])));
+    });
+    (at, len)
+}
+
+fn put_zigzag32(b: &mut FnBuilder, p: Local, v: Local) {
+    let v = b.un(UnOp::ExtendS, ValTy::I32, l(v));
+    let dbl = b.bin64(BinOp::Shl, l(v), i64c(1));
+    let sign = b.bin64(BinOp::ShrS, l(v), i64c(63));
+    let zz = b.bin64(BinOp::Xor, l(dbl), l(sign));
+    put_varint(b, p, l(zz));
+}
+
+/// A zigzag varint at `p` as the low 32 bits of an `i64` (the high ones zero).
+fn read_zigzag32(b: &mut FnBuilder, p: Local) -> Local {
+    let u = read_varint(b, p);
+    let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+    let low = b.bin64(BinOp::And, l(u), i64c(1));
+    let mask = b.bin64(BinOp::Sub, i64c(0), l(low));
+    let v = b.bin64(BinOp::Xor, l(half), l(mask));
+    b.bin64(BinOp::And, l(v), i64c(0xFFFF_FFFF))
+}
+
+/// A thing on the wire, the same whatever either side's width [lists-seams S2]:
+/// postcard's enum of the engine's two lasting forms, `0` an entity's (its handle,
+/// its offer, its lasting id) and `1` a block cell's (its handle, its offer, the
+/// world's two halves, then `x`, `y` and `z` as zigzag varints). A mod whose things
+/// are narrow (`[handle, lasting id, offer]`) writes only the first; a wide one
+/// (`[handle, offer, id or world high, world low, x and y, z with bit 32 for a
+/// cell]`, [`patina_ir::lower::wide_things`]) either.
+fn encode_thing(b: &mut FnBuilder, v: &[Local], p: Local) {
+    if !patina_ir::lower::wide_things() {
+        put_varint(b, p, i64c(0));
+        put_varint(b, p, l(v[0]));
+        put_varint(b, p, l(v[2]));
+        put_varint(b, p, l(v[1]));
+        return;
+    }
+    let flag = b.bin64(BinOp::ShrU, l(v[5]), i64c(32));
+    let cell = b.bin64(BinOp::Ne, l(flag), i64c(0));
+    let (handle, offer, a, lo, xy, zc) = (v[0], v[1], v[2], v[3], v[4], v[5]);
+    b.if_else(
+        l(cell),
+        |b| {
+            put_varint(b, p, i64c(1));
+            put_varint(b, p, l(handle));
+            put_varint(b, p, l(offer));
+            put_varint(b, p, l(a));
+            put_varint(b, p, l(lo));
+            let x = b.un(UnOp::Wrap, ValTy::I64, l(xy));
+            put_zigzag32(b, p, x);
+            let y = b.bin64(BinOp::ShrU, l(xy), i64c(32));
+            let y = b.un(UnOp::Wrap, ValTy::I64, l(y));
+            put_zigzag32(b, p, y);
+            let z = b.un(UnOp::Wrap, ValTy::I64, l(zc));
+            put_zigzag32(b, p, z);
+        },
+        |b| {
+            put_varint(b, p, i64c(0));
+            put_varint(b, p, l(handle));
+            put_varint(b, p, l(offer));
+            put_varint(b, p, l(a));
+        },
+    );
+}
+
+/// [`encode_thing`]'s other half, into this side's width. A narrow side keeps a
+/// block cell's handle and offer, which are what a call on it uses, and no lasting
+/// id (it never keeps a thing past the tick).
+fn decode_thing(b: &mut FnBuilder, outs: &[Local], p: Local) {
+    let case = read_varint32(b, p);
+    let handle = read_varint(b, p);
+    let offer = read_varint(b, p);
+    let block = b.bin32(BinOp::Ne, l(case), i32c(0));
+    if !patina_ir::lower::wide_things() {
+        let (o_handle, o_id, o_offer) = (outs[0], outs[1], outs[2]);
+        b.assign(o_handle, Expr::Op(l(handle)));
+        b.assign(o_offer, Expr::Op(l(offer)));
+        b.assign(o_id, Expr::Op(i64c(0)));
+        b.if_else(
+            l(block),
+            |b| {
+                for _ in 0..5 {
+                    read_varint(b, p);
+                }
+            },
+            |b| {
+                let id = read_varint(b, p);
+                b.assign(o_id, Expr::Op(l(id)));
+            },
+        );
+        return;
+    }
+    let o: Vec<Local> = outs[..6].to_vec();
+    b.assign(o[0], Expr::Op(l(handle)));
+    b.assign(o[1], Expr::Op(l(offer)));
+    for x in &o[2..] {
+        b.assign(*x, Expr::Op(i64c(0)));
+    }
+    b.if_else(
+        l(block),
+        |b| {
+            let hi = read_varint(b, p);
+            b.assign(o[2], Expr::Op(l(hi)));
+            let lo = read_varint(b, p);
+            b.assign(o[3], Expr::Op(l(lo)));
+            let x = read_zigzag32(b, p);
+            let y = read_zigzag32(b, p);
+            let y = b.bin64(BinOp::Shl, l(y), i64c(32));
+            b.assign(o[4], Expr::Bin(BinOp::Or, ValTy::I64, l(x), l(y)));
+            let z = read_zigzag32(b, p);
+            b.assign(o[5], Expr::Bin(BinOp::Or, ValTy::I64, l(z), i64c(1 << 32)));
+        },
+        |b| {
+            let id = read_varint(b, p);
+            b.assign(o[2], Expr::Op(l(id)));
+        },
+    );
+}
+
 /// The bytes a value of `ty` takes on the wire: the fixed part, as [`room`] gives
 /// it, and, pushed to `extra`, locals holding what is known only when it runs (a
 /// text's length, a list's or a map's items, worked out by a loop) [crossmod-1].
@@ -463,16 +655,27 @@ pub fn sized(
             .iter()
             .map(|(_, t)| sized(b, *t, vals, k, extra))
             .sum(),
+        // A decoded trait value's bytes, made again to count them [lists-seams S3].
+        Ty::Trait(t) => {
+            let (_, n) = trait_bytes(b, t, vals[*k + 2], vals[*k + 3]);
+            extra.push(vals[*k + 1]);
+            extra.push(n);
+            *k += 4;
+            10
+        }
         other => room(other, vals, k, extra),
     }
 }
 
-/// How wide a row of `parts` is: each part's flat values, eight bytes each, as a
-/// list's item or a map's key and value are kept ([`patina_ir::lower::list_stride`],
-/// [`patina_ir::lower::map_stride`]; the checker keeps an entity, whose row is wider,
-/// out of what crosses in one).
+/// How wide a row of `parts` is, as a list's item or a map's key and value are kept:
+/// a list's item at its stride ([`patina_ir::lower::list_stride`]: an entity's row is
+/// wider than its flat values), a map's key and value as their flat values, eight
+/// bytes each ([`patina_ir::lower::map_stride`]).
 fn row_width(parts: &[Ty]) -> u32 {
-    parts.iter().map(|t| SLOT * flat(*t).len() as u32).sum()
+    match parts {
+        [item] => patina_ir::lower::list_stride(*item),
+        _ => parts.iter().map(|t| SLOT * flat(*t).len() as u32).sum(),
+    }
 }
 
 fn mem_of(t: ValTy) -> MemTy {
@@ -517,7 +720,9 @@ fn each_row(
 }
 
 /// Read `n` rows of `parts` from the wire at `p` into the rows at `rows`. A slot
-/// holding less than eight bytes is zeroed first, as a map's key is compared whole.
+/// holding less than eight bytes is zeroed first, as a map's key is compared whole,
+/// and so is what a row holds past its values (an entity row's component, which a
+/// list of entities never reads) [lists-seams S1].
 fn fill_rows(b: &mut FnBuilder, parts: &[Ty], rows: Local, n: Local, p: Local) {
     let stride = row_width(parts) as i32;
     let row = b.set(ValTy::I32, Expr::Op(l(rows)));
@@ -537,6 +742,10 @@ fn fill_rows(b: &mut FnBuilder, parts: &[Ty], rows: Local, n: Local, p: Local) {
                 b.store(mem_of(*t), l(row), at, l(*v));
                 at += SLOT;
             }
+        }
+        while at < stride as u32 {
+            b.store(MemTy::I64, l(row), at, i64c(0));
+            at += SLOT;
         }
         b.assign(row, Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)));
         b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
@@ -698,6 +907,9 @@ pub fn spell(ty: Ty, prelude: &patina_sema::HostPrelude) -> String {
         Ty::Opt(t) => format!("{}?", spell(*t, prelude)),
         Ty::List(t) => format!("[{}]", spell(*t, prelude)),
         Ty::Map(kv) => format!("[{}:{}]", spell(kv.0, prelude), spell(kv.1, prelude)),
+        // A thing by its trait's key, as a search names it [lists-seams S2].
+        Ty::Thing(t) => format!("thing {}", crate::offers::trait_key(prelude, t)),
+        Ty::Trait(t) => format!("trait {}", crate::offers::trait_key(prelude, t)),
         other => other.to_string(),
     }
 }

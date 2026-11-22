@@ -1002,6 +1002,180 @@ impl Glue<'_> {
 }
 
 impl Glue<'_> {
+    /// [`patina_ir::trait_each_entry`] of function `method` of trait `t`:
+    /// `patina.each.<Trait>.<fn>(rows, n, params…)`, a loop's calls on each thing of
+    /// a narrow list [lists-seams S6]. Its rows are `calls.call-each`'s offer-refs
+    /// as they are (handle, lasting id, component). In list order, a thing of the
+    /// mod's own (`own`, by type id) is called through the trait's entry, which
+    /// calls its function directly; each run of other things between them goes to
+    /// the host in one `call-each`, the arguments encoded once (`same`). A refusal
+    /// of the whole call, and any thing's outcome but `returned`, fails the run in
+    /// the words a single call through the trait uses. With no `method_id` (a trait
+    /// only this mod can name) each thing goes through the trait's entry.
+    pub fn trait_each_fn(
+        &self,
+        m: &mut Module,
+        prelude: &HostPrelude,
+        t: u16,
+        method: usize,
+        own: &[u64],
+        method_id: Option<u64>,
+    ) -> Result<Function, String> {
+        let tr = &prelude.traits[t as usize];
+        let tf = &tr.fns[method];
+        let name = format!("{}.{}", tr.name, tf.name);
+        let mut params = vec![ValTy::I32, ValTy::I32];
+        for (_, ty) in &tf.params {
+            params.extend(flat(*ty));
+        }
+        let results = patina_ir::lower::flat_result(tf.ret, tf.fails);
+        let mut b = FnBuilder::new(patina_ir::trait_each_entry(&name), params.clone(), vec![]);
+        let (rows, n) = (b.param(0), b.param(1));
+        let arg_locals: Vec<Local> = (2..params.len()).map(|i| b.param(i)).collect();
+        let row_bytes = patina_ir::THING_BYTES as i32;
+        let single = patina_ir::trait_entry(&name);
+        // One thing through the trait's entry.
+        let one = |b: &mut FnBuilder, row: Local| {
+            let mut args: Vec<Operand> = (0..3)
+                .map(|k| l(b.load(MemTy::I64, l(row), 8 * k)))
+                .collect();
+            args.extend(arg_locals.iter().map(|x| l(*x)));
+            b.call_fn(&single, args, &results);
+        };
+        let Some(method_id) = method_id else {
+            let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeS, l(i), l(n));
+                b.emit(Inst::BrIf(l(done), 1));
+                let off = b.bin32(BinOp::Mul, l(i), i32c(row_bytes));
+                let row = b.bin32(BinOp::Add, l(rows), l(off));
+                one(b, row);
+                b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+                b.emit(Inst::Br(0));
+            });
+            b.ret(vec![]);
+            return Ok(b.finish());
+        };
+        // The arguments, once.
+        let mut texts = Vec::new();
+        let mut fixed = 0;
+        let mut k = 0;
+        for (_, ty) in &tf.params {
+            fixed += wire::sized(&mut b, *ty, &arg_locals, &mut k, &mut texts);
+        }
+        let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
+        for text in texts {
+            b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(text)));
+        }
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+        let mut k = 0;
+        for (_, ty) in &tf.params {
+            wire::encode(&mut b, *ty, &arg_locals, &mut k, q);
+        }
+        let len = b.bin32(BinOp::Sub, l(q), l(buf));
+
+        let iface = self.calls_if();
+        let (call_each, sig) = self.import(m, &iface, "call-each")?;
+        let ret = self.types.result_of(&iface, "call-each")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let reply = ok.ok_or("call-each answers nothing")?;
+        let (outcomes_at, _) = self.types.field(&reply, "outcomes")?;
+        let each_args = self.types.param_of(&iface, "call-each", "args")?;
+        let same = self.types.case(&each_args, "same")?;
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let mut call_args = vec![i64c(method_id as i64)];
+        let (from, count) = (b.local(ValTy::I32), b.local(ValTy::I32));
+        call_args.extend([l(from), l(count)]);
+        call_args.extend(fill(
+            vec![i32c(same as i32), l(buf), l(len)],
+            &self.types.flat(&each_args)?,
+        ));
+        call_args.push(l(rp));
+        self.checked_read(&sig, &call_args, &b)?;
+        let (gone, gl) = Self::text(
+            m,
+            "a call through a trait: the thing is gone, or no longer offers it",
+        );
+        let (cant, cl) = Self::text(m, "a call through a trait: it can't be called");
+        let (failed, fl) = Self::text(m, "a call through a trait: it failed");
+        // The things from `start` to `end` in one `call-each`.
+        let flush = |b: &mut FnBuilder, start: Local, end: Local| {
+            let some = b.bin32(BinOp::GtS, l(end), l(start));
+            b.if_(l(some), |b| {
+                let off = b.bin32(BinOp::Mul, l(start), i32c(row_bytes));
+                let at = b.bin32(BinOp::Add, l(rows), l(off));
+                b.assign(from, Expr::Op(l(at)));
+                let c = b.bin32(BinOp::Sub, l(end), l(start));
+                b.assign(count, Expr::Op(l(c)));
+                b.emit(Inst::Call {
+                    callee: call_each.clone(),
+                    args: call_args.clone(),
+                    results: vec![],
+                });
+                // Refused whole (too many things, too many bytes): its words.
+                let is_err = b.load(MemTy::U8, l(rp), 0);
+                b.if_(l(is_err), |b| {
+                    let p = b.load(MemTy::I32, l(rp), po);
+                    let n = b.load(MemTy::I32, l(rp), po + 4);
+                    b.call_fn(crate::glue_ext::FAIL_HERE, vec![l(p), l(n)], &[]);
+                    b.emit(Inst::Trap);
+                });
+                let op = b.load(MemTy::I32, l(rp), po + outcomes_at);
+                let on = b.load(MemTy::I32, l(rp), po + outcomes_at + 4);
+                let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                b.loop_(|b| {
+                    let done = b.bin32(BinOp::GeS, l(j), l(on));
+                    b.emit(Inst::BrIf(l(done), 1));
+                    let at = b.bin32(BinOp::Add, l(op), l(j));
+                    let o = b.load(MemTy::U8, l(at), 0);
+                    for (code, wp, wl) in [(1, &failed, &fl), (2, &gone, &gl), (3, &cant, &cl)] {
+                        let is = b.bin32(BinOp::Eq, l(o), i32c(code));
+                        b.if_(l(is), |b| {
+                            b.call_fn(
+                                crate::glue_ext::FAIL_HERE,
+                                vec![wp.clone(), wl.clone()],
+                                &[],
+                            );
+                            b.emit(Inst::Trap);
+                        });
+                    }
+                    b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+                    b.emit(Inst::Br(0));
+                });
+            });
+        };
+        let start = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let off = b.bin32(BinOp::Mul, l(i), i32c(row_bytes));
+            let row = b.bin32(BinOp::Add, l(rows), l(off));
+            let component = b.load(MemTy::I64, l(row), 16);
+            let mine = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            for id in own {
+                let is = b.bin64(BinOp::Eq, l(component), i64c(*id as i64));
+                b.assign(mine, Expr::Bin(BinOp::Or, ValTy::I32, l(mine), l(is)));
+            }
+            b.if_(l(mine), |b| {
+                flush(b, start, i);
+                one(b, row);
+                let next = b.bin32(BinOp::Add, l(i), i32c(1));
+                b.assign(start, Expr::Op(l(next)));
+            });
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        flush(&mut b, start, n);
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
     /// `patina.item_trait.<Trait>.<fn>(params…)`: function `method` of trait `t`,
     /// on the item run's own stack (the record at the item global), through the
     /// one item component of its kind that offers it: `calls.call-on-item` by the

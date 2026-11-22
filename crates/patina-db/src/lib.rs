@@ -1832,6 +1832,17 @@ impl Db {
             let file = components[ci].file.clone();
             bodies.push((ci, BodyRef::Getter(k), body, file));
         }
+        // A dependency's function that waits, started or raced: a function of the
+        // caller's component that makes the call and waits with it [lists-seams S4,
+        // S5].
+        let made = {
+            let mut refs: Vec<&mut TypedBody> = bodies.iter_mut().map(|(_, _, b, _)| b).collect();
+            patina_sema::remote_starts::add(&mut components, &mut refs)
+        };
+        for (ci, fi, body) in made {
+            let file = components[ci].file.clone();
+            bodies.push((ci, BodyRef::Fn(fi), body, file));
+        }
         // Another mod's call of a function that waits: the task that answers it,
         // started and ended by functions the compiler makes [X4, M3; crossmod-1 W].
         let checked: Vec<(usize, usize, TypedBody)> = bodies

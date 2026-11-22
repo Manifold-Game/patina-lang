@@ -4012,6 +4012,52 @@ impl Cx<'_> {
                     range,
                 }
             }
+            // A dependency's function that waits: started as a function of this
+            // component that makes the call and waits with it, so the task is this
+            // mod's to keep and cancel [X4, M3; lists-seams S4].
+            ExprKind::RemoteCall {
+                entity,
+                component,
+                func,
+                qualified,
+                args,
+                fails,
+                waits: _,
+            } if self.cx.components[component as usize].foreign.is_some()
+                && self.cx.components[component as usize].fns[func].waits =>
+            {
+                let f = &self.cx.components[component as usize].fns[func];
+                let params: Vec<Ty> = std::iter::once(Ty::Entity)
+                    .chain(f.params.iter().map(|p| p.ty))
+                    .collect();
+                let wrapper = crate::remote_starts::wrapper_name(&self.component.name, &qualified);
+                let call = Expr {
+                    kind: ExprKind::RemoteCall {
+                        entity,
+                        component,
+                        func,
+                        qualified,
+                        args,
+                        fails,
+                        // The wrapper waits on it; here it is only the wrapper's
+                        // argument, named again by `remote_starts::make` (P0811).
+                        waits: None,
+                    },
+                    ty: x.ty,
+                    range: x.range,
+                };
+                Expr {
+                    kind: ExprKind::Start {
+                        component: self.comp_index,
+                        func: crate::remote_starts::PENDING,
+                        qualified: wrapper,
+                        args: vec![call],
+                        params,
+                    },
+                    ty: Ty::Task,
+                    range,
+                }
+            }
             ExprKind::Error => error_expr(range),
             _ => {
                 self.report(diag(|| {
@@ -9799,29 +9845,8 @@ impl Cx<'_> {
                 };
             }
         }
-        // A dependency's function that waits, started: it would run alongside with
-        // nothing to wait on it, which a call through the host can't do yet
-        // (crossmod-1 W). Said once, at the call.
-        if let Some(module) = self.cx.components[ci as usize].foreign.clone()
-            && call.is_some()
-            && how.started
-            && self.cx.components[ci as usize]
-                .func(&n.text)
-                .is_some_and(|(_, f)| f.waits)
-        {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0215",
-                    n.range,
-                    format!(
-                        "`{}` is `{module}`'s, and starting another mod's function that waits isn't built in this compiler yet",
-                        n.text
-                    ),
-                )
-                .help("call it where this code may wait: the caller waits with it")
-            }));
-            return error_expr(range);
-        }
+        // A dependency's function that waits, started: `start` makes it a task of
+        // this mod's (`remote_starts`) [lists-seams S4].
         let x = self.component_call(ci, n, call, range, how);
         let ExprKind::Call {
             component,
@@ -14205,16 +14230,35 @@ impl Cx<'_> {
         match (&x.kind, x.ty) {
             (_, Ty::Time) => Trigger::Time(x),
             (ExprKind::Call { waits: Some(_), .. }, _) => Trigger::Call(x),
-            // Another mod's function that waits answers on a signal of its own task,
-            // which a race doesn't wait on yet [crossmod-1 W].
+            // Another mod's function that waits: raced as a function of this
+            // component that makes the call and waits with it, which a losing arm
+            // cancels with the call [X4, M3; lists-seams S5].
             (ExprKind::RemoteCall { waits: Some(_), .. }, _) => {
-                self.report(diag(|| Diagnostic::error(
-                    "P0809",
-                    x.range,
-                    "another mod's function that waits can't be an arm of `wait first` in this compiler yet",
-                )
-                .help("call it before or after the race: the caller waits with it")));
-                Trigger::Time(error_expr(x.range))
+                let (ty, at) = (x.ty, x.range);
+                let mut x = x;
+                // The outer call is the wait site; the inner one is only the
+                // wrapper's argument (P0811), named again by `remote_starts::make`.
+                let (qualified, site) = match &mut x.kind {
+                    ExprKind::RemoteCall {
+                        qualified, waits, ..
+                    } => (qualified.clone(), waits.take()),
+                    _ => unreachable!("matched above"),
+                };
+                Trigger::Call(Expr {
+                    kind: ExprKind::Call {
+                        component: self.comp_index,
+                        func: crate::remote_starts::PENDING,
+                        qualified: crate::remote_starts::wrapper_name(
+                            &self.component.name,
+                            &qualified,
+                        ),
+                        args: vec![x],
+                        fails: None,
+                        waits: site,
+                    },
+                    ty,
+                    range: at,
+                })
             }
             (_, Ty::Error) => Trigger::Time(x),
             _ => {

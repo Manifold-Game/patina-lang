@@ -558,15 +558,29 @@ Limits are for each mod, each tick:
 - A dependency's function that waits (its surface marks it `// waits`) is called where the
   caller may wait, and the caller waits with it as one task: the callee's body runs in a
   task of its own mod, starting at the next tick, and the caller resumes with what it gave
-  back (crossmod-1 W). Not yet: `start`ing one (P0215), one inside `wait first`, and one
-  that fails (a function that waits can't fail anyway).
+  back (crossmod-1 W). `start`ed, it is a task of the caller's own (its `Task` the
+  caller's to keep and `cancel()`, which cancels the call), and it can be an arm of
+  `wait first`, whose losing arm is cancelled with the call (lists-seams S4, S5). Not yet:
+  one that fails (a function that waits can't fail anyway).
 - A text crosses; so do a team or another placed thing (by its lasting id), a `T?` of
   anything that crosses (base-lib-2, K2g), and, in a call to a `pub fn`, a list or a map
   of what crosses (each side builds its own rows; crossmod-1), and a struct, an enum case
   or a `T?` holding assets and players, as an event carries them (`until:
-  .released(@game:grapple)`, base-lib-4). Not yet: a list or a map
-  of entities, a list or a map in an optional or an enum's case, a trait's value, and a
-  list or a map in an event's values or a trait's call.
+  .released(@game:grapple)`, base-lib-4). In a call to a `pub fn` also: a list or a map of
+  entities (or of structs holding them), a list or a map of players, a thing (`t:
+  Freezable`) alone, in a list or optional, as the engine's reference to it (an entity's
+  or a block cell's, whatever either mod's things' width), and a struct's trait value
+  alone or in a list, by its struct's name and bytes (lists-seams S1-S3). The callee calls
+  a trait value's functions only for its own structs (a struct it doesn't know fails the
+  call in words, as a data value's does). Not yet: a list or a map in an optional or an
+  enum's case, and a list, a map, a thing or a trait value in an event's values or a
+  trait's call.
+- A loop whose body only calls a trait's function on each thing of a list (`for t in
+  things { t.warm(by) }`), with constant or local arguments and no failure, is one
+  `calls.call-each` for other mods' things, the mod's own called directly between them, in
+  list order (lists-seams S6). In a mod whose things are wide it stays one call a thing.
+  A bulk read of one var from many entities is not built (its entry function costs more
+  than the list functions' size budgets allow).
 - The events of a `pub` trait a dependency's component offers are heard through `needs`
   (`on belt.thawed`), as its `pub event`s are. A trait's event is also heard from whatever
   offers the trait, in any mod (`on Watched.changed(thing: Watched)`, crossmod-1's E1): a

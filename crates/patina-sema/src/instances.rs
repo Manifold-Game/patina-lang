@@ -45,13 +45,15 @@ pub fn instance_name(qualified: &str, structs: &[String]) -> String {
 /// The places of a function's trait parameters, when it has copies: a function of
 /// the mod that doesn't wait and takes no rest of values.
 fn trait_params(components: &[ComponentSig], component: u16, func: usize) -> Vec<usize> {
-    let Some(f) = components
-        .get(usize::from(component))
-        .and_then(|c| c.fns.get(func))
-    else {
+    let Some(c) = components.get(usize::from(component)) else {
         return Vec::new();
     };
-    if f.waits || f.rest {
+    let Some(f) = c.fns.get(func) else {
+        return Vec::new();
+    };
+    // A dependency's function has no copies here: its mod takes the value by its
+    // struct's name and bytes [lists-seams S3].
+    if f.waits || f.rest || c.foreign.is_some() {
         return Vec::new();
     }
     f.params
