@@ -406,7 +406,9 @@ fn a_float_key_and_an_early_exit() {
     marks(&mut run, 23, 0.25, 10);
     marks(&mut run, 25, 0.25, 0);
 
-    // `any`: the second is quick, so the third, fourth and fifth are never read.
+    // `any`: the second is quick, so the closure stops there; the speeds it reads
+    // are read for all five at once before it (the bulk read, lists-seams S7:
+    // one host call for the list instead of one an item, specs/s7-measure.md).
     let mut run = Run::new(&linked, host(&speeds));
     run.dispatch("Tower", "touch", TOWER, (5, 50)).unwrap();
     assert_eq!(
@@ -417,7 +419,7 @@ fn a_float_key_and_an_early_exit() {
             .bytes,
         Bytes::default().float(0.0).float(0.0).byte(1).done()
     );
-    let read: Vec<u64> = run
+    let one_by_one: Vec<u64> = run
         .host()
         .log
         .iter()
@@ -425,7 +427,15 @@ fn a_float_key_and_an_early_exit() {
         .filter(|a| a.args[2].i64() as u64 == part("enemy--public"))
         .map(|a| a.args[1].i64() as u64)
         .collect();
-    assert_eq!(read, [21, 22], "{read:?}");
+    assert_eq!(one_by_one, Vec::<u64>::new(), "no read an item");
+    let bulk = run
+        .host()
+        .log
+        .iter()
+        .filter(|a| a.name.ends_with("read-entity-components"))
+        .filter(|a| a.args[1].i64() as u64 == part("enemy--public"))
+        .count();
+    assert_eq!(bulk, 1, "one read for the list");
 }
 
 /// An entity in a var [T6]. The part holds the engine's reference (a handle and a
