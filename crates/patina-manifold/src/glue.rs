@@ -917,6 +917,11 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.world_fn(m, &self.resolved.lowerings[&binding])?
                 }
+                // Worlds, realms and the experience [O8; experience-worlds].
+                Lowering::Worlds(call) => {
+                    used.fail = true;
+                    self.worlds_fn(m, *call)?
+                }
                 // One for a spawn that names its owner, one for a spawn that
                 // names none: a mod has the ones it calls.
                 Lowering::Spawn => {
@@ -1478,6 +1483,10 @@ impl<'a> Glue<'a> {
                         | Lowering::PathProgress => {
                             needed.insert(binding);
                             out.push(call(crate::world::name_of(lowering), args, results));
+                        }
+                        Lowering::Worlds(c) => {
+                            needed.insert(binding);
+                            out.push(call(c.glue(), args, results));
                         }
                         // A player is their peer, id and body: the id's halves.
                         Lowering::PlayerId => {

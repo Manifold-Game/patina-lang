@@ -6809,6 +6809,16 @@ impl Cx<'_> {
         matches!(base.kind(), AK::Name(t) if t.text == crate::items::REALM) && self.bare_realm()
     }
 
+    /// Whether `name` is a function of the prelude's `Realm` (`realm.open_world`),
+    /// called as any host function is, not a realm component's [O8;
+    /// experience-worlds].
+    fn realm_member(&self, name: &str) -> bool {
+        self.cx
+            .prelude
+            .ty("Realm")
+            .is_some_and(|r| self.cx.prelude.member(r, name).is_some())
+    }
+
     /// Whether `realm` is the realm's word here: no local, member or host value
     /// takes the name.
     fn bare_realm(&self) -> bool {
@@ -6817,7 +6827,11 @@ impl Cx<'_> {
             && self.component.var(r).is_none()
             && self.component.setting(r).is_none()
             && self.component.need(r).is_none()
-            && self.cx.prelude.global(r).is_none()
+            && self.cx.prelude.global(r).is_none_or(|g| {
+                // The prelude's own `realm` (`realm.open_world`) leaves the word its
+                // other calls to the realm's components [O8; experience-worlds].
+                Some(g.result) == self.cx.prelude.ty("Realm")
+            })
     }
 
     /// `realm.report(player, …)`: the function of the realm component that declares
@@ -8007,13 +8021,12 @@ impl Cx<'_> {
         }
         // A component of the world itself: `world.Waves` [M1], the mod's own or a
         // dependency's (`world.Mail`, base-items'), whose calls go through the host
-        // to the world's carrier [base-lib-3].
+        // to the world's carrier [base-lib-3]. The experience's (`experience.Ledger`)
+        // and another world's (`crypt.Waves`) alike, on their carriers [O8;
+        // experience-worlds].
         if !called
-            && self
-                .cx
-                .prelude
-                .global("world")
-                .is_some_and(|w| w.result == receiver.ty)
+            && matches!(receiver.ty, Ty::Host(_))
+            && self.cx.prelude.member(receiver.ty, "carrier").is_some()
             && let Some(ci) = self
                 .cx
                 .components
@@ -10869,7 +10882,9 @@ impl Cx<'_> {
             AK::Field {
                 base: Some(base),
                 name: Some(name),
-            } if self.names_realm(base) => Callee::Realm(base, name),
+            } if self.names_realm(base) && !self.realm_member(&name.text) => {
+                Callee::Realm(base, name)
+            }
             AK::Field {
                 base: Some(base),
                 name: Some(name),

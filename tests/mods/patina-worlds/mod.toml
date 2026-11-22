@@ -1,0 +1,22 @@
+# Test-only: worlds made at runtime and the experience's own components (O8,
+# experience-worlds). A lever opens a crypt (a world kind of the mod's), sends the
+# player there and closes it; every world's watch hears its own world open and start
+# closing; the experience's ledger hears worlds close and players move between
+# worlds. Fixture content in its own namespace.
+[package]
+id = "patina-worlds"
+name = "patina-worlds"
+display_name = "Patina Worlds"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_worlds.component.wasm"
+data_format = 1
+
+[permissions]
+uses = ["world.manage"]
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

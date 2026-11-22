@@ -42,6 +42,7 @@ pub mod timers;
 pub mod upgrade;
 pub mod wire;
 pub mod world;
+pub mod worlds;
 pub mod xcalls;
 
 use patina_host::HostBundle;

@@ -1041,6 +1041,36 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   the editor sets it, as a date and time. One that can't be `none` is refused, since
   no default can be written for it.
 
+## Worlds, realms and the experience
+
+- **Three levels of shared state** [O8]: `world.Waves` (one per world, on the world's
+  carrier), `player.realm.Questbook` (a realm's), and `experience.Ledger` (one overall).
+  Which components sit on which carrier is the experience's data,
+  `data/scope_components/<name>.ron` (`scope: World`, `Realm("<key>")` or `Experience`).
+  Reading another component's var isn't built (P0909): its `pub fn`s are called.
+- **`world` and `realm` are the save's own world and its realm** in this compiler, not
+  the world the code's entity is in. `realm.Comp` isn't built; `player.realm.Comp` is.
+- **A world opened by code**, `realm.open_world(@game:crypt)`, is a `WorldSpace`: safe to
+  keep in any component's var. It opens when the run succeeds, at the tick's end; a
+  failed run opens nothing. It joins its kind's realm (the kind's data says which).
+  `experience.worlds(@game:crypt)` lists the open worlds of a kind; `crypt.is_open`;
+  `crypt.close()` (its components hear `closing` at once, still readable; after the
+  game's grace, `manifold:world-close-grace-ms`, its players go to their realm's home
+  world); `crypt.reopen()` for a permanent one; `player.send_to(crypt)`, to where its kind
+  says they arrive. Each needs `world.manage`. A refusal at the call (an unknown kind, a
+  world not open) fails the run with the engine's words; one the engine finds only when
+  the change applies, after the run (closing the save's own world, or a home world with
+  players), is reported then, and the run's other changes stand. None is a `fails` the
+  code handles.
+- **Another world's components**, `crypt.Waves`, are on its carrier while it is open;
+  reading one of a world that isn't open fails the run (the decision has it read
+  `none`, which waits on `.Name?`, P0212).
+- **Events**: `on opened` and `on closing` are heard by a world's own components, on its
+  carrier; `on world_closed(world:)` and `on player_changed_world(player:, from:, to:)` by
+  the experience's components, on its carrier. Not built: sending an entity that isn't a
+  player, a closing grace of the code's own, a world's kind or player count, and
+  `send_to(at:)`.
+
 ## Time of day
 
 - `world.clock.now` is the time of day where the code runs, a `TimeOfDay`, written

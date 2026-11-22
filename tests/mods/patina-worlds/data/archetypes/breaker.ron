@@ -1,0 +1,8 @@
+// Something to use whose run opens a crypt and then fails. Saved with the world.
+Archetype(id: "patina-worlds:breaker", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "manifold-gameplay:usable": (action: "patina-worlds:use",
+            volumes: [(min: (-3.0, -2.0, -3.0), max: (3.0, 3.0, 3.0), reach: 6.0, from_inside: true)]),
+        "patina-worlds:breaker": (),
+    })

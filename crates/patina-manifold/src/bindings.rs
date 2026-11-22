@@ -320,6 +320,8 @@ pub enum Lowering {
     /// `world.create_team(kind, in_realm_of:)`: the engine's `teams.create-team`,
     /// the new team's lasting id [base-lib-4, E14].
     TeamCreate,
+    /// Worlds, realms and the experience: `world-spaces` [O8; experience-worlds].
+    Worlds(crate::worlds::WorldsCall),
     /// `input.held(@a)` (`value` false) and `input.value(@a)`: in server and
     /// predicted code the body's played input, `entity.input-held`/`input-value`
     /// (`func`); in client code this machine's action states
@@ -677,6 +679,8 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         // Worked out by the compiled code, or a value the run already has: a
         // handle, its own entity, the press's aim.
         "guest:world"
+        | "guest:experience"
+        | "guest:realm"
         | "guest:world.players"
         | "guest:side"
         | "guest:data"
@@ -718,6 +722,11 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         }
         "guest:now" | "guest:clock.is_night" | "guest:clock.now" => {
             read_mode("manifold:world/world-time#now-ms")
+        }
+        t if crate::worlds::WorldsCall::of_target(t).is_some() => {
+            crate::worlds::WorldsCall::of_target(t)
+                .expect("one of the worlds' calls")
+                .reads(read_mode)
         }
         "guest:player.realm" => {
             read_mode("manifold:world/world-spaces#realm-of-player")
@@ -1042,6 +1051,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         let p = match m.target.as_deref() {
             Some(
                 "guest:world"
+                | "guest:experience"
+                | "guest:realm"
                 | "guest:world.players"
                 | "guest:side"
                 | "guest:aim"
@@ -1117,8 +1128,17 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             // A creature's brain and carry are the entity that has them.
             Some("guest:brain" | "guest:carrier") => Lowering::Model,
             Some(
-                "guest:world" | "guest:world.players" | "guest:side" | "guest:data" | "guest:edit",
+                "guest:world"
+                | "guest:world.players"
+                | "guest:side"
+                | "guest:data"
+                | "guest:edit"
+                | "guest:experience"
+                | "guest:realm",
             ) => Lowering::Unit,
+            Some(t) if crate::worlds::WorldsCall::of_target(t).is_some() => Lowering::Worlds(
+                crate::worlds::WorldsCall::of_target(t).expect("one of the worlds' calls"),
+            ),
             Some("guest:players.count") => Lowering::PlayersCount {
                 func: split_function("manifold:entity/entity#players-in", &version)?,
             },

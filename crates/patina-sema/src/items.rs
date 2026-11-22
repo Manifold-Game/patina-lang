@@ -3959,7 +3959,9 @@ fn var_sig(
             // A cue is this machine's own: a client component's var keeps one, and no
             // other [P6; tags-and-cues].
             Some(ty) if holds_handle(ty) => {
-                if client {
+                // A world is the server's to name, and any component may keep one
+                // [O8; experience-worlds].
+                if client || !machine_local(cx.prelude, ty) {
                     return Some((ty, at));
                 }
                 diags.push(
@@ -4109,6 +4111,16 @@ fn var_sig(
 /// A `Cue` or a `Cue?`: what client code keeps of a cue it played [tags-and-cues].
 fn holds_handle(ty: Ty) -> bool {
     matches!(ty.inner().unwrap_or(ty), Ty::Host(h) if h.repr == crate::ty::Repr::Handle)
+}
+
+/// Whether a handle names something of one machine's (a cue it played), which only
+/// that machine's client code keeps; any other handle (a `WorldSpace`, the server's)
+/// a component var may keep [P6; O8, experience-worlds].
+fn machine_local(prelude: &HostPrelude, ty: Ty) -> bool {
+    match ty.inner().unwrap_or(ty) {
+        Ty::Host(h) => prelude.type_name(h.id) != "WorldSpace",
+        _ => true,
+    }
 }
 
 fn var_type_ok(ty: Ty) -> bool {
