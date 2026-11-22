@@ -187,8 +187,11 @@ pub fn write_quests(dir: &Path, setup: Setup) {
         let errands = dir.join("data/quests/errands.ron");
         let own = std::fs::read_to_string(&errands).unwrap();
         assert!(own.contains("CoinReward(amount: 5)"), "{own}");
-        std::fs::write(&errands, own.replace("CoinReward(amount: 5)", "CoinReward(amount: 0)"))
-            .unwrap();
+        std::fs::write(
+            &errands,
+            own.replace("CoinReward(amount: 5)", "CoinReward(amount: 0)"),
+        )
+        .unwrap();
     }
     match setup.chapter {
         Some(own) => {
