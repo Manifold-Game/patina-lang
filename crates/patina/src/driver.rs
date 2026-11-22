@@ -459,6 +459,15 @@ pub struct Session {
     /// Each `--with` dependency, opened as a mod of its own and kept: its surface
     /// says which of its functions compute only, which needs it checked [H3, X4].
     dep_sessions: BTreeMap<PathBuf, Session>,
+    /// As a dependency: the surface last given a dependent, with everything read to
+    /// make it. While the disk shows every path as it was, the surface is the same,
+    /// and a dependent's build takes it without checking the mod again.
+    kept_surface: Option<(Record, patina_sema::Interface)>,
+    /// What each folder given with `--with` gave the mod's assets, with everything
+    /// read to make it, by folder and the id it is a stranger as (none for a
+    /// dependency): while the disk shows all of it as it was, a save reads none of it
+    /// again.
+    kept_dirs: BTreeMap<(PathBuf, Option<String>), (Record, DirAssets)>,
     /// The check an editor asked for, while it runs ([`Session::check_for_editor`]).
     editor: Option<EditorCheck>,
     /// The folder's component as the running shape was last read from it, for an
@@ -470,6 +479,18 @@ pub struct Session {
     /// The mod's public data keys, `(kind, key)`: what its own data and assets declare
     /// in its namespace, which a release's interface lists for grading [X6].
     public_keys: BTreeSet<(String, String)>,
+}
+
+/// What one folder gives a mod's assets ([`Session::dir_assets`]).
+#[derive(Clone)]
+struct DirAssets {
+    notes: Vec<String>,
+    assets: patina_sema::Assets,
+    known: BTreeSet<(String, String)>,
+    theirs: BTreeMap<(String, String), String>,
+    own_data: BTreeMap<String, String>,
+    /// The mod's own public data keys (its own folder only) [X6].
+    public_keys: Option<BTreeSet<(String, String)>>,
 }
 
 impl Session {
@@ -524,6 +545,8 @@ impl Session {
             ship: false,
             strip_debug: false,
             dep_sessions: BTreeMap::new(),
+            kept_surface: None,
+            kept_dirs: BTreeMap::new(),
             editor: None,
             running_stamp: None,
             recorded: None,
@@ -613,6 +636,235 @@ impl Session {
     ///
     /// The data files are read in the order of their paths, the same on every file
     /// system. Returns what there is to say of a file that could not be used.
+    /// What folder `dir` (the mod's own when `k` is 0) gives the mod's assets: its
+    /// data's keys, its block definitions, screens, models' sockets, particle
+    /// effects and hand-listed assets, and for the mod's own its public keys;
+    /// `stranger` is the id of a mod it does not depend on.
+    fn dir_assets(
+        &self,
+        reads: &Reads<'_>,
+        k: usize,
+        dir: &Path,
+        stranger: &Option<String>,
+    ) -> DirAssets {
+        let mut notes = Vec::new();
+        let mut assets = patina_sema::Assets::default();
+        let mut known: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut theirs: BTreeMap<(String, String), String> = BTreeMap::new();
+        let mut own_data: BTreeMap<String, String> = BTreeMap::new();
+        for p in reads.walk(&dir.join("data"), ".ron") {
+            let text = match reads.text(&p) {
+                Ok(Text::Utf8(text)) => text,
+                Ok(Text::Missing) => continue,
+                Ok(Text::NotUtf8 { .. }) => {
+                    notes.push(format!(
+                        "patina: warning: {} is not UTF-8 text: the assets it declares are not known to the scripts",
+                        shown(&p)
+                    ));
+                    continue;
+                }
+                Err(e) => {
+                    notes.push(format!(
+                        "patina: warning: {}: {e}: the assets it declares are not known to the scripts",
+                        shown(&p)
+                    ));
+                    continue;
+                }
+            };
+            let in_mod = rel(dir, &p);
+            if k == 0
+                && let Some(under) = in_mod.strip_prefix("data/")
+            {
+                own_data.insert(under.to_string(), text.clone());
+            }
+            let mut file = patina_sema::Assets::default();
+            patina_manifold::assets::add_data_file(&mut file, &in_mod, &text);
+            // Brains, state trees and memory kinds [H2, H6]: the mod's own brains
+            // and trees are what its hooks are checked against; any mod's memory
+            // kinds type `brain.recall`.
+            if patina_manifold::brain_defs::is_brain_file(&in_mod) {
+                let mut data =
+                    patina_manifold::brain_defs::read(&in_mod, &text, &self.db.backend.slots);
+                if k != 0 {
+                    data.brains.clear();
+                    data.trees.clear();
+                }
+                file.add_brain_data(data);
+            }
+            for (key, kind) in file.iter() {
+                let entry = (key.to_string(), kind.to_string());
+                match &stranger {
+                    Some(id) => {
+                        theirs.entry(entry).or_insert_with(|| id.clone());
+                    }
+                    None => {
+                        known.insert(entry);
+                    }
+                }
+            }
+            assets.extend(&file);
+        }
+        // Its block definitions [B2]: the files its `data/declarations/blocks.ron`
+        // lists under `assets/`, as the engine reads them. The mod's own type its
+        // `block` scripts; another mod's are blocks its scripts name, as any
+        // other asset its data declares (a brush's `@base:stone`) [rung 16].
+        if let Ok(Text::Utf8(list)) =
+            reads.text(&dir.join("data").join("declarations").join("blocks.ron"))
+        {
+            for file in patina_manifold::block_defs::declared(&list) {
+                let p = dir.join(&file);
+                match reads.text(&p) {
+                    Ok(Text::Utf8(text)) => {
+                        let Some(def) = patina_manifold::block_defs::read(&file, &text)
+                        else {
+                            continue;
+                        };
+                        if k == 0 {
+                            assets.add_block(def);
+                            continue;
+                        }
+                        let entry = (def.key.clone(), "block".to_string());
+                        match &stranger {
+                            Some(id) => {
+                                theirs.entry(entry).or_insert_with(|| id.clone());
+                            }
+                            None => {
+                                known.insert(entry);
+                            }
+                        }
+                        // Its properties, for a block read as its type [B6;
+                        // blocks-1].
+                        assets.add_other_block(def);
+                    }
+                    Ok(Text::Missing) if k == 0 => notes.push(format!(
+                        "patina: warning: {} lists {file}, which is not there: its block's script has no definition",
+                        shown(&dir.join("data/declarations/blocks.ron"))
+                    )),
+                    Ok(Text::NotUtf8 { .. }) | Err(_) if k == 0 => notes.push(format!(
+                        "patina: warning: {} could not be read: its block's script has no definition",
+                        shown(&p)
+                    )),
+                    _ => {}
+                }
+            }
+        }
+        // Its screens, `@<namespace>:<stem>` of `assets/ui/screens/<stem>.ui.ron`
+        // (its `mod.toml`'s namespace, else its id: the engine's key, E17;
+        // base-lib-4), and what each is about [C5; items-screens-1].
+        let screens = reads.walk(&dir.join("assets").join("ui").join("screens"), ".ui.ron");
+        if !screens.is_empty() {
+            let owner = match reads.text(&dir.join("mod.toml")) {
+                Ok(Text::Utf8(text)) => {
+                    namespace_of_mod_toml(&text).or_else(|| package_of_mod_toml(&text).0)
+                }
+                _ if k == 0 => Some(self.m.id.clone()),
+                _ => None,
+            };
+            for p in screens.iter().filter(|_| owner.is_some()) {
+                let Ok(Text::Utf8(text)) = reads.text(p) else {
+                    continue;
+                };
+                let name = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_suffix(".ui.ron"))
+                    .unwrap_or_default();
+                let mut file = patina_sema::Assets::default();
+                patina_manifold::assets::add_screen_file(
+                    &mut file,
+                    owner.as_deref().unwrap_or_default(),
+                    name,
+                    &text,
+                );
+                for (key, kind) in file.iter() {
+                    let entry = (key.to_string(), kind.to_string());
+                    match &stranger {
+                        Some(id) => {
+                            theirs.entry(entry).or_insert_with(|| id.clone());
+                        }
+                        None => {
+                            known.insert(entry);
+                        }
+                    }
+                }
+                assets.extend(&file);
+            }
+        }
+        // Its models' sockets, in the namespace their folder names
+        // (`assets/base/models/…`'s `hand_r` is `base:hand_r`): what
+        // `entity.socket(@base:hand_r)` names [K6; base-lib-3].
+        for p in reads.walk(&dir.join("assets"), ".model.ron") {
+            let Ok(Text::Utf8(text)) = reads.text(&p) else {
+                continue;
+            };
+            let mut file = patina_sema::Assets::default();
+            patina_manifold::assets::add_model_sockets(&mut file, &rel(dir, &p), &text);
+            for (key, kind) in file.iter() {
+                let entry = (key.to_string(), kind.to_string());
+                match &stranger {
+                    Some(id) => {
+                        theirs.entry(entry).or_insert_with(|| id.clone());
+                    }
+                    None => {
+                        known.insert(entry);
+                    }
+                }
+            }
+            assets.extend(&file);
+        }
+        // Its particle effects under `assets/particles/`, by the keys their files
+        // give them: what client code plays (an effect elsewhere is listed in
+        // `assets.txt`) [items-screens-1].
+        for p in reads.walk(&dir.join("assets").join("particles"), ".spawner.ron") {
+            let Ok(Text::Utf8(text)) = reads.text(&p) else {
+                continue;
+            };
+            let mut file = patina_sema::Assets::default();
+            patina_manifold::assets::add_particles_file(&mut file, &text);
+            for (key, kind) in file.iter() {
+                let entry = (key.to_string(), kind.to_string());
+                match &stranger {
+                    Some(id) => {
+                        theirs.entry(entry).or_insert_with(|| id.clone());
+                    }
+                    None => {
+                        known.insert(entry);
+                    }
+                }
+            }
+            assets.extend(&file);
+        }
+        // The mod's own public data keys: what its data and assets declare in
+        // its namespace, not what it lists by hand [X6].
+        let public_keys = (k == 0).then(|| {
+            let ns = self.db.namespace().unwrap_or(&self.m.id).to_string();
+            assets
+                .iter()
+                .filter(|(key, kind)| patina_manifold::assets::is_public_key(kind, key, &ns))
+                .map(|(key, kind)| (kind.to_string(), key.to_string()))
+                .collect()
+        });
+        // What is listed by hand has no declaring mod, and is not checked.
+        if let Ok(Text::Utf8(text)) = reads.text(&dir.join("assets.txt")) {
+            let mut listed = patina_sema::Assets::default();
+            patina_manifold::assets::add_listed(&mut listed, &text);
+            known.extend(
+                listed
+                    .iter()
+                    .map(|(k, kind)| (k.to_string(), kind.to_string())),
+            );
+            assets.extend(&listed);
+        }
+        DirAssets {
+            notes,
+            assets,
+            known,
+            theirs,
+            own_data,
+            public_keys,
+        }
+    }
+
     fn read_assets(&mut self, reads: &Reads<'_>) -> Vec<String> {
         let mut notes = Vec::new();
         let mut assets = patina_sema::Assets::default();
@@ -623,216 +875,46 @@ impl Session {
         // The mod's own data files, by path under `data/`: the files of the kinds
         // its scripts declare are checked against them [Q2].
         let mut own_data: BTreeMap<String, String> = BTreeMap::new();
-        let dirs = std::iter::once(&self.m.dir).chain(&self.with);
-        for (k, dir) in dirs.enumerate() {
+        let dirs: Vec<PathBuf> = std::iter::once(&self.m.dir)
+            .chain(&self.with)
+            .cloned()
+            .collect();
+        for (k, dir) in dirs.iter().enumerate() {
             let stranger = if k == 0 {
                 None
             } else {
                 self.stranger(reads, dir)
             };
-            for p in reads.walk(&dir.join("data"), ".ron") {
-                let text = match reads.text(&p) {
-                    Ok(Text::Utf8(text)) => text,
-                    Ok(Text::Missing) => continue,
-                    Ok(Text::NotUtf8 { .. }) => {
-                        notes.push(format!(
-                            "patina: warning: {} is not UTF-8 text: the assets it declares are not known to the scripts",
-                            shown(&p)
-                        ));
-                        continue;
+            let got = if k == 0 {
+                self.dir_assets(reads, k, dir, &stranger)
+            } else {
+                let key = (dir.clone(), stranger.clone());
+                match self.kept_dirs.get(&key) {
+                    Some((record, kept)) if reads.unchanged(record) => {
+                        reads.join(record);
+                        kept.clone()
                     }
-                    Err(e) => {
-                        notes.push(format!(
-                            "patina: warning: {}: {e}: the assets it declares are not known to the scripts",
-                            shown(&p)
-                        ));
-                        continue;
-                    }
-                };
-                let in_mod = rel(dir, &p);
-                if k == 0
-                    && let Some(under) = in_mod.strip_prefix("data/")
-                {
-                    own_data.insert(under.to_string(), text.clone());
-                }
-                let mut file = patina_sema::Assets::default();
-                patina_manifold::assets::add_data_file(&mut file, &in_mod, &text);
-                // Brains, state trees and memory kinds [H2, H6]: the mod's own brains
-                // and trees are what its hooks are checked against; any mod's memory
-                // kinds type `brain.recall`.
-                if patina_manifold::brain_defs::is_brain_file(&in_mod) {
-                    let mut data =
-                        patina_manifold::brain_defs::read(&in_mod, &text, &self.db.backend.slots);
-                    if k != 0 {
-                        data.brains.clear();
-                        data.trees.clear();
-                    }
-                    file.add_brain_data(data);
-                }
-                for (key, kind) in file.iter() {
-                    let entry = (key.to_string(), kind.to_string());
-                    match &stranger {
-                        Some(id) => {
-                            theirs.entry(entry).or_insert_with(|| id.clone());
-                        }
-                        None => {
-                            known.insert(entry);
-                        }
+                    _ => {
+                        let disk = Rc::clone(&self.disk);
+                        let own = Reads::new(&*disk);
+                        let got = self.dir_assets(&own, k, dir, &stranger);
+                        let record = own.into_record();
+                        reads.join(&record);
+                        self.kept_dirs.insert(key, (record, got.clone()));
+                        got
                     }
                 }
-                assets.extend(&file);
+            };
+            if let Some(keys) = got.public_keys {
+                self.public_keys = keys;
             }
-            // Its block definitions [B2]: the files its `data/declarations/blocks.ron`
-            // lists under `assets/`, as the engine reads them. The mod's own type its
-            // `block` scripts; another mod's are blocks its scripts name, as any
-            // other asset its data declares (a brush's `@base:stone`) [rung 16].
-            if let Ok(Text::Utf8(list)) =
-                reads.text(&dir.join("data").join("declarations").join("blocks.ron"))
-            {
-                for file in patina_manifold::block_defs::declared(&list) {
-                    let p = dir.join(&file);
-                    match reads.text(&p) {
-                        Ok(Text::Utf8(text)) => {
-                            let Some(def) = patina_manifold::block_defs::read(&file, &text)
-                            else {
-                                continue;
-                            };
-                            if k == 0 {
-                                assets.add_block(def);
-                                continue;
-                            }
-                            let entry = (def.key.clone(), "block".to_string());
-                            match &stranger {
-                                Some(id) => {
-                                    theirs.entry(entry).or_insert_with(|| id.clone());
-                                }
-                                None => {
-                                    known.insert(entry);
-                                }
-                            }
-                            // Its properties, for a block read as its type [B6;
-                            // blocks-1].
-                            assets.add_other_block(def);
-                        }
-                        Ok(Text::Missing) if k == 0 => notes.push(format!(
-                            "patina: warning: {} lists {file}, which is not there: its block's script has no definition",
-                            shown(&dir.join("data/declarations/blocks.ron"))
-                        )),
-                        Ok(Text::NotUtf8 { .. }) | Err(_) if k == 0 => notes.push(format!(
-                            "patina: warning: {} could not be read: its block's script has no definition",
-                            shown(&p)
-                        )),
-                        _ => {}
-                    }
-                }
+            notes.extend(got.notes);
+            known.extend(got.known);
+            for (entry, id) in got.theirs {
+                theirs.entry(entry).or_insert(id);
             }
-            // Its screens, `@<namespace>:<stem>` of `assets/ui/screens/<stem>.ui.ron`
-            // (its `mod.toml`'s namespace, else its id: the engine's key, E17;
-            // base-lib-4), and what each is about [C5; items-screens-1].
-            let screens = reads.walk(&dir.join("assets").join("ui").join("screens"), ".ui.ron");
-            if !screens.is_empty() {
-                let owner = match reads.text(&dir.join("mod.toml")) {
-                    Ok(Text::Utf8(text)) => {
-                        namespace_of_mod_toml(&text).or_else(|| package_of_mod_toml(&text).0)
-                    }
-                    _ if k == 0 => Some(self.m.id.clone()),
-                    _ => None,
-                };
-                for p in screens.iter().filter(|_| owner.is_some()) {
-                    let Ok(Text::Utf8(text)) = reads.text(p) else {
-                        continue;
-                    };
-                    let name = p
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .and_then(|n| n.strip_suffix(".ui.ron"))
-                        .unwrap_or_default();
-                    let mut file = patina_sema::Assets::default();
-                    patina_manifold::assets::add_screen_file(
-                        &mut file,
-                        owner.as_deref().unwrap_or_default(),
-                        name,
-                        &text,
-                    );
-                    for (key, kind) in file.iter() {
-                        let entry = (key.to_string(), kind.to_string());
-                        match &stranger {
-                            Some(id) => {
-                                theirs.entry(entry).or_insert_with(|| id.clone());
-                            }
-                            None => {
-                                known.insert(entry);
-                            }
-                        }
-                    }
-                    assets.extend(&file);
-                }
-            }
-            // Its models' sockets, in the namespace their folder names
-            // (`assets/base/models/…`'s `hand_r` is `base:hand_r`): what
-            // `entity.socket(@base:hand_r)` names [K6; base-lib-3].
-            for p in reads.walk(&dir.join("assets"), ".model.ron") {
-                let Ok(Text::Utf8(text)) = reads.text(&p) else {
-                    continue;
-                };
-                let mut file = patina_sema::Assets::default();
-                patina_manifold::assets::add_model_sockets(&mut file, &rel(dir, &p), &text);
-                for (key, kind) in file.iter() {
-                    let entry = (key.to_string(), kind.to_string());
-                    match &stranger {
-                        Some(id) => {
-                            theirs.entry(entry).or_insert_with(|| id.clone());
-                        }
-                        None => {
-                            known.insert(entry);
-                        }
-                    }
-                }
-                assets.extend(&file);
-            }
-            // Its particle effects under `assets/particles/`, by the keys their files
-            // give them: what client code plays (an effect elsewhere is listed in
-            // `assets.txt`) [items-screens-1].
-            for p in reads.walk(&dir.join("assets").join("particles"), ".spawner.ron") {
-                let Ok(Text::Utf8(text)) = reads.text(&p) else {
-                    continue;
-                };
-                let mut file = patina_sema::Assets::default();
-                patina_manifold::assets::add_particles_file(&mut file, &text);
-                for (key, kind) in file.iter() {
-                    let entry = (key.to_string(), kind.to_string());
-                    match &stranger {
-                        Some(id) => {
-                            theirs.entry(entry).or_insert_with(|| id.clone());
-                        }
-                        None => {
-                            known.insert(entry);
-                        }
-                    }
-                }
-                assets.extend(&file);
-            }
-            // The mod's own public data keys: what its data and assets declare in
-            // its namespace, not what it lists by hand [X6].
-            if k == 0 {
-                let ns = self.db.namespace().unwrap_or(&self.m.id).to_string();
-                self.public_keys = assets
-                    .iter()
-                    .filter(|(key, kind)| patina_manifold::assets::is_public_key(kind, key, &ns))
-                    .map(|(key, kind)| (kind.to_string(), key.to_string()))
-                    .collect();
-            }
-            // What is listed by hand has no declaring mod, and is not checked.
-            if let Ok(Text::Utf8(text)) = reads.text(&dir.join("assets.txt")) {
-                let mut listed = patina_sema::Assets::default();
-                patina_manifold::assets::add_listed(&mut listed, &text);
-                known.extend(
-                    listed
-                        .iter()
-                        .map(|(k, kind)| (k.to_string(), kind.to_string())),
-                );
-                assets.extend(&listed);
-            }
+            assets.extend(&got.assets);
+            own_data.extend(got.own_data);
         }
         // What the engine ships that a mod may name with no data of its own: its
         // blocks, from its content list [rung 16].
@@ -944,14 +1026,31 @@ impl Session {
         self.db.set_interfaces(surfaces.into_values().collect());
     }
 
-    /// The mod's `pub` surface, as a dependent sees it: its folder read through
-    /// `reads` as a build reads it, then checked [H3, X4].
+    /// The mod's `pub` surface, as a dependent sees it: its folder read as a build
+    /// reads it, then checked [H3, X4]. What it read joins `reads`, so the
+    /// dependent's watch sees a change to it. Kept while nothing it read changed:
+    /// a dependent's save, which changes none of a dependency's files, checks no
+    /// dependency again (each did, nested, on every save: 46 ms of the questbook's
+    /// 68 on the base library; rung 18).
     fn surface(&mut self, reads: &Reads<'_>) -> Result<patina_sema::Interface, String> {
-        self.read_mod(reads)?;
-        self.read_assets(reads);
-        self.read_interfaces(reads);
-        self.read_sources(reads)?;
-        Ok(self.db.interface(&self.m.id))
+        if let Some((record, kept)) = &self.kept_surface
+            && reads.unchanged(record)
+        {
+            reads.join(record);
+            return Ok(kept.clone());
+        }
+        self.kept_surface = None;
+        let disk = Rc::clone(&self.disk);
+        let own = Reads::new(&*disk);
+        self.read_mod(&own)?;
+        self.read_assets(&own);
+        self.read_interfaces(&own);
+        self.read_sources(&own)?;
+        let surface = self.db.interface(&self.m.id);
+        let record = own.into_record();
+        reads.join(&record);
+        self.kept_surface = Some((record, surface.clone()));
+        Ok(surface)
     }
 
     /// The mod's scripts and screens, as the folder has them now. Returns an error
@@ -1454,6 +1553,7 @@ impl Session {
             self.db.set_verify(verify);
             self.held.clear();
             self.dep_sessions.clear();
+            self.kept_dirs.clear();
             self.host_stamp = stamp;
             notes.push("patina: the host bundle changed; read again".to_string());
         }
