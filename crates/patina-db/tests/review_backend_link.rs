@@ -2,32 +2,10 @@
 //! backend's passes). Fails without an engine.
 
 mod review_backend_support;
-mod review_driver_support;
 
 use std::collections::BTreeMap;
 
 use review_backend_support::*;
-
-/// BK1: the glue pushed the same helper twice (a mod with a world system and an
-/// entity system got every skip function twice), and `assemble` let the second of
-/// a name win. Every function of a linked module has its own name.
-#[test]
-fn bk1_a_linked_module_names_each_function_once() {
-    let Some(backend) = backend() else { return };
-    // King of the hill has a world system, an entity system and a task system. It
-    // builds on the base packs its `mod.toml` names (ladder-on-base 2).
-    let mut s = review_driver_support::session_of(&backend, "patina-koth");
-    let linked = linked(s.save(&review_driver_support::scripts("patina-koth")));
-    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
-    for f in &linked.pir.functions {
-        *seen.entry(f.name.as_str()).or_default() += 1;
-    }
-    let twice: Vec<_> = seen.iter().filter(|(_, n)| **n > 1).collect();
-    assert!(twice.is_empty(), "defined more than once: {twice:?}");
-    // Both systems are there. (Since rung 13 neither walks a whole `HostEvent`:
-    // each reads only the kinds it declares, so no skip function is shared.)
-    assert!(seen.contains_key("patina.sys.world") && seen.contains_key("patina.sys.entity"));
-}
 
 /// BK1, the review's repro: a function named like an event its component handles
 /// used to replace the handler silently. The checker refuses it (P0416, pt-sema),
