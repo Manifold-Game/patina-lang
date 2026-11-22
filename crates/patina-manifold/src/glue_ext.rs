@@ -257,6 +257,12 @@ impl Glue<'_> {
     /// region is wider than a search may be.
     pub(crate) const TOO_MUCH_OR_WIDE: &'static str =
         "too much asked this tick|, or too wide an area";
+    /// And where it searches, on an engine that refuses the tick's limits as
+    /// `other("tick-limit")` (`tick_limit_refused`): `too-large` is then the search's
+    /// own, more matches than one search answers (4,096) or a region reaching past
+    /// what one may (256 m).
+    pub(crate) const TOO_MANY_OR_WIDE: &'static str =
+        "more than 4,096 things found|, or an area reaching past 256 m";
 
     /// The engine's code for a sound it drops because the tick's sound budget is
     /// spent (`emit-error::other`).

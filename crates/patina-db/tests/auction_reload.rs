@@ -170,3 +170,75 @@ fn a_map_that_holds_nothing_unique_is_removed_as_any_var_is() {
         )]
     );
 }
+
+/// Map values whose struct holds more than one coin or stack keep each in a cell of
+/// its own (`sales/7/item`); one that holds one keeps it in the entry's cell
+/// (`lots/7`) [I5].
+const CELLS: &str = "pub amount Coins
+
+struct Sale {
+    price: Coins
+    item: ItemStack
+    extra: ItemStack
+    note: int
+}
+
+struct Lot {
+    item: ItemStack
+    note: int
+}
+
+component House {
+    var sales: [int: Sale] = [:]
+    var lots: [int: Lot] = [:]
+}
+";
+
+/// Final list D11, the compiler's half: a save that changes which cells a map's
+/// items are kept in leaves what the old cells hold where no entry names it. The
+/// var still holds items, and its kind is a record either way, so nothing said so:
+/// taking a holding field out of the value's struct, or giving a struct with one a
+/// second (its first moves from the entry's cell to one of its own), applied live.
+#[test]
+fn a_save_that_moves_a_maps_items_to_other_cells_is_refused() {
+    let Some(backend) = backend() else { return };
+    let mut s = Session::new(&backend, "patina-auction", assets(&["test-patina"]));
+    let b = s.save(&files(CELLS));
+    assert!(b.linked.is_some(), "{:#?}", s.rendered(&b));
+
+    // A holding field taken out: its cell is named no more.
+    let b = s.save(&files(&CELLS.replace("    extra: ItemStack\n", "")));
+    assert!(b.linked.is_none(), "refused: {:#?}", said(&b));
+    assert_eq!(
+        said(&b),
+        [(
+            "P0975",
+            "`sales` keeps coins or stacks in `sales/<key>/extra`, which this save no longer names: that would lose them.".into(),
+            true
+        )]
+    );
+
+    // A second holding field for a struct with one: its first leaves the entry's
+    // cell for one of its own.
+    let b = s.save(&files(&CELLS.replace(
+        "    item: ItemStack\n    note: int\n}\n\ncomponent",
+        "    item: ItemStack\n    bonus: ItemStack\n    note: int\n}\n\ncomponent",
+    )));
+    assert!(b.linked.is_none(), "refused: {:#?}", said(&b));
+    assert_eq!(
+        said(&b),
+        [(
+            "P0975",
+            "`lots` keeps coins or stacks in `lots/<key>`, which this save no longer names: that would lose them.".into(),
+            true
+        )]
+    );
+
+    // A third holding field beside two, or a plain field, names every cell it did.
+    let b = s.save(&files(&CELLS.replace(
+        "    extra: ItemStack\n",
+        "    extra: ItemStack\n    gift: ItemStack\n    sold: bool\n",
+    )));
+    assert!(b.linked.is_some(), "{:#?}", s.rendered(&b));
+    assert_eq!(said(&b), []);
+}

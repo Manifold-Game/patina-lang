@@ -1911,9 +1911,14 @@ fn what_a_mods_bytes_are() {
     // Engine bulk-18 (37,896 and 28,715 before; batch Q2): a function's declaration carries
     // `callers` (`internal fn`), none for a `pub fn`: one byte each of the nova's five
     // declared functions, the same shipped.
+    // D01 (defects-j, 37,901 and 28,720 before): on an engine that refuses a tick's
+    // limits as `other("tick-limit")`, the nova's search (`world.all`) asks for one
+    // past 4,096 and a `too-large` fails it in the new, longer words ("more than
+    // 4,096 things found, or an area reaching past 256 m"): 45 bytes, the same
+    // shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_901, 28_720),
+        (37_946, 28_765),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).

@@ -17,6 +17,7 @@
 //! | a component removed (its script emptied, deleted or renamed away) | takes it off every entity, its values with it | warning `P0972` at the file it was in |
 //! | a var that holds items or coins removed, or its component removed | sends them to lost-and-found (E9) | error `P0975` (Q10): they can't leave the mod's hands [A6] |
 //! | a var that holds items or coins moved to another audience, or changed so it starts again | leaves them in cells no entry names | error `P0975` (Q10) |
+//! | a map whose value's struct changes which fields hold coins or stacks, so its items are kept in other cells (a holding field taken out, a second given to a struct with one) | leaves what the old cells hold where no entry names it | error `P0975` (D11) |
 //! | a var that holds items or coins renamed with `was` | moves its cells with it (E9) | applies live |
 //! | a block's timer whose interval changed, or one taken away | keeps the timer it took at load (E10) | warning `P0970` at the timer or the block |
 //!
@@ -65,6 +66,14 @@ pub struct FieldShape {
     /// in words: `coins`), when it holds any [A6]; `None` when it holds none, or
     /// it is not known (a shape from before this was recorded).
     pub holds: Option<String>,
+    /// Which cells it keeps that in, when it holds some: the fields of its value
+    /// that hold one, when each is kept in a cell of its own (`sales/7/item`, a
+    /// struct holding more than one), or empty when the value's one is kept in the
+    /// entry's cell (`sales/7`) [I5]. `None` when it holds none, or it is not known
+    /// (a shape read from the ledger). Written as `@price,item` after what it holds,
+    /// and only for cells of their own, so a shape without such a struct is the
+    /// text it always was.
+    pub cells: Option<Vec<String>>,
 }
 
 /// A type as a shape names it: its name, with no space in it (a shape's text is
@@ -84,6 +93,51 @@ fn holds(ty: patina_sema::Ty, amounts: &[String]) -> Option<String> {
         t if t.is_unique() => Some("items".into()),
         _ => None,
     }
+}
+
+/// The fields of a var's value that each keep what they hold in a cell of their
+/// own, as the lowering names the cells (`sales/7/price`): a map's value's fields
+/// that hold coins or a stack, by the field of the value they are in, when there
+/// are more than one. Empty when there is one, kept in the entry's cell.
+fn cells_of(ty: patina_sema::Ty) -> Vec<String> {
+    use patina_sema::Ty;
+    fn parts(t: Ty, field: Option<&str>, out: &mut Vec<String>) {
+        match t {
+            Ty::Struct(s) => {
+                for (name, ft) in &s.fields {
+                    parts(*ft, Some(field.unwrap_or(name)), out);
+                }
+            }
+            t if t.is_unique() => out.push(field.unwrap_or(".").to_string()),
+            _ => {}
+        }
+    }
+    let value = match ty {
+        Ty::Map(kv) => kv.1,
+        t => t,
+    };
+    let mut out = Vec::new();
+    parts(value, None, &mut out);
+    if out.len() < 2 {
+        out.clear();
+    }
+    out
+}
+
+/// The cells of `var` that `was` names and `now` doesn't ([`FieldShape::cells`]),
+/// as a creator reads them: `sales/<key>/extra`, or `sales/<key>` for the entry's.
+fn lost_cells(var: &str, was: &[String], now: &[String]) -> Vec<String> {
+    let named = |cells: &[String]| -> Vec<String> {
+        match cells {
+            [] => vec![format!("{var}/<key>")],
+            fields => fields.iter().map(|f| format!("{var}/<key>/{f}")).collect(),
+        }
+    };
+    let now = named(now);
+    named(was)
+        .into_iter()
+        .filter(|c| !now.contains(c))
+        .collect()
 }
 
 /// A part as the engine is told of it.
@@ -218,6 +272,8 @@ impl ReloadShape {
                             ty: shape_ty(t, names),
                             kind: declared.and_then(|d| d.get(k)).cloned(),
                             holds: (!p.settings).then(|| holds(t, amounts)).flatten(),
+                            cells: (!p.settings && holds(t, amounts).is_some())
+                                .then(|| cells_of(t)),
                         }
                     })
                     .collect();
@@ -258,6 +314,7 @@ impl ReloadShape {
                     ty: t.to_string(),
                     kind: kinds.get(k).map(|k| k.to_string()),
                     holds: None,
+                    cells: None,
                 })
                 .collect();
             out.parts.insert(
@@ -317,9 +374,15 @@ impl ReloadShape {
             for f in &part.fields {
                 let kind = f.kind.as_deref().unwrap_or("?");
                 match &f.holds {
-                    Some(h) => {
-                        let _ = writeln!(out, "field {} {} {kind} {h}", f.name, f.ty);
-                    }
+                    Some(h) => match f.cells.as_deref() {
+                        Some(cells) if !cells.is_empty() => {
+                            let cells = cells.join(",");
+                            let _ = writeln!(out, "field {} {} {kind} {h} @{cells}", f.name, f.ty);
+                        }
+                        _ => {
+                            let _ = writeln!(out, "field {} {} {kind} {h}", f.name, f.ty);
+                        }
+                    },
                     None => {
                         let _ = writeln!(out, "field {} {} {kind}", f.name, f.ty);
                     }
@@ -405,11 +468,23 @@ impl ReloadShape {
                 "field" => {
                     let mut it = rest.splitn(4, ' ');
                     let (name, ty, kind) = (it.next()?, it.next()?, it.next()?);
+                    // What it holds, then its cells of their own when it has some.
+                    let (holds, cells) = match it.next() {
+                        None => (None, None),
+                        Some(rest) => match rest.split_once(" @") {
+                            Some((h, cells)) => (
+                                Some(h.to_string()),
+                                Some(cells.split(',').map(str::to_string).collect()),
+                            ),
+                            None => (Some(rest.to_string()), Some(Vec::new())),
+                        },
+                    };
                     out.parts.get_mut(part.as_ref()?)?.fields.push(FieldShape {
                         name: name.to_string(),
                         ty: ty.to_string(),
                         kind: (kind != "?").then(|| kind.to_string()),
-                        holds: it.next().map(str::to_string),
+                        holds,
+                        cells,
                     });
                 }
                 _ => return None,
@@ -796,6 +871,41 @@ pub fn check(
                     out.push(d);
                     continue;
                 }
+                // Changed so that its items are kept in other cells: a field that
+                // holds one taken out of the value's struct, or a struct with one
+                // given a second (its first leaves the entry's cell), which leaves
+                // what the old cells hold where no entry names it (final list D11).
+                let now_cells = declared
+                    .and_then(|d| d.fields.get(k))
+                    .and_then(|f| f.cells.as_deref());
+                if let (Some(_), Some(was), Some(now)) =
+                    (old.holds.as_ref(), old.cells.as_deref(), now_cells)
+                {
+                    let lost = lost_cells(&v.name, was, now);
+                    if !lost.is_empty() {
+                        let lost = lost
+                            .iter()
+                            .map(|c| format!("`{c}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        out.push(
+                            Diagnostic::error(
+                                "P0975",
+                                v.name_range,
+                                format!(
+                                    "`{}` keeps coins or stacks in {lost}, which this save no longer names: that would lose them.",
+                                    v.name
+                                ),
+                            )
+                            .help(format!(
+                                "keep which fields of `{}`'s value hold coins or stacks as they are, empty it in one release, and change them in the next",
+                                v.name
+                            ))
+                            .in_file(file),
+                        );
+                        continue;
+                    }
+                }
                 // What an upgrade sets is the upgrade's to carry, when it runs.
                 if sets(&v.name) && upgrade_runs {
                     continue;
@@ -1060,6 +1170,7 @@ mod tests {
             ty: ty.into(),
             kind: kind.map(str::to_string),
             holds: None,
+            cells: None,
         };
         let mut shape = ReloadShape {
             uses: Some(vec!["gameplay.presentation".into(), "entity.others".into()]),
@@ -1120,6 +1231,61 @@ mod tests {
         assert_eq!(
             ReloadShape::from_text("patina-reload-shape 1\nwhat\n"),
             None
+        );
+    }
+
+    /// What a var holds, and the cells of their own it keeps that in (D11): the
+    /// cells are written only when there are some, so a shape with no struct
+    /// holding more than one is the text it always was.
+    #[test]
+    fn a_shape_says_which_cells_a_var_keeps_its_items_in() {
+        let holding = |name: &str, cells: &[&str]| FieldShape {
+            name: name.into(),
+            ty: "[int:Sale]".into(),
+            kind: Some("List(Record(key:I64|value:U64))".into()),
+            holds: Some("items".into()),
+            cells: Some(cells.iter().map(|c| c.to_string()).collect()),
+        };
+        let mut shape = ReloadShape::default();
+        shape.parts.insert(
+            "house".into(),
+            PartShape {
+                fields: vec![holding("lots", &[]), holding("sales", &["price", "item"])],
+                replicated: Some(false),
+                version: Some(1),
+                draft: false,
+            },
+        );
+        let text = shape.to_text();
+        assert_eq!(
+            text,
+            "patina-reload-shape 2\npart house server 1\nfield lots [int:Sale] List(Record(key:I64|value:U64)) items\nfield sales [int:Sale] List(Record(key:I64|value:U64)) items @price,item\n"
+        );
+        assert_eq!(ReloadShape::from_text(&text), Some(shape));
+        let named = |cells: &[&str]| cells.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            lost_cells(
+                "sales",
+                &named(&["price", "item", "extra"]),
+                &named(&["price", "item"])
+            ),
+            ["sales/<key>/extra"]
+        );
+        assert_eq!(
+            lost_cells("lots", &[], &named(&["item", "bonus"])),
+            ["lots/<key>"]
+        );
+        assert_eq!(
+            lost_cells("sales", &named(&["price", "item"]), &[]),
+            ["sales/<key>/price", "sales/<key>/item"]
+        );
+        assert!(
+            lost_cells(
+                "sales",
+                &named(&["price", "item"]),
+                &named(&["price", "item", "gift"])
+            )
+            .is_empty()
         );
     }
 

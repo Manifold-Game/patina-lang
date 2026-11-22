@@ -122,24 +122,20 @@ A timer is the engine's: the engine keeps when each runs next, with the entity.
 
 Limits are for each mod, each tick:
 
-- **64 searches of a region.** In a handler or a function that waits, the 65th
-  fails its run: "the world was not searched: too much asked this tick, or too wide
-  an area" (a search may reach 256 m at most, and the engine has one word for both).
-- **16,384 things found or read in all.** The search that meets it is handed what is
-  left **with no error**: a tower is told there are fewer enemies than there are. What
-  is asked after that fails, in a handler: "the entity's position was not read: too
-  much asked this tick".
-- **In a timer's code neither limit fails anything.** The timer that meets one is
-  left as it was, with nothing it did kept, and it and the timers after it run on the
-  next tick. Nothing is said. (A search wider than 256 m still fails its run.) So a
-  hundred towers that all come due on one tick fire 64 on that tick and 36 on the
-  next. What the row limit still does: the one tower that meets it in the middle of a
-  search is handed a short list.
+- **64 searches of a region, and 16,384 things found or read in all.** The search
+  or read that passes either is refused, never handed a short list, and the run that
+  met it waits for the next tick: nothing it did is kept, it counts no strike, and
+  nothing is said. A handler keeps its events for that run; in a timer's code, the
+  timer and the ones after it run on the next tick. So a hundred towers that all come
+  due on one tick fire as many as the tick has room for, and the rest on the next.
+- **One search: 4,096 things, the nearest first, in a region reaching 256 m at
+  most.** A search past either fails its line, in a timer too: "the world was not
+  searched: more than 4,096 things found, or an area reaching past 256 m". It is never
+  cut short, and it would meet the same limit on every tick, so it isn't put off:
+  search a smaller area, or for a rarer component.
 - With towers that fire twice a second, each started at its own point in the half
   second, a limit was first met at 240 towers with a thousand enemies in reach of
   each (the rows), and at 1,100 towers with a hundred (the searches).
-- One search gives at most 4,096 things, the nearest first; the rest are left out with
-  no error.
 - A list is written out anywhere (`[5, 8, 12]`; `[]` where its type is written) and
   asked `count`, `first`, `last`, `max_by`, `min_by`, `any`, `filter`, `contains`,
   `sort_by` and `map`, and looped over. `xs[i]` is the item at place `i`, counted from
@@ -539,10 +535,13 @@ Limits are for each mod, each tick:
   them." Renamed with `was`, its cells go with it. A field added to a map's value
   (or to an optional struct var's record) applies live, at its default when the
   struct gives it one, else at its kind's zero (`0`, `false`, the first case). A
-  default is a value written out. Not caught yet: a release that changes a map's
-  value so that one entry can't be carried over (a case taken out of an enum in it)
-  resets the whole map in the engine, and the items it held stay in cells no entry
-  names.
+  default is a value written out. A part of a value that can't be carried over (a
+  case taken out of an enum in it) starts again at its starting value, in that entry
+  alone; the entry, its key and what its cells hold stay. A save that changes which fields of a
+  map's value hold coins or stacks is refused ("`sales` keeps coins or stacks in
+  `sales/<key>/extra`, which this save no longer names: that would lose them."):
+  taking a holding field out, or giving a struct that holds one a second, which moves
+  its first from the entry's cell to one of its own.
 
 ## Calls between mods
 
@@ -1028,7 +1027,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   edit reloads in the browser's copy between its ticks, its client and predicted code
   alike: the next frame draws the edit, the next press predicts it.
 - A rope drawn the moment a browser's model of the body is not posed yet (just after
-  it joins) starts at the body's feet, for those first frames.
+  it joins, before the page's model catalog arrives) draws nothing at its socket end
+  until the model is posed, as on a native player (engine D27).
 
 ## Real time and players kept
 
