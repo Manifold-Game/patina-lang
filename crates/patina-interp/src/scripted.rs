@@ -231,6 +231,37 @@ impl Scripted {
                     }
                     vec![]
                 }
+                // `read-entity-component` for each entity of a list (lists-seams S7):
+                // their bytes end to end, and each one's length, `u32::MAX` for an
+                // entity without the component. Read as the single read is.
+                "read-entity-components" => {
+                    let type_id = args[1].i64() as u64;
+                    let ents = cx.bytes(args[2], Val::I32(args[3].i32() * 8));
+                    let rp = args[4].i32() as u32;
+                    let (mut data, mut sizes) = (Vec::new(), Vec::new());
+                    for e in ents.chunks(8) {
+                        let entity = u64::from_le_bytes(e.try_into().unwrap());
+                        let staged = match self.presser {
+                            Some(body) if self.predicted && self.depth == 0 => entity == body,
+                            _ => true,
+                        } && !(self.predicted
+                            && self.depth == 0
+                            && self.unsent.contains(&type_id));
+                        match self.parts.get(&(entity, type_id)).filter(|_| staged) {
+                            Some(bytes) => {
+                                sizes.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                                data.extend_from_slice(bytes);
+                            }
+                            None => sizes.extend_from_slice(&u32::MAX.to_le_bytes()),
+                        }
+                    }
+                    let (d, z) = (cx.alloc(&data), cx.alloc(&sizes));
+                    cx.u32(rp, d);
+                    cx.u32(rp + 4, data.len() as u32);
+                    cx.u32(rp + 8, z);
+                    cx.u32(rp + 12, (sizes.len() / 4) as u32);
+                    vec![]
+                }
                 "write-entity-component" | "insert-entity-component" => {
                     let bytes = cx.bytes(args[3], args[4]);
                     let (entity, type_id) = key(args);
