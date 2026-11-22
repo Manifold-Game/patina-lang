@@ -57,12 +57,20 @@ const EVERY: u32 = 80;
 /// measures them, with batch P's optional `TaskEntry.was` (versioning-1, ~9 fuel a task:
 /// the three cells `hear` loads): 2,458 → 2,467; 104 → 113; 8,805 → 8,913; 10,313 →
 /// 10,376; the claim and the call between mods as they were (9,544, 1,472).
+/// Re-set in batch U (2026-11-22, engine bulk-20 `8fa0dbff2c` + `cdb6e0502a`, release,
+/// pinned, the lease alone, no CI), the orchestrator's call, the counts call alone
+/// (113 → 142), each part profiled (rung 18's report): +9 is base-quests' `Happened`,
+/// whose six cases pass flattened, 24 values to each `counts` where the example's own
+/// three-case enum passed 15 (the questbook's PIR, and an A/B on one compiler and
+/// engine: 133 with the example's enum, 142 with base's); +20 is the engine's, between
+/// bulk-19 `7dd998da91` and bulk-20 (batch T's compiler and questbook: 113 on bulk-19,
+/// 133 on bulk-20; which of its 20 commits is not isolated).
 const RUNS: [(&str, u64); 6] = [
     (
         "a happened run, 1 open quest of 1 task, nothing counts",
         2_467,
     ),
-    ("a counts call (a Collect) and its guard", 113),
+    ("a counts call (a Collect) and its guard", 142),
     (
         "a happened run, 5 open quests of 2 tasks, one counts",
         8_913,
