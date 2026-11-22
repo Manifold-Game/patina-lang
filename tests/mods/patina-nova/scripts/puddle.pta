@@ -5,7 +5,7 @@ component Puddle: Freezable {
     sync var freezes = 0
     sync var iced = false
 
-    fn freeze(duration: time) {
+    fn freeze(duration: time) acts {
         freezes += 1
         iced = true
     }

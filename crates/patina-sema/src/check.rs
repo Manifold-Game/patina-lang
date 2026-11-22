@@ -102,6 +102,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         fails: None,
         kind: BodyKind::Handler,
         withs: Vec::new(),
+        trait_withs: Vec::new(),
         copies: Vec::new(),
         continued: Vec::new(),
         computes: None,
@@ -249,6 +250,26 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         params.push(id);
         c.withs.push((id, p.with.clone(), p.with_at));
     }
+    // A trait a parameter's `with` names (`on use(by: Entity with Freezable)`): the
+    // thing on the entity that offers it, in a local of its own, declared after the
+    // parameters (which are the body's first locals); the body is wrapped below, so
+    // it runs only where the entity offers the trait [X3; trait-remainders].
+    let mut trait_params: Vec<(LocalId, Ty, LocalId, u16)> = Vec::new();
+    for (p, &id) in params_sig.iter().zip(&params) {
+        for name in &p.with {
+            if let Some(t) = c.with_trait(name) {
+                let hidden = c.declare(
+                    &format!("{}.{name}", p.name),
+                    Ty::Thing(t),
+                    false,
+                    p.name_range,
+                    None,
+                );
+                c.trait_withs.push((id, name.clone(), hidden, t));
+                trait_params.push((id, p.ty, hidden, t));
+            }
+        }
+    }
     // A timer whose code waits [T5]: its code is the task its run starts
     // (`<timer>#body`, checked as a function of its own), so the run only starts it.
     let waiting_timer = match &body {
@@ -281,6 +302,20 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         }
         _ => stmts,
     };
+    let stmts = trait_params
+        .iter()
+        .rev()
+        .fold(stmts, |body, &(param, ty, hidden, t)| {
+            vec![with_trait_stmt(
+                param,
+                ty,
+                hidden,
+                t,
+                body,
+                Vec::new(),
+                syntax_range,
+            )]
+        });
     // Where the body's code is: its block, or a one-line function's value.
     let code = block.map(|b| b.range()).or(arrow.map(|v| v.range()));
     if c.kind == BodyKind::Fn && c.ret != Ty::Unit && !c.ret.is_error() && !leaves(&stmts) {
@@ -438,6 +473,10 @@ struct Cx<'a> {
     kind: BodyKind,
     /// Each parameter's `with` components and where a `with` clause would go.
     withs: Vec<(LocalId, Vec<String>, u32)>,
+    /// A trait a `with` names on an entity local (`if let e: Entity with Freezable =
+    /// x`, `on use(by: Entity with Freezable)`): the entity, the trait's name, the
+    /// hidden local holding the thing on it that offers the trait, and the trait.
+    trait_withs: Vec<(LocalId, String, LocalId, u16)>,
     /// A `let` that is another local under a second name (`let e = other`), and the
     /// local it names: what is known of one holds of the other.
     copies: Vec<(LocalId, LocalId)>,
@@ -816,6 +855,9 @@ enum MemberOf {
     Remote(u16),
     /// A component of the mod on an entity: `player.CoinPurse`.
     EntityComponent(u16),
+    /// The thing on an entity that offers a trait a `with` names (`e.Freezable`):
+    /// its hidden local and the trait.
+    TraitWith(LocalId, u16),
     /// An item of the mod the local player holds, in client code: `me.Wand`.
     HeldItem(u16),
     /// An amount's op.
@@ -2435,7 +2477,8 @@ impl Cx<'_> {
         if self.fails_of(&value).is_some() {
             return self.if_let_failing(i, name, value, range);
         }
-        let (local, with) = self.if_let_binding(i, name, &value, range);
+        let traits_before = self.trait_withs.len();
+        let (local, with, bound) = self.if_let_binding(i, name, &value, range);
         if let (ExprKind::Local(source), Some(n)) = (&value.kind, name) {
             self.unwrapping.push((*source, n.text.clone()));
         }
@@ -2444,7 +2487,24 @@ impl Cx<'_> {
             self.unwrapping.pop();
         }
         self.scopes.pop();
+        self.trait_withs.truncate(traits_before);
         let otherwise = self.else_stmts(i.else_branch());
+        // A trait the `with` names: the block runs only where the entity offers it,
+        // else the `else` block does [X3; trait-remainders].
+        let then = bound
+            .iter()
+            .rev()
+            .fold(then, |body, &(entity, ty, hidden, t)| {
+                vec![with_trait_stmt(
+                    entity,
+                    ty,
+                    hidden,
+                    t,
+                    body,
+                    otherwise.clone(),
+                    range,
+                )]
+            });
         Stmt::IfLet {
             local,
             value: *value,
@@ -2538,7 +2598,7 @@ impl Cx<'_> {
         name: Option<&SyntaxToken>,
         value: &Expr,
         range: TextRange,
-    ) -> (LocalId, Vec<String>) {
+    ) -> (LocalId, Vec<String>, Vec<(LocalId, Ty, LocalId, u16)>) {
         // `if let p: Player with CoinPurse = to`: a player or an entity that is
         // always there, narrowed by the components it must have [F2].
         let narrows = i.let_type().is_some_and(|t| !t.with().is_empty());
@@ -2565,6 +2625,7 @@ impl Cx<'_> {
         // components it must have; the branch runs only when it has them [F2].
         let mut with_names: Vec<String> = Vec::new();
         let mut with = Vec::new();
+        let mut traits: Vec<String> = Vec::new();
         let mut with_at = name.map_or(range.start, |n| n.range.end);
         if let Some(t) = i.let_type() {
             with_at = t.range().end;
@@ -2588,6 +2649,12 @@ impl Cx<'_> {
                         with_names.push(w.text.clone());
                         with.push(w.text.clone());
                     }
+                    // A `pub` trait (the mod's or a dependency's): the thing on the
+                    // entity that offers it, asked as `x.Freezable?` is [X3;
+                    // trait-remainders].
+                    None if self.with_trait(&w.text).is_some() => {
+                        traits.push(w.text.clone());
+                    }
                     None => {
                         let d = self.no_component(&w.text, w.range);
                         self.diags.push(d);
@@ -2603,6 +2670,23 @@ impl Cx<'_> {
             }
             None => self.declare("_", inner, false, range, None),
         };
+        let mut bound = Vec::new();
+        if matches!(inner, Ty::Entity | Ty::Player) {
+            for tname in traits {
+                let Some(t) = self.with_trait(&tname) else {
+                    continue;
+                };
+                let hidden = self.declare(
+                    &format!("{}.{tname}", name.map_or("_", |n| n.text.as_str())),
+                    Ty::Thing(t),
+                    false,
+                    range,
+                    None,
+                );
+                self.trait_withs.push((local, tname, hidden, t));
+                bound.push((local, inner, hidden, t));
+            }
+        }
         if matches!(inner, Ty::Entity | Ty::Player) {
             // What the value is known to carry already (it came from a query for a
             // component) the name carries too.
@@ -2614,7 +2698,7 @@ impl Cx<'_> {
             self.withs.push((local, with_names, with_at));
             self.let_bound.push(local);
         }
-        (local, with)
+        (local, with, bound)
     }
 
     /// What follows an `if`'s block: an `else` block, or `else if`.
@@ -5813,6 +5897,11 @@ impl Cx<'_> {
             MemberOf::VecCall => self.vec_call(receiver, n, call.unwrap_or_default(), range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
             MemberOf::EntityComponent(ci) => remote_of(receiver, ci, range),
+            MemberOf::TraitWith(hidden, t) => Expr {
+                kind: ExprKind::Local(hidden),
+                ty: Ty::Thing(t),
+                range,
+            },
             MemberOf::HeldItem(ci) => self.held_item_expr(ci, range),
             MemberOf::Amount => self.amount_op(receiver, n, call, range, how),
             MemberOf::EnumName => enum_name_of(receiver, range),
@@ -7110,6 +7199,21 @@ impl Cx<'_> {
         Some(MemberOf::Refused)
     }
 
+    /// The `pub` trait (the mod's or a dependency's) `name` is, where it isn't a
+    /// component: what a `with` may name besides components [X3; trait-remainders].
+    fn with_trait(&self, name: &str) -> Option<u16> {
+        if self.component_named(name).is_some() {
+            return None;
+        }
+        let prelude = self.cx.prelude;
+        prelude
+            .traits
+            .iter()
+            .position(|tr| tr.name == name)
+            .filter(|_| prelude.is_foreign(name) || prelude.publics.contains(name))
+            .map(|t| t as u16)
+    }
+
     fn component_named(&self, name: &str) -> Option<usize> {
         self.cx
             .components
@@ -8131,6 +8235,20 @@ impl Cx<'_> {
                 .position(|c| c.is_item() && c.name == n.text)
         {
             return self.held_member(receiver, ci, n);
+        }
+        // A trait a `with` names on the entity (`e.Freezable` after `if let e: Entity
+        // with Freezable = x`): the thing on it that offers the trait, bound there
+        // [X3; trait-remainders].
+        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+            && !called
+            && let ExprKind::Local(id) = receiver.kind
+            && let Some(&(_, _, hidden, t)) = self
+                .trait_withs
+                .iter()
+                .rev()
+                .find(|(e, name, ..)| *e == id && *name == n.text)
+        {
+            return MemberOf::TraitWith(hidden, t);
         }
         // Another entity's component: `player.CoinPurse` [C2].
         if matches!(receiver.ty, Ty::Entity | Ty::Player)
@@ -14836,6 +14954,36 @@ pub fn held_view(c: &crate::items::ComponentSig) -> Ty {
 }
 
 /// Component `ci` on the entity `receiver`: `player.CoinPurse` [C2].
+/// The statement a trait a `with` names wraps its code in: `if let <hidden> =
+/// <entity>.<Trait>? { body } else { otherwise }` [X3; trait-remainders].
+fn with_trait_stmt(
+    entity: LocalId,
+    ty: Ty,
+    hidden: LocalId,
+    t: u16,
+    body: Vec<Stmt>,
+    otherwise: Vec<Stmt>,
+    range: TextRange,
+) -> Stmt {
+    let on = Expr {
+        kind: ExprKind::Local(entity),
+        ty,
+        range,
+    };
+    Stmt::IfLet {
+        local: hidden,
+        value: Expr {
+            kind: ExprKind::ThingOn(Box::new(on), t),
+            ty: Ty::opt(Ty::Thing(t)),
+            range,
+        },
+        with: Vec::new(),
+        then: body,
+        otherwise,
+        range,
+    }
+}
+
 fn remote_of(receiver: Box<Expr>, ci: u16, range: TextRange) -> Expr {
     Expr {
         kind: body_of(*receiver, Ty::Entity).kind,

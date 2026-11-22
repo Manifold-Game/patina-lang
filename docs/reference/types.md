@@ -355,6 +355,11 @@ component Match {
 The built-in kinds of thing are `Entity`, `Player` and `Team`. Everything else about a
 thing is said by its components: `Entity with Health` is an entity that carries
 `Health`. A type alias names a combination (`type Critter = Entity with Health`).
+A `pub` trait may stand in a `with` too (`if let e: Entity with Freezable = it`, `on
+use(by: Entity with Freezable)`): `e.Freezable` is then the thing on the entity that
+offers it, any mod's, found as `e.Freezable?` is, and the code runs only where there
+is one (an `if let`'s `else` block runs where there isn't; a handler does nothing). A
+function's parameter can't name a trait in its `with` (P0210).
 
 - A `Player` where an `Entity` is wanted is the player's body.
 - `thing.Health` is the `Health` component on another entity. The thing's type must say

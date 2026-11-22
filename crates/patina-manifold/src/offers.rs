@@ -199,13 +199,27 @@ pub struct StructOffered<'a> {
 }
 
 /// Every function the mod's structs offer for a dependency's trait its kinds of data
-/// take ([`patina_sema::data::dependency_traits`]), in the structs' order and the
-/// traits'.
+/// take ([`patina_sema::data::dependency_traits`]), and its `pub` structs for a `pub`
+/// trait of its own its kinds take ([`patina_sema::data::own_kind_traits`]), in the
+/// structs' order and the traits'.
 pub fn struct_offered<'a>(
     prelude: &'a HostPrelude,
     components: &'a [ComponentSig],
 ) -> Vec<StructOffered<'a>> {
-    let wanted = patina_sema::data::dependency_traits(prelude);
+    let mut wanted: std::collections::BTreeSet<u16> = patina_sema::data::dependency_traits(prelude)
+        .into_keys()
+        .collect();
+    // And a `pub` trait of the mod's own that its kinds take, for its `pub` structs:
+    // a dependent's data holds them too, and calls them through the host [Q2;
+    // trait-remainders].
+    let own_pub: std::collections::BTreeSet<u16> = patina_sema::data::own_kind_traits(prelude)
+        .into_iter()
+        .filter(|t| {
+            let name = &prelude.traits[*t as usize].name;
+            !prelude.is_foreign(name) && prelude.publics.contains(name)
+        })
+        .collect();
+    wanted.extend(&own_pub);
     let mut out = Vec::new();
     if wanted.is_empty() {
         return out;
@@ -221,7 +235,12 @@ pub fn struct_offered<'a>(
         else {
             continue;
         };
-        for &t in s.traits.iter().filter(|t| wanted.contains_key(t)) {
+        let public = prelude.publics.contains(&s.name);
+        for &t in s
+            .traits
+            .iter()
+            .filter(|t| wanted.contains(t) && (public || !own_pub.contains(t)))
+        {
             for (mi, tf) in prelude.traits[t as usize].fns.iter().enumerate() {
                 if let Some((_, f)) = c.func(&tf.name) {
                     out.push(StructOffered {

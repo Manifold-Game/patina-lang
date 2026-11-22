@@ -15,7 +15,11 @@
 //!   are the struct as data encodes it, then the function's arguments: what the
 //!   engine's `calls.call-struct` reaches.
 //!
-//! The library's side, its code calling the game's struct, waits on the engine (E19).
+//! And Q2's "and its dependencies" (trait-remainders): the game's own kind with a
+//! field of the pack's trait takes the pack's structs too, its schema naming the
+//! trait `base::QuestTask`; the pack offers its `pub` structs' functions for its own
+//! `pub` trait under their offer ids, so the game's code calls them through the host
+//! (`calls.call-struct`), as the pack's code calls the game's (E19).
 //! Fails without an engine.
 
 mod review_backend_support;
@@ -241,24 +245,36 @@ fn a_dependents_chapter_is_checked_like_the_packs_own() {
     );
 }
 
-/// The game's own kind with a field of the pack's trait is read in the game's own
-/// schema, which holds only the game's structs: the pack's `Collect` isn't one.
-#[test]
-fn the_games_own_kind_takes_only_its_own_structs() {
-    let Some(backend) = backend() else { return };
-    let scripts = format!(
-        "{GAME}
+/// The game's own kind, with a field of the pack's trait.
+const DIARY: &str = "
 pub data Diary in \"diary/\"
 
-pub struct Diary {{
+pub struct Diary {
     id: string
     task: QuestTask
-}}
-"
-    );
+}
+
+component Reader {
+    sync var goals = 0
+
+    on use(user: Entity) {
+        for d in data.all(Diary) {
+            goals += d.task.goal()
+        }
+    }
+}
+";
+
+/// The game's own kind with a field of the pack's trait takes the pack's structs
+/// offering it as well as the game's own (Q2's "and its dependencies"): its schema
+/// names the trait by the pack's namespace, `Trait("base::QuestTask")`, which the
+/// engine finds the pack's structs by, and declares no trait of its own.
+#[test]
+fn the_games_own_kind_takes_the_packs_structs_too() {
+    let Some(backend) = backend() else { return };
     let b = game(
         &backend,
-        &scripts,
+        &format!("{GAME}{DIARY}"),
         &[
             (
                 "diary/one.ron",
@@ -270,14 +286,86 @@ pub struct Diary {{
             ),
         ],
     );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let linked = linked(b);
+    let (_, schema) = linked
+        .data_files
+        .iter()
+        .find(|(p, _)| p == "data/declarations/data_kinds.ron")
+        .expect("the schema is written");
+    for line in [
+        "(name: \"task\", ty: Trait(\"base::QuestTask\")",
+        "Struct(name: \"Harvest\", offers: [\"base::QuestTask\"], fields: [",
+    ] {
+        assert!(schema.contains(line), "{line}\n---\n{schema}");
+    }
+    for not in ["Collect", "Trait(name:"] {
+        assert!(!schema.contains(not), "{not}\n---\n{schema}");
+    }
+    // A call through the pack's struct goes to the host, on an engine that delimits
+    // another mod's struct (E19).
+    if backend.bundle.description.features.get("data_delimited") == Some(&true) {
+        let names: Vec<&str> = linked
+            .pir
+            .functions
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        assert!(
+            names
+                .iter()
+                .any(|n| n.starts_with(patina_ir::DATA_CALL_STRUCT)),
+            "{names:?}"
+        );
+        assert!(names.contains(&"patina.host.xcall_struct"), "{names:?}");
+    }
+}
+
+/// A struct the engine can't find for the field: a misspelt one is still an error at
+/// its name, with the structs the field takes.
+#[test]
+fn a_struct_neither_mod_offers_is_still_an_error() {
+    let Some(backend) = backend() else { return };
+    let b = game(
+        &backend,
+        &format!("{GAME}{DIARY}"),
+        &[(
+            "diary/one.ron",
+            "Diary(id: \"game:one\", task: Plank(n: 1))",
+        )],
+    );
     assert_eq!(
         errors(&b),
         [(
             "data/diary/one.ron".to_string(),
             "P0614",
-            "`Collect` is `base-quests`'s: here `QuestTask` is a struct of this mod's".to_string()
+            "`Plank` doesn't offer `QuestTask`".to_string()
         )]
     );
+}
+
+/// The pack offers each of its `pub` structs' functions for its own `pub` trait its
+/// kind takes, under the struct's offer id (`base::Collect#struct`): a dependent's
+/// own kind holds them, and the dependent calls them through the host (Q2). A
+/// struct that isn't `pub` (`Secret`) offers nothing.
+#[test]
+fn the_pack_offers_its_pub_structs_for_its_own_trait() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_namespace(Some("base".to_string()));
+    db.set_file("scripts/quests.pta", PACK.to_string());
+    let linked = linked(db.build("base-quests", &Default::default()));
+    let collect = type_id("base::Collect#struct");
+    let method = |f: &str| type_id(&format!("base::QuestTask::{f}"));
+    let mut got: Vec<(u64, u64)> = offers(&backend, &linked)
+        .into_iter()
+        .map(|(c, m, _)| (c, m))
+        .collect();
+    got.sort();
+    let mut want = vec![(collect, method("goal")), (collect, method("counts"))];
+    want.sort();
+    assert_eq!(got, want);
 }
 
 /// The pack's kind owns its folder: the game's own kind can't have it too.

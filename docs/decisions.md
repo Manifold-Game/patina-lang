@@ -1999,16 +1999,24 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
 - A `trait` lists functions and events, no state. Defaults may use only the trait's own
   functions. Trait functions can't `wait` (use `start`) and may `fail` if the trait says
   so. Components and blocks offer traits with `: Freezable, Burnable` and must have every
-  function with exactly its types; the studio stubs missing ones [X3]. (Not built yet: a
-  block offering a trait function that `fails`, P0439; a struct may, and a component may
-  since crossmod-1 T.)
+  function with exactly its types; the studio stubs missing ones [X3]. (Built: a struct,
+  a component since crossmod-1 T, and a block type since trait-remainders, through its
+  cell export's `failed`, may offer a trait function that `fails`.)
+- A trait's function that may change the world is marked `acts`, in the trait and in each
+  type that offers it; every other one computes only, for a component and a block type
+  as for a struct (P0491 where an offerer's function breaks it), so a score, a condition
+  or a target may call it through a thing (H3, FL C16). base's `freeze`, `ignite` and
+  `power` say `acts` [provisional, trait-remainders, 2026-11-22; extends the owner's
+  2026-11-16 `acts` from struct functions to every offerer].
 - A trait is used wherever a component works: queries, `with`, `entity.Freezable?`, as a
   type, and its events. Only what it promises can be called, plus `.position` and
-  `.entity` / `.block` [X3].
+  `.entity` / `.block` [X3]. (Built since trait-remainders: `with` a trait in an `if let`
+  and a handler's parameter, `e.Freezable` the thing found; a function's parameter can't
+  name one, P0210, since its callers couldn't say what they pass offers it.)
 - A glue mod that depends on both can `extend beltworks.Conveyor: Freezable { … }`, using
   only the other mod's pub surface. Each type offers a trait once per server; clashes are
-  refused at load [X3]. (Built since crossmod-1: the glue's offer. Not built yet: the
-  clash refused; the engine keeps the first offer, E5.)
+  refused at load [X3]. (Built since crossmod-1: the glue's offer; since the engine's E5
+  (bulk-19), the clash: the mod later in load order is refused, named with the other.)
 - Built for blocks 2026-11-16. `world.all(Freezable, within:, of:)` finds blocks and
   entities in one search, nearest first, at any distance the region query takes (up to
   256 m), and costs nothing for chunks that hold no offering block. A thing found is
@@ -2219,10 +2227,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   A trait's events are the offerer's own, heard inside the offerer's mod; through a
   dependency's component a mod `needs`, it is heard (crossmod-1); and through the trait
   from a mod that doesn't depend on the offerer, `on Freezable.thawed(thing: Freezable)`
-  (crossmod-unignore, on the engine's E1). A block offering a
-  trait function that `fails` is not built (P0439); a struct and a component may
-  (crossmod-1 T) [decided under the owner's delegation, 2026-11-14; what is built
-  corrected to the compiler, 2026-11-20 and at batch L].
+  (crossmod-unignore, on the engine's E1). A struct, a component (crossmod-1 T) and a
+  block type (trait-remainders, P0439 retired) may offer a trait function that `fails`
+  [decided under the owner's delegation, 2026-11-14; what is built corrected to the
+  compiler, 2026-11-20 and at batch L].
 - A mod is built against the `pub` surface of each mod it lists under `[deps]` and nothing
   else of it. The surface is one value (the mod's `pub` enums, structs' fields and traits,
   defaults included), made from the dependency's scripts, or, for a dependency given as a
@@ -2255,8 +2263,8 @@ asks E1-E6 in the crossmod-1 engine asks]:
   declarations in place (`item_scopes`): base `09117a2` rebuilds the four code packs
   (batch M).
 - **A failing trait function on a thing** (T) crosses as F's failure does, and a
-  component may offer one (P0439 narrowed to block types, whose cell export has no
-  failure to answer). The failing host call is its own function, emitted only by a mod
+  component may offer one (P0439 narrowed to block types, whose cell export then had no
+  failure to answer; retired by trait-remainders, the export answering `failed`). The failing host call is its own function, emitted only by a mod
   that calls one, so every pin keeps its bytes. `x.T?` waited on the engine (E6; built
   since crossmod-unignore, below). The alternative: `entity.offering` over every carrier, filtered here, a cost per
   use that grows with the world.
@@ -2325,7 +2333,7 @@ asks E1-E6 in the crossmod-1 engine asks]:
   function the caller's component gets (`<Component>.<callee>~started`), which makes the
   call and waits with it: the task is the caller's, and cancelling it cancels the call
   (lists-seams S4, S5).
-- Not built: bulk reads (E4); offer clashes refused (E5); a list or a map in an optional,
+- Not built: bulk reads (E4); a list or a map in an optional,
   an enum's case, an event's values or a trait's call. Built since (lists-seams): a list
   or a map of entities or players, a thing and a struct's trait value in a call to a
   `pub fn` (S1-S3), and `call-each` for a loop of trait calls on narrow things (S6).
@@ -2492,6 +2500,16 @@ flags any to change]:
   data bytes, then the arguments). A kind two dependencies share, or whose root the mod's
   own type names, is left to the engine's load check (K5, `fb1663e`). The alternative: a
   dependent's data checked only by the engine, at load.
+- **A trait field takes structs from either side of a dependency** (Q2, trait-remainders):
+  the mod's own kind with a field of a dependency's trait takes that dependency's offering
+  `pub` structs, and a library's code calls a dependent's struct its data holds. Another
+  mod's struct is keyed by its namespace with its fields after their length (E19), and a
+  call through it runs in that mod (`calls.call-struct`). A library offers its `pub`
+  structs for a `pub` trait of its own only when its own kinds take that trait, and the
+  mod's own kind takes the trait's own mod's structs, not a third mod's. The alternatives:
+  every `pub` struct offering a `pub` trait offered (bytes in mods whose structs never
+  reach data), and every loaded mod's schema searched (a file's meaning depending on what
+  else is loaded).
 - **A `player_joined` handler is sent to the player's realm's carrier and to the
   world's**, each dispatch running only where the carrier carries the component, so a
   library's realm component that a dependent's data lists hears joins (`540a268`). The
@@ -2711,8 +2729,9 @@ except where marked]:
   chapter's own, or `<chapter>/<id>`). A reference to nothing, a duplicate id, and a circle
   of references are errors at the reference (`a requires b, which requires a.`). In a run,
   ids are full (`<entry key>/<id>`), and an id written in data can't hold `/`. A trait-typed
-  field takes the declaring mod's structs offering it (the "and its dependencies" of Q2 waits
-  on the engine). A call on it is a compiled switch over those structs. A position in data is
+  field takes the declaring mod's structs offering it and its dependencies' (trait-remainders,
+  E19). A call on it is a compiled switch over the mod's own structs; another mod's struct,
+  keyed by its namespace, is called in its mod through the host (`calls.call-struct`). A position in data is
   a named struct (`at: (x: 0, y: 0)`): Patina has no tuples, and the engine's data has none.
   Titles are `string` until C11 makes them `text`.
 - **A rule's words.** When a trait function computes only and someone changes something in

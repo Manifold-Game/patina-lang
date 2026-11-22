@@ -12,17 +12,17 @@ use review_driver_support::{backend, edit, session};
 
 const FREEZABLE: &str = "// The base library's contract.
 pub trait Freezable {
-    fn freeze(duration: time)
+    fn freeze(duration: time) acts
     fn is_frozen() -> bool => false
     event thawed()
 }
 
-trait Private { fn hush() }
+trait Private { fn hush() acts }
 ";
 
 const CONVEYOR: &str = "component Conveyor: Freezable {
     sync var frozen = false
-    fn freeze(duration: time) { frozen = true }
+    fn freeze(duration: time) acts { frozen = true }
 }
 ";
 
@@ -38,7 +38,7 @@ fn disk(deps: &str) -> Rc<MemDisk> {
     disk.put("with/other/mod.toml", "[package]\nid = \"other\"\n");
     disk.put(
         "with/other/scripts/extra.pta",
-        "pub trait Burnable { fn burn() }\n",
+        "pub trait Burnable { fn burn() acts }\n",
     );
     disk.put(
         "mod/mod.toml",
@@ -63,7 +63,10 @@ fn a_dependencys_pub_surface_is_in_scope() {
     assert!(out.built, "{:#?}", out.diagnostics);
 
     // A trait of the stranger, and one the library keeps to itself: neither exists.
-    for (name, line) in [("Burnable", "fn burn() { }"), ("Private", "fn hush() { }")] {
+    for (name, line) in [
+        ("Burnable", "fn burn() acts { }"),
+        ("Private", "fn hush() acts { }"),
+    ] {
         disk.put(
             "mod/scripts/conveyor.pta",
             format!("component Odd: {name} {{\n    var n = 0\n    {line}\n}}\n"),
@@ -81,7 +84,7 @@ fn a_dependencys_pub_surface_is_in_scope() {
     );
     disk.put(
         "mod/scripts/conveyor.pta",
-        "component Odd: Burnable {\n    var n = 0\n    fn burn() { }\n}\n",
+        "component Odd: Burnable {\n    var n = 0\n    fn burn() acts { }\n}\n",
     );
     let out = s.build(true, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
@@ -137,15 +140,15 @@ fn a_save_of_a_dependencys_script_is_a_change_to_the_build() {
     edit(
         &disk,
         "with/base/scripts/freezable.pta",
-        "fn freeze(duration: time)",
-        "fn freeze(duration: time, depth: distance)",
+        "fn freeze(duration: time) acts",
+        "fn freeze(duration: time, depth: distance) acts",
     );
     assert!(s.look() != *s.record(), "the watch sees the library's save");
     let out = s.build(true, false).unwrap();
     assert_eq!(out.codes(), ["P0426"], "{:#?}", out.diagnostics);
     assert_eq!(
         out.raw[0].message,
-        "`freeze` must be exactly as `Freezable` says: `fn freeze(duration: time, depth: distance)`"
+        "`freeze` must be exactly as `Freezable` says: `fn freeze(duration: time, depth: distance) acts`"
     );
     assert_eq!(
         disk.get("mod/belt.component.wasm").unwrap(),
@@ -163,8 +166,8 @@ fn a_save_of_a_dependencys_script_is_a_change_to_the_build() {
                 "// The contract, reworded.",
             )
             .replace(
-                "trait Private { fn hush() }",
-                "trait Private { fn hush(n: int) }",
+                "trait Private { fn hush() acts }",
+                "trait Private { fn hush(n: int) acts }",
             ),
     );
     assert!(s.look() != *s.record());

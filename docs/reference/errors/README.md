@@ -123,7 +123,6 @@ under.
 | [P0435](p04.md#p0435-a-traits-default-uses-what-the-trait-doesnt-promise) | error | A trait's default uses what the trait doesn't promise | `patina-sema/prelude.rs` |
 | [P0437](p04.md#p0437-a-struct-is-passed-where-a-thing-found-in-the-world-is-wanted) | error | A struct is passed where a thing found in the world is wanted | `patina-sema/check.rs` |
 | [P0438](p04.md#p0438-a-trait-value-is-asked-for-what-its-trait-doesnt-promise) | error | A trait value is asked for what its trait doesn't promise | `patina-sema/check.rs` |
-| [P0439](p04.md#p0439-a-block-type-offers-a-trait-whose-function-can-fail) | error | A block type offers a trait whose function can fail | `patina-sema/items.rs` |
 | [P0441](p04.md#p0441-code-that-computes-only-reads-entity) | error | Code that computes only reads `entity` | `patina-sema/check.rs` |
 | [P0443](p04.md#p0443-a-pub-traits-function-takes-or-gives-what-cant-cross-between-mods) | error | A `pub` trait's function takes or gives what can't cross between mods | `patina-sema/prelude.rs` |
 | [P0444](p04.md#p0444-acts-on-a-function-that-offers-no-acting-trait-function) | error | `acts` on a function that offers no acting trait function | `patina-sema/items.rs` |

@@ -19,7 +19,7 @@ use patina_sema::Interface;
 use review_backend_support::*;
 
 const FREEZABLE: &str = "pub trait Freezable {
-    fn freeze(duration: time)
+    fn freeze(duration: time) acts
     fn is_frozen() -> bool => false
     event thawed()
 }
@@ -49,7 +49,7 @@ fn base(backend: &Arc<Backend>, text: &str) -> Interface {
 const CRATE: &str = "component Crate: Freezable {
     sync var cold = false
     var chills = 0
-    fn freeze(duration: time) {
+    fn freeze(duration: time) acts {
         cold = true
         if duration > 2s { chills += 10 } else { chills += 1 }
     }
@@ -57,7 +57,7 @@ const CRATE: &str = "component Crate: Freezable {
 }
 component Shelf: Freezable {
     var n = 0
-    fn freeze(duration: time) { n += 1 }
+    fn freeze(duration: time) acts { n += 1 }
 }
 ";
 
@@ -109,7 +109,7 @@ fn traits_declared(backend: &Backend, linked: &Linked) -> Vec<(String, u64, Stri
 
 /// The id of the example's trait's shape.
 fn freezable_shape() -> u64 {
-    type_id("fn freeze(time)->nothing;fn is_frozen()->bool;event thawed;")
+    type_id("fn freeze(time) acts->nothing;fn is_frozen()->bool;event thawed;")
 }
 
 /// An offerer declares, for each component and trait: every function the trait
@@ -1072,7 +1072,7 @@ fn the_mods_own_things_are_called_directly() {
     let Some(backend) = backend() else { return };
     let own = "component Puddle: Freezable {
     sync var iced = false
-    pub fn freeze(duration: time) { iced = true }
+    pub fn freeze(duration: time) acts { iced = true }
 }
 component Caster {
     sync var found = 0
@@ -1351,13 +1351,13 @@ fn asks_the_host_about_calls(linked: &Linked) -> bool {
 
 const PUDDLE: &str = "component Puddle: Freezable {
     sync var iced = false
-    pub fn freeze(duration: time) { iced = true }
+    pub fn freeze(duration: time) acts { iced = true }
 }
 ";
 
 const POND: &str = "component Pond: Freezable {
     sync var iced = false
-    pub fn freeze(duration: time) { iced = true }
+    pub fn freeze(duration: time) acts { iced = true }
 }
 ";
 
@@ -1478,12 +1478,12 @@ fn the_cost_of_a_trait_in_code_for_the_offerer() {
     };
     let conveyor = |head: &str, own: &str| {
         format!(
-            "component Conveyor{head} {{\n    sync var frozen = false\n    pub fn freeze(duration: time) {{ frozen = true }}\n{own}}}\n"
+            "component Conveyor{head} {{\n    sync var frozen = false\n    pub fn freeze(duration: time) acts {{ frozen = true }}\n{own}}}\n"
         )
     };
     let crate_of = |head: &str| {
         format!(
-            "component Crate{head} {{\n    var n = 0\n    pub fn freeze(duration: time) {{ n += 1 }}\n}}\n"
+            "component Crate{head} {{\n    var n = 0\n    pub fn freeze(duration: time) acts {{ n += 1 }}\n}}\n"
         )
     };
     let plain = built(&conveyor("", ""));
@@ -1822,12 +1822,12 @@ fn what_a_mods_bytes_are() {
     };
     let conveyor = |head: &str| {
         format!(
-            "component Conveyor{head} {{\n    sync var frozen = false\n    pub fn freeze(duration: time) {{ frozen = true }}\n}}\n"
+            "component Conveyor{head} {{\n    sync var frozen = false\n    pub fn freeze(duration: time) acts {{ frozen = true }}\n}}\n"
         )
     };
     let crate_of = |head: &str| {
         format!(
-            "component Crate{head} {{\n    var n = 0\n    pub fn freeze(duration: time) {{ n += 1 }}\n}}\n"
+            "component Crate{head} {{\n    var n = 0\n    pub fn freeze(duration: time) acts {{ n += 1 }}\n}}\n"
         )
     };
     let plain = built(&conveyor(""));
@@ -2059,7 +2059,7 @@ fn the_steps_of_a_call_by_its_kind() {
     let mut script = String::from(
         "component Puddle: Freezable {
     sync var iced = false
-    pub fn freeze(duration: time) { iced = true }
+    pub fn freeze(duration: time) acts { iced = true }
     fn is_frozen() -> bool => iced
     pub fn peek() {
         let seen = iced

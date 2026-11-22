@@ -3,7 +3,7 @@
 
 block Conveyor: Freezable {
     // conveyor.block.ron: the engine moves things on top unless frozen
-    fn freeze(duration: time) {
+    fn freeze(duration: time) acts {
         block.frozen = true
         start thaw_in(duration)
     }

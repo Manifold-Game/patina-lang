@@ -267,13 +267,13 @@ fn a_grown_bloom_spreads_onto_grass() {
 }
 
 const BELT: &str = "pub trait Freezable {
-    fn freeze(duration: time)
+    fn freeze(duration: time) acts
     fn is_frozen() -> bool => false
     event thawed()
 }
 
 block Belt: Freezable {
-    fn freeze(duration: time) {
+    fn freeze(duration: time) acts {
         block.frozen = true
         start thaw_in(duration)
     }

@@ -4,7 +4,7 @@
 component Crate: Freezable {
     sync var chills = 0
 
-    fn freeze(duration: time) {
+    fn freeze(duration: time) acts {
         chills += 1
     }
 }

@@ -15,23 +15,23 @@ use review_backend_support::*;
 /// A provider: a trait with an event, a component offering it, and functions of
 /// each kind a dependent may call.
 const BELTS: &str = "pub trait Freezable {
-    fn freeze(length: time)
+    fn freeze(length: time) acts
     event thawed()
 }
 
 trait Quiet {
-    fn hush()
+    fn hush() acts
 }
 
 pub component Conveyor: Freezable, Quiet {
     var frozen_for = 0s
     pub var speed = 2
 
-    fn freeze(length: time) {
+    fn freeze(length: time) acts {
         frozen_for = length
     }
 
-    fn hush() {
+    fn hush() acts {
         speed = 0
     }
 
@@ -691,7 +691,7 @@ fn k_a_contract_mod_holds_traits_enums_and_structs_only() {
     let (b, _) = contract(
         &backend,
         "pub trait Burnable {
-    fn ignite(heat: int)
+    fn ignite(heat: int) acts
     fn is_lit() -> bool => false
 }
 
@@ -726,7 +726,7 @@ fn k_a_contract_mods_trait_is_offered_and_its_default_compiled_in() {
     let (b, surface) = contract(
         &backend,
         "pub trait Burnable {
-    fn ignite(heat: int)
+    fn ignite(heat: int) acts
     fn is_lit() -> bool => false
 }
 
@@ -739,7 +739,7 @@ pub enum Fuel { wood, coal }
         "component Log: Burnable {
     var heat = 0
 
-    fn ignite(amount: int) {
+    fn ignite(amount: int) acts {
         heat = amount
     }
 }
@@ -876,7 +876,7 @@ fn g_a_glue_mod_offers_a_dependencys_trait_for_another_dependencys_component() {
             &backend,
             &format!(
                 "extend {written}: Freezable {{
-    fn freeze(length: time) {{
+    fn freeze(length: time) acts {{
         if self.rate > 0 {{
             self.set_rate(0)
         }}
@@ -919,12 +919,12 @@ fn g_a_glue_mod_names_a_dependencys_pub_component_and_writes_the_trait() {
     };
     // No such component.
     assert!(
-        codes("extend Valve: Freezable {\n    fn freeze(length: time) {\n    }\n}\n")
+        codes("extend Valve: Freezable {\n    fn freeze(length: time) acts {\n    }\n}\n")
             .contains(&"P0424")
     );
     // Qualified by a mod that doesn't give it.
     assert!(
-        codes("extend belts.Pump: Freezable {\n    fn freeze(length: time) {\n    }\n}\n")
+        codes("extend belts.Pump: Freezable {\n    fn freeze(length: time) acts {\n    }\n}\n")
             .contains(&"P0424")
     );
     // No such trait.
@@ -933,7 +933,7 @@ fn g_a_glue_mod_names_a_dependencys_pub_component_and_writes_the_trait() {
     assert!(codes("extend Pump: Freezable {\n}\n").contains(&"P0425"));
     // Its `self` is the pump's surface only: no var of it can be written.
     assert!(!codes(
-        "extend Pump: Freezable {\n    fn freeze(length: time) {\n        self.rate = 0\n    }\n}\n"
+        "extend Pump: Freezable {\n    fn freeze(length: time) acts {\n        self.rate = 0\n    }\n}\n"
     )
     .is_empty());
 }
@@ -1179,7 +1179,7 @@ fn e1_a_trait_event_is_heard_from_whatever_offers_it() {
 component Ice: Freezable {
     var cold = 0s
 
-    fn freeze(length: time) {
+    fn freeze(length: time) acts {
         cold = length
         emit thawed
     }

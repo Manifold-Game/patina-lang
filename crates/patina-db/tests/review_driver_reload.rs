@@ -112,19 +112,19 @@ component Bell {
 }
 
 const BELT: &str = "pub trait Freezable {
-    fn freeze(duration: time)
+    fn freeze(duration: time) acts
 }
 
 trait Quiet {
-    fn hush()
+    fn hush() acts
 }
 
 component Conveyor: Freezable, Quiet {
     sync var frozen = false
-    fn freeze(duration: time) {
+    fn freeze(duration: time) acts {
         frozen = true
     }
-    fn hush() { }
+    fn hush() acts { }
 }
 ";
 
@@ -138,7 +138,7 @@ fn a_component_that_stops_offering_a_trait_is_said() {
     // The private trait dropped: no other mod could find the conveyor by it.
     let quiet = BELT
         .replace(": Freezable, Quiet", ": Freezable")
-        .replace("    fn hush() { }\n", "");
+        .replace("    fn hush() acts { }\n", "");
     assert_eq!(saved(&mut s, &inline(&quiet)), []);
     // The public one dropped.
     let plain = quiet.replace("Conveyor: Freezable", "Conveyor");

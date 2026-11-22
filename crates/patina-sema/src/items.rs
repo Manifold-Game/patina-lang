@@ -3154,15 +3154,40 @@ fn needs_and_events(
         let params = c
             .handlers
             .iter()
-            .flat_map(|h| &h.params)
-            .chain(c.fns.iter().flat_map(|f| &f.params));
-        for p in params {
+            .flat_map(|h| h.params.iter().map(|p| (p, true)))
+            .chain(c.fns.iter().flat_map(|f| {
+                let handler = f.of_handler.is_some();
+                f.params.iter().map(move |p| (p, handler))
+            }));
+        for (p, handler) in params {
             for (name, range) in p.with.iter().zip(&p.with_ranges) {
                 if components
                     .iter()
                     .any(|x| x.is_component() && x.name == *name)
                     || host_part(prelude, name)
                 {
+                    continue;
+                }
+                // A `pub` trait (the mod's or a dependency's): a handler's parameter
+                // names the thing on the entity that offers it, and runs only where
+                // there is one [X3; trait-remainders].
+                let public_trait = prelude.traits.iter().any(|t| t.name == *name)
+                    && (prelude.is_foreign(name) || prelude.publics.contains(name));
+                if public_trait && handler {
+                    continue;
+                }
+                if public_trait {
+                    out.push((
+                        c.file.clone(),
+                        Diagnostic::error(
+                            "P0210",
+                            *range,
+                            format!("`{name}` is a trait: a function's parameter can't be `with` it"),
+                        )
+                        .help(format!(
+                            "take an `Entity`, and ask for it with `if let e: Entity with {name} = it` or `it.{name}?`"
+                        )),
+                    ));
                     continue;
                 }
                 let d = match components.iter().find(|x| x.name == *name) {
@@ -3591,72 +3616,46 @@ pub fn check_traits(
         }
     }
     // `acts` says a function offers a trait's function that may change the world:
-    // only a struct's function can, for a trait that says so [Q5]. (A trait's
-    // `acts` that the function leaves out is P0426 above.)
+    // a struct's, a component's or a block type's, for a trait that says so [Q5;
+    // trait-remainders]. (A trait's `acts` that the function leaves out is P0426
+    // above.)
     for c in components {
         for f in c.fns.iter().filter(|f| f.acts && f.default_of.is_none()) {
+            let acting = |t: &u16| {
+                prelude.traits[*t as usize]
+                    .fns
+                    .iter()
+                    .any(|tf| tf.name == f.name && tf.acts)
+            };
             let offers = match c.holder {
-                Holder::Struct(ty) => {
-                    prelude
-                        .structs
-                        .iter()
-                        .find(|s| s.ty == ty)
-                        .is_some_and(|s| {
-                            s.traits.iter().any(|t| {
-                                prelude.traits[*t as usize]
-                                    .fns
-                                    .iter()
-                                    .any(|tf| tf.name == f.name && tf.acts)
-                            })
-                        })
-                }
-                _ => false,
+                Holder::Struct(ty) => prelude
+                    .structs
+                    .iter()
+                    .find(|s| s.ty == ty)
+                    .is_some_and(|s| s.traits.iter().any(acting)),
+                _ => c.offers.iter().map(|(t, _)| t).any(acting),
             };
             if offers {
                 continue;
             }
-            let what = match c.holder {
-                Holder::Struct(_) => format!("`{}` offers no trait's function that acts", f.name),
-                _ => format!(
-                    "`{}` is a component's function, which may act already",
-                    f.name
-                ),
+            let what = format!("`{}` offers no trait's function that acts", f.name);
+            let help = match c.holder {
+                Holder::Struct(_) => {
+                    "Remove `acts`. A struct's other functions only work things out."
+                }
+                _ => {
+                    "Remove `acts`. A component's own functions may change it already; `acts` says a trait's function may."
+                }
             };
             out.push((
                 c.file.clone(),
                 Diagnostic::error(
                     "P0444",
                     f.name_range,
-                    format!(
-                        "`acts` is for a struct's function that offers a trait's acting one: {what}"
-                    ),
+                    format!("`acts` is for a function that offers a trait's acting one: {what}"),
                 )
-                .help("Remove `acts`. A struct's other functions only work things out."),
+                .help(help),
             ));
-        }
-    }
-    // What this compiler does not build of a trait a block type offers: a
-    // component's failing function answers its failure (crossmod-1); a block's
-    // runs on its cell through its own export, which has no failure to answer.
-    for c in components.iter().filter(|c| c.is_block()) {
-        for &(t, at) in &c.offers {
-            let Some(tr) = prelude.traits.get(t as usize) else {
-                continue;
-            };
-            if tr.fns.iter().any(|f| f.fails.is_some()) {
-                out.push((
-                    c.file.clone(),
-                    Diagnostic::error(
-                        "P0439",
-                        at,
-                        "A block type offering a trait's function that can fail isn't built in this compiler yet.",
-                    )
-                    .help(format!(
-                        "`{}` has a function that `fails`, so a block type can't offer it yet; a component or a struct can.",
-                        tr.name
-                    )),
-                ));
-            }
         }
     }
     out

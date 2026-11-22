@@ -64,7 +64,7 @@ fn a_call_between_mods_fails_carries_lists_and_its_trait_event_is_heard() {
         "pub enum Short { empty, few(left: int) }
 
 pub trait Watched {
-    fn poke()
+    fn poke() acts
     event changed()
 }
 
@@ -72,7 +72,7 @@ pub component Vault: Watched {
     sync var stock = 3
     sync var taken = 0
 
-    fn poke() {
+    fn poke() acts {
         emit changed
     }
 
@@ -209,14 +209,14 @@ pub component Vault: Watched {
 }
 
 const VAULT_SCRIPT: &str = "pub trait Watched {
-    fn poke()
+    fn poke() acts
     event changed()
 }
 
 pub component Vault: Watched {
     sync var pokes = 0
 
-    fn poke() {
+    fn poke() acts {
         pokes += 1
     }
 }
@@ -863,7 +863,7 @@ fn a_glue_mod_offers_a_trait_for_another_mods_component() {
         GLUE,
         &format!("{VAULT} = \"^0.1\"\n{PUMP} = \"^0.1\"\n"),
         "extend Pump: Watched {
-    fn poke() {
+    fn poke() acts {
         self.set_rate(self.rate + 6)
     }
 }
@@ -971,6 +971,227 @@ fn a_glue_mod_offers_a_trait_for_another_mods_component() {
         "the glue's offer ran on the pump, through its surface"
     );
     let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}
+
+/// Two glue mods offering one trait for one component type (dec: "each type offers a
+/// trait once per server; clashes are refused at load", the engine's E5): the mod later
+/// in load order is refused, named with the other, and the first offer keeps working.
+#[test]
+fn a_second_glue_mods_clashing_offer_is_refused_at_load() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join(VAULT);
+    a_mod(&vault, VAULT, "", VAULT_SCRIPT);
+    let pump = tmp.path().join(PUMP);
+    a_mod(
+        &pump,
+        PUMP,
+        "",
+        "pub component Pump {
+    pub sync var rate = 1
+
+    pub fn set_rate(r: int) {
+        rate = r
+    }
+}
+",
+    );
+    let deps = format!("{VAULT} = \"^0.1\"\n{PUMP} = \"^0.1\"\n");
+    let glue = tmp.path().join(GLUE);
+    a_mod(
+        &glue,
+        GLUE,
+        &deps,
+        "extend Pump: Watched {
+    fn poke() acts {
+        self.set_rate(self.rate + 6)
+    }
+}
+",
+    );
+    const GLUE_TOO: &str = "patina-e2e-glue-too";
+    let glue_too = tmp.path().join(GLUE_TOO);
+    a_mod(
+        &glue_too,
+        GLUE_TOO,
+        &deps,
+        "extend Pump: Watched {
+    fn poke() acts {
+        self.set_rate(self.rate + 100)
+    }
+}
+",
+    );
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{VAULT} = \"^0.1\"\n"),
+        "component Poker {
+    sync var found = 0
+
+    on use(user: Entity) {
+        for w in world.all(Watched) {
+            found += 1
+            w.poke()
+        }
+    }
+}
+",
+    );
+    Session::open(&vault, &[])
+        .build()
+        .expect("the vault builds");
+    Session::open(&pump, &[]).build().expect("the pump builds");
+    for g in [&glue, &glue_too] {
+        Session::open(g, &[vault.clone(), pump.clone()])
+            .build()
+            .expect("each glue builds against both");
+    }
+    Session::open(&poker, std::slice::from_ref(&vault))
+        .build()
+        .expect("the poker builds against the vault");
+    let names = [
+        format!("{POKER}:poker"),
+        format!("{POKER}:poker--public"),
+        format!("{VAULT}:vault"),
+        format!("{VAULT}:vault--public"),
+        format!("{PUMP}:pump"),
+        format!("{PUMP}:pump--public"),
+    ];
+    let parts: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (pump_public, poker_public) = (
+        format!("{PUMP}:pump--public"),
+        format!("{POKER}:poker--public"),
+    );
+    let (got, problems) = used_once_noting(
+        tmp.path(),
+        &poker,
+        &[&vault, &pump, &glue, &glue_too],
+        &parts,
+        &[&poker_public, &pump_public],
+    );
+    assert_eq!(
+        got[0],
+        [2],
+        "the vault and the pump found by the trait: {problems:#?}"
+    );
+    assert!(
+        got[1] == [7] || got[1] == [101],
+        "one glue's offer ran on the pump, not both: {:?} {problems:#?}",
+        got[1]
+    );
+    assert!(
+        problems.iter().any(|p| p.contains("offered by both")
+            && p.contains(&format!("`{GLUE}`"))
+            && p.contains(&format!("`{GLUE_TOO}`"))),
+        "the clash refused at load, both mods named: {problems:#?}"
+    );
+}
+
+/// `with` a trait (X3; trait-remainders): a handler's parameter `user: Entity with
+/// Watched` runs only where the user offers the trait, and `user.Watched` is the
+/// thing that offers it; `if let e: Entity with Watched = entity` asks the same of
+/// the rig. The player's body and the rig each carry the vault, which offers
+/// `Watched` in another mod.
+#[test]
+fn a_with_names_a_trait_where_a_component_would_go() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join(VAULT);
+    a_mod(&vault, VAULT, "", VAULT_SCRIPT);
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{VAULT} = \"^0.1\"\n"),
+        "component Poker {
+    sync var asked = 0
+    sync var mine = 0
+
+    on use(user: Entity with Watched) {
+        asked += 1
+        user.Watched.poke()
+        if let e: Entity with Watched = entity {
+            mine += 1
+            e.Watched.poke()
+        }
+    }
+}
+",
+    );
+    Session::open(&vault, &[])
+        .build()
+        .expect("the vault builds");
+    Session::open(&poker, std::slice::from_ref(&vault))
+        .build()
+        .expect("the poker builds");
+    let (vault_part, vault_public) = (format!("{VAULT}:vault"), format!("{VAULT}:vault--public"));
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[&vault_part, &vault_public], false);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{POKER}:poker\": (),
+        \"{POKER}:poker--public\": (),
+        \"{vault_part}\": (),
+        \"{vault_public}\": (),
+    }})
+"
+        ),
+    );
+    let booted = ModTest::at(&poker)
+        .with_dev_mod(&vault)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    let poker_vars = ints(&support::part(
+        &mut server,
+        rig,
+        &format!("{POKER}:poker--public"),
+    ));
+    let problems = support::notices(&mut server);
+    assert_eq!(
+        poker_vars,
+        [1, 1],
+        "the handler ran for a user that offers it, and the rig offers it too: {problems:#?}"
+    );
+    assert_eq!(
+        ints(&support::part(&mut server, body, &vault_public)),
+        [1],
+        "the user's vault poked through `user.Watched`"
+    );
+    assert_eq!(
+        ints(&support::part(&mut server, rig, &vault_public)),
+        [1],
+        "the rig's vault poked through `e.Watched`"
+    );
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();
 }
@@ -1372,6 +1593,131 @@ fn a_call_between_mods_that_waits_is_started_cancelled_and_raced() {
     server.shutdown().unwrap();
 }
 
+const CHORES: &str = "patina-e2e-chores";
+const HOUSE: &str = "patina-e2e-house";
+
+/// Q2's "a trait-typed field takes any pub struct offering it from the mod and its
+/// dependencies", both ways across one dependency (trait-remainders, base-lib-4 E19).
+/// The library (`patina-e2e-chores`) declares a kind of data whose field is its own
+/// trait; the game (`patina-e2e-house`) depends on it and declares a kind of its own
+/// with a field of the library's trait. Each mod's files hold the other's struct:
+/// the game's `Mop` in the library's kind, which the library's code calls through
+/// the host (K5's other half), and the library's `Sweep` in the game's kind, which
+/// the game's code calls the same way. Each struct answers in its own mod.
+#[test]
+fn a_trait_field_takes_structs_from_either_side_of_a_dependency() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let chores = tmp.path().join(CHORES);
+    a_mod(
+        &chores,
+        CHORES,
+        "",
+        "pub data Board in \"boards/\"
+
+pub struct Board {
+    id: string
+    chore: Chore
+}
+
+pub trait Chore {
+    fn effort() -> int
+}
+
+pub struct Sweep: Chore {
+    rooms: int = 1
+
+    fn effort() -> int => rooms * 10
+}
+
+pub component Foreman {
+    sync var total = 0
+
+    on use(user: Entity) {
+        for b in data.all(Board) {
+            total += b.chore.effort()
+        }
+    }
+}
+",
+    );
+    write(
+        &chores,
+        "data/boards/hall.ron",
+        &format!("Board(id: \"{CHORES}:hall\", chore: Sweep(rooms: 3))\n"),
+    );
+    let house = tmp.path().join(HOUSE);
+    a_mod(
+        &house,
+        HOUSE,
+        &format!("{CHORES} = \"^0.1\"\n"),
+        "pub data Diary in \"diary/\"
+
+pub struct Diary {
+    id: string
+    chore: Chore
+}
+
+pub struct Mop: Chore {
+    floors: int = 1
+
+    fn effort() -> int => floors * 100
+}
+
+component Keeper {
+    sync var total = 0
+
+    on use(user: Entity) {
+        for d in data.all(Diary) {
+            total += d.chore.effort()
+        }
+    }
+}
+",
+    );
+    write(
+        &house,
+        "data/boards/kitchen.ron",
+        &format!("Board(id: \"{HOUSE}:kitchen\", chore: Mop(floors: 2))\n"),
+    );
+    write(
+        &house,
+        "data/diary/monday.ron",
+        &format!("Diary(id: \"{HOUSE}:monday\", chore: Sweep(rooms: 4))\n"),
+    );
+    write(
+        &house,
+        "data/diary/tuesday.ron",
+        &format!("Diary(id: \"{HOUSE}:tuesday\", chore: Mop(floors: 1))\n"),
+    );
+    Session::open(&chores, &[])
+        .build()
+        .expect("the library builds");
+    Session::open(&house, std::slice::from_ref(&chores))
+        .build()
+        .expect("the game builds, its files checked against both kinds");
+    let (foreman, keeper) = (format!("{CHORES}:foreman"), format!("{HOUSE}:keeper"));
+    let (foreman_public, keeper_public) =
+        (format!("{foreman}--public"), format!("{keeper}--public"));
+    let out = used_once(
+        tmp.path(),
+        &house,
+        &[&chores],
+        &[&foreman, &foreman_public, &keeper, &keeper_public],
+        &[&foreman_public, &keeper_public],
+    );
+    assert_eq!(
+        out[0],
+        [230],
+        "the library's board: its own `Sweep` (3 rooms, 30) and the game's `Mop` (2 floors, 200), called through the host"
+    );
+    assert_eq!(
+        out[1],
+        [140],
+        "the game's diary: the library's `Sweep` (4 rooms, 40), called through the host, and its own `Mop` (1 floor, 100)"
+    );
+}
+
 // ---- What waits on the engine (specs/crossmod-1-engine-asks.md) ------------------------
 
 /// Boot `main` with `others` and the player pack, spawn a rig of `components`, use
@@ -1500,7 +1846,7 @@ fn a_trait_event_is_heard_from_a_mod_not_depended_on() {
         "pub component Pump: Watched {
     sync var pokes = 0
 
-    fn poke() {
+    fn poke() acts {
         pokes += 1
         emit changed
     }
@@ -1564,7 +1910,7 @@ fn a_contract_mod_publishes_and_a_dependent_loads() {
         &vocab,
         "patina-e2e-vocab",
         "",
-        "pub trait Pokeable {\n    fn poke()\n}\n",
+        "pub trait Pokeable {\n    fn poke() acts\n}\n",
     );
     // A contract's manifest: no component, no runtime (the engine refuses either).
     write(
@@ -1589,7 +1935,7 @@ data_format = 1
         "component Poker: Pokeable {
     sync var pokes = 0
 
-    fn poke() {
+    fn poke() acts {
         pokes += 1
     }
 

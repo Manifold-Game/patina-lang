@@ -34,7 +34,7 @@ const NIGHTBLOOM_DEF: &str = r#"Block(
     traits: { "manifold:usable": true },
 )"#;
 const TRAIT: &str = "pub trait Freezable {
-    fn freeze(duration: time)
+    fn freeze(duration: time) acts
     event thawed()
 }
 ";
@@ -109,7 +109,7 @@ fn bloom_use(body: &str) -> String {
 /// `members` beside it.
 fn belt(head: &str, body: &str, members: &str) -> String {
     format!(
-        "block Belt{head} {{\n    fn freeze(duration: time) {{\n        block.frozen = true\n{body}    }}\n{members}}}\n"
+        "block Belt{head} {{\n    fn freeze(duration: time) acts {{\n        block.frozen = true\n{body}    }}\n{members}}}\n"
     )
 }
 

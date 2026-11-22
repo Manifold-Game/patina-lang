@@ -359,8 +359,8 @@ fn block_is_only_a_blocks() {
 
 #[test]
 fn a_block_offers_a_trait_with_exactly_its_types() {
-    let trait_src = "pub trait Freezable {\n    fn freeze(duration: time)\n    fn is_frozen() -> bool => false\n    event thawed()\n}\n";
-    let belt = "block Belt: Freezable {\n    fn freeze(duration: time) {\n        block.frozen = true\n    }\n\n    fn is_frozen() -> int => 0\n}\n";
+    let trait_src = "pub trait Freezable {\n    fn freeze(duration: time) acts\n    fn is_frozen() -> bool => false\n    event thawed()\n}\n";
+    let belt = "block Belt: Freezable {\n    fn freeze(duration: time) acts {\n        block.frozen = true\n    }\n\n    fn is_frozen() -> int => 0\n}\n";
     let d = diagnostics(
         &[("freezable.pta", trait_src), ("belt.pta", belt)],
         &[("belt.ron", BELT_DEF)],
@@ -380,7 +380,7 @@ fn a_block_offers_a_trait_with_exactly_its_types() {
     );
     assert_eq!(r2.fixes[0].title, "Return bool");
     // Written right, and leaving `is_frozen` to the default, it checks.
-    let belt = "block Belt: Freezable {\n    fn freeze(duration: time) {\n        block.frozen = true\n    }\n}\n";
+    let belt = "block Belt: Freezable {\n    fn freeze(duration: time) acts {\n        block.frozen = true\n    }\n}\n";
     let d = diagnostics(
         &[("freezable.pta", trait_src), ("belt.pta", belt)],
         &[("belt.ron", BELT_DEF)],
