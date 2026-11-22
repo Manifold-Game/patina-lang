@@ -386,6 +386,19 @@ same laptop (CPUs 0–3, the lease alone) against engine `cf51a64ea5`, before
   until a data edit moves the revision. The revision is the engine's own ("a guest that
   caches decoded entries compares it"); module memory survives between successful
   runs. A mod that reads two or more kinds decodes them every run.
+- **A data record's trait values decoded at every call: fixed (trait-values-in-data).**
+  The kept entries held each trait value as its struct's name and bytes, so every call
+  through one (each task's `kind.counts(…)` at each happening) compared the name with
+  each offering struct, allocated and decoded the struct. A kept kind's trait values are
+  now decoded with it, once a revision, into their struct's place and cells; a call
+  branches on the place. A trait value in bytes (made from a struct, or in data a mod
+  doesn't keep) is worked out once a call by one function per trait, where each call
+  site carried the compare and the decode for every offering struct. questbook_load at
+  release, engine `9d6c963cf2`: the counts call 439 → 104; a happened run of 1 quest
+  2,793 → 2,458, of 5 quests 12,825 → 8,805; a completion 12,147 → 10,313; a claim
+  9,975 → 9,544; 1,000 players over the window 440.9M → 360.8M (−18%). The questbook
+  ships 92 bytes smaller (74,637); a kind whose entries hold trait values reads in 145
+  bytes more (2,035), and a trait call site is smaller (258 / 34, was 301 / 111).
 - **Item settings decoded on every read (C05): fixed for settings.** An asset setting
   (an item, a sound, an effect, a list of them, an optional one) is kept as its dense id
   until code reads it, and turned into its key then, once for the run; the key's answer

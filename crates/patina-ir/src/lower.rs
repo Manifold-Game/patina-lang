@@ -268,15 +268,7 @@ impl Names {
                 .map(|m| m.id)
                 .collect(),
             trait_offers: (0..prelude.traits.len() as u16)
-                .map(|t| {
-                    prelude
-                        .structs
-                        .iter()
-                        .filter(|s| !s.file.is_empty() && !prelude.is_foreign(&s.name))
-                        .filter(|s| s.traits.contains(&t))
-                        .map(|s| (s.name.clone(), s.ty))
-                        .collect()
-                })
+                .map(|t| trait_offers(prelude, t))
                 .collect(),
             trait_fns: prelude
                 .traits
@@ -533,6 +525,19 @@ pub fn key_width(key: Ty) -> u32 {
 
 /// How a flat value is kept in an eight-byte cell of memory, and the value it
 /// reads back as.
+/// The mod's own structs offering trait `t`, in the order a trait value's offer
+/// counts them ([`crate::DATA_OFFER`]): the lowering's dispatch and the backend's
+/// decode of a trait value agree on it.
+pub fn trait_offers(prelude: &patina_sema::HostPrelude, t: u16) -> Vec<(String, Ty)> {
+    prelude
+        .structs
+        .iter()
+        .filter(|s| !s.file.is_empty() && !prelude.is_foreign(&s.name))
+        .filter(|s| s.traits.contains(&t))
+        .map(|s| (s.name.clone(), s.ty))
+        .collect()
+}
+
 fn cell_of(t: ValTy) -> (MemTy, ValTy) {
     match t {
         ValTy::I32 => (MemTy::I32, ValTy::I32),
@@ -3995,35 +4000,55 @@ impl Lw<'_> {
             }
         }
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        // Its struct's place among the trait's offering structs, and that struct's
+        // cells: a value a kept data row holds is decoded already (its length cell
+        // `-(offer + 1)`, its bytes cell the cells); one in bytes is worked out once
+        // ([`crate::DATA_OFFER`]).
+        let (offer, cells) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        let decoded = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::LtS,
+                ValTy::I32,
+                Operand::Local(held[3]),
+                Operand::I32(0),
+            ),
+        );
+        self.out.push(Vec::new());
+        self.emit(Inst::Set(
+            offer,
+            Expr::Bin(
+                BinOp::Sub,
+                ValTy::I32,
+                Operand::I32(-1),
+                Operand::Local(held[3]),
+            ),
+        ));
+        self.emit(Inst::Set(cells, Expr::Op(Operand::Local(held[2]))));
+        let given = self.out.pop().expect("the branch");
+        self.out.push(Vec::new());
+        self.emit(Inst::Call {
+            callee: Callee::Func(format!("{}{t}", crate::DATA_OFFER)),
+            args: held.iter().map(|l| Operand::Local(*l)).collect(),
+            results: vec![offer, cells],
+        });
+        let worked_out = self.out.pop().expect("the branch");
+        self.emit_if(decoded, given, worked_out);
         let taken = self.temp(ValTy::I32);
         self.emit(Inst::Set(taken, Expr::Op(Operand::I32(0))));
         let fname = self.names.trait_fns[t as usize][*method].clone();
         let offers = self.names.trait_offers[t as usize].clone();
-        for (sname, sty) in offers {
-            let (d, n) = self.words(&sname);
-            let eq = self.temp(ValTy::I32);
-            self.emit(Inst::Call {
-                callee: Callee::Func(crate::runtime::STR_EQ.into()),
-                args: vec![Operand::Local(held[0]), Operand::Local(held[1]), d, n],
-                results: vec![eq],
-            });
+        for (i, (sname, sty)) in offers.into_iter().enumerate() {
+            let eq = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I32,
+                    Operand::Local(offer),
+                    Operand::I32(i as i32),
+                ),
+            );
             self.out.push(Vec::new());
-            let width = flat(sty).len();
-            let cells = self.temp(ValTy::I32);
-            self.emit(Inst::Call {
-                callee: Callee::Func(crate::runtime::ALLOC.into()),
-                args: vec![Operand::I32((8 * width.max(1)) as i32), Operand::I32(8)],
-                results: vec![cells],
-            });
-            self.emit(Inst::Call {
-                callee: Callee::Func(format!("{}{sname}", crate::DATA_DECODE)),
-                args: vec![
-                    Operand::Local(held[2]),
-                    Operand::Local(held[3]),
-                    Operand::Local(cells),
-                ],
-                results: vec![],
-            });
             let mut call_args = vec![
                 Operand::Local(CTX),
                 Operand::Local(SELF_HANDLE),
@@ -4049,7 +4074,7 @@ impl Lw<'_> {
             });
             self.emit(Inst::Set(taken, Expr::Op(Operand::I32(1))));
             let body = self.out.pop().expect("the branch");
-            self.emit_if(Operand::Local(eq), body, vec![]);
+            self.emit_if(eq, body, vec![]);
         }
         let missing = self.set(
             ValTy::I32,

@@ -47,23 +47,28 @@ const EVERY: u32 = 80;
 /// Re-set by perf/cost-items (2026-11-21, engine `cf51a64ea5`, release, pinned): each
 /// the lower of its pin and that run's measure, so no gate rose (criterion 4's cost
 /// items: the chapter decoded once a revision and kept between runs; the compare eight bytes at a time; the team kind setting's key fetched when read).
+/// Re-set by perf/trait-values-in-data (2026-11-21, engine `9d6c963cf2`, release,
+/// pinned, the machine alone, no CI): a kept chapter's trait values (each task's and
+/// reward's `kind`) decoded with it once a revision, so a call through one neither
+/// compares names nor decodes: 2,793 → 2,458; 439 → 104; 12,825 → 8,805; 12,147 →
+/// 10,313; 9,975 → 9,544; the call between mods unchanged (1,472).
 const RUNS: [(&str, u64); 6] = [
     (
         "a happened run, 1 open quest of 1 task, nothing counts",
-        2_793,
+        2_458,
     ),
-    ("a counts call (a Collect) and its guard", 439),
+    ("a counts call (a Collect) and its guard", 104),
     (
         "a happened run, 5 open quests of 2 tasks, one counts",
-        12_825,
+        8_805,
     ),
     (
         "a happened run that completes a quest and opens the next",
-        12_147,
+        10_313,
     ),
     (
         "a claim, two rewards (items, and coins through the currency)",
-        9_975,
+        9_544,
     ),
     (
         "a call between mods (realm.report), beside a trait call's 2,008",
@@ -80,7 +85,10 @@ const RUNS: [(&str, u64); 6] = [
 /// Re-set by perf/cost-items (2026-11-21, engine `cf51a64ea5`, release, pinned): each
 /// the lower of its pin and that run's measure, so no gate rose (criterion 4's cost
 /// items: as the runs above).
-const LOAD: [(usize, u64); 3] = [(1, 451_762), (100, 44_170_257), (1_000, 440_849_388)];
+/// Re-set by perf/trait-values-in-data (2026-11-21, engine `9d6c963cf2`, release,
+/// pinned, the machine alone, no CI): each pickup's calls through its tasks' kinds no
+/// longer decode (450,112 / 44,181,752 / 440,863,688 at `c9ad9c2` on this engine).
+const LOAD: [(usize, u64); 3] = [(1, 371_362), (100, 36_167_422), (1_000, 360_840_048)];
 
 fn profile() -> &'static str {
     if cfg!(debug_assertions) {

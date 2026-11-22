@@ -312,7 +312,9 @@ structs, components and blocks offer. All three are declared in [Items](items.md
   has a copy for each struct type it is called with, so a call on the parameter goes
   straight to that struct's function, as a call on a struct value does. A trait value
   whose struct isn't known where it is passed (a field's) is found by its struct's name
-  instead. A trait no struct offers is a thing there. Another mod can't call such a
+  instead, once a call. A data record's trait value is found once a revision: a kind the
+  mod keeps holds its trait values decoded, so a call through one costs neither a name
+  compare nor a decode. A trait no struct offers is a thing there. Another mod can't call such a
   function.
 
 ```patina
