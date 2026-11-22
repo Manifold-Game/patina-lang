@@ -1981,9 +1981,11 @@ fn what_a_mods_bytes_are() {
     // import and the function that calls it with its refusal, 727 bytes, 529 shipped.
     // Engine bulk-18 (28,774 and 21,229 before; batch Q2): `callers` in each of its four
     // functions' declarations, as the nova's, one byte each.
+    // Engine bulk-20 (28,778 and 21,233 before; batch U): `component_catch_ups`, as the
+    // nova's, one byte.
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (28_778, 21_233),
+        (28_779, 21_234),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);
