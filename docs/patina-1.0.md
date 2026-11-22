@@ -140,13 +140,15 @@ delegation") aren't in the 91.
   formatted on each reader's machine, with the catalog the build writes; floats and
   times in text; `Item.name` for the reader; an enum case's name translated. A quest's
   title and a text setting are `text` shown as written (next item).
-- [ ] A data file's text (a quest's title) and a text setting keyed for translation, which
+- [x] A data file's text (a quest's title) and a text setting keyed for translation, which
   needs the data files' words in the link step (screens-text-1's follow-up).
   data-text-keys built the compiler's half: the catalog holds the data files' words (a
   dependent's chapter of a pack's kind is the dependent's), the schema's defaults and
   the archetypes' text, keys start with the mod id, and the reading code takes the
-  engine's message behind its features `data_words` and `component_words`. Waits on
-  the engine keying words in data as their writer's (data-text-keys E1, E2).
+  engine's message behind its features `data_words` and `component_words`. The engine
+  keys words in data as their writer's (data-text-keys E1, E2, engine `a76e8ec978`): in
+  the e2e `data_text_keys` a game's chapter of base-quests' kind reads in English and
+  French, and a data pack's chapter and patched quest title are shown as written.
 - [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9): UTC date
   and time for every reader until text is formatted per reader (C11); a setting is `Moment?`.
 - [x] Optional component vars of any type, not only tasks and enums (dec:245-256).
@@ -679,7 +681,9 @@ known (base-lib-4's report). The ladder still builds 2 of its 12 example folders
   sends a join to the realm's carrier and the world's, and each runs it only if it carries
   the component). Not yet: a game's own task or reward kind running in base's code (E19:
   the engine writes a dependent's struct in the library's data with no length), claiming
-  in an e2e, the questbook's screen (no `.ui.ron`; K8) and titles as `text` (K9).
+  in an e2e and the questbook's screen (no `.ui.ron`; K8). Titles are `text` (K9,
+  base-quests 0.2.0, data-text-keys): `Chapter.title` and `Quest.title`, keyed as their
+  writer's by the engine (`data_words`).
 - [ ] `Freezable` and the base vocabulary of traits (X2). base-lib-1 `c299fc4` (batch H):
   `Freezable` in `base-logic` (base `68b9c86`, the owner's L5), shared by two mods in the
   freeze e2e. ladder-on-base: the stand-ins are gone. `patina-nova`, `patina-belt` and

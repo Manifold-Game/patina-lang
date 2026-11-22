@@ -6092,6 +6092,7 @@ dependencies = [
  "manifold-host-core",
  "manifold-input",
  "manifold-item",
+ "manifold-l10n",
  "manifold-l10n-types",
  "manifold-mod-archive",
  "manifold-mod-substrate",
