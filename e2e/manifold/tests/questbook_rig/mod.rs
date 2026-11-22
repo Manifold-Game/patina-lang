@@ -134,10 +134,11 @@ pub const REPORTER_REALM: &str = r#"ScopeComponents(
 /// How the rig is put together.
 #[derive(Clone, Copy, Default)]
 pub struct Setup {
-    /// The errands' coin reward is zero coins, which no mint makes: its `CoinReward`
-    /// fails at the claim. (A body without a purse can't be it: the questbook knows
-    /// every player carries one and checks `to.CoinPurse` against that.)
-    pub zero_coins: bool,
+    /// The chores' rewards end with one of the rig's own kind, [`REFUSED`], whose
+    /// giving fails the run: the claim it is part of is undone. (A body without a purse
+    /// can't be it: the questbook checks `to.CoinPurse` against the body, which
+    /// carries one; nor can zero coins, a mint Patina makes without the engine.)
+    pub refused: bool,
     /// The harvest's first goal, in place of the example's 16.
     pub first_goal: Option<u32>,
     /// A chapter of its own (`data/chapters/load.ron`) in place of the example's and
@@ -170,6 +171,18 @@ pub struct Dirs {
 /// data folder has one owner), so the example's are moved beside it.
 pub const CHAPTERS: &str = "data/chapters";
 
+/// A reward kind of the rig's own (`Setup::refused`), added the way a mod adds one:
+/// its giving writes a place outside an empty list, which fails the run.
+pub const REFUSED: &str = r#"pub struct Refused: QuestReward {
+    at: int = 0
+
+    fn give(to: Player, choice: int?) acts {
+        var none: [int] = []
+        none[at] = 1
+    }
+}
+"#;
+
 /// The questbook's mod: the test mod's folder, the example's scripts, and its
 /// chapter under [`CHAPTERS`] (its first goal changed when `first_goal` says).
 pub fn write_quests(dir: &Path, setup: Setup) {
@@ -190,6 +203,10 @@ pub fn write_quests(dir: &Path, setup: Setup) {
         script.replace(declared, "pub data Chapter in \"chapters/\""),
     )
     .unwrap();
+    // A restart writes the mod again over the one it ran.
+    if dir.join(CHAPTERS).exists() {
+        std::fs::remove_dir_all(dir.join(CHAPTERS)).unwrap();
+    }
     std::fs::rename(dir.join("data/quests"), dir.join(CHAPTERS)).unwrap();
     let mut chapter = std::fs::read_to_string(example.join("harvest.quest.ron")).unwrap();
     if let Some(goal) = setup.first_goal {
@@ -199,14 +216,14 @@ pub fn write_quests(dir: &Path, setup: Setup) {
         );
     }
     let errands = dir.join(CHAPTERS).join("errands.ron");
-    if setup.zero_coins {
+    if setup.refused {
+        write(dir, "scripts/refused.pta", REFUSED);
         let own = std::fs::read_to_string(&errands).unwrap();
-        assert!(own.contains("CoinReward(amount: 5)"), "{own}");
-        std::fs::write(
-            &errands,
-            own.replace("CoinReward(amount: 5)", "CoinReward(amount: 0)"),
-        )
-        .unwrap();
+        let coins = "(id: \"coins\", kind: CoinReward(amount: 5))]";
+        assert!(own.contains(coins), "{own}");
+        let refused = "(id: \"coins\", kind: CoinReward(amount: 5)),\n                   \
+                       (id: \"refused\", kind: Refused(at: 0))]";
+        std::fs::write(&errands, own.replace(coins, refused)).unwrap();
     }
     match setup.chapter {
         Some(own) => {
