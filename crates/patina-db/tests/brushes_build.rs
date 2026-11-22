@@ -330,6 +330,134 @@ fn a_draw_is_the_strokes_seed_and_the_place() {
     assert!(d.ends_with(&tail), "{d:?}");
 }
 
+/// A brush's own mask [E3; brush-mask]: the batch writes only where it holds, given
+/// what `cell` is given; `cell` isn't called elsewhere.
+#[test]
+fn a_brushs_own_mask_narrows_where_it_paints() {
+    let Some(linked) = one(
+        "glaze.pta",
+        "brush Glaze {
+    fn cell(at: BlockPos, now: Block) -> Block? {
+        return @base:glass
+    }
+
+    fn mask(at: BlockPos, now: Block) -> bool {
+        return now == @base:sandstone
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let mut run = Run::new(&linked, Scripted::new());
+    // Its code names glass (in `cell`), then sandstone (in `mask`).
+    let d = describe(&mut run, b"enki:brush");
+    let row = W::default()
+        .uint(1)
+        .str("game:glaze")
+        .uint(2)
+        .str("base:glass")
+        .str("base:sandstone")
+        .0;
+    let tail = W::default().uint(1).ext(1, &row).0;
+    assert!(d.ends_with(&tail), "{d:?}");
+    // 10 and 11 are two states of sandstone (type 3), 8 is stone, 0 air; glass is 20.
+    let req = Req::row(
+        &[10, 8, 11, 0],
+        &[20, 10],
+        &[(0, 0), (8, 2), (10, 3), (11, 3), (20, 5)],
+    );
+    assert_eq!(
+        writes(&mut run, "game:glaze", &req),
+        vec![([0, 0, 0], 20, 0), ([2, 0, 0], 20, 2)]
+    );
+    assert!(run.host().log.is_empty(), "{:?}", run.host().log);
+}
+
+/// A fault in a mask refuses the batch with the mask's file and line, as one in
+/// `cell` does [E7; brush-mask].
+#[test]
+fn a_masks_fault_refuses_the_batch_with_its_line() {
+    let Some(linked) = one(
+        "cracked.pta",
+        "brush Cracked {
+    let thickness: 1..8 = 3
+    fn cell(at: BlockPos, now: Block) -> Block? {
+        return none
+    }
+    fn mask(at: BlockPos, now: Block) -> bool {
+        return at.y % (thickness - thickness) == 0
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let mut run = Run::new(&linked, Scripted::new());
+    let req = Req::row(&[9], &[], &[(9, 4)]).option("thickness", Opt::Int(3));
+    let Answer::Reply(reply) = invoke(&mut run, "enki:brush", "game:cracked", &req.bytes()) else {
+        panic!()
+    };
+    let Read::Error(code, key, args) = read_reply(&reply) else {
+        panic!()
+    };
+    assert_eq!(
+        (code.as_str(), key.as_str()),
+        ("patina.fault", "engine.plain")
+    );
+    assert!(
+        args[0].starts_with("text=scripts/cracked.pta:7: "),
+        "{args:?}"
+    );
+}
+
+/// A mask's draws are a stream of their own at each position: a brush with a mask
+/// draws in `cell` what it draws without one, where both run [brush-mask, M3].
+#[test]
+fn a_masks_draws_leave_cells_draws_as_they_are() {
+    const CELL: &str = "    let bands: [Block] = [@base:stone, @base:sandstone]
+    fn cell(at: BlockPos, now: Block) -> Block? {
+        return bands[random(in: 0..1)]
+    }
+";
+    let plain = format!("brush Speckle {{\n{CELL}}}\n");
+    // Always true, but it draws first.
+    let drawn = format!(
+        "brush Speckle {{\n{CELL}    fn mask(at: BlockPos, now: Block) -> bool {{\n        return random(in: 0..1) >= 0\n    }}\n}}\n"
+    );
+    // True on about half the positions, by its own draw.
+    let half = format!(
+        "brush Speckle {{\n{CELL}    fn mask(at: BlockPos, now: Block) -> bool {{\n        return random(in: 0..1) == 0\n    }}\n}}\n"
+    );
+    let wide = || {
+        let mut r = Req::row(&[9; 64], &[], &[(5, 1), (6, 2), (9, 4)])
+            .option("bands", Opt::Blocks(vec![5, 6]));
+        r.seed = 7;
+        r
+    };
+    let run_it = |src: &str| {
+        let linked = one("speckle.pta", src)?;
+        let mut run = Run::new(&linked, Scripted::new());
+        Some(writes(&mut run, "game:speckle", &wide()))
+    };
+    let Some(plain) = run_it(&plain) else { return };
+    let Some(drawn) = run_it(&drawn) else { return };
+    let Some(half) = run_it(&half) else { return };
+    assert_eq!(drawn, plain, "a mask that draws leaves cell's draws");
+    assert!(
+        !half.is_empty() && half.len() < plain.len(),
+        "the mask's own draw narrows: {} of {}",
+        half.len(),
+        plain.len()
+    );
+    for w in &half {
+        assert!(
+            plain.contains(w),
+            "{w:?} is what the brush paints there unmasked"
+        );
+    }
+}
+
 /// The settings of [E6]'s decided example as options: a step on a whole number, on a
 /// decimal and on an angle, which goes to the panel in degrees with its unit
 /// (`OPTION_INFO`, tag 8, as `option_info_bytes_are_pinned` lays it out). A value
