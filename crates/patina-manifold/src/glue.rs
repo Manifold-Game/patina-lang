@@ -3822,11 +3822,6 @@ impl<'a> Glue<'a> {
         Ok(())
     }
 
-    /// A trait's event (`HostEvent::TraitEvent`: `entity`, `id`, `key`,
-    /// `component`, `args`) to the dispatch of each component that hears its key,
-    /// handed the entity and its component that offers the trait, from which the
-    /// handler's thing is made. A trait's event carries no values [crossmod-1 E1].
-    #[allow(clippy::too_many_arguments)]
     /// A `HostEvent::ComponentCatchUps { component, calls: [{ entity, id, away,
     /// missed: [(timer, runs)] }] }` record [B5; catchup-countdown]: each call is
     /// its own part, run in a nested run of its own and marked handled when that
@@ -3918,6 +3913,11 @@ impl<'a> Glue<'a> {
         b.call(begin.clone(), vec![], &[ValTy::I32]);
     }
 
+    /// A trait's event (`HostEvent::TraitEvent`: `entity`, `id`, `key`,
+    /// `component`, `args`) to the dispatch of each component that hears its key,
+    /// handed the entity and its component that offers the trait, from which the
+    /// handler's thing is made. A trait's event carries no values [crossmod-1 E1].
+    #[allow(clippy::too_many_arguments)]
     fn trait_event(
         &self,
         b: &mut FnBuilder,
