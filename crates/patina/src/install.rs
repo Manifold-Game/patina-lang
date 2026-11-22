@@ -35,6 +35,9 @@ pub fn commit() -> Option<&'static str> {
 pub fn root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     // A link to the binary (`~/.local/bin/patina`) names the install it points into.
+    // Windows reaches an install through a junction (`current`), which names it as it
+    // is, and its canonical paths are verbatim (`\\?\C:\…`): there the path is kept.
+    #[cfg(not(windows))]
     let exe = exe.canonicalize().unwrap_or(exe);
     root_of(&exe)
 }
@@ -52,7 +55,9 @@ pub fn root_of(exe: &Path) -> Option<PathBuf> {
 /// Whether `dir` holds a host bundle in an engine checkout's layout.
 pub fn is_bundle(dir: &Path) -> bool {
     dir.join("crates/manifold-wasm-abi/wit/host.json").is_file()
-        && dir.join("crates/manifold-contract/signatures.txt").is_file()
+        && dir
+            .join("crates/manifold-contract/signatures.txt")
+            .is_file()
         && dir.join(patina_host::ENGINE_CONTENT_DIR).is_dir()
 }
 

@@ -103,10 +103,9 @@ fn an_installed_patina_checks_a_mod_with_its_own_sdk() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     // The host bundle is the install's SDK the mod names (`sdk = "0.2"`).
-    let sdk = at.join("sdk/0.2").canonicalize().unwrap();
+    let sep = std::path::MAIN_SEPARATOR;
     assert!(
-        err.contains(&format!("host bundle from {}", sdk.display()))
-            || err.contains(&format!("host bundle from {}", at.join("sdk/0.2").display())),
+        err.contains("host bundle from ") && err.contains(&format!("{sep}sdk{sep}0.2 (contract ")),
         "{err}"
     );
 }
@@ -207,7 +206,10 @@ fn publish_runs_the_installed_packer() {
     let err = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{err}\n{stdout}");
-    assert!(err.contains("cargo-mod: packed by the installed packer"), "{err}");
+    assert!(
+        err.contains("cargo-mod: packed by the installed packer"),
+        "{err}"
+    );
     assert_eq!(
         std::fs::read_to_string(m.join("patina-counter.mod")).unwrap(),
         "packed by the installed packer\n"
