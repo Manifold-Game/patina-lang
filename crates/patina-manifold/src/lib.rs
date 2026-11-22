@@ -3576,6 +3576,9 @@ impl Backend {
         // ([`xcalls::FAILED_BIT`]) [crossmod-1].
         let mut failing_entries: std::collections::BTreeSet<String> = Default::default();
         let mut block_offer_entries: Vec<(u64, String)> = Vec::new();
+        // Whether a block type's offered function can fail: only then does the
+        // export read a failure's mark [trait-remainders].
+        let mut block_fails = false;
         // An item's offers run on a stack, through `plugin-item-calls` [items-1,
         // R12.5].
         let mut item_offer_entries: Vec<(u64, String)> = Vec::new();
@@ -3667,6 +3670,7 @@ impl Backend {
             let f = if o.comp.is_block() {
                 let f = glue.block_offer_entry(&mut m, o, input.prelude, &frames)?;
                 block_offer_entries.push((id, f.name.clone()));
+                block_fails |= tf.fails.is_some();
                 f
             } else if o.comp.is_item() {
                 // An item's: called on one of its stacks, through its own export
@@ -4289,7 +4293,7 @@ impl Backend {
             )?;
         }
         if block_calls {
-            glue.block_calls_export(&mut m, &block_offer_entries)?;
+            glue.block_calls_export(&mut m, &block_offer_entries, block_fails)?;
             if item_calls {
                 glue.item_calls_export(&mut m, &item_offer_entries)?;
             }

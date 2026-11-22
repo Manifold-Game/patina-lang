@@ -830,6 +830,9 @@ pub struct ComponentSig {
     /// The traits it says it offers (`component Conveyor: Freezable`), each by its
     /// index in the prelude's traits, with where it is named [X3].
     pub offers: Vec<(u16, TextRange)>,
+    /// Whether it names a trait that isn't there (P0421): its functions' `acts`
+    /// then can't be judged, so P0444 says nothing [trait-remainders].
+    pub unknown_offers: bool,
     /// A block type's: its definition [B1, B2]. `None` for anything else.
     pub block: Option<BlockSig>,
     /// An item's [O6; items-1]. `None` for anything else.
@@ -1997,6 +2000,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             holder,
             client: comp.client,
             offers: Vec::new(),
+            unknown_offers: false,
             block: comp
                 .block
                 .map(|b| crate::blocks::block_sig(b, name, cx, &mut out.diagnostics)),
@@ -2042,17 +2046,20 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     ));
                 }
                 Some(i) => sig.offers.push((i as u16, t.range)),
-                None => out.diagnostics.push(Diagnostic::error(
-                    "P0421",
-                    t.range,
-                    match cx.prelude.clash(&t.text) {
-                        Some((a, b)) => format!(
-                            "`{}` is a type of both `{a}` and `{b}`, so this can't say which",
-                            t.text
-                        ),
-                        None => format!("there is no trait `{}`", t.text),
-                    },
-                )),
+                None => {
+                    sig.unknown_offers = true;
+                    out.diagnostics.push(Diagnostic::error(
+                        "P0421",
+                        t.range,
+                        match cx.prelude.clash(&t.text) {
+                            Some((a, b)) => format!(
+                                "`{}` is a type of both `{a}` and `{b}`, so this can't say which",
+                                t.text
+                            ),
+                            None => format!("there is no trait `{}`", t.text),
+                        },
+                    ));
+                }
             }
         }
         let members: Vec<Member<'_>> = comp.members;
@@ -2697,6 +2704,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             holder,
             client: None,
             offers: Vec::new(),
+            unknown_offers: false,
             block: None,
             item: None,
             brains: Vec::new(),
@@ -2831,10 +2839,13 @@ pub fn glue_targets(
         for (t, at) in &glue.traits {
             match prelude.traits.iter().position(|x| x.name == *t) {
                 Some(i) => c.offers.push((i as u16, *at)),
-                None => out.push((
-                    file.clone(),
-                    Diagnostic::error("P0421", *at, format!("there is no trait `{t}`")),
-                )),
+                None => {
+                    c.unknown_offers = true;
+                    out.push((
+                        file.clone(),
+                        Diagnostic::error("P0421", *at, format!("there is no trait `{t}`")),
+                    ));
+                }
             }
         }
     }
@@ -3634,7 +3645,9 @@ pub fn check_traits(
                     .is_some_and(|s| s.traits.iter().any(acting)),
                 _ => c.offers.iter().map(|(t, _)| t).any(acting),
             };
-            if offers {
+            // A trait it names that isn't there is P0421 already: whether that one
+            // acts can't be known.
+            if offers || c.unknown_offers {
                 continue;
             }
             let what = format!("`{}` offers no trait's function that acts", f.name);

@@ -614,11 +614,14 @@ impl Glue<'_> {
     /// `manifold:ecs/plugin-block-calls#call-on-block`: another mod's call of a
     /// function one of the mod's block types offers, on a cell of that type,
     /// by the function's id [E7]. `offered`: each id and its entry
-    /// ([`Self::block_offer_entry`]).
+    /// ([`Self::block_offer_entry`]). `fails`: whether one of them can fail, its
+    /// answer's length then marked ([`crate::xcalls::FAILED_BIT`]); a mod whose
+    /// block functions can't fail reads no mark.
     pub fn block_calls_export(
         &self,
         m: &mut Module,
         offered: &[(u64, String)],
+        fails: bool,
     ) -> Result<(), String> {
         let v = &self.resolved.version;
         let iface = format!("manifold:ecs/plugin-block-calls@{v}");
@@ -694,9 +697,15 @@ impl Glue<'_> {
         // ([`crate::xcalls::FAILED_BIT`]), with its error's bytes.
         let rp = Self::answer_area(m, 16);
         let unknown = b.un(UnOp::Eqz, ValTy::I32, l(found));
-        let marked = b.bin32(BinOp::LtS, l(out_len), i32c(0));
-        let failed = b.bin32(BinOp::Or, l(unknown), l(marked));
-        let len = b.bin32(BinOp::And, l(out_len), i32c(i32::MAX));
+        let (failed, len) = if fails {
+            let marked = b.bin32(BinOp::LtS, l(out_len), i32c(0));
+            (
+                b.bin32(BinOp::Or, l(unknown), l(marked)),
+                b.bin32(BinOp::And, l(out_len), i32c(i32::MAX)),
+            )
+        } else {
+            (unknown, out_len)
+        };
         b.store(MemTy::U8, rp.clone(), 0, l(failed));
         b.store(MemTy::I32, rp.clone(), 4, l(out));
         b.store(MemTy::I32, rp.clone(), 8, l(len));
