@@ -370,7 +370,14 @@ fn what_each_new_thing_costs_in_bytes() {
     }
     // The budgets (the orchestrator's, 2026-11-14, set from these measurements;
     // each already has its tenth of slack in it). A list function's is what it
-    // adds beyond the `if` it stands in.
+    // adds beyond the `if` it stands in. `max_by`, `min_by`, `any` and `filter`
+    // read `x.Enemy.marks` on each item, so since lists-seams S7 their first use
+    // brings the bulk read: the part's shared entry (`patina.bulk.part.<part>`),
+    // the var's own (`patina.bulk.<getter>`) and the `read-entity-components`
+    // import. Re-gated at measured + 10% (the owner's rule on
+    // `specs/s7-measure.md`: at 100 entities `max_by`'s own cost falls from 92
+    // to 50 µs): measured 864, 864, 851 and 916 bytes; a second use 92, 92, 79,
+    // 144.
     let row = |name: &str| {
         rows.iter()
             .find(|(n, ..)| n.starts_with(name))
@@ -381,10 +388,10 @@ fn what_each_new_thing_costs_in_bytes() {
     for (name, budget) in [
         ("first", 60),
         ("last", 60),
-        ("max_by", 200),
-        ("min_by", 200),
-        ("any", 120),
-        ("filter", 220),
+        ("max_by", 951),
+        ("min_by", 951),
+        ("any", 937),
+        ("filter", 1_008),
     ] {
         let (first, second) = row(name);
         gate(&format!("`{name}`, a first use"), first - wrapper, budget);

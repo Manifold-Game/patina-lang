@@ -1179,6 +1179,25 @@ impl Backend {
                 }
             }
         }
+        // A list operation's bulk read of one var on each entity, before the calls
+        // on other entities are gathered: an entity without the var's part is read
+        // through the getter's own entry [lists-seams S7].
+        for name in calling::called_with_prefix(&m, "patina.bulk.") {
+            let found = input.components.iter().enumerate().find_map(|(ci, c)| {
+                let f = c.fns.iter().find(|f| f.qualified == name)?;
+                let var = match (f.getter, c.foreign.is_none() && ci < game) {
+                    (Some(patina_sema::items::Got::Var(vi)), true) => Some((ci, vi)),
+                    _ => None,
+                };
+                Some((f.ret, var))
+            });
+            let Some((ty, var)) = found else {
+                return Err(format!("a body reads `{name}` in bulk, which is no getter"));
+            };
+            let (f, shared) = glue.bulk_fn(&mut m, &frames, &name, ty, var)?;
+            m.functions.push(f);
+            m.functions.extend(shared);
+        }
         // Calls on other entities (`player.CoinPurse.earn`) each get an entry.
         let mut remote: Vec<(usize, usize)> = Vec::new();
         for f in &m.functions {

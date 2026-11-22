@@ -598,8 +598,13 @@ Limits are for each mod, each tick:
   things { t.warm(by) }`), with constant or local arguments and no failure, is one
   `calls.call-each` for other mods' things, the mod's own called directly between them, in
   list order (lists-seams S6). In a mod whose things are wide it stays one call a thing.
-  A bulk read of one var from many entities is not built (its entry function costs more
-  than the list functions' size budgets allow).
+  A list function over entities (`max_by`, `min_by`, `any`, `filter`, `count`, `sort_by`,
+  `map`) whose closure reads only one var of one of the mod's components on its item (and
+  constants, locals, the mod's own vars) reads that var for every entity at once, one
+  `read-entity-components` for the var's part (lists-seams S7); a closure that does more
+  reads an item at a time. Its first use in a mod costs about 750 bytes more than a plain
+  one (the part's shared entry and the import), a later use less
+  (`specs/s7-measure.md`).
 - The events of a `pub` trait a dependency's component offers are heard through `needs`
   (`on belt.thawed`), as its `pub event`s are. A trait's event is also heard from whatever
   offers the trait, in any mod (`on Watched.changed(thing: Watched)`, crossmod-1's E1): a

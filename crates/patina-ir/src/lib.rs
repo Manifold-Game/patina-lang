@@ -519,6 +519,15 @@ pub fn trait_guard(name: &str) -> String {
     format!("patina.guard.trait.{name}")
 }
 
+/// The entry the host backend provides for a list operation's bulk read of one var
+/// of one of the mod's components on each entity of a list [lists-seams S7]:
+/// `patina.bulk.Health.hp#get(rows, n) -> values`, one row a list item: whether it
+/// was read, then the var's flat values (eight bytes each), as the getter would give
+/// each.
+pub fn bulk_entry(getter: &str) -> String {
+    format!("patina.bulk.{getter}")
+}
+
 /// The entry the host backend provides for a loop calling a trait's function on
 /// each thing of a list, nothing else in its body [lists-seams S6]:
 /// `patina.each.Freezable.freeze(rows, n, params…)`. It calls the function on each

@@ -770,6 +770,7 @@ fn lower_body_in(
         loops: Vec::new(),
         next_label: 0,
         texts: Vec::new(),
+        bulk: None,
     };
     lw.emit(Inst::Set(
         frame,
@@ -901,6 +902,22 @@ struct Lw<'a> {
     next_label: u32,
     /// The text templates lowered, for [`Lowered::texts`].
     texts: Vec<(String, String, u32)>,
+    /// A list operation's bulk read, while its closure is lowered
+    /// [lists-seams S7].
+    bulk: Option<Bulk>,
+}
+
+/// The values of one var read from every entity of a list before a list
+/// operation's closure runs over it ([`crate::bulk_entry`]): the closure's
+/// parameter, the var's getter, where the values are (one row of the var's flat
+/// values a list item), and which item the closure is on [lists-seams S7].
+#[derive(Clone)]
+struct Bulk {
+    param: LocalId,
+    getter: String,
+    values: Local,
+    ty: Ty,
+    item: Option<Local>,
 }
 
 /// Where a `break` and a `continue` of a loop go, and how many blocks were open
@@ -3404,6 +3421,164 @@ impl Lw<'_> {
         let tys = flat(item);
         let stride = list_stride(item) as i32;
         let row = |s: &mut Self, at: Operand| -> Vec<Operand> { s.load_row(item, at, 0) };
+        let outer = self.bulk.take();
+        self.bulk = self.bulk_read(*kind, item, *param, arg.as_deref(), &v);
+        let out = self.expr_list_fn_in(e, &v, item, &tys, stride, row);
+        self.bulk = outer;
+        out
+    }
+
+    /// A list operation over entities whose closure only reads one var of one of
+    /// the mod's components on its item (and constants, locals, its own vars),
+    /// with every read made at once before it [lists-seams S7]: one call of
+    /// [`crate::bulk_entry`] for the getter, its answer read where the closure
+    /// reads the var. The meaning is the per-item reads': the closure changes
+    /// nothing, so nothing writes between them; the run's frames go to the host
+    /// first, as before a read on another entity.
+    fn bulk_read(
+        &mut self,
+        kind: ListFn,
+        item: Ty,
+        param: Option<LocalId>,
+        body: Option<&TE>,
+        v: &[Operand],
+    ) -> Option<Bulk> {
+        let (Some(param), Some(body)) = (param, body) else {
+            return None;
+        };
+        if item != Ty::Entity
+            || !matches!(
+                kind,
+                ListFn::MaxBy
+                    | ListFn::MinBy
+                    | ListFn::Any
+                    | ListFn::Filter
+                    | ListFn::CountIf
+                    | ListFn::SortBy
+                    | ListFn::Map
+            )
+        {
+            return None;
+        }
+        let mut getter: Option<(String, Ty)> = None;
+        let mut plain = true;
+        let stmts = [Stmt::Expr(body.clone())];
+        patina_sema::thir::walk(&stmts, &mut |n| {
+            let patina_sema::thir::Node::Expr(x) = n else {
+                return true;
+            };
+            match &x.kind {
+                TK::RemoteCall {
+                    entity,
+                    qualified,
+                    args,
+                    fails: None,
+                    waits: None,
+                    ..
+                } if args.is_empty()
+                    && qualified.ends_with("#get")
+                    // The mod's own component: a dependency's (`mod::Component`) is
+                    // read through a call between mods, its part another mod's.
+                    && !qualified.contains("::")
+                    && matches!(entity.kind, TK::Local(l) if l == param) =>
+                {
+                    match &getter {
+                        Some((g, _)) if g != qualified => plain = false,
+                        _ => getter = Some((qualified.clone(), x.ty)),
+                    }
+                    false
+                }
+                TK::Int(_)
+                | TK::Float(_)
+                | TK::Bool(_)
+                | TK::Str(_)
+                | TK::EnumCase { .. }
+                | TK::Local(_)
+                | TK::Var(_)
+                | TK::Setting(_)
+                | TK::SelfEntity
+                | TK::Binary { .. }
+                | TK::Unary { .. }
+                | TK::Field { .. }
+                | TK::If { .. }
+                | TK::ToInt { .. }
+                | TK::ToFloat { .. }
+                | TK::Some { .. }
+                | TK::None
+                | TK::OptOr { .. } => true,
+                _ => {
+                    plain = false;
+                    false
+                }
+            }
+        });
+        let (getter, ty) = getter.filter(|_| plain)?;
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::FLUSH_FRAMES.into()),
+            args: vec![Operand::Local(CTX)],
+            results: vec![],
+        });
+        let values = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::bulk_entry(&getter)),
+            args: vec![v[0].clone(), v[1].clone()],
+            results: vec![values],
+        });
+        Some(Bulk {
+            param,
+            getter,
+            values,
+            ty,
+            item: None,
+        })
+    }
+
+    /// The list operation's closure is on item `i` ([`Self::bulk_read`]).
+    fn bulk_item(&mut self, i: Local) {
+        if let Some(b) = &mut self.bulk {
+            b.item = Some(i);
+        }
+    }
+
+    /// A read the list operation's bulk read made already: its values for the
+    /// item the closure is on.
+    fn bulk_value(&mut self, e: &TE) -> Option<Vec<Operand>> {
+        let TK::RemoteCall {
+            entity, qualified, ..
+        } = &e.kind
+        else {
+            return None;
+        };
+        let b = self.bulk.clone()?;
+        let i = b.item?;
+        if *qualified != b.getter || !matches!(entity.kind, TK::Local(l) if l == b.param) {
+            return None;
+        }
+        // Each row: whether it was read, then the var's flat values.
+        let width = 8 * (flat(b.ty).len() as u32 + 1);
+        let at = self.row_at(Operand::Local(b.values), Operand::Local(i), width);
+        Some(self.load_row(b.ty, at, 8))
+    }
+
+    fn expr_list_fn_in(
+        &mut self,
+        e: &TE,
+        v: &[Operand],
+        item: Ty,
+        tys: &[ValTy],
+        stride: i32,
+        row: impl Fn(&mut Self, Operand) -> Vec<Operand>,
+    ) -> Vec<Operand> {
+        let tys = tys.to_vec();
+        let TK::ListFn {
+            kind,
+            list: _,
+            param,
+            arg,
+        } = &e.kind
+        else {
+            unreachable!("`expr_list_fn` lowers its own kind")
+        };
         match kind {
             ListFn::First | ListFn::Last => {
                 // none of an empty list; else the row at the start, or at the end.
@@ -3485,7 +3660,7 @@ impl Lw<'_> {
             ListFn::Others => {
                 // The row of the entity left out, if it is there: the rows after it
                 // move down one, and the list is one shorter.
-                let Some(of) = arg else { return v };
+                let Some(of) = arg else { return v.to_vec() };
                 let who = self.expr(of);
                 let (at, n, i) = (
                     self.temp(ValTy::I32),
@@ -3602,6 +3777,7 @@ impl Lw<'_> {
                 self.emit(Inst::BrIf(done, 1));
                 let vals = row(self, Operand::Local(at));
                 self.bind(*param, vals);
+                self.bulk_item(i);
                 let got = self.expr(body);
                 self.store_row(out_item, Operand::Local(to), 0, got);
                 for (x, by) in [(at, stride), (to, out_stride as i32)] {
@@ -3657,6 +3833,7 @@ impl Lw<'_> {
                 self.emit(Inst::BrIf(done, 1));
                 let vals = row(self, Operand::Local(at));
                 self.bind(*param, vals);
+                self.bulk_item(i);
                 let key = self.expr(body);
                 let key_at = self.row_at(Operand::Local(keys), Operand::Local(i), 8);
                 match key.as_slice() {
@@ -3796,6 +3973,7 @@ impl Lw<'_> {
                 self.emit(Inst::BrIf(done, 1));
                 let vals = row(self, Operand::Local(at));
                 self.bind(*param, vals.clone());
+                self.bulk_item(i);
                 let key = self.expr(body);
                 let Some(key) = key.first().cloned() else {
                     self.loop_end();
@@ -6105,6 +6283,9 @@ impl Lw<'_> {
     }
 
     fn expr_remote_call(&mut self, e: &TE) -> Vec<Operand> {
+        if let Some(read) = self.bulk_value(e) {
+            return read;
+        }
         let TK::RemoteCall {
             entity,
             qualified,
