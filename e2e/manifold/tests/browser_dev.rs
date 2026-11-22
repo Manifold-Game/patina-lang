@@ -95,6 +95,16 @@ fn run_dev(mode: &str) {
         &standins().join("mod.toml"),
         &stage.join("base-standins.mod"),
     );
+    // The base packs the grapple builds on, as a game installs them (ladder-on-base).
+    publish_support::stage_base_packs(
+        tmp.path(),
+        publish_support::EXAMPLES
+            .iter()
+            .find(|e| e.id == "patina-grapple")
+            .unwrap()
+            .base,
+        &stage,
+    );
     let body = tmp.path().join(PACK);
     body_pack(&body);
     pack_data(&body.join("mod.toml"), &stage.join(format!("{PACK}.mod")));

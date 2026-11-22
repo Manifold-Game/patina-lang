@@ -112,6 +112,57 @@ pub fn deps_of(example: &Example) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The base packs `names` and every pack they need, each as a game installs it, in
+/// `stage` as `<id>.mod` (ladder-on-base): a data pack packed by the engine's data
+/// pack packer; a code pack published by the engine's packer from the component its
+/// checkout commits, with its browser form, its parity gate staged with the packs it
+/// needs. Each is packed from a copy under `root`, never in the base checkout.
+pub fn stage_base_packs(root: &Path, names: &[&str], stage: &Path) {
+    std::fs::create_dir_all(stage).unwrap();
+    for dir in crate::support::base_packs(names) {
+        let id = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let copy = root.join("base-staged").join(&id);
+        crate::support::copy_tree(&dir, &copy);
+        let manifest = copy.join("mod.toml");
+        let toml = std::fs::read_to_string(&manifest).unwrap();
+        let out = stage.join(format!("{id}.mod"));
+        let wasm = toml.lines().find_map(|l| {
+            l.trim()
+                .strip_prefix("wasm")
+                .and_then(|r| r.trim().strip_prefix('='))
+                .map(|v| v.trim().trim_matches('"').to_string())
+        });
+        let Some(wasm) = wasm else {
+            let packed = cargo_mod::data_pack::pack(&manifest)
+                .unwrap_or_else(|e| panic!("{id}: the data pack packs: {e:#}"));
+            std::fs::write(&out, packed.bytes).unwrap();
+            continue;
+        };
+        // The packs it needs, for its parity gate's stage.
+        let deps: Vec<PathBuf> = crate::support::base_packs(&[id.as_str()])
+            .into_iter()
+            .filter(|d| *d != dir)
+            .collect();
+        let started = std::time::Instant::now();
+        let published = publish_component(&PublishInput {
+            manifest: &manifest,
+            component: &copy.join(&wasm),
+            out: Some(&out),
+            provenance: None,
+            assets_validated: false,
+            allow_uncompared: false,
+            deps: &deps,
+        })
+        .unwrap_or_else(|e| panic!("{id}: the engine's packer publishes it: {e:#}"));
+        eprintln!(
+            "{id}: published in {} ms, {} B, parity {} cases",
+            started.elapsed().as_millis(),
+            published.bytes,
+            published.receipt.matched_cases
+        );
+    }
+}
+
 /// Publish `example` from a copy of its folder under `root`: the driver's
 /// publication, the packer's own account of it, and the folder.
 pub fn publish(

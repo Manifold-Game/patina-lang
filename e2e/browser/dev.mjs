@@ -31,7 +31,7 @@
 // root, which this test does not look at (stage 5's does). It prints `dev: PASS
 // {evidence}` and exits 0, or the first failure and 1.
 
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -63,6 +63,11 @@ function fail(what, evidence) {
 const mods = [
   join(BUILT, 'test-world.mod'),
   join(BUILT, 'canary-station.mod'),
+  // The base packs the grapple builds on, as the test staged them (ladder-on-base).
+  ...readdirSync(stage)
+    .filter((f) => f.startsWith('base-') && f.endsWith('.mod') && f !== 'base-standins.mod')
+    .sort()
+    .map((f) => join(stage, f)),
   join(stage, 'base-standins.mod'),
   join(stage, 'patina-e2e-browser.mod'),
 ];

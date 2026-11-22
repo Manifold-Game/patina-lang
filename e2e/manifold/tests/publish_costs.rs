@@ -12,7 +12,7 @@ mod support;
 
 use std::time::Instant;
 
-use publish_support::{EXAMPLES, publish, standins};
+use publish_support::{EXAMPLES, deps_of, publish};
 use support::{Session, copy_sources, repo};
 
 const ROUNDS: usize = 3;
@@ -35,7 +35,9 @@ fn what_publishing_takes() {
                 let from = repo().join(extra);
                 std::fs::copy(&from, dir.join("scripts").join(from.file_name().unwrap())).unwrap();
             }
-            let mut session = Session::open(&dir, &[standins()]);
+            // What it builds on: the stand-ins' data and the base packs (ladder-on-base).
+            let deps = deps_of(example);
+            let mut session = Session::open(&dir, &deps);
             session.driver.ship = true;
             let t = Instant::now();
             let built = session.build().expect("it compiles");
@@ -59,7 +61,7 @@ fn what_publishing_takes() {
                 cargo_mod::publish::sha256_hex(&bytes),
                 cargo_mod::publish::jco_pin(),
                 false,
-                &[standins()],
+                &deps,
             )
             .unwrap();
             let gate = ms(t);

@@ -60,10 +60,11 @@ data_format = 1
 [assets]
 dir = \"assets\"
 
-# The host game, whose player designation this replaces; the grapple, whose parts
-# the body carries.
+# The host game and base-player, whose player designations this replaces; the
+# grapple, whose parts the body carries.
 [deps]
 canary-station = \"^0.1\"
+base-player = \"^0.1\"
 patina-grapple = \"^0.1\"
 "
         ),
