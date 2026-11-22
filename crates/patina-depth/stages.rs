@@ -81,6 +81,8 @@ fn link(backend: &Backend, c: &Compiled) -> usize {
         settings_read: Default::default(),
         realm_listed: Default::default(),
         memory_types: Default::default(),
+        data_texts: &[],
+        data: &Default::default(),
     };
     let (linked, used) = stack_used(|| backend.link(&input).unwrap_or_else(|e| panic!("{e}")));
     assert!(!linked.component.is_empty());

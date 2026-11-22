@@ -194,6 +194,13 @@ pub struct LinkInput<'a> {
     /// creature's memory of a tick or a list is written and read [H6;
     /// creatures-1].
     pub memory_types: std::collections::BTreeMap<String, patina_sema::brains::MemoryType>,
+    /// The words the mod's data files write for `text` fields, as the data checker
+    /// read them ([`patina_sema::data::DataCheck::texts`]): the mod's catalog's,
+    /// since the engine keys words as their writer's [data-text-keys].
+    pub data_texts: &'a [patina_sema::data::DataText],
+    /// The mod's data files, by path under `data/`: the text its archetypes write
+    /// for its components is read from them [data-text-keys].
+    pub data: &'a std::collections::BTreeMap<String, String>,
 }
 
 /// A linked module: the component and what goes with it.
@@ -442,6 +449,55 @@ fn remote_calls(body: &[patina_ir::Inst], found: &mut dyn FnMut(&str)) {
     });
 }
 
+/// The text the mod's archetype files (`data/archetypes/*.ron`, an entry or a patch)
+/// write for a `text` setting or var of a component whose keys the mod knows, its
+/// own or a dependency's (`"game:sign--settings": (label: "Welcome")`), with where:
+/// words the mod's files hold are its catalog's, as the engine keys them at load
+/// [data-text-keys E2].
+fn archetype_texts(input: &LinkInput<'_>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let archetypes = input
+        .data
+        .iter()
+        .filter(|(p, _)| p.starts_with("archetypes/") && p.ends_with(".ron"));
+    for (path, text) in archetypes {
+        let toks = ron::tokens(text);
+        for (key, fields) in ron::component_strings(&toks) {
+            let Some((ns, local)) = key.split_once(':') else {
+                continue;
+            };
+            for c in input.components.iter().chain(input.foreign) {
+                let owner = c
+                    .foreign
+                    .as_deref()
+                    .map_or(input.key_ns, |m| input.prelude.key_ns(m));
+                if owner != ns {
+                    continue;
+                }
+                for part in decls::parts(c).iter().filter(|p| p.local_id == local) {
+                    for &i in &part.vars {
+                        let (name, ty, _) = part.member(c, i);
+                        if ty.inner().unwrap_or(ty) != patina_sema::Ty::Text {
+                            continue;
+                        }
+                        for (_, tok) in fields.iter().filter(|(f, _)| *f == name) {
+                            let line = 1 + text.as_bytes()[..tok.start.min(text.len())]
+                                .iter()
+                                .filter(|b| **b == b'\n')
+                                .count();
+                            out.push((
+                                tok.text().unwrap_or_default().to_string(),
+                                format!("data/{path}, line {line}"),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The event a server press's relay raises and its handler hears, as the
 /// component's own: `frost_nova.press.frostcraft.nova` (an event's name holds no
 /// `:`, which separates the mod from it).
@@ -459,11 +515,17 @@ fn relay_event(c: &ComponentSig, h: &patina_sema::items::HandlerSig) -> String {
 
 impl Backend {
     /// The mod's catalog of text for each reader [C11; screens-text-1]: one message
-    /// for each text its scripts write (every template its bodies make, and every
-    /// text var's and setting's starting words), keyed by its words, in the engine's
-    /// message syntax, at `locales/en/patina-text.ftl`. None for a mod with no text.
+    /// for each text the mod writes, keyed by its words, in the engine's message
+    /// syntax, at `locales/en/patina-text.ftl`, each with where it is written. None
+    /// for a mod with no text. Its words are:
+    /// - every template its bodies make, and every text var's and setting's
+    ///   starting words;
+    /// - the words its data files write for `text` fields, and its schema's defaults
+    ///   of them, and the text its archetypes write for its components: the engine
+    ///   keys words in data as their writer's, the mod whose file holds them
+    ///   [data-text-keys].
     fn catalog(&self, input: &LinkInput<'_>) -> Option<(String, String)> {
-        let form = self.text_form(input.key_ns)?;
+        let form = self.text_form(input.mod_id)?;
         let mut entries: std::collections::BTreeMap<String, (String, String)> =
             std::collections::BTreeMap::new();
         for (_, _, lowered) in &input.bodies {
@@ -473,6 +535,15 @@ impl Backend {
                 });
             }
         }
+        let mut words_at = |words: &str, at: String| {
+            if words.is_empty() {
+                return;
+            }
+            let t = patina_ir::text::Template::words(words);
+            entries
+                .entry(t.key(&form.prefix))
+                .or_insert_with(|| (t.fluent(), at));
+        };
         for c in input.components.iter().filter(|c| c.foreign.is_none()) {
             let inits = c
                 .vars
@@ -483,14 +554,19 @@ impl Backend {
                 let patina_sema::Const::Str(words) = init else {
                     continue;
                 };
-                if ty.inner().unwrap_or(ty) != patina_sema::Ty::Text || words.is_empty() {
-                    continue;
+                if ty.inner().unwrap_or(ty) == patina_sema::Ty::Text {
+                    words_at(words, format!("{}.{name}", c.name));
                 }
-                let t = patina_ir::text::Template::words(words);
-                entries
-                    .entry(t.key(&form.prefix))
-                    .or_insert_with(|| (t.fluent(), format!("{}.{name}", c.name)));
             }
+        }
+        for t in input.data_texts {
+            words_at(&t.words, format!("{}, line {}", t.file, t.line));
+        }
+        for (field, words) in data_kinds::text_defaults(input.prelude) {
+            words_at(&words, field);
+        }
+        for (words, at) in archetype_texts(input) {
+            words_at(&words, at);
         }
         if entries.is_empty() {
             return None;
@@ -501,7 +577,7 @@ impl Backend {
              # locales/<language>/ beside this folder's; where it has no key, a player reads\n\
              # these words.\n",
         );
-        let ns = format!("{}.", input.key_ns);
+        let ns = format!("{}.", input.mod_id);
         for (key, (words, at)) in entries {
             let id = key.strip_prefix(&ns).unwrap_or(&key).replace('.', "-");
             out.push_str(&format!("\n# {at}\n{id} = {words}\n"));
@@ -509,15 +585,19 @@ impl Backend {
         Some(("locales/en/patina-text.ftl".into(), out))
     }
 
-    /// How text is made for each reader in mod namespace `key_ns` [C11;
-    /// screens-text-1]: a literal's key is `<ns>.text.t<hash>`, the verbatim
-    /// message is the engine's `engine.plain`, and each argument kind is the
-    /// engine's `LocArg` case. `None` when the host has no `LocArg`.
-    pub fn text_form(&self, key_ns: &str) -> Option<patina_ir::text::TextForm> {
+    /// How text is made for each reader by mod `mod_id` [C11; screens-text-1]: a
+    /// literal's key is `<mod_id>.text.t<hash>`, the verbatim message is the
+    /// engine's `engine.plain`, and each argument kind is the engine's `LocArg`
+    /// case. `None` when the host has no `LocArg`.
+    ///
+    /// A key's first segment is the mod's **id**, not its key namespace: it names
+    /// the catalog the engine reads the message from, and the engine keeps one per
+    /// mod (a base pack's `base` names none) [data-text-keys].
+    pub fn text_form(&self, mod_id: &str) -> Option<patina_ir::text::TextForm> {
         text_form_of(
             &self.bundle,
             &self.resolved.plain_key,
-            key_ns,
+            mod_id,
             self.prelude.asset_type("action"),
         )
     }
@@ -1299,7 +1379,8 @@ impl Backend {
                     p,
                     input.prelude,
                     &self.resolved.asset_registries,
-                    self.text_form(input.key_ns).as_ref(),
+                    self.text_form(input.mod_id).as_ref(),
+                    decls::component_words(&self.bundle),
                 )?;
                 parts.push((type_id(&p.key(input.key_ns)), bytes));
             }
@@ -1414,7 +1495,7 @@ impl Backend {
         // The text runtime the mod's text calls: a mod with no text made of values
         // carries none [C11; screens-text-1]. One may call another (`plain` writes a
         // varint), so the ones called are added until none is new.
-        if let Some(form) = self.text_form(input.key_ns) {
+        if let Some(form) = self.text_form(input.mod_id) {
             loop {
                 let wanted: Vec<&str> = patina_ir::text::FUNCTIONS
                     .iter()
@@ -2335,7 +2416,8 @@ impl Backend {
                         &part,
                         input.prelude,
                         &self.resolved.asset_registries,
-                        self.text_form(input.key_ns).as_ref(),
+                        self.text_form(input.mod_id).as_ref(),
+                        decls::component_words(&self.bundle),
                     )?,
                 });
             }
@@ -3925,7 +4007,7 @@ impl Backend {
             &m.imports,
             &systems.iter().chain(&client_systems).collect::<Vec<_>>(),
         );
-        let text_form = self.text_form(input.key_ns);
+        let text_form = self.text_form(input.mod_id);
         let declarations = decls::encode(
             &self.bundle,
             &DeclInput {
@@ -4099,7 +4181,10 @@ impl Backend {
                     .collect::<Vec<_>>(),
             )
             .into_iter()
-            .chain(data_kinds::file(input.prelude))
+            .chain(data_kinds::file(
+                input.prelude,
+                decls::data_words(&self.bundle),
+            ))
             .chain(decls::block_component_files(
                 input.key_ns,
                 input.components,
@@ -4163,19 +4248,19 @@ fn add_input_fns(m: &mut patina_ir::Module, glue: &glue::Glue<'_>) -> Result<(),
     Ok(())
 }
 
-/// How text is made for each reader in mod namespace `key_ns` ([`Backend::text_form`]),
-/// from the host's bundle: `None` when it has no `LocArg` [C11; screens-text-1].
+/// How text is made for each reader by mod `mod_id` ([`Backend::text_form`]), from
+/// the host's bundle: `None` when it has no `LocArg` [C11; screens-text-1].
 pub(crate) fn text_form_of(
     bundle: &HostBundle,
     plain_key: &str,
-    key_ns: &str,
+    mod_id: &str,
     action: Option<patina_sema::Ty>,
 ) -> Option<patina_ir::text::TextForm> {
     let case = |name: &str| -> Option<u8> {
         u8::try_from(bundle.schemas.variant("LocArg", name).ok()?.index).ok()
     };
     Some(patina_ir::text::TextForm {
-        prefix: format!("{key_ns}.text"),
+        prefix: format!("{mod_id}.text"),
         plain: plain_key.to_string(),
         plain_arg: "text".into(),
         cases: patina_ir::text::ArgCases {

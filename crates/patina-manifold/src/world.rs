@@ -260,6 +260,10 @@ pub fn full_id_fn() -> Function {
 /// bytes a flat value), the `ref`s to records (not to a whole entry, whose key is
 /// its id) and, below the entry's root, its own `id`, each through [`FULL_ID`]
 /// with the entry's key; a root also does this to the records directly in it.
+///
+/// `plain`: a `text` field holds the words as written, made a message shown so in
+/// every language; on an engine with `data_words` it is the engine's message
+/// already, keyed as its writer's at load, and left as it is [data-text-keys E1].
 fn full_ids(
     b: &mut FnBuilder,
     prelude: &patina_sema::HostPrelude,
@@ -267,6 +271,7 @@ fn full_ids(
     at: Local,
     key: (Local, Local),
     root: bool,
+    plain: bool,
 ) {
     use patina_sema::Ty;
     let flat = patina_ir::lower::flat;
@@ -320,7 +325,7 @@ fn full_ids(
         match *ty {
             // Text in data: the words as written, a message shown so in every
             // language [C11; screens-text-1].
-            Ty::Text => {
+            Ty::Text if plain => {
                 let p = b.load(MemTy::I32, l(at), off);
                 let n = b.load(MemTy::I32, l(at), off + 8);
                 let made = b.call_fn(patina_ir::text::PLAIN, vec![l(p), l(n)], &[ValTy::I32; 2]);
@@ -336,14 +341,14 @@ fn full_ids(
                 if let Some(rec) = prelude.structs.iter().find(|s| s.ty == inner) {
                     let stride = patina_ir::lower::list_stride(inner);
                     each(b, at, off, stride, &|b, row| {
-                        full_ids(b, prelude, rec, row, key, false)
+                        full_ids(b, prelude, rec, row, key, false, plain)
                     });
                 }
             }
             Ty::Struct(_) if root => {
                 if let Some(rec) = prelude.structs.iter().find(|s| s.ty == *ty) {
                     let inner = b.bin32(BinOp::Add, l(at), i32c(off as i32));
-                    full_ids(b, prelude, rec, inner, key, false);
+                    full_ids(b, prelude, rec, inner, key, false, plain);
                 }
             }
             _ => {}
@@ -1506,7 +1511,15 @@ impl Glue<'_> {
             }
             let kp = b.load(MemTy::I32, l(e), key_off);
             let kn = b.load(MemTy::I32, l(e), key_off + 4);
-            full_ids(b, prelude, root, item, (kp, kn), true);
+            full_ids(
+                b,
+                prelude,
+                root,
+                item,
+                (kp, kn),
+                true,
+                !crate::decls::data_words(self.bundle),
+            );
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
             b.emit(Inst::Br(0));
         });

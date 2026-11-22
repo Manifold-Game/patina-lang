@@ -227,6 +227,45 @@ pub fn field_strings<'t>(toks: &'t [Token], name: &str) -> Vec<&'t Token> {
         .collect()
 }
 
+/// Each component value written as `"<key>": (field: …, …)` (an archetype's
+/// `components`, a patch's merged value): the key, and each field directly in it
+/// whose value is a string or `Some` of one, with the string's token
+/// [data-text-keys].
+pub fn component_strings(toks: &[Token]) -> Vec<(&str, Vec<(&str, &Token)>)> {
+    let mut out = Vec::new();
+    for (i, w) in toks.windows(3).enumerate() {
+        let Some(key) = w[0].text() else { continue };
+        if !w[1].punct(':') || !w[2].punct('(') || !key.contains(':') {
+            continue;
+        }
+        let depth = w[2].depth;
+        let mut fields = Vec::new();
+        let mut j = i + 3;
+        while j < toks.len() && !(toks[j].depth == depth && toks[j].punct(')')) {
+            if let (Tok::Ident(f), Some(colon)) = (&toks[j].tok, toks.get(j + 1))
+                && toks[j].depth == depth + 1
+                && colon.punct(':')
+            {
+                let value = match (toks.get(j + 2), toks.get(j + 3), toks.get(j + 4)) {
+                    (Some(s), _, _) if s.text().is_some() => Some(s),
+                    (Some(some), Some(open), Some(s))
+                        if some.ident("Some") && open.punct('(') && s.text().is_some() =>
+                    {
+                        Some(s)
+                    }
+                    _ => None,
+                };
+                if let Some(v) = value {
+                    fields.push((f.as_str(), v));
+                }
+            }
+            j += 1;
+        }
+        out.push((key, fields));
+    }
+    out
+}
+
 /// Whether a token stands directly in an entry of the file: inside the file's one
 /// value (`ItemKind(id: …)`), or inside an item of the list the file is
 /// (`[ItemKind(id: …), …]`).

@@ -4545,6 +4545,6 @@ impl Glue<'_> {
     /// How the mod's text is made for each reader, as its starting values need it
     /// (a literal's message) [C11; screens-text-1].
     pub(crate) fn text_form(&self) -> Option<patina_ir::text::TextForm> {
-        crate::text_form_of(self.bundle, &self.resolved.plain_key, self.key_ns, None)
+        crate::text_form_of(self.bundle, &self.resolved.plain_key, self.mod_id, None)
     }
 }

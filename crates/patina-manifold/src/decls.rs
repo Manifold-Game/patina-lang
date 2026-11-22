@@ -29,6 +29,21 @@ pub fn snake(name: &str) -> String {
     out
 }
 
+/// Whether the engine makes a data kind's words field a message at load, keyed as
+/// its writer's (`data_words`, data-text-keys E1): a `text` field of the mod's
+/// data is then `Words` in its schema and read as the engine's message.
+pub fn data_words(bundle: &HostBundle) -> bool {
+    bundle.description.features.get("data_words") == Some(&true)
+}
+
+/// Whether the engine makes words written in data for a component field with the
+/// role `Text` a message at load, keyed as their writer's (`component_words`,
+/// data-text-keys E2): a text setting is then the engine's message, as a text var
+/// is.
+pub fn component_words(bundle: &HostBundle) -> bool {
+    bundle.description.features.get("component_words") == Some(&true)
+}
+
 /// The engine's stable type id of a key: FNV-1a over its bytes
 /// (`manifold_mod_types::type_id_hash`).
 pub fn type_id(key: &str) -> u64 {
@@ -369,19 +384,23 @@ pub fn part_replicates(c: &ComponentSig, part: &Part, replicated_settings: &[Str
 /// records it, so a part's persist version rises exactly when what the engine is
 /// told of the part changes (decisions O5; the engine refuses a changed schema at an
 /// unchanged version).
+///
+/// `setting_words`: the engine keys words data writes for a `Text`-role field
+/// ([`component_words`]), so a text setting is its message, as a text var is.
 pub fn part_schema(
     c: &ComponentSig,
     part: &Part,
     prelude: &HostPrelude,
     registries: &BTreeMap<String, String>,
+    setting_words: bool,
 ) -> Vec<(String, Value)> {
     part.vars
         .iter()
         .map(|&i| {
             let (name, ty, _) = part.member(c, i);
-            // A setting's text is its words, as data writes them: a string to the
-            // engine [C11; screens-text-1].
-            let ty = if part.settings && ty == Ty::Text {
+            // A setting's text is its words, as data writes them: a string to an
+            // engine that doesn't key them [C11; screens-text-1; data-text-keys].
+            let ty = if part.settings && !setting_words && ty == Ty::Text {
                 Ty::Str
             } else {
                 ty
@@ -398,16 +417,25 @@ pub fn part_schema(
 /// Each member's bytes are its starting cells as the part's encoder would write
 /// them ([`crate::start`]): the frame a run starts from and these bytes are one
 /// value.
+///
+/// `setting_words`: as [`part_schema`]'s, a text setting starts at its words'
+/// message, the literal's key.
 pub fn default_bytes(
     c: &ComponentSig,
     part: &Part,
     prelude: &HostPrelude,
     registries: &BTreeMap<String, String>,
     text: Option<&patina_ir::text::TextForm>,
+    setting_words: bool,
 ) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
-    // A setting's text is its words, as data writes them [C11; screens-text-1].
-    let text = if part.settings { None } else { text };
+    // A setting's text is its words, as data writes them, on an engine that
+    // doesn't key them [C11; screens-text-1; data-text-keys].
+    let text = if part.settings && !setting_words {
+        None
+    } else {
+        text
+    };
     for &i in &part.vars {
         let (name, ty, init) = part.member(c, i);
         // An asset, or a list of them: no reference (a dense id of 0, a list of
@@ -1353,12 +1381,14 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
     let mut components = Vec::new();
     let mut part_decls = Vec::new();
     let mut roles = Vec::new();
+    let setting_words = component_words(bundle);
     for c in input.components {
         for p in parts(c) {
-            let schema: Vec<Value> = part_schema(c, &p, input.prelude, input.asset_registries)
-                .into_iter()
-                .map(|(name, kind)| Value::record([("name", Value::str(name)), ("kind", kind)]))
-                .collect();
+            let schema: Vec<Value> =
+                part_schema(c, &p, input.prelude, input.asset_registries, setting_words)
+                    .into_iter()
+                    .map(|(name, kind)| Value::record([("name", Value::str(name)), ("kind", kind)]))
+                    .collect();
             let replication = if client_vars_part(c, &p) {
                 Value::unit("ClientOnly")
             } else {
@@ -1402,6 +1432,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                         input.prelude,
                         input.asset_registries,
                         input.text,
+                        setting_words,
                     )?)),
                 ),
                 ("opaque", Value::Bool(false)),
@@ -1483,6 +1514,16 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                             ("component", Value::str(p.local_id.clone())),
                             ("field", Value::str(s.name.clone())),
                             ("role", Value::unit("Moment")),
+                        ]));
+                    }
+                    // A text setting is the engine's message when the engine keys
+                    // the words data writes for it, so a screen shows it in its
+                    // reader's language [data-text-keys E2].
+                    if setting_words && s.ty == Ty::Text {
+                        roles.push(Value::record([
+                            ("component", Value::str(p.local_id.clone())),
+                            ("field", Value::str(s.name.clone())),
+                            ("role", Value::unit("Text")),
                         ]));
                     }
                 }
