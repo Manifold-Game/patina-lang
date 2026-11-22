@@ -342,7 +342,7 @@ delegation") aren't in the 91.
 - [x] Optional dependencies and `if mod beltworks { … }` (X5, dec:1411-1416). FL C15, s8 §10.
   crossmod-1: parsed, formatted, the names scoped to the block (P0621-P0623), run on the
   engine's `is-loaded` (E2); its e2e passes.
-- [ ] Cross-mod calls that fail or wait, or carry lists, maps, text, optionals or traits;
+- [x] Cross-mod calls that fail or wait, or carry lists, maps, text, optionals or traits;
   a dependency's component in `needs`; reading its `pub var`s (X4). FL C14, lim:249-254.
   base-lib-1 `13a946d`, `3321634` (batch H): a dependency's `pub` component in `needs`,
   its `pub fn`s called and its `pub event`s heard (K2a, K2b's events, K2e). base-lib-2
@@ -355,9 +355,9 @@ delegation") aren't in the 91.
   lists of entities, trait values, a started or raced call that waits. lists-seams
   (lang-core-2, for the stack): lists and maps of entities and players (S1), things
   alone, in lists and optionals (S2), a struct's trait value alone and in a list (S3), a
-  started waiting call (S4); crate tests in `crossmod.rs`, e2e `crossmod`'s new tests.
-  Not yet: a raced waiting call (S5, deferred to batch V; its race lost the task, P0809
-  meanwhile).
+  started waiting call (S4), and one raced in `wait first` (S5, batch W: a race resumes a
+  call paused on another mod's answer when it is woken); crate tests in `crossmod.rs`,
+  e2e `crossmod`'s new tests (`a_call_between_mods_that_waits_is_started_cancelled_and_raced`).
   The rest verified in batch U (patina-lang `619fe8c` on bulk-20 `4456b2f4eb`, PR #593).
 - [x] Each release's interface graded against the last (breaking, compatible, internal),
   a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,

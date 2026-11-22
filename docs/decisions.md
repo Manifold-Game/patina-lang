@@ -761,8 +761,8 @@ away, owner to confirm, with its alternative]:
   `start`ing one, a task of the caller's own whose cancel cancels the call; since
   m3-waiting-calls, a waiting `pub` or `internal` function of the mod's own component on
   another entity, whose task the caller starts in the module and waits on as across mods.
-  Not built yet: one as an arm of `wait first`, P0809 (lists-seams S5, deferred: its race
-  lost the task).)
+  Since lists-seams S5, one as an arm of `wait first`, whose losing arm is cancelled with
+  the call.)
 - `wait until condition` pauses until the condition is true. It is rechecked only when
   something it reads changes. Anything the engine can't track is checked once a tick, and
   the studio shows the cost per handler (from the engine's cost ledger, not per entity).
@@ -2338,8 +2338,10 @@ asks E1-E6 in the crossmod-1 engine asks]:
   that serves or makes such a call has the larger task state, so every other mod builds
   byte for byte as before. A started one goes through a function the caller's
   component gets (`<Component>.<callee>~started`), which makes the call and waits with
-  it: the task is the caller's, and cancelling it cancels the call (lists-seams S4).
-  One racing in `wait first` is P0809 (lists-seams S5, deferred).
+  it: the task is the caller's, and cancelling it cancels the call (lists-seams S4). One
+  racing in `wait first` goes through the same function, raced as a local waiting call
+  is; a race resumes a call paused on another mod's answer whenever it is woken, since
+  the answer wakes the task, not the call (lists-seams S5).
 - Not built: a list or a map in an optional, an enum's case, an event's values or a trait's call. Built since (lists-seams): a list or a map of
   entities or players, a thing and a struct's trait value in a call to a `pub fn`
   (S1-S3), `call-each` for a loop of trait calls on narrow things (S6), and the bulk read

@@ -578,9 +578,9 @@ Limits are for each mod, each tick:
   caller may wait, and the caller waits with it as one task: the callee's body runs in a
   task of its own mod, starting at the next tick, and the caller resumes with what it gave
   back (crossmod-1 W). `start`ed, it is a task of the caller's own (its `Task` the
-  caller's to keep and `cancel()`, which cancels the call) (lists-seams S4). Not yet: one
-  as an arm of `wait first` (P0809), and one that fails (a function that waits can't fail
-  anyway).
+  caller's to keep and `cancel()`, which cancels the call), and it can be an arm of
+  `wait first`, whose losing arm is cancelled with the call (lists-seams S4, S5). Not yet:
+  one that fails (a function that waits can't fail anyway).
 - A `text` crosses as a `pub fn`'s own argument or result: its message (its key and its
   values) as the bytes it is, so a callee that tells it tells the caller's message, read
   from the caller's catalog (`hill.tell("You hold the hill.")`, rung 18 V). Not yet in a
