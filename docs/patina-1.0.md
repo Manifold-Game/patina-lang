@@ -74,7 +74,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (370 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 155 items: 126 done, 29 not (12 of them under criterion 1).
+The checklist below holds 155 items: 135 done, 20 not (4 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -105,11 +105,15 @@ delegation") aren't in the 91.
   maps as values, holding maps and lists, `m[k, or: d]`, kept across a `wait`.
   lang-core-4 (I1): entity keys (a gone one drops out) and a map written out with
   entries. `==` on maps is refused (dec:810-811).
-- [ ] A synced map sent entry by entry (A5, dec:720-722). Engine E4; FL C04. lists-seams
+- [x] A synced map sent entry by entry (A5, dec:720-722). Engine E4; FL C04. lists-seams
   S8 (engine `patina/lists-seams`, for the stack): a replicated guest record with list
   fields (a synced map is a list of `{ key, value }` records) is sent as element changes,
   one a field and one a list item, when its revisions can travel alike; no compiler
   change.
+  Built: lists-seams S8 (lang-core-2, engine `114b76f442`): the engine's
+  `component_elements` tests and `a_replicated_record_with_lists_is_sent_as_elements`; every
+  Patina e2e with a synced list or map, `lang_core_2`'s list vars among them.
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] Ranges: `until`, `down_to`, `step`, a range as a value (`wave in 15..20`,
   `random(in: 1s..3s)`) (T4, dec:778-782). lang-core-1 `17ef43b` (batch A); a range
   lives in locals, `in`, `for` and `random(in:)`, with no written type (decided 2026-11-20).
@@ -153,6 +157,7 @@ delegation") aren't in the 91.
   keys words in data as their writer's (data-text-keys E1, E2, engine `a76e8ec978`): in
   the e2e `data_text_keys` a game's chapter of base-quests' kind reads in English and
   French, and a data pack's chapter and patched quest title are shown as written.
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9): UTC date
   and time for every reader until text is formatted per reader (C11); a setting is `Moment?`.
 - [x] Optional component vars of any type, not only tasks and enums (dec:245-256).
@@ -176,9 +181,17 @@ delegation") aren't in the 91.
 - [x] `wait until` rechecked only when what it reads changes (T6, dec:521-524).
   lang-core-3 (I5): over its component's own vars and settings, on engine E2
   (`task_watch_same_tick`); any other read, or a race, checked each tick.
-- [ ] A call on another entity's function that waits (M3, dec:510-520). FL C13.
-- [ ] Held calls on a just-spawned entity outside the function that spawned it
+- [x] A call on another entity's function that waits (M3, dec:510-520). FL C13.
+  m3-waiting-calls (editor-r16, `6d06384`): `m3_calls` and the e2e `m3_waiting_calls`
+  (`a_call_on_another_entitys_waiting_function_makes_the_caller_wait`,
+  `removing_the_component_a_waiting_call_runs_in_cancels_the_caller`); P0804 retired.
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
+- [x] Held calls on a just-spawned entity outside the function that spawned it
   (dec:391-396). s9 §11.
+  m3-waiting-calls (editor-r16): the e2e `m3_waiting_calls`
+  (`a_call_on_a_just_spawned_entity_in_another_function_is_held`,
+  `a_read_of_a_just_spawned_entity_in_another_function_still_fails`).
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] A paused call on a player's body survives a rejoin (dec:568-570). Decided by the
   owner 2026-11-15 (dec:818). The engine's half is bulk-19's (lane-5: the player record
   keeps the call; bulk-19 is in draft PR #591, not yet in `next`), and the Patina e2e
@@ -197,6 +210,7 @@ delegation") aren't in the 91.
   one timer's missed runs once, before its timers; P0459 and P0885 as for blocks. Not
   built: a player's body, and H7's dormant wake (it waits on the engine's dormancy hook).
   e2e `catch_up`.
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] A thing found through a trait kept in a `var`; a `sync` entity var (dec:1459-1465).
   FL C19. lang-core-2 `09b0812` and engine E1 (bulk-5 `a79940f1ae`), batch D: a player's
   machine reads a synced entity var as its own entity. Not built: "nothing loaded offers
@@ -220,6 +234,7 @@ delegation") aren't in the 91.
   catchup-countdown: `Until("…")` (the engine's `TextArg::Until`, drawn every frame from
   the player's machine's clock, 0 once passed); the screen check takes it only on a
   `Moment` or `Moment?` (P0605). e2e `screens_text::a_screen_counts_down_on_the_players_clock`.
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] Client code beyond drawing: `requests.send`, `me.open_screen`, Local actions,
   sounds, local effects, camera shake, HUD values, `draw.text`, colours and widths (P6,
   dec:1148-1155, 1185-1188). FL C22, lim:316-346. items-screens-1 `117214e`, `6301c67`
@@ -285,10 +300,14 @@ delegation") aren't in the 91.
 - [x] Memories of a tick, a tag or a list of entities (H6). FL C26 (P0488), lim:458-459.
   creatures-1 `c025b22`: a tick (how long ago, a `time`; decided 2026-11-20) and a list of
   entities. creatures-1b (item 8, engine E2): a tag, by its key.
-- [ ] A score calling another entity's or a trait's read-only function (H3,
+- [x] A score calling another entity's or a trait's read-only function (H3,
   dec:1032-1036). FL C16; engine E16. creatures-1b (item 9, engine E3): another entity's
   function that computes only, the mod's own by its body and another mod's by its
   surface. A trait's waits for C16 (which of its functions compute only).
+  trait-remainders (perf-opt-1, C16, PROVISIONAL): a trait's function not marked `acts`
+  computes only, for every offerer (P0491 where one breaks it), so a score may call it
+  (`crossmod.rs`, `freeze.rs`, `internal_fn.rs`, `quests_*`).
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] A reload runs a stopped brain task's old `defer`s (dec:1048-1052): the engine stops a
   task whose frames aren't at the new code's waits on the old code first (engine
   `cabf7f86c3`, defects-b), and each task hook declares its waits and a hook its
@@ -299,12 +318,22 @@ delegation") aren't in the 91.
   and structs only (P0448), no component, its surface in the package (`interface.pta`),
   published as a mod without code on the engine's contract kind (E3); a dependent loads
   against it (e2e).
-- [ ] Traits: events heard through a trait from another mod; trait functions that
+- [x] Traits: events heard through a trait from another mod; trait functions that
   `fail`; `entity.Freezable?` and `with Freezable` (X3, dec:1355-1361, 1484-1488). FL C15.
-- [ ] Glue mods: `extend beltworks.Conveyor: Freezable { … }` (X3, dec:1362-1364). FL C15.
+  trait-remainders (perf-opt-1): a block type's function that `fails` (P0439 retired;
+  `blocks_backend`, e2e `block_fails::a_block_types_trait_function_that_fails_crosses_its_failure`),
+  `with` a trait in an `if let` and a handler's parameter (e2e
+  `crossmod::a_with_names_a_trait_where_a_component_would_go`); trait events across mods
+  and `entity.Freezable?` since crossmod-1 and crossmod-unignore.
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
+- [x] Glue mods: `extend beltworks.Conveyor: Freezable { … }` (X3, dec:1362-1364). FL C15.
   crossmod-1: built (the offer is declared under the dependency's component type, its
   entry loads no frame, `self` reaches the component through the host); the e2e is
   `e2e/manifold/tests/crossmod.rs`. Clashing offers: engine ask E5.
+  Clashing offers: trait-remainders (280) on the engine's E5 (bulk-19): the later mod is
+  refused at load, named with the other (e2e
+  `crossmod::a_second_glue_mods_clashing_offer_is_refused_at_load`).
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] Optional dependencies and `if mod beltworks { … }` (X5, dec:1411-1416). FL C15, s8 §10.
   crossmod-1: parsed, formatted, the names scoped to the block (P0621-P0623), run on the
   engine's `is-loaded` (E2); its e2e passes.
@@ -324,6 +353,7 @@ delegation") aren't in the 91.
   started waiting call (S4); crate tests in `crossmod.rs`, e2e `crossmod`'s new tests.
   Not yet: a raced waiting call (S5, deferred to batch V; its race lost the task, P0809
   meanwhile).
+  The rest verified in batch U (patina-lang `619fe8c` on bulk-20 `4456b2f4eb`, PR #593).
 - [ ] Each release's interface graded against the last (breaking, compatible, internal),
   a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,
   dec:1417-1423).
@@ -341,6 +371,7 @@ delegation") aren't in the 91.
   - Left: data-key aliases themselves, the engine data registry's (engine ask EA2,
     `specs/packages-grading-engine-asks.md`): an entry's `was` keys resolved and warned,
     and the compiler reading them into the record. Grading already reads them.
+    Batch V: tools-lsp's `tools/data-key-aliases` (EA2 and the compiler's half).
 - [x] Building against a published package instead of the dependency's source; a joint
   swap of a provider and its dependents at reload (X6, dec:1424-1432, 1489-1493). FL C15.
   - crossmod-1: a component built to ship carries its surface (`patina:interface`, only for
@@ -354,6 +385,7 @@ delegation") aren't in the 91.
     the root and refuses a contract without one (EA1, engine `patina/published-packages`,
     `data_pack`'s `a_contract_packs_its_surface_at_the_root_and_is_refused_without_it`);
     `crossmod_driver`'s `p_a_contract_given_as_its_published_package_is_built_against`.
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] A handler of another mod's `pub event` checked against `[deps]` (dec:49-54):
   recorded, not built. crossmod-1: built by construction: a handler names another mod's
   event only through `needs` on its component, which only a `[deps]` surface gives
@@ -368,16 +400,20 @@ delegation") aren't in the 91.
 - [ ] One call for a list of things (`call-each`) and a bulk read of one value from many
   entities (dec:1499-1508): decided to build after the ladder. lists-seams S6 (for the
   stack): a loop of trait calls on narrow things is one `call-each`
-  (`a_loop_of_trait_calls_is_one_call_each`). The bulk read is written
-  (`lang/lists-seams-s7`) and held: its entry function breaks the list functions' size
-  budgets (OWNER-QUEUE).
+  (`a_loop_of_trait_calls_is_one_call_each`), verified in batch U (`619fe8c` on bulk-20
+  `4456b2f4eb`). Not yet: the bulk read (S7, `lang/lists-seams-s7`), batch V; its entry
+  function breaks the list functions' size budgets (OWNER-QUEUE).
 
 **Editor code**
 - [x] Brushes (E1-E4, E6, E7; dec:1532-1564): rung 16, batch C `8eefada` (engine E1-E4,
   E8; Enki K1-K7, K10). A brush ships in its mod's one component and never runs in a
   player's game (q7); a stroke's cost is in Enki's commit answer, and showing it is the
   studio's (criterion 5).
-- [ ] A brush's own `fn mask` (E3, dec:1539-1542). FL C32 (P0953).
+- [x] A brush's own `fn mask` (E3, dec:1539-1542). FL C32 (P0953).
+  brush-mask (rung-16, `a06727d`): an `on cell` brush's own `fn mask` (P0953 now an
+  `on stroke` brush's, P0944 its signature); e2e
+  `brushes::a_brushs_own_mask_paints_only_where_it_holds`.
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] Gizmos (E5, dec:1547-1551), up to the host. Rung 18 compiles a gizmo to the
   editor's kernel (`9552963`, batch D) and the engine's half is built (E5, E6, E9 in
   bulk-5). No host calls the kernel yet: the owner put gizmos with the Manifold Studio
@@ -385,8 +421,13 @@ delegation") aren't in the 91.
   (criterion 5).
 
 **Quests, saved state and debugging**
-- [ ] A trait-typed data field takes its structs from dependencies too (Q2,
+- [x] A trait-typed data field takes its structs from dependencies too (Q2,
   dec:1624-1626). Waits on the engine (s13 §10, E-later-1).
+  trait-remainders (337, perf-opt-1): both ways across a dependency (`calls.call-struct`, the
+  engine's E19 delimited fields, its `guest_kind_tests`); `quests_dependents.rs`, e2e
+  `crossmod::a_trait_field_takes_structs_from_either_side_of_a_dependency`; a library pays
+  the fallback only when its own kinds take its trait (quests' gates re-set with it).
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] `was` for struct names and for quest tasks; an alias for a renamed id (Q7,
   dec:1607-1613). FL C21: versioning-1 (`05be937`). A struct's `was` gives its
   old names to `x.names` (a struct's name is saved only as text a script kept); the
@@ -654,6 +695,7 @@ base-teams and base-items.
   base's purse. ladder-on-base 2: the ladder's 11 and its test mod `patina-quests` earn a
   `CoinReward` into base-items' purse (`to.CoinPurse.earn(amount, from: "quest reward")`);
   `patina-quests-gold` and its `gold.pta` are gone, the last stand-in.
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] `Scoreboard` and `Sides` (dec:372-379). base-lib-2 (base `31c15ad`): `Scoreboard` in base-teams, used by a game in `base_teams`
   on E7 (batch I). base-lib-4 (base `88b70bb`): `Sides` in base-teams (0.1.1) makes a
   match's two sides in a player's realm (`world.create_team(Side, in_realm_of:)`, E14's
@@ -666,6 +708,7 @@ base-teams and base-items.
   `[Player]`), the sides made at a player's first join (`on player_joined`) and
   `name_of(team)`; the ladder's 03 and `patina-koth` build on base-teams' `Scoreboard` and
   `Sides`, and the stand-in `scoreboard.pta` is gone.
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] Team kinds `Party`, `Guild` and `Side` (M6, dec:402-407). FL B03, C31 (king of the hill on the engine's real teams).
   base-lib-3: the kinds `base:party`, `base:guild`, `base:side` and their components
   `Party`, `Guild`, `Side` in base-teams; a game finds its player's party in `base_teams`.
@@ -673,6 +716,7 @@ base-teams and base-items.
   `party.pta` and team kind data deleted), the prelude's `MatchSide`, `SideKind`, `Side`
   and `Zone.only_team` are removed, and king of the hill plays on the engine's teams
   through base-teams' `Side` (C31).
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [x] Motions `Pull`, `Tether`, `Dash`, `Leap`, `Launch` with their shortcuts (P4,
   dec:1137-1139). base-lib-4: `Pull`,
   `Tether` and `Dash` with `entity.motion.pull`, `tether` and `dash` in base-player, which a
@@ -747,7 +791,8 @@ base-teams and base-items.
   Team?` over a world's players (`world.players` is a `[Player]`, FL C01, from the
   engine's `players-in`); the prelude's `Zone` is retired, and the ladder's 03 and
   `patina-koth` call base's. Not yet: telling the players in a zone (a `tell` takes the
-  mod's own text, which can't cross mods, C11); lists across mods (K2g). ladder-on-base C2: a `pub component`'s settings are on its surface, so a
+  mod's own text, which can't cross mods, C11), batch V (rung-18's `lang/zone-tell`); lists
+  across mods (K2g) built since lists-seams (batch U). ladder-on-base C2: a `pub component`'s settings are on its surface, so a
   gizmo for another mod's component builds, keyed in its namespace (`base:hinge--settings`);
   the ladder's 10 builds its `hinge_gizmo.pta` on base-logic's `Hinge`, and the Hinge
   stand-in is gone.
@@ -929,8 +974,12 @@ how long.
 - [ ] Enki's `claude/enki-patina` into Enki's `next` (FL O04): not merged (not on Enki's remote,
   2026-11-22).
 - [ ] The rungs played in the game: none of rungs 8 to 16 has been launched (FL O02).
-- [ ] The top defects fixed before strangers meet them: the final list's ten to do first
+- [x] The top defects fixed before strangers meet them: the final list's ten to do first
   (D01-D15, D27, D36, D38, D40, D42, D67, D68), several in progress tonight.
+  top-defects (defects-j, `8adef52`, `effd3b3`): all 22 fixed, each with its test (the lane's
+  status report): the compiler halves of D01 and D11 in batch U, D08 closed by audit, the
+  rest earlier.
+  Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
 - [ ] A toolchain a creator can install: a released `patina` binary, and publishing without
   cargo, Node, jco and Chromium on the creator's machine (FL T02).
   - Built locally (2026-11-21, `tools/creator-toolchain`, [install](install.md)):
