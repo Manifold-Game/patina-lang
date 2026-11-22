@@ -279,6 +279,8 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         holder,
         client,
         offers,
+        // Read only by the mod's own check, which its file's text reruns.
+        unknown_offers: _,
         block,
         item,
         brains,

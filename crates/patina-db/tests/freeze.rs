@@ -491,7 +491,12 @@ fn a_traits_event_is_the_offerers_to_raise() {
     );
     clean(&db.build("beltworks", &Default::default()));
     // Without the trait there is no such event to raise.
-    let alone = conveyor().replace("component Conveyor: Freezable {", "component Conveyor {");
+    let alone = conveyor()
+        .replace("component Conveyor: Freezable {", "component Conveyor {")
+        .replace(
+            "fn freeze(duration: time) acts",
+            "fn freeze(duration: time)",
+        );
     let mut db = a_mod(
         &backend,
         &[("scripts/conveyor.pta", &alone)],

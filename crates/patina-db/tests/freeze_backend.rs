@@ -130,7 +130,7 @@ fn traits_declared(backend: &Backend, linked: &Linked) -> Vec<(String, u64, Stri
 
 /// The id of the example's trait's shape.
 fn freezable_shape() -> u64 {
-    type_id("fn freeze(time) acts->nothing;fn is_frozen()->bool;event thawed;")
+    type_id("fn freeze(time)->nothing;fn is_frozen()->bool;event thawed;")
 }
 
 /// An offerer declares, for each component and trait: every function the trait
@@ -497,7 +497,7 @@ pub struct Tally {
     far: distance
 }
 pub trait Probe {
-    fn poke(n: int, flag: bool, name: string, at: Vec3, mood: Mood, who: Entity, tally: Tally) -> Tally
+    fn poke(n: int, flag: bool, name: string, at: Vec3, mood: Mood, who: Entity, tally: Tally) -> Tally acts
     fn obey(order: Order) -> Order
     fn name_of(name: string, twice: bool) -> string
 }
@@ -508,7 +508,7 @@ pub trait Probe {
     sync var named = \"\"
     sync var high = 0m
     sync var mood_was = Mood.calm
-    fn poke(n: int, flag: bool, name: string, at: Vec3, mood: Mood, who: Entity, tally: Tally) -> Tally {
+    fn poke(n: int, flag: bool, name: string, at: Vec3, mood: Mood, who: Entity, tally: Tally) -> Tally acts {
         seen = n
         flagged = flag
         named = name
@@ -1454,7 +1454,9 @@ fn the_cost_of_a_trait_in_code_for_the_caller() {
     let private = FREEZABLE.replace("pub trait", "trait");
     let call_both = "        found += 1\n        for thing in world.all(Freezable) {\n            thing.freeze(2s)\n            if thing.is_frozen() {\n                found += 1\n            }\n        }";
     let alone = |text: &str| link(&mut a_mod(&backend, &[("c.pta", text)], &[]), "frostcraft");
-    let plain_pond = POND.replace("Pond: Freezable", "Pond");
+    let plain_pond = POND
+        .replace("Pond: Freezable", "Pond")
+        .replace(") acts {", ") {");
     let own1 = alone(&format!(
         "{private}{}{PUDDLE}{plain_pond}",
         caster("Caster", call_both)
@@ -1503,13 +1505,15 @@ fn the_cost_of_a_trait_in_code_for_the_offerer() {
         )
     };
     let conveyor = |head: &str, own: &str| {
+        let acts = if head.is_empty() { "" } else { " acts" };
         format!(
-            "component Conveyor{head} {{\n    sync var frozen = false\n    pub fn freeze(duration: time) acts {{ frozen = true }}\n{own}}}\n"
+            "component Conveyor{head} {{\n    sync var frozen = false\n    pub fn freeze(duration: time){acts} {{ frozen = true }}\n{own}}}\n"
         )
     };
     let crate_of = |head: &str| {
+        let acts = if head.is_empty() { "" } else { " acts" };
         format!(
-            "component Crate{head} {{\n    var n = 0\n    pub fn freeze(duration: time) acts {{ n += 1 }}\n}}\n"
+            "component Crate{head} {{\n    var n = 0\n    pub fn freeze(duration: time){acts} {{ n += 1 }}\n}}\n"
         )
     };
     let plain = built(&conveyor("", ""));
@@ -1847,13 +1851,15 @@ fn what_a_mods_bytes_are() {
         )
     };
     let conveyor = |head: &str| {
+        let acts = if head.is_empty() { "" } else { " acts" };
         format!(
-            "component Conveyor{head} {{\n    sync var frozen = false\n    pub fn freeze(duration: time) acts {{ frozen = true }}\n}}\n"
+            "component Conveyor{head} {{\n    sync var frozen = false\n    pub fn freeze(duration: time){acts} {{ frozen = true }}\n}}\n"
         )
     };
     let crate_of = |head: &str| {
+        let acts = if head.is_empty() { "" } else { " acts" };
         format!(
-            "component Crate{head} {{\n    var n = 0\n    pub fn freeze(duration: time) acts {{ n += 1 }}\n}}\n"
+            "component Crate{head} {{\n    var n = 0\n    pub fn freeze(duration: time){acts} {{ n += 1 }}\n}}\n"
         )
     };
     let plain = built(&conveyor(""));

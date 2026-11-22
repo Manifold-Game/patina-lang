@@ -262,6 +262,7 @@ mod tests {
             holder: Default::default(),
             client: None,
             offers: vec![],
+            unknown_offers: false,
             block: None,
             item: None,
             brains: vec![],

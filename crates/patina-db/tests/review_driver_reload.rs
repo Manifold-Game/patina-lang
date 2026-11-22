@@ -141,7 +141,10 @@ fn a_component_that_stops_offering_a_trait_is_said() {
         .replace("    fn hush() acts { }\n", "");
     assert_eq!(saved(&mut s, &inline(&quiet)), []);
     // The public one dropped.
-    let plain = quiet.replace("Conveyor: Freezable", "Conveyor");
+    let plain = quiet.replace("Conveyor: Freezable", "Conveyor").replace(
+        "fn freeze(duration: time) acts {",
+        "fn freeze(duration: time) {",
+    );
     assert_eq!(
         saved(&mut s, &inline(&plain)),
         [(

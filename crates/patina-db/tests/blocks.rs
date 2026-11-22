@@ -108,8 +108,9 @@ fn bloom_use(body: &str) -> String {
 /// A belt offering the trait or not (`head`), whose `freeze` runs `body`, with
 /// `members` beside it.
 fn belt(head: &str, body: &str, members: &str) -> String {
+    let acts = if head.is_empty() { "" } else { " acts" };
     format!(
-        "block Belt{head} {{\n    fn freeze(duration: time) acts {{\n        block.frozen = true\n{body}    }}\n{members}}}\n"
+        "block Belt{head} {{\n    fn freeze(duration: time){acts} {{\n        block.frozen = true\n{body}    }}\n{members}}}\n"
     )
 }
 

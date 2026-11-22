@@ -19,7 +19,7 @@ use review_backend_support::*;
 const QUESTS: &str = "pub component Happenings {
     var told = 0
 
-    internal fn tell(n: int) acts {
+    internal fn tell(n: int) {
         told += n
     }
 
