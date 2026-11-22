@@ -1948,9 +1948,12 @@ fn what_a_mods_bytes_are() {
     // past 4,096 and a `too-large` fails it in the new, longer words ("more than
     // 4,096 things found, or an area reaching past 256 m"): 45 bytes, the same
     // shipped.
+    // Engine bulk-20 (37,946 and 28,765 before; batch U): the declarations end with
+    // `component_catch_ups` (catchup-countdown E-C1), an empty list for a mod with none:
+    // one byte, the same shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_946, 28_765),
+        (37_947, 28_766),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).

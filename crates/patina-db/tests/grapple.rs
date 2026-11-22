@@ -421,9 +421,12 @@ fn the_cost_of_a_motion_in_code() {
     // Engine bulk-18 (26,188 and 15,102 before; batch Q2): a function's declaration
     // carries `callers` (`internal fn`), none for a `pub fn`: one byte each of its four
     // declared functions (`pull` of `extend Motions` among them), in the core.
+    // Engine bulk-20 (26,192 and 15,106 before; batch U): the declarations end with
+    // `component_catch_ups` (catchup-countdown E-C1), which a mod with none writes as an
+    // empty list: one byte, in the core.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (26_192, 15_106),
+        (26_193, 15_107),
         "the grapple"
     );
     let s1 = sizes(&one.core);
