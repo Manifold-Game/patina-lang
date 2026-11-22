@@ -1,2 +1,0 @@
-// A party: a questbook shared by parties keeps its progress on the team's entity.
-(id: "game:party", allied: true)

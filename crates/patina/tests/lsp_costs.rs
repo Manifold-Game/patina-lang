@@ -67,7 +67,7 @@ fn questbook_costs() {
     let Some(engine) = engine() else { return };
     let dir = folder("costs");
     let m = questbook(&dir);
-    let mut c = Client::start(Some(&engine), json!({}));
+    let mut c = Client::start(Some(&engine), questbook_options());
     let pid = c.pid();
     let base = rss_kib(pid);
 

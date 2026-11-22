@@ -11,7 +11,7 @@
 mod review_driver_support;
 
 use patina::disk::Refuse;
-use review_driver_support::{backend, declared, edit, open, snapshot};
+use review_driver_support::{backend, declared, edit, koth_with, open, snapshot};
 
 const LEDGER: &str = "mod/.patina/shapes.txt";
 const COUNTER: &str = "mod/patina_counter.component.wasm";
@@ -162,7 +162,10 @@ fn r5_a_ledger_missing_beside_a_built_component_is_said() {
 #[test]
 fn d09_an_upgrade_is_typed_by_the_release_through_a_sessions_saves() {
     let Some(backend) = backend() else { return };
-    let (disk, mut s) = open(&backend, "patina-koth", &["base-standins"]);
+    // On the base packs it builds on (ladder-on-base 2).
+    let koth = koth_with();
+    let with: Vec<&str> = koth.iter().map(String::as_str).collect();
+    let (disk, mut s) = open(&backend, "patina-koth", &with);
     let ledger = disk.get(KOTH_LEDGER).expect("the mod's ledger");
     let file = "mod/scripts/king_of_the_hill.pta";
     edit(

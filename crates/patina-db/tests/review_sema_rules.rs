@@ -585,7 +585,7 @@ fn s12_what_is_not_built_says_so_where_it_is_written() {
     let Some(o) = probe(
         "component D2 {
     let x: int? = 5
-    let spot: Zone?
+    let spot: Marker?
     var n = 0
     fn add(a: int, b: int = 2) -> int { return a + b }
     on use(user: Player) { n = add(1, b: 2) + (x ?? 0) }
@@ -595,7 +595,7 @@ fn s12_what_is_not_built_says_so_where_it_is_written() {
         return;
     };
     // A parameter's default is built since base-lib-3: only the setting is said.
-    assert_eq!(seen(&o), [("P0414", 3, "Zone?".to_string())]);
+    assert_eq!(seen(&o), [("P0414", 3, "Marker?".to_string())]);
     let e = o.errors();
     assert_eq!(
         e[0].message,

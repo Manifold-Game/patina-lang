@@ -1,8 +1,8 @@
 //! Rung 4 end to end, in a headless Manifold server: the round-based minigame of
 //! `examples/scripts/03-minigame` (king of the hill), unchanged, as the test mod
 //! `tests/mods/patina-koth`: a world component on the world's carrier, beside
-//! Patina stand-ins for the base library's Scoreboard and Sides, its titles in
-//! base-player's `base:title` style. It is the `wait` spike
+//! base-teams' Scoreboard and Sides, its hill base-logic's Zone, its titles in
+//! base-player's `base:title` style (ladder-on-base 2). It is the `wait` spike
 //! (docs/compiler-architecture.md, "`wait`: suspended functions that survive a
 //! reload").
 //!
@@ -36,7 +36,7 @@ const MOD_ID: &str = "patina-koth";
 const KOTH: &str = "patina-koth:king_of_the_hill";
 const KOTH_PUBLIC: &str = "patina-koth:king_of_the_hill--public";
 const KOTH_SETTINGS: &str = "patina-koth:king_of_the_hill--settings";
-const SCORE_PUBLIC: &str = "patina-koth:scoreboard--public";
+const SCORE_PUBLIC: &str = "base:scoreboard--public";
 const DRILL_PUBLIC: &str = "patina-koth:drill--public";
 
 // `enum Phase { waiting, countdown, playing, results }`
@@ -174,16 +174,22 @@ fn round(server: &mut Server, carrier: u64) -> (u64, f64) {
     (phase, left)
 }
 
-/// The scoreboard: Red's and Blue's points.
-fn score(server: &mut Server, carrier: u64) -> (i64, i64) {
+/// The scoreboard: the most points a side has. Only the side on the hill scores in
+/// these tests, so it is that side's. base-teams' `points: [Team: int]` is coded as
+/// its count, then each team (its lasting id) and its points.
+fn score(server: &mut Server, carrier: u64) -> i64 {
     let b = bytes_of(server, carrier, SCORE_PUBLIC);
     if b.is_empty() {
-        return (0, 0);
+        return 0;
     }
     let mut at = 0;
-    let red = zigzag(varint(&b, &mut at));
-    let blue = zigzag(varint(&b, &mut at));
-    (red, blue)
+    let n = varint(&b, &mut at);
+    let mut most = 0;
+    for _ in 0..n {
+        let _team = zigzag(varint(&b, &mut at));
+        most = most.max(zigzag(varint(&b, &mut at)));
+    }
+    most
 }
 
 /// A setting of the carrier's round, as an editor sets it.
@@ -274,7 +280,7 @@ fn step_until_round(
     clients: &mut [&mut Client],
     carrier: u64,
     max: u32,
-    done: impl Fn((u64, f64), (i64, i64)) -> bool,
+    done: impl Fn((u64, f64), i64) -> bool,
 ) -> u32 {
     for t in 0..max {
         let (r, s) = (round(server, carrier), score(server, carrier));
@@ -293,10 +299,6 @@ fn step_until_round(
     );
 }
 
-fn pts(s: (i64, i64)) -> i64 {
-    s.0.max(s.1)
-}
-
 fn titles(c: &Client) -> Vec<String> {
     c.messages()
         .iter()
@@ -308,7 +310,9 @@ fn titles(c: &Client) -> Vec<String> {
 fn boot(tmp: &Path) -> (Session, Server) {
     let dir = tmp.join(MOD_ID);
     copy_sources(MOD_ID, &dir);
-    let mut session = Session::open(&dir, &[]);
+    // base-teams' Scoreboard and Sides and base-logic's Zone, with what they need.
+    let base = support::base_packs(&["base-teams", "base-logic"]);
+    let mut session = Session::open(&dir, &base);
     let koth = session.file("king_of_the_hill.pta");
     let took = session
         .save("king_of_the_hill.pta", &koth)
@@ -323,7 +327,7 @@ fn boot(tmp: &Path) -> (Session, Server) {
     // base-player's `base:title` style and its HUD layer, for the titles the round
     // tells the world.
     let mut test = ModTest::at(&dir);
-    for d in support::base_packs(&["base-player"]) {
+    for d in support::base_packs(&["base-player", "base-teams", "base-logic"]) {
         test = test.with_dev_mod(d);
     }
     let booted = test.with_dev_mod(&players).boot().expect("the mod boots");
@@ -462,13 +466,7 @@ fn the_round_end_to_end() {
         &mut [&mut ada, &mut bo],
         carrier,
         4 * TPS,
-        |_, s| pts(s) >= 1,
-    );
-    let red_side = score(&mut server, carrier).0 > 0;
-    let pts_of = move |s: (i64, i64)| if red_side { s.0 } else { s.1 };
-    eprintln!(
-        "the player on the hill is on {}",
-        if red_side { "Red" } else { "Blue" }
+        |_, s| s >= 1,
     );
     let t = tasks(&mut server);
     eprintln!("playing, the task's frames: {:?}", t[0].1);
@@ -499,7 +497,7 @@ fn the_round_end_to_end() {
     }
 
     // 2. A body edit mid-wait: the round carries on in the new code [M4].
-    let before = pts_of(score(&mut server, carrier));
+    let before = score(&mut server, carrier);
     let edited = koth.replace("score.award(1, to: team)", "score.award(2, to: team)");
     assert_ne!(edited, koth);
     let built = session
@@ -518,7 +516,7 @@ fn the_round_end_to_end() {
         in_play.iter().map(|f| (f.0, f.1, f.2)).collect::<Vec<_>>(),
         "the same sites and layouts"
     );
-    let r0 = pts_of(score(&mut server, carrier));
+    let r0 = score(&mut server, carrier);
     assert_eq!(
         round(&mut server, carrier).0,
         PLAYING,
@@ -529,13 +527,13 @@ fn the_round_end_to_end() {
         &mut [&mut ada, &mut bo],
         carrier,
         2 * TPS,
-        |_, s| pts_of(s) > r0,
+        |_, s| s > r0,
     );
-    let r1 = pts_of(score(&mut server, carrier));
-    eprintln!("red: {before} before the edit, {r0} at the reload, {r1} a second later");
+    let r1 = score(&mut server, carrier);
+    eprintln!("the hill's side: {before} before the edit, {r0} at the reload, {r1} a second later");
     assert_eq!(r1 - r0, 2, "the paused round scores in the new code");
 
-    // The round ends on time: Red leads and wins.
+    // The round ends on time: the side on the hill leads and wins.
     step_until_round(
         &mut server,
         &mut [&mut ada, &mut bo],
@@ -545,15 +543,13 @@ fn the_round_end_to_end() {
     );
     server.step_with(&mut [&mut ada, &mut bo], 3).unwrap();
     let told = titles(&ada);
-    // Which side won is the message's argument, which the harness doesn't record
-    // (screens-text-1 ask E7): the score says it below.
-    let _ = red_side;
+    // Which side won is the message's argument (`sides.name_of(winner)`, a call, so
+    // unnamed: `$v1`), which the harness doesn't record (screens-text-1 ask E7).
     assert!(
-        told.iter()
-            .any(|t| support::is_template(t, &["$winner_name", " wins!"])),
+        told.iter().any(|t| support::is_template(t, &["$v1", " wins!"])),
         "the results: {told:?}"
     );
-    let first_round_red = pts_of(score(&mut server, carrier));
+    let first_round = score(&mut server, carrier);
 
     // 3. An edit that changes what `wait 1s` keeps, saved during the results: the
     // results finish on whichever code their frames match, and the next round runs
@@ -583,17 +579,17 @@ fn the_round_end_to_end() {
         &mut [&mut ada, &mut bo],
         carrier,
         4 * TPS,
-        |_, s| pts_of(s) >= 3,
+        |_, s| s >= 3,
     );
-    let a0 = pts_of(score(&mut server, carrier));
+    let a0 = score(&mut server, carrier);
     step_until_round(
         &mut server,
         &mut [&mut ada, &mut bo],
         carrier,
         2 * TPS,
-        |_, s| pts_of(s) > a0,
+        |_, s| s > a0,
     );
-    let a1 = pts_of(score(&mut server, carrier));
+    let a1 = score(&mut server, carrier);
     assert_eq!(a1 - a0, 3, "the new round scores 3 a second");
     let restored = reshaped.replace(
         "        let bonus = 3\n        while time_left > 0 {",
@@ -607,15 +603,15 @@ fn the_round_end_to_end() {
         .save("king_of_the_hill.pta", &restored)
         .expect("the second reshape compiles");
     reloaded(&mut server, &mut [&mut ada, &mut bo]);
-    let b0 = pts_of(score(&mut server, carrier));
+    let b0 = score(&mut server, carrier);
     step_until_round(
         &mut server,
         &mut [&mut ada, &mut bo],
         carrier,
         2 * TPS,
-        |_, s| pts_of(s) > b0,
+        |_, s| s > b0,
     );
-    let b1 = pts_of(score(&mut server, carrier));
+    let b1 = score(&mut server, carrier);
     eprintln!("after a layout edit mid-wait: {b0} then {b1}");
     assert_eq!(
         b1 - b0,
@@ -641,19 +637,19 @@ fn the_round_end_to_end() {
         &mut [&mut ada, &mut bo],
         carrier,
         4 * TPS,
-        |_, s| pts_of(s) >= 4,
+        |_, s| s >= 4,
     );
-    let c0 = pts_of(score(&mut server, carrier));
+    let c0 = score(&mut server, carrier);
     step_until_round(
         &mut server,
         &mut [&mut ada, &mut bo],
         carrier,
         2 * TPS,
-        |_, s| pts_of(s) > c0,
+        |_, s| s > c0,
     );
-    let c1 = pts_of(score(&mut server, carrier));
+    let c1 = score(&mut server, carrier);
     assert_eq!(c1 - c0, 4, "the round after runs the new code");
-    eprintln!("first round's red: {first_round_red}");
+    eprintln!("the first round's points: {first_round}");
 
     // 4. Bo leaves: not enough players, the rounds are cancelled.
     bo.leave();

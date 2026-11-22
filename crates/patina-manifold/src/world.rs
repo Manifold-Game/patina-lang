@@ -118,6 +118,10 @@ pub fn player_id_fn() -> Function {
 /// order, those away included; else the connected player whose body it is; else
 /// none [M6; rung 13].
 pub const ENTITY_PLAYERS: &str = "patina.entity.players";
+/// `() -> (ptr i32, len i32)`: `world.players`, the players in the run's world as a
+/// list of players, in the order the engine lists them (`entity.players-in`), each
+/// with its body when it has one [FL C01; ladder-on-base 2].
+pub const WORLD_PLAYERS: &str = "patina.world.players";
 
 /// `patina.data.find.<Struct>(id, len) -> (found, at)`: the record of a kind of
 /// data whose id in a run is `id` (a root's is its entry's key, one directly in it
@@ -365,6 +369,7 @@ pub fn name_of(l: &Lowering) -> &'static str {
         Lowering::TeamDisband => TEAM_DISBAND,
         Lowering::PlayerRealm => PLAYER_REALM,
         Lowering::EntityPlayers => ENTITY_PLAYERS,
+        Lowering::WorldPlayers => WORLD_PLAYERS,
         Lowering::PathFollow => PATH_FOLLOW,
         Lowering::PathProgress => PATH_PROGRESS,
         _ => "patina.host.world.none",
@@ -597,6 +602,7 @@ impl Glue<'_> {
             Lowering::TeamDisband => self.team_leave_fn(m, true),
             Lowering::PlayerRealm => self.player_realm_fn(m),
             Lowering::EntityPlayers => self.entity_players_fn(m),
+            Lowering::WorldPlayers => self.world_players_fn(m),
             Lowering::PathFollow => self.path_follow_fn(m),
             Lowering::PathProgress => self.path_progress_fn(m),
             Lowering::Spawn => self.spawn_fn(m, false),
@@ -715,6 +721,67 @@ impl Glue<'_> {
         b.if_(l(dead), |b| b.ret(vec![i64c(task_rt::GONE)]));
         let handle = b.load(MemTy::I64, l(rr), po + opt_po);
         b.ret(vec![l(handle)]);
+        Ok(b.finish())
+    }
+
+    /// [`WORLD_PLAYERS`]: `entity.players-in` for the run's world, each entry a row of
+    /// a list of players (peer, id's halves, body's handle, body's lasting id; the body
+    /// 0 for a player without one).
+    fn world_players_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = self.entity_iface();
+        let (players, players_sig) = self.import(m, &iface, "players-in")?;
+        let pret = self.types.result_of(&iface, "players-in")?;
+        let (ppo, pok, _) = self.types.result_payload(&pret)?;
+        let entry = self
+            .types
+            .list_element(&pok.ok_or("players-in gives nothing")?)?;
+        let entry_size = self.types.size(&entry) as i32;
+        let at = self.entry_at(&entry)?;
+        let row = patina_ir::lower::list_stride(patina_sema::Ty::Player) as i32;
+
+        let mut b = FnBuilder::new(WORLD_PLAYERS, vec![], vec![ValTy::I32, ValTy::I32]);
+        let pp = Self::alloc(&mut b, self.types.size(&pret).max(4), 8);
+        // The run's own world: space 0.
+        let args = vec![i64c(0), i64c(0), l(pp)];
+        self.checked_read(&players_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: players,
+            args,
+            results: vec![],
+        });
+        self.refuse_read(&mut b, m, &pret, pp, "the world's players could not be read")?;
+        let ptr = b.load(MemTy::I32, l(pp), ppo);
+        let n = b.load(MemTy::I32, l(pp), ppo + 4);
+        let bytes = b.bin32(BinOp::Mul, l(n), i32c(row));
+        let out = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(bytes), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let k = b.bin32(BinOp::Mul, l(i), i32c(entry_size));
+            let e = b.bin32(BinOp::Add, l(ptr), l(k));
+            let k = b.bin32(BinOp::Mul, l(i), i32c(row));
+            let r = b.bin32(BinOp::Add, l(out), l(k));
+            // Its body, when it has one: else a body of 0, as a player away has.
+            let (ent, eid) = body_of_entry(b, e, at);
+            let vals = [
+                b.load(MemTy::I64, l(e), at.peer),
+                b.load(MemTy::I64, l(e), at.high),
+                b.load(MemTy::I64, l(e), at.low),
+                ent,
+                eid,
+            ];
+            for (k, v) in vals.into_iter().enumerate() {
+                b.store(MemTy::I64, l(r), 8 * k as u32, l(v));
+            }
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![l(out), l(n)]);
         Ok(b.finish())
     }
 

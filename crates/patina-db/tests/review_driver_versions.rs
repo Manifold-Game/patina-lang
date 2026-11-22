@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use patina_manifold::package::ShapeLedger;
 use patina_sema::Assets;
-use review_driver_support::{Session, assets, backend, edit, scripts};
+use review_driver_support::{Session, backend, edit, scripts, session_of};
 
 type Files = BTreeMap<String, String>;
 
@@ -104,11 +104,8 @@ fn d09_a_sessions_saves_share_one_draft_and_a_publish_records_it() {
 #[test]
 fn an_enum_that_gains_a_case_raises_its_parts_version() {
     let Some(backend) = backend() else { return };
-    let mut s = Session::new(
-        &backend,
-        "patina-koth",
-        assets(&["patina-koth", "base-standins"]),
-    );
+    // On the base packs its `mod.toml` names (ladder-on-base 2).
+    let mut s = session_of(&backend, "patina-koth");
     let koth = scripts("patina-koth");
     linked(&mut s, &koth);
     let before = versions(&s.ledger);

@@ -1,0 +1,11 @@
+// Test-only (rung 5): a world component with no synced var. A first `sync var` adds
+// a part, which the engine refuses on a reload (e2e fields.rs,
+// `an_edit_the_engine_refuses`).
+
+component Referee {
+    var joins = 0
+
+    on player_joined(player: Player) {
+        joins += 1
+    }
+}

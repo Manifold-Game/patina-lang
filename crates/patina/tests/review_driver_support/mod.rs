@@ -122,6 +122,13 @@ pub fn frost_with() -> Vec<String> {
     with
 }
 
+/// What `patina-koth` is built with: the base packs it builds on (base-teams'
+/// `Scoreboard` and `Sides`, base-logic's `Zone`) with what they require
+/// (ladder-on-base 2).
+pub fn koth_with() -> Vec<String> {
+    base_with(&["base-teams", "base-logic"])
+}
+
 /// What `patina-grapple` is built with: the stand-ins' data (its sounds) and the
 /// base packs it builds on (base-logic's `Cooldown`, base-player's `Pull` and
 /// `motion.pull`) with what they require.

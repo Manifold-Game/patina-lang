@@ -2,27 +2,11 @@
 //! backend's passes). Fails without an engine.
 
 mod review_backend_support;
+mod review_driver_support;
 
 use std::collections::BTreeMap;
 
 use review_backend_support::*;
-
-fn mod_files(name: &str) -> Vec<(String, String)> {
-    let dir = root().join("tests/mods").join(name).join("scripts");
-    let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|x| x == "pta"))
-        .map(|p| {
-            (
-                p.file_name().unwrap().to_string_lossy().into_owned(),
-                std::fs::read_to_string(&p).unwrap(),
-            )
-        })
-        .collect();
-    out.sort();
-    out
-}
 
 /// BK1: the glue pushed the same helper twice (a mod with a world system and an
 /// entity system got every skip function twice), and `assemble` let the second of
@@ -30,13 +14,10 @@ fn mod_files(name: &str) -> Vec<(String, String)> {
 #[test]
 fn bk1_a_linked_module_names_each_function_once() {
     let Some(backend) = backend() else { return };
-    // King of the hill has a world system, an entity system and a task system.
-    let files = mod_files("patina-koth");
-    let files: Vec<(&str, &str)> = files
-        .iter()
-        .map(|(a, b)| (a.as_str(), b.as_str()))
-        .collect();
-    let linked = linked(build(&backend, &files));
+    // King of the hill has a world system, an entity system and a task system. It
+    // builds on the base packs its `mod.toml` names (ladder-on-base 2).
+    let mut s = review_driver_support::session_of(&backend, "patina-koth");
+    let linked = linked(s.save(&review_driver_support::scripts("patina-koth")));
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     for f in &linked.pir.functions {
         *seen.entry(f.name.as_str()).or_default() += 1;

@@ -265,7 +265,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `World.component_at`, `set_component` | A block's `needs`: the component's record on the cell, read when a run starts and written back when it changed [B3; blocks-1b]. |
 | `World.now`, `tick`, `tick_rate`, `sun`, `random` | `now()`, `wait`, `on every`, `world.clock`, `random` [A8, T5]. |
 | `World.player_by_id`, `player_by_peer`, `player_of` | A player kept across a `wait`, or handed by an event (feature `player_lookup`). |
-| `World.players`, `scope_carrier` | `world.players.count`, `zone.only_team`, `world.carrier`. |
+| `World.players`, `scope_carrier` | `world.players`, a list of the world's players (`.count`, `for p in world.players`) [FL C01], and `world.carrier`. |
 
 ### Events
 

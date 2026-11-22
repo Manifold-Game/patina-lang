@@ -10,6 +10,6 @@ Chapter(
         (id: "chores", title: "Chores", at: (x: 1, y: 0),
          tasks: [(id: "wheat", kind: Collect(item: "game:wheat", count: 1))],
          rewards: [(id: "bread", kind: Items(item: "base:bread", count: 2)),
-                   (id: "coins", kind: Coins(amount: 5))]),
+                   (id: "coins", kind: CoinReward(amount: 5))]),
     ],
 )

@@ -88,7 +88,8 @@ pub const DROP_CONFIG: &str = r#"[ Patch(target: "manifold:config", ops: [
 ]) ]
 "#;
 
-/// Another mod that reports to the questbook: a visit, two at a time.
+/// Another mod that reports to the questbook, through base-quests' stream: a visit,
+/// two at a time.
 pub const REPORTER_MANIFEST: &str = r#"[package]
 id = "patina-qreport"
 name = "patina-qreport"
@@ -101,7 +102,7 @@ wasm = "patina_qreport.component.wasm"
 data_format = 1
 
 [deps]
-game = "*"
+base-quests = "^0.1"
 
 [runtime]
 memory = "scratch"
@@ -133,8 +134,8 @@ pub const REPORTER_REALM: &str = r#"ScopeComponents(
 /// How the rig is put together.
 #[derive(Clone, Copy, Default)]
 pub struct Setup {
-    /// The currency grants the questbook nothing: every `Coins` reward fails.
-    pub no_grant: bool,
+    /// The players' bodies carry no purse: every `CoinReward` fails.
+    pub no_purse: bool,
     /// The harvest's first goal, in place of the example's 16.
     pub first_goal: Option<u32>,
     /// A chapter of its own (`data/quests/load.ron`) in place of the example's and
@@ -147,18 +148,22 @@ pub struct Rig {
     pub tmp: tempfile::TempDir,
 }
 
-/// The mods and packs, built in the rig's folder.
+/// The mods and packs, built in the rig's folder; the base library's packs from its
+/// checkout.
 #[derive(Clone)]
 pub struct Dirs {
     pub quests: PathBuf,
-    pub gold: PathBuf,
+    /// The base library's packs the questbook builds on (base-quests' stream,
+    /// base-teams' party, base-items' purse) and every pack they need.
+    pub library: Vec<PathBuf>,
+    /// The seeds and the bread (`base-e2e-items`).
     pub base: PathBuf,
     pub frost: PathBuf,
     pub pack: PathBuf,
     pub reporter: PathBuf,
 }
 
-/// The questbook's mod: the stand-ins' folder, the example's scripts, and its
+/// The questbook's mod: the test mod's folder, the example's scripts, and its
 /// chapter under `data/quests/` (its first goal changed when `first_goal` says).
 pub fn write_quests(dir: &Path, setup: Setup) {
     support::copy_sources("patina-quests", dir);
@@ -185,42 +190,48 @@ pub fn write_quests(dir: &Path, setup: Setup) {
     }
 }
 
+impl Dirs {
+    /// What the questbook is built and loaded with.
+    pub fn quests_with(&self) -> Vec<PathBuf> {
+        let mut with = self.library.clone();
+        with.extend([self.base.clone(), self.frost.clone(), self.pack.clone()]);
+        with
+    }
+}
+
 pub fn write_all(root: &Path, setup: Setup) -> Dirs {
     let dirs = Dirs {
         quests: root.join("game"),
-        gold: root.join("patina-quests-gold"),
+        library: support::base_packs(&["base-quests", "base-teams", "base-items"]),
         base: root.join("base-e2e-items"),
         frost: root.join("frostcraft-e2e"),
         pack: root.join(PACK),
         reporter: root.join("patina-qreport"),
     };
-    support::copy_sources("patina-quests-gold", &dirs.gold);
-    if setup.no_grant {
-        write(
-            &dirs.gold,
-            "data/declarations/mint_grants.ron",
-            "[\n    (kind: \"patina-quests-gold:gold\", minters: []),\n]\n",
-        );
-    }
     write(&dirs.base, "mod.toml", BASE_MANIFEST);
     write(&dirs.base, "data/items/base.ron", BASE_ITEMS);
     write(&dirs.frost, "mod.toml", FROST_MANIFEST);
     write(&dirs.frost, "data/stats/health.ron", FROST_STATS);
     write(&dirs.frost, "data/archetypes/ice_golem.ron", GOLEM);
-    player_pack(
-        &dirs.pack,
-        PACK,
-        &[
-            "game:happenings",
-            "game:quest_progress",
-            "game:quest_progress--owner",
-            "patina-quests-gold:coin_purse",
-            "patina-quests-gold:coin_purse--owner",
-            "\"manifold-item:container\": (layout: \"patina-e2e-quests:pouch\")",
-            "\"manifold-item:collector\": (radius: Const(300))",
-        ],
-        true,
-    );
+    // The body carries base-quests' stream, the questbook's progress, base-items'
+    // purse (unless `no_purse`), a pouch and a collector.
+    let mut body = vec![
+        "base:happenings",
+        "game:quest_progress",
+        "game:quest_progress--owner",
+    ];
+    if !setup.no_purse {
+        body.extend(["base:coin_purse", "base:coin_purse--owner"]);
+    }
+    body.extend([
+        "\"manifold-item:container\": (layout: \"patina-e2e-quests:pouch\")",
+        "\"manifold-item:collector\": (radius: Const(300))",
+    ]);
+    player_pack(&dirs.pack, PACK, &body, true);
+    // Its body replaces base-player's designation of the player (base-quests needs
+    // base-player), so it builds on it, and on the packs whose keys it names (its
+    // drop archetype patched after base-items').
+    support::players_on_base(&dirs.pack, &["base-quests", "base-items"]);
     write(&dirs.pack, "data/container_layouts/pouch.ron", POUCH);
     write(&dirs.pack, "data/archetypes/item_drop.ron", DROP);
     write(&dirs.pack, "data/spatial-layers/item.ron", DROP_LAYER);
@@ -237,26 +248,20 @@ pub fn write_all(root: &Path, setup: Setup) -> Dirs {
 }
 
 pub fn build_all(dirs: &Dirs) {
-    Session::open(&dirs.gold, &[])
-        .build()
-        .unwrap_or_else(|e| panic!("the currency compiles: {e:#?}"));
-    let with = [
-        dirs.gold.clone(),
-        dirs.base.clone(),
-        dirs.frost.clone(),
-        dirs.pack.clone(),
-    ];
-    Session::open(&dirs.quests, &with)
+    Session::open(&dirs.quests, &dirs.quests_with())
         .build()
         .unwrap_or_else(|e| panic!("the questbook compiles: {e:#?}"));
-    Session::open(&dirs.reporter, std::slice::from_ref(&dirs.quests))
+    Session::open(&dirs.reporter, &dirs.library)
         .build()
         .unwrap_or_else(|e| panic!("the reporter compiles: {e:#?}"));
 }
 
 pub fn serve(dirs: &Dirs, saves: &Path) -> Server {
-    let booted = ModTest::at(&dirs.quests)
-        .with_dev_mod(&dirs.gold)
+    let mut test = ModTest::at(&dirs.quests);
+    for d in &dirs.library {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(&dirs.reporter)
         .with_dev_mod(&dirs.base)
         .with_dev_mod(&dirs.frost)
@@ -450,9 +455,9 @@ pub fn held(server: &mut Server, body: u64, item: &'static str) -> u64 {
         .unwrap_or(0)
 }
 
-/// The gold in the body's purse.
+/// The coins in the body's purse (base-items').
 pub fn gold(server: &mut Server, body: u64) -> u64 {
-    support::part_or_none(server, body, "patina-quests-gold:coin_purse--owner")
+    support::part_or_none(server, body, "base:coin_purse--owner")
         .map(|b| support::varint(&b, &mut 0))
         .unwrap_or(0)
 }

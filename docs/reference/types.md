@@ -21,7 +21,7 @@ value turns into another type unless a rule below says so.
 | `Entity`, `Player`, `Team` | things in the world, by their lasting id | |
 | `Task` | a call running alongside | `start f()` |
 | structs, enums, traits, amounts | declared by a mod ([Items](items.md)) | |
-| the host's types | `Vec3`, `BlockPos`, `Item`, `Sound`, `Zone`… | |
+| the host's types | `Vec3`, `BlockPos`, `Item`, `Sound`, `Marker`… | |
 
 The host's types, functions and events (everything a script can ask of Manifold) are
 listed with their documentation in the host's prelude,
