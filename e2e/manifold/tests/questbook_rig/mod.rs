@@ -134,8 +134,10 @@ pub const REPORTER_REALM: &str = r#"ScopeComponents(
 /// How the rig is put together.
 #[derive(Clone, Copy, Default)]
 pub struct Setup {
-    /// The players' bodies carry no purse: every `CoinReward` fails.
-    pub no_purse: bool,
+    /// The errands' coin reward is zero coins, which no mint makes: its `CoinReward`
+    /// fails at the claim. (A body without a purse can't be it: the questbook knows
+    /// every player carries one and checks `to.CoinPurse` against that.)
+    pub zero_coins: bool,
     /// The harvest's first goal, in place of the example's 16.
     pub first_goal: Option<u32>,
     /// A chapter of its own (`data/quests/load.ron`) in place of the example's and
@@ -181,6 +183,13 @@ pub fn write_quests(dir: &Path, setup: Setup) {
             &format!("Collect(item: \"base:wheat_seeds\", count: {goal})"),
         );
     }
+    if setup.zero_coins {
+        let errands = dir.join("data/quests/errands.ron");
+        let own = std::fs::read_to_string(&errands).unwrap();
+        assert!(own.contains("CoinReward(amount: 5)"), "{own}");
+        std::fs::write(&errands, own.replace("CoinReward(amount: 5)", "CoinReward(amount: 0)"))
+            .unwrap();
+    }
     match setup.chapter {
         Some(own) => {
             std::fs::remove_file(dir.join("data/quests/errands.ron")).unwrap();
@@ -214,19 +223,16 @@ pub fn write_all(root: &Path, setup: Setup) -> Dirs {
     write(&dirs.frost, "data/stats/health.ron", FROST_STATS);
     write(&dirs.frost, "data/archetypes/ice_golem.ron", GOLEM);
     // The body carries base-quests' stream, the questbook's progress, base-items'
-    // purse (unless `no_purse`), a pouch and a collector.
-    let mut body = vec![
+    // purse, a pouch and a collector.
+    let body = [
         "base:happenings",
         "game:quest_progress",
         "game:quest_progress--owner",
-    ];
-    if !setup.no_purse {
-        body.extend(["base:coin_purse", "base:coin_purse--owner"]);
-    }
-    body.extend([
+        "base:coin_purse",
+        "base:coin_purse--owner",
         "\"manifold-item:container\": (layout: \"patina-e2e-quests:pouch\")",
         "\"manifold-item:collector\": (radius: Const(300))",
-    ]);
+    ];
     player_pack(&dirs.pack, PACK, &body, true);
     // Its body replaces base-player's designation of the player (base-quests needs
     // base-player), so it builds on it, and on the packs whose keys it names (its
