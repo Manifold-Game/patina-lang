@@ -383,7 +383,15 @@ fn examples() -> Vec<(&'static str, i64)> {
         ("the nightbloom's mod", shipped(&[("b.pta", &nightbloom)])),
         (
             "the conveyor's mod",
-            shipped(&[("t.pta", TRAIT), ("b.pta", &conveyor)]),
+            // With the example's own trait, which its conveyor offers whole
+            // (`thaw`, required since base-logic 0.3.0).
+            shipped(&[
+                (
+                    "t.pta",
+                    include_str!("../../../examples/scripts/09-freeze-spell/base__freezable.pta"),
+                ),
+                ("b.pta", &conveyor),
+            ]),
         ),
     ]
 }
