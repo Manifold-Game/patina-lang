@@ -439,9 +439,10 @@ impl Glue<'_> {
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
         self.no_timer_runs(&mut b);
         // The function made to read a `pub var` reads that var alone: what the
-        // component needs and the entity's lasting id are no part of it, so neither
-        // is asked [ladder-on-base, the cross-mod fuel].
-        let getter = f.getter.is_some();
+        // component needs is no part of it, and nor is the entity's lasting id, unless
+        // the var holds an amount or a unique value, which the engine keeps by it
+        // [ladder-on-base, the cross-mod fuel].
+        let getter = f.getter.is_some() && !holds_by_id(f.ret);
         // The host checked the component; what it needs must be there too.
         for &c in reach.iter().skip(1).filter(|_| !getter) {
             let why = format!(
@@ -517,6 +518,20 @@ impl Glue<'_> {
         let reply = answer_bytes(&mut b, f.ret, f.fails, &r);
         b.ret(reply.to_vec());
         Ok(b.finish())
+    }
+}
+
+/// Whether a value of `t` holds something the engine keeps by its entity's lasting id:
+/// an amount or a unique value (an item stack), in a list, a map, an option or a
+/// struct too.
+fn holds_by_id(t: patina_sema::Ty) -> bool {
+    use patina_sema::Ty;
+    match t {
+        Ty::List(e) => holds_by_id(*e),
+        Ty::Map(kv) => holds_by_id(kv.0) || holds_by_id(kv.1),
+        Ty::Opt(t) => holds_by_id(*t),
+        Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_by_id(*t)),
+        t => t.is_unique(),
     }
 }
 
