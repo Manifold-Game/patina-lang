@@ -232,7 +232,7 @@ fn p_a_contract_given_as_its_published_package_is_built_against() {
     disk.put("vocab/mod.toml", contract_toml);
     disk.put(
         "vocab/scripts/vocab.pta",
-        "pub trait Burnable {\n    fn ignite(heat: int)\n    fn is_lit() -> bool => false\n}\n",
+        "pub trait Burnable {\n    fn ignite(heat: int) acts\n    fn is_lit() -> bool => false\n}\n",
     );
     let mut vocab = Session::open(
         Rc::clone(&disk) as Rc<dyn Disk>,
@@ -255,7 +255,7 @@ fn p_a_contract_given_as_its_published_package_is_built_against() {
         ]),
     );
     disk.put("game/mod.toml", manifest("game", "vocab = \"^0.1\"\n"));
-    let log = "component Log: Burnable {\n    var heat = 0\n\n    fn ignite(amount: int) {\n        heat = amount\n    }\n}\n";
+    let log = "component Log: Burnable {\n    var heat = 0\n\n    fn ignite(amount: int) acts {\n        heat = amount\n    }\n}\n";
     disk.put("game/scripts/log.pta", log);
     let mut game = Session::open(
         Rc::clone(&disk) as Rc<dyn Disk>,

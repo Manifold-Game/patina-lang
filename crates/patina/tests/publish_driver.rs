@@ -606,7 +606,7 @@ fn a_contract_mod_publishes_its_surface_without_code() {
     let packed = disk.get("mod/vocab.mod");
     disk.put(
         "mod/scripts/vocab.pta",
-        "pub trait Pokeable {\n    fn poke()\n}\n\npub enum Heat { cold }\n",
+        "pub trait Pokeable {\n    fn poke() acts\n}\n\npub enum Heat { cold }\n",
     );
     let p = s.publish(&packer).unwrap();
     assert_eq!(p.archive, None, "{}", p.summary);
