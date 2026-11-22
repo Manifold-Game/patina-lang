@@ -213,7 +213,7 @@ fn a_save_that_moves_a_maps_items_to_other_cells_is_refused() {
         said(&b),
         [(
             "P0975",
-            "`sales` holds items in `sales/<key>/extra`, which this save no longer names: that would lose them.".into(),
+            "`sales` keeps coins or stacks in `sales/<key>/extra`, which this save no longer names: that would lose them.".into(),
             true
         )]
     );
@@ -229,7 +229,7 @@ fn a_save_that_moves_a_maps_items_to_other_cells_is_refused() {
         said(&b),
         [(
             "P0975",
-            "`lots` holds items in `lots/<key>`, which this save no longer names: that would lose them.".into(),
+            "`lots` keeps coins or stacks in `lots/<key>`, which this save no longer names: that would lose them.".into(),
             true
         )]
     );

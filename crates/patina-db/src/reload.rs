@@ -878,7 +878,7 @@ pub fn check(
                 let now_cells = declared
                     .and_then(|d| d.fields.get(k))
                     .and_then(|f| f.cells.as_deref());
-                if let (Some(what), Some(was), Some(now)) =
+                if let (Some(_), Some(was), Some(now)) =
                     (old.holds.as_ref(), old.cells.as_deref(), now_cells)
                 {
                     let lost = lost_cells(&v.name, was, now);
@@ -893,7 +893,7 @@ pub fn check(
                                 "P0975",
                                 v.name_range,
                                 format!(
-                                    "`{}` holds {what} in {lost}, which this save no longer names: that would lose them.",
+                                    "`{}` keeps coins or stacks in {lost}, which this save no longer names: that would lose them.",
                                     v.name
                                 ),
                             )
