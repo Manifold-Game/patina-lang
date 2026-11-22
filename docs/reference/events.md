@@ -219,9 +219,33 @@ also run on the presser's own machine on the same input tick, so the player sees
 result at once; if the server's answer differs, the presser's copy is undone. Predicted
 code reads only what the player's machine has (its own body and aim, settings, synced
 vars, loaded blocks) and changes only what the engine can predict and undo (its
-component's synced vars, cooldowns, motions and cues on its own body). Anything else goes
-in `server { … }`, which the player's machine skips. Predicted code can't wait, and
+component's synced vars, cooldowns, motions, cues and tags on its own body). Anything else
+goes in `server { … }`, which the player's machine skips. Predicted code can't wait, and
 `random` in it is seeded the same on both machines.
+
+An entity's gameplay tags read like a list: `entity.tags.contains(@t)`,
+`entity.tags.add(@t)` and `entity.tags.remove(@t)`. Predicted code reads and changes its
+own body's tags, outside `server { }`, through the press, on both machines alike; the
+press's reaction is the only way a script changes a tag (P0825 elsewhere, P0826 inside
+`server { }`). Another entity's tags are read in `server { }` (P0845 outside it), and any
+entity's in server code. Client code has none (P0854). A tag predicted code reads must reach the
+presser's machine: declare it `Tag(id: "game:hidden", replicate: Owner)`. One declared for
+the server alone reads as absent there, and the press is taken back.
+
+```patina
+component Cloak {
+    sync var flips = 0
+
+    predicted on press(@game:grapple) {
+        if entity.tags.contains(@base:tag/opens_doors) {
+            entity.tags.remove(@base:tag/opens_doors)
+        } else {
+            entity.tags.add(@base:tag/opens_doors)
+        }
+        flips += 1
+    }
+}
+```
 
 ```patina
 component Dash {
@@ -281,6 +305,11 @@ and asks the server with a request.
 - `entity.play_cue(@sound, at:)` plays a sound on this machine only, and
   `entity.play_particles(@fx, at:)` a particle effect; `camera.shake(strength:, for:)`
   shakes this player's camera, scaled by their own setting.
+- `play_cue` and `play_particles` give the `Cue` they played. A client component's var
+  keeps one (`var hum: Cue? = none`), and `hum.stop()` (or `hum?.stop()`) stops it: a cue
+  is the machine's that played it, so no server component's var keeps one (P0407) and
+  server code stops none (P0860). A cue that never played (another mod's sound, past 32
+  a frame) is `none`.
 - `me.open_screen(@s)` and `me.close_screen(@s)` open and close a screen on this machine.
 - It hears this machine's own presses: `on press(@game:zoom)` and `on release(@game:zoom)`
   run once per input tick on the player's own body, Local actions and Simulation ones
@@ -290,8 +319,8 @@ and asks the server with a request.
   another player's input reads nothing held.
 - A HUD layer or a screen on this machine binds its vars as it binds synced ones:
   `Bind("me/game:scope.zooms")`.
-- Each of these in server code is an error: drawing and this machine's effects P0860,
-  `me` and `camera` P0859.
+- Each of these in server code is an error: drawing, this machine's effects and stopping
+  a cue P0860, `me` and `camera` P0859.
 
 ```patina
 component Book {
@@ -341,6 +370,30 @@ client component Scope {
 
 ```ron mod=scope file=data/declarations/actions.ron
 [(key: "game:zoom", kind: Button, scope: Local)]
+```
+
+A hum played while a synced var says so, kept, and stopped when it stops saying so:
+
+```patina
+component Cloak {
+    sync var hidden = false
+}
+
+client component Hum {
+    needs cloak: Cloak
+    var hum: Cue? = none
+
+    on frame {
+        if let h = hum {
+            if !cloak.hidden {
+                h.stop()
+                hum = none
+            }
+        } else if cloak.hidden {
+            hum = entity.play_cue(@base:door_creak, at: entity.socket(@base:hand_r))
+        }
+    }
+}
 ```
 
 ## Synced and public events

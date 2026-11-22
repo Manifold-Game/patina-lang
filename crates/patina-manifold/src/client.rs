@@ -62,6 +62,9 @@ pub const PARTICLES: &str = "patina.client.particles";
 /// `patina.client.cue(entity, id, key, len, x, y, z)`: `local-cues.play-sound` at
 /// the place, this machine only: client code's `play_cue` [items-screens-1].
 pub const CUE: &str = "patina.client.cue";
+/// `patina.client.stop_cue(cue)`: `local-cues.stop` of a cue client code kept
+/// [P6; tags-and-cues].
+pub const STOP_CUE: &str = "patina.client.stop_cue";
 /// The most bytes of words a label carries: a longer one is left out.
 pub const MOST_WORDS: i32 = 256;
 /// The most labels a frame takes (the engine's `MAX_FRAME_LABELS`): the ones past
@@ -1460,8 +1463,9 @@ impl Glue<'_> {
     }
 
     /// [`CUE`]: client code's `play_cue`, a sound at the place on this machine only
-    /// (`local-cues.play-sound`, volume and pitch 1). A refused one (another mod's
-    /// sound, past 32 a frame) plays nothing [items-screens-1].
+    /// (`local-cues.play-sound`, volume and pitch 1), giving the cue's id, which
+    /// `stop` takes. A refused one (another mod's sound, past 32 a frame) plays
+    /// nothing, and its id is 0, a `Cue?`'s none [items-screens-1; tags-and-cues].
     pub(crate) fn cue_fn(&self, m: &mut Module) -> Result<Function, String> {
         let (iface, func) = self.host_fn("Client", "play_sound")?;
         let (play, sig) = self.import(m, &iface, &func)?;
@@ -1476,7 +1480,7 @@ impl Glue<'_> {
                 ValTy::F64,
                 ValTy::F64,
             ],
-            vec![],
+            vec![ValTy::I64],
         );
         let one = Operand::F32(1f32.to_bits());
         let args = vec![
@@ -1490,14 +1494,28 @@ impl Glue<'_> {
             one,
         ];
         self.checked(&sig, &args, &b)?;
-        b.call(play, args, &[ValTy::I64]);
+        let id = b.call(play, args, &[ValTy::I64]);
+        b.ret(vec![l(id[0])]);
+        Ok(b.finish())
+    }
+
+    /// [`STOP_CUE`]: `local-cues.stop` of the cue. One that ended, or was never played
+    /// (0), stops nothing [P6; tags-and-cues].
+    pub(crate) fn stop_cue_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let (iface, func) = self.host_fn("Client", "stop_cue")?;
+        let (stop, sig) = self.import(m, &iface, &func)?;
+        let mut b = FnBuilder::new(STOP_CUE, vec![ValTy::I64], vec![]);
+        let args = vec![l(b.param(0))];
+        self.checked(&sig, &args, &b)?;
+        b.call(stop, args, &[]);
         b.ret(vec![]);
         Ok(b.finish())
     }
 
     /// [`PARTICLES`]: `local-cues.play-fx` of the effect at the place, facing
-    /// `facing` (none: up), at `scale` (none: 1). A scale that isn't above zero, or
-    /// an effect the machine lacks, plays nothing [items-screens-1].
+    /// `facing` (none: up), at `scale` (none: 1), giving the cue's id. A scale that
+    /// isn't above zero, or an effect the machine lacks, plays nothing (id 0)
+    /// [items-screens-1; tags-and-cues].
     pub(crate) fn particles_fn(&self, m: &mut Module) -> Result<Function, String> {
         let (iface, func) = self.host_fn("Client", "play_fx")?;
         let (play, sig) = self.import(m, &iface, &func)?;
@@ -1518,7 +1536,7 @@ impl Glue<'_> {
                 ValTy::I32,
                 ValTy::F64,
             ],
-            vec![],
+            vec![ValTy::I64],
         );
         let scale = b.set(ValTy::F64, Expr::Op(Operand::F64(1f64.to_bits())));
         b.if_(l(b.param(11)), |b| {
@@ -1543,8 +1561,8 @@ impl Glue<'_> {
             l(s32),
         ];
         self.checked(&sig, &args, &b)?;
-        b.call(play, args, &[ValTy::I64]);
-        b.ret(vec![]);
+        let id = b.call(play, args, &[ValTy::I64]);
+        b.ret(vec![l(id[0])]);
         Ok(b.finish())
     }
 

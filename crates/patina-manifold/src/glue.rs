@@ -836,6 +836,21 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.has_tag(m, func)?
                 }
+                // A tag's question asks `has_tag`'s glue on the server [tags-and-cues].
+                Lowering::TagsContains { has, pred } => {
+                    used.fail = true;
+                    let f = self.has_tag(m, has)?;
+                    add(m, f);
+                    let f = self.tag_key_fn();
+                    add(m, f);
+                    self.tags_contains_fn(m, pred)?
+                }
+                Lowering::TagsSet { func, .. } => {
+                    used.fail = true;
+                    let f = self.tag_key_fn();
+                    add(m, f);
+                    self.tags_set_fn(m, func)?
+                }
                 Lowering::Input { value, func } => {
                     used.fail = true;
                     self.input_fn(m, *value, func)?
@@ -1291,6 +1306,18 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::glue_ext::HAS_TAG, args, results));
                         }
+                        // The tags (the entity: its handle and id), then the tag's
+                        // key [P3; tags-and-cues].
+                        Lowering::TagsContains { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::glue_ext::TAGS_CONTAINS, args, results));
+                        }
+                        Lowering::TagsSet { on, .. } => {
+                            needed.insert(binding);
+                            let mut a = args;
+                            a.push(Operand::I32(i32::from(*on)));
+                            out.push(call(crate::glue_ext::TAGS_SET, a, results));
+                        }
                         // The input: the entity, then the action's key. Client code
                         // reads this machine's own; the rest, the body's played
                         // input [P1, D5; client-team].
@@ -1577,6 +1604,10 @@ impl<'a> Glue<'a> {
                                 C::Shake => out.push(call(crate::client::SHAKE, args, results)),
                                 C::Particles => {
                                     out.push(call(crate::client::PARTICLES, args, results))
+                                }
+                                // The cue's id [tags-and-cues].
+                                C::StopCue => {
+                                    out.push(call(crate::client::STOP_CUE, args, results))
                                 }
                                 C::Socket => {
                                     let a: Vec<Operand> = args

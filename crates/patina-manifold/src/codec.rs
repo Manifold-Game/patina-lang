@@ -1655,7 +1655,7 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
         // A team (a placed thing) is its lasting id, an int [lang-core-2]; a time of
         // day is coded as an int too [lang-core-3].
         t if matches!(t, Ty::Int | Ty::Moment | Ty::TimeOfDay)
-            || matches!(t, Ty::Host(h) if h.repr == patina_sema::Repr::Placed) =>
+            || matches!(t, Ty::Host(h) if matches!(h.repr, patina_sema::Repr::Placed | patina_sema::Repr::Handle)) =>
         {
             let u = read_varint(b, p);
             let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
@@ -1939,7 +1939,7 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
         // A team (a placed thing) is its lasting id, an int [lang-core-2]; a time of
         // day is coded as an int too [lang-core-3].
         t if matches!(t, Ty::Int | Ty::Moment | Ty::TimeOfDay)
-            || matches!(t, Ty::Host(h) if h.repr == patina_sema::Repr::Placed) =>
+            || matches!(t, Ty::Host(h) if matches!(h.repr, patina_sema::Repr::Placed | patina_sema::Repr::Handle)) =>
         {
             let v = b.load(MemTy::I64, l(f), at(*k));
             write_zigzag(b, p, v);

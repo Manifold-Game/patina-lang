@@ -1489,6 +1489,11 @@ impl Backend {
                 let f = glue.particles_fn(&mut m)?;
                 m.functions.push(f);
             }
+            // A cue client code kept, stopped [P6; tags-and-cues].
+            if any(&m, client::STOP_CUE) {
+                let f = glue.stop_cue_fn(&mut m)?;
+                m.functions.push(f);
+            }
             if any(&m, client::SHAKE) {
                 let f = glue.shake_fn(&mut m)?;
                 m.functions.push(f);

@@ -395,6 +395,8 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
             Repr::Stack => vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
             // x, y, z, in blocks.
             Repr::BlockPos => vec![ValTy::I64; 3],
+            // What the host named it by [tags-and-cues].
+            Repr::Handle => vec![ValTy::I64],
         },
         Ty::Remote(_) => vec![ValTy::I64, ValTy::I64],
         Ty::Amount(_) => vec![ValTy::I32],
@@ -463,7 +465,7 @@ pub fn none_of(ty: Ty) -> Vec<Operand> {
     match ty.inner().unwrap_or(ty) {
         Ty::Task => vec![Operand::I64(0)],
         Ty::Enum(_) => vec![Operand::I32(-1)],
-        Ty::Host(h) if h.repr == Repr::Placed => vec![Operand::I64(0)],
+        Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => vec![Operand::I64(0)],
         other if other.has_niche() => flat(other).into_iter().map(zero_of).collect(),
         other => {
             let mut v = vec![Operand::I32(0)];
@@ -7982,6 +7984,7 @@ impl Lw<'_> {
                 // A held value lasts one run: the checker keeps a stack from a wait.
                 Repr::Stack => vec![],
                 Repr::BlockPos => vec![Piece::Long; 3],
+                Repr::Handle => vec![Piece::Long],
             },
             // A range: its first, last and step; or its ends and whether the high
             // one is in [T4].

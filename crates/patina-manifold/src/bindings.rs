@@ -75,6 +75,8 @@ pub enum ClientMember {
     Requests,
     /// `requests.send(Component.name, …)`: `requests.send` [A7; items-screens-1].
     Request,
+    /// `cue.stop()`: `local-cues.stop` [P6; tags-and-cues].
+    StopCue,
 }
 
 impl ClientMember {
@@ -96,6 +98,7 @@ impl ClientMember {
             "guest:client.particles" => Self::Particles,
             "guest:client.requests" => Self::Requests,
             "guest:client.request" => Self::Request,
+            "guest:client.stop_cue" => Self::StopCue,
             _ => return None,
         })
     }
@@ -246,6 +249,17 @@ pub enum Lowering {
     },
     /// Whether an entity carries a gameplay tag.
     HasTag {
+        func: (String, String),
+    },
+    /// `tags.contains(@t)` [P3; tags-and-cues]: `entity#has-tag` (`has`) on the
+    /// server and in `server { }`, `predicted#has-tag` (`pred`) in a predicted run.
+    TagsContains {
+        has: (String, String),
+        pred: (String, String),
+    },
+    /// `tags.add(@t)` (`on`) and `tags.remove(@t)`: `predicted#set-tag`.
+    TagsSet {
+        on: bool,
         func: (String, String),
     },
     /// An entity op `Despawn` of the entity, checked at the call, submitted as the mod.
@@ -643,8 +657,14 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:block.position"
         | "guest:entity.pending"
         | "guest:input"
-        | "guest:player.input" => true,
+        | "guest:player.input"
+        | "guest:tags" => true,
         "guest:input.held" => read_mode("manifold:entity/entity#input-held"),
+        // A tag's question: the server's, or a press's [P3; tags-and-cues].
+        "guest:tags.contains" => {
+            read_mode("manifold:entity/entity#has-tag")
+                && read_mode("manifold:entity/predicted#has-tag")
+        }
         "guest:input.value" => read_mode("manifold:entity/entity#input-value"),
         "guest:players.count" => read_mode("manifold:entity/entity#players-in"),
         "guest:position" | "guest:placed.position" | "guest:owner" | "guest:player.online" => {
@@ -986,8 +1006,17 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:motion"
                 | "guest:part"
                 | "guest:input"
-                | "guest:player.input",
+                | "guest:player.input"
+                | "guest:tags",
             ) => Predicted::Read,
+            // The presser's own body's tags, as both machines have them, and changed
+            // through the press's reaction [P3; tags-and-cues].
+            Some("guest:tags.contains") => d
+                .predicted_of("manifold:entity/predicted#has-tag")
+                .map_or(Predicted::Server, class),
+            Some("guest:tags.add" | "guest:tags.remove") => d
+                .predicted_of("manifold:entity/predicted#set-tag")
+                .map_or(Predicted::Server, class),
             // The presser's own body's input, as both machines played it.
             Some("guest:input.held") => d
                 .predicted_of("manifold:entity/entity#input-held")
@@ -1171,6 +1200,16 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             },
             Some("Entity.has_tag") => Lowering::HasTag {
                 func: member_fn("Entity", "has_tag")?,
+            },
+            // An entity's tags are the entity [P3; tags-and-cues].
+            Some("guest:tags") => Lowering::Model,
+            Some("guest:tags.contains") => Lowering::TagsContains {
+                has: member_fn("Entity", "has_tag")?,
+                pred: any_fn("Reaction", "has_tag")?,
+            },
+            Some(t @ ("guest:tags.add" | "guest:tags.remove")) => Lowering::TagsSet {
+                on: t == "guest:tags.add",
+                func: any_fn("Reaction", "set_tag")?,
             },
             Some("Entity.despawn") => {
                 let m = d.member("Entity", "despawn")?;

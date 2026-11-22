@@ -223,7 +223,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Brain.carried`, `take_carried`, `put_down` | `entity.Carrier.held`, `carrier.take()`, `carrier.drop_here()` [H6]. |
 | `Brain.follow_path`, `path_progress` | `entity.PathFollower.follow(path)`, `.progress` [H6]. |
 | `Brain.raise_event` | `emit` of an event a creature's brain names (`Event([Script("spooked")])`) [H6; creatures-1]. |
-| `Client.add_shake`, `play_fx`, `request` | `camera.shake(…)`, `entity.play_particles(@fx, at:)` and `requests.send(Component.request, …)` in client code [P6, A7; items-screens-1]. |
+| `Client.add_shake`, `play_fx`, `request`, `stop_cue` | `camera.shake(…)`, `entity.play_particles(@fx, at:)` and `requests.send(Component.request, …)` in client code [P6, A7; items-screens-1]; `cue.stop()` of the `Cue` client code's `play_cue` and `play_particles` give, kept in a client component's var [P6; owner 2026-11-21; tags-and-cues]. |
 | `Client.draw_frame` | A client component's `on frame` drawing [P6]. |
 | `Data.entries`, `revision` | `data.all(Chapter)`, and knowing when a kind changed [Q1]. |
 | `Diagnostics.enter`, `leave`, `failing`, `print`, `report` | Every run's frame, its failure, `print`, and a fault in client code [D11]. |
@@ -249,6 +249,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Player.realm` | `player.realm` [O8; rung 13]. |
 | `Player.receive` | `player.receive(stack)`. |
 | `Reaction.server_begin`, `server_end` | `server { }` in predicted code [P2]. |
+| `Reaction.has_tag`, `set_tag` | `entity.tags.contains(@t)` in predicted code outside `server { }`, and `entity.tags.add(@t)` and `remove(@t)`, only on its own body [P3; owner 2026-11-21; tags-and-cues]. |
 | `Screen.open`, `open_for`, `open_local`, `close`, `close_local`, `is_open` | `player.open_screen(@s, on:)`, `team.open_screen`, `world.open_screen` (`open_for`), `me.open_screen` and `me.close_screen` in client code (`open_local`, `close_local`), `close_screen`, `has_screen_open` [C5; items-screens-1]. |
 | `Team.members` | `entity.players` on a team's entity [M6]. |
 | `World.block_at`, `set_block`, `break_block`, `can_edit`, `count_near` | `world.block_at`, `is_empty`, `set_block`, `break_block`, `can_edit`, `block.near` [B6]. |
@@ -297,7 +298,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Amount.read` | left out | An amount is read where it is kept (a var's `.value`, a held one's); an amount in a block's cell isn't decided. PROVISIONAL, reach-1. |
 | `Block.pause_timer`, `resume_timer` | left out | A block's timers run while its chunk is loaded and are the engine's (B4, dec:962-963, 893-896); no decision pauses one from a script. PROVISIONAL, reach-1. |
 | `Block.sim_clock` | left out | Time away reaches block code as `on catch_up(missed:, away:)` (B5). PROVISIONAL, reach-1. |
-| `Client.stop_cue` | waits | Stopping a cue client code played (P6): items-screens-1 plays a cue on this machine and keeps no cue to stop; no decided form names one. |
 | `Data.entry` | left out | Code reads a kind's files with `data.all(Chapter)` (dec:1795-1796); no decision reads one by key. PROVISIONAL, reach-1. |
 | `Entity.motion` | left out | No decision reads which motion runs: `on entity.motion.ended(why:)` says when one ends, and the engine answers a kind's key, which no Patina value is. PROVISIONAL, reach-1. |
 | `Entity.play_effect`, `stop_effect` | left out | No decision plays a particle cue from server code: client code plays local effects (P6, dec:1292-1293), and `host.json`'s assets have no particle kind, so a script couldn't name one checked. PROVISIONAL, reach-1. |
@@ -307,7 +307,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Item.active_with`, `read_state`, `state_of`, `write_state` | waits | Item behaviour's state on a stack (O6, items-1's engine asks), in the engine since bulk-16; the compiler's half is items-1's. |
 | `Player.allied` | left out | Which teams are allied is the team kinds' data; no decision asks it of a script. PROVISIONAL, reach-1. |
 | `Player.teams` | left out | Every team of any kind: no decision asks it. `player.teams(Party)` (M6) is `Player.teams_of_kind`, bound (client-team). |
-| `Reaction.has_tag`, `set_tag` | waits | Predicted code may change tags on its own body (P3, dec:1261-1262), but no decision spells setting a tag; `entity.has_tag` reads one through `Entity.has_tag`. |
 | `Team.create` | waits | A team made from a script (M6): `create` gives nothing and no script hears `Team.created`, so the code that made a team could never name it; it waits on a decision on who hears a team made (client-team). `join`, `leave` and `disband` are bound. |
 | `World.info`, `send_entity`, `send_player`, `open`, `reopen`, `close`, `of_kind` | waits | Worlds opened at runtime and reached through `experience.worlds(kind)` (O8, dec:109-113): experience components aren't built. |
 | `World.downtime` | left out | How long the server was off is `now()` against a kept `Moment` (dec:477-485); code that was away is handed `away:` in `on catch_up`. PROVISIONAL, reach-1. |

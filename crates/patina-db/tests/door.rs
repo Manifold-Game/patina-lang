@@ -61,7 +61,7 @@ fn the_door_checks_and_links() {
         .filter(|d| d.severity == Severity::Error)
         .collect();
     assert!(errors.is_empty(), "{errors:#?}");
-    // Every call has a host target now (`has_tag` since slice 3): no warnings.
+    // Every call has a host target now (`tags.contains`, `has_tag` since slice 3): no warnings.
     let warnings: Vec<_> = build
         .diagnostics
         .iter()

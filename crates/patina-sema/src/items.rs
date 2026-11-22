@@ -1955,18 +1955,20 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 }
                 // A member whose declaration is a mistake (reported) stays declared,
                 // of no type, so that each use of it is not one more error.
-                Member::Var(v) => match var_sig(v, cx, &mut out.diagnostics) {
-                    Some(var) => sig.vars.push(var),
-                    None => sig.vars.extend(v.name().map(|n| VarSig {
-                        name: n.text.clone(),
-                        name_range: n.range,
-                        ty: Ty::Error,
-                        audience: Audience::Server,
-                        init: Const::Int(0),
-                        was: Vec::new(),
-                        public: false,
-                    })),
-                },
+                Member::Var(v) => {
+                    match var_sig(v, cx, sig.client.is_some(), &mut out.diagnostics) {
+                        Some(var) => sig.vars.push(var),
+                        None => sig.vars.extend(v.name().map(|n| VarSig {
+                            name: n.text.clone(),
+                            name_range: n.range,
+                            ty: Ty::Error,
+                            audience: Audience::Server,
+                            init: Const::Int(0),
+                            was: Vec::new(),
+                            public: false,
+                        })),
+                    }
+                }
                 Member::Setting(s) => match setting_sig(s, cx, &mut out.diagnostics) {
                     Some(set) => sig.settings.push(set),
                     None => sig.settings.extend(s.name().map(|n| SettingSig {
@@ -3681,7 +3683,14 @@ fn client_hears(range: TextRange, event: &str) -> Diagnostic {
     .help("draw each frame in `on frame(dt: time)`; the server's code hears the rest")
 }
 
-fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig> {
+/// A var's signature. `client`: the component is a `client component`, whose vars
+/// are each machine's own (a cue may be kept in one) [P6; tags-and-cues].
+fn var_sig(
+    v: ast::VarMember<'_>,
+    cx: &ItemCx<'_>,
+    client: bool,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<VarSig> {
     let name = v.name()?;
     lower_name_check(name, diags);
     let audience = match v.sync() {
@@ -3720,6 +3729,25 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
                 None
             }
             Some(ty) if var_type_ok(ty) => Some((ty, at)),
+            // A cue is this machine's own: a client component's var keeps one, and no
+            // other [P6; tags-and-cues].
+            Some(ty) if holds_handle(ty) => {
+                if client {
+                    return Some((ty, at));
+                }
+                diags.push(
+                    Diagnostic::error(
+                        "P0407",
+                        at,
+                        format!(
+                            "a component var can't be {}: a cue is the machine's that played it",
+                            a_type(cx.prelude, ty)
+                        ),
+                    )
+                    .help("keep it in a `client component`'s var, where client code plays and stops it"),
+                );
+                None
+            }
             Some(ty) => {
                 // What was found in the world is named by what it offers.
                 let what = if ty.holds_a_thing() {
@@ -3851,6 +3879,11 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
 }
 
 /// The types a component var may have in this compiler.
+/// A `Cue` or a `Cue?`: what client code keeps of a cue it played [tags-and-cues].
+fn holds_handle(ty: Ty) -> bool {
+    matches!(ty.inner().unwrap_or(ty), Ty::Host(h) if h.repr == crate::ty::Repr::Handle)
+}
+
 fn var_type_ok(ty: Ty) -> bool {
     match ty {
         Ty::Int
