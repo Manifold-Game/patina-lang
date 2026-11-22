@@ -9831,22 +9831,10 @@ impl Cx<'_> {
         else {
             return x;
         };
-        // A dependency's function that waits: the caller waits with it as one task
-        // (`call-waiting`) [X4, M3; crossmod-1 W]. The mod's own, on another
-        // entity, isn't built.
-        let foreign = self.cx.components[ci as usize].foreign.is_some();
-        if waits.is_some() && !foreign {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0804",
-                    n.range,
-                    format!(
-                        "`{}` waits, and this compiler can't wait on another entity's function yet",
-                        n.text
-                    ),
-                )
-            }));
-        }
+        // A function that waits, on another entity: the caller waits with it as one
+        // task. A dependency's goes through the host (`call-waiting`) [X4, M3;
+        // crossmod-1 W]; the mod's own starts its task in the module and waits on
+        // its key [M3; patina-1.0.md 166].
         let callee = &self.cx.components[ci as usize].fns[func];
         // An `internal fn` is its mod's components' to call, as a `pub fn` is.
         if !callee.public && !callee.internal {

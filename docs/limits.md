@@ -53,9 +53,8 @@ Each is an error today, with the code it gives.
 - **A block's `needs` of a component that hears events, has settings, raises events or
   waits**, or holds an optional, a struct, a map, an asset or a place, is refused
   (P0456): the component a block needs keeps plain vars on its cell (blocks-1b).
-- **A function that waits, of another entity's component** (P0804) or of a dependency
-  (P0215), can't be called: call it on the entity's own code, or `emit` an event its
-  component hears.
+- **A dependency's function that waits** can't be started (P0215): call it where the
+  caller may wait, and the caller waits with it.
 - **Not in the host's prelude yet** (P0206 "has no function", or P0205 for the name):
   a player's name.
 

@@ -756,9 +756,10 @@ away, owner to confirm, with its alternative]:
   every part of it; so does removing the component a waiting call is running in, since
   the call can't finish without it. Each mod's `defer`s run, innermost first [M3; agreed
   with the mod-calls engine spec, 2026-11-09]. (Built since crossmod-1 W: calling another
-  mod's `pub fn` that waits where the caller may wait. Not built yet: `start`ing one,
-  P0215; one as an arm of `wait first`, P0809; a waiting function of another entity's
-  component, P0804.)
+  mod's `pub fn` that waits where the caller may wait; since m3-waiting-calls, a waiting
+  `pub` or `internal` function of the mod's own component on another entity, whose task
+  the caller starts in the module and waits on as across mods. Not built yet: `start`ing
+  another mod's, P0215; one as an arm of `wait first`, P0809.)
 - `wait until condition` pauses until the condition is true. It is rechecked only when
   something it reads changes. Anything the engine can't track is checked once a tick, and
   the studio shows the cost per handler (from the engine's cost ledger, not per entity).

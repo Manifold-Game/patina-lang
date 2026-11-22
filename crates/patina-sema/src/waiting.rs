@@ -51,17 +51,45 @@ pub fn served(c: &ComponentSig, f: &FnSig) -> bool {
         && f.held.is_none()
 }
 
-/// The two functions for each function another mod may call and wait on, added to
-/// its component, with their bodies (the component's index, the function's, the
-/// body). `body_of` gives a function's checked body, whose place the new ones take.
+/// Whether `f` of `c` can answer from a task a call the mod's own code makes on
+/// another entity (`bell.Bell.toll(3)`, where `toll` waits) [M3; patina-1.0.md 166]:
+/// a `pub` or `internal` function that waits, of one of the mod's own components,
+/// whatever that component's `pub`. The caller starts its task in the module, and
+/// waits on the task's key as a caller across mods does.
+pub fn answers_another_entity(c: &ComponentSig, f: &FnSig) -> bool {
+    c.is_component()
+        && c.foreign.is_none()
+        && (f.public || f.internal)
+        && f.waits
+        && f.fails.is_none()
+        && f.getter.is_none()
+        && f.held.is_none()
+}
+
+/// Whether `f` of `c` answers its callers from a task of its own: [`add`] made its
+/// two functions, for another mod's call ([`served`]) or for another entity's of
+/// the mod's own ([`answers_another_entity`]).
+pub fn answers_from_task(c: &ComponentSig, f: &FnSig) -> bool {
+    let wrapper = wrapper_name(&f.qualified);
+    c.foreign.is_none() && c.fns.iter().any(|g| g.qualified == wrapper)
+}
+
+/// The two functions for each function another mod may call and wait on, or the
+/// mod's own code waits on from another entity (`waited`), added to its component,
+/// with their bodies (the component's index, the function's, the body). `body_of`
+/// gives a function's checked body, whose place the new ones take.
 pub fn add(
     components: &mut [ComponentSig],
     body_of: &dyn Fn(usize, usize) -> Option<TypedBody>,
+    waited: &dyn Fn(usize, usize) -> bool,
 ) -> Vec<(usize, usize, TypedBody)> {
     let mut out = Vec::new();
     for (ci, comp) in components.iter_mut().enumerate() {
         let served: Vec<usize> = (0..comp.fns.len())
-            .filter(|&fi| served(comp, &comp.fns[fi]))
+            .filter(|&fi| {
+                served(comp, &comp.fns[fi])
+                    || (answers_another_entity(comp, &comp.fns[fi]) && waited(ci, fi))
+            })
             .collect();
         for fi in served {
             let Some(body) = body_of(ci, fi) else {
