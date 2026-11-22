@@ -316,13 +316,18 @@ fn mods_without_creatures_are_what_main_builds() {
 /// (36,150 / 27,522, 28,663 / 21,111, 25,569 / 19,348 and 35,103 / 26,643 before, as
 /// ladder-on-base and batch P's compiler build them together on base `4181a5c`); the
 /// towers, the coin and the auction declare no function and are as they were.
+///
+/// ladder-on-base, the cross-mod fuel (2026-11-22): in a mod none of whose
+/// components offers a trait, the guard around a dependency's function never asks
+/// for the frames, a constant (6 bytes fewer for the grapple and the towers, 8 for
+/// the auction; 25,572 / 19,351, 70,060 / 57,014 and 45,965 / 35,664 before).
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (36_155, 27_527)),
     ("patina-belt", (28_667, 21_115)),
-    ("patina-grapple", (25_572, 19_351)),
-    ("patina-towers", (70_060, 57_014)),
+    ("patina-grapple", (25_566, 19_345)),
+    ("patina-towers", (70_054, 57_008)),
     ("patina-coin", (33_462, 24_931)),
-    ("patina-auction", (45_965, 35_664)),
+    ("patina-auction", (45_957, 35_656)),
     ("patina-beltworks", (35_105, 26_645)),
 ];
 
