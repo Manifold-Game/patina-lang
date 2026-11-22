@@ -756,10 +756,10 @@ away, owner to confirm, with its alternative]:
   every part of it; so does removing the component a waiting call is running in, since
   the call can't finish without it. Each mod's `defer`s run, innermost first [M3; agreed
   with the mod-calls engine spec, 2026-11-09]. (Built since crossmod-1 W: calling another
-  mod's `pub fn` that waits where the caller may wait; since lists-seams S4, S5,
-  `start`ing one, a task of the caller's own whose cancel cancels the call, and one as an
-  arm of `wait first`. Not built yet: a waiting function of another entity's component,
-  P0804.)
+  mod's `pub fn` that waits where the caller may wait; since lists-seams S4,
+  `start`ing one, a task of the caller's own whose cancel cancels the call. Not built
+  yet: one as an arm of `wait first`, P0809 (lists-seams S5, deferred: its race lost the
+  task); a waiting function of another entity's component, P0804.)
 - `wait until condition` pauses until the condition is true. It is rechecked only when
   something it reads changes. Anything the engine can't track is checked once a tick, and
   the studio shows the cost per handler (from the engine's cost ledger, not per entity).
@@ -2295,10 +2295,10 @@ asks E1-E6 in the crossmod-1 engine asks]:
   first wait runs at the next tick's recheck, not inside the caller's run; the caller
   calls `call-waiting`, pauses on the key and reads the result when woken. Only a mod
   that serves or makes such a call has the larger task state, so every other mod builds
-  byte for byte as before. A started one, or one racing in `wait first`, goes through a
-  function the caller's component gets (`<Component>.<callee>~started`), which makes the
-  call and waits with it: the task is the caller's, and cancelling it cancels the call
-  (lists-seams S4, S5).
+  byte for byte as before. A started one goes through a function the caller's
+  component gets (`<Component>.<callee>~started`), which makes the call and waits with
+  it: the task is the caller's, and cancelling it cancels the call (lists-seams S4).
+  One racing in `wait first` is P0809 (lists-seams S5, deferred).
 - Not built: bulk reads (E4); offer clashes refused (E5); a list or a map in an optional,
   an enum's case, an event's values or a trait's call. Built since (lists-seams): a list
   or a map of entities or players, a thing and a struct's trait value in a call to a

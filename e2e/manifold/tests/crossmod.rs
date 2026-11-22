@@ -1232,10 +1232,145 @@ fn a_call_between_mods_waits_with_the_callee() {
     server.shutdown().unwrap();
 }
 
-/// lists-seams S4, S5: a dependency's `pub fn` that waits, started (the caller goes on
-/// at once and keeps the `Task`), started and cancelled at once (the call ends with
-/// it: its later code never runs), and raced in `wait first` against a time it beats.
+/// lists-seams S4: a dependency's `pub fn` that waits, started (the caller goes on at
+/// once and keeps the `Task`), and started and cancelled at once (the call ends with
+/// it: its later code never runs).
 #[test]
+fn a_call_between_mods_that_waits_is_started_and_cancelled() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let kiln = tmp.path().join(KILN);
+    a_mod(
+        &kiln,
+        KILN,
+        "",
+        "pub component Kiln {
+    sync var heat = 0
+    sync var fired = 0
+
+    pub fn fire(to: int) -> int {
+        fired += 1
+        wait 1s
+        heat += to
+        return to * 2
+    }
+}
+",
+    );
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{KILN} = \"^0.1\"\n"),
+        "component Poker {
+    needs kiln: Kiln
+    sync var raced = 0
+    sync var went_on = 0
+    sync var uses = 0
+    var firing: Task? = none
+
+    on use(user: Entity) {
+        uses += 1
+        if uses == 1 {
+            firing = start kiln.fire(5)
+            went_on = 1
+        } else if uses == 2 {
+            let t = start kiln.fire(100)
+            t.cancel()
+        }
+    }
+}
+",
+    );
+    Session::open(&kiln, &[]).build().expect("the kiln builds");
+    Session::open(&poker, std::slice::from_ref(&kiln))
+        .build()
+        .expect("the poker builds against it");
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[], false);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{POKER}:poker\": (),
+        \"{POKER}:poker--public\": (),
+        \"{KILN}:kiln\": (),
+        \"{KILN}:kiln--public\": (),
+    }})
+"
+        ),
+    );
+    let booted = ModTest::at(&poker)
+        .with_dev_mod(&kiln)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the two mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    let parts = |server: &mut _| {
+        (
+            ints(&support::part(
+                server,
+                rig,
+                &format!("{POKER}:poker--public"),
+            )),
+            ints(&support::part(server, rig, &format!("{KILN}:kiln--public"))),
+        )
+    };
+    let seen = |server: &mut _| {
+        let (p, k) = parts(server);
+        let problems = support::notices(server);
+        format!("poker {p:?}, kiln {k:?}, problems {problems:#?}")
+    };
+
+    // Started: the poker went on at once, the kiln waits.
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 6).unwrap();
+    let s = seen(&mut server);
+    assert_eq!(parts(&mut server), (vec![0, 1, 1], vec![0, 1]), "{s}");
+    // Past its second: the started call ran to its end.
+    server.step_with(&mut [&mut ada], 60).unwrap();
+    let s = seen(&mut server);
+    assert_eq!(parts(&mut server).1, [5, 1], "the started call ended; {s}");
+
+    // Started and cancelled at once: its later code never runs.
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 80).unwrap();
+    let s = seen(&mut server);
+    let (poker_vars, kiln_vars) = parts(&mut server);
+    assert_eq!(poker_vars, [0, 1, 2], "{s}");
+    assert_eq!(kiln_vars[0], 5, "the cancelled call added no heat; {s}");
+
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}
+
+/// lists-seams S5 (deferred to batch V): the same, then raced in `wait first`
+/// against a time it beats. Refused today (P0809): built, the raced call ran to its
+/// end but the race's task was lost, with no warning, and its 3 s arm never fired
+/// (specs/lists-seams-report.md).
+#[test]
+#[ignore = "S5 race: a raced call between mods that waits loses the race's task (deferred to batch V)"]
 fn a_call_between_mods_that_waits_is_started_cancelled_and_raced() {
     home();
     let tmp = tempfile::tempdir().unwrap();

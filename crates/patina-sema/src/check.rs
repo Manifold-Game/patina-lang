@@ -14226,35 +14226,18 @@ impl Cx<'_> {
         match (&x.kind, x.ty) {
             (_, Ty::Time) => Trigger::Time(x),
             (ExprKind::Call { waits: Some(_), .. }, _) => Trigger::Call(x),
-            // Another mod's function that waits: raced as a function of this
-            // component that makes the call and waits with it, which a losing arm
-            // cancels with the call [X4, M3; lists-seams S5].
+            // Another mod's function that waits answers on a signal of its own task,
+            // which a race doesn't wait on yet: raced through a function of this
+            // component, the race's task was lost (lists-seams S5, deferred to
+            // batch V; specs/lists-seams-report.md) [crossmod-1 W].
             (ExprKind::RemoteCall { waits: Some(_), .. }, _) => {
-                let (ty, at) = (x.ty, x.range);
-                let mut x = x;
-                // The outer call is the wait site; the inner one is only the
-                // wrapper's argument (P0811), named again by `remote_starts::make`.
-                let (qualified, site) = match &mut x.kind {
-                    ExprKind::RemoteCall {
-                        qualified, waits, ..
-                    } => (qualified.clone(), waits.take()),
-                    _ => unreachable!("matched above"),
-                };
-                Trigger::Call(Expr {
-                    kind: ExprKind::Call {
-                        component: self.comp_index,
-                        func: crate::remote_starts::PENDING,
-                        qualified: crate::remote_starts::wrapper_name(
-                            &self.component.name,
-                            &qualified,
-                        ),
-                        args: vec![x],
-                        fails: None,
-                        waits: site,
-                    },
-                    ty,
-                    range: at,
-                })
+                self.report(diag(|| Diagnostic::error(
+                    "P0809",
+                    x.range,
+                    "another mod's function that waits can't be an arm of `wait first` in this compiler yet",
+                )
+                .help("call it before or after the race: the caller waits with it")));
+                Trigger::Time(error_expr(x.range))
             }
             (_, Ty::Error) => Trigger::Time(x),
             _ => {

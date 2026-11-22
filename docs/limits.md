@@ -560,9 +560,9 @@ Limits are for each mod, each tick:
   caller may wait, and the caller waits with it as one task: the callee's body runs in a
   task of its own mod, starting at the next tick, and the caller resumes with what it gave
   back (crossmod-1 W). `start`ed, it is a task of the caller's own (its `Task` the
-  caller's to keep and `cancel()`, which cancels the call), and it can be an arm of
-  `wait first`, whose losing arm is cancelled with the call (lists-seams S4, S5). Not yet:
-  one that fails (a function that waits can't fail anyway).
+  caller's to keep and `cancel()`, which cancels the call) (lists-seams S4). Not yet: one
+  as an arm of `wait first` (P0809), and one that fails (a function that waits can't fail
+  anyway).
 - A text crosses; so do a team or another placed thing (by its lasting id), a `T?` of
   anything that crosses (base-lib-2, K2g), and, in a call to a `pub fn`, a list or a map
   of what crosses (each side builds its own rows; crossmod-1), and a struct, an enum case

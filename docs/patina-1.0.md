@@ -311,8 +311,9 @@ delegation") aren't in the 91.
   lists of entities, trait values, a started or raced call that waits. lists-seams
   (lang-core-2, for the stack): lists and maps of entities and players (S1), things
   alone, in lists and optionals (S2), a struct's trait value alone and in a list (S3), a
-  started waiting call and one raced in `wait first` (S4, S5); crate tests in
-  `crossmod.rs`, e2e `crossmod`'s four new tests.
+  started waiting call (S4); crate tests in `crossmod.rs`, e2e `crossmod`'s new tests.
+  Not yet: a raced waiting call (S5, deferred to batch V; its race lost the task, P0809
+  meanwhile).
 - [ ] Each release's interface graded against the last (breaking, compatible, internal),
   a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,
   dec:1417-1423). crossmod-1: grading at `patina publish` (`.patina/interface.pta`) and

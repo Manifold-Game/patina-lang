@@ -10560,21 +10560,6 @@ impl Lw<'_> {
                         ValTy::I32,
                         Expr::Bin(BinOp::Or, ValTy::I32, timed, Operand::Local(slot.every)),
                     );
-                    // A call paused with no time and not every tick waits on a
-                    // signal (another mod's call that waits, `call-waiting`): the
-                    // signal wakes the task, not the call, so the call is resumed
-                    // whenever the race is, and takes its answer or pauses again
-                    // [X4, M3; lists-seams S5].
-                    let untimed = self.set(
-                        ValTy::I32,
-                        Expr::Bin(
-                            BinOp::LtS,
-                            ValTy::I64,
-                            Operand::Local(slot.at),
-                            Operand::I64(0),
-                        ),
-                    );
-                    let due = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, due, untimed));
                     self.out.push(Vec::new());
                     let mark = self.temp(ValTy::I32);
                     rt(self, task_rt::PUSHED, vec![], vec![mark]);
