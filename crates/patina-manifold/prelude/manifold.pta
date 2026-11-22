@@ -411,8 +411,8 @@ host let Marker.position: Vec3 = "guest:placed.position"
 host fn World.spawn(prefab: Prefab, at: Vec3, owner: Player? = none) -> Entity needs "entity.others" when owner = "guest:spawn"
 
 // Whether the entity was spawned in this run and is not in the world yet. A call
-// that gives nothing, made on it in the function that spawned it, is made when it
-// exists; anything else asked of it fails the run.
+// that gives nothing, made on it from a local or a var, is made when it exists;
+// anything else asked of it fails the run.
 host let Entity.pending: bool = "guest:entity.pending"
 
 // The player an entity belongs to, if one does: who placed or summoned it. It is

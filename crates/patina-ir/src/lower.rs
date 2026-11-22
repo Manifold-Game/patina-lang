@@ -107,6 +107,11 @@ pub struct Names {
     /// caller's frame table: their code reaches further, but only to some of the
     /// mod's components (`patina_sema::access::Access::guard_reads_frames`).
     pub framed_guards: std::collections::BTreeSet<String>,
+    /// The mod's own functions (qualified) that answer from a task of their own
+    /// (`patina_sema::waiting::answers_from_task`): a waiting call of one on another
+    /// entity starts that task in the module and waits on its key [M3;
+    /// patina-1.0.md 166], where a dependency's goes through the host.
+    pub answered_in_task: std::collections::BTreeSet<String>,
     /// The host's members that only read (the host admits them in `read` mode
     /// [H3]): a call of one does nothing a failed call's nested run must undo.
     pub reads: std::collections::BTreeSet<patina_host::BindingId>,
@@ -261,6 +266,15 @@ impl Names {
                 .any(|c| c.vars.iter().any(|v| holds_player(v.ty))),
             // Told by whoever knows what each function reaches: none, until then.
             framed_guards: Default::default(),
+            answered_in_task: components
+                .iter()
+                .flat_map(|c| {
+                    c.fns
+                        .iter()
+                        .filter(|f| patina_sema::waiting::answers_from_task(c, f))
+                        .map(|f| f.qualified.clone())
+                })
+                .collect(),
             wide_things: false,
             reads: prelude
                 .all_members()
@@ -9723,25 +9737,57 @@ impl Lw<'_> {
             flat_args.extend(self.expr(a));
         }
         self.plain -= 1;
-        let mut guard_args = vec![Operand::Local(SELF_HANDLE), flat_args[0].clone()];
-        if self.names.framed_guards.contains(qualified) {
-            guard_args.insert(0, Operand::Local(CTX));
+        if self.names.answered_in_task.contains(qualified) {
+            // The mod's own function on another entity [M3; patina-1.0.md 166]: its
+            // task is started here, `F~begin` run on that entity through its remote
+            // entry, and the call waits on the task's key, as a call across mods
+            // waits on the key the host answers. A function that waits always
+            // answers from its task, so nothing is answered yet.
+            let begin = patina_sema::waiting::begin_name(qualified);
+            let mut guard_args = vec![Operand::Local(SELF_HANDLE), flat_args[0].clone()];
+            if self.names.framed_guards.contains(&begin) {
+                guard_args.insert(0, Operand::Local(CTX));
+            }
+            let guarded = self.frames_guard(crate::remote_guard(&begin), guard_args);
+            let task = self.temp(ValTy::I64);
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::remote_entry(&begin)),
+                args: flat_args,
+                results: vec![task],
+            });
+            self.frames_unguard(guarded);
+            // `call_key(task)`: the task's id with the host's key bit.
+            let k = self.set(
+                ValTy::I64,
+                Expr::Bin(
+                    BinOp::Or,
+                    ValTy::I64,
+                    Operand::Local(task),
+                    Operand::I64(i64::MIN),
+                ),
+            );
+            self.emit(Inst::Set(key, Expr::Op(k)));
+        } else {
+            let mut guard_args = vec![Operand::Local(SELF_HANDLE), flat_args[0].clone()];
+            if self.names.framed_guards.contains(qualified) {
+                guard_args.insert(0, Operand::Local(CTX));
+            }
+            let guarded = self.frames_guard(crate::remote_guard(qualified), guard_args);
+            let (waiting, at) = (self.temp(ValTy::I32), self.temp(ValTy::I64));
+            let mut results = vec![waiting, at];
+            results.extend(outs.iter().copied());
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::remote_wait_entry(qualified)),
+                args: flat_args,
+                results,
+            });
+            self.frames_unguard(guarded);
+            self.emit_if(
+                Operand::Local(waiting),
+                vec![Inst::Set(key, Expr::Op(Operand::Local(at)))],
+                vec![Inst::Set(done, Expr::Op(Operand::I32(1)))],
+            );
         }
-        let guarded = self.frames_guard(crate::remote_guard(qualified), guard_args);
-        let (waiting, at) = (self.temp(ValTy::I32), self.temp(ValTy::I64));
-        let mut results = vec![waiting, at];
-        results.extend(outs.iter().copied());
-        self.emit(Inst::Call {
-            callee: Callee::Func(crate::remote_wait_entry(qualified)),
-            args: flat_args,
-            results,
-        });
-        self.frames_unguard(guarded);
-        self.emit_if(
-            Operand::Local(waiting),
-            vec![Inst::Set(key, Expr::Op(Operand::Local(at)))],
-            vec![Inst::Set(done, Expr::Op(Operand::I32(1)))],
-        );
         let start = self.out.pop().expect("the start");
         self.emit_if(is, resumed, start);
         // -- not answered yet: pause on the key --
