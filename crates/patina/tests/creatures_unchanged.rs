@@ -329,14 +329,18 @@ fn mods_without_creatures_are_what_main_builds() {
 /// (70,054 / 57,008 before): those words, and their timers' searches test a tick's
 /// limit as the code `tick-limit` (its text and a compare of it) where they tested the
 /// `too-large` case. The same shipped.
+///
+/// Engine bulk-20 (batch U; each one byte fewer before): the declarations end with
+/// `component_catch_ups` (catchup-countdown E-C1), an empty list for a mod with none:
+/// one byte each, the same shipped.
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (36_200, 27_572)),
-    ("patina-belt", (28_667, 21_115)),
-    ("patina-grapple", (25_566, 19_345)),
-    ("patina-towers", (70_174, 57_128)),
-    ("patina-coin", (33_462, 24_931)),
-    ("patina-auction", (45_957, 35_656)),
-    ("patina-beltworks", (35_105, 26_645)),
+    ("patina-nova", (36_201, 27_573)),
+    ("patina-belt", (28_668, 21_116)),
+    ("patina-grapple", (25_567, 19_346)),
+    ("patina-towers", (70_175, 57_129)),
+    ("patina-coin", (33_463, 24_932)),
+    ("patina-auction", (45_958, 35_657)),
+    ("patina-beltworks", (35_106, 26_646)),
 ];
 
 /// The mods gated rather than pinned: at most these bytes (component, shipped). Batch

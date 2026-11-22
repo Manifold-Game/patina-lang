@@ -139,7 +139,9 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // D01 (defects-j, 2026-11-22; 69,975 before): on an engine with `tick_limit_refused`,
     // the towers' searches fail a `too-large` in longer words and their timers test a
     // tick's limit as the code `tick-limit`, 120 bytes more; the coin searches nothing.
-    assert_eq!((coin, towers), (33_556, 70_095));
+    // Engine bulk-20 (batch U; 33,556 and 70,095 before): the declarations'
+    // `component_catch_ups` (catchup-countdown E-C1), an empty list: one byte each.
+    assert_eq!((coin, towers), (33_557, 70_096));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one
