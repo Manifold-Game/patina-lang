@@ -9695,7 +9695,7 @@ impl Lw<'_> {
                     Operand::I64(i64::MIN),
                 ),
             );
-            self.emit(Inst::Set(key, Expr::Op(Operand::Local(k))));
+            self.emit(Inst::Set(key, Expr::Op(k)));
         } else {
             let mut guard_args = vec![Operand::Local(SELF_HANDLE), flat_args[0].clone()];
             if self.names.framed_guards.contains(qualified) {
