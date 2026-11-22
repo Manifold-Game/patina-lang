@@ -84,10 +84,18 @@ const RUNS: [(&str, u64); 7] = [
 /// Re-set by perf/cost-items (2026-11-21, engine `cf51a64ea5`, release, pinned): each
 /// the lower of its pin and that run's measure, so no gate rose (criterion 4's cost
 /// items: as the runs above).
+/// Re-set for ladder-on-base (2026-11-22, the orchestrator's call): the 1,000-magpie
+/// row. On base data the flock runs under base-creatures' coordination config (claims
+/// time out at 30 s, contested ones back off from 2 s to 16 s), and gets more done in
+/// the window: 885 of 1,000 nuggets hidden, not 759, in 50,900 hook calls, not 43,627.
+/// A hook call costs what it did (2,072 fuel against 2,077). The A/B: without that
+/// config, on base data otherwise, the flock matches main to the call (43,605 calls,
+/// 759 hidden, 90,379,066 fuel); base-items' moving drop and base-player's gravity
+/// change nothing (90,632,014 and 139,803 before).
 const STEALING: [(usize, u64, u64); 3] = [
     (1, 2_550_784, 4_024),
     (100, 21_106_497, 32_799),
-    (1_000, 90_632_014, 139_803),
+    (1_000, 105_467_835, 162_773),
 ];
 /// The idle case over the window, as measured: magpies, the hooks' fuel, their
 /// work units.

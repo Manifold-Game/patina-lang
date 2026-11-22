@@ -528,21 +528,33 @@ fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
 /// the highest of three runs on bulk-17 `9d6c963cf2` (laptop, release, CPUs 0-3, the
 /// lease held alone, on mains): 9.1, 8.0 and 9.2 us, fuel unchanged. The engine's
 /// settings-check fix (about 17% less system time, a later bulk) re-pins it lower.
+///
+/// Re-set for ladder-on-base (2026-11-22, the orchestrator's call): the most-health pick
+/// and the splash, at 100 and 1,000 in reach. The enemies' Health is base-vitals' now,
+/// and each candidate is a call through the host into it. The pick reads `current` once
+/// per candidate, about 220 fuel more at the caller; the splash hurts each, about 280
+/// more than the stand-in's own Health. That is the inherent cost of a call across mods
+/// today, after the redundant write-back around it was cut (`772c7ff`, about 1,000 a
+/// call); cutting it further is `specs/cross-mod-call-overhead.md`'s. Measured on
+/// compiler `94cbc9b` with base rebuilt by it (its `hurt` skips damage <= 0), slice
+/// `30485c3c28`: fuel deterministic, the times at release codegen, CPUs 0-3, the lease
+/// held alone (54,219 / 62.2, 87,252 / 65.7, 526,719 / 629.7 and 858,552 / 646.3
+/// before).
 const PINNED: &[(&str, usize, f64, f64)] = &[
     ("bench_timer", 100, 892.0, 4.0),
     ("bench_find", 100, 3324.0, 13.0),
     ("bench_first", 100, 13311.0, 24.1),
     ("bench_nearest", 100, 3503.0, 13.1),
-    ("bench_strongest", 100, 54219.0, 62.2),
+    ("bench_strongest", 100, 76209.0, 155.4),
     ("bench_shoot", 100, 4643.0, 15.0),
-    ("bench_splash", 100, 87252.0, 65.7),
+    ("bench_splash", 100, 114843.0, 178.1),
     ("bench_timer", 1000, 892.0, 9.2),
     ("bench_find", 1000, 19524.0, 96.3),
     ("bench_first", 1000, 117711.0, 194.0),
     ("bench_nearest", 1000, 19703.0, 96.2),
-    ("bench_strongest", 1000, 526719.0, 629.7),
+    ("bench_strongest", 1000, 746709.0, 1520.9),
     ("bench_shoot", 1000, 20843.0, 99.7),
-    ("bench_splash", 1000, 858552.0, 646.3),
+    ("bench_splash", 1000, 1189543.0, 1747.0),
     ("bench_across", 1, 3277.0, 10.0),
     ("bench_across", 100, 181827.0, 253.1),
     ("bench_across", 1000, 1837512.0, 2565.8),
