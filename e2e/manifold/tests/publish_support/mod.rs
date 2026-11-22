@@ -169,13 +169,62 @@ pub fn publish(
     root: &Path,
     example: &Example,
 ) -> (patina::driver::Publication, Published, PathBuf) {
+    publish_in(root, example, |_| {}, &deps_of(example))
+}
+
+/// The grapple as the browser gates run it: base-free. A grapple on base-player
+/// can't join the engine's browser harness, whose host bakes the host game
+/// canary-station in (base-player and canary-station both designate the player and
+/// bind the movement role, which the engine refuses; engine ask
+/// `ladder-on-base-engine-asks.md` L3). So its Cooldown and its pull are the
+/// compiler's fixtures, of its own mod (as its native live-edit test's motion is),
+/// and it depends on no base pack. The browser gates' subject is the mod's predicted
+/// and client code in the browser, which this keeps whole.
+pub fn grapple_alone(dir: &Path) {
+    for (name, fixture) in [("cooldown.pta", "cooldown.pta"), ("pull.pta", "pull.pta")] {
+        std::fs::copy(
+            repo().join("crates/patina-db/tests/fixtures").join(fixture),
+            dir.join("scripts").join(name),
+        )
+        .unwrap();
+    }
+    let toml = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
+    let alone: String = toml
+        .lines()
+        .filter(|l| !l.starts_with("base-logic =") && !l.starts_with("base-player ="))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_ne!(alone, toml, "the grapple names base-logic and base-player");
+    std::fs::write(dir.join("mod.toml"), alone).unwrap();
+}
+
+/// What the base-free grapple ([`grapple_alone`]) is built and loaded with: the
+/// stand-ins' data (its sounds) alone.
+pub fn grapple_alone_deps() -> Vec<PathBuf> {
+    vec![standins()]
+}
+
+/// [`publish`] of the base-free grapple ([`grapple_alone`]), for the browser gates.
+pub fn publish_grapple_alone(root: &Path) -> (patina::driver::Publication, Published, PathBuf) {
+    let grapple = EXAMPLES.iter().find(|e| e.id == "patina-grapple").unwrap();
+    publish_in(root, grapple, grapple_alone, &grapple_alone_deps())
+}
+
+/// [`publish`], the copy changed by `prepare` before it is built with `deps`.
+fn publish_in(
+    root: &Path,
+    example: &Example,
+    prepare: impl FnOnce(&Path),
+    deps: &[PathBuf],
+) -> (patina::driver::Publication, Published, PathBuf) {
     let dir = root.join(example.id);
     copy_sources(example.id, &dir);
     for extra in example.extra {
         let from = repo().join(extra);
         std::fs::copy(&from, dir.join("scripts").join(from.file_name().unwrap())).unwrap();
     }
-    let mut session = Session::open(&dir, &deps_of(example));
+    prepare(&dir);
+    let mut session = Session::open(&dir, deps);
     let packer = EnginePacker::default();
     let started = std::time::Instant::now();
     let p = session.driver.publish(&packer).expect("the packer runs");
