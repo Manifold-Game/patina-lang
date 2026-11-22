@@ -303,6 +303,84 @@ fn v_lists_and_maps_cross_a_call_both_ways() {
     assert!(b.linked.is_some(), "it links");
 }
 
+/// A crier: tells a player the caller's message, and gives one of its own back.
+const CRIER: &str = "pub component Crier {
+    var cried = 0
+
+    pub fn cry(to: Player, message: text) {
+        to.tell(message)
+        cried += 1
+    }
+
+    pub fn greeting() -> text {
+        return \"Welcome to the belts.\"
+    }
+}
+";
+
+/// A `text` crosses a call as an argument and as the result: its message's bytes, a
+/// template's values with it, and the callee tells the caller's message [C11; rung
+/// 18, V].
+#[test]
+fn w_a_text_crosses_a_call_both_ways() {
+    let Some(backend) = backend() else { return };
+    let s = belts(&backend, CRIER);
+    let b = dependent(
+        &backend,
+        "component Herald {
+    needs crier: Crier
+    var heard = 0
+
+    on use(by: Player) {
+        crier.cry(by, message: \"Hear ye!\")
+        heard += 1
+        crier.cry(by, message: \"{heard} heard so far.\")
+        by.tell(crier.greeting())
+    }
+}
+",
+        vec![s],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(b.linked.is_some(), "it links");
+}
+
+/// A `text` crosses as a `pub fn`'s own argument or result only: not yet in a list
+/// (or a struct, an optional or an event).
+#[test]
+fn w_a_list_of_texts_does_not_cross_yet() {
+    let Some(backend) = backend() else { return };
+    let s = belts(
+        &backend,
+        "pub component Crier {
+    var n = 0
+
+    pub fn cry_all(to: Player, messages: [text]) {
+        for m in messages { to.tell(m) }
+    }
+}
+",
+    );
+    let b = dependent(
+        &backend,
+        "component Herald {
+    needs crier: Crier
+
+    on use(by: Player) {
+        crier.cry_all(by, messages: [\"a\", \"b\"])
+    }
+}
+",
+        vec![s],
+    );
+    let e = errors(&b);
+    assert!(
+        e.iter()
+            .any(|(c, m)| *c == "P0215" && m.contains("`messages` can't cross")),
+        "{e:#?}"
+    );
+}
+
 #[test]
 fn v_a_list_of_entities_does_not_cross_yet() {
     let Some(backend) = backend() else { return };

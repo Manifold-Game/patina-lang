@@ -561,7 +561,11 @@ Limits are for each mod, each tick:
   task of its own mod, starting at the next tick, and the caller resumes with what it gave
   back (crossmod-1 W). Not yet: `start`ing one (P0215), one inside `wait first`, and one
   that fails (a function that waits can't fail anyway).
-- A text crosses; so do a team or another placed thing (by its lasting id), a `T?` of
+- A `text` crosses as a `pub fn`'s own argument or result: its message (its key and its
+  values) as the bytes it is, so a callee that tells it tells the caller's message, read
+  from the caller's catalog (`hill.tell("You hold the hill.")`, rung 18 V). Not yet in a
+  struct, an optional, a list, an event or a trait's function (P0443).
+- A string crosses; so do a team or another placed thing (by its lasting id), a `T?` of
   anything that crosses (base-lib-2, K2g), and, in a call to a `pub fn`, a list or a map
   of what crosses (each side builds its own rows; crossmod-1), and a struct, an enum case
   or a `T?` holding assets and players, as an event carries them (`until:

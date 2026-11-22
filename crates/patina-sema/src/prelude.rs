@@ -595,8 +595,14 @@ impl HostPrelude {
     /// event carries them (`until: .released(@game:grapple)`) [K2g; base-lib-4].
     /// A list or a map of what crosses travels too, in a call to a `pub fn`, which an
     /// event's raise doesn't carry yet [crossmod-1 V].
+    ///
+    /// A `text`, as an argument or the result itself: its message (its key and its
+    /// values) crosses as the bytes it is, and whoever tells it, the callee too, tells
+    /// the caller's message, read from the caller's catalog [C11; rung 18, V]. Not yet
+    /// in a struct, an optional, a list or an event.
     pub fn travels(&self, ty: Ty) -> bool {
         self.crosses(ty)
+            || ty == Ty::Text
             || self.carries(ty)
             || matches!(ty, Ty::Amount(_))
             || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Stack)

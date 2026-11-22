@@ -6,7 +6,8 @@
 //! so a mod written against the engine's SDK reads and writes them with its own
 //! types: a whole number is a zigzag varint, a float or a quantity eight bytes, a
 //! bool one byte, an enum's case a varint (followed, for a case with values, by
-//! that case's values and no other's), text its length and bytes, a struct its
+//! that case's values and no other's), a string its length and bytes (a `text` too:
+//! its message's bytes, a `pub fn`'s argument or result; rung 18, V), a struct its
 //! fields in order, a place three floats, and an entity its handle and its lasting
 //! id as two varints. A unique value, an amount or an item stack, is the handle the
 //! run holds it by, which the callee holds from then on; a stack then its kind's key
@@ -58,7 +59,7 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             5
         }
         // Text, and an asset by its key [H2].
-        Ty::Str => {
+        Ty::Str | Ty::Text => {
             texts.push(vals[*k + 1]);
             *k += 2;
             10
@@ -153,7 +154,7 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             put_varint(b, p, l(case));
             *k += 1;
         }
-        Ty::Str => {
+        Ty::Str | Ty::Text => {
             let (at, n) = (vals[*k], vals[*k + 1]);
             let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
             put_varint(b, p, l(n64));
@@ -307,7 +308,7 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             b.assign(outs[*k], Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
             *k += 1;
         }
-        Ty::Str => {
+        Ty::Str | Ty::Text => {
             let n = read_varint(b, p);
             b.assign(outs[*k], Expr::Op(l(p)));
             b.assign(outs[*k + 1], Expr::Un(UnOp::Wrap, ValTy::I64, l(n)));
