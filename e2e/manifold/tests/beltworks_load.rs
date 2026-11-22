@@ -40,11 +40,15 @@ const BELTWORKS: &str = "beltworks";
 /// its frames around them, since it offers `Freezable`, base-logic's own trait, which
 /// base-logic's code could call back (`specs/cross-mod-call-overhead.md`, candidate 1).
 /// Measured on compiler `94cbc9b`, base rebuilt by it (1,554 before).
+/// Re-set for base-logic 0.3.0 (perf-opt-1, batch W; the owner's item 683): the
+/// conveyor offers the now required `Freezable.thaw`, and its `thaw_in` resumes into
+/// `thaw()` (a call, and a check that it is still frozen) as example 09 does: a thaw
+/// resuming 516 (442 before). Measured on bulk-21 `ff15deb6ab`, release, pinned.
 const MEASURED: [(&str, u64); 4] = [
     ("the nova's press, 1 conveyor", 2_120),
     ("the nova's press, 50 conveyors", 16_548),
     ("a conveyor's freeze", 4_162),
-    ("a thaw resuming", 442),
+    ("a thaw resuming", 516),
 ];
 
 fn profile() -> &'static str {
