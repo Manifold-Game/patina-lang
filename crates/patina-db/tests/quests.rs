@@ -347,9 +347,15 @@ const DATA_GATES: &[(&str, i64, i64)] = &[
     // shared) and branches on its place, where each call site carried the name compare
     // and the decode for every struct offering the trait; re-gated at the measure and
     // a tenth.
+    // trait-remainders (337, Q2; engine E19 `data_delimited`, 2026-11-22): 258 → 1,173: a
+    // mod whose `pub` kind takes its own `pub` trait is a library a dependent can fill, so
+    // its call through the trait falls back to the host for a struct keyed by another
+    // mod's namespace (`patina.data.call_struct.<trait>.<fn>` and `calls.call-struct`'s
+    // import and reply, shared per trait function, not per call site); re-gated at the
+    // measure and a tenth.
     (
         "a trait field's switch (a further case: a struct offering it)",
-        283,
+        1290,
         37,
     ),
     // 779
@@ -367,9 +373,12 @@ const DATA_GATES: &[(&str, i64, i64)] = &[
     // kept kind whose entries hold trait values decodes them with the entries (each
     // through `patina.data.offer.<trait>` and its structs' decoders, 145 bytes), so a
     // call through one decodes nothing.
+    // trait-remainders (337, Q2; E19, 2026-11-22): 2,035 → 2,121: the decoder keeps
+    // another mod's struct in a trait field, keyed by its namespace and delimited, as
+    // bytes for the host call; re-gated at the measure and a tenth.
     (
         "a data kind read (`Data.entries` and its decoder; a further struct)",
-        2_079,
+        2_333,
         257,
     ),
 ];
@@ -532,7 +541,12 @@ fn what_the_questbooks_mod_ships() {
 
 /// The questbook's mod's gate, shipped bytes (measured + 10%, rounded down).
 /// Measured 71,676 (85,328 in all), 2026-11-17, engine `bd77444565`.
-const QUESTBOOK_GATE: i64 = 78_843;
+/// trait-remainders (337, Q2; engine E19 `data_delimited`, 2026-11-22): 78,534 → 85,857
+/// (100,892 in all): its `pub` structs offered for its own `pub` traits its kinds take,
+/// so a dependent's own kind can hold and call them (`Collect`, `Kill`, `Items`, `Coins`;
+/// 5,251), and its trait calls' fallback for a dependent's struct its data holds
+/// (`calls.call-struct`, 1,906); re-gated at the measure and a tenth.
+const QUESTBOOK_GATE: i64 = 94_442;
 
 /// A linked mod's shipped bytes: without the two names sections.
 fn shipped_of(linked: &patina_manifold::Linked) -> i64 {
