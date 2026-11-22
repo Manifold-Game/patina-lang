@@ -91,7 +91,10 @@ memory = \"scratch\"
     let things = tmp.path().join(PACK);
     player_pack(&things, PACK, &[], false);
     for (name, parts) in [
-        ("counter", format!("\"{MOD}:counter\": (), \"{MOD}:counter--public\": (),")),
+        (
+            "counter",
+            format!("\"{MOD}:counter\": (), \"{MOD}:counter--public\": (),"),
+        ),
         ("marker", format!("\"{MOD}:marker\": (),")),
     ] {
         write(
@@ -125,7 +128,8 @@ memory = \"scratch\"
         }
         server.step_with(&mut [&mut ada], 1).unwrap();
     }
-    let at = support::position(&mut server, body.expect("ada's body")) + glam::Vec3::new(0.0, 0.0, 6.0);
+    let at =
+        support::position(&mut server, body.expect("ada's body")) + glam::Vec3::new(0.0, 0.0, 6.0);
     let counter = support::spawn(&mut server, &format!("{PACK}:counter"), at);
     let held = |server: &mut Server| {
         ints(&support::part(
@@ -141,9 +145,17 @@ memory = \"scratch\"
     let [runs, seen] = held(&mut server)[..] else {
         panic!("runs and seen")
     };
-    assert!(runs >= 1, "the timer ran: {:?}", support::notices(&mut server));
+    assert!(
+        runs >= 1,
+        "the timer ran: {:?}",
+        support::notices(&mut server)
+    );
     assert_eq!(seen, 100, "{:?}", support::notices(&mut server));
-    assert!(support::problems(&mut server).is_empty(), "{:?}", support::notices(&mut server));
+    assert!(
+        support::problems(&mut server).is_empty(),
+        "{:?}",
+        support::notices(&mut server)
+    );
 
     // Five thousand near: the search fails at its line, saying the limit. Nothing
     // is cut to 4,096, and the timer fails rather than waiting for a tick with room.
@@ -157,7 +169,9 @@ memory = \"scratch\"
     assert_eq!(after, runs, "no run got past the search");
     let notices = support::notices(&mut server);
     assert!(
-        notices.iter().any(|n| n.contains("more than 4,096 things found")),
+        notices
+            .iter()
+            .any(|n| n.contains("more than 4,096 things found")),
         "the refusal says the limit: {notices:#?}"
     );
 }
