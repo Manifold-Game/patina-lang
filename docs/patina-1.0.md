@@ -51,7 +51,9 @@ declarations) did the same; ladder-on-base waits for batch R. Batch R (`batch/20
 ladder-on-base with rung-18's follow-ups, against `next`'s slice `30485c3c28` and base
 `a2b617e`) did the same, and ticked the engine work landed (#583, #587). Batch S
 (`batch/2026-11-22s`: items-1's item behaviour and versioning-2, against bulk-19
-`7dd998da91` and base `a2b617e`) did the same.
+`7dd998da91` and base `a2b617e`) did the same. Batch T (`batch/2026-11-22t`: D80's Patina
+e2e, the gates' median of three windows, data-text-keys' compiler half and the creator
+toolchain built locally, against the same) did the same.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -72,7 +74,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (370 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 155 items: 118 done, 37 not (17 of them under criterion 1).
+The checklist below holds 155 items: 119 done, 36 not (16 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles

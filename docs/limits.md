@@ -1,9 +1,9 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch S
-(2026-11-22: on batch R's `1216e8d`, with item behaviour's compiler and versioning-2's
-upgrade across parts and for enums), against the engine's slice on bulk-19 (`7dd998da91`:
+to, and what a script meets at the engine's limits. As of patina-lang batch T
+(2026-11-22: on batch S's `fa65d64`, with D80's e2e, data-text-keys' compiler half and the
+creator toolchain built locally), against the engine's slice on bulk-19 (`7dd998da91`:
 item behaviour stage 4, D80's rejoin fixes, owner tags) and the base library at `a2b617e`
 (base-lib-4's and ladder-on-base's packs; bulk-19 builds them to the same bytes; a component
 built before bulk-16 is refused at boot, since bulk-16 changed the declarations in place).
