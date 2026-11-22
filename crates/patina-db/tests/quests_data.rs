@@ -760,3 +760,78 @@ fn a_ref_to_a_renamed_records_old_id_names_its_id_now() {
     );
     assert!(o.fixed().contains("requires: [\"a\"]"), "{}", o.fixed());
 }
+
+/// A reader calling through each task's kind, as `TYPES` and `extra` declare.
+fn goal_reader(extra: &str, also: &str) -> Option<Out> {
+    let backend = backend()?;
+    let mut db = Db::new(backend);
+    db.set_assets(assets());
+    db.set_file("scripts/quests.pta", format!("{TYPES}{extra}"));
+    db.set_file(
+        "scripts/reader.pta",
+        format!(
+            "component Reader {{
+    var goals = 0
+    on use(user: Player) {{
+        for c in data.all(Chapter) {{
+            for q in c.quests {{
+                for t in q.tasks {{
+                    goals += t.kind.goal()
+                }}
+            }}
+        }}
+{also}    }}
+}}
+"
+        ),
+    );
+    db.set_data(
+        "quests/harvest.ron",
+        read(&format!("{FOLDER}/harvest.quest.ron")),
+    );
+    let build = db.build("game", &Default::default());
+    Some(Out { db, build })
+}
+
+/// A kind the mod keeps holds its trait values decoded (trait-values-in-data): its
+/// read works each one out once a revision (`patina.data.offer.<trait>`), and a call
+/// through one neither compares a struct's name nor decodes the struct where it is
+/// called.
+#[test]
+fn a_kept_kinds_trait_values_are_decoded_once_a_revision() {
+    let Some(o) = goal_reader("", "") else { return };
+    o.clean();
+    let all = o.pir("patina.data.all.0");
+    assert!(all.contains(patina_ir::DATA_OFFER), "{all}");
+    let reader = o.pir("Reader.use");
+    for not in [patina_ir::DATA_DECODE, patina_ir::runtime::STR_EQ] {
+        assert!(
+            !reader.contains(not),
+            "the call site calls `{not}`: {reader}"
+        );
+    }
+    assert!(reader.contains(patina_ir::DATA_OFFER), "{reader}");
+}
+
+/// A mod that reads two kinds keeps neither (C06's one kind): its rows hold their
+/// trait values as bytes, worked out at each call through the same function.
+#[test]
+fn a_kind_not_kept_holds_its_trait_values_as_bytes() {
+    let Some(o) = goal_reader(
+        "
+pub data Note in \"notes/\"
+
+pub struct Note {
+    id: string
+    text: string
+}
+",
+        "        for n in data.all(Note) {\n            goals += 1\n        }\n",
+    ) else {
+        return;
+    };
+    o.clean();
+    let all = o.pir("patina.data.all.0");
+    assert!(!all.contains(patina_ir::DATA_OFFER), "{all}");
+    assert!(o.pir("Reader.use").contains(patina_ir::DATA_OFFER));
+}

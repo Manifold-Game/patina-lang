@@ -2008,7 +2008,11 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   goes straight to the struct's function, keeping the promise above. A trait value
   whose struct isn't known where it is passed (a field's) calls the function itself,
   which finds the struct by its name [per-type copies decided by the owner, 2026-11-20;
-  built 2026-11-20, lang-core-4 and generics per type]. A unique struct isn't passed
+  built 2026-11-20, lang-core-4 and generics per type]. A call through such a value works
+  out its struct once (its place among the offering structs, and its fields decoded) and
+  branches on the place; a data record of a kind the mod keeps holds its trait values
+  worked out already, once a revision, so a happening's call through each task's kind
+  neither compares names nor decodes [trait-values-in-data, 2026-11-21]. A unique struct isn't passed
   where a trait is wanted (P0729): a trait parameter reads its value and takes none to
   hand on, and a unique value crosses a call only into a parameter of its own type,
   whose function must hand it on [generics per type, built 2026-11-20; decided by the

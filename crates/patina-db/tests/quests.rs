@@ -342,11 +342,15 @@ fn data_probe_with_place() -> i64 {
 /// The gates of the rows measured against a mod that reads its data (measured +
 /// 10%, rounded down), with what each measured beside it.
 const DATA_GATES: &[(&str, i64, i64)] = &[
-    // 279 / 108
+    // 279 / 108. perf/trait-values-in-data (2026-11-21): 301 / 111 → 258 / 34: a call
+    // through a trait value works out its struct once (`patina.data.offer.<trait>`,
+    // shared) and branches on its place, where each call site carried the name compare
+    // and the decode for every struct offering the trait; re-gated at the measure and
+    // a tenth.
     (
         "a trait field's switch (a further case: a struct offering it)",
-        306,
-        118,
+        283,
+        37,
     ),
     // 779
     (
@@ -359,6 +363,10 @@ const DATA_GATES: &[(&str, i64, i64)] = &[
     // the kind's revision holds (criterion 4's C06), 413 bytes more at the first read
     // (the revision asked and compared, the kept region recorded, and the allocator
     // that goes around it); re-gated at the measure and a tenth.
+    // perf/trait-values-in-data (2026-11-21): 1,890 → 2,035 / 219, within the gate: a
+    // kept kind whose entries hold trait values decodes them with the entries (each
+    // through `patina.data.offer.<trait>` and its structs' decoders, 145 bytes), so a
+    // call through one decodes nothing.
     (
         "a data kind read (`Data.entries` and its decoder; a further struct)",
         2_079,

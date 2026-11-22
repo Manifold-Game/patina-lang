@@ -548,6 +548,13 @@ pub const DATA_DECODE: &str = "patina.data.decode.";
 /// names, today's then its old ones (`was`), newest first, as a `[string]`; the
 /// backend makes it [Q7; versioning-1].
 pub const TRAIT_NAMES: &str = "patina.data.names.";
+/// `patina.data.offer.<trait>(name, len, bytes, n) -> (offer, cells)`: a trait value
+/// in its bytes form worked out once: its struct's place among the trait's offering
+/// structs ([`lower::trait_offers`]), and that struct decoded into eight-byte cells;
+/// offer -1 when the mod knows no struct of that name. A data row the mod keeps holds
+/// its trait values decoded already: their length cell is `-(offer + 1)` and their
+/// bytes cell the cells' address (the backend makes one for each trait called).
+pub const DATA_OFFER: &str = "patina.data.offer.";
 /// `patina.data.all.<kind>() -> (items, count)`: every entry of the mod's kind of
 /// data `kind`, decoded, as a list (the backend makes one for each kind read).
 pub const DATA_ALL: &str = "patina.data.all.";
