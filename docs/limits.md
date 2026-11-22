@@ -860,6 +860,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   opens at the next happening, which counts for each task its credit gave nothing
   (a kill; a pickup is in the credit already). A quest a completion opens counts from
   the next happening.
+- Base's questbook screen (`@base:questbook`) shows a book's open and done quests by
+  their ids, not their titles: a screen binds synced state, and a chapter's titles are
+  data. Its Claim button shows on every done quest; one already claimed gives nothing.
+  A screen about the realm (or the player, the world, the experience) sends its
+  buttons' requests to that carrier.
 - A realm component hears `player_joined` on the carrier of the realm the player is
   in when the mod's data lists it for a realm's scope
   (`data/scope_components/`); `player_left` stays the world's.

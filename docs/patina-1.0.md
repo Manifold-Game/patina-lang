@@ -754,7 +754,7 @@ base-teams and base-items.
   watched without a per-tick search), the report's key as an asset (Q11). ladder-on-base 2:
   the stand-in `patina-quests/scripts/happenings.pta` is gone; the ladder's 11 and
   `patina-quests` hear base-quests' `Happened` (its six cases).
-- [ ] The questbook (O8, Q1): `examples/scripts/11-questbook` moved into the base library.
+- [x] The questbook (O8, Q1): `examples/scripts/11-questbook` moved into the base library.
   base-lib-4 (K5, the compiler's half, on the engine's E5): a pack's `pub data` kind is on
   its surface, a dependent's files of it are checked against the pack's structs (ids in
   the dependent's namespace), a trait-typed field takes the pack's offering structs and
@@ -768,9 +768,17 @@ base-teams and base-items.
   chapter of base's tasks opens in ada's book when she arrives and a told kill completes it.
   A component another mod's data lists for a realm hears `player_joined` there (the glue
   sends a join to the realm's carrier and the world's, and each runs it only if it carries
-  the component). Not yet: a game's own task or reward kind running in base's code (E19:
-  the engine writes a dependent's struct in the library's data with no length), claiming
-  in an e2e and the questbook's screen (no `.ui.ron`; K8). Titles are `text` (K9,
+  the component). questbook-rest (batch V, on trait-remainders' E19 `data_delimited` and
+  its compiler half): a game's own task and reward kinds run in base's code, beside
+  base's in the same lists, and ada claims once
+  (`a_games_own_task_and_reward_run_in_base_questbook_and_are_claimed_once`: the game's
+  `Hunt` counted, base's `Kill` after it, the game's `Medal` given, a second claim gives
+  nothing). The questbook's screen (K8, base-quests' `assets/ui/screens/questbook.ui.ron`,
+  `@base:questbook`): the book's open and done quests (the party's, else the player's),
+  and a Claim button per done quest; the screen is about the realm, and the engine sends
+  such a screen's requests to that carrier (`manifold-client-state` `send_request`), so
+  the claim reaches the realm's `Questbook`
+  (`the_questbook_screen_opens_and_its_claim_gives_the_reward`). Titles are `text` (K9,
   base-quests 0.2.0, data-text-keys): `Chapter.title` and `Quest.title`, keyed as their
   writer's by the engine (`data_words`).
   ladder-on-base 2: the example's own copy builds on base-quests' stream, base-teams'
