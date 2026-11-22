@@ -535,10 +535,13 @@ Limits are for each mod, each tick:
   them." Renamed with `was`, its cells go with it. A field added to a map's value
   (or to an optional struct var's record) applies live, at its default when the
   struct gives it one, else at its kind's zero (`0`, `false`, the first case). A
-  default is a value written out. Not caught yet: a release that changes a map's
-  value so that one entry can't be carried over (a case taken out of an enum in it)
-  resets the whole map in the engine, and the items it held stay in cells no entry
-  names.
+  default is a value written out. A part of a value that can't be carried over (a
+  case taken out of an enum in it) starts again at its starting value, in that entry
+  alone; the entry, its key and what its cells hold stay. A save that changes which fields of a
+  map's value hold coins or stacks is refused ("`sales` holds items in
+  `sales/<key>/extra`, which this save no longer names: that would lose them."):
+  taking a holding field out, or giving a struct that holds one a second, which moves
+  its first from the entry's cell to one of its own.
 
 ## Calls between mods
 
