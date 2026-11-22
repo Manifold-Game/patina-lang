@@ -465,6 +465,29 @@ fn what_the_questbooks_mod_ships() {
     // Every player carries the purse and the book (the player pack's patch).
     a.add("player_component", "base:coin_purse");
     a.add("player_component", "game:quest_progress");
+    // The mod's own data: its entries are assets its scripts and chapters name (the
+    // tag `game:tag/visits` a `Report` task counts), as the driver reads them.
+    let root = root();
+    let data = root.join("tests/mods/patina-quests/data");
+    let mut files = Vec::new();
+    let mut stack = vec![data.clone()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "ron") {
+                let rel = p
+                    .strip_prefix(&data)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let text = std::fs::read_to_string(&p).unwrap();
+                patina_manifold::assets::add_data_file(&mut a, &format!("data/{rel}"), &text);
+                files.push((rel, text));
+            }
+        }
+    }
     db.set_assets(a);
     db.set_uses(
         ["item.give", "container.access"]
@@ -473,7 +496,6 @@ fn what_the_questbooks_mod_ships() {
             .collect(),
     );
     db.set_interfaces(surfaces);
-    let root = root();
     let mut scripts = Vec::new();
     for dir in [
         "examples/scripts/11-questbook",
@@ -493,22 +515,8 @@ fn what_the_questbooks_mod_ships() {
             std::fs::read_to_string(p).unwrap(),
         );
     }
-    let data = root.join("tests/mods/patina-quests/data");
-    let mut stack = vec![data.clone()];
-    while let Some(dir) = stack.pop() {
-        for e in std::fs::read_dir(&dir).unwrap().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "ron") {
-                let rel = p
-                    .strip_prefix(&data)
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
-                db.set_data(&rel, std::fs::read_to_string(&p).unwrap());
-            }
-        }
+    for (rel, text) in files {
+        db.set_data(&rel, text);
     }
     db.set_data(
         "quests/harvest.ron",
