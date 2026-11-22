@@ -1,0 +1,3 @@
+// The key another mod reports visits by (`@game:tag/visits`), which the errands
+// chapter's `Report` task counts (Q11).
+Tag(id: "game:visits")

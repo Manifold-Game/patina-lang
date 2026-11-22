@@ -1029,3 +1029,13 @@ host type Tags: entity
 // A cue this machine played, which `stop` ends: the host's id for it, `none` when it
 // never played.
 host type Cue: handle
+
+// ---- Zones (Patina 1.0 item 657) -----------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// A zone this entity came into, and one it went out of: the zone's kind, the
+// archetype of the trigger volume the engine watches (no search of the script's own),
+// `none` for a volume of no archetype. Heard on the side of the entity that moved,
+// a player's body [the engine's zone_happenings].
+host event zone_entered(zone: Archetype?) = "Entity.zone_entered"
+host event zone_left(zone: Archetype?) = "Entity.zone_left"

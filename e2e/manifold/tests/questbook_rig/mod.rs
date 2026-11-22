@@ -89,7 +89,8 @@ pub const DROP_CONFIG: &str = r#"[ Patch(target: "manifold:config", ops: [
 "#;
 
 /// Another mod that reports to the questbook, through base-quests' stream: a visit,
-/// two at a time.
+/// two at a time, keyed by the questbook's tag (`@game:tag/visits`, Q11), so it
+/// depends on the questbook's mod.
 pub const REPORTER_MANIFEST: &str = r#"[package]
 id = "patina-qreport"
 name = "patina-qreport"
@@ -102,7 +103,8 @@ wasm = "patina_qreport.component.wasm"
 data_format = 1
 
 [deps]
-base-quests = "^0.2"
+base-quests = "^0.3"
+game = "^0.1"
 
 [runtime]
 memory = "scratch"
@@ -113,7 +115,7 @@ component Reporter {
     var pings = 0
 
     on request visit(player: Player) {
-        player.realm.Happenings.report(player, key: "visits", amount: 2)
+        player.realm.Happenings.report(player, key: @game:tag/visits, amount: 2)
     }
 
     // The same request with no call between mods: what a visit's call is measured
@@ -294,7 +296,9 @@ pub fn build_all(dirs: &Dirs) {
     Session::open(&dirs.quests, &dirs.quests_with())
         .build()
         .unwrap_or_else(|e| panic!("the questbook compiles: {e:#?}"));
-    Session::open(&dirs.reporter, &dirs.library)
+    let mut reporter_with = dirs.quests_with();
+    reporter_with.push(dirs.quests.clone());
+    Session::open(&dirs.reporter, &reporter_with)
         .build()
         .unwrap_or_else(|e| panic!("the reporter compiles: {e:#?}"));
 }

@@ -2645,3 +2645,96 @@ fn a_bodys_crafted_and_block_kinds_are_entity_kinds_past_32() {
         "crafted, placed and broken from bit {shift}: {kinds:#x}"
     );
 }
+
+/// The zones a body came into and went out of (Patina 1.0 item 657, the engine's
+/// `zone_happenings`): a component on the body hears each by the zone's kind, with no
+/// search of its own, and says it again.
+const ZONES: &str = "component Zones {
+    event came(zone: Archetype)
+    event went(zone: Archetype)
+
+    on zone_entered(zone: Archetype?) {
+        if let z = zone { emit came(z) }
+    }
+
+    on zone_left(zone: Archetype?) {
+        if let z = zone { emit went(z) }
+    }
+}
+";
+
+/// The engine's `ZoneEntered` or `ZoneLeft` record: Anne's body and the volume
+/// (9, 90), of the archetype `kind` if it has one.
+fn zone_batch(backend: &patina_manifold::Backend, variant: &str, kind: Option<&str>) -> Vec<u8> {
+    entity_batch(backend, variant, |b| {
+        let b = b.uint(ANNE.body).uint(ANNE.body_id).uint(9).uint(90);
+        match kind {
+            Some(k) => b.byte(1).text(k),
+            None => b.byte(0),
+        }
+    })
+}
+
+#[test]
+fn a_body_hears_the_zones_it_entered_and_left_by_their_kind() {
+    let Some(backend) = backend() else { return };
+    if backend.resolved.zone_entered_event.is_none() {
+        return;
+    }
+    let linked = linked(build(&backend, &[("zones.pta", ZONES)]));
+    for (variant, event) in [("ZoneEntered", "zones.came"), ("ZoneLeft", "zones.went")] {
+        let raised = entity_system_of(
+            &backend,
+            &linked,
+            &[(ANNE.body, "zones")],
+            zone_batch(&backend, variant, Some("game:hill")),
+        );
+        assert_eq!(
+            raised.borrow().as_slice(),
+            [(
+                ANNE.body_id,
+                event.to_string(),
+                Bytes::default().text("game:hill").done()
+            )],
+            "{variant}"
+        );
+        // A volume of no archetype has no kind: the handler hears `none`.
+        let raised = entity_system_of(
+            &backend,
+            &linked,
+            &[(ANNE.body, "zones")],
+            zone_batch(&backend, variant, None),
+        );
+        assert_eq!(raised.borrow().as_slice(), [], "{variant}, no kind");
+    }
+}
+
+#[test]
+fn a_bodys_zone_kinds_are_entity_kinds_35_and_36() {
+    let Some(backend) = backend() else { return };
+    let (Some(entered), Some(left)) = (
+        backend.resolved.zone_entered_event,
+        backend.resolved.zone_left_event,
+    ) else {
+        return;
+    };
+    assert_eq!((entered.1, left.1), (35, 36));
+    let linked = linked(build(&backend, &[("zones.pta", ZONES)]));
+    let decls = declared(&backend, &linked);
+    let shift = if backend.bundle.description.features.get("host_kinds_wide") == Some(&true) {
+        64
+    } else {
+        32
+    };
+    let entity = items(at(&decls, "script.handlers"))
+        .iter()
+        .find(|h| text(at(h, "system")) == "entity_events")
+        .expect("the entity system")
+        .clone();
+    let kinds = match at(&entity, "kinds") {
+        patina_host::Value::Uint(n) => u128::from(*n),
+        patina_host::Value::Uint128(n) => *n,
+        other => panic!("kinds: {other:?}"),
+    };
+    assert_eq!(kinds >> shift, 0b11 << 35, "entered and left: {kinds:#x}");
+}

@@ -6,7 +6,7 @@ Chapter(
     icon: "game:wheat",
     quests: [
         (id: "visits", title: "Visitor", at: (x: 0, y: 0),
-         tasks: [(id: "visit", kind: Report(key: "visits", count: 3))]),
+         tasks: [(id: "visit", kind: Report(key: "game:tag/visits", count: 3))]),
         (id: "chores", title: "Chores", at: (x: 1, y: 0),
          tasks: [(id: "wheat", kind: Collect(item: "game:wheat", count: 1))],
          rewards: [(id: "bread", kind: Items(item: "base:bread", count: 2)),

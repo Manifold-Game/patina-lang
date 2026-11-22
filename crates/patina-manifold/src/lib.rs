@@ -1117,6 +1117,12 @@ impl Backend {
                     None if self.resolved.block_broken_event.map(|g| g.0) == Some(h.event_id) => {
                         DispatchEvent::BlockBroken
                     }
+                    None if self.resolved.zone_entered_event.map(|g| g.0) == Some(h.event_id) => {
+                        DispatchEvent::ZoneEntered
+                    }
+                    None if self.resolved.zone_left_event.map(|g| g.0) == Some(h.event_id) => {
+                        DispatchEvent::ZoneLeft
+                    }
                     None if self.resolved.settings_changed_event.map(|g| g.0)
                         == Some(h.event_id) =>
                     {
@@ -3059,6 +3065,14 @@ impl Backend {
                         None => 0,
                     },
                     DispatchEvent::BlockBroken => match self.resolved.block_broken_event {
+                        Some(g) => 1 << g.1,
+                        None => 0,
+                    },
+                    DispatchEvent::ZoneEntered => match self.resolved.zone_entered_event {
+                        Some(g) => 1 << g.1,
+                        None => 0,
+                    },
+                    DispatchEvent::ZoneLeft => match self.resolved.zone_left_event {
                         Some(g) => 1 << g.1,
                         None => 0,
                     },

@@ -2660,8 +2660,9 @@ pub struct Reward {
 
 // What happened to a player, as the questbook hears it (Q3), is the base library's
 // \`Happened\` (base-quests): a pickup, a kill, a mod's own \`.reported\` progress
-// (\`realm.report(player, key, amount:)\`), a craft and a block placed or broken. A
-// tick's equal ones for one player arrive as one, their amounts summed.`},
+// (\`realm.report(player, key, amount:)\`, keyed by a tag), a craft, a block placed
+// or broken, and a zone entered. A tick's equal ones for one player arrive as one,
+// their amounts summed.`},
       {key:'rewards',label:'rewards.pta',code:`// Kinds of reward. Each is a struct the chapter files build (Q2, Q5), offering the
 // QuestReward trait (X3). Mods add their own the same way. Giving a reward changes
 // the world, so the trait says its function acts.
@@ -2700,7 +2701,7 @@ player_component base:quest_progress`}
      'shared_by':{sig:'let shared_by: TeamKind? = Party',doc:'A setting: whose progress quests are. A team kind (M6) shares it among members; `none` keeps everyone on their own.',meta:'setting of Questbook'},
      'happened':{sig:'event realm.happened(player: Player, what: Happened)',doc:'Raised by the base library for things quests care about, merged per player per tick (a stack of 64 is one happening).',meta:'base event'},
      'what':{sig:'what: Happened',doc:'What happened.',meta:'event parameter'},
-     'Happened':{sig:'enum Happened { picked_up(kind, amount), killed(victim), reported(key, amount), crafted(kind, amount), placed(block, amount), broken(block, amount) }',doc:'Things quests can count. `reported` lets any mod add its own: `realm.report(player, @beltworks:items_moved, amount: 64)`.',meta:'base enum'},
+     'Happened':{sig:'enum Happened { picked_up(kind, amount), killed(victim), reported(key, amount), crafted(kind, amount), placed(block, amount), broken(block, amount), entered(zone, amount) }',doc:'Things quests can count. `reported` lets any mod add its own, keyed by a tag it declares: `realm.report(player, @beltworks:tag/items_moved, amount: 64)`. `entered` is a zone a player came into: a trigger volume the engine watches, named by its archetype.',meta:'base enum'},
      'on_open':{sig:'fn on_open(player: Player) -> int',doc:'Credit when the quest opens, for what the player already has. 0 by default.',meta:'QuestTask'},
      'book':{sig:'let book: QuestProgress',doc:'The progress of whoever holds it: the party, or the player.',meta:'local'},
      'QuestProgress':{sig:'component QuestProgress',doc:'Progress on a player or a team: open quests, counts per task, who claimed what. Synced to its holder\'s members.',meta:'base component'},

@@ -2795,6 +2795,22 @@ except where marked]:
   the purse's own function, a call into another mod (X4). A player without a purse fails the
   claim in the engine's words, which is the experience's setup error, so there is no `fails`
   on the trait.
+- **The stream's zones and its report key** (Patina 1.0 item 657, batch V; PROVISIONAL
+  under the owner's delegation, 2026-11-22):
+  - **Zones.** A zone is watched by the engine's trigger volume (10 Hz, no search of
+    the script's own). The engine raises `zone-entered` and `zone-left` for the entity
+    that came in or went out (feature `zone_happenings`), each naming the volume's
+    archetype. A body hears them as `on zone_entered(zone: Archetype?)` and `on
+    zone_left`. base-quests' `Happened.entered(zone: Archetype, sum amount: int)` and its
+    `Visit(zone:, count:)` task follow, so a chapter names a zone by its archetype. The
+    alternative was the script's own `Zone` sphere, searched each tick, which is what
+    "without a per-tick search" ruled out.
+  - **The key.** `report`'s key is a `Tag` (Q11's "an asset", whose kind was never
+    named): `realm.report(user, key: @game:tag/visits, amount:)`, counted by
+    base-quests' `Reported(key:, count:)`. A tag is a key a mod declares and means
+    nothing else, so the build checks it. That costs a dependency: the reporter and the
+    chapter both need the mod that declares the tag. The alternatives were `stat` (an
+    entity's number) and a new asset kind.
 
 ## Saved state across versions
 

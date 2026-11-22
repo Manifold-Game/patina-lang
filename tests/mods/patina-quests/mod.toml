@@ -22,7 +22,7 @@ data_format = 1
 # The stream it hears and its `Happened`; the party; the purse a `CoinReward`
 # earns into (base-items mints its own coins).
 [deps]
-base-quests = "^0.2"
+base-quests = "^0.3"
 base-teams = "^0.1"
 base-items = "^0.1"
 
