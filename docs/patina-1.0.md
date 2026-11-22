@@ -47,7 +47,9 @@ bulk-17 and base `86bd28b`) did the same; batch P recorded base-lib-4's calls in
 decisions.md and recounted criterion 2 from `host_reach`. Batch Q2 (`batch/2026-11-21q2`:
 trait values decoded once a revision, tags and cues, and `internal fn`'s engine half proven,
 against bulk-18 `7a5f8818d7` and base `6086a82`, base-lib-4's packs rebuilt for bulk-18's
-declarations) did the same; ladder-on-base waits for batch R.
+declarations) did the same; ladder-on-base waits for batch R. Batch R (`batch/2026-11-22r`:
+ladder-on-base with rung-18's follow-ups, against `next`'s slice `30485c3c28` and base
+`a2b617e`) did the same, and ticked the engine work landed (#583, #587).
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -60,7 +62,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 351 decided entries; 38 of the 91 sketchbook IDs (42%) have a part not built; 1 entry still open (the four decide-or-cut items decided by the owner, 2026-11-21); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
+| 1 | Every decision built or cut | open | 356 decided entries; 38 of the 91 sketchbook IDs (42%) have a part not built; 1 entry still open (the four decide-or-cut items decided by the owner, 2026-11-21); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 130 of 168 members reached (77%), 24 left out, 14 waiting; 40 of 59 events reached (68%), 11 left out, 8 waiting; 5 of 5 resources read (tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: bulk-16's item state (`Item.*`) and crossmod's `call_each`, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 2 of 12 example folders still build on stand-in scripts and prelude stand-ins (03, 11; 04, 05, 08, 09, 10 and 12 build on base's code since ladder-on-base) | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
@@ -77,7 +79,7 @@ now (rung 17: `03-minigame/compare/`, on rung 1 alone), the option M2 rejected.
 
 ## 1. Every decision in decisions.md is built or explicitly cut
 
-[decisions.md](decisions.md) holds 351 decided entries and 1 still open (base's `Burnable` and `Powered` functions; the owner decided the other four on 2026-11-21). The items below
+[decisions.md](decisions.md) holds 356 decided entries and 1 still open (base's `Burnable` and `Powered` functions; the owner decided the other four on 2026-11-21). The items below
 are what is decided and not built yet. Each needs building, or cutting with a recorded
 decision. Studio and editor promises are under criterion 5; base library content is under
 criterion 3.

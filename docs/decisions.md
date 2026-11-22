@@ -2482,6 +2482,35 @@ flags any to change]:
   `Pull`, `Tether`, `Dash`, `Leap` and `Launch` (base-player), `Happenings` and the
   questbook running a game's chapter (base-quests), `base:flee` (base-creatures).
 
+How rung-18's ladder-on-base follow-ups settled the ladder on base [built 2026-11-22 on the
+slice `30485c3c28`, merged in batch R; the orchestrator's calls where marked, the others
+decided under the owner's delegation, with their alternatives; the owner flags any to
+change]:
+- **`Health.hurt` skips damage of 0 or less**: it returns at once, with no damage op and no
+  event (base-vitals, base `f2a5bd5`) [the orchestrator's call]. The alternative: a zero
+  hurt raises its event and pays its damage op.
+- **A call into a dependency leaves the caller's frames alone when nothing can come back**:
+  a dependency's code reaches back into a mod's components within a call only through a
+  trait one of them offers (X3), so in a mod none of whose components offers a trait the
+  guard around a dependency's function doesn't write and read back the frames (`772c7ff`).
+  The alternative: every call into a dependency writes its frames.
+- **A `pub var`'s getter skips the entity's lasting id and the needs check**, unless the
+  var holds a value kept by that id (an amount, a unique value), judged by the var's own
+  type (`772c7ff`, `840d25f`, `94cbc9b`). The alternative: every getter asks the id.
+- **The browser gates run the grapple base-free** (its Cooldown and pull the compiler's own
+  fixtures, as its native live-edit test is) until the engine hosts a game whose players
+  are the installed mods' (engine ask L3: the browser host bakes canary-station, which
+  base-player can't sit beside). Their subject, a mod's predicted and client code in the
+  browser, stays whole. The alternative: marking them waiting, which a release gate can't
+  be. publish_costs builds the grapple with what it builds on.
+- **The cross-mod fuel rows are re-pinned with their cause** [the orchestrator's call]:
+  what remains is the call through the host, about 240 fuel at the caller for a `pub var`
+  read, 283 for the nova's Cooldown calls, about 930 for `hurt(amount, by:)`; cutting it is
+  filed (`specs/cross-mod-call-overhead.md`). The 1,000-magpie row runs under
+  base-creatures' coordination config (claims time out, contested ones back off) and does
+  more in the window (885 of 1,000 nuggets hidden, not 759), each hook call costing what it
+  did. The alternative: holding the gates until the overhead is cut.
+
 ## Editor code
 
 - Editor code has its own declarations: `brush Name { … }` and `gizmo for Component { … }`.

@@ -38,25 +38,26 @@ is [limits.md](../limits.md).
 
 ## Status
 
-The reference describes patina-lang batch Q2 (2026-11-21), against Manifold's host as the
-engine's slice gives it (bulk-18, `7a5f8818d7`). Batch Q2 adds a kept kind's trait values
-decoded once a revision, tags read like a list (`entity.tags.contains`, `add`, `remove`)
-and a client `Cue` to stop, and `internal fn` refused by the engine too, to batch P. Batch
-P added the formatter's R1 and R2, versioning-1's renames that keep saved state (`was` on a
-struct and a quest task, an enum case renamed), base-lib-4's compiler halves (a setting
-typed by a dependency's component, `on realm.<event>` from a dependency, a dependency's
-`extend` functions, predictable marks, a dependency's data kinds, `world.create_team`, what
-a body crafted, placed and broke) and `internal fn`'s compiler half, to batch O's measured
-compiler stack on batch N. Batch N ran crossmod-1's engine-backed halves (`if mod`,
-contract mods, `entity.Trait?`, a trait's event across mods) on batch M, which added
-screens-text-1's block screens and text for each reader, and criterion 4's cost items, to
-batch L, which merged criterion 7's language notes (late wakes, a failed resume, a
-divergence's effect order), crossmod-1's mods working together (contract and glue mods, `if
-mod`, `deprecated`, failing and waiting calls between mods, lists and maps across a call),
-blocks-e6's per-state looks, light and loot, and client-team's input reads, client code's
-presses, HUD values and team changes. Every example on these pages builds as its fence
-says: 774 examples, among them 328 mistakes that each give their code first and 7 that give
-their warning.
+The reference describes patina-lang batch R (2026-11-22), against Manifold's host as the
+engine's slice in `next` gives it (`30485c3c28`). Batch R adds the ladder on base (its
+examples' stand-ins replaced by the base library's code) to batch Q2, which added a kept
+kind's trait values decoded once a revision, tags read like a list (`entity.tags.contains`,
+`add`, `remove`) and a client `Cue` to stop, and `internal fn` refused by the engine too,
+to batch P. Batch P added the formatter's R1 and R2, versioning-1's renames that keep saved
+state (`was` on a struct and a quest task, an enum case renamed), base-lib-4's compiler
+halves (a setting typed by a dependency's component, `on realm.<event>` from a dependency,
+a dependency's `extend` functions, predictable marks, a dependency's data kinds,
+`world.create_team`, what a body crafted, placed and broke) and `internal fn`'s compiler
+half, to batch O's measured compiler stack on batch N. Batch N ran crossmod-1's
+engine-backed halves (`if mod`, contract mods, `entity.Trait?`, a trait's event across
+mods) on batch M, which added screens-text-1's block screens and text for each reader, and
+criterion 4's cost items, to batch L, which merged criterion 7's language notes (late
+wakes, a failed resume, a divergence's effect order), crossmod-1's mods working together
+(contract and glue mods, `if mod`, `deprecated`, failing and waiting calls between mods,
+lists and maps across a call), blocks-e6's per-state looks, light and loot, and
+client-team's input reads, client code's presses, HUD values and team changes. Every
+example on these pages builds as its fence says: 774 examples, among them 328 mistakes that
+each give their code first and 7 that give their warning.
 
 Error codes with no example (a mistake no single build can show, or a compiler bug): P0100,
 P0490, P0606, P0801, P0802, P0803, P0823, P0905, P0974, P0975, P0990 and P0991; each entry
