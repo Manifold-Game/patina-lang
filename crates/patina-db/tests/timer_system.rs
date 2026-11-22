@@ -12,9 +12,9 @@
 //! - `an_interval_that_is_no_time_runs_no_code`: it is said, where the interval is
 //!   written, and answered a second.
 //! - `the_timers_stop_at_one_of_the_ticks_limits`: a search the engine refuses for
-//!   the tick's limit undoes that timer's run and stops the system; nothing fails,
-//!   and the timers not answered are due next tick. A search refused for being
-//!   too wide fails the run as it did.
+//!   the tick's limit (`other("tick-limit")`) undoes that timer's run and stops the
+//!   system; nothing fails, and the timers not answered are due next tick. A search
+//!   refused for its own limits (`too-large`: too wide here) fails the run.
 //! - `what_the_engine_is_told`: the declared timers and their system; a mod with no
 //!   timer declares none and has no code for any.
 
@@ -253,9 +253,11 @@ fn the_timers_stop_at_one_of_the_ticks_limits() {
         .iter()
         .flat_map(|t| row(*t, part("watch"), id, false))
         .collect();
-    // The engine answers the mod's first search of the tick and refuses every
-    // one after it: `too-large`, with the limit.
-    let searches = |h: &mut Scripted, allowed: usize| {
+    // The engine answers the mod's first `allowed` searches of the tick and
+    // refuses every one after it: at the tick's limit `other("tick-limit")`
+    // (`query-error` case 3; this engine says `tick_limit_refused`, final list
+    // D01), else for the search's own limits `too-large`, with the limit.
+    let searches = |h: &mut Scripted, allowed: usize, tick_limit: bool| {
         let mut made = 0;
         h.on("manifold:entity/entity#offering", move |cx, args| {
             let rp = args[1].i32() as u32;
@@ -264,8 +266,16 @@ fn the_timers_stop_at_one_of_the_ticks_limits() {
                 cx.u64(rp, 0);
                 cx.u64(rp + 8, 0);
                 cx.u8(rp, 1);
-                cx.u8(rp + 4, 0);
-                cx.u32(rp + 8, allowed as u32);
+                if tick_limit {
+                    let code = b"tick-limit";
+                    let at = cx.alloc(code);
+                    cx.u8(rp + 4, 3);
+                    cx.u32(rp + 8, at);
+                    cx.u32(rp + 12, code.len() as u32);
+                } else {
+                    cx.u8(rp + 4, 0);
+                    cx.u32(rp + 8, 4096);
+                }
             } else {
                 // One enemy found.
                 let found: Vec<u8> = [21u64, 2100, part("enemy")]
@@ -280,7 +290,7 @@ fn the_timers_stop_at_one_of_the_ticks_limits() {
     };
     let mut h = host(&decls, &[7, 8, 9, 21], due.clone());
     places(&mut h);
-    searches(&mut h, 1);
+    searches(&mut h, 1, true);
     let mut run = Run::new(&linked, h);
     system(&mut run).expect("nothing fails at the tick's limit");
     let seen =
@@ -304,7 +314,7 @@ fn the_timers_stop_at_one_of_the_ticks_limits() {
     // met: both run.
     let mut h = host(&decls, &[7, 8, 9, 21], due[32..].to_vec());
     places(&mut h);
-    searches(&mut h, 64);
+    searches(&mut h, 64, true);
     let mut run = Run::new(&linked, h);
     system(&mut run).unwrap();
     assert_eq!(
@@ -315,19 +325,19 @@ fn the_timers_stop_at_one_of_the_ticks_limits() {
         ]
     );
 
-    // A search wider than the engine searches is refused with the same word, and
-    // that is no limit of the tick: the run fails, with words.
+    // A search wider than the engine searches is refused `too-large`, the
+    // search's own limit and no limit of the tick: the run fails, with words.
     let wide = WATCH.replace("12m", "300m");
     let linked = review_backend_support::linked(build(&backend, &[("w.pta", &wide)]));
     let decls = declared(&backend, &linked);
     let id = timers(&decls)[0].0;
     let mut h = host(&decls, &[7, 21], row(towers[0], part("watch"), id, false));
     places(&mut h);
-    searches(&mut h, 0);
+    searches(&mut h, 0, false);
     let mut run = Run::new(&linked, h);
     assert!(system(&mut run).is_err(), "a search too wide fails the run");
     let failing = run.host().failing.join("\n");
-    assert!(failing.contains("too wide an area"), "{failing}");
+    assert!(failing.contains("an area reaching past 256 m"), "{failing}");
     assert!(ran(run.host()).is_empty());
 }
 
