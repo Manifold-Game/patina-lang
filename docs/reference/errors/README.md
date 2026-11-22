@@ -253,7 +253,6 @@ under.
 | [P0801](p08.md#p0801-the-hosts-prelude-declares-a-type-of-a-kind-it-has-no-name-for) | error | The host's prelude declares a type of a kind it has no name for | `patina-sema/prelude.rs` |
 | [P0802](p08.md#p0802-the-hosts-prelude-names-a-type-it-doesnt-declare) | error | The host's prelude names a type it doesn't declare | `patina-sema/prelude.rs` |
 | [P0803](p08.md#p0803-a-host-function-or-field-in-the-prelude-names-no-receiver) | error | A host function or field in the prelude names no receiver | `patina-sema/prelude.rs` |
-| [P0804](p08.md#p0804-a-function-on-another-entity-waits) | error | A function on another entity waits | `patina-sema/check.rs` |
 | [P0805](p08.md#p0805-a-defer-waits) | error | A `defer` waits | `patina-sema/check.rs` |
 | [P0806](p08.md#p0806-a-call-that-waits-where-this-handler-or-timer-cant-pause) | error | A call that waits where this handler or timer can't pause | `patina-sema/check.rs` |
 | [P0807](p08.md#p0807-a-function-that-can-fail-waits) | error | A function that can fail waits | `patina-sema/check.rs` |

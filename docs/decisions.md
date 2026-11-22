@@ -434,9 +434,10 @@ not listed here is still open.
   gives nothing. A failed run spawns nothing.
 - A call that gives nothing, on an entity spawned in this run, is made when the entity
   exists (the next tick), in the order written; anything that needs an answer from it
-  fails the run at that line. That only calls written in the function that spawned the
-  entity are held is this compiler's limit, not the language's, and its error says what
-  to do. An entity spawned this tick and put in a `var` reads back in that tick as still
+  fails the run at that line, wherever the call is written: in the function that spawned
+  the entity, or in one of the component's functions it was handed to as an `Entity`
+  parameter, or on an `Entity` `var` it was put in (built since
+  m3-waiting-calls; before, only the spawning function's calls were held). An entity spawned this tick and put in a `var` reads back in that tick as still
   to come and, if it never came to be, later as `none` [decided under the owner's delegation, 2026-11-14].
 - `Entity with Enemy` also has everything Enemy needs, including what those components need.
   Outsiders use the component's name (`foe.Health`); the names a component gives its
@@ -756,9 +757,10 @@ away, owner to confirm, with its alternative]:
   every part of it; so does removing the component a waiting call is running in, since
   the call can't finish without it. Each mod's `defer`s run, innermost first [M3; agreed
   with the mod-calls engine spec, 2026-11-09]. (Built since crossmod-1 W: calling another
-  mod's `pub fn` that waits where the caller may wait. Not built yet: `start`ing one,
-  P0215; one as an arm of `wait first`, P0809; a waiting function of another entity's
-  component, P0804.)
+  mod's `pub fn` that waits where the caller may wait; since m3-waiting-calls, a waiting
+  `pub` or `internal` function of the mod's own component on another entity, whose task
+  the caller starts in the module and waits on as across mods. Not built yet: `start`ing
+  another mod's, P0215; one as an arm of `wait first`, P0809.)
 - `wait until condition` pauses until the condition is true. It is rechecked only when
   something it reads changes. Anything the engine can't track is checked once a tick, and
   the studio shows the cost per handler (from the engine's cost ledger, not per entity).

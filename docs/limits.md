@@ -53,9 +53,8 @@ Each is an error today, with the code it gives.
 - **A block's `needs` of a component that hears events, has settings, raises events or
   waits**, or holds an optional, a struct, a map, an asset or a place, is refused
   (P0456): the component a block needs keeps plain vars on its cell (blocks-1b).
-- **A function that waits, of another entity's component** (P0804) or of a dependency
-  (P0215), can't be called: call it on the entity's own code, or `emit` an event its
-  component hears.
+- **A dependency's function that waits** can't be started (P0215): call it where the
+  caller may wait, and the caller waits with it.
 - **Not in the host's prelude yet** (P0206 "has no function", or P0205 for the name):
   a player's name.
 
@@ -183,9 +182,12 @@ Limits are for each mod, each tick:
 ## Spawning
 
 - **A new entity exists from the next tick.** A call on it that gives nothing
-  (`foe.PathFollower.follow(road)`) is held and made then, when it is written in the
-  function that spawned it. Anywhere else, and for anything that needs an answer, the
-  run fails: "`foe` was spawned in this run and exists from the next tick."
+  (`foe.PathFollower.follow(road)`) is held and made then, in the function that spawned
+  it or in a function of the component it was handed to as an `Entity` parameter (through
+  any number of such calls), or on an `Entity` `var` it was put in. For anything that
+  needs an answer, and for a call on an entity a function gave back, the run fails: a
+  host call says "the entity was spawned in this run and exists from the next tick", a
+  component's function that the entity has no such component yet.
 - A mod may have 512 things of its own making alive, and make 64 in a tick, unless its
   `mod.toml` asks for more (`entity.live.max`, `entity.spawns-per-tick.max`).
 - `world.spawn(kind, at: place, owner: player)` makes the new entity that player's

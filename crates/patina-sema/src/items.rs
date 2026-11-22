@@ -1065,12 +1065,18 @@ pub fn enums_of(tree: &SyntaxNode) -> Vec<crate::prelude::EnumSig> {
         .unwrap_or_default()
 }
 
-/// A function for each call that a body makes, as a statement, on an entity it has
-/// just spawned (`let foe = world.spawn(…)`, then `foe.PathFollower.follow(road)`):
-/// the entity exists from the next tick, so the call is held and made then, by this
-/// function started as a task. Found by how the code is written; the callee must
-/// give nothing back, wait for nothing and not be able to fail, or there is no such
-/// function and the call fails where it is made.
+/// A function for each call that a body makes, as a statement, on another entity
+/// (`foe.PathFollower.follow(road)`, `e.Target.mark(7)`): when that entity was
+/// spawned in this run it exists from the next tick, so the call is held and made
+/// then, by this function started as a task [rung 9 §2.6; patina-1.0.md 167].
+///
+/// Found by how the code is written, on the names that can hold such an entity (see
+/// [`spawned_names`]): the spawn's own local, an `Entity` parameter of a function of
+/// the component that one of them is handed to, an `Entity` var one is put in. So a
+/// helper never handed a spawned entity (`start_for(user: Entity)`) costs nothing.
+/// The callee must give nothing back, wait for nothing and not be able to fail, or
+/// there is no such function and the call fails where it is made when the entity is
+/// still to come.
 pub fn held_calls(
     files: &[(&str, &SyntaxNode)],
     prelude: &HostPrelude,
@@ -1090,32 +1096,8 @@ pub fn held_calls(
             {
                 continue;
             }
-            for member in c.members() {
-                let body = match member {
-                    Member::Fn(f) => f.body().map(|b| b.syntax()),
-                    Member::Handler(h) => h.body().map(|b| b.syntax()),
-                    _ => None,
-                };
-                let Some(body) = body else { continue };
-                // The names bound to what `world.spawn` gave.
-                let mut spawned: Vec<&str> = Vec::new();
-                for node in body.descendants() {
-                    let Some(l) = ast::LetStmt::cast(node) else {
-                        continue;
-                    };
-                    let is_spawn = l.init().is_some_and(|e| {
-                        matches!(e.kind(), ExprKind::Call { callee: Some(c), .. }
-                            if matches!(c.kind(), ExprKind::Field { base: Some(b), name: Some(n) }
-                                if n.text == "spawn"
-                                    && matches!(b.kind(), ExprKind::Name(w) if w.text == "world")))
-                    });
-                    if let (true, Some(name)) = (is_spawn, l.name()) {
-                        spawned.push(name.text.as_str());
-                    }
-                }
-                if spawned.is_empty() {
-                    continue;
-                }
+            for (body, holders) in spawned_names(c) {
+                let on = |e: ast::Expr<'_>| matches!(e.kind(), ExprKind::Name(x) if holders.contains(&x.text.as_str()));
                 for node in body.descendants() {
                     let Some(st) = ast::ExprStmt::cast(node) else {
                         continue;
@@ -1134,7 +1116,6 @@ pub fn held_calls(
                     else {
                         continue;
                     };
-                    let on = |e: ast::Expr<'_>| matches!(e.kind(), ExprKind::Name(x) if spawned.contains(&x.text.as_str()));
                     let held = match base.kind() {
                         _ if on(base) => Held::Host {
                             part: None,
@@ -1176,7 +1157,7 @@ pub fn held_calls(
                 .iter()
                 .find(|c| c.is_component() && c.name == *component)
                 .and_then(|c| c.func(func))
-                .filter(|(_, f)| f.public && f.ret == Ty::Unit && f.fails.is_none())
+                .filter(|(_, f)| f.public && f.ret == Ty::Unit && f.fails.is_none() && !f.waits)
                 .map(|(_, f)| {
                     f.params
                         .iter()
@@ -1247,6 +1228,154 @@ pub fn held_calls(
             rest: false,
         });
     }
+}
+
+/// Each body of a component, with the names in it that may hold an entity spawned
+/// in this run, by how the code is written [patina-1.0.md 167]: a local bound to
+/// what `world.spawn` gave; an `Entity` parameter of a function of the component
+/// that some call in the component hands one of these names to (by position or by
+/// label, through any number of such calls); an `Entity` var one of them is set to
+/// (`made = foe`). A predicted handler's names count too: it can spawn only in
+/// `server { }`, and the checker holds nothing outside it.
+fn spawned_names<'a>(c: ast::Component<'a>) -> Vec<(&'a SyntaxNode, Vec<&'a str>)> {
+    // An entity's type as written: `Entity` or `Entity with …`, not optional.
+    let entity = |t: Option<ast::TypeRef<'_>>| {
+        t.is_some_and(|t| !t.optional() && t.name().is_some_and(|n| n.text == "Entity"))
+    };
+    // The component's `Entity` vars.
+    let vars: Vec<&str> = c
+        .members()
+        .filter_map(|m| match m {
+            Member::Var(v) if entity(v.ty()) => v.name().map(|n| n.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    // Each body: its function's name and parameters (name, whether an `Entity`),
+    // and the locals it binds to a spawn.
+    struct Body<'a> {
+        node: &'a SyntaxNode,
+        func: Option<&'a str>,
+        params: Vec<(&'a str, bool)>,
+        spawned: Vec<&'a str>,
+    }
+    let mut bodies: Vec<Body<'a>> = Vec::new();
+    for member in c.members() {
+        let (node, func, params): (_, _, Vec<(&str, bool)>) = match member {
+            Member::Fn(f) => (
+                f.body().map(|b| b.syntax()),
+                f.name().map(|n| n.text.as_str()),
+                f.params()
+                    .filter_map(|p| p.name().map(|n| (n.text.as_str(), entity(p.ty()))))
+                    .collect(),
+            ),
+            Member::Handler(h) => (h.body().map(|b| b.syntax()), None, Vec::new()),
+            _ => continue,
+        };
+        let Some(node) = node else { continue };
+        let mut spawned = Vec::new();
+        for n in node.descendants() {
+            let Some(l) = ast::LetStmt::cast(n) else {
+                continue;
+            };
+            let is_spawn = l.init().is_some_and(|e| {
+                matches!(e.kind(), ExprKind::Call { callee: Some(c), .. }
+                    if matches!(c.kind(), ExprKind::Field { base: Some(b), name: Some(n) }
+                        if n.text == "spawn"
+                            && matches!(b.kind(), ExprKind::Name(w) if w.text == "world")))
+            });
+            if let (true, Some(name)) = (is_spawn, l.name()) {
+                spawned.push(name.text.as_str());
+            }
+        }
+        bodies.push(Body {
+            node,
+            func,
+            params,
+            spawned,
+        });
+    }
+    // To a fixed point: the parameters (function, name) and vars handed a name that
+    // may hold one.
+    let mut params: Vec<(&str, &str)> = Vec::new();
+    let mut held_vars: Vec<&str> = Vec::new();
+    let holders = |b: &Body<'a>, params: &[(&str, &str)], held_vars: &[&'a str]| -> Vec<&'a str> {
+        let mut out = b.spawned.clone();
+        if let Some(f) = b.func {
+            out.extend(
+                b.params
+                    .iter()
+                    .filter(|(p, _)| params.contains(&(f, *p)))
+                    .map(|(p, _)| *p),
+            );
+        }
+        out.extend(held_vars.iter().copied());
+        out
+    };
+    loop {
+        let before = (params.len(), held_vars.len());
+        for b in &bodies {
+            let names = holders(b, &params, &held_vars);
+            if names.is_empty() {
+                continue;
+            }
+            let holds = |e: Option<ast::Expr<'_>>| {
+                e.is_some_and(
+                    |e| matches!(e.kind(), ExprKind::Name(x) if names.contains(&x.text.as_str())),
+                )
+            };
+            for n in b.node.descendants() {
+                if let Some(a) = ast::AssignStmt::cast(n) {
+                    if a.op().is_some_and(|o| o.text == "=")
+                        && holds(a.value())
+                        && let Some(ExprKind::Name(v)) = a.place().map(|p| p.kind())
+                        && let Some(v) = vars.iter().find(|x| **x == v.text)
+                        && !held_vars.contains(v)
+                    {
+                        held_vars.push(v);
+                    }
+                    continue;
+                }
+                let Some(e) = ast::Expr::cast(n) else {
+                    continue;
+                };
+                let ExprKind::Call {
+                    callee: Some(callee),
+                    args,
+                } = e.kind()
+                else {
+                    continue;
+                };
+                let ExprKind::Name(f) = callee.kind() else {
+                    continue;
+                };
+                let Some(target) = bodies.iter().find(|t| t.func == Some(f.text.as_str())) else {
+                    continue;
+                };
+                for (i, arg) in args.iter().enumerate() {
+                    if !holds(arg.value()) {
+                        continue;
+                    }
+                    let param = match arg.label() {
+                        Some(l) => target.params.iter().find(|(p, _)| *p == l.text),
+                        None => target.params.get(i),
+                    };
+                    if let (Some((p, true)), Some(func)) = (param, target.func)
+                        && !params.contains(&(func, *p))
+                    {
+                        params.push((func, p));
+                    }
+                }
+            }
+        }
+        if (params.len(), held_vars.len()) == before {
+            break;
+        }
+    }
+    bodies
+        .iter()
+        .map(|b| (b.node, holders(b, &params, &held_vars)))
+        .filter(|(_, names)| !names.is_empty())
+        .collect()
 }
 
 /// The name of the function that reads var `var` for another entity's code.
@@ -1588,9 +1717,18 @@ pub fn mark_waits(components: &mut [ComponentSig]) {
                 let waits = calls.iter().any(|(need, name)| {
                     let target = match need {
                         None => Some(ci),
-                        Some(n) => components[ci].need(n).and_then(|(_, nd)| {
-                            components.iter().position(|x| x.name == nd.component)
-                        }),
+                        Some(n) => components[ci]
+                            .need(n)
+                            .and_then(|(_, nd)| {
+                                components.iter().position(|x| x.name == nd.component)
+                            })
+                            // Not a need: a component by its name, called on another
+                            // entity [M3; patina-1.0.md 166].
+                            .or_else(|| {
+                                components
+                                    .iter()
+                                    .position(|x| x.is_component() && x.name == *n)
+                            }),
                     };
                     target.is_some_and(|t| {
                         components[t].fns.iter().any(|g| g.name == *name && g.waits)
@@ -1699,11 +1837,17 @@ fn body_calls(body: &SyntaxNode) -> (bool, Vec<(Option<String>, String)>) {
                         ExprKind::Field {
                             base: Some(b),
                             name: Some(m),
-                        } => {
-                            if let ExprKind::Name(t) = b.kind() {
-                                calls.push((Some(t.text.clone()), m.text.clone()));
-                            }
-                        }
+                        } => match b.kind() {
+                            ExprKind::Name(t) => calls.push((Some(t.text.clone()), m.text.clone())),
+                            // A call on another entity's component (`bell.Bell.toll()`),
+                            // by the component's name: one that waits makes this
+                            // function wait with it [M3; patina-1.0.md 166].
+                            ExprKind::Field {
+                                base: Some(_),
+                                name: Some(c),
+                            } => calls.push((Some(c.text.clone()), m.text.clone())),
+                            _ => {}
+                        },
                         _ => {}
                     }
                 }

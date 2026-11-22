@@ -1491,10 +1491,11 @@ impl Backend {
             .any(|f| calls(&f.body, patina_ir::lower::task_rt::ON_EVENT));
         // A `pub fn` that waits, which another mod's call waits on: its task's state
         // [crossmod-1 W].
-        glue.serves_waits = input
-            .components
-            .iter()
-            .any(|c| c.fns.iter().any(|f| patina_sema::waiting::served(c, f)));
+        glue.serves_waits = input.components.iter().any(|c| {
+            c.fns
+                .iter()
+                .any(|f| patina_sema::waiting::answers_from_task(c, f))
+        });
         // Code that calls a dependency's function that waits [crossmod-1 W].
         glue.call_waits = m
             .functions
@@ -1892,6 +1893,17 @@ impl Backend {
                     }
                     _ => calling::remote_guard_fn(&guard, access.is_some_and(|a| !a.reaches)),
                 });
+            }
+        }
+        // The reader of a waiting call's result, for the mod's own function waited on
+        // from another entity: the result comes on the task's key as it does across
+        // mods [M3; patina-1.0.md 166].
+        for c in input.components.iter().filter(|c| c.foreign.is_none()) {
+            for f in &c.fns {
+                let name = patina_ir::remote_answer_entry(&f.qualified);
+                if m.function(&name).is_none() && calling::calls(&m, &name) {
+                    m.functions.push(glue.remote_answer_entry(f));
+                }
             }
         }
         // A dependency's function called on another entity goes through the host,
@@ -2379,7 +2391,11 @@ impl Backend {
             // The end of a task that answers another mod's waiting call, and the
             // host's end of it [crossmod-1 W].
             for c in input.components {
-                for f in c.fns.iter().filter(|f| patina_sema::waiting::served(c, f)) {
+                for f in c
+                    .fns
+                    .iter()
+                    .filter(|f| patina_sema::waiting::answers_from_task(c, f))
+                {
                     let name = patina_sema::waiting::finish_entry(&f.qualified);
                     if m.function(&name).is_none() && calling::calls(&m, &name) {
                         m.functions.push(glue.finish_entry(f));

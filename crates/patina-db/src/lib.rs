@@ -1836,12 +1836,39 @@ impl Db {
                 _ => None,
             })
             .collect();
-        for (ci, fi, body) in patina_sema::waiting::add(&mut components, &|ci, fi| {
-            checked
-                .iter()
-                .find(|(c, f, _)| *c == ci && *f == fi)
-                .map(|(_, _, b)| b.clone())
-        }) {
+        // And a call the mod's own code makes, waiting, on another entity's
+        // function of the mod's own: the same task, started in the module [M3;
+        // patina-1.0.md 166].
+        let mut waited: std::collections::BTreeSet<(usize, usize)> = Default::default();
+        for (_, _, body, _) in &bodies {
+            patina_sema::thir::walk(&body.stmts, &mut |node| {
+                if let patina_sema::thir::Node::Expr(patina_sema::thir::Expr {
+                    kind:
+                        patina_sema::thir::ExprKind::RemoteCall {
+                            component,
+                            func,
+                            waits: Some(_),
+                            ..
+                        },
+                    ..
+                }) = node
+                    && components[*component as usize].foreign.is_none()
+                {
+                    waited.insert((*component as usize, *func));
+                }
+                true
+            });
+        }
+        for (ci, fi, body) in patina_sema::waiting::add(
+            &mut components,
+            &|ci, fi| {
+                checked
+                    .iter()
+                    .find(|(c, f, _)| *c == ci && *f == fi)
+                    .map(|(_, _, b)| b.clone())
+            },
+            &|ci, fi| waited.contains(&(ci, fi)),
+        ) {
             let file = components[ci].file.clone();
             bodies.push((ci, BodyRef::Fn(fi), body, file));
         }

@@ -7157,13 +7157,21 @@ impl Cx<'_> {
         }
     }
 
-    /// For a call made as a statement on a local that holds what `world.spawn` gave:
-    /// `if foe.pending { start <the held function>(foe, …) } else { the call }`. The
-    /// held function is one [`crate::items::held_calls`] made for this component and
-    /// this callee; with none, the call is made as it stands, and fails if the
-    /// entity is still to come.
+    /// For a call made as a statement on an entity a local or a var holds (the spawn
+    /// in this body, a parameter, a var: wherever it came from):
+    /// `if foe.pending { start <the held function>(foe, …) } else { the call }`, so a
+    /// call on an entity spawned in this run is made when it exists [rung 9 §2.6;
+    /// patina-1.0.md 167]. The held function is one [`crate::items::held_calls`] made
+    /// for this component and this callee; with none, the call is made as it stands,
+    /// and fails if the entity is still to come. A local or a var is read again at no
+    /// cost, so the entity is worked out once more for the call.
     fn held_call(&self, e: &Expr) -> Option<Stmt> {
         use crate::items::Held;
+        // Predicted code outside `server { }` spawns nothing, so nothing it calls on
+        // is still to come.
+        if self.predicted && !self.in_server {
+            return None;
+        }
         // The entity the call is on, what of it, and the call's own values.
         let (on, held, args): (&Expr, Held, &[Expr]) = match &e.kind {
             ExprKind::RemoteCall {
@@ -7209,21 +7217,18 @@ impl Cx<'_> {
             }
             _ => return None,
         };
-        let ExprKind::Local(id) = on.kind else {
-            return None;
-        };
-        let spawned = matches!(
-            self.inits.get(id.0 as usize),
-            Some(Some(Expr { kind: ExprKind::HostCall { binding, .. }, .. })) if self.is_spawn(*binding)
-        );
-        if !spawned {
+        // A component call's receiver is typed as that component on its entity
+        // (`Remote`); a host call's is the entity itself.
+        if !matches!(on.ty, Ty::Entity | Ty::Remote(_))
+            || !matches!(on.kind, ExprKind::Local(_) | ExprKind::Var(_))
+        {
             return None;
         }
         let (fi, f) = self.component.func(&held.name())?;
         let pending = self.cx.prelude.member(Ty::Entity, "pending")?;
         let range = e.range;
         let entity = Expr {
-            kind: ExprKind::Local(id),
+            kind: on.kind.clone(),
             ty: Ty::Entity,
             range,
         };
@@ -9831,22 +9836,10 @@ impl Cx<'_> {
         else {
             return x;
         };
-        // A dependency's function that waits: the caller waits with it as one task
-        // (`call-waiting`) [X4, M3; crossmod-1 W]. The mod's own, on another
-        // entity, isn't built.
-        let foreign = self.cx.components[ci as usize].foreign.is_some();
-        if waits.is_some() && !foreign {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0804",
-                    n.range,
-                    format!(
-                        "`{}` waits, and this compiler can't wait on another entity's function yet",
-                        n.text
-                    ),
-                )
-            }));
-        }
+        // A function that waits, on another entity: the caller waits with it as one
+        // task. A dependency's goes through the host (`call-waiting`) [X4, M3;
+        // crossmod-1 W]; the mod's own starts its task in the module and waits on
+        // its key [M3; patina-1.0.md 166].
         let callee = &self.cx.components[ci as usize].fns[func];
         // An `internal fn` is its mod's components' to call, as a `pub fn` is.
         if !callee.public && !callee.internal {
@@ -9895,7 +9888,7 @@ impl Cx<'_> {
                 qualified,
                 args,
                 fails,
-                waits: waits.filter(|_| foreign),
+                waits,
             },
             ty: x.ty,
             range,

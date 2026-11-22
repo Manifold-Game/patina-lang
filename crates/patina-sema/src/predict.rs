@@ -274,6 +274,15 @@ impl Pass<'_> {
                     }
                 }
             }
+            // A call held until a just-spawned entity exists
+            // ([`crate::check`]'s `held_call`): the held start only runs on the
+            // server, for an entity spawned in this run, which predicted code never
+            // has, so the call as written is what is predicted [patina-1.0.md 167].
+            Stmt::If {
+                then, otherwise, ..
+            } if self.is_held(then) => {
+                self.walk_stmts(w, otherwise, false);
+            }
             Stmt::If {
                 cond,
                 then,
@@ -407,6 +416,20 @@ impl Pass<'_> {
         for l in lists {
             self.walk_stmts(w, l, false);
         }
+    }
+
+    /// Whether `then` is a held call's start: the one statement starting a held
+    /// function (`held#…`, [`crate::items::Held::name`]).
+    fn is_held(&self, then: &[Stmt]) -> bool {
+        matches!(
+            then,
+            [Stmt::Expr(Expr { kind: ExprKind::Start { component, func, .. }, .. })]
+                if self
+                    .components
+                    .get(*component as usize)
+                    .and_then(|c| c.fns.get(*func))
+                    .is_some_and(|f| f.name.starts_with("held#"))
+        )
     }
 
     /// Whether `e` is the entity a trace hit: `hit.entity` itself, a local that
