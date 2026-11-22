@@ -45,7 +45,9 @@ component Brew {
 // A kettle: a use starts the player's brew and opens its countdown for them.
 block Kettle {
     on use(player: Player) {
-        player.Brew.start()
-        player.open_screen(@patina-screens-text:brew)
+        if let p: Player with Brew = player {
+            p.Brew.start()
+            p.open_screen(@patina-screens-text:brew)
+        }
     }
 }
