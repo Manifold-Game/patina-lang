@@ -6,8 +6,9 @@ runs the packer's browser parity gate, which needs Node and Chromium until it ca
 somewhere else. The [1.0 checklist](patina-1.0.md) (criterion 6) tracks that, with the
 open questions in the creator-toolchain spec.
 
-No archive is published yet: releasing is the owner's call. The scripts build and install
-one locally.
+No release is published yet: publishing waits on the owner. Releases will live at
+`https://docs.manifold.quest/patina/<version>/`, each with a signed `SHA256SUMS`, and the
+scripts build, sign and install one locally.
 
 ## What an archive holds
 
@@ -70,10 +71,13 @@ names. Without `--version`, the version is `0.0.0-local.<commit>`.
 
 ## Installing
 
-On Linux, from an archive, or run inside an unpacked release:
+On Linux, from a release folder (a URL or a path), an archive, or run inside an unpacked
+release:
 
 ```bash
-./install.sh [--prefix <dir>] [--archive <patina-….tar.gz>] [--no-link]
+sh install.sh --from https://docs.manifold.quest/patina/<version>/
+./install.sh --archive <patina-….tar.gz> [--unsigned]
+./install.sh [--prefix <dir>] [--no-link]
 ```
 
 It installs to `<prefix>/share/patina/<version>/` (default prefix `~/.local`) and links
@@ -82,16 +86,25 @@ It installs to `<prefix>/share/patina/<version>/` (default prefix `~/.local`) an
 On Windows:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1 [-Prefix <dir>] [-Archive <patina-….zip>] [-NoPath]
+powershell -ExecutionPolicy Bypass -File install.ps1 -From https://docs.manifold.quest/patina/<version>/
+powershell -ExecutionPolicy Bypass -File install.ps1 -Archive <patina-….zip> [-Unsigned]
+powershell -ExecutionPolicy Bypass -File install.ps1 [-Prefix <dir>] [-NoPath]
 ```
 
 It installs to `<Prefix>\<version>` (default `%LOCALAPPDATA%\Programs\Patina`), points the
 junction `<Prefix>\current` at it, and puts `<Prefix>\current\bin` on the user's `PATH`.
 
 Both scripts:
-- check the archive against the `SHA256SUMS` beside it, when there is one, and every file
-  against `MANIFEST.sha256`, before installing anything;
+- with `--from` or `--archive`, check that `SHA256SUMS` is signed by the release key (its
+  public half is written into each script, and is `release-key.pub` in every release folder),
+  using `ssh-keygen` from OpenSSH (on Windows, its built-in OpenSSH client);
+- then check the archive against its digest in `SHA256SUMS`, and every file against
+  `MANIFEST.sha256`, before installing anything;
+- refuse an archive with no signature, unless given `--unsigned` (`-Unsigned`) for a local build;
+- inside an unpacked release, have no signature to check, and check the files against the
+  manifest only;
 - run the installed `patina --version`;
 - remove what they installed when given `--uninstall` (`-Uninstall`).
 
-Nothing is downloaded.
+`--from` downloads `SHA256SUMS`, its signature and this platform's archive from the release
+folder, and nothing else.
