@@ -704,8 +704,9 @@ const SCRIBE: &str = "patina-e2e-scribe";
 const DESKS: &str = "patina-e2e-desks";
 
 /// lists-seams S3: a struct's trait value handed to another mod's `pub fn`, alone and
-/// in a list. The ledger declares `Task` and its struct `Collect`; the scribe makes
-/// `Collect`s and hands them over; the ledger calls each through the trait.
+/// in a list. The ledger declares `Goal` and its struct `Collect`; the scribe makes
+/// `Collect`s and hands them over, gets two back as a `[Goal]` (the ledger's `pair`)
+/// and hands that list back; the ledger calls each through the trait.
 #[test]
 fn trait_values_cross_a_call() {
     home();
@@ -715,11 +716,11 @@ fn trait_values_cross_a_call() {
         &ledger,
         LEDGER,
         "",
-        "pub trait Task {
+        "pub trait Goal {
     fn goal() -> int
 }
 
-pub struct Collect: Task {
+pub struct Collect: Goal {
     n: int
 
     fn goal() -> int {
@@ -730,18 +731,22 @@ pub struct Collect: Task {
 pub component Book {
     sync var seen = 0
 
-    pub fn goal_of(t: Task) -> int {
+    pub fn goal_of(t: Goal) -> int {
         seen += 1
         return t.goal()
     }
 
-    pub fn total(of: [Task]) -> int {
+    pub fn total(of: [Goal]) -> int {
         seen += 1
         var sum = 0
         for t in of {
             sum += t.goal()
         }
         return sum
+    }
+
+    pub fn pair(a: Goal, b: Goal) -> [Goal] {
+        return [a, b]
     }
 }
 ",
@@ -758,7 +763,7 @@ pub component Book {
 
     on use(user: Entity) {
         one = book.goal_of(Collect(n: 3))
-        let all: [Task] = [Collect(n: 1), Collect(n: 2), Collect(n: 4)]
+        let all = book.pair(Collect(n: 3), b: Collect(n: 4))
         sum = book.total(all)
     }
 }

@@ -335,6 +335,13 @@ component Nova {{
         }}
     }}
 
+    fn cast_counting(at: Vec3) {{
+        for thing in world.all(Freezable, within: radius, of: at) {{
+            thing.freeze(5s)
+            found += 1
+        }}
+    }}
+
     fn count_all() -> int {{
         let all = world.all(Freezable)
         return all.count
@@ -348,12 +355,25 @@ component Nova {{
 }}
 "
     ));
+    // A loop that only calls the trait's function, its argument a constant, is one
+    // call of the each entry over the list's rows [lists-seams S6].
     let pir = c.pir("Nova.cast");
     assert!(
         pir.contains("call patina.query.trait.Freezable(1i32, "),
         "{pir}"
     );
-    // A thing is three eight-byte values, read where the loop stands in the list.
+    assert!(pir.contains("call patina.each.Freezable.freeze("), "{pir}");
+    assert!(
+        !pir.contains("call patina.trait.Freezable.freeze("),
+        "{pir}"
+    );
+    // One that does more is a call a thing: a thing is three eight-byte values,
+    // read where the loop stands in the list.
+    let pir = c.pir("Nova.cast_counting");
+    assert!(
+        pir.contains("call patina.query.trait.Freezable(1i32, "),
+        "{pir}"
+    );
     for offset in ["+0", "+8", "+16"] {
         assert!(
             pir.contains("load.I64 %") && pir.contains(offset),

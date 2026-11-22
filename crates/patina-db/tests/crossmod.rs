@@ -457,11 +457,11 @@ fn s3_trait_values_cross_a_call() {
     let Some(backend) = backend() else { return };
     let s = belts(
         &backend,
-        "pub trait Task {
+        "pub trait Goal {
     fn goal() -> int
 }
 
-pub struct Collect: Task {
+pub struct Collect: Goal {
     n: int
 
     fn goal() -> int {
@@ -472,12 +472,12 @@ pub struct Collect: Task {
 pub component Book {
     var seen = 0
 
-    pub fn goal_of(t: Task) -> int {
+    pub fn goal_of(t: Goal) -> int {
         seen += 1
         return t.goal()
     }
 
-    pub fn total(of: [Task]) -> int {
+    pub fn total(of: [Goal]) -> int {
         var sum = 0
         for t in of {
             sum += t.goal()
@@ -485,8 +485,12 @@ pub component Book {
         return sum
     }
 
-    pub fn first(of: [Task]) -> [Task] {
+    pub fn first(of: [Goal]) -> [Goal] {
         return of
+    }
+
+    pub fn pair(a: Goal, b: Goal) -> [Goal] {
+        return [a, b]
     }
 }
 ",
@@ -500,7 +504,7 @@ pub component Book {
 
     on use(by: Player) {
         one = book.goal_of(Collect(n: 3))
-        let all: [Task] = [Collect(n: 1), Collect(n: 2)]
+        let all = book.pair(Collect(n: 1), b: Collect(n: 2))
         sum = book.total(all) + book.first(all).count
     }
 }

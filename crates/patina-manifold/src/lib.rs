@@ -3990,6 +3990,12 @@ impl Backend {
                 }
             }
         }
+        // A trait value a call between mods carries, as bytes again when a data row
+        // decoded it (`codec::DATA_BYTES`): the calls' and offers' glue above asks for
+        // it after the bodies' data functions were made [lists-seams S3].
+        if !calling::called_with_prefix(&m, codec::DATA_BYTES).is_empty() {
+            data_fns(&mut m, &glue, input.prelude)?;
+        }
         // A `pub fn` that waits hands its task to the host [crossmod-1 W].
         if calling::calls(&m, xcalls::WAIT_IN) && m.function(xcalls::WAIT_IN).is_none() {
             let f = glue.wait_in_fn(&mut m)?;
