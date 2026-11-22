@@ -2,8 +2,10 @@
 // started as the enum's first case. `seen` goes up by 100 when the handler read
 // `none` (and the flag is then taken), by 1 when it read a team.
 
+enum FlagSide { red, blue }
+
 component Flag {
-    sync var holder: MatchSide? = none
+    sync var holder: FlagSide? = none
     sync var seen = 0
 
     on use(by: Player) {

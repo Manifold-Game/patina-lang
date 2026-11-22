@@ -1,5 +1,5 @@
 {
-  "unresolved_chains": 226,
+  "unresolved_chains": 233,
   "names": [
     {
       "name": "event brain.activity_changed",
@@ -359,6 +359,15 @@
       ]
     },
     {
+      "name": "sum()",
+      "kind": "function",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/C12/01-a-list-of-the-same-thing-goes-bare.decided.pta"
+      ]
+    },
+    {
       "name": "Axis.yaw",
       "kind": "member",
       "uses": 1,
@@ -641,15 +650,6 @@
       "in_scripts": true,
       "files": [
         "examples/scripts/08-grapple/grapple_rope.pta"
-      ]
-    },
-    {
-      "name": "Gold.mint()",
-      "kind": "member",
-      "uses": 1,
-      "in_scripts": true,
-      "files": [
-        "examples/scripts/11-questbook/rewards.pta"
       ]
     },
     {
@@ -1025,10 +1025,9 @@
     {
       "name": "Archetype",
       "kind": "type",
-      "uses": 2,
+      "uses": 1,
       "in_scripts": true,
       "files": [
-        "examples/scripts/11-questbook/quests.pta",
         "examples/scripts/11-questbook/tasks.pta"
       ]
     },
@@ -1245,21 +1244,24 @@
       ]
     },
     {
-      "name": "Gold",
-      "kind": "type",
-      "uses": 1,
-      "in_scripts": true,
-      "files": [
-        "examples/scripts/11-questbook/rewards.pta"
-      ]
-    },
-    {
       "name": "Guild",
       "kind": "type",
       "uses": 1,
       "in_scripts": false,
       "files": [
         "examples/decisions/M6/01-one-built-in-team-kinds-are-components.decided.pta"
+      ]
+    },
+    {
+      "name": "Happened",
+      "kind": "type",
+      "uses": 7,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/Q3/01-one-realm-happened-stream-tasks-only-count.decided.pta",
+        "examples/scripts/11-questbook/progress.pta",
+        "examples/scripts/11-questbook/questbook.pta",
+        "examples/scripts/11-questbook/tasks.pta"
       ]
     },
     {
@@ -1303,7 +1305,7 @@
     {
       "name": "Item",
       "kind": "type",
-      "uses": 12,
+      "uses": 11,
       "in_scripts": true,
       "files": [
         "examples/decisions/A1/01-value-fails-error.decided.pta",

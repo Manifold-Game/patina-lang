@@ -68,13 +68,13 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 |---|---|---|---|---|
 | 1 | Every decision built or cut | open | 356 decided entries; 37 of the 91 sketchbook IDs (41%) have a part not built; 1 entry still open (the four decide-or-cut items decided by the owner, 2026-11-21); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 137 of 173 members reached (79%), 26 left out, 10 waiting; 42 of 59 events reached (71%), 11 left out, 6 waiting; 5 of 5 resources read (items-1: item state, `Item.call_on`, `Client.held_items`, `equipped`/`unequipped`, on bulk-19; tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: crossmod's `call_each`, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, a hit's region, a creature's catch-up |
-| 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 2 of 12 example folders still build on stand-in scripts and prelude stand-ins (03, 11; 04, 05, 08, 09, 10 and 12 build on base's code since ladder-on-base) | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
+| 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); no example folder builds on a stand-in (03 and 11 build on base's code since ladder-on-base 2; 04, 05, 08, 09, 10 and 12 since ladder-on-base) | `Burnable` and `Powered`'s functions decided; the motions, telling the players in a Zone, the happenings stream's zones, the questbook moved into base |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L); a block's screen opened `on: block`, hovered as `open_screen` (batch M) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (370 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 155 items: 119 done, 36 not (16 of them under criterion 1).
+The checklist below holds 155 items: 122 done, 33 not (16 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -582,8 +582,9 @@ functions, run as it) and K3 (predictable marks on a surface), then `Zone` (base
 happenings stream (a new base-quests pack) and the motions `Pull`, `Tether` and `Dash`
 (base-player, now a code pack), each with an e2e: `base_zone` passes; `base_happenings` and
 `base_motions` boot but their effect doesn't arrive, unexplained, and are ignored with what is
-known (base-lib-4's report). The ladder still builds 2 of its 12 example folders on stand-ins, 03 and 11
-([ladder.md](ladder.md), "stand-ins"): each waits on something named below.
+known (base-lib-4's report). Since ladder-on-base 2 no example folder of the ladder builds on a stand-in
+([ladder.md](ladder.md)): 03 builds on base-teams and base-logic, 11 on base-quests,
+base-teams and base-items.
 
 **Behaviour to write in Patina**
 - [x] `Cooldown` (`per`, `group`, `ready_for`, `start_for`; dec:1766-1768). base-lib-2 (base
@@ -602,9 +603,7 @@ known (base-lib-4's report). The ladder still builds 2 of its 12 example folders
   `patina-frost/scripts/effects.pta` gone; the compiler's own tests keep a one-mod fixture,
   `crates/patina-db/tests/fixtures/effects.pta`). Two of the frost e2e's predicted casts wait
   on engine ask L1 (`specs/ladder-on-base-engine-asks.md`), and its publication on L2.
-- [ ] `Coins` and `CoinPurse` on conserved amounts (A9, O7). Stand-ins:
-  `patina-coin/scripts/coin_purse.pta`, `patina-towers/scripts/coin_purse.pta`,
-  `patina-quests-gold/scripts/gold.pta`. base-lib-1: written in `base-items` (base
+- [x] `Coins` and `CoinPurse` on conserved amounts (A9, O7). base-lib-1: written in `base-items` (base
   `f0b06f6`); `base_coins` passes on E7 (batch I), and another mod reads `balance`
   (base-lib-2's K2b). base-lib-3: `withdraw`, which fails, is called from another mod
   (K2h: the call's status, then its values; a refused call undoes its nested run), used in
@@ -613,23 +612,28 @@ known (base-lib-4's report). The ladder still builds 2 of its 12 example folders
   own script, which no folder takes as a stand-in any more. The ladder's 04 builds on
   base-items' purse too: its sketch mints with a reason (`earn(bounty, from: "bounty")`, the
   orchestrator's A1), and so does its test mod `patina-towers`, whose e2e reads the bounty in
-  base's purse. Stand-in left: `patina-quests-gold/scripts/gold.pta` (11).
-- [ ] `Scoreboard` and `Sides` (dec:372-379). Stand-in: `patina-koth/scripts/scoreboard.pta`.
-  base-lib-2 (base `31c15ad`): `Scoreboard` in base-teams, used by a game in `base_teams`
+  base's purse. ladder-on-base 2: the ladder's 11 and its test mod `patina-quests` earn a
+  `CoinReward` into base-items' purse (`to.CoinPurse.earn(amount, from: "quest reward")`);
+  `patina-quests-gold` and its `gold.pta` are gone, the last stand-in.
+- [x] `Scoreboard` and `Sides` (dec:372-379). base-lib-2 (base `31c15ad`): `Scoreboard` in base-teams, used by a game in `base_teams`
   on E7 (batch I). base-lib-4 (base `88b70bb`): `Sides` in base-teams (0.1.1) makes a
   match's two sides in a player's realm (`world.create_team(Side, in_realm_of:)`, E14's
   compiler half) and puts a player on the side with fewer players through that side's own
   `Side.enlist`, which names its team as `team` (the owner's decision: P0871 stays strict,
   so membership has one owner per team; base packs manage teams, E15); used by a game in
   `base_sides`; a side gets its `Side` from `Sides` when its first player joins (the
-  engine leaves a made team's components to its kind's code). Not yet: `sides.balance()`
-  over a world's players (FL C01); 03-minigame still builds on its stand-in.
-- [ ] Team kinds `Party`, `Guild` and `Side` (M6, dec:402-407). Stand-ins:
-  `patina-quests/scripts/party.pta`; `MatchSide`, `Side` and `Zone.only_team` in the
-  prelude (prelude:285-380). FL B03, C31 (king of the hill on the engine's real teams).
+  engine leaves a made team's components to its kind's code). ladder-on-base 2 (base-teams
+  0.1.2): `sides.balance()` over a world's players (FL C01: `world.players` is a
+  `[Player]`), the sides made at a player's first join (`on player_joined`) and
+  `name_of(team)`; the ladder's 03 and `patina-koth` build on base-teams' `Scoreboard` and
+  `Sides`, and the stand-in `scoreboard.pta` is gone.
+- [x] Team kinds `Party`, `Guild` and `Side` (M6, dec:402-407). FL B03, C31 (king of the hill on the engine's real teams).
   base-lib-3: the kinds `base:party`, `base:guild`, `base:side` and their components
   `Party`, `Guild`, `Side` in base-teams; a game finds its player's party in `base_teams`.
-  The prelude's stand-ins go with `Sides` and `Zone`.
+  ladder-on-base 2: the stand-ins are gone. `patina-quests` uses base-teams' `Party` (its
+  `party.pta` and team kind data deleted), the prelude's `MatchSide`, `SideKind`, `Side`
+  and `Zone.only_team` are removed, and king of the hill plays on the engine's teams
+  through base-teams' `Side` (C31).
 - [x] Motions `Pull`, `Tether`, `Dash`, `Leap`, `Launch` with their shortcuts (P4,
   dec:1137-1139). base-lib-4: `Pull`,
   `Tether` and `Dash` with `entity.motion.pull`, `tether` and `dash` in base-player, which a
@@ -657,14 +661,16 @@ known (base-lib-4's report). The ladder still builds 2 of its 12 example folders
   `ladder-on-base`); the mail's stand-in is gone (the compiler's one-mod tests keep a
   fixture, `crates/patina-db/tests/fixtures/mail.pta`).
 - [ ] The happenings stream, `realm.happened` and `realm.report` (Q3, dec:1582-1587).
-  Stand-in: `patina-quests/scripts/happenings.pta`. FL B02. base-lib-4: `Happenings` and
+  FL B02. base-lib-4: `Happenings` and
   `Happened` in a new base-quests pack (L3), on the realm's carrier and every player's body
   (a patch of `base:player`); a game hears `realm.happened` and reports with
   `realm.report(user, key:, amount:)` in `base_happenings` (K7). base-lib-4 (E16): crafting
   and block edits are cases (`crafted`, `placed`, `broken`), heard on the acting body
   (`on crafted`, `on block_placed`, `on block_broken`) and told to its realm; a block ada
   places and breaks reaches the game's tally in `base_happenings`. Not yet: zones (a zone
-  watched without a per-tick search), the report's key as an asset (Q11).
+  watched without a per-tick search), the report's key as an asset (Q11). ladder-on-base 2:
+  the stand-in `patina-quests/scripts/happenings.pta` is gone; the ladder's 11 and
+  `patina-quests` hear base-quests' `Happened` (its six cases).
 - [ ] The questbook (O8, Q1): `examples/scripts/11-questbook` moved into the base library.
   base-lib-4 (K5, the compiler's half, on the engine's E5): a pack's `pub data` kind is on
   its surface, a dependent's files of it are checked against the pack's structs (ids in
@@ -684,6 +690,8 @@ known (base-lib-4's report). The ladder still builds 2 of its 12 example folders
   in an e2e and the questbook's screen (no `.ui.ron`; K8). Titles are `text` (K9,
   base-quests 0.2.0, data-text-keys): `Chapter.title` and `Quest.title`, keyed as their
   writer's by the engine (`data_words`).
+  ladder-on-base 2: the example's own copy builds on base-quests' stream, base-teams'
+  `Party` and base-items' purse, with no stand-in.
 - [ ] `Freezable` and the base vocabulary of traits (X2). base-lib-1 `c299fc4` (batch H):
   `Freezable` in `base-logic` (base `68b9c86`, the owner's L5), shared by two mods in the
   freeze e2e. ladder-on-base: the stand-ins are gone. `patina-nova`, `patina-belt` and
@@ -696,10 +704,11 @@ known (base-lib-4's report). The ladder still builds 2 of its 12 example folders
 - [ ] `Hinge` and `Zone` (dec:123). base-lib-2 (`97b5d0d`): `Hinge`, with its gizmo, in
   base-logic, used by a game in `base_logic` on E7 (batch I). base-lib-4: `Zone` in
   base-logic (`holds(player)`), which a game reaches through a setting typed by it (`let
-  hill: Zone`, K2d) in `base_zone`. Not yet: `only_team(kind)` and telling the players in a
-  zone, which list a world's players, a list the language doesn't give yet (FL C01, the
-  engine's `players-in` is there); lists across mods (K2g); retiring the prelude's `Zone`
-  with `Sides`. ladder-on-base C2: a `pub component`'s settings are on its surface, so a
+  hill: Zone`, K2d) in `base_zone`. ladder-on-base 2 (base-logic 0.1.1): `only_team(kind) ->
+  Team?` over a world's players (`world.players` is a `[Player]`, FL C01, from the
+  engine's `players-in`); the prelude's `Zone` is retired, and the ladder's 03 and
+  `patina-koth` call base's. Not yet: telling the players in a zone (a `tell` takes the
+  mod's own text, which can't cross mods, C11); lists across mods (K2g). ladder-on-base C2: a `pub component`'s settings are on its surface, so a
   gizmo for another mod's component builds, keyed in its namespace (`base:hinge--settings`);
   the ladder's 10 builds its `hinge_gizmo.pta` on base-logic's `Hinge`, and the Hinge
   stand-in is gone.

@@ -161,14 +161,25 @@ pub fn copy_test_mod(name: &str, to: &Path) {
     }
 }
 
+/// The base packs the questbook builds on (base-quests' stream, base-teams' party,
+/// base-items' purse) with what they need (ladder-on-base 2).
+pub fn questbook_packs() -> Vec<PathBuf> {
+    base_packs(&["base-quests", "base-teams", "base-items"])
+}
+
+/// The server's options for the questbook: its base packs ([`questbook_packs`]).
+pub fn questbook_options() -> Value {
+    json!({ "with": questbook_packs() })
+}
+
 /// The questbook of `examples/scripts/11-questbook`, the largest example, as the
-/// end-to-end rig assembles it: the stand-ins of `tests/mods/patina-quests`, the
-/// example's scripts, its chapter under `data/quests/`, and the currency
-/// `patina-quests-gold` beside it. Returns the questbook's folder.
+/// end-to-end rig assembles it: `tests/mods/patina-quests` (its own task kind), the
+/// example's scripts and its chapter under `data/quests/`, on the base packs
+/// [`questbook_packs`] (opened with [`questbook_options`]). Returns the questbook's
+/// folder.
 pub fn questbook(dir: &Path) -> PathBuf {
     let m = dir.join("game");
     copy_test_mod("patina-quests", &m);
-    copy_test_mod("patina-quests-gold", &dir.join("patina-quests-gold"));
     let example = root().join("examples/scripts/11-questbook");
     for e in std::fs::read_dir(&example).unwrap().flatten() {
         let p = e.path();
@@ -193,7 +204,7 @@ pub fn questbook(dir: &Path) -> PathBuf {
         &m,
         "assets.txt",
         "item base:wheat_seeds\nitem base:bread\nprefab frostcraft:ice_golem\n\
-         player_component game:quest_progress\nplayer_component patina-quests-gold:coin_purse\n",
+         player_component game:quest_progress\nplayer_component base:coin_purse\n",
     );
     m
 }

@@ -4802,8 +4802,23 @@ fn setting_sig(
             }
             // A name that is no type may be one of the mod's components: a placed
             // thing that carries it (`let lever: Button`) [M1]. Whether there is
-            // such a component is checked with the whole mod in view.
+            // such a component is checked with the whole mod in view. One that may
+            // be `none` is refused as a host's placed thing is (`let hill: Zone?`,
+            // base-logic's `Zone` since ladder-on-base 2).
             None if s.init().is_none() && cx.prelude.host_ty("Marker").is_some() => {
+                if t.optional() {
+                    diags.push(
+                        Diagnostic::error(
+                            "P0414",
+                            t.range(),
+                            "a setting that may be `none` holds a value written out in this compiler",
+                        )
+                        .help(format!(
+                            "leave out the `?`: `{}` then always has a value",
+                            name.text
+                        )),
+                    );
+                }
                 named = Some((tn.text.clone(), tn.range));
                 cx.prelude.host_ty("Marker")
             }

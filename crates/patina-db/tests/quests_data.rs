@@ -74,7 +74,7 @@ pub struct Items: QuestReward {
     count: int = 1
 }
 
-pub struct Coins: QuestReward {
+pub struct CoinReward: QuestReward {
     amount: int
 }
 
@@ -203,8 +203,13 @@ fn each_mistake_in_a_record_at_its_place() {
             (7, "3", "P0611", "`title` is text, as a string"),
         ),
         (
-            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [(id: \"t\", kind: Coins(amount: 2))]),",
-            (7, "Coins", "P0614", "`Coins` doesn't offer `QuestTask`"),
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [(id: \"t\", kind: CoinReward(amount: 2))]),",
+            (
+                7,
+                "CoinReward",
+                "P0614",
+                "`CoinReward` doesn't offer `QuestTask`",
+            ),
         ),
         (
             "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [(id: \"t\", kind: Colect(item: \"base:bread\"))]),",

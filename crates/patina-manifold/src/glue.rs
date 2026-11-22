@@ -873,7 +873,6 @@ impl<'a> Glue<'a> {
                     used.submit = true;
                     self.gameplay(m, g)?
                 }
-                Lowering::PlayersCount { func } => self.players_count(m, &func.0, &func.1)?,
                 Lowering::NowMs { func } => self.now_ms(m, &func.0, &func.1)?,
                 Lowering::StackMint => {
                     used.fail = true;
@@ -896,10 +895,6 @@ impl<'a> Glue<'a> {
                     styles,
                 } => self.world_tell(m, iface, func, styles)?,
                 Lowering::TaskCancel => self.task_cancel(m)?,
-                Lowering::ZoneOnlyTeam => {
-                    used.fail = true;
-                    self.zone_only_team(m)?
-                }
                 Lowering::TimerRuns => self.timer_runs_fn()?,
                 Lowering::PlayerId => crate::world::player_id_fn(),
                 Lowering::PlacedPosition
@@ -912,6 +907,7 @@ impl<'a> Glue<'a> {
                 | Lowering::TeamCreate
                 | Lowering::PlayerRealm
                 | Lowering::EntityPlayers
+                | Lowering::WorldPlayers
                 | Lowering::PathFollow
                 | Lowering::PathProgress => {
                     used.fail = true;
@@ -1395,10 +1391,6 @@ impl<'a> Glue<'a> {
                                 results,
                             ));
                         }
-                        Lowering::PlayersCount { .. } => {
-                            needed.insert(binding);
-                            out.push(call(crate::tasks::PLAYERS_COUNT, vec![], results));
-                        }
                         Lowering::WorldTell { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::tasks::WORLD_TELL, args, results));
@@ -1406,10 +1398,6 @@ impl<'a> Glue<'a> {
                         Lowering::TaskCancel => {
                             needed.insert(binding);
                             out.push(call(crate::tasks::TASK_CANCEL, args, results));
-                        }
-                        Lowering::ZoneOnlyTeam => {
-                            needed.insert(binding);
-                            out.push(call(crate::tasks::ZONE_ONLY_TEAM, args, results));
                         }
                         // A timer's interval, and whether its code runs: the
                         // entity (its handle and lasting id) is the timer
@@ -1474,6 +1462,7 @@ impl<'a> Glue<'a> {
                         | Lowering::TeamCreate
                         | Lowering::PlayerRealm
                         | Lowering::EntityPlayers
+                        | Lowering::WorldPlayers
                         | Lowering::PathFollow
                         | Lowering::PathProgress => {
                             needed.insert(binding);

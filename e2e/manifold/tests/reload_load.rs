@@ -109,12 +109,7 @@ fn the_largest_example_is_live_within_a_second_of_a_save() {
 
     // The watch's session over the questbook's folder, as `patina watch` holds one.
     // Its first build reads everything; a save is built in a session already open.
-    let with = [
-        dirs.gold.clone(),
-        dirs.base.clone(),
-        dirs.frost.clone(),
-        dirs.pack.clone(),
-    ];
+    let with = dirs.quests_with();
     let mut session = Session::open(&dirs.quests, &with);
     let first = session
         .build()

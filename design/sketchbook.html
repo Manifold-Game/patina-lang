@@ -841,7 +841,7 @@ component KingOfTheHill {
     fn show_results() {
         phase = .results
         if let winner = score.leader() {
-            world.tell("{winner.name} wins!", as: .title)
+            world.tell("{sides.name_of(winner)} wins!", as: .title)
         } else {
             world.tell("It's a draw.", as: .title)
         }
@@ -2323,7 +2323,7 @@ Chapter(
          tasks: [(id: "petals", kind: Collect(item: "game:night_petal", count: 8)),
                  (id: "golem", kind: Kill(creature: "frostcraft:ice_golem", count: 1))],
          rewards: [(id: "lantern", kind: Items(item: "game:moon_lantern", count: 1)),
-                   (id: "coins", kind: Coins(amount: 50))]),
+                   (id: "coins", kind: CoinReward(amount: 50))]),
     ],
 )`,
       lenses:[{anchor:'kind: Collect(item: "base:wheat_seeds"',text:'tasks.pta › Collect { item: Item, count: int } · checked against the script'},
@@ -2658,10 +2658,10 @@ pub struct Reward {
     kind: QuestReward
 }
 
-// What happened to a player, as the questbook hears it (Q3). A mod counts its own
-// progress with \`.reported\`, through \`realm.report(player, key, amount:)\`. A tick's
-// equal pickups or reports for one player arrive as one, their amounts summed.
-pub enum Happened { picked_up(kind: Item, sum amount: int), killed(victim: Archetype), reported(key: string, sum amount: int) }`},
+// What happened to a player, as the questbook hears it (Q3), is the base library's
+// \`Happened\` (base-quests): a pickup, a kill, a mod's own \`.reported\` progress
+// (\`realm.report(player, key, amount:)\`), a craft and a block placed or broken. A
+// tick's equal ones for one player arrive as one, their amounts summed.`},
       {key:'rewards',label:'rewards.pta',code:`// Kinds of reward. Each is a struct the chapter files build (Q2, Q5), offering the
 // QuestReward trait (X3). Mods add their own the same way. Giving a reward changes
 // the world, so the trait says its function acts.
@@ -2679,19 +2679,19 @@ pub struct Items: QuestReward {
     }
 }
 
-// Coins of the experience's currency, minted by the questbook (its owner grants
-// that) into the purse every player carries.
-pub struct Coins: QuestReward {
+// Coins of the base library's currency, earned into the purse every player carries
+// (its mod mints them). Named apart from that currency's own \`Coins\`.
+pub struct CoinReward: QuestReward {
     amount: int
 
     fn give(to: Player, choice: int?) acts {
-        to.CoinPurse.deposit(Gold.mint(amount, reason: "quest reward"))
+        to.CoinPurse.earn(amount, from: "quest reward")
     }
 }`},
       {key:'assets',label:'assets.txt',code:`# What the questbook's experience declares besides the corpus's catalog
 # (\`examples/assets.txt\`): every player's body carries the currency's purse, which
-# the currency's mod adds to the player archetype (a \`Coins\` reward deposits into
-# it), and the questbook's progress, which its own patch adds.
+# the currency's mod adds to the player archetype (a \`CoinReward\` earns into it),
+# and the questbook's progress, which its own patch adds.
 player_component base:coin_purse
 player_component base:quest_progress`}
    ],
@@ -2700,7 +2700,7 @@ player_component base:quest_progress`}
      'shared_by':{sig:'let shared_by: TeamKind? = Party',doc:'A setting: whose progress quests are. A team kind (M6) shares it among members; `none` keeps everyone on their own.',meta:'setting of Questbook'},
      'happened':{sig:'event realm.happened(player: Player, what: Happened)',doc:'Raised by the base library for things quests care about, merged per player per tick (a stack of 64 is one happening).',meta:'base event'},
      'what':{sig:'what: Happened',doc:'What happened.',meta:'event parameter'},
-     'Happened':{sig:'enum Happened { picked_up(kind, amount), killed(victim), entered(zone), crafted(kind, amount), broke(block), reported(key, amount) }',doc:'Things quests can count. `reported` lets any mod add its own: `realm.report(player, @beltworks:items_moved, amount: 64)`.',meta:'base enum'},
+     'Happened':{sig:'enum Happened { picked_up(kind, amount), killed(victim), reported(key, amount), crafted(kind, amount), placed(block, amount), broken(block, amount) }',doc:'Things quests can count. `reported` lets any mod add its own: `realm.report(player, @beltworks:items_moved, amount: 64)`.',meta:'base enum'},
      'on_open':{sig:'fn on_open(player: Player) -> int',doc:'Credit when the quest opens, for what the player already has. 0 by default.',meta:'QuestTask'},
      'book':{sig:'let book: QuestProgress',doc:'The progress of whoever holds it: the party, or the player.',meta:'local'},
      'QuestProgress':{sig:'component QuestProgress',doc:'Progress on a player or a team: open quests, counts per task, who claimed what. Synced to its holder\'s members.',meta:'base component'},

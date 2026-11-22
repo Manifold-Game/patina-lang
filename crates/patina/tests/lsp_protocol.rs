@@ -278,7 +278,7 @@ fn the_questbook_checks_as_you_type() {
     let Some(engine) = engine() else { return };
     let dir = folder("questbook");
     let m = questbook(&dir);
-    let mut c = Client::start(Some(&engine), json!({}));
+    let mut c = Client::start(Some(&engine), questbook_options());
     let mut uris = Vec::new();
     for name in [
         "questbook.pta",
@@ -309,9 +309,14 @@ fn the_questbook_checks_as_you_type() {
         json!({ "textDocument": { "uri": kinds }, "position": at }),
     )["result"]
         .clone();
-    assert_eq!(got["uri"], uris[1].as_str(), "{got:#}");
-    let quests = c.text(&uris[1]).to_string();
-    assert_eq!(covered(&quests, &got["range"]), "picked_up");
+    // `Happened` is base-quests' (ladder-on-base 2): its case is in that pack's folder.
+    let (path, said) = at_location(&got);
+    assert_eq!(said, "picked_up", "{got:#}");
+    assert!(
+        path.ends_with("base-quests/scripts/happenings.pta"),
+        "{}",
+        path.display()
+    );
     let tasks = uris[3].clone();
     // An unknown name typed into a function.
     let text = c.text(&tasks).to_string();
@@ -356,8 +361,10 @@ fn a_reload_warning_follows_the_edit() {
     let dir = folder("reload");
     let m = questbook(&dir);
     // What a `patina watch` beside the editor wrote: the game runs it.
-    build(&engine, &m, &[&dir.join("patina-quests-gold")]);
-    let mut c = Client::start(Some(&engine), json!({}));
+    let packs = questbook_packs();
+    let with: Vec<&std::path::Path> = packs.iter().map(std::path::PathBuf::as_path).collect();
+    build(&engine, &m, &with);
+    let mut c = Client::start(Some(&engine), questbook_options());
     let progress = c.open(&m.join("scripts/progress.pta"));
     assert!(errors(&c.diagnostics(&progress)).is_empty());
     let text = c.text(&progress).to_string();
@@ -808,7 +815,7 @@ fn a_data_file_being_typed_completes_fields_structs_and_keys() {
     let Some(engine) = engine() else { return };
     let dir = folder("data-completion");
     let m = questbook(&dir);
-    let mut c = Client::start(Some(&engine), json!({}));
+    let mut c = Client::start(Some(&engine), questbook_options());
     let quests = c.open(&m.join("data/quests/harvest.ron"));
     c.drain();
     let labels = |items: &[Value]| -> Vec<String> {

@@ -27,16 +27,12 @@
 //! Rungs 2 to 4 need the host bundle: an engine checkout. Without one the ladder
 //! does not run, unless it is asked for rung 1 alone ([`run`] with no engine).
 //!
-//! A folder whose scripts use the base library's Scoreboard or Sides is compiled
-//! with the stand-ins the test mods carry (`tests/mods/patina-koth/scripts/
-//! scoreboard.pta`), as the assets come from `examples/assets.txt`, where the base
-//! library's code doesn't give what the folder needs yet. The report names the
-//! stand-ins each folder was built with. A script that declares a component
-//! another script of its folder declares too is an alternative (12's `match.pta`
-//! beside `frost_staff.pta`): it is built in a mod of its own, as a mistake is.
+//! A script that declares a component another script of its folder declares too is
+//! an alternative (12's `match.pta` beside `frost_staff.pta`): it is built in a mod
+//! of its own, as a mistake is.
 //!
-//! A folder named in [`ON_BASE`] is built on the base library's code instead: it is
-//! given no stand-in, and each of its mods sees the `pub` surface of every base code
+//! A folder named in [`ON_BASE`] is built on the base library's code: each of its
+//! mods sees the `pub` surface of every base code
 //! pack (a `base-*` pack with scripts), each pack checked as a mod of its own after
 //! the packs it depends on, as a build sees a dependency's [X1, X6]. A folder's
 //! dependency on `base` (09's sketch) is the base library: the folder's own `base__`
@@ -85,8 +81,6 @@ pub struct Ladder {
     pub compiles: Rung,
     /// Rungs 2 to 4 ran: there was an engine.
     pub engine: bool,
-    /// The stand-ins each example folder was built with, by folder.
-    pub standins: BTreeMap<String, BTreeSet<String>>,
     /// The example folders built on the base library's code packs ([`ON_BASE`]).
     pub on_base: Vec<String>,
     /// The comparisons: scripts in a folder's `compare/`, on rung 1 alone.
@@ -306,48 +300,18 @@ fn first_key(name: &str, text: &str) -> Option<String> {
         .map(|(k, _)| k)
 }
 
-/// The base library's stand-ins, read once.
-#[derive(Default)]
-struct Standins {
-    /// Scoreboard and Sides.
-    scoreboard: Option<String>,
-    /// The questbook's stream of what happened to players [rung 13].
-    happenings: Option<String>,
-    /// The party team's component, whose key names its kind [rung 13].
-    party: Option<String>,
-    /// The experience's currency and the purse it goes into, which a quest's
-    /// `Coins` reward mints into [rung 13].
-    gold: Option<String>,
-}
-
-const HAPPENINGS: &str = "tests/mods/patina-quests/scripts/happenings.pta";
-const PARTY: &str = "tests/mods/patina-quests/scripts/party.pta";
-const GOLD: &str = "tests/mods/patina-quests-gold/scripts/gold.pta";
-
-const SCOREBOARD: &str = "tests/mods/patina-koth/scripts/scoreboard.pta";
-
-impl Standins {
-    fn read(root: &Path) -> Self {
-        let read = |rel: &str| std::fs::read_to_string(root.join(rel)).ok();
-        Standins {
-            scoreboard: read(SCOREBOARD),
-            happenings: read(HAPPENINGS),
-            party: read(PARTY),
-            gold: read(GOLD),
-        }
-    }
-}
-
-/// The example folders built on the base library's code, not on stand-ins
-/// [ladder-on-base]: each of their mods sees every base code pack's `pub` surface
-/// and is given no stand-in. A folder joins once it builds on base as it did on its
-/// stand-ins; its e2e test mod follows.
+/// The example folders built on the base library's code [ladder-on-base]: each of
+/// their mods sees every base code pack's `pub` surface. The others name nothing of
+/// the base library. 03 and 11 joined last (ladder-on-base 2), when their stand-ins
+/// went.
 pub const ON_BASE: &[&str] = &[
+    "03-minigame",
     "04-tower-defense",
     "05-auction-house",
     "08-grapple",
     "09-freeze-spell",
     "10-scatter-brush",
+    "11-questbook",
     "12-frost-staff",
 ];
 
@@ -437,10 +401,9 @@ pub fn base_surfaces(backend: &Arc<Backend>, assets: &Assets, base: &Path) -> Ve
                     .unwrap_or_else(|| Interface::empty(d))
             })
             .collect();
-        let (_, _, surface) = build_mod(
+        let (_, surface) = build_mod(
             backend,
             assets,
-            None,
             &scripts,
             &[],
             namespace.as_deref(),
@@ -453,25 +416,19 @@ pub fn base_surfaces(backend: &Arc<Backend>, assets: &Assets, base: &Path) -> Ve
 }
 
 /// Build the mod `id` of `scripts` (path in the mod, text) against the surfaces
-/// of the mods it depends on, with the base library's stand-ins when the scripts
-/// name what the stand-ins give. Also the stand-ins used, and the mod's own
-/// surface, for the mods that depend on it.
+/// of the mods it depends on. Also the mod's own surface, for the mods that depend
+/// on it.
 #[allow(clippy::too_many_arguments)] // reason: one mod of a folder, whole
 fn build_mod(
     backend: &Arc<Backend>,
     assets: &Assets,
-    standins: Option<&Standins>,
     scripts: &[(String, String)],
     data: &[(String, String)],
     namespace: Option<&str>,
     id: &str,
     deps: &[Interface],
-) -> (Build, BTreeSet<String>, Interface) {
+) -> (Build, Interface) {
     let mut db = Db::new(Arc::clone(backend));
-    let mut used = BTreeSet::new();
-    // A folder on base takes none.
-    let none = Standins::default();
-    let standins = standins.unwrap_or(&none);
     db.set_assets(assets.clone());
     db.set_interfaces(deps.to_vec());
     db.set_namespace(namespace.map(str::to_string));
@@ -481,51 +438,8 @@ fn build_mod(
     for (path, text) in data {
         db.set_data(path, text.clone());
     }
-    let wants_base = scripts
-        .iter()
-        .any(|(_, t)| t.contains("Scoreboard") || t.contains("Sides"));
-    if wants_base && let Some(text) = &standins.scoreboard {
-        db.set_file("scripts/base__scoreboard.pta", text.clone());
-        used.insert(SCOREBOARD.to_string());
-    }
-    let declares = |c: &str| {
-        scripts
-            .iter()
-            .any(|(_, t)| t.contains(&format!("component {c}")))
-    };
-    // The currency a quest's reward mints into its purse: when a script mints
-    // it, and none declares it [rung 13].
-    let wants_gold = scripts.iter().any(|(_, t)| t.contains("Gold.mint("));
-    if wants_gold
-        && !scripts.iter().any(|(_, t)| t.contains("amount Gold"))
-        && !declares("CoinPurse")
-        && let Some(text) = &standins.gold
-    {
-        db.set_file("scripts/base__gold.pta", text.clone());
-        used.insert(GOLD.to_string());
-    }
-    // The questbook's stream: when a script hears it, and none declares it.
-    let wants_happenings = scripts
-        .iter()
-        .any(|(_, t)| t.contains("realm.happened") || t.contains("Happenings"));
-    if wants_happenings
-        && !declares("Happenings")
-        && let Some(text) = &standins.happenings
-    {
-        db.set_file("scripts/base__happenings.pta", text.clone());
-        used.insert(HAPPENINGS.to_string());
-    }
-    // The party: when a script names it, and none declares it.
-    let wants_party = scripts.iter().any(|(_, t)| t.contains("Party"));
-    if wants_party
-        && !declares("Party")
-        && let Some(text) = &standins.party
-    {
-        db.set_file("scripts/base__party.pta", text.clone());
-        used.insert(PARTY.to_string());
-    }
     let built = db.build(id, &Default::default());
-    (built, used, db.interface(id))
+    (built, db.interface(id))
 }
 
 /// The mods a folder's `mod.toml` names, as the sketchbook writes them: each
@@ -737,7 +651,6 @@ pub fn run(
     if let Some(b) = backend {
         patina_manifold::assets::add_engine(&mut assets, &b.bundle.engine_content);
     }
-    let standins = Standins::read(root);
     let base_surfaces = match (backend, base) {
         (Some(b), Some(dir)) => base_surfaces(b, &assets, dir),
         _ => Vec::new(),
@@ -823,7 +736,6 @@ pub fn run(
         let Some(backend) = backend else {
             continue;
         };
-        let mut used: BTreeSet<String> = BTreeSet::new();
         let names: Vec<String> = scripts
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
@@ -838,14 +750,13 @@ pub fn run(
                     .collect(),
             );
         }
-        // A folder on base: no stand-ins, and every base code pack's surface.
+        // A folder on base: every base code pack's surface.
         let on_base = folder
             .file_name()
             .is_some_and(|n| ON_BASE.contains(&n.to_string_lossy().as_ref()));
         if on_base {
             ladder.on_base.push(rel(folder));
         }
-        let standins = (!on_base).then_some(&standins);
         // Each mod's surface, once it is built: what the mods that list it see. On
         // base, a dependency on `base` is the base library, whose packs it sees,
         // even where the folder shows a script of the library as a mod of its own.
@@ -920,10 +831,9 @@ pub fn run(
             let seen = seen_by(&surfaces, deps);
             // Rungs 2 and 4: the mod whole, or, where scripts are alternatives,
             // each in a mod of its own.
-            let (whole, with, surface) = build_mod(
+            let (whole, surface) = build_mod(
                 backend,
                 &assets,
-                standins,
                 &texts,
                 &data_of(id),
                 namespace(id),
@@ -931,24 +841,21 @@ pub fn run(
                 &seen,
             );
             surfaces.insert(id.clone(), surface);
-            used.extend(with);
             for (i, (path, (mod_path, src))) in scripts.iter().zip(&texts).enumerate() {
                 let name = rel(path);
                 let alone = mod_for(&texts, i);
                 let built = if alone.len() == texts.len() {
                     None
                 } else {
-                    let (built, with, _) = build_mod(
+                    let (built, _) = build_mod(
                         backend,
                         &assets,
-                        standins,
                         &alone,
                         &data_of(id),
                         namespace(id),
                         id,
                         &seen,
                     );
-                    used.extend(with);
                     Some(built)
                 };
                 let built = built.as_ref().unwrap_or(&whole);
@@ -1069,17 +976,15 @@ pub fn run(
                     }
                 }
             }
-            let (built, with, _) = build_mod(
+            let (built, _) = build_mod(
                 backend,
                 &assets,
-                standins,
                 &mod_texts,
                 &data,
                 namespace(id),
                 id,
                 &seen,
             );
-            used.extend(with);
             let Some(d) = first_error_in(&built.diagnostics, &path) else {
                 ladder.mistakes.fail.push((
                     name,
@@ -1104,9 +1009,6 @@ pub fn run(
                 Ok(note) => ladder.mistakes.pass.push((name, note)),
                 Err(why) => ladder.mistakes.fail.push((name, why)),
             }
-        }
-        if !used.is_empty() {
-            ladder.standins.insert(rel(folder), used);
         }
     }
     ladder
@@ -1228,23 +1130,10 @@ impl Ladder {
             let _ = writeln!(
                 out,
                 "These folders are built on the base library's code: each sees the `pub` surface \
-                 of every base code pack in the `base` checkout, with no stand-in:\n"
+                 of every base code pack in the `base` checkout:\n"
             );
             for folder in &self.on_base {
                 let _ = writeln!(out, "- `{folder}`");
-            }
-        }
-        if !self.standins.is_empty() {
-            let _ = writeln!(out, "\n## stand-ins\n");
-            let _ = writeln!(
-                out,
-                "The base library is not written yet. These folders were built with stand-ins \
-                 for it from the test mods, so their passes on rungs 2 to 4 are passes with \
-                 those files:\n"
-            );
-            for (folder, files) in &self.standins {
-                let list: Vec<String> = files.iter().map(|f| format!("`{f}`")).collect();
-                let _ = writeln!(out, "- `{folder}`: {}", list.join(", "));
             }
         }
         out

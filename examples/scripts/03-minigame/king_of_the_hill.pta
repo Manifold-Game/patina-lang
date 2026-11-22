@@ -71,7 +71,7 @@ component KingOfTheHill {
     fn show_results() {
         phase = .results
         if let winner = score.leader() {
-            world.tell("{winner.name} wins!", as: .title)
+            world.tell("{sides.name_of(winner)} wins!", as: .title)
         } else {
             world.tell("It's a draw.", as: .title)
         }

@@ -30,6 +30,23 @@ data_format = 1
 memory = "scratch"
 "#;
 
+/// The currency: an amount, and the purse every player's body carries. Other mods
+/// deposit into it through its `pub fn`, which runs as this mod (X4). The test's
+/// own (it was the questbook's stand-in for a currency before the base library had
+/// one, ladder-on-base 2).
+const GOLD_SCRIPT: &str = r#"// The currency: the amount, and the purse a player's body carries.
+
+pub amount Gold                       // conserved: only mint makes it, only burn ends it
+
+pub component CoinPurse {
+    sync(owner) var balance: Gold = Gold.zero   // only this player's client sees it
+
+    pub fn deposit(coins: Gold) {
+        balance.merge(coins)
+    }
+}
+"#;
+
 const GOLD_GRANTS: &str = "[\n    (kind: \"patina-qgold:gold\", minters: [\"patina-qx\"]),\n]\n";
 
 const MINTER_MANIFEST: &str = r#"[package]
@@ -118,14 +135,7 @@ fn a_dependents_mint_reaches_the_owners_purse() {
     let tmp = tempfile::tempdir().unwrap();
     let gold = tmp.path().join(GOLD);
     write(&gold, "mod.toml", GOLD_MANIFEST);
-    write(
-        &gold,
-        "scripts/gold.pta",
-        &std::fs::read_to_string(
-            support::repo().join("tests/mods/patina-quests-gold/scripts/gold.pta"),
-        )
-        .unwrap(),
-    );
+    write(&gold, "scripts/gold.pta", GOLD_SCRIPT);
     write(&gold, "data/declarations/mint_grants.ron", GOLD_GRANTS);
     Session::open(&gold, &[])
         .build()

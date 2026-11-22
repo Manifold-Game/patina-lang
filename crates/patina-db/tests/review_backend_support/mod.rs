@@ -23,6 +23,22 @@ pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap()
 }
 
+/// A file of the base library checkout (`PATINA_MANIFOLD_BASE`, else the `base/` link
+/// at the top of this repository), by its path there (`base-quests/scripts/x.pta`).
+pub fn read_base(rel: &str) -> String {
+    let base = std::env::var_os("PATINA_MANIFOLD_BASE")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| root().join("base"));
+    std::fs::read_to_string(base.join(rel)).unwrap_or_else(|e| {
+        panic!(
+            "{rel} in the base library at {}: {e} (link a manifold-base checkout at base/ or \
+             set PATINA_MANIFOLD_BASE)",
+            base.display()
+        )
+    })
+}
+
 /// The corpus's catalog: the examples' assets, actions and player components.
 pub fn assets() -> Assets {
     let mut a = Assets::parse(&read("examples/assets.txt"));

@@ -177,6 +177,23 @@ pub fn base_checkout() -> std::path::PathBuf {
 /// [ladder-on-base]: their data among the assets, as a build reads a dependency's, and
 /// the `pub` surface of each with code (its committed `.patina/interface.pta`).
 pub fn build_on(files: &[(&str, &str)], packs: &[&str]) -> Option<Out> {
+    let backend = backend()?;
+    let (a, surfaces) = on_base(packs);
+    let mut db = Db::new(backend);
+    db.set_assets(a);
+    db.set_uses(vec!["entity.others".to_string()]);
+    db.set_interfaces(surfaces);
+    for (path, text) in files {
+        db.set_file(path, text.to_string());
+    }
+    let build = db.build("game", &Default::default());
+    Some(Out { db, build })
+}
+
+/// What a mod on the base packs `packs` is built with: the corpus's catalog with their
+/// data (as a build reads a dependency's) and the engine's content, and the `pub`
+/// surface of each with code (its committed `.patina/interface.pta`) [ladder-on-base].
+pub fn on_base(packs: &[&str]) -> (Assets, Vec<patina_sema::Interface>) {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         let Ok(read) = std::fs::read_dir(dir) else {
             return;
@@ -189,7 +206,6 @@ pub fn build_on(files: &[(&str, &str)], packs: &[&str]) -> Option<Out> {
             }
         }
     }
-    let backend = backend()?;
     let base = base_checkout();
     let mut a = Assets::parse(&read("examples/assets.txt"));
     let mut surfaces = Vec::new();
@@ -233,15 +249,7 @@ pub fn build_on(files: &[(&str, &str)], packs: &[&str]) -> Option<Out> {
     }
     patina_manifold::assets::add_engine(&mut a, &engine::engine_content());
     patina_manifold::assets::finish(&mut a);
-    let mut db = Db::new(backend);
-    db.set_assets(a);
-    db.set_uses(vec!["entity.others".to_string()]);
-    db.set_interfaces(surfaces);
-    for (path, text) in files {
-        db.set_file(path, text.to_string());
-    }
-    let build = db.build("game", &Default::default());
-    Some(Out { db, build })
+    (a, surfaces)
 }
 
 /// Build `src` as `scripts/p.pta` beside [`SHARED`].

@@ -231,13 +231,15 @@ fn the_ladder_holds() {
         "the ladder is lower than docs/ladder.md:\n{}",
         lower.join("\n")
     );
-    // Every rung ran, and the folders built with stand-ins say so.
+    // Every rung ran, and every folder that names the base library is built on its
+    // code: no stand-ins are left (ladder-on-base 2).
     assert!(climbed.engine);
     assert!(!climbed.checks.pass.is_empty() && !climbed.compiles.pass.is_empty());
     let report = climbed.report();
     assert!(
-        report.contains("## stand-ins\n")
-            && report.contains("tests/mods/patina-koth/scripts/scoreboard.pta"),
+        !report.contains("## stand-ins")
+            && report.contains("- `examples/scripts/03-minigame`\n")
+            && report.contains("- `examples/scripts/11-questbook`\n"),
         "{report}"
     );
     // The freeze spell's folder is its three mods (rung 8), and the page says so:

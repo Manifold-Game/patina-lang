@@ -1,7 +1,7 @@
 // The experience's world components: one king of the hill per world, with the
-// scoreboard and sides it needs (Studio › Experience › World components) [M1].
+// base-teams' scoreboard and sides it needs; and the test-only referee (referee.pta) (Studio › Experience › World components) [M1].
 ScopeComponents(
     id: "patina-koth:world",
     scope: World,
-    components: ["patina-koth:king_of_the_hill", "patina-koth:scoreboard", "patina-koth:sides"],
+    components: ["patina-koth:king_of_the_hill", "base:scoreboard", "base:sides", "patina-koth:referee"],
 )

@@ -279,10 +279,9 @@ pub enum Lowering {
     Unit,
     /// `entity.position`: the entity's row, read for its pose.
     Position,
-    /// `world.players.count`: `entity.players-in` for the world.
-    PlayersCount {
-        func: (String, String),
-    },
+    /// `world.players`: the world's players as a list, from `entity.players-in` for
+    /// the world [FL C01; ladder-on-base 2].
+    WorldPlayers,
     /// `world.tell(text, as:)`: `messages.tell` to the world's space, in a style.
     WorldTell {
         iface: String,
@@ -292,8 +291,6 @@ pub enum Lowering {
     },
     /// `task.cancel()`: `tasks.cancel` [M3].
     TaskCancel,
-    /// The base library stand-in `zone.only_team(kind)`.
-    ZoneOnlyTeam,
     /// `entity.timer_runs(interval)`: a timer's interval, read before its code,
     /// and whether the code runs [T5] ([`crate::timers`]).
     TimerRuns,
@@ -681,8 +678,6 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         // Worked out by the compiled code, or a value the run already has: a
         // handle, its own entity, the press's aim.
         "guest:world"
-        | "guest:world.players"
-        | "guest:side"
         | "guest:data"
         | "guest:aim"
         | "guest:hit.point"
@@ -716,7 +711,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
                 && read_mode("manifold:entity/predicted#has-tag")
         }
         "guest:input.value" => read_mode("manifold:entity/entity#input-value"),
-        "guest:players.count" => read_mode("manifold:entity/entity#players-in"),
+        "guest:world.players" => read_mode("manifold:entity/entity#players-in"),
         "guest:position" | "guest:placed.position" | "guest:owner" | "guest:player.online" => {
             read_mode("manifold:entity/entity#read-entities")
         }
@@ -743,7 +738,6 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         "guest:item.name"
         | "guest:inventory.room_for"
         | "guest:timer.runs"
-        | "guest:zone.only_team"
         | "guest:block.near"
         | "guest:world.block_at"
         | "guest:world.block_as"
@@ -1046,8 +1040,6 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         let p = match m.target.as_deref() {
             Some(
                 "guest:world"
-                | "guest:world.players"
-                | "guest:side"
                 | "guest:aim"
                 | "guest:hit.point"
                 | "guest:hit.entity"
@@ -1094,8 +1086,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 Predicted::Read
             }
             // What the compiler makes itself is as safe as the host function it
-            // calls: counting the world's players asks the server.
-            Some("guest:players.count") => d
+            // calls: listing the world's players asks the server.
+            Some("guest:world.players") => d
                 .predicted_of("manifold:entity/entity#players-in")
                 .map_or(Predicted::Server, class),
             // Where an entity is, is the server's to say unless the host says its
@@ -1120,12 +1112,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             }
             // A creature's brain and carry are the entity that has them.
             Some("guest:brain" | "guest:carrier") => Lowering::Model,
-            Some(
-                "guest:world" | "guest:world.players" | "guest:side" | "guest:data" | "guest:edit",
-            ) => Lowering::Unit,
-            Some("guest:players.count") => Lowering::PlayersCount {
-                func: split_function("manifold:entity/entity#players-in", &version)?,
-            },
+            Some("guest:world" | "guest:data" | "guest:edit") => Lowering::Unit,
+            Some("guest:world.players") => Lowering::WorldPlayers,
             Some("guest:world.tell") => {
                 let (iface, func) = member_fn("Player", "tell")?;
                 let styles = prelude
@@ -1176,7 +1164,6 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("Entity.make_noise") => Lowering::MakeNoise {
                 func: member_fn("Entity", "make_noise")?,
             },
-            Some("guest:zone.only_team") => Lowering::ZoneOnlyTeam,
             Some("guest:now") => Lowering::NowMs {
                 func: split_function("manifold:world/world-time#now-ms", &version)?,
             },

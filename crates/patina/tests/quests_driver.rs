@@ -67,7 +67,7 @@ pub struct Items: QuestReward {
     item: Item
     count: int = 1
 }
-pub struct Coins: QuestReward {
+pub struct CoinReward: QuestReward {
     amount: int
 }
 component Book {

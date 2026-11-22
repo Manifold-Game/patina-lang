@@ -1,10 +1,11 @@
 # Rung 4's mod (docs/slice-4-report.md): the round-based minigame of
 # examples/scripts/03-minigame, king of the hill, unchanged, as a world component:
-# it sits on the world's carrier, beside the base library's Scoreboard and Sides,
-# which stand in here as Patina (scoreboard.pta). `data/scope_components/` puts the
-# three on every world (Studio › Experience › World components). The drill
+# it sits on the world's carrier, beside base-teams' Scoreboard and Sides, and its
+# hill carries base-logic's Zone (ladder-on-base 2). `data/scope_components/` puts
+# the three on every world (Studio › Experience › World components). The drill
 # (drill.pta) is test-only: a placed thing whose uses race a wait against a time and
-# cancel a waiting call, so its `defer`s run.
+# cancel a waiting call, so its `defer`s run. The referee (referee.pta) is test-only
+# too: a world component with no synced var, for an edit the engine refuses.
 [package]
 id = "patina-koth"
 name = "patina-koth"
@@ -15,6 +16,11 @@ side = "both"
 kind = "game-module"
 wasm = "patina_koth.component.wasm"
 data_format = 1
+
+# The round's Scoreboard and Sides, and its hill's Zone.
+[deps]
+base-teams = "^0.1"
+base-logic = "^0.1"
 
 [assets]
 dir = "assets"

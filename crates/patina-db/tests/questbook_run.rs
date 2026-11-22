@@ -18,8 +18,10 @@ use patina_interp::scripted::Scripted;
 use patina_wasm::abi::Types;
 use review_backend_support::*;
 
-/// The questbook's scripts, with the stand-ins the ladder builds it with: the
-/// currency and its purse in the same mod, as the ladder has them.
+/// The questbook's scripts in one mod with the base library's own scripts of what it
+/// names (base-items' purse, base-quests' stream and its `Happened`, base-teams'
+/// party), so the scripted host runs one module; the e2e loads them as the packs
+/// they are (ladder-on-base 2).
 fn scripts() -> Vec<(String, String)> {
     let ex = |f: &str| read(&format!("examples/scripts/11-questbook/{f}"));
     vec![
@@ -29,16 +31,16 @@ fn scripts() -> Vec<(String, String)> {
         ("progress.pta".into(), ex("progress.pta")),
         ("rewards.pta".into(), ex("rewards.pta")),
         (
-            "gold.pta".into(),
-            read("tests/mods/patina-quests-gold/scripts/gold.pta"),
+            "base__coins.pta".into(),
+            read_base("base-items/scripts/coins.pta"),
         ),
         (
-            "happenings.pta".into(),
-            read("tests/mods/patina-quests/scripts/happenings.pta"),
+            "base__happenings.pta".into(),
+            read_base("base-quests/scripts/happenings.pta"),
         ),
         (
-            "party.pta".into(),
-            read("tests/mods/patina-quests/scripts/party.pta"),
+            "base__teams.pta".into(),
+            read_base("base-teams/scripts/teams.pta"),
         ),
     ]
 }
@@ -57,7 +59,7 @@ const CHAPTER: &str = "Chapter(
          tasks: [(id: \"petals\", kind: Collect(item: \"game:night_petal\", count: 8)),
                  (id: \"golem\", kind: Kill(creature: \"frostcraft:ice_golem\", count: 1))],
          rewards: [(id: \"lantern\", kind: Items(item: \"game:moon_lantern\", count: 1)),
-                   (id: \"coins\", kind: Coins(amount: 50))]),
+                   (id: \"coins\", kind: CoinReward(amount: 50))]),
     ],
 )
 ";
@@ -76,7 +78,7 @@ struct Q {
     rewards: Vec<(&'static str, &'static str, i64)>,
 }
 
-/// The example's two quests, `Coins` left out (E7).
+/// The example's two quests, `CoinReward` left out (E7).
 fn harvest() -> Vec<Q> {
     vec![
         Q {
@@ -152,9 +154,9 @@ fn chapter_retiring(quests: &[Q], retired: &[&str]) -> Vec<u8> {
         }
         b = b.uint(q.rewards.len() as u64);
         for (id, item, count) in &q.rewards {
-            // No item: the currency's `Coins(amount:)`.
+            // No item: the currency's `CoinReward(amount:)`.
             b = match *item {
-                "" => b.text(id).text("Coins").int(*count),
+                "" => b.text(id).text("CoinReward").int(*count),
                 _ => b.text(id).text("Items").text(item).int(*count),
             };
         }
@@ -174,6 +176,10 @@ fn questbook_assets() -> patina_sema::Assets {
     let folder = patina_sema::Assets::parse(&read("examples/scripts/11-questbook/assets.txt"));
     for (key, kind) in folder.iter() {
         a.add(kind, key);
+    }
+    // base-teams' other kinds, inline here as the mod's own (`game:party` is the corpus's).
+    for key in ["game:guild", "game:side"] {
+        a.add("team_kind", key);
     }
     a
 }
@@ -745,9 +751,9 @@ fn a_player_claims_a_done_quest_once() {
     assert_eq!(progress(&mut run, ANNE.body), want);
 }
 
-/// A `Coins` reward: the questbook mints the currency (its own here, as the
-/// ladder builds it; a dependency's by grant in the e2e) into the purse every
-/// player carries.
+/// A `CoinReward`: the purse every player carries earns the currency, minting it
+/// (base-items' `CoinPurse.earn`, in the questbook's one module here; a call into
+/// base-items in the e2e).
 #[test]
 fn a_coins_reward_is_minted_into_the_players_purse() {
     let Some(backend) = backend() else { return };
@@ -785,7 +791,7 @@ fn a_coins_reward_is_minted_into_the_players_purse() {
     );
     assert_eq!(
         world.coined,
-        [("game:gold".to_string(), 50, "quest reward".to_string())]
+        [("game:coins".to_string(), 50, "quest reward".to_string())]
     );
     // The 50 minted, held as 101, put in Anne's purse.
     assert_eq!(world.put.len(), 1, "{:?}", world.put);
@@ -964,16 +970,10 @@ fn a_report_is_raised_on_the_realms_carrier() {
     let Some(backend) = backend() else { return };
     let mut db = Db::new(Arc::clone(&backend));
     db.set_assets(assets());
-    // `Happened`, as the questbook declares it.
-    let happened_enum = read("examples/scripts/11-questbook/quests.pta")
-        .lines()
-        .find(|l| l.starts_with("pub enum Happened"))
-        .unwrap()
-        .to_string();
-    db.set_file("scripts/happened.pta", happened_enum);
+    // base-quests' stream and its `Happened`, in the mod.
     db.set_file(
         "scripts/happenings.pta",
-        read("tests/mods/patina-quests/scripts/happenings.pta"),
+        read_base("base-quests/scripts/happenings.pta"),
     );
     db.set_file(
         "scripts/reporter.pta",

@@ -14,6 +14,6 @@ Chapter(
          tasks: [(id: "petals", kind: Collect(item: "game:night_petal", count: 8)),
                  (id: "golem", kind: Kill(creature: "frostcraft:ice_golem", count: 1))],
          rewards: [(id: "lantern", kind: Items(item: "game:moon_lantern", count: 1)),
-                   (id: "coins", kind: Coins(amount: 50))]),
+                   (id: "coins", kind: CoinReward(amount: 50))]),
     ],
 )

@@ -299,17 +299,18 @@ fn definition_reaches_the_host_prelude_and_a_dependency() {
     assert_eq!(said, "yaw", "{loc:#}");
     c.stop();
 
-    // A dependency's function: in the dependency's own folder, beside the mod.
+    // A dependency's function: in the dependency's own folder (base-items', given
+    // with the mod).
     let dir = folder("outside-dep");
     let q = questbook(&dir);
-    let mut c = Client::start(Some(&engine), json!({}));
+    let mut c = Client::start(Some(&engine), questbook_options());
     let rewards = c.open(&q.join("scripts/rewards.pta"));
     c.drain();
-    let loc = c.definition(&rewards, c.pos(&rewards, "deposit(", 0, 2));
+    let loc = c.definition(&rewards, c.pos(&rewards, "earn(", 0, 2));
     let (path, said) = at_location(&loc);
-    assert_eq!(said, "deposit", "{loc:#}");
+    assert_eq!(said, "earn", "{loc:#}");
     assert!(
-        path.ends_with("patina-quests-gold/scripts/gold.pta"),
+        path.ends_with("base-items/scripts/coins.pta"),
         "{}",
         path.display()
     );
@@ -321,7 +322,7 @@ fn data_and_screen_files_hover_and_go_to_their_declarations() {
     let Some(engine) = engine() else { return };
     let dir = folder("data-files");
     let q = questbook(&dir);
-    let mut c = Client::start(Some(&engine), json!({}));
+    let mut c = Client::start(Some(&engine), questbook_options());
     let chapter = c.open(&q.join("data/quests/harvest.ron"));
     c.drain();
     let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
@@ -468,7 +469,9 @@ fn a_long_session_collects_its_types_and_goes_on() {
     let dir = folder("collect");
     let q = questbook(&dir);
     // A low bar, so that a few dozen edits reach it.
-    let mut c = Client::start(Some(&engine), json!({ "collectTypesAt": 64 }));
+    let mut options = questbook_options();
+    options["collectTypesAt"] = json!(64);
+    let mut c = Client::start(Some(&engine), options);
     let quests = c.open(&q.join("scripts/quests.pta"));
     let d = c.diagnostics(&quests);
     assert!(errors(&d).is_empty(), "{d:#?}");
