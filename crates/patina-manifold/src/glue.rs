@@ -208,6 +208,11 @@ pub enum DispatchEvent {
     /// block_broken`) [base-lib-4, E16].
     BlockPlaced,
     BlockBroken,
+    /// The entity came into a trigger volume, or went out of one (`on
+    /// zone_entered`, `on zone_left`), heard on its side: a zone the engine
+    /// watches, with no search [Patina 1.0 item 657].
+    ZoneEntered,
+    ZoneLeft,
     /// The component's settings changed (`on settings_changed`) [dec:71-76].
     SettingsChanged,
     /// What the creature's brain runs changed (`on brain.activity_changed`) [H6;
@@ -2381,6 +2386,25 @@ impl<'a> Glue<'a> {
                 block_records.push((event, index, fields));
             }
         }
+        // A zone entered or left [item 657].
+        let mut zone_records = Vec::new();
+        for (event, bound, variant) in [
+            (
+                DispatchEvent::ZoneEntered,
+                self.resolved.zone_entered_event,
+                "ZoneEntered",
+            ),
+            (
+                DispatchEvent::ZoneLeft,
+                self.resolved.zone_left_event,
+                "ZoneLeft",
+            ),
+        ] {
+            if bound.is_some() && dispatches.iter().any(|d| d.event == event) {
+                let (index, fields) = entity_fields(variant)?;
+                zone_records.push((event, index, fields));
+            }
+        }
         if !block_records.is_empty() {
             let f = self.block_key_fn(m)?;
             add_once(m, f);
@@ -2685,6 +2709,16 @@ impl<'a> Glue<'a> {
                         let is = b.bin32(BinOp::Eq, l(ed), i32c(*index as i32));
                         b.if_(l(is), |b| {
                             if let Err(e) = self.block_event(
+                                b, fields, p, handle, dispatches, frames, &mut skips, event,
+                            ) {
+                                failure = Err(e);
+                            }
+                        });
+                    }
+                    for (event, index, fields) in &zone_records {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*index as i32));
+                        b.if_(l(is), |b| {
+                            if let Err(e) = self.zone_event(
                                 b, fields, p, handle, dispatches, frames, &mut skips, event,
                             ) {
                                 failure = Err(e);
@@ -3414,6 +3448,65 @@ impl<'a> Glue<'a> {
             pair.0.ok_or("an entity reference without its handle")?,
             pair.1.ok_or("an entity reference without its id")?,
         ))
+    }
+
+    /// An `EntityEvent::ZoneEntered` or `ZoneLeft` record at `p`: the entity that
+    /// moved (whose components hear it), the volume (skipped) and the volume's
+    /// archetype key, `none` when it has none. Each component's dispatch of `event`
+    /// run on the entity that moved, as a kill's is on the killer [item 657].
+    #[allow(clippy::too_many_arguments)]
+    fn zone_event(
+        &self,
+        b: &mut FnBuilder,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        handle: Local,
+        dispatches: &[UseDispatch<'_>],
+        frames: &[Frame<'_>],
+        skips: &mut Skips<'_>,
+        event: &DispatchEvent,
+    ) -> Result<(), String> {
+        let (mut who, mut kind) = (None, None);
+        for f in fields {
+            match (f.name.as_str(), &f.ty) {
+                ("who", STy::Ref(r)) => who = Some(self.entity_ref(b, r, p, skips)?),
+                // `Option<String>`: a tag, then the key's length and bytes.
+                ("archetype", STy::Option(_)) => {
+                    let tag = b.load(MemTy::U8, l(p), 0);
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                    let at = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    let n = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    b.if_(l(tag), |b| {
+                        let len = read_varint32(b, p);
+                        b.assign(at, Expr::Op(l(p)));
+                        b.assign(n, Expr::Op(l(len)));
+                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)));
+                    });
+                    kind = Some((tag, at, n));
+                }
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let (Some(who), Some(kind)) = (who, kind) else {
+            return Err("a zone's event lacks the entity that moved or the zone's kind".into());
+        };
+        for d in dispatches.iter().filter(|d| d.event == *event) {
+            b.call_fn(
+                &dispatch_name(&frames[d.component], &d.event),
+                vec![
+                    l(handle),
+                    l(who.0),
+                    l(who.1),
+                    i64c(0),
+                    i64c(0),
+                    l(kind.0),
+                    l(kind.1),
+                    l(kind.2),
+                ],
+                &[],
+            );
+        }
+        Ok(())
     }
 
     /// An `EntityEvent::Killed` record at `p`: the killer (whose components hear
@@ -4250,6 +4343,8 @@ impl<'a> Glue<'a> {
                 | DispatchEvent::Crafted
                 | DispatchEvent::BlockPlaced
                 | DispatchEvent::BlockBroken
+                | DispatchEvent::ZoneEntered
+                | DispatchEvent::ZoneLeft
         );
         let mut b = if matches!(d.event, DispatchEvent::Vital(_)) {
             // No other entity: the amount, who did it (an `Entity?`) and what is left
@@ -4394,6 +4489,10 @@ impl<'a> Glue<'a> {
                 }
                 // The victim's kind: an `Archetype?`, its tag then its key.
                 DispatchEvent::Killed => vec![l(b.param(5)), l(b.param(6)), l(b.param(7))],
+                // The zone's kind: an `Archetype?`, as a kill's victim's [item 657].
+                DispatchEvent::ZoneEntered | DispatchEvent::ZoneLeft => {
+                    vec![l(b.param(5)), l(b.param(6)), l(b.param(7))]
+                }
                 // A craft: the item's key and the count, as a pickup's [E16].
                 DispatchEvent::Crafted => {
                     let count = b.un(UnOp::ExtendU, ValTy::I32, l(b.param(7)));
@@ -4721,6 +4820,8 @@ pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
         DispatchEvent::Crafted => format!("patina.dispatch.{c}.crafted"),
         DispatchEvent::BlockPlaced => format!("patina.dispatch.{c}.block_placed"),
         DispatchEvent::BlockBroken => format!("patina.dispatch.{c}.block_broken"),
+        DispatchEvent::ZoneEntered => format!("patina.dispatch.{c}.zone_entered"),
+        DispatchEvent::ZoneLeft => format!("patina.dispatch.{c}.zone_left"),
         DispatchEvent::SettingsChanged => format!("patina.dispatch.{c}.settings_changed"),
         DispatchEvent::ActivityChanged => format!("patina.dispatch.{c}.activity_changed"),
         DispatchEvent::TargetChanged => format!("patina.dispatch.{c}.target_changed"),

@@ -661,7 +661,15 @@ Limits are for each mod, each tick:
 - `realm.report(player, …)` calls `report` of the realm component that declares it, the
   mod's own or a dependency's `pub fn`, on the realm `player` is in: the call names that
   player first, by a name (P0228). `on realm.happened` hears a dependency's realm
-  component's `pub event` (base-lib-4, K7; PROVISIONAL).
+  component's `pub event` (base-lib-4, K7; PROVISIONAL). base-quests' `report` takes a
+  `Tag` key (Q11, PROVISIONAL), which the mod that declares it must be a dependency of
+  both the reporter and the chapter that counts it.
+- A zone is heard only as the engine's trigger volume (`manifold-ai:trigger-volume`):
+  `on zone_entered(zone: Archetype?)` and `on zone_left` hear a volume the body came
+  into or went out of, named by the volume's archetype, at the engine's 10 Hz, so an
+  entry and an exit inside one tenth of a second can both be missed. A volume is a box,
+  not base-logic's `Zone` sphere, and a volume of no archetype has no kind for a task
+  (base-quests tells nothing for it). Item 657, PROVISIONAL.
 - `world.Mail` names a dependency's world component as `world.Waves` names the mod's
   own: its calls go through the host to the world's carrier (base-lib-3).
 - A `pub var` of a `pub` component is read by other mods (`v.Vault.visits`, or

@@ -479,6 +479,12 @@ pub struct Resolved {
     pub crafted_event: Option<(BindingId, u32, u32)>,
     pub block_placed_event: Option<(BindingId, u32, u32)>,
     pub block_broken_event: Option<(BindingId, u32, u32)>,
+    /// The prelude's `zone_entered` and `zone_left` events, heard on the entity that
+    /// came into or went out of a trigger volume the engine watches (Patina 1.0 item
+    /// 657): each with its binding, its entity-channel bit and its `EntityEvent`
+    /// variant. None on an engine without `zone_happenings`.
+    pub zone_entered_event: Option<(BindingId, u32, u32)>,
+    pub zone_left_event: Option<(BindingId, u32, u32)>,
     /// The prelude's `Vitals` events (`died`, `damaged`, `healed`), heard on the
     /// entity they happened to [base-lib-2]: each with its binding, its
     /// entity-channel bit and its `EntityEvent` variant.
@@ -1421,6 +1427,18 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
     let crafted_event = entity_event("crafted")?;
     let block_placed_event = entity_event("block_placed")?;
     let block_broken_event = entity_event("block_broken")?;
+    // A zone entered and left, on an engine that raises them (item 657).
+    let zones = d.features.get("zone_happenings") == Some(&true);
+    let zone_entered_event = if zones {
+        entity_event("zone_entered")?
+    } else {
+        None
+    };
+    let zone_left_event = if zones {
+        entity_event("zone_left")?
+    } else {
+        None
+    };
     let killed_event = match prelude.event("killed") {
         Some(g) => {
             let target = g.target.as_deref().unwrap_or_default();
@@ -1625,6 +1643,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         crafted_event,
         block_placed_event,
         block_broken_event,
+        zone_entered_event,
+        zone_left_event,
         vitals_events,
         settings_changed_event,
         activity_changed_event,
