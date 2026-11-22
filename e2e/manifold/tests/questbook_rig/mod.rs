@@ -102,7 +102,7 @@ wasm = "patina_qreport.component.wasm"
 data_format = 1
 
 [deps]
-base-quests = "^0.1"
+base-quests = "^0.2"
 
 [runtime]
 memory = "scratch"
