@@ -519,6 +519,15 @@ pub fn trait_guard(name: &str) -> String {
     format!("patina.guard.trait.{name}")
 }
 
+/// The entry the host backend provides for a loop calling a trait's function on
+/// each thing of a list, nothing else in its body [lists-seams S6]:
+/// `patina.each.Freezable.freeze(rows, n, params…)`. It calls the function on each
+/// thing in list order, as the loop would: the mod's own things directly, runs of
+/// other mods' in one `calls.call-each`. Only in a mod whose things are narrow.
+pub fn trait_each_entry(name: &str) -> String {
+    format!("patina.each.{name}")
+}
+
 /// The entry the host backend provides for a function a trait promises, called on
 /// a thing that offers it, whichever mod's component that is [X3]:
 /// `patina.trait.Freezable.freeze(handle, id, component, params…)`. One per

@@ -1438,6 +1438,11 @@ pub fn encode_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local, f: Local,
 /// run) [Q2; rung 13].
 pub const DATA_SKIP: &str = "patina.data.skip.";
 
+/// `patina.data.bytes.<trait>(offer, cells) -> (bytes, len)`: a decoded trait
+/// value's struct, by its offer among the mod's ([`patina_ir::lower::trait_offers`]),
+/// as its canonical bytes again, for a call to another mod [lists-seams S3].
+pub const DATA_BYTES: &str = "patina.data.bytes.";
+
 /// [`patina_ir::TRAIT_NAMES`] for trait `t`: the names of the struct a value names,
 /// today's first, as a list of strings (two cells each).
 pub fn trait_names_fn(
@@ -1540,6 +1545,32 @@ pub fn data_offer_fn(t: u16, offers: &[(String, Ty)], m: &mut patina_ir::Module)
         });
     }
     b.ret(vec![i32c(-1), i32c(0)]);
+    b.finish()
+}
+
+/// [`DATA_BYTES`] for trait `t`: `offers` are the mod's structs offering it. An
+/// offer it doesn't have gives no bytes.
+pub fn data_bytes_fn(t: u16, offers: &[(String, Ty)]) -> Function {
+    let mut b = FnBuilder::new(
+        format!("{DATA_BYTES}{t}"),
+        vec![ValTy::I32, ValTy::I32],
+        vec![ValTy::I32, ValTy::I32],
+    );
+    let (offer, cells) = (b.param(0), b.param(1));
+    for (i, (_, sty)) in offers.iter().enumerate() {
+        let is = b.bin32(BinOp::Eq, l(offer), i32c(i as i32));
+        b.if_(l(is), |b| {
+            let mut k = 0;
+            let size = cells_size(b, *sty, cells, 0, &mut k);
+            let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+            let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(buf)));
+            let mut k = 0;
+            encode_cells(b, *sty, p, cells, 0, &mut k);
+            let n = b.bin32(BinOp::Sub, l(p), l(buf));
+            b.ret(vec![l(buf), l(n)]);
+        });
+    }
+    b.ret(vec![i32c(0), i32c(0)]);
     b.finish()
 }
 

@@ -573,14 +573,10 @@ impl HostPrelude {
             // [K2g; base-lib-2]. Not of a list or a map, yet.
             Ty::Opt(t) => self.crosses(*t) && !holds_rows(*t),
             // A list or a map of what crosses, each side building its own rows
-            // [crossmod-1]. Not of entities, whose rows are wider, yet.
-            Ty::List(t) => self.crosses(*t) && !holds_entity(*t),
-            Ty::Map(kv) => {
-                self.crosses(kv.0)
-                    && self.crosses(kv.1)
-                    && !holds_entity(kv.0)
-                    && !holds_entity(kv.1)
-            }
+            // [crossmod-1]; a list of entities at an entity row's width
+            // [lists-seams S1].
+            Ty::List(t) => self.crosses(*t),
+            Ty::Map(kv) => self.crosses(kv.0) && self.crosses(kv.1),
             _ => false,
         }
     }
@@ -594,12 +590,22 @@ impl HostPrelude {
     /// Structs, cases and optionals holding assets and players travel too, as an
     /// event carries them (`until: .released(@game:grapple)`) [K2g; base-lib-4].
     /// A list or a map of what crosses travels too, in a call to a `pub fn`, which an
-    /// event's raise doesn't carry yet [crossmod-1 V].
+    /// event's raise doesn't carry yet [crossmod-1 V], and so does a list or a map of
+    /// players, or keyed by them (`[Player]`, `[Player: int]`) [lists-seams S1].
     pub fn travels(&self, ty: Ty) -> bool {
+        // A thing as the engine's own reference to it, alone, in a list or
+        // optional [lists-seams S2].
+        // And a struct's trait value, by its struct's name and bytes [lists-seams S3].
+        let thing = |t: Ty| matches!(t, Ty::Thing(_) | Ty::Trait(_));
+        let in_rows = |t: Ty| self.crosses(t) || t == Ty::Player || thing(t);
         self.crosses(ty)
             || self.carries(ty)
+            || thing(ty)
+            || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::Thing(_)))
             || matches!(ty, Ty::Amount(_))
             || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Stack)
+            || matches!(ty, Ty::List(t) if in_rows(*t))
+            || matches!(ty, Ty::Map(kv) if in_rows(kv.0) && in_rows(kv.1))
     }
 
     /// Why another mod can't call `f`, a `pub fn` of a `pub` component, if it
@@ -2210,22 +2216,6 @@ fn holds_rows(ty: Ty) -> bool {
             .cases
             .iter()
             .any(|(_, fields)| fields.iter().any(|(_, t)| holds_rows(*t))),
-        _ => false,
-    }
-}
-
-/// Whether a value of `ty` holds an entity (a list's row of one is wider than its
-/// flat values).
-fn holds_entity(ty: Ty) -> bool {
-    match ty {
-        Ty::Entity | Ty::Thing(_) => true,
-        Ty::Opt(t) | Ty::List(t) => holds_entity(*t),
-        Ty::Map(kv) => holds_entity(kv.0) || holds_entity(kv.1),
-        Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_entity(*t)),
-        Ty::Payload(p) => p
-            .cases
-            .iter()
-            .any(|(_, fields)| fields.iter().any(|(_, t)| holds_entity(*t))),
         _ => false,
     }
 }

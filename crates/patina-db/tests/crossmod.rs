@@ -150,24 +150,37 @@ fn w_a_dependencys_function_that_waits_is_offered_and_waited_on() {
             .any(|u| text(at(u, "name")) == "kiln::Kiln.fire"),
         "{uses:?}"
     );
-    // Started, nothing would wait on it: not built (P0215).
+    // Started, it is a task of the caller's, kept and cancelled; raced, an arm of
+    // `wait first` [lists-seams S4, S5]: through a function the caller's component
+    // gets, which makes the call and waits with it.
     let d = dependent(
         &backend,
         "component Potter {
     needs kiln: Kiln
+    var firing: Task? = none
+    var got = 0
 
     on use(by: Player) {
-        start kiln.fire(5)
+        firing = start kiln.fire(5)
+    }
+
+    fn race() {
+        wait first {
+            kiln.fire(6) => { got = 1 }
+            3s => { got = 2 }
+        }
     }
 }
 ",
         vec![surface],
     );
-    let e = errors(&d);
+    assert!(errors(&d).is_empty(), "{:#?}", errors(&d));
+    let linked = d.linked.expect("it links");
+    let uses = items(at(&declared(&backend, &linked), "calls.uses")).to_vec();
     assert!(
-        e.iter()
-            .any(|(c, m)| *c == "P0215" && m.contains("starting")),
-        "{e:#?}"
+        uses.iter()
+            .any(|u| text(at(u, "name")) == "kiln::Kiln.fire"),
+        "{uses:?}"
     );
 }
 
@@ -304,15 +317,44 @@ fn v_lists_and_maps_cross_a_call_both_ways() {
 }
 
 #[test]
-fn v_a_list_of_entities_does_not_cross_yet() {
+fn s1_lists_of_entities_and_players_cross_a_call() {
     let Some(backend) = backend() else { return };
     let s = belts(
         &backend,
-        "pub component Roster {
+        "pub struct Seat {
+    who: Entity
+    row: int
+}
+
+pub component Roster {
     var n = 0
 
     pub fn count(of: [Entity]) -> int {
         return of.count
+    }
+
+    pub fn echo(of: [Entity]) -> [Entity] {
+        return of
+    }
+
+    pub fn seated(of: [Seat]) -> [Entity: int] {
+        var out: [Entity: int] = [:]
+        for s in of {
+            out[s.who] = s.row
+        }
+        return out
+    }
+
+    pub fn here(of: [Player]) -> [Player] {
+        return of
+    }
+
+    pub fn scores(of: [Player: int]) -> int {
+        var sum = 0
+        for p, k in of {
+            sum += k
+        }
+        return sum
     }
 }
 ",
@@ -321,20 +363,261 @@ fn v_a_list_of_entities_does_not_cross_yet() {
         &backend,
         "component Caller {
     needs roster: Roster
+    var seen = 0
 
     on use(by: Player) {
-        let n = roster.count([entity])
+        seen = roster.count([entity])
+        let back = roster.echo([entity, entity])
+        let rows = roster.seated([Seat(who: entity, row: 2)])
+        let players = roster.here(entity.players)
+        var points: [Player: int] = [:]
+        points[by] = 3
+        seen += back.count + rows.count + players.count + roster.scores(points)
     }
 }
 ",
         vec![s],
     );
-    let e = errors(&b);
-    assert!(
-        e.iter()
-            .any(|(c, m)| *c == "P0215" && m.contains("`of` can't cross")),
-        "{e:#?}"
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(b.linked.is_some(), "it links");
+}
+
+/// lists-seams S2: a thing, a list of things and an optional thing cross a call to a
+/// `pub fn` and come back, from a mod whose things are narrow and from one whose
+/// things are wide (it keeps them past the tick).
+#[test]
+fn s2_things_cross_a_call() {
+    let Some(backend) = backend() else { return };
+    let s = belts(
+        &backend,
+        "pub trait Counted {
+    fn tick()
+}
+
+pub component Roster {
+    var n = 0
+
+    pub fn count(of: [Counted]) -> int {
+        for t in of {
+            t.tick()
+        }
+        return of.count
+    }
+
+    pub fn one(t: Counted) -> [Counted] {
+        t.tick()
+        return [t, t]
+    }
+
+    pub fn maybe(t: Counted?) -> Counted? {
+        return t
+    }
+}
+",
     );
+    for caller in [
+        "component Caller {
+    needs roster: Roster
+
+    on use(by: Player) {
+        let found = world.all(Counted)
+        let n = roster.count(found)
+        if let t = found.first {
+            let two = roster.one(t)
+            let back = roster.maybe(t)
+        }
+    }
+}
+",
+        "component Caller {
+    needs roster: Roster
+    var kept: [Counted] = []
+
+    on use(by: Player) {
+        kept = world.all(Counted)
+        let n = roster.count(kept)
+        if let t = kept.first {
+            kept = roster.one(t)
+        }
+    }
+}
+",
+    ] {
+        let b = dependent(&backend, caller, vec![s.clone()]);
+        assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+        assert!(b.linked.is_some(), "it links");
+    }
+}
+
+/// lists-seams S3: a struct's trait value, alone and in a list, crosses a call to a
+/// `pub fn` by its struct's name and bytes; the dependency's function is called as
+/// itself (no copy is asked of it), and a trait value comes back.
+#[test]
+fn s3_trait_values_cross_a_call() {
+    let Some(backend) = backend() else { return };
+    let s = belts(
+        &backend,
+        "pub trait Task {
+    fn goal() -> int
+}
+
+pub struct Collect: Task {
+    n: int
+
+    fn goal() -> int {
+        return n * 10
+    }
+}
+
+pub component Book {
+    var seen = 0
+
+    pub fn goal_of(t: Task) -> int {
+        seen += 1
+        return t.goal()
+    }
+
+    pub fn total(of: [Task]) -> int {
+        var sum = 0
+        for t in of {
+            sum += t.goal()
+        }
+        return sum
+    }
+
+    pub fn first(of: [Task]) -> [Task] {
+        return of
+    }
+}
+",
+    );
+    let b = dependent(
+        &backend,
+        "component Caller {
+    needs book: Book
+    var one = 0
+    var sum = 0
+
+    on use(by: Player) {
+        one = book.goal_of(Collect(n: 3))
+        let all: [Task] = [Collect(n: 1), Collect(n: 2)]
+        sum = book.total(all) + book.first(all).count
+    }
+}
+",
+        vec![s],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let linked = b.linked.as_ref().expect("it links");
+    assert!(
+        linked
+            .pir
+            .functions
+            .iter()
+            .all(|f| !f.name.contains("goal_of#")),
+        "no copy of the dependency's function is asked for"
+    );
+}
+
+/// lists-seams S6: a loop whose body only calls a trait's function on each thing,
+/// with steady arguments, is one call of the each entry (`calls.call-each` for
+/// other mods' things); a loop whose argument is a var, or that does more, or in a
+/// mod whose things are wide, stays one call a thing.
+#[test]
+fn s6_a_loop_of_trait_calls_is_one_call_each() {
+    let Some(backend) = backend() else { return };
+    let s = belts(
+        &backend,
+        "pub trait Counted {
+    fn tick(by: int)
+}
+
+pub component Roster: Counted {
+    var n = 0
+
+    fn tick(by: int) {
+        n += by
+    }
+}
+",
+    );
+    let each = "patina.each.Counted.tick";
+    let cases = [
+        (
+            "component Caller: Counted {
+    var total = 0
+
+    fn tick(by: int) {
+        total += by
+    }
+
+    on use(by: Player) {
+        let k = 3
+        for t in world.all(Counted) {
+            t.tick(k)
+        }
+    }
+}
+",
+            true,
+        ),
+        (
+            "component Caller {
+    var total = 1
+
+    on use(by: Player) {
+        for t in world.all(Counted) {
+            t.tick(total)
+        }
+    }
+}
+",
+            false,
+        ),
+        (
+            "component Caller {
+    var total = 1
+
+    on use(by: Player) {
+        for t in world.all(Counted) {
+            t.tick(2)
+            total += 1
+        }
+    }
+}
+",
+            false,
+        ),
+        (
+            "component Caller {
+    var kept: [Counted] = []
+
+    on use(by: Player) {
+        kept = world.all(Counted)
+        for t in kept {
+            t.tick(2)
+        }
+    }
+}
+",
+            false,
+        ),
+    ];
+    for (text, one_call) in cases {
+        let b = dependent(&backend, text, vec![s.clone()]);
+        assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+        let linked = b.linked.as_ref().expect("it links");
+        let has = linked.pir.function(each).is_some();
+        assert_eq!(has, one_call, "{text}");
+        if one_call {
+            let f = patina_ir::print::function(linked.pir.function(each).unwrap());
+            assert!(f.contains("call-each"), "{f}");
+            assert!(
+                f.contains("patina.trait.Counted.tick"),
+                "own things directly: {f}"
+            );
+        }
+    }
 }
 
 #[test]
