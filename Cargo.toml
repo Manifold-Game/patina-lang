@@ -30,3 +30,10 @@ wasm-encoder = "0.254.2"
 wasmparser = "0.254.2"
 wit-component = "0.254.2"
 wit-parser = "0.254.2"
+
+# A release of the creator toolchain (`tools/release/`): built as `release`, with thin
+# LTO and no symbols, for the smallest download. Built only by the release scripts.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+strip = "symbols"

@@ -6,5 +6,6 @@
 pub mod disk;
 pub mod driver;
 pub mod fmt;
+pub mod install;
 pub mod lsp;
 pub mod publish;
