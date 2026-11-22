@@ -837,6 +837,13 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   silent. A `play_cue` in a plain function client code calls is the server's sound:
   only a client component's own functions play here. Each is P0860 in server code.
   `random` checks in client code but is not tested there. In a browser, see below.
+- In a client component, `play_cue` and `play_particles` give the `Cue` they played,
+  which `cue.stop()` stops; a refused one is `none` (the engine's id 0). Only a client
+  component's var keeps a cue (P0407 in a server component's), each machine its own,
+  and a kept cue is the machine's: after a reload or a rejoin it is an id that may name
+  nothing, which `stop` passes over. Server code's `play_cue` gives nothing (P0303 if
+  kept), and stopping a cue there is P0860. A cue's sound ending on its own leaves the
+  var as it was: client code can't ask whether a cue still plays.
 - `camera` is this machine's camera this frame: its `position`, `forward`, `up` and
   `fov`. Its aspect, viewport size, mode and the mod controlling it aren't read
   (reach-1). Before the camera exists there is none, and reading `camera` ends that
@@ -942,6 +949,31 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `server { }`: the engine rewinds a predicted run's trace.
 - A server `on release(@a, held: time)` is given how long the key was held, as a
   predicted one is (its relay raises it). A press is given nothing (P0502).
+
+## Tags
+
+- `entity.tags.contains(@t)` reads a gameplay tag and its descendants: in server code
+  any entity's (`entity#has-tag`; a tag the world doesn't declare fails the run); in
+  predicted code its own body's, as both machines have it, and another entity's only
+  in `server { }` (P0845). Client code has none (P0854).
+- The presser's machine sees only the tags declared to reach it (`Tag(id: …, replicate:
+  Owner)`, or `Public`); a tag declared `Server` (the default) reads as absent there, so a
+  press that reads it is predicted wrong and taken back when the server answers. The
+  build doesn't check a tag's `replicate`. On the presser's machine a tag's descendants
+  aren't counted: it reads the tag itself.
+- Not yet in the engine: a body's owner tags reach its player's machine when a tag lands
+  on it at runtime (tags-and-cues' engine ask E1). Until then a press that reads a tag an
+  earlier press added (or removed) on the same body is predicted wrong on the presser's
+  machine and taken back; the server's answer stands. A press on a body that has never
+  had the tag (it reads absent on both machines) is predicted right.
+- `entity.tags.add(@t)` and `remove(@t)` change a tag only through a press's reaction:
+  in predicted code, on its own body, outside `server { }` (P0825 elsewhere, P0826 in a
+  block). A function that changes a tag, called from server code, fails its run in
+  words. The engine has no other way for a script to change a tag, so server code
+  can't tag what it spawns or hits.
+- A tag set is never copied, listed or counted: `tags` answers one tag at a time.
+- `entity.has_tag(@t)` is the older spelling of `entity.tags.contains(@t)` in server
+  code, kept as it was.
 
 ## Blocks
 
