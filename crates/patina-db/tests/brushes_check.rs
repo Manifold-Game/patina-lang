@@ -236,6 +236,7 @@ fn a_brush_hears_on_stroke_or_answers_cells() {
         return;
     };
     assert_eq!(codes(&o), ["P0944"]);
+    // A `cell` brush's own mask narrows where it paints [E3; brush-mask].
     let Some(o) = alone(
         "brush Masked {
     fn cell(at: BlockPos, now: Block) -> Block? {
@@ -249,7 +250,113 @@ fn a_brush_hears_on_stroke_or_answers_cells() {
     ) else {
         return;
     };
+    assert_eq!(codes(&o), Vec::<&str>::new());
+}
+
+/// A brush's own `fn mask` [E3; brush-mask]: a `cell` brush's, of `cell`'s shape but
+/// giving a `bool`, under `cell`'s rules; an `on stroke` brush has none.
+#[test]
+fn a_cell_brushs_own_mask_follows_cells_rules() {
+    // Beside `on stroke`: P0953, at the mask, with the stroke's handler.
+    let Some(o) = alone(
+        "brush Swept {
+    on stroke(area: BrushArea) {
+    }
+    fn mask(at: BlockPos, now: Block) -> bool {
+        return true
+    }
+}
+",
+    ) else {
+        return;
+    };
     assert_eq!(codes(&o), ["P0953"]);
+    let e = o.errors()[0].clone();
+    assert_eq!((e.line, e.token.as_str()), (4, "mask"));
+    assert_eq!(
+        e.message,
+        "`Swept` hears `on stroke`, which has no `mask`: a mask narrows a `cell` brush"
+    );
+    // Its shape: `(at: BlockPos, now: Block) -> bool`, not failing.
+    for shape in [
+        "fn mask(at: BlockPos) -> bool",
+        "fn mask(at: BlockPos, now: Block) -> Block?",
+        "fn mask(at: BlockPos, now: Block) -> bool?",
+    ] {
+        let Some(o) = alone(&format!(
+            "brush Shaped {{
+    fn cell(at: BlockPos, now: Block) -> Block? {{
+        return none
+    }}
+    {shape} {{
+        return true
+    }}
+}}
+"
+        )) else {
+            return;
+        };
+        assert!(codes(&o).contains(&"P0944"), "{shape}: {:?}", codes(&o));
+        let e = o.errors().into_iter().find(|e| e.code == "P0944").unwrap();
+        assert_eq!(
+            e.message, "a brush's `mask` is `fn mask(at: BlockPos, now: Block) -> bool`",
+            "{shape}"
+        );
+    }
+    // It reads `at` and `now`, not the world around it.
+    let Some(o) = alone(
+        "brush Peeked {
+    fn cell(at: BlockPos, now: Block) -> Block? {
+        return none
+    }
+    fn mask(at: BlockPos, now: Block) -> bool {
+        return world.block_at(at.above) == now
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(codes(&o), ["P0954"]);
+    assert_eq!(
+        o.errors()[0].message,
+        "`mask` reads `at` and `now`: reading the world around it isn't built in this compiler yet"
+    );
+    // It only works things out: `edit` is the stroke's, with `mask`'s words and no
+    // `return` fix (that is `cell`'s, which gives a block).
+    let Some(o) = alone(
+        "brush Edited {
+    fn cell(at: BlockPos, now: Block) -> Block? {
+        return none
+    }
+    fn mask(at: BlockPos, now: Block) -> bool {
+        edit.set(at: at, block: now)
+        return true
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors()[0].clone();
+    assert_eq!((e.code, e.line, e.token.as_str()), ("P0947", 6, "edit"));
+    assert_eq!(
+        e.message,
+        "`mask` only works things out: return whether the brush paints here instead."
+    );
+    assert_eq!(e.fix, "");
+    // A mask alone paints nothing.
+    let Some(o) = alone(
+        "brush Bare {
+    fn mask(at: BlockPos, now: Block) -> bool {
+        return true
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(codes(&o), ["P0943"]);
 }
 
 #[test]

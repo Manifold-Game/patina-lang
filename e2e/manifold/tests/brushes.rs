@@ -153,6 +153,105 @@ fn the_preview_is_the_result_at_the_strokes_seed() {
     assert_ne!(ghost(1235), result, "another seed previews another stroke");
 }
 
+/// A brush's own mask [E3; brush-mask]: over strata's bands, `glaze` turns only the
+/// stone and sandstone its mask allows to water, in one transaction that one undo takes
+/// back; the preview of the client's copy writes what the server committed; and under
+/// the player's tool mask both hold (the tool mask's targets, then the brush's).
+#[test]
+fn a_brushs_own_mask_paints_only_where_it_holds() {
+    let mut rig = rig();
+    let at = [0, rig.top - 3, 0];
+    let (min, max) = around(at, 3);
+    // Bands of stone, sandstone and red sandstone to paint over.
+    let reply = rig.stroke(1, "strata", at, 3, 42, OptionValues(Vec::new()));
+    assert!(
+        matches!(reply, ScriptReply::Committed { .. }),
+        "strata's stroke commits: {reply:?}"
+    );
+    rig.server.step_with(&mut [&mut rig.client], 5).unwrap();
+    let side = enki_support::ClientSide::load(&mut rig, false);
+    let world = rig.client_world(at, 3);
+    let before = rig.cells(min, max);
+    let kinds =
+        |cells: &[([i32; 3], String)], kind: &str| cells.iter().filter(|(_, b)| b == kind).count();
+    assert!(
+        kinds(&before, "base:stone") > 0
+            && kinds(&before, "base:sandstone") > 0
+            && kinds(&before, "base:red_sandstone") > 0,
+        "the dab covers all three bands: {before:?}"
+    );
+    let commits = rig.commits().len();
+    let reply = rig.stroke(2, "glaze", at, 3, 7, OptionValues(Vec::new()));
+    let ScriptReply::Committed { changed: n, .. } = reply else {
+        panic!("glaze's stroke commits: {reply:?}")
+    };
+    let painted = changed(&before, &rig.cells(min, max));
+    assert!(!painted.is_empty());
+    assert_eq!(painted.len() as u64, n, "Enki says what changed");
+    for (p, block) in &painted {
+        assert_eq!(block, "base:water", "glaze writes water at {p:?}");
+        let was = &before.iter().find(|(q, _)| q == p).unwrap().1;
+        assert!(
+            was == "base:stone" || was == "base:sandstone",
+            "only where the mask holds: {was} at {p:?}"
+        );
+    }
+    assert_eq!(
+        kinds(&rig.cells(min, max), "base:red_sandstone"),
+        kinds(&before, "base:red_sandstone"),
+        "red sandstone, outside the mask, is left"
+    );
+    assert_eq!(rig.commits().len(), commits + 1, "{:?}", rig.commits());
+    // The preview of the client's copy, at the stroke's seed, is the stroke.
+    let ghost = enki_support::preview(
+        &side,
+        &world,
+        "glaze",
+        at,
+        BrushShape::Sphere,
+        3,
+        7,
+        &OptionValues(Vec::new()),
+    )
+    .changes;
+    assert_eq!(ghost, painted, "the preview is the result");
+    // One undo takes it back.
+    rig.undo();
+    assert_eq!(rig.cells(min, max), before);
+    // Under the tool mask `base:sandstone`, the stone the brush's mask allows is left:
+    // both masks hold where it paints.
+    let reply = rig.stroke_masked(
+        3,
+        "glaze",
+        at,
+        3,
+        7,
+        OptionValues(Vec::new()),
+        Some("base:sandstone"),
+    );
+    assert!(
+        matches!(reply, ScriptReply::Committed { .. }),
+        "glaze's masked stroke commits: {reply:?}"
+    );
+    let both = changed(&before, &rig.cells(min, max));
+    assert!(!both.is_empty());
+    for p in both.keys() {
+        let was = &before.iter().find(|(q, _)| q == p).unwrap().1;
+        assert_eq!(
+            was, "base:sandstone",
+            "the tool mask's targets only, at {p:?}"
+        );
+    }
+    assert_eq!(
+        both.len(),
+        painted
+            .keys()
+            .filter(|p| before.iter().any(|(q, b)| q == *p && b == "base:sandstone"))
+            .count(),
+        "every sandstone the unmasked stroke painted"
+    );
+}
+
 #[test]
 fn a_fault_refuses_the_stroke_with_its_line() {
     let mut rig = rig();

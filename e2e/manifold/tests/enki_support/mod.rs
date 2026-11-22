@@ -237,6 +237,19 @@ pub const TOIL: &str = "brush Toil {
 }
 ";
 
+/// A brush with its own mask [E3; brush-mask]: it turns stone and sandstone to water,
+/// and its mask leaves every other block (red sandstone, air, the floor) as it is.
+pub const GLAZE: &str = "brush Glaze {
+    fn cell(at: BlockPos, now: Block) -> Block? {
+        return @base:water
+    }
+
+    fn mask(at: BlockPos, now: Block) -> bool {
+        return now == @base:stone || now == @base:sandstone
+    }
+}
+";
+
 /// The brush mod's folder, built: `strata.pta` from the examples beside the
 /// brushes above. Its `mod.toml` is written without `[[extends]]`: the driver adds
 /// it.
@@ -274,6 +287,7 @@ pub fn brush_mod(dir: &Path, blocks: &Path) -> Session {
     write(dir, "scripts/speckle.pta", SPECKLE);
     write(dir, "scripts/broken.pta", BROKEN);
     write(dir, "scripts/toil.pta", TOIL);
+    write(dir, "scripts/glaze.pta", GLAZE);
     let mut session = Session::open(dir, &[blocks.to_path_buf()]);
     session
         .build()
@@ -385,6 +399,22 @@ impl Rig {
         seed: u64,
         options: OptionValues,
     ) -> ScriptReply {
+        self.stroke_masked(stroke, brush, at, radius, seed, options, None)
+    }
+
+    /// [`Self::stroke`] under the player's tool mask `mask` (A's text syntax), which
+    /// Enki applies to the stroke's targets before the brush sees them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stroke_masked(
+        &mut self,
+        stroke: u64,
+        brush: &str,
+        at: [i32; 3],
+        radius: u16,
+        seed: u64,
+        options: OptionValues,
+        mask: Option<&str>,
+    ) -> ScriptReply {
         let begin = BrushBegin {
             stroke,
             brush: brush_ref(brush),
@@ -392,7 +422,7 @@ impl Rig {
             options,
             shape: enki_script::stroke::BrushShape::Sphere,
             radius,
-            mask: None,
+            mask: mask.map(str::to_string),
             seed,
             once_at: None,
         };

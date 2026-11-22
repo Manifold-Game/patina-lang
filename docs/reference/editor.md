@@ -69,9 +69,31 @@ brush Strata {
 }
 ```
 
+A cell brush may have its own mask, `fn mask(at: BlockPos, now: Block) -> bool`, which
+narrows where it paints: for each position the editor asks the mask first, with what
+`cell` is given, and calls `cell` only where the mask gives `true`. A mask follows
+`cell`'s rules: it reads `at` and `now` only and changes nothing. It draws `random` from a
+stream of its own, so adding one doesn't change what `cell` draws. The player's tool mask
+applies before the brush sees a position, so both hold where it paints. An `on stroke`
+brush decides where it writes in its own code and has no mask (P0953).
+
+```patina
+brush Glaze {
+    fn cell(at: BlockPos, now: Block) -> Block? {
+        return @base:glass
+    }
+
+    // Only sandstone turns to glass.
+    fn mask(at: BlockPos, now: Block) -> bool {
+        return now == @base:sandstone
+    }
+}
+```
+
 In brush code a `Block` is the host's value: `now` keeps its state, `==` compares types,
-and writing a named block writes its default state. **Not built yet:** `fn mask` (a mask
-brush), and running brushes in the browser.
+and writing a named block writes its default state. **Not built yet:** a mask for the
+editor's tool masks (they are still Enki's own scripts), and running brushes in the
+browser.
 
 ## Gizmos
 

@@ -360,7 +360,7 @@ under.
 | [P0941](p09.md#p0941-editor-code-hears-an-event-other-than-its-own) | error | Editor code hears an event other than its own | `patina-sema/items.rs` |
 | [P0942](p09.md#p0942-a-component-hears-an-editor-event) | error | A component hears an editor event | `patina-sema/items.rs` |
 | [P0943](p09.md#p0943-a-brush-paints-nothing-or-paints-two-ways) | error | A brush paints nothing, or paints two ways | `patina-sema/editor.rs` |
-| [P0944](p09.md#p0944-a-brushs-cell-has-the-wrong-signature) | error | A brush's `cell` has the wrong signature | `patina-sema/editor.rs` |
+| [P0944](p09.md#p0944-a-brushs-cell-or-mask-has-the-wrong-signature) | error | A brush's `cell` or `mask` has the wrong signature | `patina-sema/editor.rs` |
 | [P0945](p09.md#p0945-a-gizmo-is-for-something-that-isnt-one-of-the-mods-components) | error | A gizmo is for something that isn't one of the mod's components | `patina-sema/editor.rs`, `patina-sema/items.rs` |
 | [P0946](p09.md#p0946-a-brush-changes-the-world-other-than-through-its-stroke) | error | A brush changes the world other than through its stroke | `patina-sema/check.rs` |
 | [P0947](p09.md#p0947-a-brushs-cell-changes-something) | error | A brush's `cell` changes something | `patina-sema/check.rs` |
@@ -369,7 +369,7 @@ under.
 | [P0950](p09.md#p0950-a-gizmo-changes-something) | error | A gizmo changes something | `patina-sema/editor.rs` |
 | [P0951](p09.md#p0951-editor-code-waits-starts-a-task-or-emits) | error | Editor code waits, starts a task or emits | `patina-sema/editor.rs` |
 | [P0952](p09.md#p0952-sets-doesnt-name-a-setting) | error | `sets:` doesn't name a setting | `patina-sema/check.rs` |
-| [P0953](p09.md#p0953-a-brush-has-a-fn-mask) | error | A brush has a `fn mask` | `patina-sema/editor.rs` |
+| [P0953](p09.md#p0953-an-on-stroke-brush-has-a-fn-mask) | error | An `on stroke` brush has a `fn mask` | `patina-sema/editor.rs` |
 | [P0954](p09.md#p0954-a-brushs-cell-reads-the-world-around-it) | error | A brush's `cell` reads the world around it | `patina-sema/editor.rs` |
 | [P0955](p09.md#p0955-randomfrom-isnt-given-a-list-by-its-name) | error | `random(from:)` isn't given a list by its name | `patina-sema/check.rs` |
 | [P0958](p09.md#p0958-editor-code-calls-what-its-sandbox-doesnt-have) | error | Editor code calls what its sandbox doesn't have | `patina-sema/editor.rs` |

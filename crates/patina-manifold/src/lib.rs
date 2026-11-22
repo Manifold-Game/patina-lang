@@ -1757,6 +1757,12 @@ impl Backend {
                         && (calls(&f.body, patina_ir::BRUSH_RANDOM)
                             || calls(&f.body, brushes::SCATTER))
                 });
+                // A `cell` brush's own mask [E3; brush-mask]; the checker refuses one
+                // beside `on stroke` (P0953).
+                let mask = matches!(kind, brushes::Kind::Cell(_))
+                    .then(|| c.fns.iter().find(|f| f.name == "mask"))
+                    .flatten()
+                    .map(|f| f.qualified.clone());
                 Some(brushes::Brush {
                     index: ci,
                     sig: c,
@@ -1769,6 +1775,7 @@ impl Backend {
                         .map(|s| brushes::option_of(s, input.prelude))
                         .collect(),
                     seeded,
+                    mask,
                 })
             })
             .collect();

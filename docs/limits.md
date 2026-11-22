@@ -1385,9 +1385,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   whole batch with `patina.fault` and its file, line and reason: nothing is written.
 - **Brush code may not `print`**, or call anything of the world's but its edits (P0958): a
   kernel can only log.
-- **A brush's `fn mask`** isn't built (P0953): Enki's mask scripts are Lua for now.
-- **`cell` reads `at` and `now`** only: reading the world around a position isn't built
-  (P0954). A brush that reads around hears `on stroke`.
+- **A brush's own `fn mask` narrows a `cell` brush only**: an `on stroke` brush decides in
+  its code where it writes, and has none (P0953). A mask for the editor's tool masks isn't
+  built: Enki has no point for one, so its mask scripts are Lua for now.
+- **`cell` and `mask` read `at` and `now`** only: reading the world around a position
+  isn't built (P0954). A brush that reads around hears `on stroke`.
 - **`random(from: list)`** gives an item itself, not a `T?`: a run whose list is empty
   fails. It takes a list by its name (a setting or a local).
 - **`.up` and the other directions** are built everywhere, as places a metre that way

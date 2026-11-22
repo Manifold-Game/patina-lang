@@ -18,8 +18,9 @@
 //! - a gizmo's component is one of the mod's components: P0945; its settings and vars
 //!   are copied into the gizmo, which names them bare;
 //! - a brush hears `on stroke`, or has `fn cell`, not both and not neither: P0943;
-//!   `cell`'s parameters and result are `(at: BlockPos, now: Block) -> Block?`: P0944;
-//!   `fn mask` isn't built (q9): P0953;
+//!   `cell`'s parameters and result are `(at: BlockPos, now: Block) -> Block?`, and a
+//!   `mask`'s `(at: BlockPos, now: Block) -> bool`: P0944; a `cell` brush's own `fn mask`
+//!   narrows where it paints, and an `on stroke` brush has none: P0953 [E3; brush-mask];
 //! - editor code's members (`edit`, `BrushArea`, `handle`, a part's `position`, a
 //!   label) outside editor code, and a gizmo's in a brush or a brush's in a gizmo:
 //!   P0949;
@@ -29,7 +30,7 @@
 //!   game's (the editor's machine has none): P0959 [rung 18, q6]; nor a setting that
 //!   names an asset, whose key the editor's sandbox can't look up: P0969;
 //! - a handle is tied where it is drawn, `handle.arc(…).drag(sets: …)`: P0968;
-//! - `cell` reads only `at` and `now`: P0954;
+//! - `cell` and `mask` read only `at` and `now`: P0954;
 //! - a brush calls only what the editor's sandbox has, prints nothing yet and puts
 //!   no block in text: P0958.
 //!
@@ -168,6 +169,7 @@ pub fn check_brushes(
     {
         let stroke = b.handlers.iter().find(|h| h.event == "stroke");
         let cell = b.fns.iter().find(|f| f.name == "cell");
+        let mask = b.fns.iter().find(|f| f.name == "mask");
         // The stroke resolves a list of blueprints, an option; one blueprint isn't.
         let blueprint = prelude.ty("Blueprint");
         for s in b
@@ -185,15 +187,22 @@ pub fn check_brushes(
                 .help("the editor resolves a brush's blueprints from a list option when a stroke starts"),
             ));
         }
-        if let Some(mask) = b.fns.iter().find(|f| f.name == "mask") {
+        // A brush's own mask narrows where its `cell` paints [E3; brush-mask]. An
+        // `on stroke` brush decides where it writes in its own code, and Enki writes
+        // its placements' cells, which no mask in the brush could narrow.
+        if let (Some(mask), Some(s)) = (mask, stroke) {
             out.push((
                 b.file.clone(),
                 Diagnostic::error(
                     "P0953",
                     mask.name_range,
-                    "a brush's `mask` isn't built in this compiler yet",
+                    format!(
+                        "`{}` hears `on stroke`, which has no `mask`: a mask narrows a `cell` brush",
+                        b.name
+                    ),
                 )
-                .help("Enki's mask scripts are Lua for now; a brush of `on stroke` or `fn cell` paints"),
+                .label(s.event_range, "the stroke's handler")
+                .help("decide in `on stroke` where it writes (`area.contains`, `world.block_at`), or answer each position with `fn cell`"),
             ));
         }
         match (stroke, cell) {
@@ -221,17 +230,18 @@ pub fn check_brushes(
             )),
             _ => {}
         }
-        if let Some(c) = cell {
-            let pos = prelude.ty("BlockPos");
-            let block = prelude.ty("Block");
-            let want_params = [pos, block];
-            let params_ok = c.params.len() == 2
-                && c.params
+        let pos = prelude.ty("BlockPos");
+        let block = prelude.ty("Block");
+        let params_ok = |f: &crate::items::FnSig| {
+            f.params.len() == 2
+                && f.params
                     .iter()
-                    .zip(want_params)
-                    .all(|(p, want)| Some(p.ty) == want || p.ty.is_error());
+                    .zip([pos, block])
+                    .all(|(p, want)| Some(p.ty) == want || p.ty.is_error())
+        };
+        if let Some(c) = cell {
             let ret_ok = c.ret.is_error() || Some(c.ret) == block.map(Ty::opt);
-            if !params_ok || !ret_ok || c.fails.is_some() {
+            if !params_ok(c) || !ret_ok || c.fails.is_some() {
                 out.push((
                     b.file.clone(),
                     Diagnostic::error(
@@ -240,6 +250,20 @@ pub fn check_brushes(
                         "a brush's `cell` is `fn cell(at: BlockPos, now: Block) -> Block?`",
                     )
                     .help("it is given the position and the block there, and gives the block it becomes, or `none` to leave it"),
+                ));
+            }
+        }
+        if let Some(m) = mask {
+            let ret_ok = m.ret.is_error() || m.ret == Ty::Bool;
+            if !params_ok(m) || !ret_ok || m.fails.is_some() {
+                out.push((
+                    b.file.clone(),
+                    Diagnostic::error(
+                        "P0944",
+                        m.name_range,
+                        "a brush's `mask` is `fn mask(at: BlockPos, now: Block) -> bool`",
+                    )
+                    .help("it is given the position and the block there, and gives whether the brush paints it"),
                 ));
             }
         }
@@ -318,7 +342,8 @@ pub fn check(
             continue;
         };
         let holder = comp.holder;
-        let cell = comp.is_brush() && b.function == Some("cell");
+        // A brush's per-position code: `cell`, and its own `mask` [E3; brush-mask].
+        let cell = comp.is_brush() && matches!(b.function, Some("cell" | "mask"));
         // Each handle's `sets:`: a setting, or s3's state, which the checker says
         // where it resolves it (P0948).
         let mut tied: Vec<TextRange> = Vec::new();
@@ -379,13 +404,16 @@ pub fn check(
                             }
                             (None, _) => {}
                         }
-                        // `cell` is given its position and the block there: what is
-                        // around it isn't read in this compiler [E3].
+                        // `cell` and `mask` are given their position and the block
+                        // there: what is around it isn't read in this compiler [E3].
                         if cell && receiver.ty == prelude.ty("World").unwrap_or(Ty::Error) {
                             refuse(
                                 "P0954",
                                 e.range,
-                                "`cell` reads `at` and `now`: reading the world around it isn't built in this compiler yet".into(),
+                                format!(
+                                    "`{}` reads `at` and `now`: reading the world around it isn't built in this compiler yet",
+                                    b.function.unwrap_or("cell")
+                                ),
                                 "a brush that reads around a position hears `on stroke`",
                             );
                             return false;

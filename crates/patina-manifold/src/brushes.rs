@@ -235,7 +235,14 @@ pub struct Brush<'a> {
     pub options: Vec<Option<OptKind>>,
     /// Its code draws: the descriptor asks for the stroke's seed.
     pub seeded: bool,
+    /// A `cell` brush's own `mask`'s function: it narrows where the brush paints
+    /// [E3; brush-mask].
+    pub mask: Option<String>,
 }
+
+/// What a mask's draws are salted with: a stream of its own at each position, so a
+/// brush's mask leaves its `cell`'s draws as they are without it [brush-mask, M3].
+const MASK_SALT: i64 = 0x6D61_736B_2D64_7261_u64 as i64;
 
 /// The option a setting is, if it is one [E6]: a range a number (its ends; a float
 /// in canonical units), a `bool`, an enum's cases, a block, a list of blocks or a
@@ -2216,6 +2223,16 @@ fn apply_fn(
     match &br.kind {
         Kind::Stroke(handler) => area::stroke_body(&mut b, m, handler, table)?,
         Kind::Cell(cell) => {
+            // The mask's function and its results, as it was compiled.
+            let mask = match &br.mask {
+                Some(name) => {
+                    let f = m
+                        .function(name)
+                        .ok_or_else(|| format!("brush mask `{name}` was not compiled"))?;
+                    Some((name.clone(), f.results.clone()))
+                }
+                None => None,
+            };
             // Each target: where it is and the block there, then `cell`'s answer.
             b.call_fn(CELLS_BEGIN, vec![], &[]);
             b.loop_(|b| {
@@ -2233,6 +2250,38 @@ fn apply_fn(
                 );
                 let done = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(t[0])));
                 b.emit(Inst::BrIf(l(done), 1));
+                // The brush's own mask first [E3; brush-mask]: given what `cell` is
+                // given, drawing from a stream of its own; where it gives `false`, the
+                // target is left and `cell` isn't called.
+                if let Some((mask, results)) = &mask {
+                    let state = b.load(MemTy::I64, g(st.rng), 0);
+                    let salted = b.bin64(BinOp::Xor, l(state), i64c(MASK_SALT));
+                    let salted = mix(b, salted);
+                    b.store(MemTy::I64, g(st.rng), 0, l(salted));
+                    let paints = b.call_fn(
+                        mask,
+                        vec![
+                            l(table),
+                            i64c(0),
+                            i64c(0),
+                            l(t[1]),
+                            l(t[2]),
+                            l(t[3]),
+                            l(t[4]),
+                            l(t[5]),
+                        ],
+                        results,
+                    );
+                    b.if_(Operand::Global(st.faulted), |b| {
+                        b.emit(Inst::SetGlobal(st.err, i32c(3)));
+                        // Out of the `if` and the loop.
+                        b.emit(Inst::Br(2));
+                    });
+                    b.store(MemTy::I64, g(st.rng), 0, l(state));
+                    let left = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(paints[0])));
+                    // The next target.
+                    b.emit(Inst::BrIf(l(left), 0));
+                }
                 let out = b.call_fn(
                     cell,
                     vec![

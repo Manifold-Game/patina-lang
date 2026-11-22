@@ -133,6 +133,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         map_ok: false,
         task: None,
         cell: false,
+        mask: false,
         cell_at: None,
         quiet: None,
         drag_refused: false,
@@ -189,8 +190,11 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             if computes_only(comp.holder) && !sig.acts {
                 c.computes = Some(sig.name.clone());
             }
-            c.cell = comp.is_brush() && sig.name == "cell";
-            if c.cell {
+            // A brush's per-position code: `cell`, and its `mask` [E3; brush-mask].
+            c.cell = comp.is_brush() && (sig.name == "cell" || sig.name == "mask");
+            c.mask = comp.is_brush() && sig.name == "mask";
+            // s2's fix (`edit.set(at, b)` is `return b`) is `cell`'s: a mask gives a bool.
+            if c.cell && !c.mask {
                 c.cell_at = sig.params.first().map(|p| p.name.clone());
             }
             if comp.hooks.iter().any(|h| {
@@ -520,9 +524,11 @@ struct Cx<'a> {
     /// The function is one a brain names as a task [H4]: its name. Every way out
     /// says how it went.
     task: Option<String>,
-    /// A brush's `cell` [E3]: it works out the block a position becomes, and
-    /// changes nothing.
+    /// A brush's `cell` or `mask` [E3]: it works out one position's answer (the
+    /// block it becomes, or whether the brush paints it), and changes nothing.
     cell: bool,
+    /// That function is the brush's `mask` [E3; brush-mask]: its words say so.
+    mask: bool,
     /// `cell`'s position parameter's name: `edit.set` of it is `return` (s2's fix).
     cell_at: Option<String>,
     /// Where a refusal was said that a later error would only repeat: a handle's
@@ -12220,7 +12226,8 @@ impl Cx<'_> {
             self.quiet = None;
             return;
         }
-        self.report(diag(|| cell_edit(at)));
+        let mask = self.mask;
+        self.report(diag(|| cell_edit(at, mask)));
     }
 
     /// s2 with its fix: `edit.set(at, block)` in `cell`, where `at` is the cell's own
@@ -12261,7 +12268,7 @@ impl Cx<'_> {
         let at = t.range;
         let insert = format!("return {}", block.0.text());
         self.report(diag(|| {
-            cell_edit(at).fix("Return the block", range, insert)
+            cell_edit(at, false).fix("Return the block", range, insert)
         }));
         self.quiet = Some(at);
     }
@@ -15117,14 +15124,14 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
     sets(body, comp, diags);
 }
 
-/// s2's words: `edit` in a brush's `cell` [E3, E4].
-fn cell_edit(at: TextRange) -> Diagnostic {
-    Diagnostic::error(
-        "P0947",
-        at,
-        "`cell` only works things out: return the new block instead.",
-    )
-    .help(
+/// s2's words: `edit` in a brush's `cell`, or its `mask` [E3, E4; brush-mask].
+fn cell_edit(at: TextRange, mask: bool) -> Diagnostic {
+    let message = if mask {
+        "`mask` only works things out: return whether the brush paints here instead."
+    } else {
+        "`cell` only works things out: return the new block instead."
+    };
+    Diagnostic::error("P0947", at, message).help(
         "It runs on thousands of cells at once, in any order, so it can't change anything itself.",
     )
 }
