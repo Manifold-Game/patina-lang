@@ -35,6 +35,10 @@ pub const XFREE: &str = "patina.host.xfree";
 /// error's when it failed (`call-error::failed`), and only that call undone
 /// [A2, X4; crossmod-1].
 pub const XCALL_FAILING: &str = "patina.host.xcall_failing";
+/// `calls.call-struct` (base-lib-4 E5): `(name, len, method, args, n) -> (failed,
+/// bytes, len)`, a trait method another mod offers for the data struct `name`
+/// [Q2, K5; trait-remainders].
+pub const XCALL_STRUCT: &str = "patina.host.xcall_struct";
 
 /// How an entry answers a failure to the `plugin-calls` dispatch: its length with
 /// this bit set, which the dispatch answers as `failed(bytes)` [crossmod-1].
@@ -238,6 +242,168 @@ impl Glue<'_> {
             },
         );
         b.ret(vec![l(failed), l(bytes), l(len)]);
+        Ok(b.finish())
+    }
+
+    /// [`XCALL_STRUCT`]: `calls.call-struct(name, method, args)`, with `failed(bytes)`
+    /// an answer: `(name, len, method, args, n) -> (failed, bytes, len)`. What else
+    /// the host refuses (no loaded mod offers the method for the struct) fails the
+    /// run here [Q2, K5; base-lib-4 E5].
+    pub fn xcall_struct_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:interop/calls@{}", self.resolved.version);
+        let (call, sig) = self.import(m, &iface, "call-struct")?;
+        let ret = self.types.result_of(&iface, "call-struct")?;
+        let (po, _, err) = self.types.result_payload(&ret)?;
+        let err = err.ok_or("calls.call-struct has no error type")?;
+        let vp = self.types.variant_payload(&err)?;
+        let mut b = FnBuilder::new(
+            XCALL_STRUCT,
+            vec![ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+        );
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![
+            l(b.param(0)),
+            l(b.param(1)),
+            l(b.param(2)),
+            l(b.param(3)),
+            l(b.param(4)),
+            l(rp),
+        ];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        self.refuse_read_but(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "a call to the struct another mod offers it with",
+            &["failed"],
+        )?;
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let bytes = b.local(ValTy::I32);
+        let len = b.local(ValTy::I32);
+        b.if_else(
+            l(failed),
+            |b| {
+                let at = po + vp;
+                let x = b.load(MemTy::I32, l(rp), at);
+                let n = b.load(MemTy::I32, l(rp), at + 4);
+                b.assign(bytes, Expr::Op(l(x)));
+                b.assign(len, Expr::Op(l(n)));
+            },
+            |b| {
+                let x = b.load(MemTy::I32, l(rp), po);
+                let n = b.load(MemTy::I32, l(rp), po + 4);
+                b.assign(bytes, Expr::Op(l(x)));
+                b.assign(len, Expr::Op(l(n)));
+            },
+        );
+        b.ret(vec![l(failed), l(bytes), l(len)]);
+        Ok(b.finish())
+    }
+
+    /// Whether the engine delimits another mod's struct in a trait-typed data field
+    /// (`data_delimited`, base-lib-4 E19): keyed `<namespace>::<Name>`, its fields
+    /// after their length. On one that doesn't, such a struct is one the mod
+    /// doesn't know, as before.
+    pub fn delimited(&self) -> bool {
+        self.bundle.description.features.get("data_delimited") == Some(&true)
+    }
+
+    /// [`patina_ir::DATA_CALL_STRUCT`] for function `method` of trait `t`:
+    /// `(name, len, bytes, n, args…) -> result`. A value keyed by another mod's
+    /// namespace holds that struct's fields after their length (E19): they go to
+    /// [`XCALL_STRUCT`] as the struct (its `self`, as its own mod's data reads it),
+    /// the arguments after them as any call between mods writes its own, and the
+    /// answer reads as one ([`decode_answer`]). A bare name is a struct of the
+    /// mod's own schema the mod doesn't know, and fails the run.
+    pub fn data_call_struct_fn(
+        &self,
+        m: &mut Module,
+        prelude: &HostPrelude,
+        t: u16,
+        method: usize,
+    ) -> Result<Function, String> {
+        let tr = &prelude.traits[t as usize];
+        let tf = tr
+            .fns
+            .get(method)
+            .ok_or_else(|| format!("trait `{}` has no function {method}", tr.name))?;
+        let mut params = vec![ValTy::I32; 4];
+        for (_, ty) in &tf.params {
+            params.extend(flat(*ty));
+        }
+        let results = flat_result(tf.ret, tf.fails);
+        let mut b = FnBuilder::new(
+            format!("{}{t}.{method}", patina_ir::DATA_CALL_STRUCT),
+            params.clone(),
+            results.clone(),
+        );
+        let (name, nlen, value) = (b.param(0), b.param(1), b.param(2));
+        let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
+        let why = format!("this `{}` is a struct the mod doesn't know", tr.name);
+        let (said, said_len) = Self::text(m, &why);
+        if !self.delimited() {
+            b.call_fn(crate::glue_ext::FAIL_HERE, vec![said, said_len], &[]);
+            b.ret(outs.iter().map(|o| l(*o)).collect());
+            return Ok(b.finish());
+        }
+        let other = crate::codec::keyed(&mut b, name, nlen);
+        let bare = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(other));
+        b.if_(l(bare), |b| {
+            b.call_fn(crate::glue_ext::FAIL_HERE, vec![said, said_len], &[]);
+            b.ret(outs.iter().map(|o| l(*o)).collect());
+        });
+        // The struct's fields, after their length.
+        let p = b.set(ValTy::I32, Expr::Op(l(value)));
+        let n = crate::codec::read_varint32(&mut b, p);
+        let locals: Vec<Local> = (4..params.len()).map(|i| b.param(i)).collect();
+        let (mut texts, mut fixed, mut k) = (Vec::new(), 0, 0);
+        for (_, ty) in &tf.params {
+            fixed += wire::sized(&mut b, *ty, &locals, &mut k, &mut texts);
+        }
+        let size = b.bin32(BinOp::Add, l(n), i32c(fixed.max(1)));
+        for text in texts {
+            b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(text)));
+        }
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        b.emit(Inst::Copy {
+            dst: l(buf),
+            src: l(p),
+            len: l(n),
+        });
+        let q = b.bin32(BinOp::Add, l(buf), l(n));
+        let mut k = 0;
+        for (_, ty) in &tf.params {
+            wire::encode(&mut b, *ty, &locals, &mut k, q);
+        }
+        let len = b.bin32(BinOp::Sub, l(q), l(buf));
+        let id = crate::offers::method_id(crate::offers::owner(prelude, t), &tr.name, &tf.name);
+        let r = b.call_fn(
+            XCALL_STRUCT,
+            vec![l(name), l(nlen), i64c(id as i64), l(buf), l(len)],
+            &[ValTy::I32, ValTy::I32, ValTy::I32],
+        );
+        // The callee's failure: its error's bytes, the length marked as an entry
+        // marks it.
+        let answer = b.set(ValTy::I32, Expr::Op(l(r[2])));
+        b.if_(l(r[0]), |b| {
+            b.assign(
+                answer,
+                Expr::Bin(BinOp::Or, ValTy::I32, l(answer), i32c(FAILED_BIT)),
+            );
+        });
+        decode_answer(&mut b, tf.ret, tf.fails, r[1], answer, &outs);
+        b.ret(outs.into_iter().map(l).collect());
         Ok(b.finish())
     }
 

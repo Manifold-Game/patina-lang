@@ -19,7 +19,7 @@ use review_backend_support::*;
 const QUESTS: &str = "pub component Happenings {
     var told = 0
 
-    internal fn tell(n: int) {
+    internal fn tell(n: int) acts {
         told += n
     }
 
@@ -130,13 +130,13 @@ fn a_traits_function_cant_be_internal() {
         &backend,
         "quests",
         "pub trait Told {
-    fn tell(n: int)
+    fn tell(n: int) acts
 }
 
 pub component Happenings: Told {
     var told = 0
 
-    internal fn tell(n: int) {
+    internal fn tell(n: int) acts {
         told += n
     }
 }

@@ -253,9 +253,13 @@ state. Components, blocks and structs offer it with `: Trait`, and must have eac
 function it promises with exactly its parameters and result, unless the trait gives a
 default. A default uses only the trait's own functions. Trait functions can't wait.
 
-A trait function that may change the world is marked `acts`; every other one computes
-only. The documentation comment of a trait's function is its rule's words: when code
-that computes only breaks it, the first sentence is the error's reason.
+A trait function that may change the world is marked `acts`, in the trait and in each
+type that offers it (`fn freeze(duration: time) acts`); every other one computes only,
+whatever offers it: a struct's, a component's or a block type's function offering it
+changes nothing (P0491). So a score, a condition or a target may call one that isn't
+marked through a thing that offers the trait. The documentation comment of a trait's
+function is its rule's words: when code that computes only breaks it, the first
+sentence is the error's reason.
 
 ```patina
 pub trait Scored {

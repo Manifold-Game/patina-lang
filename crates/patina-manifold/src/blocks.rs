@@ -596,10 +596,17 @@ impl Glue<'_> {
             crate::wire::decode(&mut b, *ty, &outs, &mut 0, p);
             call_args.extend(outs.into_iter().map(l));
         }
-        let r = b.call_fn(&o.func.qualified, call_args, &flat(tf.ret));
+        let r = b.call_fn(
+            &o.func.qualified,
+            call_args,
+            &patina_ir::lower::flat_result(tf.ret, tf.fails),
+        );
         let g = self.cell_global(m);
         b.emit(Inst::SetGlobal(g, l(before)));
-        let reply = crate::offers::reply_bytes(&mut b, tf.ret, &r);
+        // A function that can fail answers its error's value, its length marked
+        // ([`crate::xcalls::FAILED_BIT`]): the export says `failed`, and the host
+        // undoes what the call staged [crossmod-1; trait-remainders].
+        let reply = crate::xcalls::answer_bytes(&mut b, tf.ret, tf.fails, &r);
         b.ret(reply.to_vec());
         Ok(b.finish())
     }
@@ -682,12 +689,17 @@ impl Glue<'_> {
             args: vec![l(handle)],
             results: vec![],
         });
-        // reply: returned(list<u8>) | failed(list<u8>), an unknown function failing.
+        // reply: returned(list<u8>) | failed(list<u8>): an unknown function fails,
+        // and so does one whose answer's length is marked
+        // ([`crate::xcalls::FAILED_BIT`]), with its error's bytes.
         let rp = Self::answer_area(m, 16);
-        let failed = b.un(UnOp::Eqz, ValTy::I32, l(found));
+        let unknown = b.un(UnOp::Eqz, ValTy::I32, l(found));
+        let marked = b.bin32(BinOp::LtS, l(out_len), i32c(0));
+        let failed = b.bin32(BinOp::Or, l(unknown), l(marked));
+        let len = b.bin32(BinOp::And, l(out_len), i32c(i32::MAX));
         b.store(MemTy::U8, rp.clone(), 0, l(failed));
         b.store(MemTy::I32, rp.clone(), 4, l(out));
-        b.store(MemTy::I32, rp.clone(), 8, l(out_len));
+        b.store(MemTy::I32, rp.clone(), 8, l(len));
         b.ret(vec![rp]);
         let name = sig.module.clone();
         let f = b.finish();

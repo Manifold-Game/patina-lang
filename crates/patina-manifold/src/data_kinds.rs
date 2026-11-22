@@ -78,11 +78,16 @@ pub fn file(prelude: &HostPrelude, words: bool) -> Option<(String, String)> {
     for e in enums {
         enum_decl(&mut out, prelude, e, words);
     }
-    for t in traits {
+    // A dependency's trait is named by its namespace and declared in its own
+    // schema.
+    for t in traits
+        .iter()
+        .filter(|t| !prelude.is_foreign(&prelude.traits[**t as usize].name))
+    {
         let _ = writeln!(
             out,
             "        Trait(name: {}),",
-            quoted(&prelude.traits[t as usize].name)
+            quoted(&prelude.traits[*t as usize].name)
         );
     }
     out.push_str("    ],\n)\n");
@@ -199,9 +204,21 @@ fn schema(prelude: &HostPrelude) -> Option<Schema> {
     })
 }
 
-/// What struct `s` offers, as the schema names it: a trait the schema declares by
-/// its name, and a dependency's trait that a dependency's kind takes as
-/// `<that mod's namespace>::<Trait>` [K5]. A dependency's struct, written in the
+/// Trait `t` as a schema names it: the mod's own by its name, a dependency's as
+/// `<its namespace>::<Trait>`, which the engine finds that mod's structs offering
+/// it by (base-lib-4 E19) [Q2; trait-remainders].
+fn trait_name(prelude: &HostPrelude, t: u16) -> String {
+    let name = &prelude.traits[t as usize].name;
+    if prelude.is_foreign(name) {
+        format!("{}::{name}", crate::offers::owner(prelude, t))
+    } else {
+        name.clone()
+    }
+}
+
+/// What struct `s` offers, as the schema names it: a trait the schema's own kinds
+/// take by [`trait_name`], and a dependency's trait that a dependency's kind takes
+/// as `<that mod's namespace>::<Trait>` [K5]. A dependency's struct, written in the
 /// mod's schema for a field of the mod's that holds one, offers nothing here: the
 /// mod has no code for it.
 fn offers(
@@ -217,7 +234,7 @@ fn offers(
     for t in &s.traits {
         let name = &prelude.traits[*t as usize].name;
         if declared.contains(t) || !prelude.is_foreign(name) {
-            out.push(name.clone());
+            out.push(trait_name(prelude, *t));
         }
         for module in dependency.get(t).into_iter().flatten() {
             let key = format!("{}::{name}", prelude.key_ns(module));
@@ -340,7 +357,7 @@ fn data_type(prelude: &HostPrelude, ty: Ty, words: bool) -> String {
         Ty::Enum(i) => format!("Named({})", quoted(&prelude.enums[i as usize].name)),
         Ty::Payload(p) => format!("Named({})", quoted(&p.name)),
         Ty::Struct(s) => format!("Named({})", quoted(&s.name)),
-        Ty::Trait(t) => format!("Trait({})", quoted(&prelude.traits[t as usize].name)),
+        Ty::Trait(t) => format!("Trait({})", quoted(&trait_name(prelude, t))),
         // The checker refuses every other type in a data struct.
         _ => "String".into(),
     }

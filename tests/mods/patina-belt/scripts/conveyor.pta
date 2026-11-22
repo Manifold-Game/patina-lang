@@ -6,7 +6,7 @@
 component Conveyor: Freezable {
     sync var frozen = false
 
-    fn freeze(duration: time) {
+    fn freeze(duration: time) acts {
         frozen = true
         start thaw_in(duration)
     }

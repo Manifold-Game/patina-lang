@@ -1558,9 +1558,40 @@ pub fn data_decoder(name: &str, ty: Ty) -> Function {
     b.finish()
 }
 
+/// Whether the struct name at `name` (`len` bytes) is keyed by a namespace
+/// (`<namespace>::<Name>`): another mod's struct than the schema's, its fields
+/// after their length as one byte list (base-lib-4 E19). The schema's own structs
+/// keep their bare name, which holds no `:`.
+pub fn keyed(b: &mut FnBuilder, name: Local, len: Local) -> Local {
+    let found = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let past = b.bin32(BinOp::GeS, l(i), l(len));
+        b.emit(patina_ir::Inst::BrIf(l(past), 1));
+        let at = b.bin32(BinOp::Add, l(name), l(i));
+        let c = b.load(MemTy::U8, l(at), 0);
+        let colon = b.bin32(BinOp::Eq, l(c), i32c(b':' as i32));
+        b.assign(found, patina_ir::Expr::Op(l(colon)));
+        b.emit(patina_ir::Inst::BrIf(l(colon), 1));
+        b.assign(
+            i,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+        );
+        b.emit(patina_ir::Inst::Br(0));
+    });
+    found
+}
+
 /// [`DATA_SKIP`] for trait `t`: `offers` are the mod's structs offering it. Each
-/// is read into scratch cells, only to find where it ends.
-pub fn data_skipper(t: u16, offers: &[(String, Ty)], m: &mut patina_ir::Module) -> Function {
+/// is read into scratch cells, only to find where it ends. Another mod's struct,
+/// keyed by its namespace, is stepped past by its fields' length, on an engine that
+/// `delimited` them so (E19).
+pub fn data_skipper(
+    t: u16,
+    offers: &[(String, Ty)],
+    delimited: bool,
+    m: &mut patina_ir::Module,
+) -> Function {
     let mut b = FnBuilder::new(
         format!("{DATA_SKIP}{t}"),
         vec![ValTy::I32, ValTy::I32, ValTy::I32],
@@ -1584,6 +1615,14 @@ pub fn data_skipper(t: u16, offers: &[(String, Ty)], m: &mut patina_ir::Module) 
             )[0];
             let mut k = 0;
             decode_cells(b, *sty, p, scratch, 0, &mut k);
+            b.ret(vec![l(p)]);
+        });
+    }
+    if delimited {
+        let other = keyed(&mut b, name, nlen);
+        b.if_(l(other), |b| {
+            let n = read_varint32(b, p);
+            advance(b, p, l(n));
             b.ret(vec![l(p)]);
         });
     }

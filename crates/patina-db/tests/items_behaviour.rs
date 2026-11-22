@@ -788,13 +788,13 @@ fn item_offers(backend: &patina_manifold::Backend) -> bool {
 }
 
 const LAMP: &str = "pub trait Glowing {
-    fn glow(by: int)
+    fn glow(by: int) acts
 }
 
 item Lamp: Carried, Glowing {
     sync var lit = 0
 
-    fn glow(by: int) {
+    fn glow(by: int) acts {
         lit += by
     }
 }
@@ -939,7 +939,7 @@ fn an_item_calls_a_trait_on_its_own_stack_by_its_place() {
         return;
     }
     const ROD: &str = "pub trait Glowing {
-    fn glow(by: int)
+    fn glow(by: int) acts
     fn level() -> int
 }
 

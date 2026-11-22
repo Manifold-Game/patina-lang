@@ -247,8 +247,34 @@ fn events(
                         .and_then(|t| t.fns.get(*method))
                         .filter(|tf| tf.acts)
                         .map(|_| Act::Change(format!("calls `{f}`, which acts"))),
-                    ExprKind::TraitCall { name: f, .. } => {
-                        Some(Act::Change(format!("calls `{f}` through a trait")))
+                    // On a thing that offers the trait (an entity's component or a
+                    // block, any mod's): what the trait promises of the function,
+                    // when the engine runs its callee in `read` mode. A function
+                    // the trait doesn't mark `acts` computes only, and every
+                    // offerer's is held to that where it is written (P0426) [H3,
+                    // C16].
+                    ExprKind::TraitCall {
+                        trait_id,
+                        method,
+                        name: f,
+                        ..
+                    } => {
+                        let acts = prelude
+                            .traits
+                            .get(*trait_id as usize)
+                            .and_then(|t| t.fns.get(*method))
+                            .is_none_or(|tf| tf.acts);
+                        if acts {
+                            Some(Act::Change(format!(
+                                "calls `{f}` through a trait, which acts"
+                            )))
+                        } else if !remote.in_read {
+                            Some(Act::Change(format!(
+                                "calls `{f}` through a trait, on what this engine doesn't call in `read` mode"
+                            )))
+                        } else {
+                            None
+                        }
                     }
                     ExprKind::Mint { .. } => Some(Act::Change("makes an amount".into())),
                     ExprKind::AddComponent { component, .. } => Some(Act::Change(format!(
@@ -492,6 +518,59 @@ pub fn struct_change(
     if help.is_empty() { d } else { d.help(help) }
 }
 
+/// The trait a component's or block type's function `fname` offers a function of
+/// that the trait doesn't mark `acts` (one that computes only) [trait-remainders].
+fn quiet_trait_fn(prelude: &HostPrelude, c: &ComponentSig, fname: &str) -> Option<u16> {
+    c.offers.iter().map(|(t, _)| *t).find(|t| {
+        prelude
+            .traits
+            .get(*t as usize)
+            .is_some_and(|tr| tr.fns.iter().any(|tf| tf.name == fname && !tf.acts))
+    })
+}
+
+/// What a component's or block type's function that offers a trait's function that
+/// computes only, and changes something, is told: the trait's `///` words when it
+/// has them, as [`struct_change`]'s [H3, C16; trait-remainders].
+fn offered_change(
+    prelude: &HostPrelude,
+    c: &ComponentSig,
+    fname: &str,
+    at: TextRange,
+) -> Diagnostic {
+    let Some(t) = quiet_trait_fn(prelude, c, fname) else {
+        return struct_change(prelude, c.holder, fname, at);
+    };
+    let tr = &prelude.traits[t as usize];
+    let doc = tr
+        .fns
+        .iter()
+        .find(|f| f.name == fname)
+        .and_then(|f| f.doc.clone());
+    let reason = match doc {
+        Some(d) => {
+            let first = d.find(". ").map_or(d.clone(), |i| d[..=i].to_string());
+            let mut chars = first.chars();
+            match chars.next() {
+                Some(c) => c.to_lowercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        }
+        None => format!(
+            "`{}`'s `{fname}` isn't marked `acts`, so it changes nothing.",
+            tr.name
+        ),
+    };
+    Diagnostic::error(
+        "P0491",
+        at,
+        format!("`{fname}` only works things out: {reason}"),
+    )
+    .help(format!(
+        "A trait's function that may change the world is marked `acts`, in the trait and in each type that offers it (`fn {fname}(…) acts`): a score may call one that isn't."
+    ))
+}
+
 pub fn check(
     components: &[ComponentSig],
     prelude: &HostPrelude,
@@ -661,11 +740,15 @@ pub fn check(
     // A struct's functions compute only, unless one acts [H3; rung 13, questions 1
     // and 2]: they may read anything, and change nothing.
     for (ci, c) in components.iter().enumerate() {
-        if !matches!(c.holder, crate::items::Holder::Struct(_)) {
-            continue;
-        }
+        // A component's or a block type's function that offers a trait's function
+        // the trait doesn't mark `acts` computes only as well: what a score may call
+        // through the trait counts on it [H3, C16; trait-remainders].
+        let is_struct = matches!(c.holder, crate::items::Holder::Struct(_));
         for (fi, f) in c.fns.iter().enumerate() {
             if f.acts || f.default_of.is_some() {
+                continue;
+            }
+            if !is_struct && quiet_trait_fn(prelude, c, &f.name).is_none() {
                 continue;
             }
             let Some(&j) = index.get(&(ci, fi)) else {
@@ -694,7 +777,11 @@ pub fn check(
                 _ => None,
             }
             .unwrap_or_default();
-            let mut d = struct_change(prelude, c.holder, &f.name, at);
+            let mut d = if is_struct {
+                struct_change(prelude, c.holder, &f.name, at)
+            } else {
+                offered_change(prelude, c, &f.name, at)
+            };
             let help = format!("{through}{}", d.help.clone().unwrap_or_default());
             d.help = (!help.is_empty()).then_some(help);
             let d = match (e.whole, text) {

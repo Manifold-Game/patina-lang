@@ -258,12 +258,12 @@ component Staff {
 }
 
 const FREEZABLE: &str = "trait Freezable {
-    fn freeze(duration: time)
+    fn freeze(duration: time) acts
     fn is_frozen() -> bool
 }
 component Ice: Freezable {
     sync var frozen = false
-    pub fn freeze(duration: time) { frozen = true }
+    pub fn freeze(duration: time) acts { frozen = true }
     fn is_frozen() -> bool => frozen
 }
 ";

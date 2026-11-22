@@ -562,6 +562,14 @@ pub const TRAIT_NAMES: &str = "patina.data.names.";
 /// its trait values decoded already: their length cell is `-(offer + 1)` and their
 /// bytes cell the cells' address (the backend makes one for each trait called).
 pub const DATA_OFFER: &str = "patina.data.offer.";
+/// `patina.data.call_struct.<trait>.<method>(name, len, bytes, n, args…) -> result`:
+/// a call through a trait value whose struct is another mod's, keyed
+/// `<namespace>::<Name>` with its fields after their length (base-lib-4 E19), made
+/// through the host's `calls.call-struct` to the mod that offers it: a dependency's
+/// struct in the mod's own data, or a dependent's in a library's [Q2, K5;
+/// trait-remainders]. A bare name the mod doesn't know fails the run in words. The
+/// backend makes one for each such call.
+pub const DATA_CALL_STRUCT: &str = "patina.data.call_struct.";
 /// `patina.data.all.<kind>() -> (items, count)`: every entry of the mod's kind of
 /// data `kind`, decoded, as a list (the backend makes one for each kind read).
 pub const DATA_ALL: &str = "patina.data.all.";

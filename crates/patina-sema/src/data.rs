@@ -581,6 +581,10 @@ pub fn kinds(prelude: &HostPrelude) -> impl Iterator<Item = &crate::prelude::Dat
 /// reads a dependency's kind's trait field in its schema and in the schema of the
 /// mod that wrote the file, so a third mod's struct is in neither [K5].
 pub fn offering<'p>(prelude: &'p HostPrelude, origin: Option<&str>, t: u16) -> Vec<&'p StructSig> {
+    // A record of the mod's own kind takes, for a dependency's trait, that
+    // dependency's structs offering it too: the engine reads them in its schema,
+    // keyed by its namespace (base-lib-4 E19) [Q2; trait-remainders].
+    let owner = prelude.origins.get(&prelude.traits[t as usize].name);
     prelude
         .structs
         .iter()
@@ -589,10 +593,48 @@ pub fn offering<'p>(prelude: &'p HostPrelude, origin: Option<&str>, t: u16) -> V
                 && s.traits.contains(&t)
                 && match prelude.origins.get(&s.name) {
                     None => true,
-                    Some(m) => Some(m.as_str()) == origin,
+                    Some(m) => Some(m.as_str()) == origin || (origin.is_none() && Some(m) == owner),
                 }
         })
         .collect()
+}
+
+/// The traits a field of the mod's own kinds takes, all the way down (through the
+/// structs that may fill them): a `pub` one's `pub` structs are called by the
+/// dependents whose data holds them, through the host, as a dependent's are by a
+/// library [Q2; trait-remainders].
+pub fn own_kind_traits(prelude: &HostPrelude) -> BTreeSet<u16> {
+    let mut out = BTreeSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut todo: Vec<Ty> = prelude
+        .data_kinds
+        .iter()
+        .map(|k| prelude.structs[k.root as usize].ty)
+        .collect();
+    while let Some(ty) = todo.pop() {
+        match ty {
+            Ty::Opt(t) | Ty::List(t) => todo.push(*t),
+            Ty::Struct(s) => {
+                if seen.insert(s.name.clone()) {
+                    todo.extend(s.fields.iter().map(|(_, t)| *t));
+                }
+            }
+            Ty::Payload(p) => {
+                if seen.insert(p.name.clone()) {
+                    for (_, fields) in &p.cases {
+                        todo.extend(fields.iter().map(|(_, t)| *t));
+                    }
+                }
+            }
+            Ty::Trait(t) if out.insert(t) => {
+                for s in offering(prelude, None, t) {
+                    todo.push(s.ty);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The traits a field of a dependency's kind takes, all the way down, each with the
@@ -1147,8 +1189,12 @@ impl Cx<'_> {
                 {
                     Some(sig) if offering.iter().any(|o| o.name == sig.name) => {
                         // The mod's own struct is read in the mod's own schema, and
-                        // what it holds is the mod's [K5].
+                        // what it holds is the mod's [K5]; a dependency's in the mod's
+                        // own kind, in that dependency's [Q2; trait-remainders].
                         let outer = match prelude.is_foreign(&sig.name) {
+                            true if self.origin.is_none() => {
+                                Some(self.origin.replace(prelude.mod_of(&sig.name).to_string()))
+                            }
                             true => None,
                             false => Some(self.origin.take()),
                         };
@@ -1170,6 +1216,13 @@ impl Cx<'_> {
                                 Some(kind) => format!(
                                     "`{n}` is `{}`'s: here `{tname}` is a struct of `{kind}`'s or of this mod's",
                                     prelude.mod_of(&n)
+                                ),
+                                // A struct of a third mod: the engine reads the
+                                // field in this mod's schema and the trait's mod's.
+                                None if prelude.is_foreign(&tname) => format!(
+                                    "`{n}` is `{}`'s: here `{tname}` is a struct of this mod's or of `{}`'s",
+                                    prelude.mod_of(&n),
+                                    prelude.mod_of(&tname)
                                 ),
                                 None => format!(
                                     "`{n}` is `{}`'s: here `{tname}` is a struct of this mod's",

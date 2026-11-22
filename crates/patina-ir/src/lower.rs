@@ -4010,8 +4010,10 @@ impl Lw<'_> {
     /// A call through a trait on a struct a data record holds (`task.kind.counts(…)`):
     /// the struct named in the value is one of the mod's offering the trait; its
     /// fields are decoded from the value's bytes (`patina.data.decode.<Struct>`)
-    /// and its own function is called, the value as `self` [Q2; rung 13]. A name
-    /// the mod doesn't know fails the run in words.
+    /// and its own function is called, the value as `self` [Q2; rung 13]. Another
+    /// mod's struct, keyed `<namespace>::<Name>`, is called through the host
+    /// ([`crate::DATA_CALL_STRUCT`]); a bare name the mod doesn't know fails the run
+    /// in words.
     fn expr_trait_value_call(&mut self, e: &TE, t: u16) -> Vec<Operand> {
         let TK::TraitCall {
             thing,
@@ -4117,16 +4119,23 @@ impl Lw<'_> {
             let body = self.out.pop().expect("the branch");
             self.emit_if(eq, body, vec![]);
         }
+        // None of the mod's: another mod's struct, keyed by its namespace, goes to
+        // that mod through the host ([`crate::DATA_CALL_STRUCT`]); a bare name the
+        // mod doesn't know fails there.
         let missing = self.set(
             ValTy::I32,
             Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(taken)),
         );
-        let tname = self.names.traits[t as usize].clone();
-        self.fault_if(
-            missing,
-            format!("this `{tname}` is a struct the mod doesn't know"),
-            e.range,
-        );
+        self.out.push(Vec::new());
+        let mut call_args: Vec<Operand> = held.iter().map(|l| Operand::Local(*l)).collect();
+        call_args.extend(arg_vals.iter().cloned());
+        self.emit(Inst::Call {
+            callee: Callee::Func(format!("{}{t}.{method}", crate::DATA_CALL_STRUCT)),
+            args: call_args,
+            results: outs.clone(),
+        });
+        let elsewhere = self.out.pop().expect("the branch");
+        self.emit_if(missing, elsewhere, vec![]);
         outs.into_iter().map(Operand::Local).collect()
     }
 

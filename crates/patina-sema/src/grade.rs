@@ -420,7 +420,7 @@ pub struct Line {
 }
 
 pub trait Watched {
-    fn poke()
+    fn poke() acts
     fn seen() -> int => 0
     event changed()
 }
@@ -512,7 +512,10 @@ pub component Ledger: Watched {
                 "    count: int = 1\n",
                 "    count: int = 1\n    note: string\n",
             ),
-            ("    fn poke()\n", "    fn poke()\n    fn rank() -> int\n"),
+            (
+                "    fn poke() acts\n",
+                "    fn poke() acts\n    fn rank() -> int\n",
+            ),
             (
                 "pub fn take(n: int) -> int fails Short",
                 "pub fn take(n: int) -> int",

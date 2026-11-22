@@ -576,7 +576,7 @@ fn a_contract_mod_publishes_its_surface_without_code() {
     );
     disk.put(
         "mod/scripts/vocab.pta",
-        "pub trait Pokeable {\n    fn poke()\n}\n\npub enum Heat { cold, warm }\n",
+        "pub trait Pokeable {\n    fn poke() acts\n}\n\npub enum Heat { cold, warm }\n",
     );
     let mut s = review_driver_support::session(&disk, &backend, &[]);
     let packer = FakePacker::new(&disk, &backend);

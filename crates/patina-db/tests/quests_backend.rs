@@ -1,8 +1,9 @@
 //! Rung 13's backend, run against a scripted host: a kind's entries read by
 //! `data.all` from `data-kinds.entries` and decoded from their canonical bytes, a
 //! record's id in a run made full (`<entry key>/<id>`) and a `ref` written short
-//! completed the same way, calls through a trait on a data value, and a map keyed
-//! by strings travelling as its rows. Fails without an engine.
+//! completed the same way, calls through a trait on a data value (another mod's
+//! struct through the host), and a map keyed by strings travelling as its rows.
+//! Fails without an engine.
 
 mod review_backend_support;
 
@@ -94,11 +95,20 @@ fn chapters() -> Vec<(&'static str, Vec<u8>)> {
 /// `data-kinds.entries`: `result<list<data-entry>, data-error>` at the return area,
 /// each entry its key and its bytes.
 fn entries(h: &mut Scripted, kinds: std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
+    entries_of(h, kinds, chapters);
+}
+
+/// [`entries`], the entries `all` gives.
+fn entries_of(
+    h: &mut Scripted,
+    kinds: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    all: fn() -> Vec<(&'static str, Vec<u8>)>,
+) {
     h.on("manifold:storage/data-kinds#entries", move |cx, args| {
         kinds.borrow_mut().push(cx.text(args[0], args[1]));
         let rp = args[2].i32() as u32;
         let mut table = Vec::new();
-        let all = chapters();
+        let all = all();
         for (key, bytes) in &all {
             let k = cx.alloc(key.as_bytes());
             let b = cx.alloc(bytes);
@@ -138,6 +148,67 @@ fn a_run_reads_the_chapters_with_full_ids() {
     // Every quest's id full; `second`'s ref completed, `thaw`'s as it was; the
     // goals through the trait: 16, 3 and a visit's 1.
     let want = Bytes::default().int(11111).int(20).done();
+    assert_eq!(run.host().parts[&(4, part("reader"))], want);
+}
+
+/// One chapter, one quest, two tasks: a `Collect` of 4, and another mod's struct
+/// (`elsewhere::Far`), keyed by its namespace with its fields after their length, as
+/// the engine writes a struct not of the kind's schema (base-lib-4 E19).
+fn far_chapter() -> Vec<(&'static str, Vec<u8>)> {
+    let b = Bytes::default().uint(1).text("only").uint(0).uint(2);
+    let b = task(b, "c", "Collect", |b| b.int(4));
+    let b = b
+        .text("far")
+        .text("elsewhere::Far")
+        .uint(3)
+        .byte(7)
+        .byte(8)
+        .byte(9);
+    vec![("game:far", b.done())]
+}
+
+/// A call through another mod's struct (Q2, K5; trait-remainders): the decode steps
+/// past its fields by their length, and the call goes to `calls.call-struct` with its
+/// key, the trait method's id and its fields' bytes; the answer is the call's.
+#[test]
+fn a_call_through_another_mods_struct_goes_to_the_host() {
+    let Some(backend) = backend() else { return };
+    if backend.bundle.description.features.get("data_delimited") != Some(&true) {
+        return;
+    }
+    let linked = linked(build(
+        &backend,
+        &[("quests.pta", TYPES), ("reader.pta", READER)],
+    ));
+    let decls = declared(&backend, &linked);
+    let mut h = Scripted::new();
+    h.parts
+        .insert((4, part("reader")), default_of(&decls, "reader"));
+    let kinds = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    entries_of(&mut h, std::rc::Rc::clone(&kinds), far_chapter);
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = std::rc::Rc::clone(&asked);
+    h.on("manifold:interop/calls#call-struct", move |cx, args| {
+        let name = cx.text(args[0], args[1]);
+        let method = args[2].i64() as u64;
+        let bytes = cx.bytes(args[3], args[4]);
+        seen.borrow_mut().push((name, method, bytes));
+        let answer = Bytes::default().int(50).done();
+        cx.list_at(args[5].i32() as u32, 0, 4, &answer);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Reader", "use", (4, 40), (5, 50)).unwrap();
+    assert_eq!(
+        asked.borrow().as_slice(),
+        [(
+            "elsewhere::Far".to_string(),
+            patina_manifold::decls::type_id("game::QuestTask::goal"),
+            vec![7, 8, 9]
+        )]
+    );
+    // The goals: the `Collect`'s 4 and the host's 50.
+    let want = Bytes::default().int(0).int(54).done();
     assert_eq!(run.host().parts[&(4, part("reader"))], want);
 }
 

@@ -159,7 +159,7 @@ pub struct Chill {
 }
 struct Hidden { x: int }
 pub trait Freezable {
-    fn freeze(duration: time)
+    fn freeze(duration: time) acts
     fn is_frozen() -> bool => false
     event thawed()
 }
@@ -183,7 +183,7 @@ pub struct Chill {
 }
 
 pub trait Freezable {
-    fn freeze(duration: time)
+    fn freeze(duration: time) acts
     fn is_frozen() -> bool => false
     event thawed()
 }
@@ -250,8 +250,8 @@ fn a_changed_surface_is_a_changed_build() {
     clean(&belt.build("beltworks", &Default::default()));
     // The trait now wants a distance too.
     let wider = freezable().replace(
-        "fn freeze(duration: time)",
-        "fn freeze(duration: time, reach: distance)",
+        "fn freeze(duration: time) acts",
+        "fn freeze(duration: time, reach: distance) acts",
     );
     let wider = a_mod(&backend, &[("scripts/freezable.pta", &wider)], &[]).interface("base");
     belt.set_interfaces(vec![wider]);
@@ -262,7 +262,7 @@ fn a_changed_surface_is_a_changed_build() {
             "P0426",
             6,
             "freeze".to_string(),
-            "`freeze` must be exactly as `Freezable` says: `fn freeze(duration: time, reach: distance)`"
+            "`freeze` must be exactly as `Freezable` says: `fn freeze(duration: time, reach: distance) acts`"
                 .to_string()
         )
     );
@@ -328,10 +328,10 @@ fn a_missing_function_is_asked_for_and_a_default_is_given() {
     );
     assert_eq!(
         e.help.as_deref(),
-        Some("add `fn freeze(duration: time) { … }` to `Crate`")
+        Some("add `fn freeze(duration: time) acts { … }` to `Crate`")
     );
 
-    let with = "component Crate: Freezable {\n    var cold = false\n    fn freeze(duration: time) { cold = true }\n}\n";
+    let with = "component Crate: Freezable {\n    var cold = false\n    fn freeze(duration: time) acts { cold = true }\n}\n";
     let mut db = a_mod(&backend, &[("scripts/crate.pta", with)], &[base]);
     let b = db.build("beltworks", &Default::default());
     clean(&b);
@@ -396,7 +396,7 @@ fn a_default_calls_the_offerers_own_functions() {
 fn a_default_uses_only_what_its_trait_promises() {
     let Some(backend) = backend() else { return };
     let src = "pub trait Freezable {
-    fn freeze(duration: time)
+    fn freeze(duration: time) acts
     fn is_frozen() -> bool => frozen
     fn colder(than: time) -> bool => than > 1s && is_frozen()
     fn where_it_is() -> bool => entity.is_frozen()
@@ -654,13 +654,13 @@ fn a_pub_signature_is_pub_all_the_way_down_and_crosses() {
     let src = "enum Reason { melted, broken }
 pub struct Chill { why: Reason }
 pub trait Freezable {
-    fn freeze(why: Reason)
-    fn say(words: text)
+    fn freeze(why: Reason) acts
+    fn say(words: text) acts
     fn who() -> Player
     fn maybe(n: int?)
 }
 trait Inside {
-    fn say(words: text, why: Reason)
+    fn say(words: text, why: Reason) acts
 }
 ";
     let mut db = a_mod(&backend, &[("scripts/p.pta", src)], &[]);

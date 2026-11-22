@@ -48,8 +48,9 @@ Each is an error today, with the code it gives.
   text is fixed: `{…}` in a setting's value isn't filled in (P0479).
 - **A name two dependencies share** is in scope from neither (P0609); naming which one
   (`beltworks.Conveyor`) isn't built.
-- **A trait function that `fails`** is offered by a struct or a component (its failure
-  crosses as its error's value, crossmod-1); a block type offering one is refused (P0439).
+- **A trait function that `fails`** is offered by a struct, a component or a block type
+  (its failure crosses as its error's value, crossmod-1; a block's through its cell
+  export's `failed`, trait-remainders).
 - **A block's `needs` of a component that hears events, has settings, raises events or
   waits**, or holds an optional, a struct, a map, an asset or a place, is refused
   (P0456): the component a block needs keeps plain vars on its cell (blocks-1b).
@@ -245,6 +246,11 @@ Limits are for each mod, each tick:
   fails the run at the line. Not built: one whose offering mod is no longer loaded
   still reads as kept, and a call on it fails at the call ("the thing is gone, or no
   longer offers it").
+- `with` a trait (`if let e: Entity with Freezable = it`, a handler's parameter `by:
+  Entity with Freezable`) asks the engine for the thing on the entity as `e.Freezable?`
+  does, once where the `with` stands; `e.Freezable` is that thing. A function's
+  parameter can't name a trait in its `with` (P0210): take an `Entity` and ask in the
+  body.
 - A mod's own function taking a trait that structs offer has a copy for each struct
   type its calls give it (`Board.add#Square`), whose trait calls go straight to that
   struct's functions. A function that waits, a call on another entity and a trait
@@ -582,7 +588,8 @@ Limits are for each mod, each tick:
   component` (crossmod-1). Its functions reach the component through the host only; the
   trait's events stay the component's to raise; a trait function with a default it doesn't
   write runs the trait's default against the component's surface. Two mods offering one
-  trait for one component type: the engine keeps the first (E5).
+  trait for one component type: the mod later in load order is refused at load, the
+  notice naming both, and the first offer keeps working (the engine's E5, bulk-19).
 - `deprecated("…")` marks an item or a member; a dependent's use is a warning (P0449). Not
   yet on a struct's field or a trait's function.
 - An `internal fn` is called by every component of its mod and by the engine, and by no
@@ -766,9 +773,23 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `calls.call-struct`): a free call with no entity, its bytes the struct as data
   encodes it, then the arguments. A `text` field of such a struct reads its words as
   written, as a trait value's does, until the engine keys words in data
-  (`data_words`; see Text for each reader). The dependency's code calling them, a trait value
-  that is a dependent's struct, waits on the engine (E19: it writes such a struct in the
-  library's data with no length, so the library can't step past it).
+  (`data_words`; see Text for each reader).
+- A trait field takes structs from either side of a dependency (Q2's "from the mod and
+  its dependencies", trait-remainders). The mod's own kind with a field of a dependency's
+  trait takes that dependency's offering `pub` structs as well as the mod's own: its
+  `data_kinds.ron` names the trait `<the dependency's namespace>::<Trait>`. And the
+  library's code calls a dependent's struct its data holds. Either way the engine writes
+  a struct not of the kind's schema keyed `<its namespace>::<Name>`, its fields after
+  their length (E19, `data_delimited`), and a call through it goes to that struct's mod
+  through `calls.call-struct`. A library offers its `pub` structs for its own `pub`
+  trait when its own kinds take that trait. Not built:
+  - a third mod's struct (one dependency's struct offering another's trait) in the mod's
+    own kind: the engine looks in the mod's schema and the trait's mod's (P0614 names
+    both);
+  - a dependency's struct made in code and called as a trait value: it stays a struct
+    the mod doesn't know, and the call fails in words;
+  - on an engine without `data_delimited`, a struct keyed by another namespace is still
+    one the mod doesn't know.
 - A data record's trait value written in a `string` is its struct's name
   (`"{task.kind}"` is `"Collect"`); in text it is refused, since a struct's name is no
   words for players. The questbook keeps each task's count beside that name. A struct
@@ -1257,10 +1278,10 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   callee in its `read` mode, so a change it tried would fail the hook. One that changes
   something is a change (P0491), as is any call on another entity against an engine that
   doesn't run calls in `read` mode (`call_on` admitted in `read`, creatures-1's E3).
-- **A score, a condition or a target can't call a trait's function**, even one that only
-  reads: no decision says which of a trait's functions compute only (C16), so the
-  checker counts the call as a change (P0491). Call the component's function on the
-  entity instead.
+- **A score, a condition or a target calls a trait's function through a thing only when
+  the trait doesn't mark it `acts`** (`is_frozen`, not `freeze`): every type offering
+  it holds that function to computing only (P0491), and the engine runs it in `read`
+  mode. An engine that doesn't run calls in `read` mode counts the call as a change.
 - **Under load a creature's targets are skipped too, not only its scores.** At the AI's
   deepest degradation a Reduced creature's score hooks count 0 and its target hooks give
   no target (engine ask E15: only scores).

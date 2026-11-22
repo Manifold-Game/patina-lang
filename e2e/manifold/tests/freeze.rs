@@ -522,7 +522,7 @@ const BRITTLE: &str = "// Test-only: an offerer whose `freeze` fails.
 component Brittle: Freezable {
     sync var cracks = 0
 
-    fn freeze(duration: time) {
+    fn freeze(duration: time) acts {
         let none = cracks - cracks
         cracks = 1 % none
     }
@@ -710,7 +710,7 @@ const FAILING: &str = "// Test-only: offerers whose `freeze` fails.
 component Brittle: Freezable {
     sync var cracks = 0
 
-    fn freeze(duration: time) {
+    fn freeze(duration: time) acts {
         let none = cracks - cracks
         cracks = 1 % none
     }
@@ -719,7 +719,7 @@ component Brittle: Freezable {
 component Glutton: Freezable {
     sync var spins = 0
 
-    fn freeze(duration: time) {
+    fn freeze(duration: time) acts {
         while spins >= 0 {
             spins += 1
         }
@@ -920,7 +920,7 @@ fn bench_script() -> String {
 component Pool: Freezable {
     sync var freezes = 0
 
-    pub fn freeze(duration: time) {
+    pub fn freeze(duration: time) acts {
         freezes += 1
     }
 

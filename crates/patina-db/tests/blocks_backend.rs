@@ -563,7 +563,7 @@ fn a_refused_reward_says_the_engines_words() {
 // 2000 + frozen, `frozen` is slot 6.
 
 const FREEZABLE: &str = "pub trait Freezable {
-    fn freeze(duration: time)
+    fn freeze(duration: time) acts
     fn is_frozen() -> bool => false
     event thawed()
 }
@@ -760,6 +760,96 @@ fn due_on_blocks(h: &mut Scripted, due: Vec<u8>) {
         cx.u32(rp + 4, due.len() as u32);
         Ok(vec![])
     });
+}
+
+/// A block type may offer a trait whose function can fail (P0439 retired,
+/// trait-remainders): its entry answers the error's value and the export says
+/// `failed`, as a component's offered function does; the host undoes the call.
+#[test]
+fn a_block_types_offered_function_that_fails_answers_failed() {
+    let backend = engine::backend()
+        .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut assets = Assets::parse("");
+    assets.add_block(
+        patina_manifold::block_defs::read("beltworks__conveyor.block.ron", CONVEYOR_DEF)
+            .expect("the conveyor's definition"),
+    );
+    db.set_assets(assets);
+    db.set_file(
+        "scripts/risky.pta",
+        "pub enum Short { frozen }
+
+pub trait Risky {
+    fn take(n: int) -> int fails Short
+}
+"
+        .to_string(),
+    );
+    db.set_file(
+        "scripts/conveyor.pta",
+        "block Conveyor: Risky {
+    fn take(n: int) -> int fails Short {
+        if block.frozen {
+            fail .frozen
+        }
+        return n
+    }
+}
+"
+        .to_string(),
+    );
+    let built = db.build("beltworks", &Default::default());
+    let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let linked = built.linked.expect("it links");
+    let take = patina_manifold::offers::function_id("beltworks", "Conveyor.take");
+    // The engine's call: `take(3)` on a cell whose value 2000 + frozen says
+    // whether it is frozen (the belt host answers 2000: not frozen; 2001: frozen).
+    let call = |frozen: bool| -> (u8, Vec<u8>) {
+        let mut host = belt_host();
+        if frozen {
+            host.on("manifold:world/world-edit#block-at", |cx, args| {
+                let rp = args[5].i32() as u32;
+                cx.u8(rp, 0);
+                cx.u32(rp + 4, 2001);
+                Ok(vec![])
+            });
+        }
+        let mut run = Machine::new(&linked.pir, host);
+        const ARGS: u32 = 3 << 20;
+        run.mem.ensure(ARGS + 16);
+        run.mem.write(ARGS, &[6]).unwrap();
+        let reply = run
+            .call(
+                "patina.export.block_call",
+                &[
+                    Val::I32(1),
+                    Val::I32(0),
+                    Val::I32(0),
+                    Val::I32(1),
+                    Val::I64(0x1111),
+                    Val::I64(0x2222),
+                    Val::I32(5),
+                    Val::I32(64),
+                    Val::I32(-3),
+                    Val::I32(BELT as i32),
+                    Val::I64(take as i64),
+                    Val::I32(ARGS as i32),
+                    Val::I32(1),
+                ],
+            )
+            .unwrap();
+        let at = reply[0].i32() as u32;
+        let tag = run.mem.read(at, 1).unwrap()[0];
+        let ptr = u32::from_le_bytes(run.mem.read(at + 4, 4).unwrap().try_into().unwrap());
+        let len = u32::from_le_bytes(run.mem.read(at + 8, 4).unwrap().try_into().unwrap());
+        (tag, run.mem.read(ptr, len).unwrap().to_vec())
+    };
+    // Not frozen: returned, 3 (a zigzag varint, 6).
+    assert_eq!(call(false), (0, vec![6]));
+    // Frozen: failed, the error's case (`frozen`, case 0).
+    assert_eq!(call(true), (1, vec![0]));
 }
 
 #[test]
@@ -1239,11 +1329,11 @@ fn set_block_acts_as_whoever_caused_the_run() {
 // 9, a value is 2000 + frozen; the keeper is entity 40, lasting id 4000.
 
 const WIDE_TRAIT: &str = "pub trait Freezable {
-    fn freeze(duration: time)
+    fn freeze(duration: time) acts
 }
 ";
 const WIDE_BELT: &str = "block Belt: Freezable {
-    fn freeze(duration: time) {
+    fn freeze(duration: time) acts {
         block.frozen = true
     }
 }

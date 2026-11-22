@@ -104,7 +104,7 @@ it under `[deps]`:
 
 ```patina mod=base id=base file=scripts/base.pta
 pub trait Freezable {
-    fn freeze(length: time)
+    fn freeze(length: time) acts
 }
 
 pub enum Element { fire, frost, storm }
@@ -122,7 +122,7 @@ pub component Purse {
 component Pond: Freezable {
     var frozen_for = 0s
 
-    fn freeze(length: time) {
+    fn freeze(length: time) acts {
         frozen_for = length
     }
 }

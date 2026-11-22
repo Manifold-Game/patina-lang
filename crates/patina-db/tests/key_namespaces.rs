@@ -47,7 +47,7 @@ const LEDGER: &str = "component Ledger {
 ";
 
 const FREEZABLE: &str = "pub trait Freezable {
-    fn freeze(duration: time)
+    fn freeze(duration: time) acts
     fn is_frozen() -> bool => false
     event thawed()
 }
@@ -55,7 +55,7 @@ const FREEZABLE: &str = "pub trait Freezable {
 
 const CRATE: &str = "component Crate: Freezable {
     sync var cold = false
-    fn freeze(duration: time) { cold = true }
+    fn freeze(duration: time) acts { cold = true }
     fn is_frozen() -> bool => cold
 }
 ";

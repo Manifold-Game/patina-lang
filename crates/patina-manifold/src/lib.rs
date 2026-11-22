@@ -264,6 +264,7 @@ fn data_fns(
                         || n.starts_with(patina_ir::DATA_OFFER)
                         || n.starts_with(world::DATA_FIND)
                         || n.starts_with(codec::DATA_SKIP)
+                        || n.starts_with(patina_ir::DATA_CALL_STRUCT)
                         || n.starts_with(patina_ir::TRAIT_NAMES))
                     && !have.contains(n)
                 {
@@ -311,13 +312,26 @@ fn data_fns(
             } else if let Some(t) = n.strip_prefix(codec::DATA_SKIP) {
                 let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
                 let offers = patina_ir::lower::trait_offers(prelude, t);
-                let f = codec::data_skipper(t, &offers, m);
+                let f = codec::data_skipper(t, &offers, glue.delimited(), m);
                 m.functions.push(f);
             } else if let Some(t) = n.strip_prefix(patina_ir::DATA_OFFER) {
                 let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
                 let offers = patina_ir::lower::trait_offers(prelude, t);
                 let f = codec::data_offer_fn(t, &offers, m);
                 m.functions.push(f);
+            } else if let Some(tm) = n.strip_prefix(patina_ir::DATA_CALL_STRUCT) {
+                // Another mod's struct in a trait value, called through the host
+                // [Q2, K5; trait-remainders].
+                let (t, method) = tm
+                    .split_once('.')
+                    .and_then(|(t, k)| Some((t.parse::<u16>().ok()?, k.parse::<usize>().ok()?)))
+                    .ok_or_else(|| format!("`{n}` names no trait function"))?;
+                let f = glue.data_call_struct_fn(m, prelude, t, method)?;
+                m.functions.push(f);
+                if glue.delimited() && m.function(xcalls::XCALL_STRUCT).is_none() {
+                    let f = glue.xcall_struct_fn(m)?;
+                    m.functions.push(f);
+                }
             }
         }
     }
