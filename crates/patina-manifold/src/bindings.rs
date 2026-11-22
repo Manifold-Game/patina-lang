@@ -507,6 +507,10 @@ pub struct Resolved {
     /// with `host_kinds_wide`; the script events' bit before it, which also hands
     /// over a trait's events.
     pub trait_event: Option<(u32, u32)>,
+    /// A component's `on catch_up`: its binding, the host bit a handler declares to
+    /// hear it (`Entity.catch_up`, 33) and `HostEvent::ComponentCatchUps`' variant
+    /// [B5; catchup-countdown]. `None` on an engine without it.
+    pub component_catch_up: Option<(BindingId, u32, u32)>,
     /// `HostEvent::Request`'s variant index and its kind bit: how a declared
     /// handler hears a client's request [A7].
     pub request_event: Option<u32>,
@@ -1523,6 +1527,14 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             team_events.insert(index);
         }
     }
+    // A component's catch-up, when the engine has it [B5; catchup-countdown].
+    let component_catch_up = prelude.event("catch_up").and_then(|g| {
+        let (kind, name) = g.target.as_deref()?.split_once('.')?;
+        let ev = d.event(kind, name).ok()?;
+        let variant = ev.payload.rsplit("::").next().unwrap_or(&ev.payload);
+        let index = bundle.schemas.variant("HostEvent", variant).ok()?.index;
+        Some((g.id, ev.bit, index))
+    });
     let block_bit = |name: &str| d.event("Block", name).map(|e| e.bit);
     let block_bits = match (
         block_bit("event"),
@@ -1621,6 +1633,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         script_event,
         script_event_summed,
         trait_event,
+        component_catch_up,
         request_event,
         block_bits,
         screen_closed,

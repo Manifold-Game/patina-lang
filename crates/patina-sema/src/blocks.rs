@@ -383,12 +383,11 @@ pub struct SettingValue {
     pub value_range: TextRange,
 }
 
-/// What is said of a block once its members are read: its `catch_up`'s count, its
-/// `use` and its definition's settings [B1, B5].
-pub fn check_block(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
-    let Some(b) = &sig.block else { return };
-    // `missed` counts the runs of the block's own timer: with none it misses
-    // nothing, and with several this compiler can't say which.
+/// What is said of a block's or a component's `on catch_up` once its members are
+/// read: `missed` counts the runs of its own timer, so it needs exactly one [B5].
+pub fn check_catch_up(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
+    // With no timer it misses nothing, and with several this compiler can't say
+    // which.
     let timers = sig.handlers.iter().filter(|h| h.every.is_some()).count();
     for h in sig.handlers.iter().filter(|h| h.event == "catch_up") {
         let Some(missed) = h.params.first() else {
@@ -414,6 +413,12 @@ pub fn check_block(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
             ));
         }
     }
+}
+
+/// What is said of a block once its members are read: its `use` and its
+/// definition's settings [B1]. Its `catch_up`'s count is [`check_catch_up`]'s.
+pub fn check_block(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
+    let Some(b) = &sig.block else { return };
     let Some(def) = &b.def else { return };
     // A name the engine keeps for a block's orientation or connections: it would
     // refuse the whole type at boot.

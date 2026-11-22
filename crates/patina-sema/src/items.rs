@@ -2573,6 +2573,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 .help("give the component a `sync` var or a setting: a plain `var` exists only on the server"),
             );
         }
+        crate::blocks::check_catch_up(&sig, &mut out.diagnostics);
         if sig.is_block() {
             crate::blocks::check_block(&sig, &mut out.diagnostics);
             crate::blocks::check_states(&sig, cx.assets, &mut out.diagnostics);

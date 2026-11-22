@@ -10,6 +10,10 @@
 //!   the player three texts (words; words with a number; a countdown, a time put in
 //!   as a span), which arrive as the mod's messages, their keys those of the catalog
 //!   its build wrote, whose words are the script's.
+//! - `a_screen_counts_down_on_the_players_clock` (E4): the jar's use sets
+//!   `full_at` (a `Moment?`) to now plus 30 s; its screen shows the time left
+//!   (`Until`), drawn from the player's machine's clock: 0:30 with that clock at the
+//!   use, 0:20 ten seconds on with no step of the server, 0:00 once it has passed.
 
 mod support;
 
@@ -273,4 +277,50 @@ fn a_tell_reaches_the_player_as_the_mods_message() {
         "told as the mod's messages"
     );
     server.shutdown().unwrap();
+}
+
+/// E4: a live countdown. The jar's use sets `full_at` to the server's `now()` plus 30 s,
+/// read here as the world's real time on the tick the use ran. The screen's second
+/// label counts down to it from the player's machine's clock (pinned here), with no
+/// message from the server: the clock alone moves it.
+#[test]
+fn a_screen_counts_down_on_the_players_clock() {
+    let mut r = rig();
+    let at = r.cell(3);
+    r.put(at, JAR);
+    r.use_block(at);
+    // The use runs in the next tick; `now()` is that tick's real time.
+    r.step(1);
+    let used_at = r
+        .server
+        .read_world(|world| {
+            world
+                .resource::<manifold_engine::world::RealTime>()
+                .now_ms()
+        })
+        .unwrap() as i64;
+    r.step(6);
+    r.no_problems();
+    let full_at = used_at + 30_000;
+    // The text as read, without the marks that isolate an argument's direction.
+    let shown = |r: &mut Rig, clock: i64| -> Vec<String> {
+        r.viewer.set_clock(clock);
+        r.viewer
+            .screen_text(JAR_SCREEN)
+            .into_iter()
+            .map(|t| {
+                t.chars()
+                    .filter(|c| !matches!(c, '\u{2068}' | '\u{2069}'))
+                    .collect()
+            })
+            .collect()
+    };
+    let texts = shown(&mut r, used_at);
+    assert_eq!(texts.len(), 2, "the fills and the countdown: {texts:?}");
+    assert_eq!(texts[1], "0:30", "at the use: {texts:?}");
+    // Ten seconds on the player's clock, the server not stepped.
+    assert_eq!(shown(&mut r, used_at + 10_000)[1], "0:20");
+    assert_eq!(shown(&mut r, full_at)[1], "0:00", "at the moment");
+    assert_eq!(shown(&mut r, full_at + 5_000)[1], "0:00", "past it");
+    r.server.shutdown().unwrap();
 }

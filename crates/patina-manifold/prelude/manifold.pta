@@ -517,6 +517,10 @@ host event Block.use(player: Player) = "Block.used"
 // The block's chunk came back: how many runs of its timer it missed, and for how
 // long it was away, once, before anyone sees the chunk [B5].
 host event Block.catch_up(missed: int, away: time) = "Block.catch_up"
+// The entity came back after being saved away (its world reloaded, its place
+// loaded again): how many runs of the component's timer it missed, and for how long
+// it was away, once, before its timers run [B5].
+host event catch_up(missed: int, away: time) = "Entity.catch_up"
 
 // Why a block edit was refused at the call [B6].
 enum EditError { unloaded, protected(reason: string), busy }

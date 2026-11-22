@@ -1,0 +1,18 @@
+# Test-only: a component's catch-up (B5) when its entity comes back after a save
+# (catchup-countdown). A hive saved with the world makes honey on a timer; when the
+# world is loaded again it hears how many runs of that timer it missed, and for how
+# long it was away. Fixture content in its own namespace.
+[package]
+id = "patina-catchup"
+name = "patina-catchup"
+display_name = "Patina Catch-up"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_catchup.component.wasm"
+data_format = 1
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

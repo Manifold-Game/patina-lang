@@ -203,6 +203,7 @@ under.
 | [P0602](p06.md#p0602-a-screen-names-a-var-the-component-doesnt-have) | error | A screen names a var the component doesn't have | `patina-manifold/screens.rs`, `patina-sema/items.rs` |
 | [P0603](p06.md#p0603-a-screen-shows-a-var-that-isnt-sync) | error | A screen shows a var that isn't `sync` | `patina-manifold/screens.rs` |
 | [P0604](p06.md#p0604-an-asset-key-is-two-kinds-and-nothing-says-which) | error | An asset key is two kinds, and nothing says which | `patina-sema/items.rs` |
+| [P0605](p06.md#p0605-a-screen-counts-down-to-something-that-isnt-a-moment) | error | A screen counts down to something that isn't a `Moment` | `patina-manifold/screens.rs` |
 | [P0606](p06.md#p0606-an-asset-is-declared-only-by-a-mod-this-one-doesnt-depend-on) | error | An asset is declared only by a mod this one doesn't depend on | `patina-sema/items.rs` |
 | [P0608](p06.md#p0608-a-type-is-named-from-a-mod-this-one-doesnt-depend-on) | error | A type is named from a mod this one doesn't depend on | `patina-sema/items.rs` |
 | [P0609](p06.md#p0609-two-dependencies-both-have-a-type-by-that-name) | error | Two dependencies both have a type by that name | `patina-sema/items.rs` |
@@ -329,6 +330,7 @@ under.
 | [P0882](p08.md#p0882-an-items-handler-waits) | error | An item's handler waits | `patina-sema/check.rs` |
 | [P0883](p08.md#p0883-an-items-held-state-read-outside-client-code) | error | An item's held state read outside client code | `patina-sema/check.rs` |
 | [P0884](p08.md#p0884-client-code-reads-an-items-plain-var) | error | Client code reads an item's plain var | `patina-sema/check.rs` |
+| [P0885](p08.md#p0885-on-catch_up-waits) | error | `on catch_up` waits | `patina-sema/check.rs` |
 | [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs` |
 | [P0903](p09.md#p0903-values-of-this-kind-cant-be-compared-or-matched) | error | Values of this kind can't be compared or matched | `patina-sema/check.rs` |
 | [P0904](p09.md#p0904-only-a-function-named-by-its-name-can-be-called) | error | Only a function named by its name can be called | `patina-sema/check.rs` |

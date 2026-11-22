@@ -3815,6 +3815,7 @@ dependencies = [
  "smallvec",
  "smol_str 0.3.6",
  "thiserror 2.0.18",
+ "web-time",
  "winit",
 ]
 

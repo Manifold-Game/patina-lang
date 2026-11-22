@@ -223,6 +223,9 @@ pub enum DispatchEvent {
     /// by whatever offers the trait in any mod; the handler is given the thing
     /// [X3; crossmod-1 E1].
     Trait(String),
+    /// The entity came back after being saved away (`on catch_up`): its
+    /// component's timer's missed runs and the time away [B5; catchup-countdown].
+    CatchUp,
 }
 
 /// One of the damage pipeline's events an entity hears about itself, through the
@@ -2252,6 +2255,36 @@ impl<'a> Glue<'a> {
         let (handled, handled_sig) = self.import(m, &host_events, "handled")?;
         let (begin, _) = self.import(m, &journal, "begin")?;
         let (commit, _) = self.import(m, &journal, "commit")?;
+        // A component's catch-ups [B5; catchup-countdown]: one record holds every
+        // entity of a component that came back, each run in its own nested run and
+        // marked as a part when it commits, so a failed one is undone and said
+        // alone; the time away is in ticks, and the handler hears seconds.
+        let catch_ups: Vec<(&UseDispatch<'_>, u64, Option<u32>)> = dispatches
+            .iter()
+            .filter(|d| d.event == DispatchEvent::CatchUp)
+            .map(|d| {
+                let c = frames[d.component].component;
+                let key = frames[d.component].parts[0].key(self.key_ns);
+                let timer = c
+                    .handlers
+                    .iter()
+                    .find(|h| h.every.is_some())
+                    .map(|h| crate::timers::timer_id(&h.qualified));
+                (d, crate::decls::type_id(&key), timer)
+            })
+            .collect();
+        let catch_up = match (catch_ups.is_empty(), self.resolved.component_catch_up) {
+            (true, _) => None,
+            (false, None) => return Err("this engine delivers no component catch-ups".into()),
+            (false, Some((_, _, index))) => {
+                let time = format!("manifold:world/world-time@{v}");
+                Some((
+                    index,
+                    self.import(m, &host_events, "handled-parts")?.0,
+                    self.import(m, &time, "tick-rate")?.0,
+                ))
+            }
+        };
 
         let mut b = FnBuilder::new("patina.sys.entity", vec![ValTy::I32], vec![]);
         let handle = b.param(0);
@@ -2563,6 +2596,12 @@ impl<'a> Glue<'a> {
                     neither = b.bin32(BinOp::And, l(neither), l(not));
                     is
                 });
+                let is_catch_up = catch_up.as_ref().map(|(cv, _, _)| {
+                    let is = b.bin32(BinOp::Eq, l(d), i32c(*cv as i32));
+                    let not = b.un(UnOp::Eqz, ValTy::I32, l(is));
+                    neither = b.bin32(BinOp::And, l(neither), l(not));
+                    is
+                });
                 let is_summed = match (&summed_fields, self.resolved.script_event_summed) {
                     (Some(_), Some(sv)) => {
                         let is = b.bin32(BinOp::Eq, l(d), i32c(sv as i32));
@@ -2759,6 +2798,13 @@ impl<'a> Glue<'a> {
                         ) {
                             failure = Err(e);
                         }
+                    });
+                }
+                if let (Some(is), Some((_, parts, rate))) = (is_catch_up, &catch_up) {
+                    b.if_(l(is), |b| {
+                        self.catch_up_record(
+                            b, p, handle, &begin, &commit, parts, rate, &catch_ups, frames,
+                        );
                     });
                 }
                 if let (Some(is), Some((_, fields))) = (is_request, &request) {
@@ -3770,6 +3816,97 @@ impl<'a> Glue<'a> {
     /// handed the entity and its component that offers the trait, from which the
     /// handler's thing is made. A trait's event carries no values [crossmod-1 E1].
     #[allow(clippy::too_many_arguments)]
+    /// A `HostEvent::ComponentCatchUps { component, calls: [{ entity, id, away,
+    /// missed: [(timer, runs)] }] }` record [B5; catchup-countdown]: each call is
+    /// its own part, run in a nested run of its own and marked handled when that
+    /// commits, through the dispatch of the component the record names; `missed` is
+    /// the runs of the component's one timer, matched by its id, and `away` is in
+    /// seconds.
+    #[allow(clippy::too_many_arguments)]
+    fn catch_up_record(
+        &self,
+        b: &mut FnBuilder,
+        p: Local,
+        handle: Local,
+        begin: &patina_ir::Callee,
+        commit: &patina_ir::Callee,
+        parts: &patina_ir::Callee,
+        rate: &patina_ir::Callee,
+        catch_ups: &[(&UseDispatch<'_>, u64, Option<u32>)],
+        frames: &[Frame<'_>],
+    ) {
+        let component = read_varint(b, p);
+        let calls = read_varint32(b, p);
+        let per_second = b.call(rate.clone(), vec![], &[ValTy::I32])[0];
+        let per_second = b.un(UnOp::ExtendU, ValTy::I32, l(per_second));
+        let per_second = b.un(UnOp::I64ToF64, ValTy::I64, l(per_second));
+        let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        crate::blocks::part_runs_open(b, commit, Some(parts));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(j), l(calls));
+            b.emit(Inst::BrIf(l(done), 1));
+            b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+            b.call(begin.clone(), vec![], &[ValTy::I32]);
+            let entity = read_varint(b, p);
+            let id = read_varint(b, p);
+            let away = read_varint(b, p);
+            let timers = read_varint32(b, p);
+            // Each timer's missed runs, kept until the component is known.
+            let at = b.set(ValTy::I32, Expr::Op(l(p)));
+            let t = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeS, l(t), l(timers));
+                b.emit(Inst::BrIf(l(done), 1));
+                b.assign(t, Expr::Bin(BinOp::Add, ValTy::I32, l(t), i32c(1)));
+                read_varint32(b, p);
+                read_varint(b, p);
+                b.emit(Inst::Br(0));
+            });
+            let ticks = b.un(UnOp::I64ToF64, ValTy::I64, l(away));
+            let secs = b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::DivS, ValTy::F64, l(ticks), l(per_second)),
+            );
+            for (d, type_id, timer) in catch_ups {
+                let this = b.bin64(BinOp::Eq, l(component), i64c(*type_id as i64));
+                b.if_(l(this), |b| {
+                    // Its own timer's missed runs, by the timer's id.
+                    let missed = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                    if let Some(own) = timer {
+                        let q = b.set(ValTy::I32, Expr::Op(l(at)));
+                        let t = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                        b.loop_(|b| {
+                            let done = b.bin32(BinOp::GeS, l(t), l(timers));
+                            b.emit(Inst::BrIf(l(done), 1));
+                            b.assign(t, Expr::Bin(BinOp::Add, ValTy::I32, l(t), i32c(1)));
+                            let tid = read_varint32(b, q);
+                            let runs = read_varint(b, q);
+                            let mine = b.bin32(BinOp::Eq, l(tid), i32c(*own as i32));
+                            b.if_(l(mine), |b| b.assign(missed, Expr::Op(l(runs))));
+                            b.emit(Inst::Br(0));
+                        });
+                    }
+                    b.call_fn(
+                        &dispatch_name(&frames[d.component], &d.event),
+                        vec![
+                            l(handle),
+                            l(entity),
+                            l(id),
+                            i64c(0),
+                            i64c(0),
+                            l(missed),
+                            l(secs),
+                        ],
+                        &[],
+                    );
+                });
+            }
+            crate::blocks::part_run_close(b, commit, Some(parts), j);
+            b.emit(Inst::Br(0));
+        });
+        b.call(begin.clone(), vec![], &[ValTy::I32]);
+    }
+
     fn trait_event(
         &self,
         b: &mut FnBuilder,
@@ -4120,6 +4257,12 @@ impl<'a> Glue<'a> {
             let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
             params.extend([ValTy::F64, ValTy::I32, ValTy::I64, ValTy::I64, ValTy::F64]);
             FnBuilder::new(name, params, vec![])
+        } else if d.event == DispatchEvent::CatchUp {
+            // No other entity: the runs its timer missed, and the time away in
+            // seconds [B5; catchup-countdown].
+            let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
+            params.extend([ValTy::I64, ValTy::F64]);
+            FnBuilder::new(name, params, vec![])
         } else if d.event == DispatchEvent::ActivityChanged {
             // No other entity; `from` and `to`, each an `Activity?`.
             let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
@@ -4320,6 +4463,16 @@ impl<'a> Glue<'a> {
                     vec![l(target), l(user), l(target_id), i64c(0), i64c(0), i64c(0)]
                 }
                 DispatchEvent::Trait(_) => vec![l(target), l(target_id), l(user)],
+                // As many as the handler names, by name: `away` the time, any other
+                // the missed runs, as a block's [B5].
+                DispatchEvent::CatchUp => h
+                    .params
+                    .iter()
+                    .map(|p| match p.name == "away" {
+                        true => l(b.param(6)),
+                        false => l(b.param(5)),
+                    })
+                    .collect(),
             };
             run(&mut b, h, label, args);
         }
@@ -4573,6 +4726,7 @@ pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
         DispatchEvent::TargetChanged => format!("patina.dispatch.{c}.target_changed"),
         DispatchEvent::Vital(v) => format!("patina.dispatch.{c}.{}", v.word()),
         DispatchEvent::Trait(k) => format!("patina.dispatch.{c}.trait.{k}"),
+        DispatchEvent::CatchUp => format!("patina.dispatch.{c}.catch_up"),
     }
 }
 

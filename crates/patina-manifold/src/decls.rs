@@ -1001,6 +1001,9 @@ pub struct DeclInput<'a> {
     pub block_kinds: &'a [(String, usize)],
     /// The block types with a catch-up handler, by key [B5].
     pub block_catch_ups: &'a [String],
+    /// The components with a catch-up handler, by their base part's key
+    /// (`ScriptDecls.component_catch_ups`) [B5; catchup-countdown].
+    pub component_catch_ups: &'a [String],
     /// The block events each type is heard for: its key and the kinds' bits (8,
     /// used) [B1].
     pub block_events: &'a [(String, u8)],
@@ -1370,6 +1373,7 @@ fn script_fields(
     scopes: Option<Value>,
     timers: Option<(Value, Value)>,
     item_scopes: Option<Value>,
+    component_catch_ups: Option<Value>,
 ) -> Vec<(&'static str, Value)> {
     if let Some(scopes) = scopes {
         fields.push(("handler_scopes", scopes));
@@ -1380,6 +1384,9 @@ fn script_fields(
     }
     if let Some(items) = item_scopes {
         fields.push(("item_scopes", items));
+    }
+    if let Some(catch_ups) = component_catch_ups {
+        fields.push(("component_catch_ups", catch_ups));
     }
     fields
 }
@@ -1739,6 +1746,25 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
     {
         return Err("this engine runs no item's code (no `ScriptDecls.item_scopes`)".into());
     }
+    // Its component catch-ups (declarations v18, added in place; catchup-countdown
+    // E-C1): an engine with the field is always told, a mod with none too.
+    let has_catch_ups = bundle
+        .schemas
+        .fields("ScriptDecls")
+        .is_ok_and(|fields| fields.iter().any(|f| f.name == "component_catch_ups"));
+    if !has_catch_ups && !input.component_catch_ups.is_empty() {
+        return Err(
+            "this engine has no component catch-ups (no `ScriptDecls.component_catch_ups`)".into(),
+        );
+    }
+    let component_catch_ups: Option<Value> = has_catch_ups.then(|| {
+        Value::list(
+            input
+                .component_catch_ups
+                .iter()
+                .map(|k| Value::str(k.clone())),
+        )
+    });
     // The mod's timers and the system that runs them (declarations v15, added in
     // place): an engine with the fields is always told, a mod with no timer too.
     let has_timers = bundle
@@ -2032,6 +2058,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 scopes,
                 timers,
                 item_scopes,
+                component_catch_ups,
             ))),
         ),
         (

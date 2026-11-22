@@ -1,7 +1,13 @@
-// A jar's screen: how many times it was filled, from the component kept on its cell.
+// A jar's screen: how many times it was filled, from the component kept on its cell,
+// and the time left until it is full again, counted down on the player's machine
+// (`Until`, screens-text-1 E4).
 UiDocument(format_version: 1, root: Screen(
     title: Literal("Jar"),
     subject: Block(with: "patina-screens-text:contents--public"),
     close_when_far: false,
-    root: Label(text: Bind("subject/patina-screens-text:contents--public.fills")),
+    root: VBox(spacing: 4.0, align: Start, children: [
+        Label(text: Bind("subject/patina-screens-text:contents--public.fills")),
+        Label(text: Localized(key: "engine.screen.moment",
+            args: {"at": Until("subject/patina-screens-text:contents--public.full_at")})),
+    ]),
 ))

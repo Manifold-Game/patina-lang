@@ -1,13 +1,17 @@
 // A jar whose contents are kept on its cell, and whose screen shows them
 // (screens-text-1 I1): placed, it is filled once, so its record is there; each use
 // fills it again, opens its screen for the player who used it, and tells them so in
-// their own language (I2).
+// their own language (I2). Its screen counts down to when it is full again (E4).
 
 component Contents {
     sync var fills = 0
+    // When the jar is full again: its screen counts down to it on the player's
+    // machine, from that machine's clock (screens-text-1 E4).
+    sync var full_at: Moment? = none
 
     pub fn fill() {
         fills += 1
+        full_at = now() + 30s
     }
 }
 
