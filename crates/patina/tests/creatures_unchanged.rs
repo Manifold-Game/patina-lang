@@ -221,14 +221,20 @@ fn mods_without_creatures_are_what_main_builds() {
 /// entity kind is 32 bits longer as a varint, 4 or 5 bytes by where its highest bit
 /// falls: the towers 5, the coin 4, the same shipped (74,518 / 60,967 and 33,458 / 24,927
 /// before); the other mods' masks hold host kinds only and are as they were.
+///
+/// Engine bulk-18 (`7a5f8818d7`, declarations v18) in batch Q2: a function's declaration
+/// carries `callers` (`internal fn`), none for a `pub fn`, one byte per declared function:
+/// the nova 5, the grapple 5, the belt 4, the beltworks 2, the same shipped (37,693 /
+/// 28,506, 29,381 / 22,409, 28,639 / 21,087 and 35,079 / 26,619 before); the towers, the
+/// coin and the auction declare no function and are as they were.
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (37_693, 28_506)),
-    ("patina-belt", (28_639, 21_087)),
-    ("patina-grapple", (29_381, 22_409)),
+    ("patina-nova", (37_698, 28_511)),
+    ("patina-belt", (28_643, 21_091)),
+    ("patina-grapple", (29_386, 22_414)),
     ("patina-towers", (74_523, 60_972)),
     ("patina-coin", (33_462, 24_931)),
     ("patina-auction", (55_092, 44_421)),
-    ("patina-beltworks", (35_079, 26_619)),
+    ("patina-beltworks", (35_081, 26_621)),
 ];
 
 /// The mods gated rather than pinned: at most these bytes (component, shipped). Batch
