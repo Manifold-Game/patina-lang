@@ -309,14 +309,21 @@ fn mods_without_creatures_are_what_main_builds() {
 /// ladder-on-base, 04's test mod (2026-11-21): the towers build on base-vitals' Health,
 /// base-logic's Button and base-items' CoinPurse, called across mods: their own copies'
 /// code is gone, 4,463 bytes fewer (3,958 shipped; 74,523 / 60,972 before).
+///
+/// Engine bulk-18 (`f557c79df4`, declarations v18) in batch Q: a function's declaration
+/// carries `callers` (`internal fn`), none for a `pub fn`, one byte per declared
+/// function: the nova 5, the belt 4, the grapple 3, the beltworks 2, the same shipped
+/// (36,150 / 27,522, 28,663 / 21,111, 25,569 / 19,348 and 35,103 / 26,643 before, as
+/// ladder-on-base and batch P's compiler build them together on base `4181a5c`); the
+/// towers, the coin and the auction declare no function and are as they were.
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (36_150, 27_522)),
-    ("patina-belt", (28_663, 21_111)),
-    ("patina-grapple", (25_569, 19_348)),
+    ("patina-nova", (36_155, 27_527)),
+    ("patina-belt", (28_667, 21_115)),
+    ("patina-grapple", (25_572, 19_351)),
     ("patina-towers", (70_060, 57_014)),
     ("patina-coin", (33_462, 24_931)),
     ("patina-auction", (45_965, 35_664)),
-    ("patina-beltworks", (35_103, 26_643)),
+    ("patina-beltworks", (35_105, 26_645)),
 ];
 
 /// The mods gated rather than pinned: at most these bytes (component, shipped). Batch

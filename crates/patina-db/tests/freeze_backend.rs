@@ -1908,9 +1908,12 @@ fn what_a_mods_bytes_are() {
     // Engine bulk-16 (37,895 and 28,714 before): bulk-16's declarations end with `item_scopes` (an item component's handler scopes, added to
     // v16 in place), which a mod with none writes as an empty list: one byte, the same
     // shipped.
+    // Engine bulk-18 (37,896 and 28,715 before; batch Q): a function's declaration carries
+    // `callers` (`internal fn`), none for a `pub fn`: one byte each of the nova's five
+    // declared functions, the same shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_896, 28_715),
+        (37_901, 28_720),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
