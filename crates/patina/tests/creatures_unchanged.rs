@@ -321,11 +321,19 @@ fn mods_without_creatures_are_what_main_builds() {
 /// components offers a trait, the guard around a dependency's function never asks
 /// for the frames, a constant (6 bytes fewer for the grapple and the towers, 8 for
 /// the auction; 25,572 / 19,351, 70,060 / 57,014 and 45,965 / 35,664 before).
+///
+/// D01 (defects-j, 2026-11-22), on an engine that refuses a tick's limits as
+/// `other("tick-limit")` (`tick_limit_refused`): a search asks for one past 4,096 and a
+/// `too-large` fails it in longer words ("more than 4,096 things found, or an area
+/// reaching past 256 m"), the nova 45 bytes (36,155 / 27,527 before); the towers 120
+/// (70,054 / 57,008 before): those words, and their timers' searches test a tick's
+/// limit as the code `tick-limit` (its text and a compare of it) where they tested the
+/// `too-large` case. The same shipped.
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (36_155, 27_527)),
+    ("patina-nova", (36_200, 27_572)),
     ("patina-belt", (28_667, 21_115)),
     ("patina-grapple", (25_566, 19_345)),
-    ("patina-towers", (70_054, 57_008)),
+    ("patina-towers", (70_174, 57_128)),
     ("patina-coin", (33_462, 24_931)),
     ("patina-auction", (45_957, 35_656)),
     ("patina-beltworks", (35_105, 26_645)),

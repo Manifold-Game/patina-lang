@@ -136,7 +136,10 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // copies' code gone, 4,463 bytes fewer.
     // ladder-on-base's cross-mod fuel (2026-11-22; 69,981 before): the guard around a
     // dependency's function is a constant in a mod that offers no trait, 6 bytes fewer.
-    assert_eq!((coin, towers), (33_556, 69_975));
+    // D01 (defects-j, 2026-11-22; 69,975 before): on an engine with `tick_limit_refused`,
+    // the towers' searches fail a `too-large` in longer words and their timers test a
+    // tick's limit as the code `tick-limit`, 120 bytes more; the coin searches nothing.
+    assert_eq!((coin, towers), (33_556, 70_095));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one
