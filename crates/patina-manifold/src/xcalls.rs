@@ -15,7 +15,7 @@
 //! system's bundle, by the component's type id, as the mod's own are.
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
-use patina_ir::lower::{flat, flat_result};
+use patina_ir::lower::{SERVER_BEGIN, SERVER_END, flat, flat_result};
 use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, ValTy};
 use patina_sema::items::FnSig;
 use patina_sema::{ComponentSig, HostPrelude, Ty};
@@ -414,7 +414,8 @@ impl Glue<'_> {
     /// dependent's call on `entity`. As a trait's offered function is
     /// ([`crate::offers`]): inside the caller's run, on the bundle the host lends,
     /// its frames loaded and written back, its values read from the call's bytes
-    /// and what it gives back written as bytes.
+    /// and what it gives back written as bytes. `predictable`: predicted code may call
+    /// it (K3), so it also runs in a predicted run on the presser's machine (E8).
     pub fn component_fn_entry(
         &self,
         m: &mut Module,
@@ -422,6 +423,7 @@ impl Glue<'_> {
         reach: &[usize],
         f: &FnSig,
         access: Option<&patina_sema::access::Access>,
+        predictable: bool,
     ) -> Result<Function, String> {
         let touch = match access {
             Some(a) => crate::frames::Touch::of(frames, a),
@@ -453,7 +455,29 @@ impl Glue<'_> {
                 );
             });
         }
-        let id = self.lasting_id(m, &mut b, l(entity))?;
+        // The entity's lasting id, which `emit`, `start` and amounts act on. A
+        // function predicted code may call runs on the presser's machine too, whose
+        // host answers none: as a predicted entry does, it asks on the server only,
+        // and is 0 on the presser's machine, where nothing predictable uses it (K3
+        // keeps all three out) [E8; ladder-on-base].
+        let id = if predictable {
+            self.lasting_id_fn(m)?;
+            if m.function(SERVER_BEGIN).is_none() {
+                for s in self.server_block_fns(m)? {
+                    m.functions.push(s);
+                }
+            }
+            let id = b.set(ValTy::I64, Expr::Op(i64c(0)));
+            let on_server = b.call_fn(SERVER_BEGIN, vec![], &[ValTy::I32])[0];
+            b.if_(l(on_server), |b| {
+                let found = b.call_fn(crate::offers::LASTING_ID, vec![l(entity)], &[ValTy::I64])[0];
+                b.assign(id, Expr::Op(l(found)));
+                b.call_fn(SERVER_END, vec![], &[]);
+            });
+            id
+        } else {
+            self.lasting_id(m, &mut b, l(entity))?
+        };
         let ctx = self.open_frames_touching(&mut b, frames, reach, &touch, l(bundle), l(entity));
         let p = b.set(ValTy::I32, Expr::Op(l(args)));
         let mut call_args = vec![l(ctx), l(entity), l(id)];

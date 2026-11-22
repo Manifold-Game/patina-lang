@@ -174,7 +174,7 @@ fn sy3_a_line_still_continues_after_div_used_as_an_operator() {
 
 #[test]
 fn sy3_rung_sevens_own_names_parse() {
-    // tests/mods/patina-grapple/scripts/pull.pta names a function `step` and a
+    // crates/patina-db/tests/fixtures/pull.pta names a function `step` and a
     // parameter `until`.
     let src = "struct Pull: Motion {\n    toward: Vec3\n    fn step(body: Body) -> Step {\n        let until = toward\n        let reached = until\n        return reached\n    }\n}\n";
     let p = parse_file(src);

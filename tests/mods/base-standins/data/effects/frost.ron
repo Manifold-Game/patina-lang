@@ -1,7 +1,0 @@
-// The frost staff's two effects (`@base:effect/slowness`, `@base:effect/swiftness`),
-// as plain timed effects with nothing in them: the scripts' Effects stand-in counts
-// what it is given.
-[
-    Effect(id: "base:effect/slowness", duration: For("5s")),
-    Effect(id: "base:effect/swiftness", duration: For("3s")),
-]

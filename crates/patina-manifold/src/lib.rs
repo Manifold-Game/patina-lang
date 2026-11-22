@@ -1604,7 +1604,13 @@ impl Backend {
         if !brushes.is_empty() {
             points.push(brushes::export(&mut m, &brushes, input.prelude)?);
         }
-        let gizmos = gizmos::of_components(&m, input.key_ns, input.components)?;
+        let gizmos = gizmos::of_components(
+            &m,
+            input.key_ns,
+            input.components,
+            input.foreign,
+            input.prelude,
+        )?;
         if !gizmos.is_empty() {
             points.push(gizmos::export(&mut m, &gizmos)?);
         }
@@ -1990,14 +1996,25 @@ impl Backend {
             m.functions.push(f);
         }
         for name in &component_queries {
+            // The mod's own, or a dependency's, keyed in its namespace
+            // (`base:health`) [ladder-on-base C3].
             let Some(c) = input
                 .components
                 .iter()
+                .chain(input.foreign)
                 .find(|c| c.is_component() && c.name == *name)
             else {
                 return Err(format!("a body asks for `{name}`, which is no component"));
             };
-            let f = Glue::query_component_fn(&mut m, name, part_id(c));
+            let id = match &c.foreign {
+                Some(module) => type_id(&format!(
+                    "{}:{}",
+                    input.prelude.key_ns(module),
+                    decls::snake(&c.name)
+                )),
+                None => part_id(c),
+            };
+            let f = Glue::query_component_fn(&mut m, name, id);
             m.functions.push(f);
         }
         // A trait asked of one entity, or whose event a handler hears: used, so the
@@ -3051,6 +3068,23 @@ impl Backend {
                 name: p.sig.display_name(&p.comp.name),
             });
         }
+        // A `pub` component whose `pub fn` predicted code in another mod may call (K3)
+        // runs it on the presser's machine too, where it reads its settings: its
+        // settings part goes there as a predicted handler's reach does [E8;
+        // ladder-on-base: base-logic's Cooldown, called from a game's predicted press].
+        for c in input.components {
+            if c.is_component()
+                && c.public
+                && c.fns
+                    .iter()
+                    .any(|f| f.public && input.predictable.contains(&f.qualified))
+            {
+                let s = decls::snake(&c.name);
+                if !replicated.contains(&s) {
+                    replicated.push(s);
+                }
+            }
+        }
         // Motions [P4]: each struct offering the prelude's `Motion` is a motion
         // kind, its `step` a function the engine calls through `plugin-calls` in
         // its compute-only mode, on both machines.
@@ -3371,7 +3405,14 @@ impl Backend {
                     }
                     let access = input.access.get(&(ci, BodyRef::Fn(fi)));
                     let creach = reach(input.components, ci);
-                    let e = glue.component_fn_entry(&mut m, &frames, &creach, f, access)?;
+                    let e = glue.component_fn_entry(
+                        &mut m,
+                        &frames,
+                        &creach,
+                        f,
+                        access,
+                        input.predictable.contains(&f.qualified),
+                    )?;
                     if f.fails.is_some() {
                         failing_entries.insert(e.name.clone());
                     }

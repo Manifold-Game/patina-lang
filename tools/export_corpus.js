@@ -15,9 +15,11 @@ const OUT = process.argv[2] || path.join(ROOT, 'examples');
 for (const f of ['scripts', 'decisions', 'INDEX.md', 'corpus.json']) fs.rmSync(path.join(OUT, f), { recursive: true, force: true });  // README.md stays
 const write = (p, s) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s.endsWith('\n') ? s : s + '\n'); };
 const slug = s => s.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'snippet';
-const extOf = label => (label.match(/\.(pta|ron|toml)\b/) || [, 'pta'])[1];
+// A view's kind by its label: a script, data, a manifest, or a folder's hand-listed
+// asset keys (`assets.txt`, which the ladder reads as a mod's own).
+const extOf = label => (label.match(/\.(pta|ron|toml|txt)\b/) || [, 'pta'])[1];
 const fileOf = (view) => {
-  const m = view.label.match(/([A-Za-z0-9_.\/-]+\.(?:pta|ron|toml))/);
+  const m = view.label.match(/([A-Za-z0-9_.\/-]+\.(?:pta|ron|toml|txt))/);
   if (m) return m[1].replace(/\//g, '__');
   return `${view.key}.pta`;
 };
@@ -47,7 +49,7 @@ for (const s of SCRIPTS.slice().sort((a, b) => a.n - b.n)) {
       write(path.join(OUT, f), v.code);
       corpus.push({ path: f, kind: comparison ? 'comparison' : 'script', script: s.id, lang: extOf(f) });
       nViews++;
-      index.push(`- \`${f}\` (${v.label})`);
+      index.push(`- \`${f}\` (${v.label}${comparison ? ': an option a decision rejected, shown to compare; it parses and is not checked' : ''})`);
       for (const m of v.mistakes || []) {
         const lines = v.code.split('\n');
         const i = lines.findIndex(l => l.includes(m.anchor));

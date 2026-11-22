@@ -973,7 +973,7 @@ fn predicted_code_and_the_world() {
 
 // ---- the example itself ---------------------------------------------------------------
 
-/// Frostcraft, the example's mod: a nova script beside the Cooldown stand-in,
+/// Frostcraft, the example's mod: a nova script beside the compiler's cooldown fixture,
 /// against the base library's surface.
 fn frostcraft(backend: &Arc<Backend>, nova: &str) -> Db {
     a_mod(
@@ -982,7 +982,7 @@ fn frostcraft(backend: &Arc<Backend>, nova: &str) -> Db {
             ("scripts/frost_nova.pta", nova),
             (
                 "scripts/cooldown.pta",
-                &read("tests/mods/patina-frost/scripts/cooldown.pta"),
+                &read("crates/patina-db/tests/fixtures/cooldown.pta"),
             ),
         ],
         &[base(backend)],

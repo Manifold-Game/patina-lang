@@ -446,7 +446,7 @@ fn a_wait_until_is_rechecked_only_when_what_it_reads_changes() {
 // ---- I7: a `sync` event heard by client code on a player's machine -----------------
 
 mod synced {
-    use super::support::{self, Session, copy_sources, player_pack, repo};
+    use super::support::{self, Session, copy_sources, player_pack};
     use manifold_client_state::overlay::protocol::FrameShape;
     use manifold_mod_test::{
         ModTest, Presser, PresserOptions, ServeOptions, Server, Viewer, ViewerOptions,
@@ -459,8 +459,8 @@ mod synced {
         "patina-grapple:grapple",
         "patina-grapple:grapple--public",
         "patina-grapple:grapple--settings",
-        "patina-grapple:cooldown",
-        "patina-grapple:cooldown--settings",
+        "base:cooldown",
+        "base:cooldown--settings",
         "patina-grapple:spotter",
         "patina-grapple:spotter--public",
     ];
@@ -507,8 +507,10 @@ client component HeroLook {
         let dir = tmp.path().join(MOD);
         copy_sources(MOD, &dir);
         std::fs::write(dir.join("scripts").join("hero.pta"), HERO).unwrap();
-        let standins = repo().join("tests/mods/base-standins");
-        let mut session = Session::open(&dir, std::slice::from_ref(&standins));
+        // The stand-ins' data, and base-logic's Cooldown and base-player's Pull with what
+        // they need (ladder-on-base).
+        let deps = support::standins_and_base(&["base-logic", "base-player"]);
+        let mut session = Session::open(&dir, &deps);
         let grapple = session.file("grapple.pta");
         session
             .save("grapple.pta", &grapple)
@@ -521,11 +523,12 @@ client component HeroLook {
             "patina-grapple:hero_look",
         ]);
         player_pack(&players, "patina-e2e-core3", &carried, true);
-        let booted = ModTest::at(&dir)
-            .with_dev_mod(&standins)
-            .with_dev_mod(&players)
-            .boot()
-            .expect("the mod boots");
+        support::players_on_base_player(&players);
+        let mut test = ModTest::at(&dir);
+        for d in &deps {
+            test = test.with_dev_mod(d);
+        }
+        let booted = test.with_dev_mod(&players).boot().expect("the mod boots");
         let mut server = booted
             .serve_with(
                 ServeOptions::default()

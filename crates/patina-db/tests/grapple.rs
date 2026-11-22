@@ -43,11 +43,11 @@ fn db(backend: &Arc<Backend>, grapple: &str) -> Db {
     db.set_file("scripts/grapple.pta", grapple.to_string());
     db.set_file(
         "scripts/pull.pta",
-        read("tests/mods/patina-grapple/scripts/pull.pta"),
+        read("crates/patina-db/tests/fixtures/pull.pta"),
     );
     db.set_file(
         "scripts/cooldown.pta",
-        read("tests/mods/patina-grapple/scripts/cooldown.pta"),
+        read("crates/patina-db/tests/fixtures/cooldown.pta"),
     );
     db
 }
@@ -262,7 +262,7 @@ component Walker {
 #[test]
 fn a_motions_step_is_as_the_trait_says() {
     let Some(backend) = backend() else { return };
-    let pull = read("tests/mods/patina-grapple/scripts/pull.pta");
+    let pull = read("crates/patina-db/tests/fixtures/pull.pta");
     let mut d = db(&backend, &grapple());
     d.set_file(
         "scripts/pull.pta",
@@ -436,7 +436,7 @@ fn the_cost_of_a_motion_in_code() {
         get(&s1, "Grapple.press@game:grapple"),
     );
     // A second motion: the same shape under another name, and a shortcut for it.
-    let pull = read("tests/mods/patina-grapple/scripts/pull.pta");
+    let pull = read("crates/patina-db/tests/fixtures/pull.pta");
     let second = pull.clone()
         + "\npub struct Glide: Motion {\n    toward: Vec3\n    speed: speed\n\n    fn step(body: Body, input: StepInput) -> Step {\n        let to = toward - body.position\n        if to.length <= speed * input.dt {\n            return .keep(to / input.dt)\n        }\n        return .keep(to.normal * speed)\n    }\n}\n\nextend Motions {\n    pub fn glide(toward: Vec3, speed: speed, until: Until) {\n        start(Glide(toward, speed), until: until)\n    }\n}\n";
     let mut d = db(&backend, &grapple());

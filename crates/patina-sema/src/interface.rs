@@ -261,6 +261,18 @@ impl Interface {
                 };
                 let mut fns = String::new();
                 for m in c.members() {
+                    // A setting, as it is written: a component's settings are its data
+                    // face, which other mods' data sets and a gizmo for it ties handles
+                    // to [E5; ladder-on-base C2]. Game code in a dependent doesn't read
+                    // them: its calls reach functions and `pub var`s only.
+                    if let ast::Member::Setting(st) = m {
+                        let one_line = slice(st.syntax())
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        fns.push_str(&format!("    {one_line}\n"));
+                        continue;
+                    }
                     // A `pub var`, as it is written: a dependent reads it through the
                     // function its mod makes for it, and its type is read as the
                     // mod's own build reads it [K2b; the owner, 2026-11-20].

@@ -2,8 +2,7 @@
 # examples/scripts/12-frost-staff, cast with a key and predicted on the caster's
 # machine (frost_staff.pta). It sits on the caster's body: the test's player
 # archetype (or the test game's crew, patched by the run) carries it, with the base
-# library's Cooldown and Effects, which stand in here as Patina (cooldown.pta,
-# effects.pta).
+# library's Cooldown and Effects.
 [package]
 id = "patina-frost"
 name = "patina-frost"
@@ -15,10 +14,15 @@ kind = "game-module"
 wasm = "patina_frost.component.wasm"
 data_format = 1
 
-# Its sound and effects are the base library's, which stands in here as
-# base-standins: a mod names its own assets and its dependencies'.
+# Its cast sound stands in for the base library's, in base-standins: a mod names its
+# own assets and its dependencies'.
 [deps]
 base-standins = "^0.1"
+# The staff's recharge, its Effects and the two it applies (slowness and swiftness,
+# base-player's): the base library's (ladder-on-base).
+base-logic = "^0.1"
+base-vitals = "^0.1"
+base-player = "^0.1"
 
 [assets]
 dir = "assets"

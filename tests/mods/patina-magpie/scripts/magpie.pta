@@ -6,8 +6,8 @@ component Magpie {
     needs brain: Brain
     needs beak: Carrier              // base library: holds one thing in its mouth
     let nest: Container              // click the nest in the viewport
-    let favourite = @patina-magpie:gold_nugget
-    let liked: [Item] = [@patina-magpie:copper_coin, @patina-magpie:diamond, @patina-magpie:glass_bead]
+    let favourite = @base:gold_nugget
+    let liked: [Item] = [@base:copper_coin, @base:diamond, @base:glass_bead]
 
     // A consideration: the brain's "steal" scores every drop it sees with this.
     fn shininess(drop: ItemDrop) -> float {

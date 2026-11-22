@@ -71,6 +71,64 @@ pub fn base_packs(names: &[&str]) -> Vec<PathBuf> {
     out
 }
 
+/// Every file under `from` copied to `to`, folders and all.
+pub fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dest = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
+/// The players' pack `dir` ([`player_pack`]) built on base-player: base-player
+/// designates the player's body, so a pack that gives the body its own must depend on
+/// it (the engine's rule: one of the two depends on the other).
+pub fn players_on_base_player(dir: &Path) {
+    players_on_base(dir, &[]);
+}
+
+/// [`players_on_base_player`], the pack depending on the base packs `more` too (whose
+/// keys its data names).
+pub fn players_on_base(dir: &Path, more: &[&str]) {
+    let toml = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
+    assert!(
+        !toml.contains("[deps]"),
+        "{} has no [deps] yet",
+        dir.display()
+    );
+    let mut deps = "[deps]\nbase-player = \"^0.1\"\n".to_string();
+    for pack in more {
+        deps.push_str(&format!("{pack} = \"^0.1\"\n"));
+    }
+    let toml = toml.replacen(
+        "data_format = 1\n",
+        &format!("data_format = 1\n\n{deps}"),
+        1,
+    );
+    assert!(
+        toml.contains("base-player"),
+        "{} names its data format",
+        dir.display()
+    );
+    std::fs::write(dir.join("mod.toml"), toml).unwrap();
+}
+
+/// What a test mod on the base library is built with and loaded beside: the
+/// stand-ins' data pack (`tests/mods/base-standins`: the two sounds the base library
+/// doesn't ship, and their bus) and the base packs `names` with every pack they need
+/// (ladder-on-base). The stand-ins repeat nothing of a base pack's, so any base packs
+/// load beside them.
+pub fn standins_and_base(names: &[&str]) -> Vec<PathBuf> {
+    std::iter::once(repo().join("tests/mods/base-standins"))
+        .chain(base_packs(names))
+        .collect()
+}
+
 /// The mods a `mod.toml`'s `[deps]` requires: each key whose value is a version, or a
 /// table without `optional = true`.
 fn required_deps(toml: &str) -> Vec<String> {
@@ -536,6 +594,41 @@ pub fn part_or_none(server: &mut Server, entity: u64, key: &str) -> Option<Vec<u
 pub fn part(server: &mut Server, entity: u64, key: &str) -> Vec<u8> {
     part_or_none(server, entity, key)
         .unwrap_or_else(|| panic!("the entity carries no `{key}` on the server"))
+}
+
+/// How many effects were applied to `entity` on the server, as far as this test has
+/// looked: every engine effect instance it holds now, and every one an earlier call saw
+/// (by its id and the tick it was applied), so an effect that ran out since still
+/// counts. Asked right after a cast, it counts what each cast applied: the base
+/// library's `Effects` puts the engine's effects on a thing (base-vitals).
+pub fn effects_applied(server: &mut manifold_mod_test::Server, entity: u64) -> i64 {
+    use std::cell::RefCell;
+    use std::collections::{BTreeMap, BTreeSet};
+    thread_local! {
+        static SEEN: RefCell<BTreeMap<u64, BTreeSet<(u64, String)>>> = RefCell::default();
+    }
+    let now: Vec<(u64, String)> = server
+        .with_world(move |world| {
+            world
+                .hecs_ref()
+                .get::<&manifold_gameplay::effects::ActiveEffects>(
+                    manifold_ecs::Entity::from_bits(entity).unwrap().0,
+                )
+                .map(|a| {
+                    a.instances()
+                        .iter()
+                        .map(|i| (i.applied_tick, format!("{:?}", i.id)))
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .unwrap();
+    SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        let mine = seen.entry(entity).or_default();
+        mine.extend(now);
+        mine.len() as i64
+    })
 }
 
 /// The first `i64` of part `key` on `entity`.

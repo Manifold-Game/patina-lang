@@ -10,7 +10,7 @@ use manifold_client_state::overlay::protocol::FrameShape;
 use manifold_mod_test::{
     DrawnShape, ModTest, Presser, PresserOptions, ServeOptions, Server, Viewer, ViewerOptions,
 };
-use support::{Session, copy_sources, player_pack, repo};
+use support::{Session, copy_sources, player_pack};
 
 const MOD: &str = "patina-grapple";
 const MARKER_PUBLIC: &str = "patina-grapple:marker--public";
@@ -21,8 +21,8 @@ const GRAPPLE_PARTS: &[&str] = &[
     "patina-grapple:grapple",
     "patina-grapple:grapple--public",
     "patina-grapple:grapple--settings",
-    "patina-grapple:cooldown",
-    "patina-grapple:cooldown--settings",
+    "base:cooldown",
+    "base:cooldown--settings",
     "patina-grapple:spotter",
     "patina-grapple:spotter--public",
 ];
@@ -61,8 +61,10 @@ fn rig(extra: &[(&str, &str)], parts: &[&str]) -> Rig {
     for (name, text) in extra {
         std::fs::write(dir.join("scripts").join(name), text).unwrap();
     }
-    let standins = repo().join("tests/mods/base-standins");
-    let mut session = Session::open(&dir, std::slice::from_ref(&standins));
+    // The stand-ins' data, and base-logic's Cooldown and base-player's Pull with what
+    // they need (ladder-on-base).
+    let deps = support::standins_and_base(&["base-logic", "base-player"]);
+    let mut session = Session::open(&dir, &deps);
     let grapple = session.file("grapple.pta");
     session
         .save("grapple.pta", &grapple)
@@ -71,11 +73,12 @@ fn rig(extra: &[(&str, &str)], parts: &[&str]) -> Rig {
     let mut carried: Vec<&str> = GRAPPLE_PARTS.to_vec();
     carried.extend(parts);
     player_pack(&players, "patina-e2e-core2", &carried, true);
-    let booted = ModTest::at(&dir)
-        .with_dev_mod(&standins)
-        .with_dev_mod(&players)
-        .boot()
-        .expect("the mod boots");
+    support::players_on_base_player(&players);
+    let mut test = ModTest::at(&dir);
+    for d in &deps {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test.with_dev_mod(&players).boot().expect("the mod boots");
     let mut server = booted
         .serve_with(
             ServeOptions::default()

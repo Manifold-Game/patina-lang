@@ -1014,7 +1014,7 @@ enum Aim { first, nearest, strongest }
 
 component Tower {
     let range = 12m
-    let damage = 5
+    let damage = 5.0
     let fire_rate = 2/s
     let aim = Aim.first
     let sound = @game:arrow_shot
@@ -1059,7 +1059,7 @@ component Enemy {
     let leak = 1                  // lives lost if it reaches the castle
 
     on health.died(by: Entity) {
-        by.owner?.CoinPurse?.add(bounty)
+        by.owner?.CoinPurse?.earn(bounty, from: "bounty")
         entity.despawn()
     }
 
@@ -1516,24 +1516,26 @@ block Nightbloom {
          msg:'Blocks keep their state in their definition, not in the script.',help:'Add `watered: bool` to the properties in nightbloom.block.ron, then use `block.watered`.',fix:'Add it to the definition'},
         {id:'b3',anchor:'player.receive',good:'player.receive(petals)',bad:'player.tell("Picked!")',token:'tell',
          msg:'`petals` would vanish here: it\'s never given to anyone.',help:'Give it with `player.receive(petals)`, or `burn("…")` it on purpose.',fix:'Give the petals'}]},
-     {key:'data',label:'nightbloom.block.ron',code:`// The block's definition: what each block stores, and how it looks.
-// nightbloom.pta reads and changes the stage as block.stage.
+     {key:'data',label:'nightbloom.block.ron',code:`// The block's definition: what each block stores, and how each stage looks, lights
+// and drops. nightbloom.pta reads and changes the stage as block.stage; nothing in
+// it says a look.
 
 Block(
     name: "game:nightbloom",
+    is_solid: false,
     render_pass: Cutout,
     properties: [
         (name: "stage", kind: Int(min: 0, max: 4), default: 0),
     ],
-    models: [
-        (model: "game:nightbloom_bud",   when: (props: {"stage": "0"})),
-        (model: "game:nightbloom_young", when: (props: {"stage": "1"})),
-        (model: "game:nightbloom_young", when: (props: {"stage": "2"})),
-        (model: "game:nightbloom_shut",  when: (props: {"stage": "3"})),
-        (model: "game:nightbloom_open",  when: (props: {"stage": "4"})),
+    shape: Cross((texture: "game:block/nightbloom_bud")),
+    states: [
+        (when: (props: {"stage": "1"}), shape: Some(Cross((texture: "game:block/nightbloom_young")))),
+        (when: (props: {"stage": "2"}), shape: Some(Cross((texture: "game:block/nightbloom_young")))),
+        (when: (props: {"stage": "3"}), shape: Some(Cross((texture: "game:block/nightbloom_shut")))),
+        (when: (props: {"stage": "4"}), shape: Some(Cross((texture: "game:block/nightbloom_open"))),
+         light_level: Some(7), light_color: Some("#9DB8FF"), loot: Some("game:nightbloom_ripe")),
     ],
-    light: [(level: 7, when: (props: {"stage": "4"}))],
-    drops: [(item: "game:nightbloom", count: 1)],
+    textures: All("game:block/nightbloom_bud"),
 )`,
       lenses:[{anchor:'(name: "stage"',text:'5 of 4,096 values · used by nightbloom.pta as block.stage'}]}
    ],
@@ -1650,7 +1652,7 @@ component Magpie {
 
     on given(stack: ItemStack, by: Player) {
         nest.put_or_drop(stack)
-        brain.remember(@game:friend, by)   // the brain's follow_friend impulse reacts to this
+        brain.remember(@game:friend, value: by)   // the brain's follow_friend impulse reacts to this
         emit befriended(by)                // for other scripts: a quest, an achievement
     }
 
@@ -1712,7 +1714,16 @@ StateTree(
               {anchor:'tasks: [Script("hide_treasure")]',text:'magpie.pta › Magpie.hide_treasure() -> Outcome'}],
       mistakes:[
         {id:'g3',anchor:'input: Script("shininess")',good:'Script("shininess")',bad:'Script("shinyness")',token:'shinyness',
-         msg:'magpie.pta has no `shinyness`.',help:'Did you mean `shininess`? Brain files are checked against the scripts they name, both ways.',fix:'Use shininess'}]}
+         msg:'magpie.pta has no `shinyness`.',help:'Did you mean `shininess`? Brain files are checked against the scripts they name, both ways.',fix:'Use shininess'}]},
+      {key:'memories',label:'magpie.memories.ron',code:`// The magpie's memory kinds: what its brain remembers, and of what type.
+// \`manifold:last_hurt_by\` is the engine's own.
+[
+    // The nearest drop its \`Items\` sense sees, which \`steal\` claims and picks up.
+    MemoryKind(id: "game:shiny_drop", value: Entity, ttl: Some(2.0)),
+    // Who gave it something: its follow impulse reacts, and it never steals
+    // from them. Kept when the magpie is saved.
+    MemoryKind(id: "game:friend", value: Entity, persist: true),
+]`}
    ],
    hover:{
      'Magpie':{sig:'component Magpie',doc:'The magpie\'s personality. Its brain, senses and movement are data in magpie.brain.ron.',meta:'magpie.pta'},
@@ -1954,7 +1965,7 @@ pub trait Freezable {
 // says it can be frozen, and what that means for a belt.
 
 block Conveyor: Freezable {
-    // conveyor.block.ron: the engine moves things on top unless frozen
+    // conveyor.block.ron: whether it is frozen (no engine moves things on a belt yet)
     fn freeze(duration: time) {
         block.frozen = true
         start thaw_in(duration)
@@ -1987,7 +1998,18 @@ id = "beltworks"
 version = "2.1.0"
 
 [dependencies]
-base = "0.3"`}
+base = "0.3"`},
+      {key:'beltblock',label:'beltworks/conveyor.block.ron',code:`// Beltworks' conveyor: what each conveyor stores. beltworks__conveyor.pta reads
+// and changes it as block.frozen; no engine moves things on a belt yet (backlog).
+
+Block(
+    name: "beltworks:conveyor",
+    render_pass: Cutout,
+    properties: [
+        (name: "frozen", kind: Bool, default: false),
+    ],
+    drops: [(item: "beltworks:conveyor", count: 1)],
+)`}
    ],
    hover:{
      'import':{sig:'import mod.Name as Other',doc:'Renames another mod\'s name for this file, when two dependencies clash. Names from your own mod and your dependencies need no import.',meta:'keyword'},
@@ -2181,26 +2203,66 @@ component Questbook {
     let shared_by: TeamKind? = Party        // none: everyone on their own
 
     on realm.happened(player: Player, what: Happened) {
-        let book = holder_for(player).QuestProgress
-        for quest in book.open_quests() {
-            for task in quest.tasks {
-                let gained = task.kind.counts(what)
-                if gained > 0 { book.advance(quest, task, by: gained) }
+        holder_for(player).QuestProgress.hear(what)
+    }
+
+    // A player arrives: their book opens what requires nothing, crediting what
+    // they already hold (Q3).
+    on player_joined(player: Player) { holder_for(player).QuestProgress.arrive() }
+    on player_entered_realm(player: Player) { holder_for(player).QuestProgress.arrive() }
+
+    // A party forms: its founder's progress (their first join) is the party's (Q4).
+    // Who joins later sees the party's; who leaves goes back to their own, untouched.
+    on team_joined(team: Team, player: Player) {
+        if let kind = shared_by {
+            if let party = player.team(kind) {
+                if let founder = team.players.first {
+                    if party == team && founder.id == player.id {
+                        team.add(QuestProgress)
+                        player.QuestProgress.share_with(team)
+                    }
+                }
             }
         }
     }
 
+    // A quest's rewards are claimed once per player, from the book it was done in:
+    // their party's, else their own (done before they joined). A claim either book
+    // records refuses another, and a claim from the party's is recorded in their own
+    // too, which they keep when they leave (Q4). Alone, their own book is the only
+    // one, and its claim is the one check.
     on request claim(player: Player, quest: Quest, choice: int? = none) {
-        let book = holder_for(player).QuestProgress
-        if !book.can_claim(quest, by: player) { return }   // complete, eligible, not yet claimed
-        for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
-        book.mark_claimed(quest, by: player)
+        let own = player.QuestProgress
+        if let party: Holder with QuestProgress = party_of(player) {
+            let book = party.QuestProgress
+            if own.claimed_by(quest, by: player) { return }     // claimed from either book
+            if book.can_claim(quest, by: player) {      // complete, eligible, not yet claimed
+                for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
+                book.mark_claimed(quest, by: player)
+                own.mark_claimed(quest, by: player)
+            } else if !book.claimed_by(quest, by: player) && own.can_claim(quest, by: player) {
+                for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
+                own.mark_claimed(quest, by: player)
+            }
+        } else if own.can_claim(quest, by: player) {
+            for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
+            own.mark_claimed(quest, by: player)
+        }
+    }
+
+    // The player's party, which holds its book, when progress is shared.
+    fn party_of(player: Player) -> Holder? {
+        if let kind = shared_by {
+            if let team = player.team(kind) {
+                team.add(QuestProgress)      // a party's progress is on its team
+                return team
+            }
+        }
+        return none
     }
 
     fn holder_for(player: Player) -> Holder {
-        if let kind = shared_by {
-            if let team = player.team(kind) { return team }
-        }
+        if let party = party_of(player) { return party }
         return player
     }
 }`,
@@ -2214,6 +2276,7 @@ component Questbook {
 
 pub trait QuestTask {
     fn goal() -> int => 1
+    /// The questbook keeps the progress. It's asked for every open quest each time something happens, so it must not change anything itself.
     fn counts(what: Happened) -> int        // how much this adds
     fn on_open(player: Player) -> int => 0  // credit for what they already have
 }
@@ -2252,10 +2315,10 @@ Chapter(
     title: "The First Harvest",
     icon: "game:wheat",
     quests: [
-        (id: "first_seeds", title: "Seeds of Change", at: (0, 0),
+        (id: "first_seeds", title: "Seeds of Change", at: (x: 0, y: 0),
          tasks: [(id: "seeds", kind: Collect(item: "base:wheat_seeds", count: 16))],
          rewards: [(id: "bread", kind: Items(item: "base:bread", count: 4))]),
-        (id: "night_gardener", title: "Night Gardener", at: (2, 0),
+        (id: "night_gardener", title: "Night Gardener", at: (x: 2, y: 0),
          requires: ["first_seeds"],
          tasks: [(id: "petals", kind: Collect(item: "game:night_petal", count: 8)),
                  (id: "golem", kind: Kill(creature: "frostcraft:ice_golem", count: 1))],
@@ -2266,8 +2329,346 @@ Chapter(
       lenses:[{anchor:'kind: Collect(item: "base:wheat_seeds"',text:'tasks.pta › Collect { item: Item, count: int } · checked against the script'},
               {anchor:'requires: ["first_seeds"]',text:'the quest map draws this as an arrow'}],
       mistakes:[
-        {id:'u2',anchor:'(id: "first_seeds"',good:'at: (0, 0),',bad:'at: (0, 0), requires: ["night_gardener"],',token:'night_gardener',
-         msg:'first_seeds requires night_gardener, which requires first_seeds.',help:'Quests can\'t depend on each other in a circle: neither could ever open.',fix:'Remove the requirement'}]}
+        {id:'u2',anchor:'(id: "first_seeds"',good:'at: (x: 0, y: 0),',bad:'at: (x: 0, y: 0), requires: ["night_gardener"],',token:'night_gardener',
+         msg:'first_seeds requires night_gardener, which requires first_seeds.',help:'Quests can\'t depend on each other in a circle: neither could ever open.',fix:'Remove the requirement'}]},
+      {key:'progress',label:'progress.pta',code:`// The base library's quest progress (Q4): what a holder (a player's body, or their
+// party's team entity) has open, counted, done and claimed. \`sync(owner)\`: on a
+// team, its members see it. Progress is keyed by ids, never by place in a file, so
+// retitling or reordering quests changes nothing.
+
+// A task's count, and the kind of task it was counted for (its struct's name): a
+// task whose kind an edit changed starts again.
+pub struct Tally {
+    count: int
+    kind: string
+}
+
+pub component QuestProgress {
+    // A quest's full id (\`game:harvest/first_seeds\`) to the data revision it was
+    // last seen at.
+    sync(owner) var open: [string: int] = [:]
+    // \`<quest>/<task>\` to its count so far, for open quests only.
+    sync(owner) var counts: [string: Tally] = [:]
+    sync(owner) var done: [string: Moment] = [:]
+    // \`<quest>/<player id>\`: who may claim a done quest's rewards (the holder's
+    // players when it completed), and who has.
+    sync(owner) var eligible: [string: Moment] = [:]
+    sync(owner) var claimed: [string: Moment] = [:]
+    // A done quest's eligible players who haven't claimed yet, by how many.
+    var unclaimed: [string: int] = [:]
+    // The chapters' revision this book last followed; -1 before its first look.
+    var seen = -1
+
+    // A player arrives (joins, or comes into the realm): a book new to the
+    // questbook opens every quest that requires nothing, crediting what its
+    // players already hold (Q3), so the happenings after count once.
+    pub fn arrive() {
+        let _ = follow_edits()
+    }
+
+    // A happening, counted towards the open quests' tasks. A quest counts only
+    // happenings after it opened: one that a completion opens here counts from the
+    // next. One that opens as the book looks (a data edit made it ready, or the
+    // book never saw its player arrive) has its credit, what its players hold, and
+    // counts this happening for each task that credit gave nothing.
+    pub fn hear(what: Happened) {
+        let opened = follow_edits()
+        var counting: [Quest] = []
+        for chapter in data.all(Chapter) {
+            for quest in chapter.quests {
+                if open.contains(quest.id) { counting.add(quest) }
+            }
+        }
+        for quest in counting {
+            let fresh = opened.contains(quest.id)
+            for task in quest.tasks {
+                if fresh && counted(quest, task: task) > 0 { continue }
+                let gained = task.kind.counts(what)
+                if gained > 0 { advance(quest, task: task, by: gained) }
+            }
+        }
+    }
+
+    // Count \`by\` towards one task of an open quest; the quest completes when every
+    // task has reached its goal.
+    pub fn advance(quest: Quest, task: TaskEntry, by: int) {
+        if !open.contains(quest.id) { return }
+        let goal = task.kind.goal()
+        let so_far = counted(quest, task: task)
+        if so_far >= goal { return }
+        counts["{quest.id}/{task.id}"] = Tally(count: min(so_far + by, goal), kind: "{task.kind}")
+        for t in quest.tasks {
+            if counted(quest, task: t) < t.kind.goal() { return }
+        }
+        let _ = complete(quest)
+    }
+
+    pub fn can_claim(quest: Quest, by: Player) -> bool {
+        follow_edits()
+        let key: string = "{quest.id}/{by.id}"
+        return done.contains(quest.id) && eligible.contains(key) && !claimed.contains(key)
+    }
+
+    // Whether the player has claimed the quest's rewards from this book.
+    pub fn claimed_by(quest: Quest, by: Player) -> bool {
+        follow_edits()
+        return claimed.contains("{quest.id}/{by.id}")
+    }
+
+    // A party's book starts as its founder's (Q4): what this book has open, counted
+    // and done, handed to the party's, row by row. Who may claim, and who has, stay
+    // each player's own.
+    pub fn share_with(party: Entity with QuestProgress) {
+        for id, at in open { party.QuestProgress.adopt_open(id, at: at) }
+        for key, tally in counts { party.QuestProgress.adopt_count(key, tally: tally) }
+        for id, at in done { party.QuestProgress.adopt_done(id, at: at) }
+        party.QuestProgress.arrive()
+    }
+    pub fn adopt_open(id: string, at: int) { open[id] = at }
+    pub fn adopt_count(key: string, tally: Tally) { counts[key] = tally }
+    pub fn adopt_done(id: string, at: Moment) { done[id] = at }
+
+    pub fn mark_claimed(quest: Quest, by: Player) {
+        claimed["{quest.id}/{by.id}"] = now()
+        let left = (unclaimed[quest.id] ?? 1) - 1
+        if left > 0 { unclaimed[quest.id] = left } else { unclaimed.remove(quest.id) }
+    }
+
+    // A task's count, when it was counted for the kind the task is now.
+    fn counted(quest: Quest, task: TaskEntry) -> int {
+        if let t = counts["{quest.id}/{task.id}"] {
+            if t.kind == "{task.kind}" { return t.count }
+        }
+        return 0
+    }
+
+    // Done, and the quests waiting on it open: what opened, by id.
+    fn complete(quest: Quest) -> [string] {
+        close(quest)
+        return open_ready()
+    }
+
+    // Done: its counts are dropped, and the holder's players now may claim it.
+    fn close(quest: Quest) {
+        open.remove(quest.id)
+        for t in quest.tasks { counts.remove("{quest.id}/{t.id}") }
+        let at = now()
+        done[quest.id] = at
+        var players = 0
+        for p in entity.players {
+            eligible["{quest.id}/{p.id}"] = at
+            players += 1
+        }
+        if players > 0 { unclaimed[quest.id] = players }
+    }
+
+    // After an edit to the chapters (Q7), once per revision: a renamed quest's
+    // progress, and who may claim it and who has, follow it from its old ids; a
+    // removed quest's open state and counts
+    // go, with a warning when some of its rewards were never claimed; a retired
+    // one's open state and counts go too, and what was done, who may claim and who
+    // has stay, to be claimed; a removed
+    // task's count goes, and so does one counted for a kind the task no longer is;
+    // a lowered goal completes what is already past it; a raised goal or an added
+    // task leaves a done quest done; and quests now ready open. What opened, by id.
+    fn follow_edits() -> [string] {
+        let revision = data.revision(Chapter)
+        if revision == seen { return [] }
+        seen = revision
+        // The quests that may be open, and every quest the chapters list.
+        var quests: [string] = []
+        var listed: [string] = []
+        var tasks: [string] = []
+        for chapter in data.all(Chapter) {
+            for quest in chapter.quests {
+                listed.add(quest.id)
+                if !quest.retired {
+                    quests.add(quest.id)
+                    for t in quest.tasks { tasks.add("{quest.id}/{t.id}") }
+                }
+                for old in quest.was {
+                    let was: string = "{chapter.id}/{old}"
+                    if let at = open.remove(was) { open[quest.id] = at }
+                    if let at = done.remove(was) { done[quest.id] = at }
+                    if let left = unclaimed.remove(was) { unclaimed[quest.id] = left }
+                    for t in quest.tasks {
+                        if let c = counts.remove("{was}/{t.id}") { counts["{quest.id}/{t.id}"] = c }
+                    }
+                    // Who may claim it, and who has, by player.
+                    for key in eligible.keys {
+                        if let who = key.after("{was}/") {
+                            if let at = eligible.remove(key) { eligible["{quest.id}/{who}"] = at }
+                        }
+                    }
+                    for key in claimed.keys {
+                        if let who = key.after("{was}/") {
+                            if let at = claimed.remove(key) { claimed["{quest.id}/{who}"] = at }
+                        }
+                    }
+                }
+            }
+        }
+        for id in open.keys {
+            if !quests.contains(id) { open.remove(id) }
+        }
+        for key in counts.keys {
+            if !tasks.contains(key) { counts.remove(key) }
+        }
+        for id, left in unclaimed {
+            if !listed.contains(id) {
+                print.warn("the quest \`{id}\` was removed with {left} of its rewards unclaimed")
+                unclaimed.remove(id)
+            }
+        }
+        var opened: [string] = []
+        for chapter in data.all(Chapter) {
+            for quest in chapter.quests {
+                if !open.contains(quest.id) { continue }
+                open[quest.id] = revision
+                for t in quest.tasks {
+                    if let c = counts["{quest.id}/{t.id}"] {
+                        if c.kind != "{t.kind}" { counts.remove("{quest.id}/{t.id}") }
+                    }
+                }
+                if !quest.tasks.any(t => counted(quest, task: t) < t.kind.goal()) {
+                    for id in complete(quest) { opened.add(id) }
+                }
+            }
+        }
+        for id in open_ready() { opened.add(id) }
+        return opened
+    }
+
+    // Open every quest that isn't open or done and whose requirements are done:
+    // all of \`requires\`, and one of \`requires_any\` when it names any. Each credits
+    // what the holder's players already have; one that nothing is short of is done
+    // at once, and may open more. What opened, by id.
+    fn open_ready() -> [string] {
+        let revision = data.revision(Chapter)
+        var opened: [string] = []
+        var again = true
+        while again {
+            again = false
+            for chapter in data.all(Chapter) {
+                for quest in chapter.quests {
+                    if quest.retired || open.contains(quest.id) || done.contains(quest.id) {
+                        continue
+                    }
+                    if quest.requires.any(r => !done.contains(r)) { continue }
+                    if quest.requires_any.count > 0 && !quest.requires_any.any(r => done.contains(r)) {
+                        continue
+                    }
+                    open[quest.id] = revision
+                    opened.add(quest.id)
+                    for t in quest.tasks { credit(quest, task: t) }
+                    if !quest.tasks.any(t => counted(quest, task: t) < t.kind.goal()) {
+                        close(quest)
+                        again = true
+                    }
+                }
+            }
+        }
+        return opened
+    }
+
+    // What a task's kind says the holder's players already have when it opens: the
+    // most any one of them has, up to the goal.
+    fn credit(quest: Quest, task: TaskEntry) {
+        var most = 0
+        for p in entity.players {
+            if p.online { most = max(most, task.kind.on_open(p)) }
+        }
+        if most > 0 {
+            counts["{quest.id}/{task.id}"] = Tally(count: min(most, task.kind.goal()), kind: "{task.kind}")
+        }
+    }
+}`},
+      {key:'quests',label:'quests.pta',code:`// The base library's questbook data (Q1, Q2): one \`.quest.ron\` per chapter in the
+// mod's \`data/quests/\`, each a \`Chapter\`. Quests are data; kinds of task and reward
+// are code (tasks.pta, rewards.pta), and any mod can add more.
+
+pub data Chapter in "quests/"
+
+pub struct Chapter {
+    id: string                       // the chapter's key: \`game:harvest\`
+    title: string
+    icon: Item
+    order: int = 0
+    quests: [Quest]
+}
+
+// Where a quest sits on the studio's quest map.
+pub struct MapAt {
+    x: int
+    y: int
+}
+
+pub enum Visible { always, when_open, when_done }
+
+pub struct Quest {
+    id: string
+    was: [string] = []               // ids it had before: its progress follows
+    title: string
+    at: MapAt
+    requires: [ref Quest] = []       // every one of them done
+    requires_any: [ref Quest] = []   // one of them done
+    visible: Visible = .always
+    optional: bool = false
+    tasks: [TaskEntry]
+    rewards: [Reward] = []
+    // A quest taken out while its rewards may be owed: it never opens again, and
+    // whoever finished it can still claim them. Removing it from the file instead
+    // drops what wasn't claimed (with a warning).
+    retired: bool = false
+}
+
+// \`Task\` is the language's word for a paused call, so a quest's task is an entry.
+pub struct TaskEntry {
+    id: string
+    kind: QuestTask
+}
+
+pub struct Reward {
+    id: string
+    kind: QuestReward
+}
+
+// What happened to a player, as the questbook hears it (Q3). A mod counts its own
+// progress with \`.reported\`, through \`realm.report(player, key, amount:)\`. A tick's
+// equal pickups or reports for one player arrive as one, their amounts summed.
+pub enum Happened { picked_up(kind: Item, sum amount: int), killed(victim: Archetype), reported(key: string, sum amount: int) }`},
+      {key:'rewards',label:'rewards.pta',code:`// Kinds of reward. Each is a struct the chapter files build (Q2, Q5), offering the
+// QuestReward trait (X3). Mods add their own the same way. Giving a reward changes
+// the world, so the trait says its function acts.
+
+pub trait QuestReward {
+    fn give(to: Player, choice: int?) acts
+}
+
+pub struct Items: QuestReward {
+    item: Item
+    count: int = 1
+
+    fn give(to: Player, choice: int?) acts {
+        to.receive(ItemStack.mint(item, count: count, reason: "quest reward"))
+    }
+}
+
+// Coins of the experience's currency, minted by the questbook (its owner grants
+// that) into the purse every player carries.
+pub struct Coins: QuestReward {
+    amount: int
+
+    fn give(to: Player, choice: int?) acts {
+        to.CoinPurse.deposit(Gold.mint(amount, reason: "quest reward"))
+    }
+}`},
+      {key:'assets',label:'assets.txt',code:`# What the questbook's experience declares besides the corpus's catalog
+# (\`examples/assets.txt\`): every player's body carries the currency's purse, which
+# the currency's mod adds to the player archetype (a \`Coins\` reward deposits into
+# it), and the questbook's progress, which its own patch adds.
+player_component base:coin_purse
+player_component base:quest_progress`}
    ],
    hover:{
      'Questbook':{sig:'component Questbook',doc:'The base library\'s questbook, a realm component (O8). Experiences use it as is, or write their own.',meta:'base:questbook.pta'},

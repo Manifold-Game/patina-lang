@@ -1,8 +1,11 @@
-// Test-only: a thing with Health and nothing else, saved with the world.
+// Test-only: a thing with base-vitals' Health (and the stats and damage receiver it
+// needs) and nothing else, saved with the world.
 Archetype(id: "patina-towers:dummy", persistence: Saved,
     components: {
         "manifold-sim:position": (),
-        "patina-towers:health": (),
-        "patina-towers:health--public": (),
-        "patina-towers:health--settings": (),
+        "manifold-gameplay:stats": (base: { "base:max_health": 10.0 }),
+        "manifold-gameplay:damage-receiver": (resource: "base:health",
+            death: (corpse: Linger(ticks: 400), despawn: AfterCorpse)),
+        "base:health": (current: 10.0),
+        "base:health--settings": (max: 10.0),
     })

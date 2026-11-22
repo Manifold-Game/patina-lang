@@ -10,11 +10,11 @@ use patina_interp::scripted::Scripted;
 use review_backend_support::*;
 
 fn cooldown() -> String {
-    read("tests/mods/patina-frost/scripts/cooldown.pta")
+    read("crates/patina-db/tests/fixtures/cooldown.pta")
 }
 
 fn effects() -> String {
-    read("tests/mods/patina-frost/scripts/effects.pta")
+    read("crates/patina-db/tests/fixtures/effects.pta")
 }
 
 fn staff() -> String {
@@ -641,13 +641,10 @@ fn predicted_code_outside_a_block_calls_only_what_both_machines_answer() {
             "grapple.pta",
             read("examples/scripts/08-grapple/grapple.pta"),
         ),
-        (
-            "pull.pta",
-            read("tests/mods/patina-grapple/scripts/pull.pta"),
-        ),
+        ("pull.pta", read("crates/patina-db/tests/fixtures/pull.pta")),
         (
             "cooldown.pta",
-            read("tests/mods/patina-grapple/scripts/cooldown.pta"),
+            read("crates/patina-db/tests/fixtures/cooldown.pta"),
         ),
     ];
     let staff = [

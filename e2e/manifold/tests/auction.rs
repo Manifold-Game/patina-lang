@@ -41,7 +41,8 @@ use support::{Session, body_of, copy_sources, player_pack, reload, repo, spawn, 
 const MOD_ID: &str = "patina-auction";
 const HOUSE: &str = "patina-auction:auction_house";
 const FAUCET: &str = "patina-auction:faucet";
-const OWNER_PART: &str = "patina-auction:coin_purse--owner";
+/// The purse is base-items' (ladder-on-base): its owner-synced part.
+const OWNER_PART: &str = "base:coin_purse--owner";
 const APPLE: &str = "patina-auction:apple";
 const PEBBLE: &str = "patina-auction:pebble";
 const FLOOR: &str = "patina-e2e-player:floor";
@@ -208,9 +209,11 @@ fn a_day_later(server: &mut Server) {
 }
 
 fn serve(dir: &Path, content: &Path, players: &Path, saves: &Path) -> Server {
-    ModTest::at(dir)
-        .with_dev_mod(content)
-        .with_dev_mod(players)
+    let mut test = ModTest::at(dir).with_dev_mod(content);
+    for d in support::base_packs(&["base-items"]) {
+        test = test.with_dev_mod(d);
+    }
+    test.with_dev_mod(players)
         .boot()
         .expect("the mod boots")
         .serve_with(
@@ -272,7 +275,11 @@ impl Game {
             }
         };
         let content = repo().join("tests/mods/test-patina");
-        let mut session = Session::open(&dir, std::slice::from_ref(&content));
+        // The purse and the mail are base-items' (ladder-on-base).
+        let with: Vec<PathBuf> = std::iter::once(content.clone())
+            .chain(support::base_packs(&["base-items"]))
+            .collect();
+        let mut session = Session::open(&dir, &with);
         let house = edit(session.file("auction_house.pta"));
         session
             .save("auction_house.pta", &house)
@@ -282,8 +289,8 @@ impl Game {
             &players,
             "patina-e2e-player",
             &[
-                "patina-auction:coin_purse",
-                "patina-auction:coin_purse--owner",
+                "base:coin_purse",
+                "base:coin_purse--owner",
                 &format!("\"manifold-item:container\": (layout: \"{layout}\")"),
             ],
             true,
@@ -893,7 +900,8 @@ fn coins_in_cells(server: &mut Server) -> u64 {
     server
         .with_world(|world| {
             manifold_server_state::items::cells::cell_totals(world)
-                .get("amount patina-auction:coins")
+                // base-items' coins (ladder-on-base).
+                .get("amount base:coins")
                 .copied()
                 .unwrap_or(0)
         })

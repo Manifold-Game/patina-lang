@@ -11,13 +11,13 @@ component Keeper {
 
     fn later(foe: Entity with Health) {
         wait 3s
-        foe.Health.hurt(1, by: entity)
+        foe.Health.hurt(1.0, by: entity)
         hits += 1
     }
 
     on use(by: Entity) {
         if let foe: Entity with Health = kept {
-            foe.Health.hurt(2, by: entity)
+            foe.Health.hurt(2.0, by: entity)
             hits += 10
         } else {
             if let foe = entity.nearby(Health, within: 20m).first {
@@ -37,7 +37,7 @@ component Watch {
 
     fn later(foe: Entity with Health) {
         wait 3s
-        foe.Health.hurt(1, by: entity)
+        foe.Health.hurt(1.0, by: entity)
         hits += 1
     }
 

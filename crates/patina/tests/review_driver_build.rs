@@ -7,7 +7,9 @@
 mod review_driver_support;
 
 use patina_db::ReloadShape;
-use review_driver_support::{backend, declared, edit, open, snapshot, versions};
+use review_driver_support::{
+    backend, base_with, declared, edit, frost_with, grapple_with, open, snapshot, versions,
+};
 
 #[test]
 fn a_build_writes_the_package_component_last() {
@@ -132,15 +134,22 @@ fn emit_pir_gives_the_mods_functions_as_text() {
 #[test]
 fn the_ledgers_the_test_mods_carry_are_their_code_released() {
     let Some(backend) = backend() else { return };
+    let frost = frost_with();
+    let grapple = grapple_with();
+    // The magpie's treasure, follow and flee are the base library's.
+    let magpie = base_with(&["base-items", "base-creatures"]);
     for (name, with) in [
         ("patina-counter", vec![]),
         ("patina-door", vec!["test-patina"]),
         ("patina-coin", vec!["test-patina"]),
         ("patina-koth", vec!["base-standins"]),
-        ("patina-frost", vec!["base-standins"]),
-        ("patina-grapple", vec!["base-standins"]),
+        ("patina-frost", frost.iter().map(String::as_str).collect()),
+        (
+            "patina-grapple",
+            grapple.iter().map(String::as_str).collect(),
+        ),
         ("patina-probes", vec!["base-standins"]),
-        ("patina-magpie", vec![]),
+        ("patina-magpie", magpie.iter().map(String::as_str).collect()),
     ] {
         let (disk, mut s) = open(&backend, name, &with);
         let tracked = disk.text("mod/.patina/shapes.txt").unwrap();

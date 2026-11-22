@@ -157,6 +157,93 @@ pub fn build(files: &[(&str, &str)]) -> Option<Out> {
     Some(Out { db, build })
 }
 
+/// The base library checkout: `PATINA_MANIFOLD_BASE`, else the `base/` link at the
+/// top of this repository.
+pub fn base_checkout() -> std::path::PathBuf {
+    let dir = std::env::var_os("PATINA_MANIFOLD_BASE")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| root().join("base"));
+    assert!(
+        dir.join("base-logic/mod.toml").is_file(),
+        "no base library at {}: link a manifold-base checkout there (`ln -s <checkout> base`) \
+         or set PATINA_MANIFOLD_BASE",
+        dir.display()
+    );
+    dir
+}
+
+/// [`build`], on the base packs `packs` as the ladder builds a folder on base
+/// [ladder-on-base]: their data among the assets, as a build reads a dependency's, and
+/// the `pub` surface of each with code (its committed `.patina/interface.pta`).
+pub fn build_on(files: &[(&str, &str)], packs: &[&str]) -> Option<Out> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in read.flatten() {
+            if e.path().is_dir() {
+                walk(&e.path(), out);
+            } else {
+                out.push(e.path());
+            }
+        }
+    }
+    let backend = backend()?;
+    let base = base_checkout();
+    let mut a = Assets::parse(&read("examples/assets.txt"));
+    let mut surfaces = Vec::new();
+    for pack in packs {
+        let dir = base.join(pack);
+        let mut data = Vec::new();
+        walk(&dir.join("data"), &mut data);
+        data.sort();
+        for p in data
+            .iter()
+            .filter(|p| p.extension().is_some_and(|x| x == "ron"))
+        {
+            let rel = p
+                .strip_prefix(&dir)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            patina_manifold::assets::add_data_file(
+                &mut a,
+                &rel,
+                &std::fs::read_to_string(p).unwrap(),
+            );
+        }
+        if let Ok(text) = std::fs::read_to_string(dir.join("assets.txt")) {
+            patina_manifold::assets::add_listed(&mut a, &text);
+        }
+        if let Ok(text) = std::fs::read_to_string(dir.join(".patina/interface.pta")) {
+            let toml = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
+            let namespace = toml.lines().find_map(|l| {
+                l.trim()
+                    .strip_prefix("namespace")
+                    .and_then(|r| r.trim().strip_prefix('='))
+                    .map(|v| v.trim().trim_matches('"').to_string())
+            });
+            surfaces.push(patina_sema::Interface {
+                module: pack.to_string(),
+                text,
+                namespace,
+            });
+        }
+    }
+    patina_manifold::assets::add_engine(&mut a, &engine::engine_content());
+    patina_manifold::assets::finish(&mut a);
+    let mut db = Db::new(backend);
+    db.set_assets(a);
+    db.set_uses(vec!["entity.others".to_string()]);
+    db.set_interfaces(surfaces);
+    for (path, text) in files {
+        db.set_file(path, text.to_string());
+    }
+    let build = db.build("game", &Default::default());
+    Some(Out { db, build })
+}
+
 /// Build `src` as `scripts/p.pta` beside [`SHARED`].
 pub fn probe(src: &str) -> Option<Out> {
     build(&[("scripts/shared.pta", SHARED), ("scripts/p.pta", src)])

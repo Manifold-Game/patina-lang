@@ -134,11 +134,11 @@ fn what_each_new_thing_of_client_code_costs_in_bytes() {
         ),
         (
             "scripts/pull.pta".into(),
-            read("tests/mods/patina-grapple/scripts/pull.pta"),
+            read("crates/patina-db/tests/fixtures/pull.pta"),
         ),
         (
             "scripts/cooldown.pta".into(),
-            read("tests/mods/patina-grapple/scripts/cooldown.pta"),
+            read("crates/patina-db/tests/fixtures/cooldown.pta"),
         ),
     ];
     let without = folder.clone();

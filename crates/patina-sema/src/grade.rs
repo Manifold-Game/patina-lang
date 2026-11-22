@@ -5,7 +5,7 @@
 //!
 //! - **breaking:** something a dependent built against the last one could be using is
 //!   gone or changed: a `pub` item, a function's signature or what its surface marks
-//!   (`// waits`, `// computes only` lost), an enum's case, a struct's field, a trait's
+//!   (`// waits`, `// computes only`, `// predicted` lost), an enum's case, a struct's field, a trait's
 //!   function; or a trait function or a struct field added with no default, which an
 //!   offerer or a data file must now write;
 //! - **compatible:** only additions: an item, a function, an event, an enum's case (a
@@ -165,6 +165,12 @@ fn items(text: &str) -> BTreeMap<String, Item> {
                             .unwrap_or("")
                     )
                 })
+            } else if let Some(rest) = line.strip_prefix("let ") {
+                // A setting: a dependent's gizmo ties handles to it, and its data sets
+                // it [E5; ladder-on-base C2].
+                rest.split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .next()
+                    .map(|n| format!("let {n}"))
             } else if line.starts_with("pub var ") || line.starts_with("pub sync") {
                 line.split(" var ").nth(1).map(|r| {
                     format!(
@@ -187,6 +193,28 @@ fn items(text: &str) -> BTreeMap<String, Item> {
         out.insert(name.text.clone(), item);
     }
     out
+}
+
+/// The marks a function's surface line `new` gained over `old`, when that is all
+/// that changed: `// computes only` [H3] and the predicted marks [K3], each kept by
+/// a dependent built against `old`. None when anything else changed or one was lost.
+fn gained_marks_only(old: &str, new: &str) -> Option<()> {
+    const GAINABLE: [&str; 3] = [
+        crate::interface::COMPUTES_ONLY,
+        "// predicted on its first",
+        "// predicted",
+    ];
+    let strip = |line: &str| {
+        GAINABLE
+            .iter()
+            .fold(line.to_string(), |l, m| l.replace(&format!(" {m}"), ""))
+    };
+    let kept = GAINABLE.iter().all(|m| !old.contains(m) || new.contains(m));
+    // `// predicted` is in `// predicted on its first`: one becoming the other is a
+    // change of what is asked of the first parameter.
+    let same_predicted = !old.contains("// predicted")
+        || crate::items::Predictable::of_line(old) == crate::items::Predictable::of_line(new);
+    (kept && same_predicted && strip(old) == strip(new)).then_some(())
 }
 
 /// A function's signature as written: its text up to its body or its `=>`.
@@ -289,9 +317,10 @@ pub fn grade(old: &str, new: &str) -> Graded {
                     format!("`{name}`'s `{part}` is gone"),
                     &mut grade,
                 ),
-                // A function that keeps its signature and gains `// computes only` is
-                // still what a dependent was built against.
-                Some((t, _)) if t != text && t.replace(" // computes only", "") != *text => note(
+                // A function that keeps its signature and gains `// computes only` or
+                // a predicted mark (K3: predicted code in another mod may call it now)
+                // is still what a dependent was built against.
+                Some((t, _)) if t != text && gained_marks_only(text, t).is_none() => note(
                     Grade::Breaking,
                     format!("`{name}`'s `{part}` changed"),
                     &mut grade,
@@ -301,6 +330,11 @@ pub fn grade(old: &str, new: &str) -> Graded {
         }
         for (part, (_, default)) in &n.parts {
             if o.parts.contains_key(part) {
+                continue;
+            }
+            // A setting added is no change to what a dependent named: its data and
+            // gizmos name only the settings it had [ladder-on-base C2].
+            if part.starts_with("let ") {
                 continue;
             }
             // A struct's field, or a trait's function, a dependent must now write.
@@ -433,6 +467,43 @@ pub component Ledger: Watched {
     }
 
     #[test]
+    fn a_function_gaining_a_mark_is_what_dependents_used() {
+        for (from, to) in [
+            (
+                "pub fn slow() // waits",
+                "pub fn slow() // waits // computes only",
+            ),
+            (
+                "pub fn take(n: int) -> int fails Short",
+                "pub fn take(n: int) -> int fails Short // predicted on its first",
+            ),
+            (
+                "pub fn take(n: int) -> int fails Short",
+                "pub fn take(n: int) -> int fails Short // computes only // predicted",
+            ),
+        ] {
+            let v2 = V1.replace(from, to);
+            assert_ne!(v2, V1, "{from}");
+            assert_eq!(grade(V1, &v2).grade, Grade::Internal, "{from} -> {to}");
+        }
+        // Losing one, or one becoming the other, is a change.
+        for (from, to) in [
+            (
+                "pub fn take(n: int) -> int fails Short // predicted",
+                "pub fn take(n: int) -> int fails Short",
+            ),
+            (
+                "pub fn take(n: int) -> int fails Short // predicted",
+                "pub fn take(n: int) -> int fails Short // predicted on its first",
+            ),
+        ] {
+            let v1 = V1.replace("pub fn take(n: int) -> int fails Short", from);
+            let v2 = V1.replace("pub fn take(n: int) -> int fails Short", to);
+            assert_eq!(grade(&v1, &v2).grade, Grade::Breaking, "{from} -> {to}");
+        }
+    }
+
+    #[test]
     fn what_a_dependent_used_changing_breaks() {
         for (from, to) in [
             ("empty, few(left: int) }", "empty }"),
@@ -479,6 +550,28 @@ pub component Ledger: Watched {
         assert_eq!(grade(V1, &added).grade, Grade::Internal);
         // Made `pub` again, it is one more function: compatible.
         assert_eq!(grade(&made, V1).grade, Grade::Compatible);
+    }
+
+    /// A `pub component`'s settings on its surface [ladder-on-base C2]: a dependent's
+    /// gizmo ties handles to them and its data sets them, so one gone or retyped
+    /// breaks it. One added changes nothing a dependent named.
+    #[test]
+    fn a_setting_gone_or_retyped_breaks_and_one_added_is_internal() {
+        let with = V1.replace(
+            "    pub var stock = 3\n",
+            "    let limit: int = 5 in 1...9\n    pub var stock = 3\n",
+        );
+        assert_eq!(grade(&with, &with).grade, Grade::Internal);
+        for to in [
+            V1.to_string(),
+            with.replace("let limit: int = 5 in 1...9", "let limit: float = 5.0"),
+            with.replace("let limit: int = 5 in 1...9", "let cap: int = 5 in 1...9"),
+        ] {
+            let g = grade(&with, &to);
+            assert_eq!(g.grade, Grade::Breaking, "{to}: {g:?}");
+            assert!(g.why.is_some());
+        }
+        assert_eq!(grade(V1, &with).grade, Grade::Internal);
     }
 
     #[test]
