@@ -1476,6 +1476,13 @@ impl Glue<'_> {
         )[0];
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
         let fields = root.shape().fields.clone();
+        // Kept, its trait values are decoded now too, once a revision
+        // [trait-values-in-data].
+        let traits = if kept.is_some() {
+            crate::codec::TraitValues::Decoded
+        } else {
+            crate::codec::TraitValues::Bytes
+        };
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), l(n));
             b.emit(Inst::BrIf(l(done), 1));
@@ -1494,7 +1501,7 @@ impl Glue<'_> {
                     b.store(MemTy::I32, l(item), 8 * (kc + 1), l(kn));
                     kc += 2;
                 } else {
-                    crate::codec::decode_cells(b, *ty, p, item, 0, &mut kc);
+                    crate::codec::decode_cells_as(b, *ty, p, item, 0, &mut kc, traits);
                 }
             }
             let kp = b.load(MemTy::I32, l(e), key_off);

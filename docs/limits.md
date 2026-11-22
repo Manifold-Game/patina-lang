@@ -719,7 +719,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   run at a revision decodes them, and later runs give the same list without asking the
   engine until a data edit moves the revision (criterion 4's C06). A mod that reads two
   or more kinds decodes each every run. The kept entries take memory for as long as
-  the mod is loaded, as much as one run's decode.
+  the mod is loaded, as much as one run's decode; their trait values are decoded with
+  them (each struct's cells beside the entries), so a call through one decodes nothing.
 
 ## Waiting (`wait until`, `wait first`)
 

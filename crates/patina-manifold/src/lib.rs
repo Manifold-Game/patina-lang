@@ -237,6 +237,7 @@ fn data_fns(
                     && (n.starts_with(patina_ir::DATA_DECODE)
                         || n.starts_with(patina_ir::DATA_ALL)
                         || n.starts_with(patina_ir::DATA_REVISION)
+                        || n.starts_with(patina_ir::DATA_OFFER)
                         || n.starts_with(world::DATA_FIND)
                         || n.starts_with(codec::DATA_SKIP)
                         || n.starts_with(patina_ir::TRAIT_NAMES))
@@ -285,14 +286,13 @@ fn data_fns(
                 m.functions.push(f);
             } else if let Some(t) = n.strip_prefix(codec::DATA_SKIP) {
                 let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
-                let offers: Vec<(String, patina_sema::Ty)> = prelude
-                    .structs
-                    .iter()
-                    .filter(|s| !s.file.is_empty() && !prelude.is_foreign(&s.name))
-                    .filter(|s| s.traits.contains(&t))
-                    .map(|s| (s.name.clone(), s.ty))
-                    .collect();
+                let offers = patina_ir::lower::trait_offers(prelude, t);
                 let f = codec::data_skipper(t, &offers, m);
+                m.functions.push(f);
+            } else if let Some(t) = n.strip_prefix(patina_ir::DATA_OFFER) {
+                let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
+                let offers = patina_ir::lower::trait_offers(prelude, t);
+                let f = codec::data_offer_fn(t, &offers, m);
                 m.functions.push(f);
             }
         }

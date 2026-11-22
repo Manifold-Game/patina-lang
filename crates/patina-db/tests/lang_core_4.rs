@@ -416,6 +416,41 @@ fn a_trait_value_calls_the_generic_function_itself() {
     );
 }
 
+/// The generic function itself, which a `pub fn` passing its trait value on keeps
+/// (the struct's name and its bytes): its call through the value works out the
+/// struct once (`patina.data.offer.<trait>`, the function a kept kind's read runs
+/// for each of its trait values) and dispatches on it, and the call site neither
+/// compares names nor decodes [trait-values-in-data].
+#[test]
+fn a_trait_value_in_bytes_is_worked_out_once_a_call() {
+    let Some(backend) = backend() else { return };
+    let src = SHAPES
+        .replace(
+            "    on use(by) {",
+            "    pub fn relay(s: Shape) {\n        add(s)\n    }\n\n    on use(by) {",
+        )
+        .replace(
+            "        add(Rect(w: 2, h: 5))",
+            "        relay(Rect(w: 2, h: 5))",
+        );
+    let linked = linked(build(&backend, &[("board.pta", &src)]));
+    assert_eq!(board_total(&linked), Bytes::default().int(19).done());
+    let add = patina_ir::print::function(linked.pir.function("Board.add").unwrap());
+    for not in [patina_ir::DATA_DECODE, patina_ir::runtime::STR_EQ] {
+        assert!(!add.contains(not), "`Board.add` calls `{not}`: {add}");
+    }
+    assert!(add.contains(patina_ir::DATA_OFFER), "{add}");
+    assert!(
+        linked
+            .pir
+            .functions
+            .iter()
+            .any(|f| f.name.starts_with(patina_ir::DATA_OFFER)),
+        "no `{}<trait>`",
+        patina_ir::DATA_OFFER
+    );
+}
+
 /// A host function takes a struct, never a trait value.
 #[test]
 fn a_trait_value_isn_t_passed_to_the_host() {

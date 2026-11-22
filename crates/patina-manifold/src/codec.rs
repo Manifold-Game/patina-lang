@@ -819,6 +819,16 @@ pub fn asset_setting_fn(name: &str, form: &str, glue: &str) -> Function {
 /// row is not kept, and the list is one shorter [T3, dec:682; lang-core-2]. Gives
 /// where the rows are and how many.
 pub fn decode_rows_of(b: &mut FnBuilder, item: Ty, p: Local) -> (Local, Local) {
+    decode_rows_of_as(b, item, p, TraitValues::Bytes)
+}
+
+/// [`decode_rows_of`], its items' trait values kept as `traits` says.
+pub fn decode_rows_of_as(
+    b: &mut FnBuilder,
+    item: Ty,
+    p: Local,
+    traits: TraitValues,
+) -> (Local, Local) {
     let stride = patina_ir::lower::list_stride(item) as i32;
     let n = read_varint32(b, p);
     let bytes = b.bin32(BinOp::Mul, l(n), i32c(stride));
@@ -830,7 +840,7 @@ pub fn decode_rows_of(b: &mut FnBuilder, item: Ty, p: Local) -> (Local, Local) {
         let done = b.bin32(BinOp::GeS, l(i), l(n));
         b.emit(Inst::BrIf(l(done), 1));
         let mut k = 0;
-        decode_cells(b, item, p, row, 0, &mut k);
+        decode_cells_as(b, item, p, row, 0, &mut k, traits);
         let keep = if matches!(item, Ty::Entity | Ty::Thing(_)) {
             let handle = b.load(MemTy::I64, l(row), 0);
             b.bin64(BinOp::Ne, l(handle), i64c(patina_ir::lower::task_rt::GONE))
@@ -912,6 +922,16 @@ fn holds_rows(ty: Ty) -> bool {
 /// not decoded from a part (the map is written whole) [A5; lang-core-2]. An empty
 /// map is no rows.
 pub fn decode_nested_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local) -> (Local, Local) {
+    decode_nested_map_as(b, (key, value), p, TraitValues::Bytes)
+}
+
+/// [`decode_nested_map`], its entries' trait values kept as `traits` says.
+pub fn decode_nested_map_as(
+    b: &mut FnBuilder,
+    (key, value): (Ty, Ty),
+    p: Local,
+    traits: TraitValues,
+) -> (Local, Local) {
     use patina_ir::maps::{CAP_AT, HEADER, INDEX_AT, LOW_AT, READ_AT, TABLE_AT};
     let stride = patina_ir::lower::map_stride(key, value) as i32;
     let n = read_varint32(b, p);
@@ -937,8 +957,8 @@ pub fn decode_nested_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local) ->
                 b.store(MemTy::I64, l(row), 0, i64c(0));
             }
             let mut k = 0;
-            decode_cells(b, key, p, row, 0, &mut k);
-            decode_cells(b, value, p, row, 0, &mut k);
+            decode_cells_as(b, key, p, row, 0, &mut k, traits);
+            decode_cells_as(b, value, p, row, 0, &mut k, traits);
             // An entry whose entity key or thing value is gone drops out [A5;
             // lang-core-4].
             let drops = gone_cells((key, value));
@@ -1477,6 +1497,52 @@ fn renames_of(t: u16, prelude: &patina_sema::HostPrelude) -> Vec<(String, Vec<St
         .collect()
 }
 
+/// How a decode keeps a trait value it meets: as its struct's bytes, which a call
+/// through it works out each time, or decoded once into its offer and its struct's
+/// cells, as a kept kind's rows hold them ([`patina_ir::DATA_OFFER`];
+/// trait-values-in-data).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraitValues {
+    Bytes,
+    Decoded,
+}
+
+/// [`patina_ir::DATA_OFFER`] for trait `t`: `offers` are the mod's structs offering
+/// it, in [`patina_ir::lower::trait_offers`]' order. The value's name compared with
+/// each; the one it names decoded into cells of its own.
+pub fn data_offer_fn(t: u16, offers: &[(String, Ty)], m: &mut patina_ir::Module) -> Function {
+    let mut b = FnBuilder::new(
+        format!("{}{t}", patina_ir::DATA_OFFER),
+        vec![ValTy::I32; 4],
+        vec![ValTy::I32, ValTy::I32],
+    );
+    let (name, len, bytes, n) = (b.param(0), b.param(1), b.param(2), b.param(3));
+    for (i, (sname, sty)) in offers.iter().enumerate() {
+        let d = m.data(sname.as_bytes().to_vec());
+        let eq = b.call_fn(
+            runtime::STR_EQ,
+            vec![l(name), l(len), Operand::Data(d), i32c(sname.len() as i32)],
+            &[ValTy::I32],
+        )[0];
+        b.if_(l(eq), |b| {
+            let width = patina_ir::lower::flat(*sty).len().max(1);
+            let cells = b.call_fn(
+                runtime::ALLOC,
+                vec![i32c(8 * width as i32), i32c(8)],
+                &[ValTy::I32],
+            )[0];
+            b.call_fn(
+                &format!("{}{sname}", patina_ir::DATA_DECODE),
+                vec![l(bytes), l(n), l(cells)],
+                &[],
+            );
+            b.ret(vec![i32c(i as i32), l(cells)]);
+        });
+    }
+    b.ret(vec![i32c(-1), i32c(0)]);
+    b.finish()
+}
+
 /// `patina.data.decode.<Struct>(bytes, len, cells)` ([`patina_ir::DATA_DECODE`]):
 /// a struct's canonical bytes into its cells, one a flat value.
 pub fn data_decoder(name: &str, ty: Ty) -> Function {
@@ -1533,12 +1599,25 @@ pub fn data_skipper(t: u16, offers: &[(String, Ty)], m: &mut patina_ir::Module) 
 }
 
 pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, k: &mut u32) {
+    decode_cells_as(b, ty, p, f, offset, k, TraitValues::Bytes);
+}
+
+/// [`decode_cells`], its trait values kept as `traits` says.
+pub fn decode_cells_as(
+    b: &mut FnBuilder,
+    ty: Ty,
+    p: Local,
+    f: Local,
+    offset: u32,
+    k: &mut u32,
+    traits: TraitValues,
+) {
     use patina_ir::frame::SLOT;
     let at = |k: u32| offset + SLOT * k;
     match ty {
         Ty::Struct(s) => {
             for (_, t) in &s.fields {
-                decode_cells(b, *t, p, f, offset, k);
+                decode_cells_as(b, *t, p, f, offset, k, traits);
             }
         }
         Ty::Host(h) if h.repr == patina_sema::Repr::Point => {
@@ -1560,7 +1639,9 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
                 b.store(cell_mem(t), l(f), at(start + j as u32), v);
             }
             let mut inner_k = start;
-            b.if_(l(tag), |b| decode_cells(b, *t, p, f, offset, &mut inner_k));
+            b.if_(l(tag), |b| {
+                decode_cells_as(b, *t, p, f, offset, &mut inner_k, traits)
+            });
             *k = start + patina_ir::lower::flat(*t).len() as u32;
         }
         // An entity that may not be there (the engine's `Option<EntityRef>`: a
@@ -1610,7 +1691,7 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             }
             b.if_(l(tag), |b| {
                 let mut inner_k = start;
-                decode_cells(b, *t, p, f, offset, &mut inner_k);
+                decode_cells_as(b, *t, p, f, offset, &mut inner_k, traits);
                 let handle = b.load(MemTy::I64, l(f), at(start));
                 let gone = b.bin64(BinOp::Eq, l(handle), i64c(patina_ir::lower::task_rt::GONE));
                 b.if_(l(gone), |b| b.store(MemTy::I32, l(f), at(tag_at), i32c(0)));
@@ -1687,7 +1768,9 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
                 b.store(cell_mem(vt), l(f), at(start + j as u32), zero);
             }
             let mut inner_k = start;
-            b.if_(l(tag), |b| decode_cells(b, *t, p, f, offset, &mut inner_k));
+            b.if_(l(tag), |b| {
+                decode_cells_as(b, *t, p, f, offset, &mut inner_k, traits)
+            });
             *k = start + patina_ir::lower::flat(*t).len() as u32;
         }
         Ty::Payload(pl) => {
@@ -1704,7 +1787,7 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
                 let mut inner_k = start;
                 b.if_(l(is), |b| {
                     for (_, t) in fields {
-                        decode_cells(b, *t, p, f, offset, &mut inner_k);
+                        decode_cells_as(b, *t, p, f, offset, &mut inner_k, traits);
                     }
                 });
                 *k = start + width;
@@ -1763,7 +1846,7 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
         // its items (eight bytes a flat value), and how many [Q2; rung 13]; a
         // gone entity's row dropped [lang-core-2].
         Ty::List(item) => {
-            let (base, n) = decode_rows_of(b, *item, p);
+            let (base, n) = decode_rows_of_as(b, *item, p, traits);
             b.store(MemTy::I32, l(f), at(*k), l(base));
             b.store(MemTy::I32, l(f), at(*k + 1), l(n));
             *k += 2;
@@ -1771,7 +1854,7 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
         // A map a record, a list or a map holds: its rows, read whole [A5;
         // lang-core-2].
         Ty::Map(kv) => {
-            let (rows, n) = decode_nested_map(b, *kv, p);
+            let (rows, n) = decode_nested_map_as(b, *kv, p, traits);
             b.store(MemTy::I32, l(f), at(*k), l(rows));
             b.store(MemTy::I32, l(f), at(*k + 1), l(n));
             *k += 2;
@@ -1811,6 +1894,23 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             let len = b.bin32(BinOp::Sub, l(p), l(start));
             b.store(MemTy::I32, l(f), at(*k + 2), l(start));
             b.store(MemTy::I32, l(f), at(*k + 3), l(len));
+            // A kept data row's: decoded now, once a revision, into its offer and
+            // its struct's cells (`-(offer + 1)` in the length cell), so a call
+            // through it neither compares names nor decodes [trait-values-in-data].
+            // A name the mod doesn't know stays bytes: its call fails in words.
+            if traits == TraitValues::Decoded {
+                let r = b.call_fn(
+                    &format!("{}{t}", patina_ir::DATA_OFFER),
+                    vec![l(name), l(nlen), l(start), l(len)],
+                    &[ValTy::I32, ValTy::I32],
+                );
+                let known = b.bin32(BinOp::GeS, l(r[0]), i32c(0));
+                b.if_(l(known), |b| {
+                    let mark = b.bin32(BinOp::Sub, i32c(-1), l(r[0]));
+                    b.store(MemTy::I32, l(f), at(*k + 2), l(r[1]));
+                    b.store(MemTy::I32, l(f), at(*k + 3), l(mark));
+                });
+            }
             *k += 4;
         }
         // Text or a key, in a cell format (an optional setting's): where its bytes
