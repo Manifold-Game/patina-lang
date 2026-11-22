@@ -353,10 +353,17 @@ const DATA_GATES: &[(&str, i64, i64)] = &[
     // mod's namespace (`patina.data.call_struct.<trait>.<fn>` and `calls.call-struct`'s
     // import and reply, shared per trait function, not per call site); re-gated at the
     // measure and a tenth.
+    // questbook-rest (batch V, 2026-11-22): 1,173 / 34 → 1,210 / 45: the call through
+    // `calls.call-struct` is declared (`CallRef::Method`), so the engine stages what a
+    // dependent's struct writes (a game's reward given by base's questbook). The code is
+    // unchanged; the declarations grow by the method ref in each system's calls and in
+    // each offered function's that runs the mod's code (37 bytes), and a further struct
+    // offering the trait is a further offered function carrying it (11 bytes). The
+    // further one re-gated at the measure and a tenth.
     (
         "a trait field's switch (a further case: a struct offering it)",
         1290,
-        37,
+        49,
     ),
     // 779
     (
