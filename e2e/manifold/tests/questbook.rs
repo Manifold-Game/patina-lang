@@ -136,12 +136,12 @@ fn a_claim_the_bag_cant_hold_lands_on_the_ground() {
     r.server.shutdown().unwrap();
 }
 
-/// A reward that fails (the player's body carries no purse to earn into) undoes the
-/// whole claim: no bread, no mark.
+/// A reward that fails (a coin reward of zero coins, which the currency can't mint)
+/// undoes the whole claim: no bread, no coins, no mark.
 #[test]
 fn a_failed_reward_undoes_the_whole_claim() {
     let mut r = rig(Setup {
-        no_purse: true,
+        zero_coins: true,
         ..Setup::default()
     });
     let s = &mut r.server;
