@@ -22,7 +22,7 @@ data_format = 1
 [deps]
 base-standins = "^0.1"
 # The base library's: the trait its conveyor offers (base-logic; ladder-on-base).
-base-logic = "^0.2"
+base-logic = "^0.3"
 
 [assets]
 dir = "assets"

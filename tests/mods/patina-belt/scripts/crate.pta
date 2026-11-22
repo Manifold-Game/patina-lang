@@ -7,4 +7,6 @@ component Crate: Freezable {
     fn freeze(duration: time) acts {
         chills += 1
     }
+
+    fn thaw() acts { }                   // nothing to melt: it only counts
 }

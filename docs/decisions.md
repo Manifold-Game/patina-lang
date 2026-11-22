@@ -2475,7 +2475,7 @@ decided by the owner, 2026-11-20, accepting the provisional call, with its alter
   group per `Cooldown` call (`ready_for(user, group named: string = "")`), base-vitals'
   `gameplay.damage`, and each code pack's `.patina/shapes.txt`. Its `Burnable` and
   `Powered` traits' functions were base-lib-3's guess (L5 names the traits, not their
-  functions); settled provisionally below (item 683).
+  functions); decided by the owner below (item 683, base-logic 0.3.0).
 
 How base-lib-4 built the compiler's halves of base's next asks [built 2026-11-21 on the
 engine's bulk-15 to bulk-17, merged in batch P; base-lib-4 wrote no entry here, so batch P
@@ -3096,15 +3096,18 @@ in the review notes), the four items this list held:
   conveyor is then a `base:conveyor` block as a data key, not a `pub` script type. Example
   09's conveyor no longer says the engine moves things on it.
 
-Still open:
-- The functions of base's `Burnable` and `Powered`, a trait's shape being part of every
-  offerer's key: base-lib-3's guess kept at base-logic 0.2.0, each in `Freezable`'s shape
-  (an acting verb, a query defaulting to `false`, one event the offerer raises):
-  `ignite(duration: time) acts`, `is_burning()`, `extinguished`; `power(on: bool) acts`,
-  `is_powered()`, `power_changed(on)`. Putting a fire out is the vocabulary's `Wet`, not a
-  `Burnable.extinguish()`; power is on or off, and a level would be a trait of its own
-  [PROVISIONAL, perf-opt-1, item 683, 2026-11-22; owner to confirm before base publishes;
-  alternatives: `extinguish()`, `power_on()`/`power_off()`, `power(level: float)`].
+Decided by the owner, 2026-11-22 (item 683), the one item left:
+- **Base's `Burnable`, `Freezable` and `Powered` functions, final at base-logic 0.3.0.**
+  A trait's shape is part of every offerer's key, so these are fixed before base publishes.
+  base-logic has no `Wet` trait, so nothing of another mod could put a fire out or melt ice
+  with the 0.2 shapes: `Burnable` gains `extinguish() acts` and `Freezable` `thaw() acts`,
+  both required (no default; every offerer says what it means). `Burnable` is
+  `ignite(duration: time) acts`, `extinguish() acts`, `is_burning() -> bool => false`,
+  `event extinguished()`; `Freezable` is `freeze(duration: time) acts`, `thaw() acts`,
+  `is_frozen() -> bool => false`, `event thawed()`. `Powered` stays as built:
+  `power(on: bool) acts`, `is_powered() -> bool => false`, `event power_changed(on: bool)`;
+  a power level would be a trait of its own. A breaking release: base-logic 0.3.0, its
+  dependents on `^0.3` (perf-opt-1, batch W).
 
 Where this record and the compiler disagreed, found writing the language reference
 (reference-1, 2026-11-20, against `a66a36c`; rechecked at batch G): the stale lines here

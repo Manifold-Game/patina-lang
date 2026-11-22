@@ -10,9 +10,14 @@ block Conveyor: Freezable {
 
     fn is_frozen() -> bool => block.frozen
 
-    fn thaw_in(duration: time) {
-        wait duration
+    fn thaw() acts {
+        if !block.frozen { return }
         block.frozen = false
         emit thawed()
+    }
+
+    fn thaw_in(duration: time) {
+        wait duration
+        thaw()
     }
 }

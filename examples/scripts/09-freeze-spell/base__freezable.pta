@@ -3,6 +3,7 @@
 
 pub trait Freezable {
     fn freeze(duration: time) acts            // can't wait: use start for anything over time
+    fn thaw() acts                       // melt it now: every offerer says how
     fn is_frozen() -> bool => false      // a default: offerers may leave it out
     event thawed()
 }
