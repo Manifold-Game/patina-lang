@@ -442,7 +442,14 @@ impl Glue<'_> {
         // component needs is no part of it, and nor is the entity's lasting id, unless
         // the var holds an amount or a unique value, which the engine keeps by it
         // [ladder-on-base, the cross-mod fuel].
-        let getter = f.getter.is_some() && !holds_by_id(f.ret);
+        // (What it holds is the var's own type: a getter may answer less, as an
+        // amount's getter answers how much.)
+        let getter = match f.getter {
+            Some(patina_sema::items::Got::Var(i)) => {
+                comp.vars.get(i).is_some_and(|v| !holds_by_id(v.ty))
+            }
+            _ => false,
+        };
         // The host checked the component; what it needs must be there too.
         for &c in reach.iter().skip(1).filter(|_| !getter) {
             let why = format!(
