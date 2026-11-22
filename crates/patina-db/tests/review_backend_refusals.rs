@@ -752,7 +752,9 @@ fn d50_a_refused_players_count_fails_the_run() {
     h.on("manifold:entity/entity#players-in", refuse(po, 1));
     let mut run = Run::new(&linked, h);
     let out = run.dispatch("Census", "use", POST, USER);
-    refused(out, run.host(), "the players could not be counted");
+    // `world.players` is the list of the world's players (FL C01; ladder-on-base 2):
+    // its count reads the list, and the refused read says so.
+    refused(out, run.host(), "the world's players could not be read");
     refused_how(run.host(), "did not declare");
 }
 
