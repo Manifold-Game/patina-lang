@@ -74,6 +74,21 @@ fn servers_own(part: &Part) -> bool {
     !part.settings && part.audience == Audience::Server
 }
 
+/// `patina.bulk.part.<part key>`: a part's shared bulk read ([`Glue::bulk_fn`])
+/// [lists-seams S7].
+pub fn bulk_part_name(mod_id: &str, part: &Part) -> String {
+    format!("patina.bulk.part.{}", part.key(mod_id))
+}
+
+/// How a flat value of type `t` is kept in an eight-byte cell.
+fn cell_mem(t: ValTy) -> MemTy {
+    match t {
+        ValTy::I32 => MemTy::I32,
+        ValTy::I64 => MemTy::I64,
+        _ => MemTy::F64,
+    }
+}
+
 /// `patina.frames.load.<c>(ctx)`: component `c`'s frame into the table, every
 /// part of it.
 pub fn load_name(c: usize) -> String {
@@ -326,6 +341,200 @@ impl Glue<'_> {
         let ptr = b.load(MemTy::I32, r.clone(), po);
         let len = b.load(MemTy::I32, r, po + 4);
         Ok((has, ptr, len))
+    }
+
+    /// [`patina_ir::bulk_entry`] of `getter`, the getter of var `var` of component
+    /// `c` (`None`: another mod's component, or a setting): `(rows, n) -> values`,
+    /// one row a list item, eight bytes a cell: whether it was read (1) and then
+    /// the var's flat values, as the getter gives them [lists-seams S7]. It asks
+    /// the shared entry of the var's part ([`bulk_part_name`]) for every entity at
+    /// once, by the var's place and width, then reads each entity that part's
+    /// entry could not through the getter itself (which fails the run, or starts
+    /// from the declared value, as it does). A var the mod can't read so is read
+    /// through the getter for every entity.
+    pub fn bulk_fn(
+        &self,
+        m: &mut Module,
+        frames: &[Frame<'_>],
+        getter: &str,
+        ty: patina_sema::Ty,
+        var: Option<(usize, usize)>,
+    ) -> Result<(Function, Option<Function>), String> {
+        let width = patina_ir::lower::flat(ty);
+        let row = 8 * (width.len() as i32 + 1);
+        let mut b = FnBuilder::new(
+            patina_ir::bulk_entry(getter),
+            vec![ValTy::I32, ValTy::I32],
+            vec![ValTy::I32],
+        );
+        let (rows, n) = (b.param(0), b.param(1));
+        let entity_row = patina_ir::ENTITY_BYTES as i32;
+        let part = var.and_then(|(c, vi)| {
+            let fr = frames.get(c)?;
+            let p = fr
+                .parts
+                .iter()
+                .find(|p| !p.settings && p.vars.contains(&vi))?;
+            Some((fr, p, vi))
+        });
+        // The part's shared entry, made once for every var of the part that is read
+        // so (the caller adds it when the module has none yet).
+        let (out, shared) = match part {
+            Some((fr, part, vi)) => {
+                let name = bulk_part_name(self.key_ns, part);
+                let shared = (m.function(&name).is_none())
+                    .then(|| self.bulk_part_fn(m, fr, part, &name))
+                    .transpose()?;
+                let offset = fr.layout.var(vi).offset as i32;
+                let out = b.call_fn(
+                    &name,
+                    vec![l(rows), l(n), i32c(offset), i32c(width.len() as i32)],
+                    &[ValTy::I32],
+                )[0];
+                (out, shared)
+            }
+            None => {
+                let bytes = b.bin32(BinOp::Mul, l(n), i32c(row));
+                let out = b.call_fn(runtime::ALLOC, vec![l(bytes), i32c(8)], &[ValTy::I32])[0];
+                (out, None)
+            }
+        };
+        // Each item the part's entry did not read (its flag 0): through the getter.
+        let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(j), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let dest = b.bin32(BinOp::Mul, l(j), i32c(row));
+            let dest = b.bin32(BinOp::Add, l(out), l(dest));
+            let read = b.load(MemTy::I64, l(dest), 0);
+            let unread = b.un(UnOp::Eqz, ValTy::I64, l(read));
+            b.if_(l(unread), |b| {
+                let at = b.bin32(BinOp::Mul, l(j), i32c(entity_row));
+                let at = b.bin32(BinOp::Add, l(rows), l(at));
+                let handle = b.load(MemTy::I64, l(at), 0);
+                let id = b.load(MemTy::I64, l(at), 8);
+                let r = b.call_fn(
+                    &patina_ir::remote_entry(getter),
+                    vec![l(handle), l(id)],
+                    &width,
+                );
+                for (k, (v, t)) in r.iter().zip(&width).enumerate() {
+                    b.store(cell_mem(*t), l(dest), 8 * (k as u32 + 1), l(*v));
+                }
+            });
+            b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![l(out)]);
+        Ok((b.finish(), shared))
+    }
+
+    /// [`bulk_part_name`]: `(rows, n, offset, width) -> values`, part `part` of
+    /// frame `fr` read for every entity of a list in one `read-entity-components`
+    /// [lists-seams S7]. Each row of `values` is a flag (1: read) and `width`
+    /// cells: the cells at `offset` of a scratch frame the part's bytes were
+    /// decoded into, over the part's declared starting values. An entity without
+    /// the part is left unread (flag 0) for its getter.
+    fn bulk_part_fn(
+        &self,
+        m: &mut Module,
+        fr: &Frame<'_>,
+        part: &Part,
+        name: &str,
+    ) -> Result<Function, String> {
+        let mut b = FnBuilder::new(name, vec![ValTy::I32; 4], vec![ValTy::I32]);
+        let (rows, n, offset, width) = (b.param(0), b.param(1), b.param(2), b.param(3));
+        let cells = b.bin32(BinOp::Mul, l(width), i32c(8));
+        let row = b.bin32(BinOp::Add, l(cells), i32c(8));
+        let bytes = b.bin32(BinOp::Mul, l(n), l(row));
+        let out = b.call_fn(runtime::ALLOC, vec![l(bytes), i32c(8)], &[ValTy::I32])[0];
+        let entity_row = patina_ir::ENTITY_BYTES as i32;
+        const READ: &str = "[method]resource-bundle-handle.read-entity-components";
+        let iface = self.bundle_if();
+        let (read_c, read_sig) = self.import(m, &iface, READ)?;
+        let ents_bytes = b.bin32(BinOp::Mul, l(n), i32c(8));
+        let ents = b.call_fn(runtime::ALLOC, vec![l(ents_bytes), i32c(8)], &[ValTy::I32])[0];
+        let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(j), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let at = b.bin32(BinOp::Mul, l(j), i32c(entity_row));
+            let at = b.bin32(BinOp::Add, l(rows), l(at));
+            let handle = b.load(MemTy::I64, l(at), 0);
+            let to = b.bin32(BinOp::Mul, l(j), i32c(8));
+            let to = b.bin32(BinOp::Add, l(ents), l(to));
+            b.store(MemTy::I64, l(to), 0, l(handle));
+            b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        let rp = Self::alloc(&mut b, 16, 8);
+        let bundle = Operand::Global(self.bundle_global);
+        let ty_id = type_id(&part.key(self.key_ns));
+        let args = vec![bundle, i64c(ty_id as i64), l(ents), l(n), l(rp)];
+        self.checked(&read_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: read_c,
+            args,
+            results: vec![],
+        });
+        let data = b.load(MemTy::I32, l(rp), 0);
+        let sizes = b.load(MemTy::I32, l(rp), 8);
+        // The part's vars at their declared values, once: each entity's decode
+        // starts from a copy, so a var an older record lacks reads as its start.
+        let size = fr.layout.size.max(8) as i32;
+        let starts = b.call_fn(runtime::ALLOC, vec![i32c(size), i32c(8)], &[ValTy::I32])[0];
+        let scratch = b.call_fn(runtime::ALLOC, vec![i32c(size), i32c(8)], &[ValTy::I32])[0];
+        let text = self.text_form();
+        for &vi in &part.vars {
+            let (_, vty, init) = part.member(fr.component, vi);
+            Glue::store_start(
+                &mut b,
+                m,
+                starts,
+                fr.layout.var(vi).offset,
+                vty,
+                init,
+                text.as_ref(),
+            )?;
+        }
+        let off = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(j), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let at = b.bin32(BinOp::Mul, l(j), i32c(4));
+            let at = b.bin32(BinOp::Add, l(sizes), l(at));
+            let len = b.load(MemTy::I32, l(at), 0);
+            let dest = b.bin32(BinOp::Mul, l(j), l(row));
+            let dest = b.bin32(BinOp::Add, l(out), l(dest));
+            let present = b.bin32(BinOp::Ne, l(len), i32c(-1));
+            b.if_(l(present), |b| {
+                b.emit(Inst::Copy {
+                    dst: l(scratch),
+                    src: l(starts),
+                    len: i32c(size),
+                });
+                let from = b.bin32(BinOp::Add, l(data), l(off));
+                b.call_fn(
+                    &decode_name(self.key_ns, part),
+                    vec![l(from), l(len), l(scratch)],
+                    &[],
+                );
+                b.store(MemTy::I64, l(dest), 0, i64c(1));
+                let to = b.bin32(BinOp::Add, l(dest), i32c(8));
+                let src = b.bin32(BinOp::Add, l(scratch), l(offset));
+                b.emit(Inst::Copy {
+                    dst: l(to),
+                    src: l(src),
+                    len: l(cells),
+                });
+                b.assign(off, Expr::Bin(BinOp::Add, ValTy::I32, l(off), l(len)));
+            });
+            b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![l(out)]);
+        Ok(b.finish())
     }
 
     /// The functions every run's frames go through.

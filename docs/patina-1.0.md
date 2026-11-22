@@ -337,12 +337,15 @@ delegation") aren't in the 91.
 - [x] A mod plays only its own sounds or a dependency's (dec:1451-1452). FL D40: engine
   defects-b `d8715aeaec`; another mod's sound is refused at the call
   (`other("not-a-dependency")`).
-- [ ] One call for a list of things (`call-each`) and a bulk read of one value from many
-  entities (dec:1499-1508): decided to build after the ladder. lists-seams S6 (for the
-  stack): a loop of trait calls on narrow things is one `call-each`
-  (`a_loop_of_trait_calls_is_one_call_each`). The bulk read is written
-  (`lang/lists-seams-s7`) and held: its entry function breaks the list functions' size
-  budgets (OWNER-QUEUE).
+- [x] One call for a list of things (`call-each`) and a bulk read of one value from many
+  entities (dec:1499-1508): decided to build after the ladder. lists-seams S6: a loop of
+  trait calls on narrow things is one `call-each` (e2e
+  `a_loop_of_trait_calls_is_one_call_each`, freeze_lowering, freeze_backend). S7 (batch V,
+  the owner's rule on `specs/s7-measure.md`: 51-62% of `max_by`'s fuel saved from 10
+  entities up, 46% of its time at 100): a list function's closure reading one var of the
+  mod's own component reads it for every entity at once, one shared entry a component
+  part (crate `bulk_read`, e2e `a_bulk_read_gives_what_reading_each_would`); tower_costs'
+  `max_by`, `min_by`, `any` and `filter` budgets re-gated at measured + 10%.
 
 **Editor code**
 - [x] Brushes (E1-E4, E6, E7; dec:1532-1564): rung 16, batch C `8eefada` (engine E1-E4,
