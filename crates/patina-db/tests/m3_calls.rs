@@ -88,7 +88,7 @@ fn a_call_on_an_entity_a_parameter_holds_is_held_when_it_is_still_to_come() {
     pub fn count() -> int { return marks }
 }
 component Spawner {
-    let target: Prefab with Target = @game:target
+    let target: Prefab with Target = @game:goblin
     var made: Entity? = none
     var asked = 0
     on use(by: Player) {

@@ -1572,9 +1572,18 @@ pub fn mark_waits(components: &mut [ComponentSig]) {
                 let waits = calls.iter().any(|(need, name)| {
                     let target = match need {
                         None => Some(ci),
-                        Some(n) => components[ci].need(n).and_then(|(_, nd)| {
-                            components.iter().position(|x| x.name == nd.component)
-                        }),
+                        Some(n) => components[ci]
+                            .need(n)
+                            .and_then(|(_, nd)| {
+                                components.iter().position(|x| x.name == nd.component)
+                            })
+                            // Not a need: a component by its name, called on another
+                            // entity [M3; patina-1.0.md 166].
+                            .or_else(|| {
+                                components
+                                    .iter()
+                                    .position(|x| x.is_component() && x.name == *n)
+                            }),
                     };
                     target.is_some_and(|t| {
                         components[t].fns.iter().any(|g| g.name == *name && g.waits)
@@ -1683,11 +1692,19 @@ fn body_calls(body: &SyntaxNode) -> (bool, Vec<(Option<String>, String)>) {
                         ExprKind::Field {
                             base: Some(b),
                             name: Some(m),
-                        } => {
-                            if let ExprKind::Name(t) = b.kind() {
-                                calls.push((Some(t.text.clone()), m.text.clone()));
+                        } => match b.kind() {
+                            ExprKind::Name(t) => {
+                                calls.push((Some(t.text.clone()), m.text.clone()))
                             }
-                        }
+                            // A call on another entity's component (`bell.Bell.toll()`),
+                            // by the component's name: one that waits makes this
+                            // function wait with it [M3; patina-1.0.md 166].
+                            ExprKind::Field {
+                                base: Some(_),
+                                name: Some(c),
+                            } => calls.push((Some(c.text.clone()), m.text.clone())),
+                            _ => {}
+                        },
                         _ => {}
                     }
                 }
