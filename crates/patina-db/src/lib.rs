@@ -103,6 +103,16 @@ fn ledger_type(name: &str) -> Option<patina_sema::Ty> {
     })
 }
 
+/// The cases of a plain enum's declared kind, `Enum(a|b|c)` [O5; versioning-2]: none
+/// for another kind, or an enum whose cases carry values.
+fn saved_cases(kind: &str) -> Option<Vec<String>> {
+    let inner = kind.strip_prefix("Enum(")?.strip_suffix(')')?;
+    if inner.contains('(') {
+        return None;
+    }
+    Some(inner.split('|').map(str::to_string).collect())
+}
+
 /// The body of a held call's function ([`patina_sema::FnSig::held`]): the call, on
 /// the entity it is given, with the values it is given.
 fn held(
@@ -1382,6 +1392,9 @@ impl Db {
         // Each part's declared kinds, a field each, by local id.
         let mut part_kinds: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut olds: Vec<Vec<(String, patina_sema::Ty)>> = Vec::new();
+        // The enums an upgrade reads as a release saved them, where their cases have
+        // changed since: each a type of its own, after the prelude's [O5; versioning-2].
+        let mut saved_enums: Vec<(String, Vec<String>)> = Vec::new();
         {
             let names = CheckCx {
                 components: &components,
@@ -1458,13 +1471,14 @@ impl Db {
                     if part.settings {
                         continue;
                     }
-                    for (_, old) in ledger_before
+                    for (pv, old) in ledger_before
                         .rows(&part.local_id)
                         .iter()
                         .rev()
                         .filter(|(pv, _)| *pv < v)
                     {
-                        for field in old.split(',').filter(|f| !f.is_empty()) {
+                        let kinds = ledger_before.kinds_of(&part.local_id, *pv);
+                        for (k, field) in old.split(',').filter(|f| !f.is_empty()).enumerate() {
                             let Some((n, t)) = field.split_once(':') else {
                                 continue;
                             };
@@ -1473,6 +1487,30 @@ impl Db {
                             }
                             if let Some(t) = ledger_type(t) {
                                 fields.push((n.to_string(), t));
+                            } else if let Some(e) = prelude.enums.iter().position(|e| e.name == t) {
+                                // An enum, by the cases the release saved (its declared
+                                // kind); a row from before kinds were recorded, as it is.
+                                let cases = kinds
+                                    .and_then(|ks| ks.split(';').nth(k))
+                                    .and_then(saved_cases);
+                                let ty = match cases {
+                                    Some(cases) if cases != prelude.enums[e].cases => {
+                                        let name = format!("{t} as saved");
+                                        let at = match saved_enums
+                                            .iter()
+                                            .position(|(n, c)| *n == name && *c == cases)
+                                        {
+                                            Some(i) => i,
+                                            None => {
+                                                saved_enums.push((name, cases));
+                                                saved_enums.len() - 1
+                                            }
+                                        };
+                                        patina_sema::Ty::Enum((prelude.enums.len() + at) as u16)
+                                    }
+                                    _ => patina_sema::Ty::Enum(e as u16),
+                                };
+                                fields.push((n.to_string(), ty));
                             }
                         }
                     }
@@ -1480,6 +1518,13 @@ impl Db {
                 fields.sort_by(|a, b| a.0.cmp(&b.0));
                 olds.push(fields);
             }
+        }
+        for (name, cases) in saved_enums {
+            prelude.enums.push(patina_sema::prelude::EnumSig {
+                name,
+                cases,
+                public: false,
+            });
         }
         for (c, fields) in components.iter_mut().zip(olds) {
             if let Some(u) = &mut c.upgrade {
@@ -2021,6 +2066,31 @@ impl Db {
                 ledger,
                 drafts,
             };
+        }
+
+        // What each `upgrade` reads of its old fields: one that reads an enum is
+        // declared to read the engine's `Variant`. An old enum var it doesn't read is
+        // left out of what it is handed, so an upgrade that reads none is built as
+        // before [O5; versioning-2].
+        for (ci, which, body, _) in &bodies {
+            if !matches!(which, BodyRef::Upgrade) {
+                continue;
+            }
+            let mut reads: Vec<String> = Vec::new();
+            patina_sema::thir::walk(&body.stmts, &mut |node| {
+                if let patina_sema::thir::Node::Expr(e) = node
+                    && let patina_sema::thir::ExprKind::OldField(name) = &e.kind
+                    && !reads.contains(name)
+                {
+                    reads.push(name.clone());
+                }
+                true
+            });
+            if let Some(u) = components.get_mut(*ci).and_then(|c| c.upgrade.as_mut()) {
+                u.old_fields
+                    .retain(|(n, t)| !matches!(t, patina_sema::Ty::Enum(_)) || reads.contains(n));
+                u.reads = reads;
+            }
         }
 
         // From here on the components are the mod's own: a dependency's go to the

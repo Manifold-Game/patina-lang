@@ -6,6 +6,10 @@
 //! line come from `manifold.debug`, which stays, as does `patina:reload-shape`.
 //! `patina build --ship` writes a component through [`without_names`]; `build`
 //! and `watch` keep the names, which make a trap in a log readable.
+//!
+//! `patina publish --strip-debug` ships [`shipped`] with `strip_debug`: the
+//! `manifold.debug` section goes too, so a release keeps no file names or lines
+//! (dec:1790-1791); its errors name a function and an offset, not a line.
 
 /// A LEB128 `u32` at `at`: its value and where it ends.
 fn leb(bytes: &[u8], mut at: usize) -> Result<(u32, usize), String> {
@@ -49,11 +53,11 @@ fn custom_name(payload: &[u8]) -> Result<&[u8], String> {
 type Rewrite<'a> = &'a dyn Fn(u8, &[u8]) -> Result<Option<Vec<u8>>, String>;
 
 /// The sections of a module or a component (`bytes`, after its eight-byte
-/// header), copied to `out` but for the custom sections named `drop`; `inner`
+/// header), copied to `out` but for the custom sections named in `drop`; `inner`
 /// rewrites the payload of a section it knows how to look into.
 fn sections(
     bytes: &[u8],
-    drop: &[u8],
+    drop: &[&[u8]],
     inner: Rewrite<'_>,
     out: &mut Vec<u8>,
 ) -> Result<(), String> {
@@ -64,7 +68,7 @@ fn sections(
         let (size, start) = leb(bytes, at + 1)?;
         let end = start + size as usize;
         let payload = bytes.get(start..end).ok_or("a section runs off the end")?;
-        if id == 0 && custom_name(payload)? == drop {
+        if id == 0 && drop.contains(&custom_name(payload)?) {
             at = end;
             continue;
         }
@@ -88,16 +92,28 @@ const CORE_MODULE: u8 = 1;
 /// section of each core module in it. Everything else is byte for byte what it
 /// was.
 pub fn without_names(component: &[u8]) -> Result<Vec<u8>, String> {
+    shipped(component, false)
+}
+
+/// `component` as it is shipped: [`without_names`], and with `strip_debug` without
+/// each core module's `manifold.debug` section either (`patina publish
+/// --strip-debug`). Everything else is byte for byte what it was.
+pub fn shipped(component: &[u8], strip_debug: bool) -> Result<Vec<u8>, String> {
+    let in_module: &[&[u8]] = if strip_debug {
+        &[b"name", crate::debug::SECTION.as_bytes()]
+    } else {
+        &[b"name"]
+    };
     let mut out = Vec::with_capacity(component.len());
     sections(
         component,
-        b"component-name",
+        &[b"component-name"],
         &|id, payload| {
             if id != CORE_MODULE {
                 return Ok(None);
             }
             let mut module = Vec::with_capacity(payload.len());
-            sections(payload, b"name", &|_, _| Ok(None), &mut module)?;
+            sections(payload, in_module, &|_, _| Ok(None), &mut module)?;
             Ok(Some(module))
         },
         &mut out,
@@ -120,8 +136,8 @@ mod tests {
         out
     }
 
-    #[test]
-    fn the_names_go_and_the_rest_stays() {
+    /// A component of one core module, with a debug section, names and the rest.
+    fn sample() -> Vec<u8> {
         let mut module = b"\0asm\x01\0\0\0".to_vec();
         // A type section with nothing in it, long enough for a two-byte size.
         module.extend([1, 1, 0]);
@@ -135,9 +151,17 @@ mod tests {
         component.extend(&module);
         component.extend(custom("component-name", &[3; 150]));
         component.extend(custom("patina:reload-shape", b"shape"));
+        component
+    }
 
+    fn find(hay: &[u8], needle: &[u8]) -> bool {
+        hay.windows(needle.len()).any(|w| w == needle)
+    }
+
+    #[test]
+    fn the_names_go_and_the_rest_stays() {
+        let component = sample();
         let shipped = without_names(&component).unwrap();
-        let find = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
         assert!(!find(&shipped, b"component-name"));
         assert!(!find(&shipped, &[9; 300]), "the core module's names");
         for kept in [
@@ -156,5 +180,27 @@ mod tests {
         );
         // Stripping again changes nothing.
         assert_eq!(without_names(&shipped).unwrap(), shipped);
+    }
+
+    /// `patina publish --strip-debug` (dec:1790-1791): the debug section goes with
+    /// the names; the rest stays.
+    #[test]
+    fn strip_debug_takes_the_debug_section_too() {
+        let component = sample();
+        let stripped = shipped(&component, true).unwrap();
+        assert!(!find(&stripped, b"manifold.debug"));
+        assert!(!find(&stripped, &[7; 200]), "the debug section's data");
+        assert!(!find(&stripped, &[9; 300]), "the names");
+        for kept in [&b"producers"[..], b"patina:reload-shape", b"early"] {
+            assert!(find(&stripped, kept), "{}", String::from_utf8_lossy(kept));
+        }
+        let names_only = without_names(&component).unwrap();
+        assert_eq!(shipped(&component, false).unwrap(), names_only);
+        // The names gone, then the debug section (id, two-byte size, name, data), and
+        // the module, under 128 bytes now, takes one byte less to give its size.
+        assert_eq!(
+            names_only.len() - stripped.len(),
+            (1 + 2 + 1 + 14 + 200) + 1
+        );
     }
 }

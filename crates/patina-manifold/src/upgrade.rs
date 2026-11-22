@@ -7,7 +7,11 @@
 //! by name). The engine pre-fills the new record by its own rules (names, `was`
 //! names, safe widening, starting values), so an answer names only what the
 //! upgrade set. One function serves every part of the component: the call names
-//! the part, and the answer holds only that part's vars.
+//! the part, and the answer holds only that part's vars. The old fields are every
+//! part's the copy saved, merged by name (the engine's E1), so an upgrade carries a
+//! var that moved between parts; an enum comes as its case by name
+//! (`ScalarWire::Variant`, the engine's E2, for an upgrade declared to read it) and
+//! is set by its case's name [O5; versioning-2].
 //!
 //! While the body runs, a block of memory whose address is a global holds:
 //!
@@ -42,11 +46,36 @@ const W_STR: i32 = 4;
 const W_LIST: i32 = 5;
 const W_OPTION: i32 = 6;
 const W_RECORD: i32 = 7;
+const W_VARIANT: i32 = 9;
 
 /// A component with an `upgrade`, ready to link.
 pub struct Upgrade<'a> {
     pub component: usize,
     pub sig: &'a ComponentSig,
+    /// The build's prelude: an enum's cases, a released one's too [versioning-2].
+    pub prelude: &'a patina_sema::HostPrelude,
+}
+
+impl Upgrade<'_> {
+    /// Whether the upgrade's body reads an old enum var, so it is declared to read
+    /// `Variant` (`UpgradeDecl.wire`, the engine's E2). Any other is declared as
+    /// before and given an enum as `Other`, which reads as missing [O5; versioning-2].
+    pub fn reads_enums(&self) -> bool {
+        self.sig.upgrade.as_ref().is_some_and(|u| {
+            u.old_fields
+                .iter()
+                .any(|(n, t)| matches!(t, Ty::Enum(_)) && u.reads.contains(n))
+        })
+    }
+
+    /// Enum `e`'s cases, each as data and its length.
+    fn cases(&self, m: &mut Module, e: u16) -> Vec<(patina_ir::DataId, i32)> {
+        self.prelude.enums[e as usize]
+            .cases
+            .iter()
+            .map(|c| (m.data(c.as_bytes().to_vec()), c.len() as i32))
+            .collect()
+    }
 }
 
 /// The id the engine calls a component's upgrade by: the function id of
@@ -185,6 +214,15 @@ impl Glue<'_> {
             .iter()
             .map(|(name, _)| (m.data(name.as_bytes().to_vec()), name.len() as i32))
             .collect();
+        // An old enum's cases, as the release saved them [versioning-2].
+        let old_cases: Vec<Option<Vec<(patina_ir::DataId, i32)>>> = up
+            .old_fields
+            .iter()
+            .map(|(_, ty)| match ty {
+                Ty::Enum(e) => Some(u.cases(m, *e)),
+                _ => None,
+            })
+            .collect();
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), l(n));
@@ -196,6 +234,53 @@ impl Glue<'_> {
             let tag = read_varint32(b, p);
             let taken = b.set(ValTy::I32, Expr::Op(i32c(0)));
             for (k, (_, ty)) in up.old_fields.iter().enumerate() {
+                // An enum: its case by name (`Variant`, or `Str` for a case with no
+                // values), then the case's values, passed over; a case the release
+                // didn't have reads as missing [O5; versioning-2].
+                if let Some(cases) = &old_cases[k] {
+                    let (d, dlen) = names[k];
+                    let same = b.call_fn(
+                        runtime::STR_EQ,
+                        vec![l(nptr), l(nlen), Operand::Data(d), i32c(dlen)],
+                        &[ValTy::I32],
+                    )[0];
+                    let variant = b.bin32(BinOp::Eq, l(tag), i32c(W_VARIANT));
+                    let string = b.bin32(BinOp::Eq, l(tag), i32c(W_STR));
+                    let either = b.bin32(BinOp::Or, l(variant), l(string));
+                    let both = b.bin32(BinOp::And, l(same), l(either));
+                    let at = 16 + 16 * k as u32;
+                    b.if_(l(both), |b| {
+                        b.assign(taken, Expr::Op(i32c(1)));
+                        let cl = read_varint32(b, p);
+                        let cp = b.set(ValTy::I32, Expr::Op(l(p)));
+                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(cl)));
+                        b.if_(l(variant), |b| {
+                            let nf = read_varint32(b, p);
+                            b.loop_(|b| {
+                                let done = b.bin32(BinOp::LeS, l(nf), i32c(0));
+                                b.emit(Inst::BrIf(l(done), 1));
+                                b.assign(nf, Expr::Bin(BinOp::Sub, ValTy::I32, l(nf), i32c(1)));
+                                let fl = read_varint32(b, p);
+                                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(fl)));
+                                let r = b.call_fn(SKIP, vec![l(p)], &[ValTy::I32])[0];
+                                b.assign(p, Expr::Op(l(r)));
+                                b.emit(Inst::Br(0));
+                            });
+                        });
+                        for (ci, (cd, clen)) in cases.iter().enumerate() {
+                            let is = b.call_fn(
+                                runtime::STR_EQ,
+                                vec![l(cp), l(cl), Operand::Data(*cd), i32c(*clen)],
+                                &[ValTy::I32],
+                            )[0];
+                            b.if_(l(is), |b| {
+                                b.store(MemTy::I32, l(s), at, i32c(1));
+                                b.store(MemTy::I32, l(s), at + 8, i32c(ci as i32));
+                            });
+                        }
+                    });
+                    continue;
+                }
                 let Some(want) = wire_of(*ty) else { continue };
                 let (d, dlen) = names[k];
                 let same = b.call_fn(
@@ -302,6 +387,15 @@ impl Glue<'_> {
         let mut room: u32 = 16;
         for v in &c.vars {
             room += v.name.len() as u32 + 24;
+            // An enum's case, by its name [versioning-2].
+            if let Ty::Enum(e) = v.ty {
+                let longest = u.prelude.enums[e as usize]
+                    .cases
+                    .iter()
+                    .map(String::len)
+                    .max();
+                room += longest.unwrap_or(0) as u32;
+            }
         }
         let extra = b.set(ValTy::I32, Expr::Op(i32c(room as i32)));
         for (i, v) in c.vars.iter().enumerate() {
@@ -336,6 +430,45 @@ impl Glue<'_> {
             b.if_(l(is), |b| {
                 for &vi in &part.vars {
                     let v = &c.vars[vi];
+                    // An enum: the case's name, as a `Str` (the engine sets a case
+                    // with no values by its name) [O5; versioning-2].
+                    if let Ty::Enum(e) = v.ty {
+                        let cases = u.cases(m, e);
+                        let set = b.load(MemTy::U8, l(marks), vi as u32);
+                        let nd = m.data(v.name.as_bytes().to_vec());
+                        let off = fr.layout.var(vi).offset;
+                        b.if_(l(set), |b| {
+                            b.assign(count, Expr::Bin(BinOp::Add, ValTy::I32, l(count), i32c(1)));
+                            w(b, i64c(v.name.len() as i64));
+                            b.emit(Inst::Copy {
+                                dst: l(q),
+                                src: Operand::Data(nd),
+                                len: i32c(v.name.len() as i32),
+                            });
+                            b.assign(
+                                q,
+                                Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(v.name.len() as i32)),
+                            );
+                            w(b, i64c(i64::from(W_STR)));
+                            let x = b.load(MemTy::I32, l(frame), off);
+                            for (ci, (cd, clen)) in cases.iter().enumerate() {
+                                let is = b.bin32(BinOp::Eq, l(x), i32c(ci as i32));
+                                b.if_(l(is), |b| {
+                                    w(b, i64c(i64::from(*clen)));
+                                    b.emit(Inst::Copy {
+                                        dst: l(q),
+                                        src: Operand::Data(*cd),
+                                        len: i32c(*clen),
+                                    });
+                                    b.assign(
+                                        q,
+                                        Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(*clen)),
+                                    );
+                                });
+                            }
+                        });
+                        continue;
+                    }
                     let Some(wire) = wire_of(v.ty) else { continue };
                     let set = b.load(MemTy::U8, l(marks), vi as u32);
                     let nd = m.data(v.name.as_bytes().to_vec());
@@ -621,6 +754,23 @@ fn skips() -> Vec<Function> {
         b.if_(l(some), |b| {
             let r = b.call_fn(SKIP, vec![l(p)], &[ValTy::I32])[0];
             b.assign(p, Expr::Op(l(r)));
+        });
+    });
+    // An enum's case (the engine's E2): its name, then its values by name.
+    let variant = is(&mut b, W_VARIANT);
+    b.if_(l(variant), |b| {
+        let cl = read_varint32(b, p);
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(cl)));
+        let n = read_varint32(b, p);
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::LeS, l(n), i32c(0));
+            b.emit(Inst::BrIf(l(done), 1));
+            b.assign(n, Expr::Bin(BinOp::Sub, ValTy::I32, l(n), i32c(1)));
+            let k = read_varint32(b, p);
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(k)));
+            let r = b.call_fn(SKIP, vec![l(p)], &[ValTy::I32])[0];
+            b.assign(p, Expr::Op(l(r)));
+            b.emit(Inst::Br(0));
         });
     });
     let rec = is(&mut b, W_RECORD);

@@ -3064,20 +3064,26 @@ impl Backend {
             .iter()
             .enumerate()
             .filter(|(ci, c)| c.upgrade.is_some() && labels.contains_key(&(*ci, BodyRef::Upgrade)))
-            .map(|(component, sig)| upgrade::Upgrade { component, sig })
+            .map(|(component, sig)| upgrade::Upgrade {
+                component,
+                sig,
+                prelude: input.prelude,
+            })
             .collect();
         if !ups.is_empty() {
             let ustate = m.global(0);
             glue.upgrades(&mut m, ustate, &frames, &ups)?;
         }
-        let upgrade_decls: Vec<(String, u64)> = ups
+        let upgrade_decls: Vec<(String, u64, bool)> = ups
             .iter()
             .flat_map(|u| {
                 let id = upgrade::function_id(input.mod_id, &u.sig.name);
+                // Declared to read `Variant` when it reads an enum [versioning-2].
+                let variants = u.reads_enums();
                 upgrade::upgrade_parts(u.sig)
                     .into_iter()
                     .filter(|p| !p.settings)
-                    .map(move |p| (p.local_id, id))
+                    .map(move |p| (p.local_id, id, variants))
             })
             .collect();
         let mut functions: Vec<decls::FunctionDecl> = ups

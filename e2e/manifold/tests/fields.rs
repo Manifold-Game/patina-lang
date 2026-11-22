@@ -11,6 +11,11 @@
 //!   value on the live copy.
 //! - `an_enum_case_renamed_with_was`: `enum Phase { …, live was playing }`, moved
 //!   last, keeps the live round's phase (O5's `variants_were`).
+//! - `an_enum_case_removed_is_carried_by_the_upgrade` (O5, the engine's E2): `playing`
+//!   removed mid-round, the upgrade reads the case the release saved and sets `live`.
+//! - `a_var_moved_to_another_part_is_carried_by_the_upgrade` (O5, the engine's E1): a
+//!   drill's `presses` moved from its synced part to its server part, carried over by
+//!   an upgrade that reads the part that saved it.
 //! - `a_type_changed_with_an_upgrade`: `time_left` becomes whole seconds, and
 //!   `upgrade(old)` carries the value over (`round(t / 1s)`).
 //! - `fields_and_a_wait_changed_together`: one edit changes the round's fields and
@@ -656,6 +661,105 @@ fn an_enum_case_renamed_with_was() {
     let (ph, left2) = round(&mut server, carrier);
     assert_eq!(ph, LIVE);
     assert!(left - left2 >= 1.0, "it counts down: {left} then {left2}");
+    assert!(
+        problems(&mut server).is_empty(),
+        "{:?}",
+        problems(&mut server)
+    );
+}
+
+/// O5 (versioning-2, the engine's E2): `playing` removed mid-round, with no `was`. The
+/// engine can't carry a saved `playing` by name; the upgrade reads it as the case the
+/// release saved (`old.phase`, the enum as it was) and sets `live`, moved last so only
+/// the upgrade can have put it there.
+#[test]
+fn an_enum_case_removed_is_carried_by_the_upgrade() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Round {
+        mut session,
+        mut server,
+        mut ada,
+        carrier,
+    } = start(tmp.path(), None, |s| s);
+    let before = tasks(&mut server);
+    let (ph, left0) = round(&mut server, carrier);
+    assert_eq!(ph, PLAYING);
+    let saved = edit_koth(&mut session, |s| {
+        s.replace(
+            "enum Phase { waiting, countdown, playing, results }",
+            "enum Phase { waiting, countdown, results, live }",
+        )
+        .replace("            .playing   =>", "            .live      =>")
+        .replace("phase = .playing", "phase = .live")
+        .replace(
+            "    on player_left(player: Player) {",
+            "    upgrade(old) {\n        if let p = old.phase {\n            if p == .playing { phase = .live }\n        }\n    }\n\n    on player_left(player: Player) {",
+        )
+    });
+    assert!(
+        saved.warnings.is_empty(),
+        "applies live: {:?}",
+        saved.warnings
+    );
+    reloaded(&mut server, &mut ada);
+    const LIVE: u64 = 3;
+    let (ph, left) = round(&mut server, carrier);
+    assert_eq!(ph, LIVE, "the upgrade made the saved `playing` `live`");
+    assert!(left == left0 || left == left0 - 1.0, "{left0} then {left}");
+    assert_eq!(tasks(&mut server), before, "the paused round carries on");
+    assert!(
+        problems(&mut server).is_empty(),
+        "{:?}",
+        problems(&mut server)
+    );
+}
+
+/// O5 (versioning-2, the engine's E1): a drill's `presses`, saved in its synced part,
+/// moved to its server part. The engine upgrades the server part with every part the
+/// copy saved, so the upgrade reads `old.presses` from the synced part and sets it.
+#[test]
+fn a_var_moved_to_another_part_is_carried_by_the_upgrade() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(MOD_ID);
+    copy_sources(MOD_ID, &dir);
+    let mut session = Session::open(&dir, &[]);
+    let koth = session.file("king_of_the_hill.pta");
+    session.save("king_of_the_hill.pta", &koth).unwrap();
+    let mut server = boot_server(&dir, tmp.path(), None);
+    server.step(5).unwrap();
+    let (mut ada, body) = join(&mut server, "ada", None);
+    let at = support::position(&mut server, body);
+    let drill = spawn(&mut server, "patina-koth:drill", at);
+    step(&mut server, &mut ada, 2);
+    support::use_entity(&mut server, body, drill);
+    step(&mut server, &mut ada, 4);
+    let public = support::ints(&support::part(&mut server, drill, DRILL_PUBLIC));
+    assert_eq!(public[2], 1, "one press, in the synced part: {public:?}");
+    let src = session.file("drill.pta");
+    let moved = src
+        .replacen("    sync var presses = 0\n", "", 1)
+        .replacen(
+            "    var running: Task? = none\n",
+            "    var running: Task? = none\n    var presses = 0\n\n    upgrade(old) {\n        if let p = old.presses { presses = p }\n    }\n",
+            1,
+        );
+    assert_ne!(moved, src);
+    let saved = session
+        .save("drill.pta", &moved)
+        .unwrap_or_else(|e| panic!("the edit compiles: {e:#?}"));
+    assert!(
+        saved.warnings.is_empty(),
+        "carried by the upgrade, so nothing starts again: {:?}",
+        saved.warnings
+    );
+    reloaded(&mut server, &mut ada);
+    // The server part: `running`, then `presses`.
+    let own = support::ints(&support::part(&mut server, drill, "patina-koth:drill"));
+    assert_eq!(
+        own.get(1),
+        Some(&1),
+        "the press came over from the synced part: {own:?}"
+    );
     assert!(
         problems(&mut server).is_empty(),
         "{:?}",

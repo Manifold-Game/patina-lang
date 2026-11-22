@@ -928,8 +928,10 @@ pub struct DeclInput<'a> {
     pub task_system: Option<&'a str>,
     /// Where the mod's code waits [M4].
     pub wait_sites: &'a [patina_ir::lower::WaitSite],
-    /// Each part with an upgrade, and the function that upgrades it [O5].
-    pub upgrades: &'a [(String, u64)],
+    /// Each part with an upgrade, the function that upgrades it, and whether it
+    /// reads an enum, so reads `ScalarWire::Variant` (the engine's E2) [O5;
+    /// versioning-2].
+    pub upgrades: &'a [(String, u64, bool)],
     /// The functions the engine may call (`CallDecls.functions`): its upgrades and
     /// predicted handlers.
     pub functions: &'a [FunctionDecl],
@@ -1892,11 +1894,17 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ),
                     (
                         "upgrades",
-                        Value::list(input.upgrades.iter().map(|(part, f)| {
-                            Value::record([
+                        Value::list(input.upgrades.iter().map(|(part, f, variants)| {
+                            let mut fields = vec![
                                 ("component", Value::str(part.clone())),
                                 ("function", Value::Uint(*f)),
-                            ])
+                            ];
+                            // `wire: Variants`; left out, the default `Scalars`, so
+                            // an upgrade that reads no enum is declared as before.
+                            if *variants {
+                                fields.push(("wire", Value::unit("Variants")));
+                            }
+                            Value::record(fields)
                         })),
                     ),
                     (

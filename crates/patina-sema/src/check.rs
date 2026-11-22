@@ -15019,7 +15019,7 @@ fn arm_leaves(stmts: &[Stmt]) -> bool {
 /// What an `upgrade` may do [O5]: compute and set this component's vars. It runs
 /// with no world (the engine calls it in `pure` mode), so it can't call functions,
 /// emit, wait, start, fail or touch amounts, and it sets only the vars a saved copy
-/// carries as plain values.
+/// carries as plain values or an enum's case (versioning-2: the engine's E2).
 fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>) {
     fn refuse(diags: &mut Vec<Diagnostic>, range: TextRange, what: &str) {
         diags.push(
@@ -15064,7 +15064,7 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
         refuse(diags, range, what);
         false
     });
-    // Only vars a saved copy carries as plain values can be set.
+    // Only vars a saved copy carries as plain values, or an enum's case, can be set.
     fn sets(list: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>) {
         for s in list {
             match s {
@@ -15084,6 +15084,7 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
                             | Ty::Bool
                             | Ty::Str
                             | Ty::Text
+                            | Ty::Enum(_)
                     );
                     if !plain {
                         diags.push(
@@ -15091,7 +15092,7 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
                                 "P0967",
                                 *range,
                                 format!(
-                                    "an upgrade can't set `{}`: it sets ints, floats, times, angles, bools and text",
+                                    "an upgrade can't set `{}`: it sets ints, floats, times, angles, bools, text and enum cases",
                                     v.name
                                 ),
                             )

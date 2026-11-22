@@ -753,6 +753,23 @@ pub fn check(
                         out.push(d);
                         continue;
                     }
+                    // The engine upgrades a part the save had, reading every part it
+                    // saved (its E1): an upgrade that sets the var carries it over
+                    // [O5; versioning-2]. A part new to the save has no copy to upgrade.
+                    let part_was_saved = before.parts.contains_key(&p.local_id);
+                    if sets(&v.name) && upgrade_runs && part_was_saved {
+                        continue;
+                    }
+                    let help = if !part_was_saved {
+                        "each audience is saved apart (O5): a var that changes who sees it is a new var, and its new part is new to the save, so no copy of it is upgraded".to_string()
+                    } else if sets(&v.name) {
+                        upgrade_help.clone()
+                    } else {
+                        format!(
+                            "each audience is saved apart (O5); to carry it over, add `upgrade(old) {{ if let before = old.{old_name} {{ {} = before }} }}`",
+                            v.name
+                        )
+                    };
                     out.push(
                         Diagnostic::warning(
                             "P0971",
@@ -762,7 +779,7 @@ pub fn check(
                                 v.name
                             ),
                         )
-                        .help("each audience is saved apart (O5): a var that changes who sees it is a new var")
+                        .help(help)
                         .in_file(file),
                     );
                     continue;
