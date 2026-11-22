@@ -20,7 +20,7 @@ data_format = 1
 base-standins = "^0.1"
 # The staff's recharge, its Effects and the two it applies (slowness and swiftness,
 # base-player's): the base library's (ladder-on-base).
-base-logic = "^0.1"
+base-logic = "^0.2"
 base-vitals = "^0.1"
 base-player = "^0.1"
 
