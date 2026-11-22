@@ -8,7 +8,8 @@
 //!
 //! - A file's mod is the nearest folder above it with a `mod.toml`.
 //! - The host bundle: `--engine`, the client's `initializationOptions.engine`,
-//!   `PATINA_MANIFOLD_ENGINE`, or an `engine/` checkout in a folder above the mod.
+//!   `PATINA_MANIFOLD_ENGINE`, or an `engine/` checkout in a folder above the mod, or the
+//!   SDK an installed `patina` carries for the mod's `[package] sdk` (`crate::install`).
 //! - A mod's `--with` folders: those given to `patina lsp` or in
 //!   `initializationOptions.with`, and its folder's siblings whose `mod.toml` id it
 //!   lists under `[deps]` (spec C-L4).
@@ -188,6 +189,14 @@ impl FolderMods {
         root.ancestors()
             .map(|a| a.join("engine"))
             .find(|e| e.join("crates/manifold-contract").is_dir())
+            // An installed patina's own SDK for the mod (`patina::install`).
+            .or_else(|| {
+                let install = crate::install::root()?;
+                let track = self
+                    .text_at(&root.join("mod.toml"))
+                    .and_then(|t| crate::install::package_value(&t, "sdk"));
+                crate::install::sdk(&install, track.as_deref())
+            })
     }
 
     /// The `--with` folders of the mod in `root`: those given, then its siblings
@@ -226,7 +235,7 @@ impl FolderMods {
         let reopen = self.sessions.get(root).is_none_or(|o| o.with != with);
         if reopen {
             let engine = self.engine_for(root).ok_or(
-                "no host bundle: start `patina lsp --engine <Manifold checkout>`, set PATINA_MANIFOLD_ENGINE, or give the client's initializationOptions.engine",
+                "no host bundle: start `patina lsp --engine <Manifold checkout>`, set PATINA_MANIFOLD_ENGINE, give the client's initializationOptions.engine, or install patina with the mod's SDK",
             )?;
             let host = Rc::clone(
                 self.hosts
