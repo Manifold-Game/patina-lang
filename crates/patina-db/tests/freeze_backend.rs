@@ -1932,9 +1932,11 @@ fn what_a_mods_bytes_are() {
     // raises `Freezable.thawed` as the trait's event too, which a mod that offers the
     // trait without depending on the belt hears (the engine's E1): `raise-trait`'s
     // import and the function that calls it with its refusal, 727 bytes, 529 shipped.
+    // Engine bulk-18 (28,774 and 21,229 before; batch Q2): `callers` in each of its four
+    // functions' declarations, as the nova's, one byte each.
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (28_774, 21_229),
+        (28_778, 21_233),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

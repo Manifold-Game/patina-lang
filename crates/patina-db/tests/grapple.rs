@@ -418,9 +418,12 @@ fn the_cost_of_a_motion_in_code() {
     // base-lib-4 (25,715 and 14,629 before, K2c): `pub fn pull` of `extend Motions`
     // is a free function a dependent calls, its entry and declaration, 435 bytes;
     // then the step reads the body's gravity (E1), 38 more.
+    // Engine bulk-18 (26,188 and 15,102 before; batch Q2): a function's declaration
+    // carries `callers` (`internal fn`), none for a `pub fn`: one byte each of its four
+    // declared functions (`pull` of `extend Motions` among them), in the core.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (26_188, 15_102),
+        (26_192, 15_106),
         "the grapple"
     );
     let s1 = sizes(&one.core);
