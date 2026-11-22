@@ -1075,25 +1075,28 @@ fn the_cost_of_a_call_across_mods() {
         r.step(10);
         // Each press: what the caster's handler took (fuel, time), and what the
         // belt's offered functions took of it (calls, fuel, time).
-        let mut took: Vec<(&str, [u64; 5])> = Vec::new();
-        for b in BENCHES {
+        let press = |r: &mut Rig, component: &str| -> [u64; 5] {
             let before = (
                 rows(&mut r.server, NOVA_MOD, "entity_events"),
                 rows(&mut r.server, BELT_MOD, "call patina-belt::Crate."),
             );
-            r.press(&format!("patina-nova:{}", snake(b.component)));
+            r.press(&format!("patina-nova:{}", snake(component)));
             let after = (
                 rows(&mut r.server, NOVA_MOD, "entity_events"),
                 rows(&mut r.server, BELT_MOD, "call patina-belt::Crate."),
             );
-            assert_eq!(after.0.0, before.0.0 + 1, "`{}` ran once", b.component);
-            let row = [
+            assert_eq!(after.0.0, before.0.0 + 1, "`{component}` ran once");
+            [
                 after.0.1 - before.0.1,
                 after.0.2 - before.0.2,
                 after.1.0 - before.1.0,
                 after.1.1 - before.1.1,
                 after.1.2 - before.1.2,
-            ];
+            ]
+        };
+        let mut took: Vec<(&str, [u64; 5])> = Vec::new();
+        for b in BENCHES {
+            let row = press(&mut r, b.component);
             eprintln!(
                 "[{profile}] {CALLS} of `{thing}`, {}: the caster's handler {} fuel, {} us; the belt's functions {} calls, {} fuel, {} us",
                 b.component, row[0], row[1], row[2], row[3], row[4],
@@ -1232,10 +1235,25 @@ fn the_cost_of_a_call_across_mods() {
                         800.0,
                     );
                     gate("a call across mods, in all", fuel, 1500.0);
+                    // The time as [`support::WINDOWS`] windows (ENG-363): the pair
+                    // just measured, and more pairs of the same two presses, close
+                    // together in this rig (the engine's ledger keeps a rolling 600
+                    // ticks); the median is held to the gate.
+                    let mut windows = vec![us];
+                    while windows.len() < support::WINDOWS {
+                        let (a, b) = (press(&mut r, with), press(&mut r, "BenchTraitLoop"));
+                        windows.push((a[1] as f64 - b[1] as f64) / n);
+                    }
+                    let us = support::median_of(&windows);
+                    eprintln!(
+                        "[{profile}] a call across mods, stores: {us:.2} us, the median of its windows {}",
+                        support::spread(&windows, 2)
+                    );
                     if profile == "release" {
                         assert!(
                             us <= 3.0,
-                            "a call across mods at release: {us:.2} us is over 3"
+                            "a call across mods at release: {us:.2} us (the median of its windows {}) is over 3",
+                            support::spread(&windows, 2)
                         );
                     }
                 }
