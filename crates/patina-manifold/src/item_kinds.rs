@@ -332,7 +332,8 @@ pub fn item_defaults(
             if part.settings || part.vars.is_empty() {
                 Ok(Vec::new())
             } else {
-                crate::decls::default_bytes(c, part, prelude, registries, text)
+                // A var part: data-text-keys' `setting_words` reads only a settings part.
+                crate::decls::default_bytes(c, part, prelude, registries, text, false)
             }
         })
         .collect()
