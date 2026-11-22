@@ -101,9 +101,9 @@ pub fn players_on_base(dir: &Path, more: &[&str]) {
         "{} has no [deps] yet",
         dir.display()
     );
-    let mut deps = "[deps]\nbase-player = \"^0.1\"\n".to_string();
-    for pack in more {
-        deps.push_str(&format!("{pack} = \"^0.1\"\n"));
+    let mut deps = "[deps]\n".to_string();
+    for pack in std::iter::once(&"base-player").chain(more) {
+        deps.push_str(&format!("{pack} = \"{}\"\n", base_pack_req(pack)));
     }
     let toml = toml.replacen(
         "data_format = 1\n",
@@ -116,6 +116,23 @@ pub fn players_on_base(dir: &Path, more: &[&str]) {
         dir.display()
     );
     std::fs::write(dir.join("mod.toml"), toml).unwrap();
+}
+
+/// What a pack built on base pack `name` asks of it: the checkout's release, at its
+/// minor (`^0.2` of 0.2.1), so a base release's new minor needs no edit here.
+pub fn base_pack_req(name: &str) -> String {
+    let toml = std::fs::read_to_string(base_checkout().join(name).join("mod.toml"))
+        .unwrap_or_else(|e| panic!("no base pack `{name}`: {e}"));
+    let version = toml
+        .lines()
+        .find_map(|l| {
+            let (key, value) = l.split_once('=')?;
+            (key.trim() == "version").then(|| value.trim().trim_matches('"').to_string())
+        })
+        .unwrap_or_else(|| panic!("base pack `{name}` names no version"));
+    let mut parts = version.split('.');
+    let (major, minor) = (parts.next().unwrap(), parts.next().unwrap_or("0"));
+    format!("^{major}.{minor}")
 }
 
 /// What a test mod on the base library is built with and loaded beside: the
