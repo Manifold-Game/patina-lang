@@ -2083,6 +2083,32 @@ impl Backend {
             let f = glue.item_trait_thunk(&mut m, input.prelude, t, method, method_id)?;
             m.functions.push(f);
         }
+        // The trait functions the mod's code calls on a dependent's struct its data
+        // holds, through `calls.call-struct` [K5; E19]: declared with the others, so
+        // the host stages what the struct's offer reads and writes. Undeclared, a
+        // dependent's acting function (a game's `QuestReward.give`) ran with none of
+        // its writes staged, and changed nothing. Kept apart until the declarations:
+        // they need no trait host call.
+        let mut struct_calls: Vec<u64> = Vec::new();
+        for tm in calling::called_with_prefix(&m, patina_ir::DATA_CALL_STRUCT) {
+            let found = tm.split_once('.').and_then(|(t, k)| {
+                let t = t.parse::<u16>().ok()?;
+                let tr = input.prelude.traits.get(t as usize)?;
+                let tf = tr.fns.get(k.parse::<usize>().ok()?)?;
+                Some((t, &tr.name, &tf.name))
+            });
+            let Some((t, tname, fname)) = found else {
+                return Err(format!(
+                    "a body calls `{}{tm}`, which is no trait's function",
+                    patina_ir::DATA_CALL_STRUCT
+                ));
+            };
+            struct_calls.push(offers::method_id(
+                offers::owner(input.prelude, t),
+                tname,
+                fname,
+            ));
+        }
         method_calls.sort_unstable();
         method_calls.dedup();
         // A trait other mods can name that the mod offers nowhere itself is
@@ -2135,6 +2161,10 @@ impl Backend {
             .map(|name| (name.clone(), search_of(name)))
             .collect();
         let finds_near = searches.iter().any(|(_, s)| *s != calling::Near::No);
+        let mut declared_methods = method_calls.clone();
+        declared_methods.extend(struct_calls);
+        declared_methods.sort_unstable();
+        declared_methods.dedup();
         if !method_calls.is_empty() {
             // A wide thing is called by its lasting form, never by a found handle.
             let f = glue.trait_host_call_fn(&mut m, finds_near && !wide, false)?;
@@ -4496,7 +4526,7 @@ impl Backend {
                 functions: &functions,
                 offers: &offer_decls,
                 traits: &trait_decls,
-                method_calls: &method_calls,
+                method_calls: &declared_methods,
                 function_calls: &function_calls,
                 predicted: &pred_decls,
                 replicated_settings: &replicated,

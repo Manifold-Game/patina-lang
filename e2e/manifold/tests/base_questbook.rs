@@ -53,13 +53,26 @@ fn moment_keys(bytes: &[u8], at: &mut usize) -> Vec<String> {
 /// `QuestProgress`'s owner part: `open: [string: int]`, `counts: [string: TaskTally]`,
 /// `done: [string: Moment]`.
 fn book(bytes: &[u8]) -> (Vec<String>, Vec<(String, i64)>, Vec<String>) {
-    let (open, counts, done, _) = whole_book(bytes);
+    let Book {
+        open, counts, done, ..
+    } = whole_book(bytes);
     (open, counts, done)
+}
+
+/// A book read whole: its open quests, its task counts (sorted by key), its done quests,
+/// who may claim them (`<quest>/<player id>`) and who has claimed.
+#[derive(Debug)]
+struct Book {
+    open: Vec<String>,
+    counts: Vec<(String, i64)>,
+    done: Vec<String>,
+    eligible: Vec<String>,
+    claimed: Vec<String>,
 }
 
 /// [`book`], and then who has claimed (`claimed: [string: Moment]`, keyed
 /// `<quest>/<player id>`), after `eligible`.
-fn whole_book(bytes: &[u8]) -> (Vec<String>, Vec<(String, i64)>, Vec<String>, Vec<String>) {
+fn whole_book(bytes: &[u8]) -> Book {
     let mut at = 0;
     let open = moment_keys(bytes, &mut at);
     let mut counts: Vec<(String, i64)> = (0..varint(bytes, &mut at))
@@ -72,9 +85,15 @@ fn whole_book(bytes: &[u8]) -> (Vec<String>, Vec<(String, i64)>, Vec<String>, Ve
         .collect();
     counts.sort();
     let done = moment_keys(bytes, &mut at);
-    let _eligible = moment_keys(bytes, &mut at);
+    let eligible = moment_keys(bytes, &mut at);
     let claimed = moment_keys(bytes, &mut at);
-    (open, counts, done, claimed)
+    Book {
+        open,
+        counts,
+        done,
+        eligible,
+        claimed,
+    }
 }
 
 /// A game on base's questbook, booted with ada in it.
@@ -206,18 +225,26 @@ fn boot(name: &str, chapter: &str, script: &str, parts: &[&str]) -> Rig {
 }
 
 impl Rig {
-    /// The book on ada's body.
-    fn book(&mut self) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
-        let (open, counts, done, claimed) = whole_book(&support::part(
-            &mut self.server,
-            self.body,
-            "base:quest_progress--owner",
-        ));
+    /// The book on ada's body: its open quests, its counts as `<task>=<n>` and its done
+    /// quests.
+    fn book(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let Book {
+            open, counts, done, ..
+        } = self.whole();
         let counts = counts
             .into_iter()
             .map(|(k, n)| format!("{k}={n}"))
             .collect();
-        (open, counts, done, claimed)
+        (open, counts, done)
+    }
+
+    /// The book on ada's body, read whole.
+    fn whole(&mut self) -> Book {
+        whole_book(&support::part(
+            &mut self.server,
+            self.body,
+            "base:quest_progress--owner",
+        ))
     }
 
     /// A caller beside ada, which her uses tell her realm through.
@@ -428,7 +455,7 @@ component Caller {{
     let twice = r.book();
     let before = support::first_int(&mut r.server, r.body, &won);
     r.claim(&quest);
-    let claimed = r.book();
+    let claimed = r.whole();
     let after = support::first_int(&mut r.server, r.body, &won);
     r.claim(&quest);
     let again = support::first_int(&mut r.server, r.body, &won);
@@ -439,29 +466,34 @@ component Caller {{
         "the quest opened when ada arrived: {opened:?}; {problems:#?}"
     );
     assert_eq!(
-        (once.0.clone(), once.1.clone(), once.2.clone()),
+        once,
         (
             vec![quest.clone()],
-            vec![format!("{quest}/one=1"), format!("{quest}/hunt=1")],
+            vec![format!("{quest}/hunt=1"), format!("{quest}/one=1")],
             vec![]
         ),
         "one hunt of two (the game's task, counted by base's code) and the kill (base's, \
-         after it in the list): {problems:#?}"
+         after it in the list; the counts are sorted by key): {problems:#?}"
     );
     assert_eq!(
-        (twice.0, twice.1, twice.2),
+        twice,
         (vec![], vec![], vec![quest.clone()]),
         "the second kill completes the quest: {problems:#?}"
     );
     assert_eq!(before, 0, "no medal before the claim");
     assert_eq!(
-        after, 3,
-        "the claim gives the game's reward, its field read from the chapter: {problems:#?}"
+        claimed.claimed.len(),
+        1,
+        "the book records ada's claim: {claimed:?}; {problems:#?}"
     );
     assert_eq!(
-        claimed.3.len(),
-        1,
-        "the book records ada's claim: {claimed:?}"
+        claimed.claimed, claimed.eligible,
+        "the claim is the one ada was eligible for"
+    );
+    assert_eq!(
+        after, 3,
+        "the claim gives the game's reward, its field read from the chapter: {claimed:?}; \
+         {problems:#?}"
     );
     assert_eq!(again, 3, "a second claim gives nothing");
     assert!(problems.is_empty(), "no problem: {problems:#?}");
@@ -538,12 +570,22 @@ component Caller {{
     }
     let problems = support::notices(&mut server);
     let screen = screen.unwrap_or_else(|| panic!("the questbook opened for ada: {problems:#?}"));
-    let (_, _, done, _) = whole_book(&support::part(
+    // The screen can reach ada before the realm has heard the kill: give the book the
+    // ticks the other tests give a use.
+    run(&mut server, &mut ada, 4);
+    let book = whole_book(&support::part(
         &mut server,
         body,
         "base:quest_progress--owner",
     ));
-    assert_eq!(done, vec![quest.clone()], "the kill completed the quest");
+    let problems = support::notices(&mut server);
+    assert_eq!(
+        book.done,
+        vec![quest.clone()],
+        "the kill completed the quest (open {:?}, counts {:?}): {problems:#?}",
+        book.open,
+        book.counts
+    );
     let before = support::first_int(&mut server, body, &won);
     // Claim, as the screen's button sends it: the quest's id, read from its row.
     manifold_client_state::screens::send_request(
@@ -560,11 +602,17 @@ component Caller {{
     );
     run(&mut server, &mut ada, 10);
     let after = support::first_int(&mut server, body, &won);
+    let claimed = whole_book(&support::part(
+        &mut server,
+        body,
+        "base:quest_progress--owner",
+    ));
     let problems = support::notices(&mut server);
     assert_eq!(before, 0, "no medal before the claim");
     assert_eq!(
         after, 2,
-        "the screen's claim reached the realm's questbook, which gave the reward: {problems:#?}"
+        "the screen's claim reached the realm's questbook, which gave the reward: \
+         {claimed:?}; {problems:#?}"
     );
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();

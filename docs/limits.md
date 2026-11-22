@@ -818,8 +818,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   library's code calls a dependent's struct its data holds. Either way the engine writes
   a struct not of the kind's schema keyed `<its namespace>::<Name>`, its fields after
   their length (E19, `data_delimited`), and a call through it goes to that struct's mod
-  through `calls.call-struct`. A library offers its `pub` structs for its own `pub`
-  trait when its own kinds take that trait. Not built:
+  through `calls.call-struct`. Each system of the calling mod declares the trait
+  function, so the engine stages what every offer of it reads and writes: a game's
+  reward given by base's questbook changes the game's own components. A library offers
+  its `pub` structs for its own `pub` trait when its own kinds take that trait. Not
+  built:
   - a third mod's struct (one dependency's struct offering another's trait) in the mod's
     own kind: the engine looks in the mod's schema and the trait's mod's (P0614 names
     both);
