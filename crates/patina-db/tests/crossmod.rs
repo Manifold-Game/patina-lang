@@ -529,13 +529,13 @@ fn s6_a_loop_of_trait_calls_is_one_call_each() {
     let s = belts(
         &backend,
         "pub trait Counted {
-    fn tick(by: int)
+    fn tick(by: int) acts
 }
 
 pub component Roster: Counted {
     var n = 0
 
-    fn tick(by: int) {
+    fn tick(by: int) acts {
         n += by
     }
 }
@@ -547,7 +547,7 @@ pub component Roster: Counted {
             "component Caller: Counted {
     var total = 0
 
-    fn tick(by: int) {
+    fn tick(by: int) acts {
         total += by
     }
 

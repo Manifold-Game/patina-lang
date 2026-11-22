@@ -405,13 +405,13 @@ fn things_cross_a_call() {
         HEATER,
         "",
         "pub trait Warm {
-    fn warm(by: int)
+    fn warm(by: int) acts
 }
 
 pub component Stove: Warm {
     sync var heat = 0
 
-    fn warm(by: int) {
+    fn warm(by: int) acts {
         heat += by
     }
 }
@@ -448,7 +448,7 @@ pub component Hub {
         "component Coal: Warm {
     sync var heat = 0
 
-    fn warm(by: int) {
+    fn warm(by: int) acts {
         heat += by
     }
 }
@@ -580,13 +580,13 @@ fn a_loop_of_trait_calls_is_one_call_each() {
         HEATER,
         "",
         "pub trait Warm {
-    fn warm(by: int)
+    fn warm(by: int) acts
 }
 
 pub component Stove: Warm {
     sync var heat = 0
 
-    fn warm(by: int) {
+    fn warm(by: int) acts {
         heat += by
     }
 }
@@ -600,7 +600,7 @@ pub component Stove: Warm {
         "component Coal: Warm {
     sync var heat = 0
 
-    fn warm(by: int) {
+    fn warm(by: int) acts {
         heat += by
     }
 }
@@ -614,7 +614,7 @@ pub component Stove: Warm {
         "component Ember: Warm {
     sync var heat = 0
 
-    fn warm(by: int) {
+    fn warm(by: int) acts {
         heat += by
     }
 
