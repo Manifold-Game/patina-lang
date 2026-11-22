@@ -969,7 +969,10 @@ fn realm(h: &mut Scripted, backend: &patina_manifold::Backend, raised: Raised) {
 fn a_report_is_raised_on_the_realms_carrier() {
     let Some(backend) = backend() else { return };
     let mut db = Db::new(Arc::clone(&backend));
-    db.set_assets(assets());
+    // The key it reports by: a tag of the mod's own (Q11).
+    let mut a = assets();
+    a.add("tag", "game:tag/visits");
+    db.set_assets(a);
     // base-quests' stream and its `Happened`, in the mod.
     db.set_file(
         "scripts/happenings.pta",
@@ -979,7 +982,7 @@ fn a_report_is_raised_on_the_realms_carrier() {
         "scripts/reporter.pta",
         "component Reporter {
     on use(user: Player) {
-        user.realm.Happenings.report(user, key: \"visits\", amount: 2)
+        user.realm.Happenings.report(user, key: @game:tag/visits, amount: 2)
     }
 }
 "
@@ -1002,7 +1005,7 @@ fn a_report_is_raised_on_the_realms_carrier() {
     run.dispatch("Reporter", "use", (2, 20), (ANNE.body, ANNE.body_id))
         .unwrap();
     // On the carrier, by its lasting id, as `<component>.<event>` (the raising
-    // mod's own): Anne, then `.reported("visits")`, its amount, 2, summed apart.
+    // mod's own): Anne, then `.reported(@game:tag/visits)`, its amount, 2, summed apart.
     let values = Bytes::default()
         .uint(ANNE.peer)
         .uint(ANNE.high)
@@ -1010,7 +1013,7 @@ fn a_report_is_raised_on_the_realms_carrier() {
         .uint(ANNE.body)
         .uint(ANNE.body_id)
         .uint(2)
-        .text("visits")
+        .text("game:tag/visits")
         .done();
     assert_eq!(
         raised.borrow().as_slice(),
