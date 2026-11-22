@@ -460,10 +460,11 @@ fn players_picking_up() {
         let (mut runs, mut fuel, mut wall, mut drops) = (0u64, 0u64, 0u64, 0u64);
         let started = std::time::Instant::now();
         // The ledger keeps its last `w` ticks: read every `w`, the window's chunks
-        // follow one another. No drop in the last ticks, so every run is in it.
+        // follow one another. No drop in the last 30 ticks, so every run is in it: base-items
+        // holds a death's drop 20 ticks before anyone may pick it up.
         assert_eq!(WINDOW % w, 0, "the window is whole chunks of the ledger's");
         for t in 0..WINDOW {
-            if t + 10 < WINDOW {
+            if t + 30 < WINDOW {
                 for (i, a) in at.iter().enumerate() {
                     if (i as u32 * EVERY / n as u32) == t % EVERY {
                         s.drop_items(SEEDS, 1, a.to_array()).unwrap();

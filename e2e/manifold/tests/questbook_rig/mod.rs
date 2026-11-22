@@ -134,11 +134,14 @@ pub const REPORTER_REALM: &str = r#"ScopeComponents(
 /// How the rig is put together.
 #[derive(Clone, Copy, Default)]
 pub struct Setup {
-    /// The players' bodies carry no purse: every `CoinReward` fails.
-    pub no_purse: bool,
+    /// The chores' rewards end with one of the rig's own kind, [`REFUSED`], whose
+    /// giving fails the run: the claim it is part of is undone. (A body without a purse
+    /// can't be it: the questbook checks `to.CoinPurse` against the body, which
+    /// carries one; nor can zero coins, a mint Patina makes without the engine.)
+    pub refused: bool,
     /// The harvest's first goal, in place of the example's 16.
     pub first_goal: Option<u32>,
-    /// A chapter of its own (`data/quests/load.ron`) in place of the example's and
+    /// A chapter of its own (`data/chapters/load.ron`) in place of the example's and
     /// the errands: the load test's.
     pub chapter: Option<&'static str>,
 }
@@ -163,8 +166,25 @@ pub struct Dirs {
     pub reporter: PathBuf,
 }
 
+/// Where the example's chapters go in the questbook's mod: `data/quests/` is base-quests'
+/// (its own copy of this questbook, base-lib-4, declares `Chapter in "quests/"`, and a
+/// data folder has one owner), so the example's are moved beside it.
+pub const CHAPTERS: &str = "data/chapters";
+
+/// A reward kind of the rig's own (`Setup::refused`), added the way a mod adds one:
+/// its giving writes a place outside an empty list, which fails the run.
+pub const REFUSED: &str = r#"pub struct Refused: QuestReward {
+    at: int = 0
+
+    fn give(to: Player, choice: int?) acts {
+        var none: [int] = []
+        none[at] = 1
+    }
+}
+"#;
+
 /// The questbook's mod: the test mod's folder, the example's scripts, and its
-/// chapter under `data/quests/` (its first goal changed when `first_goal` says).
+/// chapter under [`CHAPTERS`] (its first goal changed when `first_goal` says).
 pub fn write_quests(dir: &Path, setup: Setup) {
     support::copy_sources("patina-quests", dir);
     let example = support::repo().join("examples/scripts/11-questbook");
@@ -174,6 +194,20 @@ pub fn write_quests(dir: &Path, setup: Setup) {
             std::fs::copy(&p, dir.join("scripts").join(e.file_name())).unwrap();
         }
     }
+    let quests = dir.join("scripts/quests.pta");
+    let script = std::fs::read_to_string(&quests).unwrap();
+    let declared = "pub data Chapter in \"quests/\"";
+    assert!(script.contains(declared), "{script}");
+    std::fs::write(
+        &quests,
+        script.replace(declared, "pub data Chapter in \"chapters/\""),
+    )
+    .unwrap();
+    // A restart writes the mod again over the one it ran.
+    if dir.join(CHAPTERS).exists() {
+        std::fs::remove_dir_all(dir.join(CHAPTERS)).unwrap();
+    }
+    std::fs::rename(dir.join("data/quests"), dir.join(CHAPTERS)).unwrap();
     let mut chapter = std::fs::read_to_string(example.join("harvest.quest.ron")).unwrap();
     if let Some(goal) = setup.first_goal {
         chapter = chapter.replace(
@@ -181,12 +215,22 @@ pub fn write_quests(dir: &Path, setup: Setup) {
             &format!("Collect(item: \"base:wheat_seeds\", count: {goal})"),
         );
     }
+    let errands = dir.join(CHAPTERS).join("errands.ron");
+    if setup.refused {
+        write(dir, "scripts/refused.pta", REFUSED);
+        let own = std::fs::read_to_string(&errands).unwrap();
+        let coins = "(id: \"coins\", kind: CoinReward(amount: 5))]";
+        assert!(own.contains(coins), "{own}");
+        let refused = "(id: \"coins\", kind: CoinReward(amount: 5)),\n                   \
+                       (id: \"refused\", kind: Refused(at: 0))]";
+        std::fs::write(&errands, own.replace(coins, refused)).unwrap();
+    }
     match setup.chapter {
         Some(own) => {
-            std::fs::remove_file(dir.join("data/quests/errands.ron")).unwrap();
-            write(dir, "data/quests/load.ron", own);
+            std::fs::remove_file(&errands).unwrap();
+            write(dir, &format!("{CHAPTERS}/load.ron"), own);
         }
-        None => write(dir, "data/quests/harvest.ron", &chapter),
+        None => write(dir, &format!("{CHAPTERS}/harvest.ron"), &chapter),
     }
 }
 
@@ -214,19 +258,18 @@ pub fn write_all(root: &Path, setup: Setup) -> Dirs {
     write(&dirs.frost, "data/stats/health.ron", FROST_STATS);
     write(&dirs.frost, "data/archetypes/ice_golem.ron", GOLEM);
     // The body carries base-quests' stream, the questbook's progress, base-items'
-    // purse (unless `no_purse`), a pouch and a collector.
-    let mut body = vec![
+    // purse, a pouch and a collector.
+    let body = [
         "base:happenings",
         "game:quest_progress",
         "game:quest_progress--owner",
-    ];
-    if !setup.no_purse {
-        body.extend(["base:coin_purse", "base:coin_purse--owner"]);
-    }
-    body.extend([
+        "base:coin_purse",
+        "base:coin_purse--owner",
         "\"manifold-item:container\": (layout: \"patina-e2e-quests:pouch\")",
-        "\"manifold-item:collector\": (radius: Const(300))",
-    ]);
+        // 5 m: a drop comes to rest on the floor's top, about 3 m above where a body
+        // spawns in it (the others stand 30 m and more away).
+        "\"manifold-item:collector\": (radius: Const(500))",
+    ];
     player_pack(&dirs.pack, PACK, &body, true);
     // Its body replaces base-player's designation of the player (base-quests needs
     // base-player), so it builds on it, and on the packs whose keys it names (its
