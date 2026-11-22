@@ -1027,7 +1027,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   edit reloads in the browser's copy between its ticks, its client and predicted code
   alike: the next frame draws the edit, the next press predicts it.
 - A rope drawn the moment a browser's model of the body is not posed yet (just after
-  it joins) starts at the body's feet, for those first frames.
+  it joins, before the page's model catalog arrives) draws nothing at its socket end
+  until the model is posed, as on a native player (engine D27).
 
 ## Real time and players kept
 
