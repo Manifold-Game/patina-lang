@@ -942,13 +942,13 @@ fn g_a_glue_mod_names_a_dependencys_pub_component_and_writes_the_trait() {
 const MILLS: &str = "pub enum Jam { stuck(at: int) }
 
 pub trait Machine {
-    fn run(speed: int) -> int fails Jam
+    fn run(speed: int) -> int fails Jam acts
 }
 
 pub component Mill: Machine {
     var turns = 0
 
-    fn run(speed: int) -> int fails Jam {
+    fn run(speed: int) -> int fails Jam acts {
         if turns + speed > 10 {
             fail .stuck(turns)
         }
