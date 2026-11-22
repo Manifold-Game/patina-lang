@@ -7157,11 +7157,14 @@ impl Cx<'_> {
         }
     }
 
-    /// For a call made as a statement on a local that holds what `world.spawn` gave:
-    /// `if foe.pending { start <the held function>(foe, …) } else { the call }`. The
-    /// held function is one [`crate::items::held_calls`] made for this component and
-    /// this callee; with none, the call is made as it stands, and fails if the
-    /// entity is still to come.
+    /// For a call made as a statement on an entity a local or a var holds (the spawn
+    /// in this body, a parameter, a var: wherever it came from):
+    /// `if foe.pending { start <the held function>(foe, …) } else { the call }`, so a
+    /// call on an entity spawned in this run is made when it exists [rung 9 §2.6;
+    /// patina-1.0.md 167]. The held function is one [`crate::items::held_calls`] made
+    /// for this component and this callee; with none, the call is made as it stands,
+    /// and fails if the entity is still to come. A local or a var is read again at no
+    /// cost, so the entity is worked out once more for the call.
     fn held_call(&self, e: &Expr) -> Option<Stmt> {
         use crate::items::Held;
         // The entity the call is on, what of it, and the call's own values.
@@ -7209,21 +7212,14 @@ impl Cx<'_> {
             }
             _ => return None,
         };
-        let ExprKind::Local(id) = on.kind else {
-            return None;
-        };
-        let spawned = matches!(
-            self.inits.get(id.0 as usize),
-            Some(Some(Expr { kind: ExprKind::HostCall { binding, .. }, .. })) if self.is_spawn(*binding)
-        );
-        if !spawned {
+        if on.ty != Ty::Entity || !matches!(on.kind, ExprKind::Local(_) | ExprKind::Var(_)) {
             return None;
         }
         let (fi, f) = self.component.func(&held.name())?;
         let pending = self.cx.prelude.member(Ty::Entity, "pending")?;
         let range = e.range;
         let entity = Expr {
-            kind: ExprKind::Local(id),
+            kind: on.kind.clone(),
             ty: Ty::Entity,
             range,
         };

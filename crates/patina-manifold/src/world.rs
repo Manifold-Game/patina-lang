@@ -59,7 +59,7 @@ pub const SPAWN_OWNED: &str = "patina.host.spawn.owned";
 
 /// What is said of anything asked of an entity that a run has just spawned, other
 /// than a call the compiler could hold until it exists.
-pub const PENDING: &str = "the entity was spawned in this run and exists from the next tick: call this in the function that spawned it, where it is held until then, or after a `wait`";
+pub const PENDING: &str = "the entity was spawned in this run and exists from the next tick: only a call that gives nothing is held until then; ask this after a `wait`";
 
 /// `(site, low, high, subject) -> value`: a whole number from `low` to `high`, both
 /// in, drawn from the world's seed for the run's subject at `site`, and the run's

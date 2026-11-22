@@ -434,9 +434,9 @@ not listed here is still open.
   gives nothing. A failed run spawns nothing.
 - A call that gives nothing, on an entity spawned in this run, is made when the entity
   exists (the next tick), in the order written; anything that needs an answer from it
-  fails the run at that line. That only calls written in the function that spawned the
-  entity are held is this compiler's limit, not the language's, and its error says what
-  to do. An entity spawned this tick and put in a `var` reads back in that tick as still
+  fails the run at that line, wherever the call is written: in the function that spawned
+  the entity, or in one it reached by a parameter or a `var` (built since
+  m3-waiting-calls; before, only the spawning function's calls were held). An entity spawned this tick and put in a `var` reads back in that tick as still
   to come and, if it never came to be, later as `none` [decided under the owner's delegation, 2026-11-14].
 - `Entity with Enemy` also has everything Enemy needs, including what those components need.
   Outsiders use the component's name (`foe.Health`); the names a component gives its

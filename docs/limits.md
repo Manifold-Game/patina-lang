@@ -182,9 +182,10 @@ Limits are for each mod, each tick:
 ## Spawning
 
 - **A new entity exists from the next tick.** A call on it that gives nothing
-  (`foe.PathFollower.follow(road)`) is held and made then, when it is written in the
-  function that spawned it. Anywhere else, and for anything that needs an answer, the
-  run fails: "`foe` was spawned in this run and exists from the next tick."
+  (`foe.PathFollower.follow(road)`) is held and made then, in the function that spawned
+  it or in one it was handed to by a parameter or a `var`. For anything that needs an
+  answer, and for a call on an entity a function gave back, the run fails: "the entity
+  was spawned in this run and exists from the next tick."
 - A mod may have 512 things of its own making alive, and make 64 in a tick, unless its
   `mod.toml` asks for more (`entity.live.max`, `entity.spawns-per-tick.max`).
 - `world.spawn(kind, at: place, owner: player)` makes the new entity that player's
