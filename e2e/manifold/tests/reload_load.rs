@@ -56,7 +56,16 @@ const POLL_US: u64 = 500_000;
 /// main 17,070 and 17,270; the head 18,179 and 18,146; the head with main's questbook
 /// 17,075 and 17,518 µs. The machine's drift since the measure (main ~3% higher than it
 /// read in batches M-O) stays inside the old headroom.
-const BUILD_US: u64 = 16_747;
+/// The build re-set in batch U (2026-11-22, the orchestrator's call; release, pinned, the
+/// lease alone, no CI; engine bulk-20 `8fa0dbff2c` + `cdb6e0502a`): 22,773, 22,911 and
+/// 22,869 µs, the highest taken. The questbook now builds on the base library (rung 18's
+/// ladder-on-base 2), and each part was profiled by phase (rung 18's report). A save
+/// checked every dependency again, nested, and read every base pack's folder again: 46 ms
+/// of 68, fixed (a dependency's surface and another mod's folder are kept while the disk
+/// shows all they read as it was). What remains over 16,747 is by design: the build itself
+/// is as it was (16.5 ms), and a save looks at the base packs' files for a change (5.7 ms:
+/// their folders listed, their files stamped, each once), so a dependency's edit is seen.
+const BUILD_US: u64 = 22_911;
 const RELOAD_US: u64 = 49_125;
 
 fn profile() -> &'static str {
