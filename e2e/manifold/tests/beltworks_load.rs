@@ -34,8 +34,14 @@ const BELTWORKS: &str = "beltworks";
 /// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
 /// lower of its pin and that run's measure, so no gate rose (the compiler's
 /// optimiser, integer checks, map index and inlining).
+/// Re-set for ladder-on-base (2026-11-22, the orchestrator's call): the press with one
+/// conveyor calls base-logic's `Cooldown` twice (`ready_for`, `start_for`), each a call
+/// through the host, about 283 fuel at the caller. The nova keeps the write-back of
+/// its frames around them, since it offers `Freezable`, base-logic's own trait, which
+/// base-logic's code could call back (`specs/cross-mod-call-overhead.md`, candidate 1).
+/// Measured on compiler `94cbc9b`, base rebuilt by it (1,554 before).
 const MEASURED: [(&str, u64); 4] = [
-    ("the nova's press, 1 conveyor", 1_554),
+    ("the nova's press, 1 conveyor", 2_120),
     ("the nova's press, 50 conveyors", 16_548),
     ("a conveyor's freeze", 4_162),
     ("a thaw resuming", 442),

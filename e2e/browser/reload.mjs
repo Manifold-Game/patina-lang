@@ -25,7 +25,7 @@
 // and here). Each save prints `RELOAD {json}`; the run ends `reload: PASS` and exit 0,
 // or the first failure and exit 1.
 
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -54,14 +54,7 @@ function fail(what, evidence) {
 
 const mods = [
   join(BUILT, 'test-world.mod'),
-  // Not the host game canary-station: the grapple builds on base-player, which binds the
-  // engine's movement role as canary-station does, and the engine refuses one role bound
-  // twice. base-player is this session's game (ladder-on-base).
-  // The base packs the grapple builds on, as the test staged them (ladder-on-base).
-  ...readdirSync(stage)
-    .filter((f) => f.startsWith('base-') && f.endsWith('.mod') && f !== 'base-standins.mod')
-    .sort()
-    .map((f) => join(stage, f)),
+  join(BUILT, 'canary-station.mod'),
   join(stage, 'base-standins.mod'),
   join(stage, 'patina-e2e-browser.mod'),
 ];

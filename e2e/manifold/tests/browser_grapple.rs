@@ -28,7 +28,7 @@ mod publish_support;
 mod support;
 
 use browser_support::{PACK, body_pack, pack_data, web_engine};
-use publish_support::{EXAMPLES, publish, standins};
+use publish_support::standins;
 use support::repo;
 
 #[test]
@@ -38,22 +38,12 @@ fn the_grapple_and_its_rope_run_in_the_browser() {
     let tmp = tempfile::tempdir().unwrap();
     let stage = tmp.path().join("stage");
     std::fs::create_dir_all(&stage).unwrap();
-    let grapple = EXAMPLES.iter().find(|e| e.id == "patina-grapple").unwrap();
-    let (_, published, _) = publish(tmp.path(), grapple);
+    // Base-free, as the browser harness can host it (`publish_support::grapple_alone`).
+    let (_, published, _) = publish_support::publish_grapple_alone(tmp.path());
     std::fs::copy(&published.path, stage.join("patina-grapple.mod")).unwrap();
     pack_data(
         &standins().join("mod.toml"),
         &stage.join("base-standins.mod"),
-    );
-    // The base packs the grapple builds on, as a game installs them (ladder-on-base).
-    publish_support::stage_base_packs(
-        tmp.path(),
-        publish_support::EXAMPLES
-            .iter()
-            .find(|e| e.id == "patina-grapple")
-            .unwrap()
-            .base,
-        &stage,
     );
     let body = tmp.path().join(PACK);
     body_pack(&body);
