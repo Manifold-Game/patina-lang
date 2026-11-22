@@ -124,6 +124,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         waiting_loops: Vec::new(),
         timer: false,
         broken: false,
+        catch_up: false,
         pending: Vec::new(),
         closure: None,
         unwrapping: Vec::new(),
@@ -172,6 +173,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             let sig = &comp.handlers[i];
             c.predicted = sig.predicted.is_some();
             c.broken = comp.is_block() && sig.event == "broken";
+            c.catch_up = sig.event == "catch_up";
             (
                 &sig.params,
                 h.body(),
@@ -212,6 +214,9 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             let sig = &comp.fns[i];
             c.kind = BodyKind::Fn;
             c.handler_fn = true;
+            c.catch_up = sig
+                .of_handler
+                .is_some_and(|hi| comp.handlers[hi].event == "catch_up");
             (
                 &sig.params,
                 h.body(),
@@ -498,6 +503,9 @@ struct Cx<'a> {
     /// block's properties are read as they were and can't be written [B3;
     /// blocks-1].
     broken: bool,
+    /// The body is an `on catch_up`'s: it runs once, before anyone sees what came
+    /// back, so it can't wait [B5, dec:1342].
+    catch_up: bool,
     /// Statements the one being checked needs before it (a range's ends, worked out
     /// once before its loop): the block puts them first.
     pending: Vec<Stmt>,
@@ -13497,6 +13505,17 @@ impl Cx<'_> {
                     self.waiting_loops.push(looped);
                 }
             }
+        }
+        if self.catch_up && (self.kind == BodyKind::Handler || self.handler_fn) {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0885",
+                    at,
+                    format!("{what}, and `on catch_up` can't wait: it runs once, as what was away comes back"),
+                )
+                .help("change the state at once, from `missed` and `away`; to do something over time, `start` a function that waits")
+            }));
+            return;
         }
         if let Holder::Struct(_) | Holder::Extend(_) = self.component.holder {
             // A paused call belongs to a component on an entity; a struct's or an

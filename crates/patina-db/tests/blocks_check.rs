@@ -702,3 +702,45 @@ fn a_block_hears_its_placement_break_and_neighbours() {
     let e = d.iter().find(|d| d.code == "P0501").expect("P0501");
     assert_eq!(e.help.as_deref(), Some("did you mean `neighbour_changed`?"));
 }
+
+/// catchup-countdown: a component's `on catch_up` [B5] is checked as a block's: its
+/// `missed` counts the component's one timer (P0459 with none or two), and it can't
+/// wait (P0885), directly or through a function that waits. With one timer it builds.
+#[test]
+fn a_components_catch_up_counts_one_timer_and_doesnt_wait() {
+    let hive = |body: &str| {
+        let src = format!("component Hive {{\n    var honey = 0\n{body}\n}}\n");
+        let d = diagnostics(&[("hive.pta", &src)], &[]);
+        errors(&d)
+    };
+    let timer = "    on every 1s {\n        honey += 1\n    }\n";
+    let catch_up = "    on catch_up(missed: int, away: time) {\n        honey += missed\n    }\n";
+    assert_eq!(hive(&format!("{timer}{catch_up}")), Vec::new());
+    let e = hive(catch_up);
+    assert_eq!(
+        e,
+        [(
+            "P0459",
+            "`Hive` has no `on every`, so `missed` would always be 0".to_string()
+        )]
+    );
+    let e = hive(&format!(
+        "{timer}    on every 2s {{\n        honey += 2\n    }}\n{catch_up}"
+    ));
+    assert_eq!(e.len(), 1, "{e:#?}");
+    assert!(e[0].1.starts_with("`Hive` has 2 timers"), "{e:#?}");
+    for waits in [
+        "    on catch_up(missed: int, away: time) {\n        wait 1s\n        honey += missed\n    }\n",
+        "    fn later() {\n        wait 1s\n    }\n    on catch_up(missed: int, away: time) {\n        later()\n    }\n",
+    ] {
+        let e = hive(&format!("{timer}{waits}"));
+        assert!(
+            e.iter()
+                .any(|(c, m)| *c == "P0885" && m.contains("`on catch_up` can't wait")),
+            "{waits}\n{e:#?}"
+        );
+    }
+    // A function it starts may wait: it runs on its own, after the catch-up.
+    let starts = "    var running: Task? = none\n    fn later() {\n        wait 1s\n    }\n    on catch_up(missed: int, away: time) {\n        running = start later()\n    }\n";
+    assert_eq!(hive(&format!("{timer}{starts}")), Vec::new());
+}

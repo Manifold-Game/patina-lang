@@ -1657,7 +1657,7 @@ impl Glue<'_> {
 /// began) is committed, and the parts are marked from 0, so a trap in a part is
 /// blamed on it alone (`host-events.handled-parts`, D06). After them the caller
 /// begins a run again, for the record's `handled`.
-fn part_runs_open(
+pub(crate) fn part_runs_open(
     b: &mut FnBuilder,
     commit: &patina_ir::Callee,
     parts: Option<&patina_ir::Callee>,
@@ -1673,7 +1673,7 @@ fn part_runs_open(
 
 /// After a part's code, in its own nested run: the first `done` parts marked
 /// handled, done when the run commits.
-fn part_run_close(
+pub(crate) fn part_run_close(
     b: &mut FnBuilder,
     commit: &patina_ir::Callee,
     parts: Option<&patina_ir::Callee>,

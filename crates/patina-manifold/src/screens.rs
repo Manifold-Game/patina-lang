@@ -9,14 +9,15 @@
 //! binds (`Bind("…")`, `binding: "…"`, `source: "…"`) and looks at those in the mod's
 //! own namespace. The engine's `check_path` stays the authority for everything else.
 
-use patina_sema::{Audience, ComponentSig, Diagnostic, Edit};
+use patina_sema::{Audience, ComponentSig, Diagnostic, Edit, Ty};
 use patina_syntax::TextRange;
 
 use crate::decls::snake;
 
 /// Every bound path in a screen file: its text and its range (inside the quotes).
-/// The file is read as RON ([`crate::ron`]): `Bind("…")`, `binding: "…"` and
-/// `source: "…"` with any spacing, and never inside a comment or a string.
+/// The file is read as RON ([`crate::ron`]): `Bind("…")`, `Until("…")` (a
+/// countdown, [`until_paths`]), `binding: "…"` and `source: "…"` with any spacing,
+/// and never inside a comment or a string.
 pub fn bound_paths(text: &str) -> Vec<(String, TextRange)> {
     let toks = crate::ron::tokens(text);
     let mut out: Vec<(String, TextRange)> = Vec::new();
@@ -29,7 +30,7 @@ pub fn bound_paths(text: &str) -> Vec<(String, TextRange)> {
         }
     };
     for w in toks.windows(3) {
-        let bind = w[0].ident("Bind") && w[1].punct('(');
+        let bind = (w[0].ident("Bind") || w[0].ident("Until")) && w[1].punct('(');
         let field = (w[0].ident("binding") || w[0].ident("source")) && w[1].punct(':');
         if bind || field {
             take(&w[2]);
@@ -37,6 +38,16 @@ pub fn bound_paths(text: &str) -> Vec<(String, TextRange)> {
     }
     out.sort_by_key(|(_, r)| r.start);
     out
+}
+
+/// Where a screen file counts down to a bound value (`Until("…")`), by the start of
+/// its range: the value must be a `Moment` [screens-text-1 E4; catchup-countdown].
+pub fn until_paths(text: &str) -> Vec<u32> {
+    let toks = crate::ron::tokens(text);
+    toks.windows(3)
+        .filter(|w| w[0].ident("Until") && w[1].punct('(') && w[2].text().is_some())
+        .map(|w| w[2].start as u32)
+        .collect()
 }
 
 /// A screen document's block subject, `subject: Block(with: "game:jar--public")`: the
@@ -119,6 +130,7 @@ pub fn check<'t>(
             .in_file(path),
         );
     }
+    let until = until_paths(text);
     for (bound, range) in bound_paths(text) {
         // `all(game:score, by: …)`: the component must exist.
         let (component_path, list) = match bound.strip_prefix("all(") {
@@ -195,6 +207,27 @@ pub fn check<'t>(
                 }
                 out.push(d);
             }
+            // A countdown shows the time left until a moment: only a `Moment` (or a
+            // `Moment?`) is one [screens-text-1 E4].
+            Some((_, v))
+                if until.contains(&range.start)
+                    && v.ty != Ty::Moment
+                    && v.ty.inner() != Some(Ty::Moment) =>
+            {
+                out.push(
+                    Diagnostic::error(
+                        "P0605",
+                        range,
+                        format!(
+                            "`Until` shows the time left until a `Moment`; `{}.{var}` is {}",
+                            c.name,
+                            v.ty.a()
+                        ),
+                    )
+                    .help("count down to a `sync var` of type `Moment`, set from `world.now()` plus a time")
+                    .in_file(path),
+                );
+            }
             Some(_) => {}
         }
     }
@@ -244,6 +277,43 @@ mod tests {
 
     const HUD: &str = r#"ForEach(binding: "all(patina-counter:counter, first: 1)", item_var: "e",
         template: Label(text: Bind("e/patina-counter:counter.clicks")))"#;
+
+    /// screens-text-1 E4: a countdown (`Until`) names a `Moment` or a `Moment?`; any
+    /// other var is P0605, at the path.
+    #[test]
+    fn a_countdown_counts_down_to_a_moment() {
+        const UNTIL: &str = r#"Label(text: Localized(key: "engine.screen.moment",
+            args: {"at": Until("e/patina-counter:counter.clicks")}))"#;
+        let with = |ty: Ty| {
+            let mut c = counter(Audience::Public);
+            c.vars[0].ty = ty;
+            check("ui.ron", UNTIL, "patina-counter", &[c], &|_| None)
+        };
+        assert!(with(Ty::Moment).is_empty());
+        assert!(with(Ty::opt(Ty::Moment)).is_empty());
+        let d = with(Ty::Int);
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert_eq!(d[0].code, "P0605");
+        assert_eq!(
+            d[0].message,
+            "`Until` shows the time left until a `Moment`; `Counter.clicks` is an int"
+        );
+        assert_eq!(
+            &UNTIL[d[0].range.start as usize..d[0].range.end as usize],
+            "e/patina-counter:counter.clicks"
+        );
+        // A `Bind` of the same var is not a countdown.
+        assert!(
+            check(
+                "ui.ron",
+                HUD,
+                "patina-counter",
+                &[counter(Audience::Public)],
+                &|_| None
+            )
+            .is_empty()
+        );
+    }
 
     #[test]
     fn a_synced_var_binds() {

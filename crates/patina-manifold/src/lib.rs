@@ -1111,6 +1111,17 @@ impl Backend {
                     None if self.resolved.target_changed_event.map(|g| g.0) == Some(h.event_id) => {
                         DispatchEvent::TargetChanged
                     }
+                    // The entity came back: its component's catch-up [B5;
+                    // catchup-countdown].
+                    None if self.resolved.component_catch_up.map(|g| g.0) == Some(h.event_id) => {
+                        DispatchEvent::CatchUp
+                    }
+                    None if input.prelude.event("catch_up").map(|e| e.id) == Some(h.event_id) => {
+                        return Err(format!(
+                            "this engine has no component catch-ups (`component_catch_ups`): `{}`'s `on catch_up` isn't built against it",
+                            c.name
+                        ));
+                    }
                     // A press without `predicted` is server code: its handler
                     // hears the event its relay raises (below).
                     None if self.server_press(c, h) => {
@@ -2988,6 +2999,16 @@ impl Backend {
                         }
                         continue;
                     }
+                    // A component's catch-up is heard by its own host bit (33), and
+                    // only its own mod hears it [B5; catchup-countdown].
+                    DispatchEvent::CatchUp => {
+                        let (_, bit, _) = self
+                            .resolved
+                            .component_catch_up
+                            .ok_or("this engine delivers no component catch-ups")?;
+                        host_kinds |= 1 << bit;
+                        continue;
+                    }
                     // A trait's event is heard by `Entity.trait_event`'s bit, its key
                     // named in the scope [crossmod-1 E1]: the script events' bit on an
                     // engine before `host_kinds_wide`, a bit of its own (32) with it,
@@ -4459,6 +4480,11 @@ impl Backend {
                     })
                     .collect::<Vec<_>>(),
                 block_catch_ups: &block_catch_ups,
+                component_catch_ups: &dispatches
+                    .iter()
+                    .filter(|d| d.event == DispatchEvent::CatchUp)
+                    .map(|d| frames[d.component].parts[0].key(input.key_ns))
+                    .collect::<Vec<_>>(),
                 block_events: &block_events,
                 timer_system: (!timer_decls.is_empty()).then_some(timers::SYSTEM_TIMERS),
             },

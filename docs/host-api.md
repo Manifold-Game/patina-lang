@@ -277,6 +277,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.request`, `Screen.request` | A component's `request` handler, from client code or a screen [A7]. |
 | `Entity.script_event`, `script_event_summed` | `on <event>` for an event a component emits [T7]. |
 | `Entity.synced` | A client component's handler of a `sync` event [C9]. |
+| `Entity.catch_up` | A component's `on catch_up(missed:, away:)` when its entity comes back after being saved away: `HostEvent::ComponentCatchUps`, one part per entity, to the component's own mod [B5; catchup-countdown]. |
 | `Entity.trait_event` | `on Trait.event(thing: Trait)`: a trait's event from whatever offers it, in any mod, the thing rebuilt from the record's entity and offering component; the key is named in the handler system's scope and the trait declared used [X3; crossmod-1 E1]. |
 | `Screen.closed` | `on screen_closed(player:, screen:)`: its record (`HostEvent::ScreenClosed`), which the glue routes to the components of what the screen is about (the prelude binds the event as `Entity.screen_closed`) [C5; items-screens-1]. |
 
@@ -330,7 +331,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.block_hit` | left out | No decision hears a hit stopping on a block. PROVISIONAL, reach-1. |
 | `Entity.hit_region` | waits | Which region of a body a hit struck: the base library's `Health` (criterion 3) once it tells hits apart. `Entity.died`, `damaged` and `healed` are bound as the `Vitals` host part's events (base-lib-2), which `Health` re-raises (`on health.died(by:)`, dec:146-150); a plain `on died` is no event (T7). |
 | `Entity.despawned` | left out | A despawned entity drops out of every list and var on its own (dec:701-702); no decision has a component hear its own end. PROVISIONAL, reach-1. |
-| `Entity.lod_changed` | waits | A creature's components get `on catch_up` on waking (H7, dec:1203-1205; B5). |
+| `Entity.lod_changed` | waits | A creature's components get `on catch_up` on waking (H7, dec:1203-1205; B5); the reload half is `Entity.catch_up`, and waking waits on the engine's dormancy hook. |
 | `Entity.spawned` | left out | No decided form hears it: the examples that wrote `on spawned` are rejected (T5, T7), and a component starts from its vars' values. PROVISIONAL, reach-1. |
 | `Team.created`, `disbanded` | left out | A team is made and ended by its own kind's code (M6, dec:387), which knows; no decision hears it elsewhere. PROVISIONAL, reach-1. |
 | `World.opened`, `closing`, `closed`, `player_changed_space` | waits | Worlds opened at runtime (O8, dec:109-113). |

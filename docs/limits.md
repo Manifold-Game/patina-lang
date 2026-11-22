@@ -109,6 +109,17 @@ A timer is the engine's: the engine keeps when each runs next, with the entity.
   runs keeps its time. Rewriting the interval (`1 / fire_rate` to `2 / fire_rate`)
   makes it a new timer, which starts as a new entity's does.
 - A timer survives a save and a restart and runs on at the tick it was due.
+- **A component's `on catch_up(missed: int, away: time)`** runs once when its entity
+  comes back after being saved away: a restart (with the world's
+  `manifold:offline-credit`, the server-off time counts too, up to its cap), its world
+  or space opened again, or an entity unloaded and loaded again. `away` is the play time
+  (and credited server-off time) since its save; `missed` the runs of the component's
+  one timer in it (P0459 with none or several), which the timer itself does not run
+  again. It runs before the entity's timers, as the only run on it that tick, and it
+  can't wait (P0885). An entity saved before this compiler has no stamp and hears
+  none. Not built: a player's body (a component on a player hears no catch-up when they
+  rejoin), and a creature waking from dormancy (H7, which waits on the engine's
+  dormancy hook). It needs `component_catch_ups` from the engine.
 - A problem that repeats is shown once, with a count: a hundred towers that fail the
   same way are one line, and it does not say which.
 - A mod may declare 4,096 timers, and its timers that are due on one tick run 4,096
@@ -902,10 +913,13 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   (P0867). A screen about a team opens on the team, `team.open_screen(@…)` (P0868);
   one about a block opens from that block's own code, `on: block` (P0869; see
   "Blocks").
-- **A countdown on a screen** ("ends in 3 h") isn't built: a bound `Moment` shows its
-  date and time, and nothing redraws it from the player's clock (asked of the engine,
-  screens-text-1 E4). In text a `time` is a span written for each reader, fixed when
-  it is sent: `player.tell("Full again in {left}")`.
+- **A countdown on a screen** ("ends in 3 h") is `Until("…")` on a `sync var` holding
+  a `Moment` (or a `Moment?`): the argument shows the time left until it, redrawn
+  every frame from the player's machine's clock, with no message from the server, and
+  `0:00` once it has passed ("ago" isn't built). A machine whose clock is wrong shows
+  the countdown off by as much. Anything else is refused (P0605). A bound `Moment` by
+  itself still shows its date and time. In text a `time` is a span written for each
+  reader, fixed when it is sent: `player.tell("Full again in {left}")`.
 - `player.open_screen(@s, on:)` opens when the run succeeds, not if it fails; the
   engine checks it at the call (the screen, the player connected, the permission it
   `requires`, the subject) and a refusal fails the run in its words. At most 8 open

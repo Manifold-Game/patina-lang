@@ -184,8 +184,13 @@ delegation") aren't in the 91.
   dec:96-110). None is bound in the prelude.
 - [x] `on settings_changed` (dec:68-73). lang-core-3 (I8): hands `why: SettingsChange`
   (decided 2026-11-20).
-- [ ] A component's `on catch_up` when its entity reloads (B5, dec:928-930). Only
-  `Block.catch_up` is bound (prelude:474).
+- [x] A component's `on catch_up` when its entity reloads (B5, dec:1341-1343).
+  catchup-countdown: `Entity.catch_up` (host event 33, the engine's E-C1 to E-C5): an
+  entity carrying a declared component is stamped when saved; when it comes back (a
+  restart, a space opened, an offline load) its component hears the time away and its
+  one timer's missed runs once, before its timers; P0459 and P0885 as for blocks. Not
+  built: a player's body, and H7's dormant wake (it waits on the engine's dormancy hook).
+  e2e `catch_up`.
 - [x] A thing found through a trait kept in a `var`; a `sync` entity var (dec:1459-1465).
   FL C19. lang-core-2 `09b0812` and engine E1 (bulk-5 `a79940f1ae`), batch D: a player's
   machine reads a synced entity var as its own entity. Not built: "nothing loaded offers
@@ -203,9 +208,12 @@ delegation") aren't in the 91.
   screens-text-1 `272d8e0` (batch M): from the block's own code, the document's
   `Block(with:)` checked against the mod's block components, its `sync` component shown;
   the close doesn't reach the block yet (engine ask E3).
-- [ ] A live countdown on a screen: a `Moment` var the screen shows as time left, redrawn
+- [x] A live countdown on a screen: a `Moment` var the screen shows as time left, redrawn
   from the client's clock (decided by screens-text-1; the engine's ask E4, then the
   screen check's half). In text, a `time` is a span for the reader (built).
+  catchup-countdown: `Until("…")` (the engine's `TextArg::Until`, drawn every frame from
+  the player's machine's clock, 0 once passed); the screen check takes it only on a
+  `Moment` or `Moment?` (P0605). e2e `screens_text::a_screen_counts_down_on_the_players_clock`.
 - [x] Client code beyond drawing: `requests.send`, `me.open_screen`, Local actions,
   sounds, local effects, camera shake, HUD values, `draw.text`, colours and widths (P6,
   dec:1148-1155, 1185-1188). FL C22, lim:316-346. items-screens-1 `117214e`, `6301c67`

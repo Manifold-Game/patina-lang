@@ -1,0 +1,23 @@
+// A hive makes a jar of honey every second while it is loaded. Saved with the
+// world, it stands still while the server is off; when it comes back its catch-up
+// hears how many jars its timer missed and how long it was away, and makes them up
+// at once (B5).
+component Hive {
+    var made = 0
+    sync var honey = 0
+    sync var caught_up = 0
+    sync var missed_jars = 0
+    sync var away_for = 0s
+
+    on every 1s {
+        made += 1
+        honey += 1
+    }
+
+    on catch_up(missed: int, away: time) {
+        caught_up += 1
+        missed_jars = missed
+        away_for = away
+        honey += missed
+    }
+}
