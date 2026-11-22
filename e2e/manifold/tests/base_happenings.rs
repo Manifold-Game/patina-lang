@@ -152,7 +152,7 @@ component Visitor {
         .serve_with(
             ServeOptions::default()
                 .development()
-                .fill_block(&format!("{PACK}:floor")),
+                .fill_block(format!("{PACK}:floor")),
         )
         .expect("a development session");
     let mut ada = server.join("ada").expect("ada joins");

@@ -333,8 +333,7 @@ fn a_mod_without_build_state_is_refused_at_the_line() {
     std::fs::write(&manifest, without).unwrap();
     let errors = Session::open(&belt_dir, &deps)
         .build()
-        .err()
-        .expect("a conveyor without `build.state` isn't built");
+        .expect_err("a conveyor without `build.state` isn't built");
     let script =
         std::fs::read_to_string(repo().join("tests/mods/patina-beltworks/scripts/conveyor.pta"))
             .unwrap();

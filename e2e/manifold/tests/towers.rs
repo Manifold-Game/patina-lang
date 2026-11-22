@@ -1697,8 +1697,7 @@ fn a_tower_built_by_a_player_is_theirs() {
         .collect();
     let errors = Session::open(&dir, &with)
         .build()
-        .err()
-        .expect("towers without `entity.others` aren't built");
+        .expect_err("towers without `entity.others` aren't built");
     let script = std::fs::read_to_string(dir.join("scripts/builder.pta")).unwrap();
     let line = support::line_of(&script, "world.spawn(tower");
     assert!(

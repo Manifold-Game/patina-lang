@@ -153,7 +153,7 @@ fn client_code_draws_in_a_colour_a_width_and_words() {
     r.presser.frame(DT);
     let shapes = r.presser.shapes(MOD);
     let line = shapes.iter().find_map(|s| match &s.shape {
-        FrameShape::Line { style, .. } => Some(style.clone()),
+        FrameShape::Line { style, .. } => Some(*style),
         _ => None,
     });
     let style = line.expect("a line");

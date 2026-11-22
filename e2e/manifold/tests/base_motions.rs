@@ -99,7 +99,7 @@ component Launcher {
         .serve_with(
             ServeOptions::default()
                 .development()
-                .fill_block(&format!("{PACK}:floor")),
+                .fill_block(format!("{PACK}:floor")),
         )
         .expect("a development session");
     // A presser: it sends an input tick every step, and a player's body starts a

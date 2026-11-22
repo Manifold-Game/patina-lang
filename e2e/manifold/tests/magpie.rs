@@ -826,8 +826,7 @@ fn a_gift_needs_item_edit() {
     std::fs::write(toml, without).unwrap();
     let errors = Session::open(&dir, &base())
         .build()
-        .err()
-        .expect("a magpie without `item.edit` isn't built");
+        .expect_err("a magpie without `item.edit` isn't built");
     let script = std::fs::read_to_string(dir.join("scripts/magpie.pta")).unwrap();
     let line = support::line_of(&script, "beak.take()");
     assert!(

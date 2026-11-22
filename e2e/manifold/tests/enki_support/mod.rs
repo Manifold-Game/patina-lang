@@ -683,10 +683,10 @@ impl BrushHost for ClientHost<'_> {
         let took = started.elapsed();
         self.costs
             .push((reply.cost.map(|c| (c.used, c.granted)), took));
-        if let Err(e) = &reply.output {
-            if !matches!(e, KernelError::BudgetExceeded) {
-                diagnose(mod_id, entry, e, &reply, input);
-            }
+        if let Err(e) = &reply.output
+            && !matches!(e, KernelError::BudgetExceeded)
+        {
+            diagnose(mod_id, entry, e, &reply, input);
         }
         guest_reply(reply)
     }

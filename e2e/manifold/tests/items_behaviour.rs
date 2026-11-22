@@ -379,7 +379,7 @@ fn a_split_gives_both_halves_the_stacks_vars_and_they_are_one_item() {
     assert_eq!(before.len(), 1, "{before:?}");
     assert_eq!(before[0].1, 2);
     bag_op(&mut rig.server, |root| ItemOp::Move {
-        from: SlotRef::index(root.clone(), 0, 0),
+        from: SlotRef::index(root, 0, 0),
         to: SlotRef::index(root, 0, 1),
         count: Count::One,
         guard: None,
