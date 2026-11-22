@@ -13,9 +13,14 @@ component Conveyor: Freezable {
 
     fn is_frozen() -> bool => frozen
 
-    fn thaw_in(duration: time) {
-        wait duration
+    fn thaw() acts {
+        if !frozen { return }
         frozen = false
         emit thawed()
+    }
+
+    fn thaw_in(duration: time) {
+        wait duration
+        thaw()
     }
 }

@@ -331,7 +331,7 @@ fn a_missing_function_is_asked_for_and_a_default_is_given() {
         Some("add `fn freeze(duration: time) acts { … }` to `Crate`")
     );
 
-    let with = "component Crate: Freezable {\n    var cold = false\n    fn freeze(duration: time) acts { cold = true }\n}\n";
+    let with = "component Crate: Freezable {\n    var cold = false\n    fn freeze(duration: time) acts { cold = true }\n    fn thaw() acts { cold = false }\n}\n";
     let mut db = a_mod(&backend, &[("scripts/crate.pta", with)], &[base]);
     let b = db.build("beltworks", &Default::default());
     clean(&b);
@@ -496,7 +496,8 @@ fn a_traits_event_is_the_offerers_to_raise() {
         .replace(
             "fn freeze(duration: time) acts",
             "fn freeze(duration: time)",
-        );
+        )
+        .replace("fn thaw() acts", "fn thaw()");
     let mut db = a_mod(
         &backend,
         &[("scripts/conveyor.pta", &alone)],
@@ -782,7 +783,7 @@ fn a_things_help_names_what_can_be_called() {
     assert_eq!(
         first_error(&b).help.as_deref(),
         Some(
-            "You can only call what `Freezable` promises: `freeze`, `is_frozen`. `.entity` and `.position` work too."
+            "You can only call what `Freezable` promises: `freeze`, `thaw`, `is_frozen`. `.entity` and `.position` work too."
         )
     );
 }

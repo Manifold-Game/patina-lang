@@ -1957,6 +1957,7 @@ component FrostNova {
 
 pub trait Freezable {
     fn freeze(duration: time) acts            // can't wait: use start for anything over time
+    fn thaw() acts                       // melt it now: every offerer says how
     fn is_frozen() -> bool => false      // a default: offerers may leave it out
     event thawed()
 }`,
@@ -1973,10 +1974,15 @@ block Conveyor: Freezable {
 
     fn is_frozen() -> bool => block.frozen
 
-    fn thaw_in(duration: time) {
-        wait duration
+    fn thaw() acts {
+        if !block.frozen { return }
         block.frozen = false
         emit thawed()
+    }
+
+    fn thaw_in(duration: time) {
+        wait duration
+        thaw()
     }
 }`,
       lenses:[{anchor:'block Conveyor: Freezable',text:'Freezable from base 0.3 · used by frostcraft:FrostNova'}],
@@ -2014,18 +2020,19 @@ Block(
    hover:{
      'import':{sig:'import mod.Name as Other',doc:'Renames another mod\'s name for this file, when two dependencies clash. Names from your own mod and your dependencies need no import.',meta:'keyword'},
      'base':{sig:'mod base',doc:'The base library: shared contracts and reference behaviour any mod can depend on.',meta:'mod'},
-     'Freezable':{sig:'pub trait Freezable',doc:'A contract from the base library: anything that can be frozen has `freeze(duration)` and `is_frozen()`. Components and blocks from any mod can offer it.',meta:'base:freezable.pta'},
+     'Freezable':{sig:'pub trait Freezable',doc:'A contract from the base library: anything that can be frozen has `freeze(duration)`, `thaw()` and `is_frozen()`. Components and blocks from any mod can offer it.',meta:'base:freezable.pta'},
      'FrostNova':{sig:'component FrostNova',doc:'Frostcraft\'s nova.',meta:'frostcraft'},
      'radius':{sig:'let radius: distance = 6m',doc:'A setting: how far the nova reaches.',meta:'setting of FrostNova'},
      'duration':{sig:'duration: time',doc:'How long things stay frozen.',meta:'setting / parameter'},
      'all':{sig:'fn all(Type, within: distance, of: Vec3) -> [Type]',doc:'Every entity or block with this component or trait in range, closest first (T1). With a trait, it finds things from any mod.',meta:'World'},
      'thing':{sig:'thing: Freezable',doc:'Something that can be frozen. You can only call what Freezable promises.',meta:'loop variable'},
      'freeze':{sig:'fn freeze(duration: time) acts',doc:'Freeze for this long. Each type decides what that means.',meta:'Freezable'},
+     'thaw':{sig:'fn thaw() acts',doc:'Thaw now, whatever froze it: a fire spell or a lava block of another mod melts ice this way. Each type decides what that means.',meta:'Freezable'},
      'is_frozen':{sig:'fn is_frozen() -> bool',doc:'Whether it is frozen now.',meta:'Freezable'},
      'trait':{sig:'trait Name { fn … }',doc:'A contract: functions that every type offering it must have. Components and blocks offer traits with `: Name`.',meta:'keyword'},
      'Conveyor':{sig:'block Conveyor: Freezable',doc:'Beltworks\' conveyor belt. Its looks and how it moves things are data in conveyor.block.ron.',meta:'beltworks'},
      'frozen':{sig:'block.frozen: bool',doc:'A property in conveyor.block.ron (B2). The engine moves nothing while it\'s true.',meta:'block property'},
-     'thaw_in':{sig:'fn thaw_in(duration: time)',doc:'Waits, then thaws. Started, so `freeze` returns at once and the nova isn\'t kept waiting (M3).',meta:'function of Conveyor'},
+     'thaw_in':{sig:'fn thaw_in(duration: time)',doc:'Waits, then thaws with `thaw()`. Started, so `freeze` returns at once and the nova isn\'t kept waiting (M3).',meta:'function of Conveyor'},
      'start':{sig:'start f()',doc:'Runs a function without waiting for it (M3).',meta:'keyword'},
      'thawed':{sig:'event thawed()',doc:'Declared by Freezable: every offerer announces it when it thaws.',meta:'event of Freezable'},
      'extend':{sig:'extend mod.Type: Trait { … }',doc:'In a glue mod that depends on both: makes another mod\'s type offer a trait, using only its pub surface. Once per type and trait on a server.',meta:'keyword'}
@@ -2041,7 +2048,7 @@ Block(
             {label:'Untyped messages',status:'rejected',code:'thing.send("freeze", 5)',note:'Unity\'s SendMessage: nothing checks names or arguments, typos fail silently, and nobody can find who handles what.'},
             {label:'Mods depend on each other',status:'rejected',code:'[dependencies]\nbeltworks = "2"',note:'Works for two mods, but every pair that wants to cooperate needs a dependency, and Frostcraft would have to know every mod with a machine.'}]},
      {id:'X3',title:'Traits',q:'How does a contract say "anything frozen has freeze() and is_frozen()", and how does code use it?',
-      opts:[{label:'trait, offered with `: Name`, used like a component',status:'decided',code:'pub trait Freezable {\n    fn freeze(duration: time) acts\n    fn is_frozen() -> bool => false      // a default\n    event thawed()\n}\n\nblock Conveyor: Freezable { … }\ncomponent IceGolem: Freezable, Burnable { … }\n\nworld.all(Freezable, within: 6m, of: p)    // like a component (T1)\nentity.Freezable?.freeze(5s)               // like a component (C2)\nvar target: Freezable? = none\n\n// a glue mod depending on base and beltworks:\nextend beltworks.Conveyor: Freezable { … }',note:'A trait lists functions and events, no state. Defaults may use only the trait\'s own functions (adding one with a default breaks nobody, X6). Trait functions can\'t `wait`, so callers never get stuck on code they don\'t know; they may `fail` if the trait says so. Adjective names by convention. A component or block offers traits with `: Name, Other` and must have every function with exactly its types (defaults aside); the studio stubs missing ones. Code uses a trait wherever a component works: queries, `with` (T8), `entity.Freezable?`, as a type, and its events; it calls only what the trait promises, plus `.position` and `.entity` / `.block`. A glue mod depending on both can `extend` another mod\'s type with a trait, using only its pub surface; once per type and trait per server, clashes refused at load.'},
+      opts:[{label:'trait, offered with `: Name`, used like a component',status:'decided',code:'pub trait Freezable {\n    fn freeze(duration: time) acts\n    fn thaw() acts\n    fn is_frozen() -> bool => false      // a default\n    event thawed()\n}\n\nblock Conveyor: Freezable { … }\ncomponent IceGolem: Freezable, Burnable { … }\n\nworld.all(Freezable, within: 6m, of: p)    // like a component (T1)\nentity.Freezable?.freeze(5s)               // like a component (C2)\nvar target: Freezable? = none\n\n// a glue mod depending on base and beltworks:\nextend beltworks.Conveyor: Freezable { … }',note:'A trait lists functions and events, no state. Defaults may use only the trait\'s own functions (adding one with a default breaks nobody, X6). Trait functions can\'t `wait`, so callers never get stuck on code they don\'t know; they may `fail` if the trait says so. Adjective names by convention. A component or block offers traits with `: Name, Other` and must have every function with exactly its types (defaults aside); the studio stubs missing ones. Code uses a trait wherever a component works: queries, `with` (T8), `entity.Freezable?`, as a type, and its events; it calls only what the trait promises, plus `.position` and `.entity` / `.block`. A glue mod depending on both can `extend` another mod\'s type with a trait, using only its pub surface; once per type and trait per server, clashes refused at load.'},
             {label:'Inheritance',status:'rejected',code:'component Conveyor extends Machine { … }',note:'Ties a type to one parent; components compose, and traits add contracts without a family tree.'},
             {label:'impl blocks',status:'rejected',code:'impl Freezable for Conveyor {\n    fn freeze(…) { … }\n}',note:'Rust\'s spelling. Splits a type\'s functions across blocks; `: Freezable` keeps them together and reads at the declaration.'},
             {label:'Shared tags and effects only',status:'rejected',code:'thing.Effects.apply(@base:frozen, for: 5s)\n// each mod watches for the tag',note:'Already in the engine, and good for statuses, but every mod must poll or react to tags, and there\'s no promise anyone does anything.'}]},

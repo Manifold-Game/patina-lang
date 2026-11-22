@@ -1,5 +1,6 @@
 pub trait Freezable {
     fn freeze(duration: time) acts
+    fn thaw() acts
     fn is_frozen() -> bool => false      // a default
     event thawed()
 }

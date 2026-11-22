@@ -11,4 +11,8 @@ component Puddle: Freezable {
     }
 
     fn is_frozen() -> bool => iced
+
+    fn thaw() acts {
+        iced = false
+    }
 }

@@ -526,6 +526,8 @@ component Brittle: Freezable {
         let none = cracks - cracks
         cracks = 1 % none
     }
+
+    fn thaw() acts { }
 }
 ";
 
@@ -714,6 +716,8 @@ component Brittle: Freezable {
         let none = cracks - cracks
         cracks = 1 % none
     }
+
+    fn thaw() acts { }
 }
 
 component Glutton: Freezable {
@@ -724,6 +728,8 @@ component Glutton: Freezable {
             spins += 1
         }
     }
+
+    fn thaw() acts { }
 }
 ";
 
@@ -923,6 +929,8 @@ component Pool: Freezable {
     pub fn freeze(duration: time) acts {
         freezes += 1
     }
+
+    pub fn thaw() acts { }
 
     fn is_frozen() -> bool => freezes > 0
 

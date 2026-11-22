@@ -66,7 +66,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 356 decided entries; 37 of the 91 sketchbook IDs (41%) have a part not built; 1 entry still open (the four decide-or-cut items decided by the owner, 2026-11-21); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
+| 1 | Every decision built or cut | open | 357 decided entries; 37 of the 91 sketchbook IDs (41%) have a part not built; no entry still open (the four decide-or-cut items decided by the owner, 2026-11-21, base's trait functions 2026-11-22); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 137 of 173 members reached (79%), 26 left out, 10 waiting; 44 of 61 events reached (72%), 11 left out, 6 waiting; 5 of 5 resources read (batch V, item 657: the engine's `zone_entered` and `zone_left`; items-1: item state, `Item.call_on`, `Client.held_items`, `equipped`/`unequipped`, on bulk-19; tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: crossmod's `call_each`, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, a hit's region, a creature's catch-up |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); no example folder builds on a stand-in (03 and 11 build on base's code since ladder-on-base 2; 04, 05, 08, 09, 10 and 12 since ladder-on-base) | `Burnable` and `Powered`'s functions decided; the motions |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
@@ -83,7 +83,7 @@ now (rung 17: `03-minigame/compare/`, on rung 1 alone), the option M2 rejected.
 
 ## 1. Every decision in decisions.md is built or explicitly cut
 
-[decisions.md](decisions.md) holds 356 decided entries and 1 still open (base's `Burnable` and `Powered` functions; the owner decided the other four on 2026-11-21). The items below
+[decisions.md](decisions.md) holds 357 decided entries and none still open (the owner decided the four decide-or-cut items on 2026-11-21, and base's `Burnable`, `Freezable` and `Powered` functions on 2026-11-22). The items below
 are what is decided and not built yet. Each needs building, or cutting with a recorded
 decision. Studio and editor promises are under criterion 5; base library content is under
 criterion 3.
@@ -823,11 +823,13 @@ base-teams and base-items.
   ladder's 09 builds frostcraft and beltworks against base-logic. The example's
   `base__freezable.pta`, base-logic's trait as it shows it, is still checked as a mod of its
   own. base-lib-3: `Burnable` and `Powered` in base-logic (L5). Their functions, which no
-  decision gave (spec 3.10), are settled **PROVISIONAL** at base-logic 0.2.0 (perf-opt-1,
-  batch V, base `d08cd14`): Freezable's shape, `ignite(duration: time) acts`,
-  `is_burning()`, `extinguished`; `power(on: bool) acts`, `is_powered()`,
-  `power_changed(on)`; putting a fire out is `Wet`'s, a power level a trait of its own. The
-  owner confirms before base publishes (owner queue).
+  decision gave (spec 3.10), were decided by the owner on 2026-11-22 (item 683) and built at
+  base-logic 0.3.0 (perf-opt-1, batch W): `Burnable` is `ignite(duration: time) acts`,
+  `extinguish() acts`, `is_burning()`, `extinguished`; `Freezable` gains `thaw() acts`
+  beside `freeze` (both required: base-logic has no `Wet` to put a fire out or melt ice);
+  `Powered` stays `power(on: bool) acts`, `is_powered()`, `power_changed(on)`, a power
+  level a trait of its own. Every offerer (the nova's puddle, the belt's conveyor and crate,
+  beltworks' conveyor block, example 09, the e2e) has its `thaw`; dependents are on `^0.3`.
 - [x] `Hinge` and `Zone` (dec:123). base-lib-2 (`97b5d0d`): `Hinge`, with its gizmo, in
   base-logic, used by a game in `base_logic` on E7 (batch I). base-lib-4: `Zone` in
   base-logic (`holds(player)`), which a game reaches through a setting typed by it (`let

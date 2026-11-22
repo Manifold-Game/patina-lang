@@ -337,14 +337,21 @@ fn mods_without_creatures_are_what_main_builds() {
 /// m3-waiting-calls (editor-r16, batch U; 70,175 / 57,129 before): the towers 15 bytes
 /// fewer, the same shipped, measured at its merge (26306e9 -> 6bf4050) against bulk-20
 /// and batch U's base; a shrink, taken as measured.
+///
+/// base-logic 0.3.0 (perf-opt-1, batch W; the owner's item 683): `Freezable` gains a
+/// required `thaw() acts`, so each offerer has one more offered function, exported and
+/// declared: the nova's puddle 400 bytes more (361 shipped; 36,201 / 27,573 before);
+/// the belt's conveyor and crate 673 (593; 28,668 / 21,116), the conveyor's `thaw_in`
+/// now calling `thaw`; beltworks' conveyor block 415 (366; 35,106 / 26,646). Every
+/// other mod is byte for byte as it was. Measured on bulk-21 `ff15deb6ab`.
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (36_201, 27_573)),
-    ("patina-belt", (28_668, 21_116)),
+    ("patina-nova", (36_601, 27_934)),
+    ("patina-belt", (29_341, 21_709)),
     ("patina-grapple", (25_567, 19_346)),
     ("patina-towers", (70_160, 57_114)),
     ("patina-coin", (33_463, 24_932)),
     ("patina-auction", (45_958, 35_657)),
-    ("patina-beltworks", (35_106, 26_646)),
+    ("patina-beltworks", (35_521, 27_012)),
 ];
 
 /// The mods gated rather than pinned: at most these bytes (component, shipped). Batch
