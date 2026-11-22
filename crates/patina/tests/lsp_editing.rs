@@ -328,7 +328,7 @@ fn data_and_screen_files_hover_and_go_to_their_declarations() {
     // A field: its struct's, with its type; its declaration in the script.
     let at = c.pos(&chapter, "title:", 0, 2);
     let h = c.hover(&chapter, at.clone());
-    assert!(md(&h).contains("Chapter.title: string"), "{h:#}");
+    assert!(md(&h).contains("Chapter.title: text"), "{h:#}");
     let (path, said) = at_location(&c.definition(&chapter, at));
     assert_eq!(
         (path.file_name().unwrap().to_str().unwrap(), said.as_str()),
