@@ -5,8 +5,8 @@
 //! - A press adds a tag to the presser's body through predicted code
 //!   (`entity.tags.add`, the reaction's `set-tag`), both machines alike; the server's
 //!   code reads it (`entity.tags.contains`, `entity#has-tag`); the next press removes
-//!   it (`tags.remove`). That press is predicted wrong on the presser's machine, which
-//!   never receives the body's owner tags: the engine's gap, pinned here (ask E1).
+//!   it (`tags.remove`), predicted alike too: the presser's machine receives its body's
+//!   owner tags (the engine's half, tags-and-cues' ask E1, in bulk-19).
 //! - Client code keeps the cue it played while the body is hidden (`Cue?`) and stops
 //!   that cue when the body shows again (`cue.stop()`).
 
@@ -204,30 +204,15 @@ fn a_press_tags_the_body_the_server_reads_it_and_a_kept_cue_stops() {
         first.is_empty(),
         "the first press, predicted alike: {first:#?}"
     );
-    // The second press is taken back while the engine keeps the body's owner tags from
-    // its player's machine (tags-and-cues' engine ask E1): the server has the tag the
-    // first press added, the presser's machine has no owner tags at all, so it predicts
-    // "add" where the server removes. When the engine sends the view, this fails:
-    // delete these lines then, and `second` must be empty.
+    // The second press too: the presser's machine has the body's owner tags the server
+    // has (tags-and-cues' engine ask E1, done in bulk-19), so it predicts the removal.
     assert_eq!(theirs.as_ref().map(Vec::len), Some(1), "{views}");
-    assert_eq!(
-        mine, None,
-        "the presser's view arrived: engine ask E1 is done; {views}"
-    );
-    assert_eq!(second.len(), 2, "{second:#?}");
-    assert!(second[0].starts_with("undone: "), "{second:#?}");
+    assert_eq!(mine, theirs, "{views}");
     assert!(
-        second[1].contains("(a tag set on this machine)")
-            && second[1].contains("(a tag cleared on the server)"),
-        "{second:#?}"
+        second.is_empty(),
+        "the second press, predicted alike: {second:#?}"
     );
-    // Nothing else: the server's log holds that one divergence, from the presser's
-    // machine, and no failed run.
+    // Nothing else: no divergence and no failed run in the server's log.
     let problems = support::problems(&mut r.server);
-    assert!(
-        problems
-            .iter()
-            .all(|p| p.reason.contains("(a tag set on this machine)")),
-        "{problems:#?}"
-    );
+    assert!(problems.is_empty(), "{problems:#?}");
 }

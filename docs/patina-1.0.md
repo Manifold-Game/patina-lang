@@ -516,10 +516,10 @@ client-team bound `entity.input`, client code's action states, the team changes 
 - [x] `Reaction.has_tag`, `set_tag`: predicted code may change tags on its own body (P3,
   dec:1261-1262). tags-and-cues (`20d9a15`): `entity.tags.contains`, `add` and `remove`,
   the list's verbs (the owner's call, 2026-11-21), predicted on the presser's own body.
-  Not yet the engine's half of prediction (tags-and-cues' ask E1): a body's owner tags
-  don't reach its player's machine when one lands at runtime, so a press that reads a tag
-  an earlier press changed on the same body is predicted wrong there and taken back; its
-  e2e pins that as a known divergence.
+  The engine's half of prediction (tags-and-cues' ask E1) is in bulk-19: a body's owner
+  tags reach its player's machine when one lands at runtime, so a press that reads a tag
+  an earlier press changed on the same body is predicted alike (the e2e's second press,
+  lang/tags-e1-done).
 
 **Bound or listed by reach-1** (were "no source either way")
 - [x] `Entity.damage`, `heal`, `apply_effect`: `entity.damage(amount, kind:, by:)`,
