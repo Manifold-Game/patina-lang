@@ -438,8 +438,12 @@ impl Glue<'_> {
         let (bundle, entity, args) = (b.param(0), b.param(1), b.param(2));
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
         self.no_timer_runs(&mut b);
+        // The function made to read a `pub var` reads that var alone: what the
+        // component needs and the entity's lasting id are no part of it, so neither
+        // is asked [ladder-on-base, the cross-mod fuel].
+        let getter = f.getter.is_some();
         // The host checked the component; what it needs must be there too.
-        for &c in reach.iter().skip(1) {
+        for &c in reach.iter().skip(1).filter(|_| !getter) {
             let why = format!(
                 "the entity has no {}, which {} needs",
                 frames[c].component.name, comp.name
@@ -460,7 +464,9 @@ impl Glue<'_> {
         // host answers none: as a predicted entry does, it asks on the server only,
         // and is 0 on the presser's machine, where nothing predictable uses it (K3
         // keeps all three out) [E8; ladder-on-base].
-        let id = if predictable {
+        let id = if getter {
+            b.set(ValTy::I64, Expr::Op(i64c(0)))
+        } else if predictable {
             self.lasting_id_fn(m)?;
             if m.function(SERVER_BEGIN).is_none() {
                 for s in self.server_block_fns(m)? {

@@ -1722,6 +1722,13 @@ impl Backend {
         // A dependency's function called on another entity goes through the host,
         // by its id, the component's type and its signature [X4; rung 13].
         let mut function_calls: Vec<(u64, String, u64)> = Vec::new();
+        // Whether a dependency's code can come back into this mod's components
+        // within the call: only through a trait one of them offers (X3; a
+        // dependency can't name this mod's components or functions, and what it
+        // emits is heard in runs of their own). When none offers one, the run's
+        // frames stay where they are across the call: the callee can neither see
+        // nor change them [ladder-on-base, the cross-mod fuel].
+        let comes_back = input.components.iter().any(|c| !c.offers.is_empty());
         {
             let key = |a: u16| glue.amount_key(&format!("#{a}")).unwrap_or_default();
             for c in input.foreign {
@@ -1752,11 +1759,15 @@ impl Backend {
                     }
                     let e = glue.foreign_entry(c, f)?;
                     m.functions.push(e);
-                    // It may come back into this mod: the run's frames go to the
-                    // host around it.
+                    // When it may come back into this mod, the run's frames go to
+                    // the host around it.
                     let guard = patina_ir::remote_guard(&f.qualified);
                     if calling::calls(&m, &guard) {
-                        m.functions.push(calling::remote_guard_fn(&guard, false));
+                        m.functions.push(if comes_back {
+                            calling::remote_guard_fn(&guard, false)
+                        } else {
+                            calling::remote_guard_never_fn(&guard)
+                        });
                     }
                     function_calls.push((
                         xcalls::function_id(&f.qualified),
