@@ -1035,11 +1035,19 @@ how long.
     - an installed `patina` needs no engine checkout or cargo.
   - The engine's packer transpiles in process (E-a, engine branch `patina/creator-toolchain`):
     no jco or Node for the bundle.
-  - Waits on the owner (the creator-toolchain spec's questions):
-    - where the parity gate's browser half runs, so Chromium leaves the creator's machine (Q1);
-    - where releases live (Q2);
-    - signing (Q3);
-    - what shipping binaries publishes (Q8).
+  - Ready to release, not released (2026-11-22, `tools/release-prep`, the owner's Q2 and Q3):
+    - both archives built from one commit (Linux and Windows x86_64);
+    - `SHA256SUMS` signed with an `ssh-keygen -Y` key kept on the release machine; its public
+      half is in `install.sh` and `install.ps1`, which verify the signature before installing,
+      and install from a hosted release folder with `--from` (`-From`);
+    - the hosting layout for `docs.manifold.quest/patina/<version>/`, staged locally
+      (`tools/release/stage-site.sh`), with the Caddy route the docs site needs
+      (`tools/release/hosting/`);
+    - `tools/release/publish.sh`, which would upload it: never run, a dry run by default;
+    - `tools/release/test-release.sh`: staging, signing, installing, and refusing tampering.
+  - Waits on the owner:
+    - publishing, with the name (Q8);
+    - where the parity gate's browser half runs, so Chromium leaves the creator's machine (Q1).
 - [ ] A creator's guide on the public modding docs (`docs.manifold.quest`). The engine's
   `docs/publication.toml` publishes no Patina page.
 - [ ] Criteria 3, 5 and 7 met, so a creator meets the language through its tools, its
