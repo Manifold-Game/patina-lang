@@ -890,20 +890,22 @@ which are not measured.
   GDScript not measured: they are the owner's installs (`sudo pacman -S luau godot`),
   and `bench/run.sh` runs them once installed. perf-speed `115d8ec`.
 - [x] Sub-second hot reload on native, measured on the examples: a save reaches live code
-  in 92-594 ms headless and 0.46-0.7 s in the game, the watch polling twice a second; a
+  in 92-594 ms headless and 0.46-0.7 s in the game, the watch polling twice a second (the
+  file system wakes it since 747); a
   build takes 22-50 ms (s3:233, s4:320, s5:302-303, s6:311, s7:350-351, s8:340).
 - [x] Hot reload as a gate: a pinned test on the largest example, native and browser.
   `e2e/manifold/release-gates.sh`, rung crit4: the questbook natively (saves live in
-  372–500 ms; the build's and the reload step's medians gated) and the grapple in the
+  76–81 ms since 747, 372–500 ms before; the build's, the watch's and the reload step's
+  medians gated) and the grapple in the
   browser (saves live in 253–812 ms; the page's own work gated)
   ([performance.md](performance.md)). perf-speed `43df944`, `73d3db8`.
-- [ ] The two compile tiers: Winch while editing, Cranelift at publish (performance-goals.md,
-  "Iteration"). The engine has no Winch configuration. Its ask is specced (a tier per
-  load path) and its win measured without it: Winch compiles the examples 1.5–3.3×
-  faster and its code runs 1.06–1.43× slower, so a save of the largest example would be
-  live about 14 ms sooner, of 372–500 ms that the code watch's 500 ms poll mostly takes
-  ([performance.md](performance.md)). The owner's call, beside a code watch the file
-  system wakes. perf-speed `49d83c8`.
+- [x] The compile tiers, decided (747, the owner, 2026-11-22): one tier (Cranelift) for
+  1.0; the code watch wakes on the file system. Winch was measured without building it
+  (it compiles the examples 1.5–3.3× faster, its code runs 1.06–1.43× slower: about
+  14 ms off a save of the largest example); the watch the file system wakes took the
+  questbook's save to live from 372–500 ms to 76–81 ms, its part now gated at 23.4 ms
+  ([performance.md](performance.md)). It looks every 500 ms only where no file-system
+  watcher starts. perf-speed `49d83c8`; rung-18, engine `dcfb453c23` (batch W).
 - [x] A run's wall time read at all: the cost ledger's `measured_us` is never set, so costs
   are fuel only (FL D42, T04). Engine D42 (`864347ef3e`, merged with defects-a
   `291e429fb1`): every server-side guest call, label and timer row carries wall time, and

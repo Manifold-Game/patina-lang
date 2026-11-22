@@ -452,7 +452,7 @@ timed by its parts:
 | Part | What it is | Median (range), three runs | Gate |
 |---|---|---|---|
 | Build | the compiler's build of the save, in the session `patina watch` holds open | 15.1, 15.2, 15.8 ms (14.7–16.4) | 18.4 ms (17.4 until batch P) |
-| Seen | the engine's code watch finding the written component (it looks every 500 ms) | 414, 414, 424 ms (323–434) | none: 0–500 ms whatever the code |
+| Seen | the engine's code watch finding the written component (it looked every 500 ms) | 414, 414, 424 ms (323–434) | none: 0–500 ms whatever the code |
 | Reload step | the server's step that takes the save: reads the folder, meters and compiles the component with Cranelift, instantiates it, moves the state across, runs the tick | 34.9, 35.0, 49.1 ms (34.0–50.2) | 54.0 ms |
 | Save to live | the three added up | 470, 470, 474 ms (372–500) | under 1 s, every save |
 
@@ -464,6 +464,27 @@ measure is the higher: 49,125 µs. Compiling the questbook is 20–24 ms of it
 35.5 ms. The gates and the watch's whole interval add up to 572 ms (18.4 + 500 + 54.0),
 under a second, and each run's saves were seen at about the same point in the watch's
 interval (the next save follows a reload by about 80 ms), near its worst.
+
+**Since 747 (batch W, 2026-11-22): the file system wakes the code watch.** The owner's
+call: one compile tier (Cranelift) for 1.0, and a code watch the file system wakes
+instead of the 500 ms poll (engine `dcfb453c23`, `manifold_server::code_watch`). The
+watch waits on the folders holding a dev mod's component, manifest, `persist.ron` and
+item files, takes a save once its files have been still for 20 ms (`SETTLE`: the
+compiler writes a package back to back, the component last), and looks every 500 ms
+only where no file-system watcher starts. Remeasured the same way (the questbook on the
+base library, bulk-21 `ff15deb6ab` with that commit, base `1d5d778`, no CI on the
+machine):
+
+| Part | Median (range), three runs | Gate |
+|---|---|---|
+| Build | 23.2, 22.6, 23.2 ms (21.1–23.6) | 25.2 ms (re-set in batch U for the base library, rung 18) |
+| Seen | 21.2, 21.2, 21.3 ms (20.3–21.6): the 20 ms settle and about 1 ms of handoff | 23.4 ms |
+| Reload step | 33.9, 35.1, 34.0 ms (33.0–37.1) | 54.0 ms |
+| Save to live | 78.2, 78.4, 78.6 ms (76.5–80.6) | under 1 s, every save |
+
+A save is live about 390 ms sooner (78 ms where it was 470). The watch's part is now
+gated like the other two, and the three gates add up to 103 ms (25.2 + 23.4 + 54.0).
+The reload step took its lower mode (about 34 ms) in all 21 saves.
 
 The build's gate was re-set in batch P (2026-11-21) for a decided feature's cost:
 versioning-1's rename code in the questbook's script (Q7, O5), compiled on every save,
@@ -504,9 +525,11 @@ builds it), so "announced" holds a debug server's reload: the slowest saves, abo
 810 ms, waited most of the watch's interval and then about 150 ms for the host.
 
 **What a pass means.** In both, every save must be live within a second (asserted on
-each). Natively the two gates plus the watch's whole 500 ms interval add up to under a
-second (asserted too), so a save is live within a second wherever in the interval it
-lands. In the browser the page's part, the one a player's machine pays, is gated.
+each). Natively the build, the watch's part and the reload step are each gated, and the
+three gates must add up to under a second (asserted too; until 747 it was the two gates
+plus the watch's whole 500 ms interval). In the browser the page's part, the one a
+player's machine pays, is gated; its "announced" part now holds the file-system-woken
+watch too, not yet remeasured there.
 
 ### The two compile tiers: what Winch would buy
 
@@ -536,7 +559,10 @@ On the largest example, Winch would make a save live about 14 ms sooner (a reloa
 of about 21–35 ms instead of 35–49 ms), where save to live is 372–500 ms, most of it
 the code watch's 500 ms poll. The engine ask (a tier per load path) is specced for the
 owner with that number, beside a code watch woken by the file system, which would take
-off far more.
+off far more. The owner decided (747, batch W): one tier, Cranelift, for 1.0, and
+the file-system-woken watch, which took save to live from about 470 ms to about 78 ms
+(above). Winch's 14 ms would now be about a sixth of a save's time to live; it is not
+built.
 
 ### Calls between mods, in the browser
 

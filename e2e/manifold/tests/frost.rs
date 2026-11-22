@@ -500,7 +500,7 @@ fn a_live_edit_reaches_the_presser() {
         .expect("it compiles");
     let swapped = reload::reloaded_on_presser(&mut server, &mut presser, &mut [], MOD_ID);
     eprintln!(
-        "save to the presser's new client instance: {} ms (the watch polls twice a second)",
+        "save to the presser's new client instance: {} ms",
         swapped.as_millis()
     );
     server

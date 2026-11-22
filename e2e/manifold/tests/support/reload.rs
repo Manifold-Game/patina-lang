@@ -1,7 +1,7 @@
 //! Whether this server took a save, read from this server alone.
 //!
-//! The engine's code watch is a thread that looks at the mod folders twice a second
-//! and hands the tick thread the ones that changed; the tick thread reloads them
+//! The engine's code watch is a thread the file system wakes when a mod folder's
+//! files change; it hands the tick thread the folders that changed; the tick thread reloads them
 //! between two ticks. A test that waits for that by reading the process's log reads a
 //! log every server of the test binary writes to, and a test that ticks while it
 //! waits lets an unknown stretch of game time pass. So (and a refusal's words come
@@ -64,7 +64,8 @@ fn staged_now(server: &mut Server) -> usize {
 }
 
 /// Wait, without a tick, until this server's tick thread holds a saved folder. How
-/// long it took (the watch looks twice a second).
+/// long it took, to the millisecond (the file system wakes the watch, which waits
+/// for the save's files to be still).
 pub fn staged(server: &mut Server) -> Duration {
     let started = Instant::now();
     while staged_now(server) == 0 {
@@ -73,7 +74,7 @@ pub fn staged(server: &mut Server) -> Duration {
             "the engine's code watch never saw the save: {:#?}",
             server.warnings()
         );
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(1));
     }
     started.elapsed()
 }

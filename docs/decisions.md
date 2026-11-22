@@ -3067,6 +3067,12 @@ in [performance.md](performance.md), "Hot reload, compile tiers and calls betwee
 - **Winch is measured on Wasmtime 44** (the newest offline), beside Cranelift 44 as the
   check against the engine's 48; the two tiers are specced as the engine's ask, the
   file-system-woken code watch recommended first. Which tier ships is the owner's call.
+- **One compile tier, Cranelift, for 1.0; the code watch wakes on the file system** [the
+  owner, item 747, 2026-11-22; built in batch W, engine `dcfb453c23`]. The watch takes a
+  save once its files have been still for 20 ms and looks every 500 ms only where no
+  file-system watcher starts; the questbook's save to live went from about 470 ms to
+  about 78 ms. The alternatives: Winch while editing and Cranelift at publish (about
+  14 ms off a save, a second compile path to test), or the 500 ms poll.
 - **Calls between mods are measured in the browser through a trait**, since browser
   singleplayer never tells baked server mods of the player's join; the direct way is
   measured natively. The bench page is canary-web with the mods baked.
