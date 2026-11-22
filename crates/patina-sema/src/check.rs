@@ -9883,7 +9883,7 @@ impl Cx<'_> {
                 qualified,
                 args,
                 fails,
-                waits: waits.filter(|_| foreign),
+                waits,
             },
             ty: x.ty,
             range,
