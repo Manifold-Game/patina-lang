@@ -62,7 +62,9 @@ function fail(what, evidence) {
 
 const mods = [
   join(BUILT, 'test-world.mod'),
-  join(BUILT, 'canary-station.mod'),
+  // Not the host game canary-station: the grapple builds on base-player, which binds the
+  // engine's movement role as canary-station does, and the engine refuses one role bound
+  // twice. base-player is this session's game (ladder-on-base).
   // The base packs the grapple builds on, as the test staged them (ladder-on-base).
   ...readdirSync(stage)
     .filter((f) => f.startsWith('base-') && f.endsWith('.mod') && f !== 'base-standins.mod')

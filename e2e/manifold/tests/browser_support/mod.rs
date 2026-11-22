@@ -60,10 +60,10 @@ data_format = 1
 [assets]
 dir = \"assets\"
 
-# The host game and base-player, whose player designations this replaces; the
-# grapple, whose parts the body carries.
+# base-player, the game the grapple builds on, whose player designation this
+# replaces (not the host game canary-station, which binds the engine's movement
+# role as base-player does); the grapple, whose parts the body carries.
 [deps]
-canary-station = \"^0.1\"
 base-player = \"^0.1\"
 patina-grapple = \"^0.1\"
 "
