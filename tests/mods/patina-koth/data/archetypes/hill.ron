@@ -1,6 +1,8 @@
-// The hill: a placed marker the round's `hill` setting points at (Zone stand-in:
-// the 6 m cube around it).
+// The hill: a placed marker the round's `hill` setting points at, carrying
+// base-logic's Zone (the sphere its `radius`, 3 m, around it).
 Archetype(id: "patina-koth:hill", persistence: Saved,
     components: {
         "manifold-sim:position": (),
+        "base:zone": (),
+        "base:zone--settings": (),
     })

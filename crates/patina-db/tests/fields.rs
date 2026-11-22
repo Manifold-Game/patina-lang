@@ -19,17 +19,26 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-#[path = "review_driver_support/engine.rs"]
-mod engine;
-use engine::backend;
+mod review_driver_support;
+use review_driver_support::{assets, backend, base_closure, base_interfaces};
 
 fn koth() -> String {
     std::fs::read_to_string(root().join("tests/mods/patina-koth/scripts/king_of_the_hill.pta"))
         .unwrap()
 }
 
-fn standins() -> String {
-    std::fs::read_to_string(root().join("tests/mods/patina-koth/scripts/scoreboard.pta")).unwrap()
+/// The test-only referee: a world component with no synced var.
+fn referee() -> String {
+    std::fs::read_to_string(root().join("tests/mods/patina-koth/scripts/referee.pta")).unwrap()
+}
+
+/// `db` on the base packs the minigame builds on: base-teams' Scoreboard and Sides,
+/// base-logic's Zone, their data and `pub` surfaces (ladder-on-base 2).
+fn on_base(db: &mut Db) {
+    let base = base_closure(&["base-teams".to_string(), "base-logic".to_string()]);
+    let names: Vec<&str> = base.iter().map(String::as_str).collect();
+    db.set_assets(assets(&names));
+    db.set_interfaces(base_interfaces(&base));
 }
 
 /// A session over the minigame: its database and its shape ledger, built once as the
@@ -50,7 +59,8 @@ impl Watch {
             ledger: ShapeLedger::parse(&released).unwrap(),
         };
         w.db.set_release(true);
-        w.db.set_file("scripts/scoreboard.pta", standins());
+        on_base(&mut w.db);
+        w.db.set_file("scripts/referee.pta", referee());
         let b = w.save(&koth());
         assert!(
             b.linked.is_some() && b.diagnostics.is_empty(),
@@ -75,8 +85,8 @@ impl Watch {
         b
     }
 
-    fn save_standins(&mut self, text: &str) -> Build {
-        self.db.set_file("scripts/scoreboard.pta", text.to_string());
+    fn save_referee(&mut self, text: &str) -> Build {
+        self.db.set_file("scripts/referee.pta", text.to_string());
         let b = self.db.build("patina-koth", &self.ledger);
         if b.linked.is_some() {
             self.ledger = b.ledger.clone();
@@ -390,11 +400,11 @@ fn edits_a_running_game_cant_take_live_are_reported() {
         )]
     );
 
-    // A first synced var on `Sides` adds a part: the engine needs a restart.
+    // A first synced var on the referee adds a part: the engine needs a restart.
     let mut w = Watch::new(&backend);
-    let b = w.save_standins(&standins().replace(
-        "component Sides {\n",
-        "component Sides {\n    sync var balanced = 0\n",
+    let b = w.save_referee(&referee().replace(
+        "component Referee {\n",
+        "component Referee {\n    sync var balanced = 0\n",
     ));
     let d = &b.diagnostics[0];
     assert_eq!(b.diagnostics.len(), 1, "{:?}", b.diagnostics);
@@ -402,9 +412,9 @@ fn edits_a_running_game_cant_take_live_are_reported() {
     assert_eq!(
         w.seen(d),
         (
-            37,
+            6,
             "balanced".into(),
-            "this edit needs a restart: `balanced` is `Sides`'s first var for this audience, which adds a part (`sides--public`) to the component".into(),
+            "this edit needs a restart: `balanced` is `Referee`'s first var for this audience, which adds a part (`referee--public`) to the component".into(),
             "the running game keeps the code it has until it restarts; the edit is saved and applies then".into(),
             String::new()
         )
@@ -419,7 +429,8 @@ fn edits_a_running_game_cant_take_live_are_reported() {
         db: Db::new(Arc::clone(&backend)),
         ledger: w.ledger.clone(),
     };
-    fresh.db.set_file("scripts/scoreboard.pta", standins());
+    on_base(&mut fresh.db);
+    fresh.db.set_file("scripts/referee.pta", referee());
     let b = fresh.save(&whole_seconds(&koth()));
     assert!(
         b.diagnostics.iter().any(|d| d.code == "P0971"),

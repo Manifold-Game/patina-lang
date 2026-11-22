@@ -13,8 +13,8 @@
 //!   pickup doesn't count; the same with two tasks (the difference is one `counts`
 //!   call and its guard); five open quests of two tasks, one counting; a pickup
 //!   that completes a quest and opens the next (crediting what is held); a claim
-//!   of two rewards (items, and coins minted into the purse through the currency's
-//!   mod); and a call between mods (the reporter's `realm.report`, against the
+//!   of two rewards (items, and coins earned into base-items' purse, a call into
+//!   its mod); and a call between mods (the reporter's `realm.report`, against the
 //!   same request without it), beside rung 8's call through a trait.
 //! - `players_picking_up`: 1, 100 and 1,000 players, each with three open quests
 //!   of two tasks, each picking up a drop every 2 s (staggered), one realm, no
@@ -72,7 +72,7 @@ const RUNS: [(&str, u64); 6] = [
         10_376,
     ),
     (
-        "a claim, two rewards (items, and coins through the currency)",
+        "a claim, two rewards (items, and coins into base-items' purse)",
         9_544,
     ),
     (
@@ -354,7 +354,7 @@ fn each_run() {
             "q1",
             &[],
             &[("seeds", SEEDS, 1)],
-            "(id: \"bread\", kind: Items(item: \"base:bread\", count: 4)), (id: \"coins\", kind: Coins(amount: 50))",
+            "(id: \"bread\", kind: Items(item: \"base:bread\", count: 4)), (id: \"coins\", kind: CoinReward(amount: 50))",
         ),
         quest(
             "q2",

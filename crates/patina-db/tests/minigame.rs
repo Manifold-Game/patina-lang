@@ -1,6 +1,7 @@
 //! Rung 4, the round-based minigame (`examples/scripts/03-minigame`, king of the
 //! hill), through every stage against Manifold's real host bundle: the script checks
-//! and links beside the base library's stand-ins (`tests/mods/patina-koth`), its
+//! and links on the base library (base-teams' Scoreboard and Sides, base-logic's
+//! Zone: their data and `pub` surfaces, as a build sees its dependencies), its
 //! functions that wait become resumable with their wait sites declared, and each
 //! deliberate mistake, put in place of the script, gives its designed diagnostic:
 //! the line, the token, the message, the help and the quick fix. Fails without an
@@ -18,22 +19,21 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-#[path = "review_driver_support/engine.rs"]
-mod engine;
-use engine::backend;
+mod review_driver_support;
+use review_driver_support::{assets, backend, base_closure, base_interfaces};
 
 fn example(file: &str) -> String {
     std::fs::read_to_string(root().join("examples/scripts/03-minigame").join(file)).unwrap()
 }
 
-fn standins() -> String {
-    std::fs::read_to_string(root().join("tests/mods/patina-koth/scripts/scoreboard.pta")).unwrap()
-}
-
+/// A database over `koth` on the base packs it names (ladder-on-base 2).
 fn db(backend: &Arc<Backend>, koth: &str) -> Db {
+    let base = base_closure(&["base-teams".to_string(), "base-logic".to_string()]);
+    let names: Vec<&str> = base.iter().map(String::as_str).collect();
     let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets(&names));
+    db.set_interfaces(base_interfaces(&base));
     db.set_file("scripts/king_of_the_hill.pta", koth.to_string());
-    db.set_file("scripts/scoreboard.pta", standins());
     db
 }
 

@@ -1678,10 +1678,7 @@ impl Cx<'_> {
                         .prelude
                         .binding(*binding)
                         .and_then(|m| m.target.as_deref());
-                    if !matches!(
-                        target,
-                        Some("guest:world" | "guest:world.players" | "guest:players.count")
-                    ) {
+                    if !matches!(target, Some("guest:world" | "guest:world.players")) {
                         fixed = false;
                     }
                 }

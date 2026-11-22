@@ -21,9 +21,9 @@
 //! - `fields_and_a_wait_changed_together`: one edit changes the round's fields and
 //!   what `play_round`'s `wait 1s` keeps; the engine drops the paused round
 //!   (`tasks.take-lost`), and the new `on load` restarts the rounds.
-//! - `an_edit_the_engine_refuses`: a first synced var on `Sides` adds a part; the
-//!   compiler says so at its line, the engine refuses it, and the round carries on
-//!   in the old code.
+//! - `an_edit_the_engine_refuses`: a first synced var on the test-only `Referee`
+//!   adds a part; the compiler says so at its line, the engine refuses it, and the
+//!   round carries on in the old code.
 //! - `field_changes_across_a_save_and_a_restart`: save, quit, rename and change a
 //!   type, load: the saved copy upgrades and the paused round carries on; then a
 //!   second restart whose edit moves a wait loses the round, and `on load`
@@ -46,7 +46,7 @@ const MOD_ID: &str = "patina-koth";
 const KOTH: &str = "patina-koth:king_of_the_hill";
 const KOTH_PUBLIC: &str = "patina-koth:king_of_the_hill--public";
 const KOTH_SETTINGS: &str = "patina-koth:king_of_the_hill--settings";
-const SCORE_PUBLIC: &str = "patina-koth:scoreboard--public";
+const SCORE_PUBLIC: &str = "base:scoreboard--public";
 const DRILL_PUBLIC: &str = "patina-koth:drill--public";
 
 // `enum Phase { waiting, countdown, playing, results }`
@@ -227,20 +227,22 @@ fn phase(server: &mut Server, carrier: u64) -> u64 {
     varint(&b, &mut 0)
 }
 
-/// Red's and Blue's points.
-fn score(server: &mut Server, carrier: u64) -> (i64, i64) {
+/// The scoreboard: the most points a side has, the side on the hill's (one player
+/// plays here). base-teams' `points: [Team: int]` is coded as its count, then each
+/// team (its lasting id) and its points.
+fn score(server: &mut Server, carrier: u64) -> i64 {
     let b = bytes_of(server, carrier, SCORE_PUBLIC);
     if b.is_empty() {
-        return (0, 0);
+        return 0;
     }
     let mut at = 0;
-    let red = zigzag(varint(&b, &mut at));
-    let blue = zigzag(varint(&b, &mut at));
-    (red, blue)
-}
-
-fn pts(s: (i64, i64)) -> i64 {
-    s.0.max(s.1)
+    let n = varint(&b, &mut at);
+    let mut most = 0;
+    for _ in 0..n {
+        let _team = zigzag(varint(&b, &mut at));
+        most = most.max(zigzag(varint(&b, &mut at)));
+    }
+    most
 }
 
 fn set_setting(server: &mut Server, entity: u64, field: u16, value: DynScalar) {
@@ -371,7 +373,7 @@ fn boot_server(dir: &Path, tmp: &Path, saves: Option<&Path>) -> Server {
     // base-player's `base:title` style and its HUD layer, for the titles the round
     // tells the world.
     let mut test = ModTest::at(dir);
-    for d in support::base_packs(&["base-player"]) {
+    for d in support::base_packs(&["base-player", "base-teams", "base-logic"]) {
         test = test.with_dev_mod(d);
     }
     let booted = test.with_dev_mod(&players).boot().expect("the mod boots");
@@ -380,6 +382,12 @@ fn boot_server(dir: &Path, tmp: &Path, saves: Option<&Path>) -> Server {
         options = options.saves_in(s);
     }
     booted.serve_with(options).expect("a development session")
+}
+
+/// What the minigame is built with: base-teams' Scoreboard and Sides and base-logic's
+/// Zone, with what they need.
+fn base() -> Vec<std::path::PathBuf> {
+    support::base_packs(&["base-teams", "base-logic"])
 }
 
 /// Join `name`, wait for their body, and keep it on the hill at `hill_at` (if
@@ -408,7 +416,7 @@ fn start(tmp: &Path, saves: Option<&Path>, edit: impl Fn(String) -> String) -> R
     KEEP.with(|k| k.set(None));
     let dir = tmp.join(MOD_ID);
     copy_sources(MOD_ID, &dir);
-    let mut session = Session::open(&dir, &[]);
+    let mut session = Session::open(&dir, &base());
     let koth = edit(session.file("king_of_the_hill.pta"));
     session
         .save("king_of_the_hill.pta", &koth)
@@ -442,7 +450,7 @@ fn start(tmp: &Path, saves: Option<&Path>, edit: impl Fn(String) -> String) -> R
         phase(s, carrier) == PLAYING
     });
     step_until(&mut server, &mut ada, 4 * TPS, "a point", |s| {
-        pts(score(s, carrier)) >= 2
+        score(s, carrier) >= 2
     });
     Round {
         session,
@@ -722,7 +730,7 @@ fn a_var_moved_to_another_part_is_carried_by_the_upgrade() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD_ID);
     copy_sources(MOD_ID, &dir);
-    let mut session = Session::open(&dir, &[]);
+    let mut session = Session::open(&dir, &base());
     let koth = session.file("king_of_the_hill.pta");
     session.save("king_of_the_hill.pta", &koth).unwrap();
     let mut server = boot_server(&dir, tmp.path(), None);
@@ -1023,17 +1031,13 @@ fn fields_and_a_wait_changed_together() {
         phase(s, carrier) == PLAYING
     });
     step_until(&mut server, &mut ada, 3 * TPS, "a point", |s| {
-        pts(score(s, carrier)) >= 2
+        score(s, carrier) >= 2
     });
-    let a = pts(score(&mut server, carrier));
+    let a = score(&mut server, carrier);
     step_until(&mut server, &mut ada, 2 * TPS, "the next point", |s| {
-        pts(score(s, carrier)) > a
+        score(s, carrier) > a
     });
-    assert_eq!(
-        pts(score(&mut server, carrier)) - a,
-        2,
-        "the new code scores 2"
-    );
+    assert_eq!(score(&mut server, carrier) - a, 2, "the new code scores 2");
     assert!(
         problems(&mut server).is_empty(),
         "{:?}",
@@ -1051,34 +1055,34 @@ fn an_edit_the_engine_refuses() {
         carrier,
     } = start(tmp.path(), None, |s| s);
     let before = tasks(&mut server);
-    // `Sides` has no synced var: its first adds a part, an added component.
-    let sides = session.file("scoreboard.pta");
-    let edited = sides.replace(
-        "component Sides {\n",
-        "component Sides {\n    sync var balanced = 0\n",
+    // The referee has no synced var: its first adds a part, an added component.
+    let referee = session.file("referee.pta");
+    let edited = referee.replace(
+        "component Referee {\n",
+        "component Referee {\n    sync var balanced = 0\n",
     );
     let saved = session
-        .save("scoreboard.pta", &edited)
+        .save("referee.pta", &edited)
         .expect("the edit compiles");
     eprintln!("the compiler: {:#?}", saved.warnings);
     assert_eq!(saved.warnings.len(), 1, "{:?}", saved.warnings);
     let w = &saved.warnings[0];
     assert!(
-        w.starts_with("scripts/scoreboard.pta:37:14 P0970 this edit needs a restart"),
+        w.starts_with("scripts/referee.pta:6:14 P0970 this edit needs a restart"),
         "{w}"
     );
-    assert!(w.contains("sides--public"), "{w}");
+    assert!(w.contains("referee--public"), "{w}");
     keep(&mut server);
     reload::refused_with(&mut server, &mut [&mut ada], MOD_ID);
     let refused = reload::refusal_words(&ada);
-    assert!(refused.contains("sides--public"), "{refused}");
+    assert!(refused.contains("referee--public"), "{refused}");
     eprintln!("the engine: {refused}");
     assert!(refused.contains("a component was added"), "{refused}");
     // The round carries on in the code it had.
     assert_eq!(tasks(&mut server), before);
-    let a = pts(score(&mut server, carrier));
+    let a = score(&mut server, carrier);
     step_until(&mut server, &mut ada, 2 * TPS, "the next point", |s| {
-        pts(score(s, carrier)) > a
+        score(s, carrier) > a
     });
     assert_eq!(phase(&mut server, carrier), PLAYING);
 }
@@ -1217,7 +1221,7 @@ fn the_cost_of_a_field_change() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD_ID);
     copy_sources(MOD_ID, &dir);
-    let mut session = Session::open(&dir, &[]);
+    let mut session = Session::open(&dir, &base());
     let koth = session.file("king_of_the_hill.pta");
     session.save("king_of_the_hill.pta", &koth).unwrap();
     let mut server = boot_server(&dir, tmp.path(), None);

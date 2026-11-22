@@ -390,16 +390,23 @@ fn a_kind_the_mod_cannot_name() {
 
 #[test]
 fn a_placed_setting_still_has_a_value() {
-    let Some(o) = probe(
-        "component Q3 {
-    let hill: Zone?
+    // A host's placed thing, and a placed thing carrying a component (base-logic's
+    // `Zone` is one since ladder-on-base 2).
+    for setting in ["let hill: Marker?", "let hill: Spot?"] {
+        let Some(o) = probe(&format!(
+            "component Q3 {{
+    {setting}
     var n = 0
-}
-",
-    ) else {
-        return;
-    };
-    assert_eq!(o.codes(), ["P0414"]);
+}}
+component Spot {{
+    var n = 0
+}}
+"
+        )) else {
+            return;
+        };
+        assert_eq!(o.codes(), ["P0414"], "{setting}");
+    }
 }
 
 // ---- stage 2: `Holder`, a player or a team --------------------------------------

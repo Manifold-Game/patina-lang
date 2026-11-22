@@ -73,15 +73,7 @@ fn examples(root: &std::path::Path) -> Vec<(String, PathBuf)> {
     // The questbook (the largest example), from its rig, with the mods it uses.
     let dirs = questbook_rig::write_all(&root.join("quests"), questbook_rig::Setup::default());
     questbook_rig::build_all(&dirs);
-    let quests = Session::open(
-        &dirs.quests,
-        &[
-            dirs.gold.clone(),
-            dirs.base.clone(),
-            dirs.frost.clone(),
-            dirs.pack.clone(),
-        ],
-    );
+    let quests = Session::open(&dirs.quests, &dirs.quests_with());
     out.push(("questbook".to_string(), quests.component()));
     // The grapple with its rope, as the browser tests build it.
     let grapple = root.join("patina-grapple");
@@ -111,7 +103,12 @@ fn examples(root: &std::path::Path) -> Vec<(String, PathBuf)> {
             support::standins_and_base(&["base-logic"]),
         ),
         ("crops", "patina-crops", vec![]),
-        ("koth", "patina-koth", vec![]),
+        // On base-teams' Scoreboard and Sides and base-logic's Zone (ladder-on-base 2).
+        (
+            "koth",
+            "patina-koth",
+            support::base_packs(&["base-teams", "base-logic"]),
+        ),
         (
             "coin",
             "patina-coin",

@@ -452,38 +452,27 @@ fn what_reading_data_adds_in_bytes() {
 }
 
 /// The questbook's mod as the end-to-end tests assemble it
-/// (`tests/mods/patina-quests`): the example's scripts with the test mod's
-/// stand-ins (`Happenings`, `Party`, `Report`), its data and the example's chapter,
-/// and the currency's mod a dependency. Shipped (without the names sections),
-/// against the spec's 45,000 to 70,000 and the magpie's 35,948.
+/// (`tests/mods/patina-quests`): the example's scripts with the test mod's own task
+/// kind (`Report`), its data and the example's chapter, on the base packs it names
+/// (base-quests' `Happenings`, base-teams' `Party`, base-items' `CoinPurse`;
+/// ladder-on-base 2). Shipped (without the names sections), against the spec's
+/// 45,000 to 70,000 and the magpie's 35,948.
 #[test]
 fn what_the_questbooks_mod_ships() {
-    use std::sync::Arc;
     let Some(backend) = backend() else { return };
-    let mut gold = patina_db::Db::new(Arc::clone(&backend));
-    gold.set_assets(assets());
-    gold.set_file(
-        "scripts/gold.pta",
-        read("tests/mods/patina-quests-gold/scripts/gold.pta"),
-    );
-    let g = gold.build("patina-quests-gold", &Default::default());
-    let errors: Vec<_> = g.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "the currency builds: {errors:#?}");
-    let surface = gold.interface("patina-quests-gold");
-
+    let (mut a, surfaces) = on_base(&["base-quests", "base-teams", "base-items"]);
     let mut db = patina_db::Db::new(backend);
     // Every player carries the purse and the book (the player pack's patch).
-    let mut a = assets();
-    a.add("player_component", "patina-quests-gold:coin_purse");
+    a.add("player_component", "base:coin_purse");
     a.add("player_component", "game:quest_progress");
     db.set_assets(a);
     db.set_uses(
-        ["item.mint-granted", "item.give", "container.access"]
+        ["item.give", "container.access"]
             .iter()
             .map(|u| u.to_string())
             .collect(),
     );
-    db.set_interfaces(vec![surface]);
+    db.set_interfaces(surfaces);
     let root = root();
     let mut scripts = Vec::new();
     for dir in [

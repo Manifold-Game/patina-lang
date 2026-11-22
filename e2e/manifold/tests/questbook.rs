@@ -1,10 +1,11 @@
 //! Rung 13, stage 8: the questbook of `examples/scripts/11-questbook` end to end,
 //! through the real engine (`specs/rung-13.md`, stage 8). The mod is the example's
-//! scripts and chapter with the stand-ins of `tests/mods/patina-quests`; the
-//! currency is `tests/mods/patina-quests-gold`, which grants the questbook minting.
-//! A `base` pack gives the seeds and the bread, a `frostcraft` pack the golem, and
-//! the players' pack a body carrying the questbook's progress, its stream and the
-//! purse, with a pouch and a collector. The rig is `questbook_rig`.
+//! scripts and chapter in `tests/mods/patina-quests`, on the base library
+//! (ladder-on-base 2): base-quests' stream, base-teams' party and base-items' purse,
+//! which a `CoinReward` earns base's coins into. A `base` pack gives the seeds and
+//! the bread, a `frostcraft` pack the golem, and the players' pack a body carrying
+//! the questbook's progress, its stream and the purse, with a pouch and a
+//! collector. The rig is `questbook_rig`.
 
 mod questbook_rig;
 mod support;
@@ -135,12 +136,12 @@ fn a_claim_the_bag_cant_hold_lands_on_the_ground() {
     r.server.shutdown().unwrap();
 }
 
-/// A reward that fails (the currency grants no minting) undoes the whole claim:
-/// no bread, no mark.
+/// A reward that fails (the player's body carries no purse to earn into) undoes the
+/// whole claim: no bread, no mark.
 #[test]
 fn a_failed_reward_undoes_the_whole_claim() {
     let mut r = rig(Setup {
-        no_grant: true,
+        no_purse: true,
         ..Setup::default()
     });
     let s = &mut r.server;
@@ -183,7 +184,7 @@ fn a_partys_progress_is_its_own() {
     assert_eq!(own.counts.get(&format!("{FIRST}/seeds")), Some(&2));
 
     let team = s
-        .make_team("game:party", &[&ada.client, &bo.client])
+        .make_team("base:party", &[&ada.client, &bo.client])
         .unwrap();
     step(s, &mut [&mut ada, &mut bo, &mut cy], 5);
     let team_entity = s
@@ -308,17 +309,9 @@ fn a_restart_keeps_the_counts_and_a_lowered_goal_completes() {
             ..Setup::default()
         },
     );
-    Session::open(
-        &dirs.quests,
-        &[
-            dirs.gold.clone(),
-            dirs.base.clone(),
-            dirs.frost.clone(),
-            dirs.pack.clone(),
-        ],
-    )
-    .build()
-    .unwrap_or_else(|e| panic!("the questbook compiles again: {e:#?}"));
+    Session::open(&dirs.quests, &dirs.quests_with())
+        .build()
+        .unwrap_or_else(|e| panic!("the questbook compiles again: {e:#?}"));
     let mut s = serve(&dirs, &saves);
     let client = s.join_as("ada", &ada_id).expect("joins a third time");
     let mut ada = arrive(&mut s, client);

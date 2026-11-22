@@ -15,12 +15,12 @@ pub struct Items: QuestReward {
     }
 }
 
-// Coins of the experience's currency, minted by the questbook (its owner grants
-// that) into the purse every player carries.
-pub struct Coins: QuestReward {
+// Coins of the base library's currency, earned into the purse every player carries
+// (its mod mints them). Named apart from that currency's own `Coins`.
+pub struct CoinReward: QuestReward {
     amount: int
 
     fn give(to: Player, choice: int?) acts {
-        to.CoinPurse.deposit(Gold.mint(amount, reason: "quest reward"))
+        to.CoinPurse.earn(amount, from: "quest reward")
     }
 }

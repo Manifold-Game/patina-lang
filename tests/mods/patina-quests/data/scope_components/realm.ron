@@ -1,6 +1,7 @@
-// On the default realm's carrier: the questbook, and the stream it hears.
+// On the default realm's carrier: the questbook, and the stream it hears
+// (base-quests').
 ScopeComponents(
     id: "game:realm",
     scope: Realm("manifold:default"),
-    components: ["game:questbook", "game:happenings"],
+    components: ["game:questbook", "base:happenings"],
 )
