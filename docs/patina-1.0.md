@@ -808,6 +808,18 @@ how long.
   (D01-D15, D27, D36, D38, D40, D42, D67, D68), several in progress tonight.
 - [ ] A toolchain a creator can install: a released `patina` binary, and publishing without
   cargo, Node, jco and Chromium on the creator's machine (FL T02).
+  - Built locally (2026-11-21, `tools/creator-toolchain`, [install](install.md)):
+    - an archive per platform (Linux, Windows) with `patina`, the engine's packer and the
+      SDK's host bundle;
+    - install scripts that check every file;
+    - an installed `patina` needs no engine checkout or cargo.
+  - The engine's packer transpiles in process (E-a, engine branch `patina/creator-toolchain`):
+    no jco or Node for the bundle.
+  - Waits on the owner (the creator-toolchain spec's questions):
+    - where the parity gate's browser half runs, so Chromium leaves the creator's machine (Q1);
+    - where releases live (Q2);
+    - signing (Q3);
+    - what shipping binaries publishes (Q8).
 - [ ] A creator's guide on the public modding docs (`docs.manifold.quest`). The engine's
   `docs/publication.toml` publishes no Patina page.
 - [ ] Criteria 3, 5 and 7 met, so a creator meets the language through its tools, its

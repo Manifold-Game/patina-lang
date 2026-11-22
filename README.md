@@ -17,7 +17,8 @@ could host it.
 > server from one source, natively and in the browser; blocks, creatures' brain hooks,
 > traits across mods, lists, maps, conserved amounts and items, data files and screens
 > are checked against the scripts. The tools are `patina build`, `check`, `watch`,
-> `publish`, `fmt` and `lsp` (a language server). What is left before 1.0 is the
+> `publish`, `fmt` and `lsp` (a language server), installable as one archive with its SDK
+> ([install](docs/install.md)). What is left before 1.0 is the
 > [1.0 checklist](docs/patina-1.0.md).
 >
 > **The language** is described as it is in the [reference](docs/reference/README.md),
