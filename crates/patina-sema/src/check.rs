@@ -2580,14 +2580,15 @@ impl Cx<'_> {
     }
 
     /// The name an `if let` binds, in a scope of its own (left open for the block),
-    /// and the components its type says the value must have [F2].
+    /// the components its type says the value must have [F2], and each trait its
+    /// `with` names ([`TraitBound`]).
     fn if_let_binding(
         &mut self,
         i: ast::IfStmt<'_>,
         name: Option<&SyntaxToken>,
         value: &Expr,
         range: TextRange,
-    ) -> (LocalId, Vec<String>, Vec<(LocalId, Ty, LocalId, u16)>) {
+    ) -> (LocalId, Vec<String>, Vec<TraitBound>) {
         // `if let p: Player with CoinPurse = to`: a player or an entity that is
         // always there, narrowed by the components it must have [F2].
         let narrows = i.let_type().is_some_and(|t| !t.with().is_empty());
@@ -15313,3 +15314,8 @@ fn label_key(checked: &mut [Expr]) {
         range: at,
     };
 }
+
+/// A trait an `if let`'s `with` names on the entity it binds (`if let e: Entity with
+/// Freezable = x`): the entity's local, its type, the hidden local holding the thing on
+/// it that offers the trait, and the trait [X3; trait-remainders].
+type TraitBound = (LocalId, Ty, LocalId, u16);

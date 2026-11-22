@@ -594,14 +594,14 @@ fn a_trait_function_that_fails_crosses_its_failure() {
         "pub enum Short { few(left: int) }
 
 pub trait Stocked {
-    fn draw(n: int) -> int fails Short
+    fn draw(n: int) -> int fails Short acts
 }
 
 pub component Vault: Stocked {
     sync var stock = 3
     sync var draws = 0
 
-    fn draw(n: int) -> int fails Short {
+    fn draw(n: int) -> int fails Short acts {
         draws += 1
         if n > stock {
             fail .few(stock)
