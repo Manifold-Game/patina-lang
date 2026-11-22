@@ -1248,6 +1248,9 @@ impl Lw<'_> {
         else {
             unreachable!("`stmt_for_in` lowers its own kind")
         };
+        if self.each_call(*local, list, body) {
+            return;
+        }
         let v = self.expr(list);
         let item = list.ty.item().unwrap_or(Ty::Error);
         let stride = list_stride(item);
@@ -1284,6 +1287,65 @@ impl Lw<'_> {
             Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
         ));
         self.loop_close(labels);
+    }
+
+    /// `for t in things { t.f(a, b) }`, the call the body's only statement, as one
+    /// call of [`crate::trait_each_entry`] [lists-seams S6]: when the things are
+    /// narrow, the call can't fail, and its arguments are constants or the body's
+    /// locals other than `t` (which nothing in the loop changes, so they are worked
+    /// out once). The meaning is the loop's: each thing in list order, and the
+    /// first the host refuses fails the run at the call. The caller's frames go to
+    /// the host around it, as another mod's thing may come back to the mod.
+    fn each_call(&mut self, local: LocalId, list: &TE, body: &[Stmt]) -> bool {
+        if wide_things() || !matches!(list.ty.item(), Some(Ty::Thing(_))) {
+            return false;
+        }
+        let [Stmt::Expr(call)] = body else {
+            return false;
+        };
+        let TK::TraitCall {
+            thing,
+            name,
+            args,
+            fails: None,
+            ..
+        } = &call.kind
+        else {
+            return false;
+        };
+        if !matches!(thing.kind, TK::Local(l) if l == local) {
+            return false;
+        }
+        let steady = |a: &TE| match &a.kind {
+            TK::Int(_) | TK::Float(_) | TK::Bool(_) | TK::Str(_) | TK::EnumCase(..) => true,
+            TK::Local(l) => *l != local,
+            _ => false,
+        };
+        if !args.iter().all(steady) {
+            return false;
+        }
+        let v = self.expr(list);
+        let mut flat_args = vec![v[0].clone(), v[1].clone()];
+        for a in args {
+            flat_args.extend(self.expr(a));
+        }
+        self.emit_pos(call.range);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::FLUSH_FRAMES.into()),
+            args: vec![Operand::Local(CTX)],
+            results: vec![],
+        });
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::trait_each_entry(name)),
+            args: flat_args,
+            results: vec![],
+        });
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::RELOAD_FRAMES.into()),
+            args: vec![Operand::Local(CTX)],
+            results: vec![],
+        });
+        true
     }
 
     /// A value's flat values from the cells at `at + offset`, eight bytes each.
@@ -10498,6 +10560,21 @@ impl Lw<'_> {
                         ValTy::I32,
                         Expr::Bin(BinOp::Or, ValTy::I32, timed, Operand::Local(slot.every)),
                     );
+                    // A call paused with no time and not every tick waits on a
+                    // signal (another mod's call that waits, `call-waiting`): the
+                    // signal wakes the task, not the call, so the call is resumed
+                    // whenever the race is, and takes its answer or pauses again
+                    // [X4, M3; lists-seams S5].
+                    let untimed = self.set(
+                        ValTy::I32,
+                        Expr::Bin(
+                            BinOp::LtS,
+                            ValTy::I64,
+                            Operand::Local(slot.at),
+                            Operand::I64(0),
+                        ),
+                    );
+                    let due = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, due, untimed));
                     self.out.push(Vec::new());
                     let mark = self.temp(ValTy::I32);
                     rt(self, task_rt::PUSHED, vec![], vec![mark]);

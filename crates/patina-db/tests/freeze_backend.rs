@@ -83,6 +83,27 @@ fn offers(backend: &Backend, linked: &Linked) -> Vec<(u64, u64, String)> {
         .collect()
 }
 
+/// `calls.call-each` answered as one `calls.call` a thing would be [lists-seams S6]:
+/// each thing's entity and component, the method and the arguments' bytes to `each`,
+/// in list order, and every outcome `returned` with no bytes.
+fn call_each_as_calls(h: &mut Scripted, mut each: impl FnMut(u64, u64, u64, Vec<u8>) + 'static) {
+    h.on("manifold:interop/calls#call-each", move |cx, args| {
+        let method = args[0].i64() as u64;
+        let things = cx.bytes(args[1], Val::I32(args[2].i32() * 24));
+        let bytes = cx.bytes(args[4], args[5]);
+        let word = |r: &[u8], k: usize| u64::from_le_bytes(r[8 * k..8 * k + 8].try_into().unwrap());
+        for row in things.chunks(24) {
+            each(word(row, 0), word(row, 2), method, bytes.clone());
+        }
+        let rp = args[8].i32() as u32;
+        cx.list_at(rp, 0, 4, &vec![0u8; things.len() / 24]);
+        for payload in [12, 20, 28] {
+            cx.list_at(rp, 0, payload, &[]);
+        }
+        Ok(vec![])
+    });
+}
+
 fn method(owner: &str, name: &str) -> u64 {
     type_id(&format!("{owner}::Freezable::{name}"))
 }
@@ -1135,6 +1156,11 @@ component Caster {
             cx.list_at(args[6].i32() as u32, 0, 4, &[]);
             Ok(vec![])
         });
+        // The loop is one `call-each` for the other mod's things [lists-seams S6].
+        let into = std::rc::Rc::clone(called);
+        call_each_as_calls(&mut h, move |entity, component, method, bytes| {
+            into.borrow_mut().push((entity, component, method, bytes));
+        });
         h
     };
     // The types go in the order of their ids, each type's entities by theirs.
@@ -2108,6 +2134,8 @@ component Side {
             cx.list_at(args[6].i32() as u32, 0, 4, answer);
             Ok(vec![])
         });
+        // A loop of `freeze` on things is one `call-each` [lists-seams S6].
+        call_each_as_calls(&mut h, |_, _, _, _| {});
         h
     };
     type Profile = std::collections::BTreeMap<String, u64>;

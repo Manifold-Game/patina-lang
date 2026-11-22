@@ -222,6 +222,625 @@ pub component Vault: Watched {
 }
 ";
 
+const ROSTER: &str = "patina-e2e-roster";
+const CALLER: &str = "patina-e2e-caller";
+const SEATS: &str = "patina-e2e-seats";
+
+/// lists-seams S1: the world's players and lists of entities handed to another mod's
+/// `pub fn` and given back. The roster counts what it is given and gives the same
+/// entities back, a map keyed by entities and a players' map's sum.
+#[test]
+fn lists_of_entities_and_players_cross_a_call() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let roster = tmp.path().join(ROSTER);
+    a_mod(
+        &roster,
+        ROSTER,
+        "",
+        "pub struct Seat {
+    who: Entity
+    row: int
+}
+
+pub component Roster {
+    sync var counted = 0
+
+    pub fn count(of: [Entity]) -> int {
+        counted = of.count
+        return of.count
+    }
+
+    pub fn echo(of: [Entity]) -> [Entity] {
+        return of
+    }
+
+    pub fn seated(of: [Seat]) -> [Entity: int] {
+        var out: [Entity: int] = [:]
+        for s in of {
+            out[s.who] = s.row
+        }
+        return out
+    }
+
+    pub fn here(of: [Player]) -> [Player] {
+        return of
+    }
+
+    pub fn scores(of: [Player: int]) -> int {
+        var sum = 0
+        for p, n in of {
+            sum += n
+        }
+        return sum
+    }
+}
+",
+    );
+    let caller = tmp.path().join(CALLER);
+    a_mod(
+        &caller,
+        CALLER,
+        &format!("{ROSTER} = \"^0.1\"\n"),
+        "component Caller {
+    needs roster: Roster
+    sync var counted = 0
+    sync var same = 0
+    sync var row = 0
+    sync var players = 0
+    sync var points = 0
+
+    on use(user: Entity) {
+        counted = roster.count([user, entity, user])
+        let back = roster.echo([user, entity])
+        if let a = back.first {
+            if a == user { same += 1 }
+        }
+        if let z = back.last {
+            if z == entity { same += 10 }
+        }
+        let seats = roster.seated([Seat(who: entity, row: 7), Seat(who: user, row: 3)])
+        row = seats[entity, or: 0] * 10 + seats[user, or: 0]
+        let here = roster.here(user.players)
+        players = here.count
+        var scores: [Player: int] = [:]
+        for p in here {
+            scores[p] = 5
+        }
+        points = roster.scores(scores)
+    }
+}
+",
+    );
+    Session::open(&roster, &[])
+        .build()
+        .expect("the roster builds");
+    Session::open(&caller, std::slice::from_ref(&roster))
+        .build()
+        .expect("the caller builds against it");
+
+    let players = tmp.path().join(SEATS);
+    player_pack(&players, SEATS, &[], false);
+    write(
+        &players,
+        "data/archetypes/desk.ron",
+        &format!(
+            "Archetype(id: \"{SEATS}:desk\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{CALLER}:caller\": (),
+        \"{CALLER}:caller--public\": (),
+        \"{ROSTER}:roster\": (),
+        \"{ROSTER}:roster--public\": (),
+    }})
+"
+        ),
+    );
+
+    let booted = ModTest::at(&caller)
+        .with_dev_mod(&roster)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the two mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let desk = support::spawn(&mut server, &format!("{SEATS}:desk"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+
+    support::use_entity(&mut server, body, desk);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    let roster_vars = ints(&support::part(
+        &mut server,
+        desk,
+        &format!("{ROSTER}:roster--public"),
+    ));
+    assert_eq!(roster_vars, [3], "the roster counted three entities");
+    let caller_vars = ints(&support::part(
+        &mut server,
+        desk,
+        &format!("{CALLER}:caller--public"),
+    ));
+    assert_eq!(
+        caller_vars,
+        [3, 11, 73, 1, 5],
+        "counted, the same entities back in order, the seats' map, ada as the world's \
+         one player, and the players' map's sum"
+    );
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}
+
+const HEATER: &str = "patina-e2e-heater";
+const COAL: &str = "patina-e2e-coal";
+const KETTLE: &str = "patina-e2e-kettle";
+const HEARTH: &str = "patina-e2e-hearth";
+
+/// lists-seams S2: things handed to another mod's `pub fn` and given back. The heater
+/// declares `Warm` and offers it on its stove; the coal mod offers it too. The kettle,
+/// whose things are wide (it keeps them past the tick), finds both, hands them to the
+/// heater's hub, which warms each (its own stove directly, the coal through the
+/// host), and warms the things it is given back.
+#[test]
+fn things_cross_a_call() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let heater = tmp.path().join(HEATER);
+    a_mod(
+        &heater,
+        HEATER,
+        "",
+        "pub trait Warm {
+    fn warm(by: int)
+}
+
+pub component Stove: Warm {
+    sync var heat = 0
+
+    fn warm(by: int) {
+        heat += by
+    }
+}
+
+pub component Hub {
+    sync var calls = 0
+
+    pub fn warm_all(of: [Warm], by: int) -> int {
+        calls += 1
+        for t in of {
+            t.warm(by)
+        }
+        return of.count
+    }
+
+    pub fn one(t: Warm) -> [Warm] {
+        calls += 1
+        t.warm(1)
+        return [t, t]
+    }
+
+    pub fn maybe(t: Warm?) -> Warm? {
+        calls += 1
+        return t
+    }
+}
+",
+    );
+    let coal = tmp.path().join(COAL);
+    a_mod(
+        &coal,
+        COAL,
+        &format!("{HEATER} = \"^0.1\"\n"),
+        "component Coal: Warm {
+    sync var heat = 0
+
+    fn warm(by: int) {
+        heat += by
+    }
+}
+",
+    );
+    let kettle = tmp.path().join(KETTLE);
+    a_mod(
+        &kettle,
+        KETTLE,
+        &format!("{HEATER} = \"^0.1\"\n"),
+        "component Kettle {
+    needs hub: Hub
+    sync var counted = 0
+    sync var back = 0
+    sync var some = 0
+    var kept: [Warm] = []
+
+    on use(user: Entity) {
+        kept = world.all(Warm)
+        counted = hub.warm_all(kept, by: 5)
+        if let t = kept.first {
+            let two = hub.one(t)
+            back = two.count
+            for w in two {
+                w.warm(100)
+            }
+        }
+        if let m = hub.maybe(kept.first) {
+            some = 1
+        }
+    }
+}
+",
+    );
+    Session::open(&heater, &[])
+        .build()
+        .expect("the heater builds");
+    Session::open(&coal, std::slice::from_ref(&heater))
+        .build()
+        .expect("the coal builds against it");
+    Session::open(&kettle, std::slice::from_ref(&heater))
+        .build()
+        .expect("the kettle builds against it");
+
+    let players = tmp.path().join(HEARTH);
+    player_pack(&players, HEARTH, &[], false);
+    write(
+        &players,
+        "data/archetypes/hearth.ron",
+        &format!(
+            "Archetype(id: \"{HEARTH}:hearth\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{KETTLE}:kettle\": (),
+        \"{KETTLE}:kettle--public\": (),
+        \"{HEATER}:stove\": (),
+        \"{HEATER}:stove--public\": (),
+        \"{HEATER}:hub\": (),
+        \"{HEATER}:hub--public\": (),
+        \"{COAL}:coal\": (),
+        \"{COAL}:coal--public\": (),
+    }})
+"
+        ),
+    );
+
+    let booted = ModTest::at(&kettle)
+        .with_dev_mod(&heater)
+        .with_dev_mod(&coal)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the four mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let hearth = support::spawn(&mut server, &format!("{HEARTH}:hearth"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+
+    support::use_entity(&mut server, body, hearth);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    let mut part = |name: &str| ints(&support::part(&mut server, hearth, name));
+    let kettle_vars = part(&format!("{KETTLE}:kettle--public"));
+    assert_eq!(
+        kettle_vars,
+        [2, 2, 1],
+        "both things counted, one given back twice, an optional thing back"
+    );
+    let hub_vars = part(&format!("{HEATER}:hub--public"));
+    assert_eq!(hub_vars, [3], "the hub was called three times");
+    let stove = part(&format!("{HEATER}:stove--public"));
+    let coal_heat = part(&format!("{COAL}:coal--public"));
+    let mut heats = [stove[0], coal_heat[0]];
+    heats.sort();
+    assert_eq!(
+        heats,
+        [5, 206],
+        "each warmed by 5; the first also by 1 in the hub and twice by 100 when it came back"
+    );
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}
+
+const BELLOWS: &str = "patina-e2e-bellows";
+
+/// lists-seams S6: a loop that only warms each thing it finds is one `call-each` for
+/// other mods' things and a direct call for the mod's own, in list order. The
+/// bellows offers `Warm` itself (its ember) beside the heater's stove and the coal.
+#[test]
+fn a_loop_of_trait_calls_is_one_call_each() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let heater = tmp.path().join(HEATER);
+    a_mod(
+        &heater,
+        HEATER,
+        "",
+        "pub trait Warm {
+    fn warm(by: int)
+}
+
+pub component Stove: Warm {
+    sync var heat = 0
+
+    fn warm(by: int) {
+        heat += by
+    }
+}
+",
+    );
+    let coal = tmp.path().join(COAL);
+    a_mod(
+        &coal,
+        COAL,
+        &format!("{HEATER} = \"^0.1\"\n"),
+        "component Coal: Warm {
+    sync var heat = 0
+
+    fn warm(by: int) {
+        heat += by
+    }
+}
+",
+    );
+    let bellows = tmp.path().join(BELLOWS);
+    a_mod(
+        &bellows,
+        BELLOWS,
+        &format!("{HEATER} = \"^0.1\"\n"),
+        "component Ember: Warm {
+    sync var heat = 0
+
+    fn warm(by: int) {
+        heat += by
+    }
+
+    on use(user: Entity) {
+        let by = 7
+        for w in world.all(Warm) {
+            w.warm(by)
+        }
+    }
+}
+",
+    );
+    Session::open(&heater, &[])
+        .build()
+        .expect("the heater builds");
+    for m in [&coal, &bellows] {
+        Session::open(m, std::slice::from_ref(&heater))
+            .build()
+            .expect("it builds against the heater");
+    }
+
+    let players = tmp.path().join(HEARTH);
+    player_pack(&players, HEARTH, &[], false);
+    write(
+        &players,
+        "data/archetypes/hearth.ron",
+        &format!(
+            "Archetype(id: \"{HEARTH}:hearth\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{BELLOWS}:ember\": (),
+        \"{BELLOWS}:ember--public\": (),
+        \"{HEATER}:stove\": (),
+        \"{HEATER}:stove--public\": (),
+        \"{COAL}:coal\": (),
+        \"{COAL}:coal--public\": (),
+    }})
+"
+        ),
+    );
+
+    let booted = ModTest::at(&bellows)
+        .with_dev_mod(&heater)
+        .with_dev_mod(&coal)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the four mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let hearth = support::spawn(&mut server, &format!("{HEARTH}:hearth"), at);
+    let second = support::spawn(&mut server, &format!("{HEARTH}:hearth"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+
+    support::use_entity(&mut server, body, hearth);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    for e in [hearth, second] {
+        for part in [
+            format!("{BELLOWS}:ember--public"),
+            format!("{HEATER}:stove--public"),
+            format!("{COAL}:coal--public"),
+        ] {
+            let vars = ints(&support::part(&mut server, e, &part));
+            assert_eq!(vars, [7], "{part} warmed once by 7");
+        }
+    }
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}
+
+const LEDGER: &str = "patina-e2e-ledger";
+const SCRIBE: &str = "patina-e2e-scribe";
+const DESKS: &str = "patina-e2e-desks";
+
+/// lists-seams S3: a struct's trait value handed to another mod's `pub fn`, alone and
+/// in a list. The ledger declares `Goal` and its struct `Collect`; the scribe makes
+/// `Collect`s and hands them over, gets two back as a `[Goal]` (the ledger's `pair`)
+/// and hands that list back; the ledger calls each through the trait.
+#[test]
+fn trait_values_cross_a_call() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let ledger = tmp.path().join(LEDGER);
+    a_mod(
+        &ledger,
+        LEDGER,
+        "",
+        "pub trait Goal {
+    fn goal() -> int
+}
+
+pub struct Collect: Goal {
+    n: int
+
+    fn goal() -> int {
+        return n * 10
+    }
+}
+
+pub component Book {
+    sync var seen = 0
+
+    pub fn goal_of(t: Goal) -> int {
+        seen += 1
+        return t.goal()
+    }
+
+    pub fn total(of: [Goal]) -> int {
+        seen += 1
+        var sum = 0
+        for t in of {
+            sum += t.goal()
+        }
+        return sum
+    }
+
+    pub fn pair(a: Goal, b: Goal) -> [Goal] {
+        return [a, b]
+    }
+}
+",
+    );
+    let scribe = tmp.path().join(SCRIBE);
+    a_mod(
+        &scribe,
+        SCRIBE,
+        &format!("{LEDGER} = \"^0.1\"\n"),
+        "component Scribe {
+    needs book: Book
+    sync var one = 0
+    sync var sum = 0
+
+    on use(user: Entity) {
+        one = book.goal_of(Collect(n: 3))
+        let all = book.pair(Collect(n: 3), b: Collect(n: 4))
+        sum = book.total(all)
+    }
+}
+",
+    );
+    Session::open(&ledger, &[])
+        .build()
+        .expect("the ledger builds");
+    Session::open(&scribe, std::slice::from_ref(&ledger))
+        .build()
+        .expect("the scribe builds against it");
+
+    let players = tmp.path().join(DESKS);
+    player_pack(&players, DESKS, &[], false);
+    write(
+        &players,
+        "data/archetypes/desk.ron",
+        &format!(
+            "Archetype(id: \"{DESKS}:desk\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{SCRIBE}:scribe\": (),
+        \"{SCRIBE}:scribe--public\": (),
+        \"{LEDGER}:book\": (),
+        \"{LEDGER}:book--public\": (),
+    }})
+"
+        ),
+    );
+
+    let booted = ModTest::at(&scribe)
+        .with_dev_mod(&ledger)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the three mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let desk = support::spawn(&mut server, &format!("{DESKS}:desk"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+
+    support::use_entity(&mut server, body, desk);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    let scribe_vars = ints(&support::part(
+        &mut server,
+        desk,
+        &format!("{SCRIBE}:scribe--public"),
+    ));
+    assert_eq!(
+        scribe_vars,
+        [30, 70],
+        "one task's goal, and the list's goals summed by the ledger"
+    );
+    let book_vars = ints(&support::part(
+        &mut server,
+        desk,
+        &format!("{LEDGER}:book--public"),
+    ));
+    assert_eq!(book_vars, [2], "the ledger was called twice");
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}
+
 #[test]
 fn a_glue_mod_offers_a_trait_for_another_mods_component() {
     home();
@@ -610,6 +1229,151 @@ fn a_call_between_mods_waits_with_the_callee() {
         "the poker resumed with the result; {seen}"
     );
     assert!(problems.is_empty(), "no problem: {seen}");
+    server.shutdown().unwrap();
+}
+
+/// lists-seams S4, S5: a dependency's `pub fn` that waits, started (the caller goes on
+/// at once and keeps the `Task`), started and cancelled at once (the call ends with
+/// it: its later code never runs), and raced in `wait first` against a time it beats.
+#[test]
+fn a_call_between_mods_that_waits_is_started_cancelled_and_raced() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let kiln = tmp.path().join(KILN);
+    a_mod(
+        &kiln,
+        KILN,
+        "",
+        "pub component Kiln {
+    sync var heat = 0
+    sync var fired = 0
+
+    pub fn fire(to: int) -> int {
+        fired += 1
+        wait 1s
+        heat += to
+        return to * 2
+    }
+}
+",
+    );
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{KILN} = \"^0.1\"\n"),
+        "component Poker {
+    needs kiln: Kiln
+    sync var raced = 0
+    sync var went_on = 0
+    sync var uses = 0
+    var firing: Task? = none
+
+    on use(user: Entity) {
+        uses += 1
+        if uses == 1 {
+            firing = start kiln.fire(5)
+            went_on = 1
+        } else if uses == 2 {
+            let t = start kiln.fire(100)
+            t.cancel()
+        } else {
+            wait first {
+                kiln.fire(7) => { raced = 1 }
+                3s => { raced = 2 }
+            }
+        }
+    }
+}
+",
+    );
+    Session::open(&kiln, &[]).build().expect("the kiln builds");
+    Session::open(&poker, std::slice::from_ref(&kiln))
+        .build()
+        .expect("the poker builds against it");
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[], false);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{POKER}:poker\": (),
+        \"{POKER}:poker--public\": (),
+        \"{KILN}:kiln\": (),
+        \"{KILN}:kiln--public\": (),
+    }})
+"
+        ),
+    );
+    let booted = ModTest::at(&poker)
+        .with_dev_mod(&kiln)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the two mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    let parts = |server: &mut _| {
+        (
+            ints(&support::part(
+                server,
+                rig,
+                &format!("{POKER}:poker--public"),
+            )),
+            ints(&support::part(server, rig, &format!("{KILN}:kiln--public"))),
+        )
+    };
+    let seen = |server: &mut _| {
+        let (p, k) = parts(server);
+        let problems = support::notices(server);
+        format!("poker {p:?}, kiln {k:?}, problems {problems:#?}")
+    };
+
+    // Started: the poker went on at once, the kiln waits.
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 6).unwrap();
+    let s = seen(&mut server);
+    assert_eq!(parts(&mut server), (vec![0, 1, 1], vec![0, 1]), "{s}");
+    // Past its second: the started call ran to its end.
+    server.step_with(&mut [&mut ada], 60).unwrap();
+    let s = seen(&mut server);
+    assert_eq!(parts(&mut server).1, [5, 1], "the started call ended; {s}");
+
+    // Started and cancelled at once: its later code never runs.
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 80).unwrap();
+    let s = seen(&mut server);
+    let (poker_vars, kiln_vars) = parts(&mut server);
+    assert_eq!(poker_vars, [0, 1, 2], "{s}");
+    assert_eq!(kiln_vars[0], 5, "the cancelled call added no heat; {s}");
+
+    // Raced against three seconds: the kiln's second wins.
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 80).unwrap();
+    let s = seen(&mut server);
+    let (poker_vars, kiln_vars) = parts(&mut server);
+    assert_eq!(poker_vars, [1, 1, 3], "the call's arm won; {s}");
+    assert_eq!(kiln_vars[0], 12, "the raced call added its heat; {s}");
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();
 }
 
