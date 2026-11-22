@@ -562,12 +562,10 @@ fn a_refused_reward_says_the_engines_words() {
 // raised on the cell. The engine's values here: a conveyor is type 9, a value is
 // 2000 + frozen, `frozen` is slot 6.
 
-const FREEZABLE: &str = "pub trait Freezable {
-    fn freeze(duration: time) acts
-    fn is_frozen() -> bool => false
-    event thawed()
-}
-";
+// The example's own trait (base-logic's `Freezable` as it shows it), which its
+// conveyor offers whole: `thaw` is required since base-logic 0.3.0.
+const FREEZABLE: &str =
+    include_str!("../../../examples/scripts/09-freeze-spell/base__freezable.pta");
 const CONVEYOR: &str =
     include_str!("../../../examples/scripts/09-freeze-spell/beltworks__conveyor.pta");
 const CONVEYOR_DEF: &str =

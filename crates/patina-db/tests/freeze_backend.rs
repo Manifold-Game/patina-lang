@@ -128,9 +128,17 @@ fn traits_declared(backend: &Backend, linked: &Linked) -> Vec<(String, u64, Stri
         .collect()
 }
 
-/// The id of the example's trait's shape.
+/// The id of this file's trait's shape ([`FREEZABLE`]).
 fn freezable_shape() -> u64 {
     type_id("fn freeze(time)->nothing;fn is_frozen()->bool;event thawed;")
+}
+
+/// The id of the example's trait's shape (`base__freezable.pta`, base-logic's as it
+/// shows it): since base-logic 0.3.0 (the owner's item 683) it promises a required
+/// `thaw`, so its shape, and the id an offerer and a caster meet by, is not
+/// [`FREEZABLE`]'s.
+fn example_shape() -> u64 {
+    type_id("fn freeze(time)->nothing;fn thaw()->nothing;fn is_frozen()->bool;event thawed;")
 }
 
 /// An offerer declares, for each component and trait: every function the trait
@@ -1000,7 +1008,7 @@ fn the_nova_freezes_what_any_mod_offers_nearest_first() {
     assert_eq!(
         *asked.borrow(),
         [(
-            FoundBy::Trait(type_id("base::Freezable"), freezable_shape()),
+            FoundBy::Trait(type_id("base::Freezable"), example_shape()),
             true
         )]
     );
@@ -1951,9 +1959,12 @@ fn what_a_mods_bytes_are() {
     // Engine bulk-20 (37,946 and 28,765 before; batch U): the declarations end with
     // `component_catch_ups` (catchup-countdown E-C1), an empty list for a mod with none:
     // one byte, the same shipped.
+    // base-logic 0.3.0 (perf-opt-1, batch W; 37,947 and 28,766 before): the owner's
+    // item 683 makes `Freezable.thaw` required, so the puddle offers it: one more
+    // offered function, exported and declared, 378 bytes, 339 shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_947, 28_766),
+        (38_325, 29_105),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
@@ -1983,9 +1994,12 @@ fn what_a_mods_bytes_are() {
     // functions' declarations, as the nova's, one byte each.
     // Engine bulk-20 (28,778 and 21,233 before; batch U): `component_catch_ups`, as the
     // nova's, one byte.
+    // base-logic 0.3.0 (perf-opt-1, batch W; 28,779 and 21,234 before): the conveyor
+    // and the crate offer the now required `Freezable.thaw`, the conveyor's `thaw_in`
+    // calling it: 671 bytes, 591 shipped.
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (28_779, 21_234),
+        (29_450, 21_825),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);
