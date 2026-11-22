@@ -150,30 +150,19 @@ fn w_a_dependencys_function_that_waits_is_offered_and_waited_on() {
             .any(|u| text(at(u, "name")) == "kiln::Kiln.fire"),
         "{uses:?}"
     );
-    // Started, it is a task of the caller's, kept and cancelled [lists-seams S4]:
-    // through a function the caller's component gets, which makes the call and
-    // waits with it.
+    // Started, it is a task of the caller's, kept and cancelled; raced, an arm of
+    // `wait first` [lists-seams S4, S5]: through a function the caller's component
+    // gets, which makes the call and waits with it.
     let d = dependent(
         &backend,
         "component Potter {
     needs kiln: Kiln
     var firing: Task? = none
+    var got = 0
 
     on use(by: Player) {
         firing = start kiln.fire(5)
     }
-}
-",
-        vec![surface.clone()],
-    );
-    assert!(errors(&d).is_empty(), "{:#?}", errors(&d));
-    // Raced, an arm of `wait first`: not built yet (P0809; lists-seams S5 deferred to
-    // batch V, its race lost the task).
-    let raced = dependent(
-        &backend,
-        "component Potter {
-    needs kiln: Kiln
-    var got = 0
 
     fn race() {
         wait first {
@@ -185,11 +174,7 @@ fn w_a_dependencys_function_that_waits_is_offered_and_waited_on() {
 ",
         vec![surface],
     );
-    assert!(
-        errors(&raced).iter().any(|(c, _)| *c == "P0809"),
-        "{:#?}",
-        errors(&raced)
-    );
+    assert!(errors(&d).is_empty(), "{:#?}", errors(&d));
     let linked = d.linked.expect("it links");
     let uses = items(at(&declared(&backend, &linked), "calls.uses")).to_vec();
     assert!(
