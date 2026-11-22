@@ -2337,7 +2337,8 @@ Chapter(
 // retitling or reordering quests changes nothing.
 
 // A task's count, and the kind of task it was counted for (its struct's name): a
-// task whose kind an edit changed starts again.
+// task whose kind an edit changed starts again. A kind renamed in code, with its
+// old name in its struct's \`was\`, is the same kind (\`kind.names\`).
 pub struct Tally {
     count: int
     kind: string
@@ -2469,6 +2470,7 @@ pub component QuestProgress {
     // one's open state and counts go too, and what was done, who may claim and who
     // has stay, to be claimed; a removed
     // task's count goes, and so does one counted for a kind the task no longer is;
+    // a renamed task's count, and one counted for its kind's old name, stay;
     // a lowered goal completes what is already past it; a raised goal or an added
     // task leaves a done quest done; and quests now ready open. What opened, by id.
     fn follow_edits() -> [string] {
@@ -2486,6 +2488,14 @@ pub component QuestProgress {
                     quests.add(quest.id)
                     for t in quest.tasks { tasks.add("{quest.id}/{t.id}") }
                 }
+                // A task renamed in its quest: its count follows from the ids it had.
+                for t in quest.tasks {
+                    if let olds = t.was {
+                        for old in olds {
+                            if let c = counts.remove("{quest.id}/{old}") { counts["{quest.id}/{t.id}"] = c }
+                        }
+                    }
+                }
                 for old in quest.was {
                     let was: string = "{chapter.id}/{old}"
                     if let at = open.remove(was) { open[quest.id] = at }
@@ -2493,6 +2503,11 @@ pub component QuestProgress {
                     if let left = unclaimed.remove(was) { unclaimed[quest.id] = left }
                     for t in quest.tasks {
                         if let c = counts.remove("{was}/{t.id}") { counts["{quest.id}/{t.id}"] = c }
+                        if let olds = t.was {
+                            for old in olds {
+                                if let c = counts.remove("{was}/{old}") { counts["{quest.id}/{t.id}"] = c }
+                            }
+                        }
                     }
                     // Who may claim it, and who has, by player.
                     for key in eligible.keys {
@@ -2527,7 +2542,14 @@ pub component QuestProgress {
                 open[quest.id] = revision
                 for t in quest.tasks {
                     if let c = counts["{quest.id}/{t.id}"] {
-                        if c.kind != "{t.kind}" { counts.remove("{quest.id}/{t.id}") }
+                        if c.kind != "{t.kind}" {
+                            // Counted for the kind's old name: kept, under today's.
+                            if t.kind.names.contains(c.kind) {
+                                counts["{quest.id}/{t.id}"] = Tally(count: c.count, kind: "{t.kind}")
+                            } else {
+                                counts.remove("{quest.id}/{t.id}")
+                            }
+                        }
                     }
                 }
                 if !quest.tasks.any(t => counted(quest, task: t) < t.kind.goal()) {
@@ -2625,6 +2647,9 @@ pub struct Quest {
 // \`Task\` is the language's word for a paused call, so a quest's task is an entry.
 pub struct TaskEntry {
     id: string
+    // Ids it had before: its count follows. Optional, so a task without one costs a
+    // chapter's decoding one byte, not a list.
+    was: [string]? = none
     kind: QuestTask
 }
 
