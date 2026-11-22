@@ -2893,11 +2893,16 @@ except where marked]:
   both stay, the engine saying which one answers a use [decided by the owner, 2026-11-20,
   accepting items-1's recommendation Q6]. Input reaches the held item as well as the
   player's components, and an item's handlers can be predicted. Predicted code may read
-  the held item's synced vars; changing them goes in `server { }` for now, and the
-  compiler reports a predicted item var write with a fix that wraps it. Items can offer
-  traits, and client code may read a held item's synced vars for a HUD, both later
-  [decided by the owner, 2026-11-20, accepting items-1's recommendations Q7, Q8]. Looks, icon, grip and stack size stay data [O6; item vars in predicted code
-  agreed with the script-host-predicted engine spec, 2026-11-09].
+  the held item's synced vars, and change them outside `server { }`: the write is the
+  reaction's on both machines, the player's machine showing it until the server's answer,
+  which takes it back if it differs [decided by the owner, 2026-11-21, item behaviour D2,
+  reversing "changing them goes in `server { }` for now"; built by items-1]. Items offer
+  `pub` traits on their stacks, called `stack.Trait?.method(…)` on any holder's stack named
+  by its place, a clash refused at load [the owner's D3, 2026-11-21; built by items-1], and
+  client code reads a held item's synced vars for a HUD (`me.Wand`) [decided by the owner,
+  2026-11-20, accepting items-1's recommendations Q7, Q8; built by items-1]. Looks, icon,
+  grip and stack size stay data [O6; item vars in predicted code agreed with the
+  script-host-predicted engine spec, 2026-11-09].
 - `inventory.take(slot)` lifts a slot's stack; the engine gives the bag's layout and the
   kind of what was lifted. `inventory.give(stack)` puts the stack in the bag and fails
   `BagFull` when the engine says it does not fit, with the stack kept by the run. It has

@@ -1,13 +1,12 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch R
-(2026-11-22: on batch Q2's `4b8603e`, with the ladder on base: the examples' stand-ins
-replaced by the base library's code, and a call into a dependency cheaper where nothing can
-come back), against the engine's slice in `next` (`30485c3c28`) and the base library at
-`a2b617e` (base-lib-4's and ladder-on-base's packs, rebuilt for bulk-18's declarations v18;
-a component built before bulk-16 is refused at boot, since bulk-16 changed the declarations
-in place).
+to, and what a script meets at the engine's limits. As of patina-lang batch S
+(2026-11-22: on batch R's `1216e8d`, with item behaviour's compiler and versioning-2's
+upgrade across parts and for enums), against the engine's slice on bulk-19 (`7dd998da91`:
+item behaviour stage 4, D80's rejoin fixes, owner tags) and the base library at `a2b617e`
+(base-lib-4's and ladder-on-base's packs; bulk-19 builds them to the same bytes; a component
+built before bulk-16 is refused at boot, since bulk-16 changed the declarations in place).
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
@@ -489,7 +488,6 @@ Limits are for each mod, each tick:
   as their machine shows them, a snapshot where it is read (each `me.Wand` reads it
   again). Only `me`'s items, only in client code (P0883); a plain `var` never reaches the
   player's machine (P0884). Needs an engine with `manifold:item/held`.
-- **Not built yet:** traits offered by items.
 
 ## Items and coins (one of a kind)
 

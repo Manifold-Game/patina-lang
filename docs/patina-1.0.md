@@ -49,7 +49,9 @@ trait values decoded once a revision, tags and cues, and `internal fn`'s engine 
 against bulk-18 `7a5f8818d7` and base `6086a82`, base-lib-4's packs rebuilt for bulk-18's
 declarations) did the same; ladder-on-base waits for batch R. Batch R (`batch/2026-11-22r`:
 ladder-on-base with rung-18's follow-ups, against `next`'s slice `30485c3c28` and base
-`a2b617e`) did the same, and ticked the engine work landed (#583, #587).
+`a2b617e`) did the same, and ticked the engine work landed (#583, #587). Batch S
+(`batch/2026-11-22s`: items-1's item behaviour and versioning-2, against bulk-19
+`7dd998da91` and base `a2b617e`) did the same.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -68,9 +70,9 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L); a block's screen opened `on: block`, hovered as `open_screen` (batch M) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
-| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (359 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
+| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (370 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 155 items: 116 done, 39 not (18 of them under criterion 1).
+The checklist below holds 155 items: 118 done, 37 not (17 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -205,8 +207,12 @@ delegation") aren't in the 91.
   release's `held`; client-team: `entity.input` (the engine's E3).
 - [x] `world.trace(from:, to:)` (P5, dec:1145-1146). Only `Aim.trace` is bound
   (prelude:162). items-screens-1 `117214e` (batch H): `world.trace(from:, to:, hits:)`.
-- [ ] Item behaviour: `item Name { }`, per-stack vars, `on equipped`, `Carried`,
-  predicted handlers on items (O6, dec:1735-1753). FL C24; the engine side is unbuilt too.
+- [x] Item behaviour: `item Name { }`, per-stack vars, `on equipped`, `Carried`,
+  predicted handlers on items (O6, dec:1735-1753). FL C24. items-1 (rung-16, batch S, on
+  bulk-19's lane-8): items and their stacks' vars, item runs and tasks, predicted item
+  handlers and their var writes (the owner's D2), cooldowns, plain presses, upgrades,
+  traits on items (D3), client reads of held items (`me.Wand`); the items e2e. Not yet:
+  Cooldown's `per: .item` (below).
 - [x] A shared value for the entity a predicted trace hit (dec:1259-1263). Decided and
   deferred: past 1.0, by the owner 2026-11-21; P0847 stays, nothing reserved.
 - [x] A warning when a request's values don't decode (dec:470-474). Engine; FL D06 builds
@@ -507,9 +513,9 @@ client-team bound `entity.input`, client code's action states, the team changes 
   `realm.open_world`, `experience.worlds`). `can_edit` and `break_block` (B6) are reached
   (blocks-1 `0c9319b`) and `dawn`/`dusk` handled (lang-core-3).
 - [x] `Block.placed`, `broken`, `neighbour_changed` (B3). blocks-1 `70c1b1b` (batch F).
-- [ ] `Entity.settings_changed`, `equipped`, `unequipped` (dec:68-73; O6).
-  `settings_changed` is handled (lang-core-3, batch E); `equipped` and `unequipped` wait
-  for item behaviour (O6).
+- [x] `Entity.settings_changed`, `equipped`, `unequipped` (dec:68-73; O6).
+  `settings_changed` is handled (lang-core-3, batch E); `equipped` and `unequipped` are an
+  item's `on equipped` and `on unequipped`, the bits of its item scope (items-1, batch S).
 - [x] `Team.create`, `join`, `leave`, `disband` and `player.teams(Party)` (M6,
   dec:384-394). client-team: `join`, `leave`, `disband` from a team kind's code, read
   back in the run (the engine's reach-1 E1), and `player.teams(Party)` (E2). base-lib-4

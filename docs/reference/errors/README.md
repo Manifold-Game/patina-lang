@@ -147,7 +147,7 @@ under.
 | [P0462](p04.md#p0462-a-definitions-value-is-not-of-the-settings-type) | error | A definition's value is not of the setting's type | `patina-sema/blocks.rs` |
 | [P0463](p04.md#p0463-a-script-uses-a-property-that-names-its-values) | error | A script uses a property that names its values | `patina-sema/check.rs` |
 | [P0464](p04.md#p0464-block-has-no-such-property) | error | `block` has no such property | `patina-sema/check.rs` |
-| [P0465](p04.md#p0465-block-code-names-entity) | error | Block code names `entity` | `patina-sema/check.rs` |
+| [P0465](p04.md#p0465-block-or-item-code-names-entity) | error | Block or item code names `entity` | `patina-sema/check.rs` |
 | [P0466](p04.md#p0466-code-changes-blockposition) | error | Code changes `block.position` | `patina-sema/check.rs` |
 | [P0467](p04.md#p0467-a-mints-reason-is-not-fixed-text) | error | A mint's reason is not fixed text | `patina-sema/check.rs` |
 | [P0468](p04.md#p0468-random-is-not-given-a-range) | error | `random` is not given a range | `patina-sema/check.rs` |
