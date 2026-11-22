@@ -286,8 +286,9 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         }
         // A moment: milliseconds since 1970, UTC (the engine's role says so).
         Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay | Ty::Opt(_) => Value::unit("I64"),
-        // A placed thing, by its durable id: 0 until it is picked.
-        Ty::Host(h) if h.repr == Repr::Placed => Value::unit("I64"),
+        // A placed thing, by its durable id: 0 until it is picked. A cue, by the id
+        // its machine gave it [tags-and-cues].
+        Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => Value::unit("I64"),
         Ty::Bool => Value::unit("Bool"),
         Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
             Value::unit("F64")

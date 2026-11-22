@@ -33,6 +33,9 @@ pub enum Repr {
     /// A block's place, or how far one is from another: three whole numbers, in
     /// blocks [B6].
     BlockPos,
+    /// Something the host gave this machine to name it by later (a cue it played): a
+    /// `u64`, carried as an int, 0 for none [P6; tags-and-cues].
+    Handle,
 }
 
 /// A struct's shape: its name and its fields in order [A4]. Interned, so a [`Ty`]
@@ -558,7 +561,7 @@ impl Ty {
     pub fn has_niche(self) -> bool {
         match self {
             Ty::Task | Ty::Enum(_) => true,
-            Ty::Host(h) => matches!(h.repr, Repr::Placed | Repr::Unit),
+            Ty::Host(h) => matches!(h.repr, Repr::Placed | Repr::Unit | Repr::Handle),
             _ => false,
         }
     }

@@ -15,7 +15,7 @@ component LockedDoor {
     }
 
     on use(other) {
-        if other.has_tag(@base:tag/opens_doors) {
+        if other.tags.contains(@base:tag/opens_doors) {
             hinge.toggle()
         }
     }

@@ -621,6 +621,16 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   file's key; `camera.shake(strength:, for:, rate:, at:, within:)` is 15 Hz and 16 m when
   none, scaled by the player's own setting. Each is P0860 in server code. The
   alternative: client sounds by a call of their own.
+- **A cue client code keeps** [P6; decided by the owner, 2026-11-21; built by
+  tags-and-cues]: in a client component, `play_cue` (and `play_particles`) gives the
+  `Cue` it played, kept in a client component's var (`var hum: Cue? = none`) and stopped
+  with `hum.stop()` or `hum?.stop()`. Elsewhere a cue can't be kept: a server component's
+  var is P0407, keeping server code's `play_cue` P0303, and `stop` there P0860. `Cue` is
+  a new kind of host value, a handle the host gave this machine (an int; 0, a refused
+  cue, is `none`). "A client-side var" is a client component's var: no `client var`
+  keyword [the representation, `play_particles` and the var's place decided under the
+  owner's delegation, 2026-11-21; the alternative, a `client var` in a server component,
+  would put a machine's own value in the server's component].
 - **Not built:** item behaviour (O6, the engine's asks E5-E8). HUD values, Local actions
   and `entity.input` are built (client-team, below), and `requests.send` runs end to end.
 
@@ -1729,6 +1739,17 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   predicted code (X6), and the engine refuses an unmarked one on the presser's machine as
   a backstop [P3; cooldowns and the mark agreed with the script-host-predicted engine
   spec].
+- **Tags read like a list** [P3; decided by the owner, 2026-11-21; built by
+  tags-and-cues]: `entity.tags.contains(@t)`, `entity.tags.add(@t)` and
+  `entity.tags.remove(@t)`, the verbs lists use. Predicted code adds and removes only on
+  its own body, through the press's reaction (`predicted#set-tag`), outside
+  `server { }` (P0826 inside: the player's machine skips it); elsewhere a change is
+  P0825. Predicted code reads its own body's tags through the press, and another
+  entity's only in `server { }`, where any entity's are read (`entity#has-tag`). Client
+  code has none. `tags` is a view of the entity, as `input` is, not a list value. `has_tag`
+  stays as the older spelling [the view, the block rule and keeping `has_tag` decided
+  under the owner's delegation, 2026-11-21; the alternative to keeping it, refusing it
+  with a fix, breaks mods for a rename].
 - Motions are Patina, run by the engine. A motion is a struct offering the `Motion` trait,
   whose `step(body: Body, input: StepInput) -> Step` returns `.keep(velocity)` or
   `.end(reason)`; as a struct function it computes only (the engine runs it in its pure

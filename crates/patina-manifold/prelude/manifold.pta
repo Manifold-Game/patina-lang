@@ -81,8 +81,23 @@ host fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease) = "guest:part.t
 // succeeds.
 host fn Entity.play_sound(sound: Sound) = "Entity.play_sound"
 
-// Whether the entity carries the gameplay tag, or one of its descendants.
+// Whether the entity carries the gameplay tag, or one of its descendants. The older
+// spelling of `entity.tags.contains(tag)`.
 host fn Entity.has_tag(tag: Tag) -> bool = "Entity.has_tag"
+
+// The entity's gameplay tags, read and changed as a list is [P3; owner 2026-11-21;
+// tags-and-cues]. (`Tags` is declared at the end, with the other types added since.)
+host let Entity.tags: Tags = "guest:tags"
+// Whether the entity carries the tag, or one of its descendants. In predicted code,
+// the presser's own body's, as both machines have it (a tag its player's machine sees,
+// declared `replicate: Owner` or `Public`); anyone else's is the server's to read, in
+// `server { }`. Client code has none.
+host fn Tags.contains(tag: Tag) -> bool = "guest:tags.contains"
+// Add the tag: only predicted code, on its own body, outside `server { }` (the press's
+// reaction changes it on both machines, and taken back, it is undone).
+host fn Tags.add(tag: Tag) = "guest:tags.add"
+// Remove the tag: as `add`.
+host fn Tags.remove(tag: Tag) = "guest:tags.remove"
 
 // What a player is pressing, read this tick: `entity.input.held(@game:charge)` on a
 // player's body [P1, D5; client-team]. In server code it is the input the server
@@ -197,7 +212,8 @@ host let Hit.entity: Entity? = "guest:hit.entity"
 host let Hit.distance: distance = "guest:hit.distance"
 
 // Play a sound at a point. In predicted code the presser hears it at once and
-// the others hear the server's; taken back, it stops.
+// the others hear the server's; taken back, it stops. In client code it plays on this
+// machine only and gives the `Cue`, which `stop` ends.
 host fn Entity.play_cue(cue: Sound, at: Vec3) = "Client.play_sound"
 
 // Whether the entity's reaction cooldown `key` has run out. In predicted code,
@@ -872,9 +888,16 @@ host fn Draw.text(words: text, at: Vec3, colour: Colour = .white, size: TextSize
 // A particle effect, by the key its particle file gives it: `@game:sparks`.
 host type Particles: asset(particles)
 
+// A cue this machine played (`Cue`, declared at the end): a sound or an effect, which
+// `stop` ends. It is this machine's own, kept only in a client component's var [P6;
+// owner 2026-11-21; tags-and-cues].
+// Stop the cue. One that ended, or never played, stops nothing.
+host fn Cue.stop() = "guest:client.stop_cue"
+
 // Play a particle effect at a place, on this machine only: client code only. It
-// faces `facing` (up when none), at `scale` times its size (1 when none).
-host fn Entity.play_particles(effect: Particles, at: Vec3, facing: Vec3? = none, scale: float? = none) = "guest:client.particles"
+// faces `facing` (up when none), at `scale` times its size (1 when none). It gives
+// the cue, which `stop` ends.
+host fn Entity.play_particles(effect: Particles, at: Vec3, facing: Vec3? = none, scale: float? = none) -> Cue = "guest:client.particles"
 
 // `camera` is the camera section's (above, reach-1): client code only.
 
@@ -987,3 +1010,12 @@ host fn World.fill(area: Area, with: Block) -> int fails FillError = "guest:worl
 // (`subject: Block(with: "game:jar--public")`); the block's record of it must be
 // there already (a run of the block wrote it).
 host fn Player.open_block_screen(screen: Screen, on: ThisBlock) = "guest:screen.open_block"
+
+// ---- Types added since the others (tags-and-cues) ---------------------------------
+// Declared last, so the types before them keep their places.
+
+// An entity's gameplay tags (`entity.tags`), as `input` is its input.
+host type Tags: entity
+// A cue this machine played, which `stop` ends: the host's id for it, `none` when it
+// never played.
+host type Cue: handle

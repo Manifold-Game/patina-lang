@@ -1,0 +1,20 @@
+// A cloak on every player's body: a press hides the body (a tag) and the next shows it
+// again, predicted on the presser's machine through the press's reaction. The server
+// reads the tag a few times a second, and says so in a synced var.
+component Cloak {
+    sync var seen = false
+    sync var flips = 0
+
+    predicted on press(@patina-tags:cloak) {
+        if entity.tags.contains(@patina-tags:tag/hidden) {
+            entity.tags.remove(@patina-tags:tag/hidden)
+        } else {
+            entity.tags.add(@patina-tags:tag/hidden)
+        }
+        flips += 1
+    }
+
+    on every 0.25s {
+        seen = entity.tags.contains(@patina-tags:tag/hidden)
+    }
+}

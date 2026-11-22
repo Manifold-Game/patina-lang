@@ -1,0 +1,3 @@
+// What a cloaked body carries: scripts name it `@patina-tags:tag/hidden`. Predicted code
+// reads it on the presser's machine, so it goes to its owner's machine (`Owner`).
+[ Tag(id: "patina-tags:hidden", replicate: Owner) ]
