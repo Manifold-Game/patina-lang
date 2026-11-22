@@ -264,9 +264,24 @@ component Visitor {
         server.step_with(&mut [&mut ada], 4).unwrap();
     }
     let after_edits = tally(&mut server);
-    // A hill placed where ada stands: the engine's volume sees her come in, her
-    // body hears it (`zone_entered`, item 657) and base's stream tells her realm.
-    support::spawn(&mut server, &format!("{TALLY}:hill"), at);
+    // A hill placed around ada: the engine's volume sees her come in, her body
+    // hears it (`zone_entered`, item 657) and base's stream tells her realm. She
+    // joined in the air and falls, so the hill waits for her to land; a volume
+    // reaches up from its origin, so it starts half its height below her feet.
+    let mut stood = support::position(&mut server, body);
+    for _ in 0..400 {
+        server.step_with(&mut [&mut ada], 1).unwrap();
+        let now = support::position(&mut server, body);
+        if now == stood {
+            break;
+        }
+        stood = now;
+    }
+    support::spawn(
+        &mut server,
+        &format!("{TALLY}:hill"),
+        stood - glam::Vec3::new(0.0, 3.0, 0.0),
+    );
     server.step_with(&mut [&mut ada], 8).unwrap();
     let after_zone = tally(&mut server);
     let problems = support::notices(&mut server);
