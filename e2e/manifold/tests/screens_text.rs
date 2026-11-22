@@ -10,10 +10,11 @@
 //!   the player three texts (words; words with a number; a countdown, a time put in
 //!   as a span), which arrive as the mod's messages, their keys those of the catalog
 //!   its build wrote, whose words are the script's.
-//! - `a_screen_counts_down_on_the_players_clock` (E4): the jar's use sets
-//!   `full_at` (a `Moment?`) to now plus 30 s; its screen shows the time left
-//!   (`Until`), drawn from the player's machine's clock: 0:30 with that clock at the
-//!   use, 0:20 ten seconds on with no step of the server, 0:00 once it has passed.
+//! - `a_screen_counts_down_on_the_players_clock` (E4): the kettle's use sets the
+//!   player's `Brew.ready_at` (a `Moment?`, which a block's cell can't keep) to now
+//!   plus 30 s and opens a screen about the player that shows the time left (`Until`),
+//!   drawn from their machine's clock: 0:30 with that clock at the use, 0:20 ten seconds
+//!   on with no step of the server, 0:00 once it has passed.
 
 mod support;
 
@@ -26,6 +27,11 @@ const PACK: &str = "patina-e2e-screens-text";
 const JAR: &str = "patina-screens-text:jar";
 /// The jar's screen (`assets/ui/screens/jar.ui.ron`), keyed as its block is.
 const JAR_SCREEN: &str = "patina-screens-text:jar";
+const KETTLE: &str = "patina-screens-text:kettle";
+/// The brew's countdown (`assets/ui/screens/brew.ui.ron`), a screen about the player.
+const BREW_SCREEN: &str = "patina-screens-text:brew";
+/// The player's brew, on their body.
+const BREW: &str = "patina-screens-text:brew";
 const DT: f32 = 1.0 / 60.0;
 
 struct Rig {
@@ -49,7 +55,7 @@ fn boot(tmp: &std::path::Path) -> (Session, Server) {
         .build()
         .unwrap_or_else(|e| panic!("the mod compiles: {e:#?}"));
     let pack = tmp.join(PACK);
-    player_pack(&pack, PACK, &[], true);
+    player_pack(&pack, PACK, &[BREW], true);
     let booted = ModTest::at(&dir)
         .with_dev_mod(&pack)
         .boot()
@@ -279,15 +285,15 @@ fn a_tell_reaches_the_player_as_the_mods_message() {
     server.shutdown().unwrap();
 }
 
-/// E4: a live countdown. The jar's use sets `full_at` to the server's `now()` plus 30 s,
-/// read here as the world's real time on the tick the use ran. The screen's second
-/// label counts down to it from the player's machine's clock (pinned here), with no
-/// message from the server: the clock alone moves it.
+/// E4: a live countdown. The kettle's use sets the player's `ready_at` to the server's
+/// `now()` plus 30 s, read here as the world's real time on the tick the use ran. The
+/// screen about the player counts down to it from their machine's clock (pinned here),
+/// with no message from the server: the clock alone moves it.
 #[test]
 fn a_screen_counts_down_on_the_players_clock() {
     let mut r = rig();
     let at = r.cell(3);
-    r.put(at, JAR);
+    r.put(at, KETTLE);
     r.use_block(at);
     // The use runs in the next tick; `now()` is that tick's real time.
     r.step(1);
@@ -306,7 +312,7 @@ fn a_screen_counts_down_on_the_players_clock() {
     let shown = |r: &mut Rig, clock: i64| -> Vec<String> {
         r.viewer.set_clock(clock);
         r.viewer
-            .screen_text(JAR_SCREEN)
+            .screen_text(BREW_SCREEN)
             .into_iter()
             .map(|t| {
                 t.chars()
@@ -316,11 +322,10 @@ fn a_screen_counts_down_on_the_players_clock() {
             .collect()
     };
     let texts = shown(&mut r, used_at);
-    assert_eq!(texts.len(), 2, "the fills and the countdown: {texts:?}");
-    assert_eq!(texts[1], "0:30", "at the use: {texts:?}");
+    assert_eq!(texts, ["0:30"], "at the use");
     // Ten seconds on the player's clock, the server not stepped.
-    assert_eq!(shown(&mut r, used_at + 10_000)[1], "0:20");
-    assert_eq!(shown(&mut r, full_at)[1], "0:00", "at the moment");
-    assert_eq!(shown(&mut r, full_at + 5_000)[1], "0:00", "past it");
+    assert_eq!(shown(&mut r, used_at + 10_000), ["0:20"]);
+    assert_eq!(shown(&mut r, full_at), ["0:00"], "at the moment");
+    assert_eq!(shown(&mut r, full_at + 5_000), ["0:00"], "past it");
     r.server.shutdown().unwrap();
 }
