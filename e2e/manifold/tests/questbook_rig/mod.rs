@@ -140,7 +140,7 @@ pub struct Setup {
     pub zero_coins: bool,
     /// The harvest's first goal, in place of the example's 16.
     pub first_goal: Option<u32>,
-    /// A chapter of its own (`data/quests/load.ron`) in place of the example's and
+    /// A chapter of its own (`data/chapters/load.ron`) in place of the example's and
     /// the errands: the load test's.
     pub chapter: Option<&'static str>,
 }
@@ -165,8 +165,13 @@ pub struct Dirs {
     pub reporter: PathBuf,
 }
 
+/// Where the example's chapters go in the questbook's mod: `data/quests/` is base-quests'
+/// (its own copy of this questbook, base-lib-4, declares `Chapter in "quests/"`, and a
+/// data folder has one owner), so the example's are moved beside it.
+pub const CHAPTERS: &str = "data/chapters";
+
 /// The questbook's mod: the test mod's folder, the example's scripts, and its
-/// chapter under `data/quests/` (its first goal changed when `first_goal` says).
+/// chapter under [`CHAPTERS`] (its first goal changed when `first_goal` says).
 pub fn write_quests(dir: &Path, setup: Setup) {
     support::copy_sources("patina-quests", dir);
     let example = support::repo().join("examples/scripts/11-questbook");
@@ -176,6 +181,16 @@ pub fn write_quests(dir: &Path, setup: Setup) {
             std::fs::copy(&p, dir.join("scripts").join(e.file_name())).unwrap();
         }
     }
+    let quests = dir.join("scripts/quests.pta");
+    let script = std::fs::read_to_string(&quests).unwrap();
+    let declared = "pub data Chapter in \"quests/\"";
+    assert!(script.contains(declared), "{script}");
+    std::fs::write(
+        &quests,
+        script.replace(declared, "pub data Chapter in \"chapters/\""),
+    )
+    .unwrap();
+    std::fs::rename(dir.join("data/quests"), dir.join(CHAPTERS)).unwrap();
     let mut chapter = std::fs::read_to_string(example.join("harvest.quest.ron")).unwrap();
     if let Some(goal) = setup.first_goal {
         chapter = chapter.replace(
@@ -183,8 +198,8 @@ pub fn write_quests(dir: &Path, setup: Setup) {
             &format!("Collect(item: \"base:wheat_seeds\", count: {goal})"),
         );
     }
+    let errands = dir.join(CHAPTERS).join("errands.ron");
     if setup.zero_coins {
-        let errands = dir.join("data/quests/errands.ron");
         let own = std::fs::read_to_string(&errands).unwrap();
         assert!(own.contains("CoinReward(amount: 5)"), "{own}");
         std::fs::write(
@@ -195,10 +210,10 @@ pub fn write_quests(dir: &Path, setup: Setup) {
     }
     match setup.chapter {
         Some(own) => {
-            std::fs::remove_file(dir.join("data/quests/errands.ron")).unwrap();
-            write(dir, "data/quests/load.ron", own);
+            std::fs::remove_file(&errands).unwrap();
+            write(dir, &format!("{CHAPTERS}/load.ron"), own);
         }
-        None => write(dir, "data/quests/harvest.ron", &chapter),
+        None => write(dir, &format!("{CHAPTERS}/harvest.ron"), &chapter),
     }
 }
 
