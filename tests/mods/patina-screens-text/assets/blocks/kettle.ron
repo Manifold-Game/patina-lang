@@ -1,0 +1,8 @@
+// A kettle (scripts/jar.pta): a use starts the player's brew and opens its countdown.
+Block(
+    name: "patina-screens-text:kettle",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-screens-text:block/jar"),
+    traits: { "manifold:usable": true },
+)

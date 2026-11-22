@@ -1,0 +1,8 @@
+// The player's brew: the time left until it is ready, counted down on their machine
+// (`Until`, screens-text-1 E4).
+UiDocument(format_version: 1, root: Screen(
+    title: Literal("Brew"),
+    subject: Me,
+    root: Label(text: Localized(key: "engine.screen.moment",
+        args: {"at": Until("me/patina-screens-text:brew.ready_at")})),
+))

@@ -1,17 +1,13 @@
 // A jar whose contents are kept on its cell, and whose screen shows them
 // (screens-text-1 I1): placed, it is filled once, so its record is there; each use
 // fills it again, opens its screen for the player who used it, and tells them so in
-// their own language (I2). Its screen counts down to when it is full again (E4).
+// their own language (I2).
 
 component Contents {
     sync var fills = 0
-    // When the jar is full again: its screen counts down to it on the player's
-    // machine, from that machine's clock (screens-text-1 E4).
-    sync var full_at: Moment? = none
 
     pub fn fill() {
         fills += 1
-        full_at = now() + 30s
     }
 }
 
@@ -32,5 +28,24 @@ block Jar {
         // A countdown in text (I3): a time is a span written for the reader.
         let left = 90s
         player.tell("Full again in {left}")
+    }
+}
+
+// The player's brew: when it is ready, which a screen about the player counts down to
+// on their own machine, from its clock (screens-text-1 E4). A `Moment` can't be kept in
+// a block's cell, so it is the player's.
+component Brew {
+    sync var ready_at: Moment? = none
+
+    pub fn start() {
+        ready_at = now() + 30s
+    }
+}
+
+// A kettle: a use starts the player's brew and opens its countdown for them.
+block Kettle {
+    on use(player: Player) {
+        player.Brew.start()
+        player.open_screen(@patina-screens-text:brew)
     }
 }
