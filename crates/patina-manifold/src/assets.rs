@@ -21,6 +21,8 @@ pub fn kind_of_folder(folder: &str) -> Option<&'static str> {
         "blocks" => "block",
         "archetypes" => "prefab",
         "team_kinds" => "team_kind",
+        // A kind of world a realm opens (`realm.open_world(@game:crypt)`) [O8].
+        "world_kinds" => "world_kind",
         "loot_tables" => "loot_table",
         "damage_types" => "damage_type",
         "amount_kinds" => "amount",

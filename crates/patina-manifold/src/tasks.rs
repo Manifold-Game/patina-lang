@@ -1427,6 +1427,28 @@ impl Glue<'_> {
             .filter_map(|n| schemas.variant("HostEvent", n).ok().map(|v| v.index))
             .filter(|v| variants.contains(v))
             .collect();
+        // A world opened or started closing (`WorldOpened`, `WorldClosing { space,
+        // kind }`): heard on that world's own carrier. A world closed, and a player
+        // moved between worlds (`WorldClosed`, `PlayerChangedSpace { peer, from, to }`):
+        // on the experience's carrier [O8; experience-worlds].
+        let own_worlds: Vec<u32> = ["WorldOpened", "WorldClosing"]
+            .iter()
+            .filter_map(|n| schemas.variant("HostEvent", n).ok().map(|v| v.index))
+            .filter(|v| variants.contains(v))
+            .collect();
+        let closed_v = schemas
+            .variant("HostEvent", "WorldClosed")
+            .ok()
+            .map(|v| v.index)
+            .filter(|v| variants.contains(v));
+        let moved_v = schemas
+            .variant("HostEvent", "PlayerChangedSpace")
+            .ok()
+            .map(|v| v.index)
+            .filter(|v| variants.contains(v));
+        let experience_case = self.types.case(&scope, "experience")?;
+        let worlds_event =
+            |v: u32| own_worlds.contains(&v) || Some(v) == closed_v || Some(v) == moved_v;
         // A player joined or left a team: heard on the carrier of the realm the
         // player is in [Q4; rung 13].
         let teams: Vec<u32> = variants
@@ -1455,6 +1477,7 @@ impl Glue<'_> {
             Some(d.variant) != entered
                 && !teams.contains(&d.variant)
                 && !suns.contains(&d.variant)
+                && !worlds_event(d.variant)
                 && !realm_only(d)
         });
         if !teams.is_empty() || realm_joined {
@@ -1686,6 +1709,132 @@ impl Glue<'_> {
                             (Some(a), Some(t)) => Some(b.bin32(BinOp::And, l(a), l(t))),
                             (a, t) => a.or(t),
                         };
+                        // Worlds' events: built only where a handler hears one [O8;
+                        // experience-worlds].
+                        let world_guard = variants.iter().any(|v| worlds_event(*v)).then(|| {
+                            let is_world = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                            for &wv in variants.iter().filter(|v| worlds_event(**v)) {
+                                let is = b.bin32(BinOp::Eq, l(tag), i32c(wv as i32));
+                                b.assign(
+                                    is_world,
+                                    Expr::Bin(BinOp::Or, ValTy::I32, l(is_world), l(is)),
+                                );
+                            }
+                            let carrier_at = CarrierCall {
+                                callee: &carrier,
+                                sig: &carrier_sig,
+                                flat: &scope_flat,
+                                size: self.types.size(&carrier_ret).max(16),
+                                po: cpo,
+                            };
+                            b.if_(l(is_world), |b| {
+                                let dispatch =
+                                    |b: &mut FnBuilder,
+                                     target: Local,
+                                     tid: Local,
+                                     v: u32,
+                                     tail: &[Operand]| {
+                                        for d in dispatches.iter().filter(|d| d.variant == v) {
+                                            let mut args = vec![l(handle), l(target), l(tid)];
+                                            args.extend(tail.iter().cloned());
+                                            b.call_fn(
+                                                &world_dispatch_name(&frames[d.component], d),
+                                                args,
+                                                &[],
+                                            );
+                                        }
+                                    };
+                                let nobody = [i64c(0), i64c(0), i64c(0), i64c(0), i64c(0)];
+                                for &wv in &own_worlds {
+                                    let is = b.bin32(BinOp::Eq, l(tag), i32c(wv as i32));
+                                    b.if_(l(is), |b| {
+                                        // `{ space, kind }`: the kind is skipped.
+                                        let space = read_varint(b, p);
+                                        let n = read_varint32(b, p);
+                                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                                        let high = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                                        let rt = b.bin64(BinOp::Ne, l(space), i64c(0));
+                                        b.if_(l(rt), |b| b.assign(high, Expr::Op(i64c(1))));
+                                        match self.carrier_call(
+                                            b,
+                                            &carrier_at,
+                                            vec![i32c(world_case as i32), l(high), l(space)],
+                                        ) {
+                                            Ok((has, target, tid)) => b.if_(l(has), |b| {
+                                                dispatch(b, target, tid, wv, &nobody)
+                                            }),
+                                            Err(e) => inner = Err(e),
+                                        }
+                                    });
+                                }
+                                if let Some(cv) = closed_v {
+                                    let is = b.bin32(BinOp::Eq, l(tag), i32c(cv as i32));
+                                    b.if_(l(is), |b| {
+                                        let space = read_varint(b, p);
+                                        let n = read_varint32(b, p);
+                                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                                        let world = crate::worlds::handle_of_low(b, space);
+                                        match self.carrier_call(
+                                            b,
+                                            &carrier_at,
+                                            vec![i32c(experience_case as i32)],
+                                        ) {
+                                            Ok((has, target, tid)) => b.if_(l(has), |b| {
+                                                let mut tail = nobody.to_vec();
+                                                tail.extend([l(world), i64c(0)]);
+                                                dispatch(b, target, tid, cv, &tail)
+                                            }),
+                                            Err(e) => inner = Err(e),
+                                        }
+                                    });
+                                }
+                                if let Some(mv) = moved_v {
+                                    let is = b.bin32(BinOp::Eq, l(tag), i32c(mv as i32));
+                                    b.if_(l(is), |b| {
+                                        let peer = read_varint(b, p);
+                                        let from = read_varint(b, p);
+                                        let to = read_varint(b, p);
+                                        let from = crate::worlds::handle_of_low(b, from);
+                                        let to = crate::worlds::handle_of_low(b, to);
+                                        match self.carrier_call(
+                                            b,
+                                            &carrier_at,
+                                            vec![i32c(experience_case as i32)],
+                                        ) {
+                                            Ok((has, target, tid)) => b.if_(l(has), |b| {
+                                                let found = b.call_fn(
+                                                    FIND_BODY,
+                                                    vec![l(peer)],
+                                                    &[
+                                                        ValTy::I32,
+                                                        ValTy::I64,
+                                                        ValTy::I64,
+                                                        ValTy::I64,
+                                                        ValTy::I64,
+                                                    ],
+                                                );
+                                                let tail = [
+                                                    l(peer),
+                                                    l(found[1]),
+                                                    l(found[2]),
+                                                    l(found[3]),
+                                                    l(found[4]),
+                                                    l(from),
+                                                    l(to),
+                                                ];
+                                                dispatch(b, target, tid, mv, &tail)
+                                            }),
+                                            Err(e) => inner = Err(e),
+                                        }
+                                    });
+                                }
+                            });
+                            b.un(UnOp::Eqz, ValTy::I32, l(is_world))
+                        });
+                        let joined_guard = match (joined_guard, world_guard) {
+                            (Some(a), Some(t)) => Some(b.bin32(BinOp::And, l(a), l(t))),
+                            (a, t) => a.or(t),
+                        };
                         let mut joined = |b: &mut FnBuilder| {
                             // `PlayerJoined { peer, player: [u8; 16], space }`.
                             let peer = read_varint(b, p);
@@ -1731,6 +1880,7 @@ impl Glue<'_> {
                                     for d in dispatches.iter().filter(|d| {
                                         Some(d.variant) != entered
                                             && !teams.contains(&d.variant)
+                                            && !worlds_event(d.variant)
                                             && !realm_only(d)
                                     }) {
                                         let is = b.bin32(BinOp::Eq, l(tag), i32c(d.variant as i32));
@@ -1830,6 +1980,37 @@ impl Glue<'_> {
         Ok(out)
     }
 
+    /// `scope-carrier` of the scope `values` name (its case, then its payload), in
+    /// `b`: whether there is one, its handle and its lasting id [O8;
+    /// experience-worlds].
+    fn carrier_call(
+        &self,
+        b: &mut FnBuilder,
+        at: &CarrierCall<'_>,
+        values: Vec<Operand>,
+    ) -> Result<(Local, Local, Local), String> {
+        let cr = Self::alloc(b, at.size, 8);
+        let mut args = fill(values, at.flat);
+        args.push(l(cr));
+        self.checked_read(at.sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: at.callee.clone(),
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, l(cr), 0);
+        let target = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let tid = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let po = at.po;
+        b.if_(l(has), |b| {
+            let found = b.load(MemTy::I64, l(cr), po);
+            let id = b.call_fn(crate::world::CARRIER_ID, vec![l(found)], &[ValTy::I64])[0];
+            b.assign(target, Expr::Op(l(found)));
+            b.assign(tid, Expr::Op(l(id)));
+        });
+        Ok((has, target, tid))
+    }
+
     /// [`REALM_CARRIER`]: `realm-of-player`, the realm's `scope-carrier`, and the
     /// carrier's lasting id (`ref-of`).
     fn realm_carrier_fn(&self, m: &mut Module) -> Result<Function, String> {
@@ -1916,16 +2097,32 @@ impl Glue<'_> {
         let (leave, _) = self.import(m, &diag, "leave")?;
         // A team's event carries the team before the player [Q4; rung 13].
         let team = self.resolved.team_events.contains(&d.variant);
+        // A world's closing names the world; a player's move, the two worlds, after
+        // the player [O8; experience-worlds].
+        let variant = |n: &str| {
+            self.bundle
+                .schemas
+                .variant("HostEvent", n)
+                .ok()
+                .map(|v| v.index)
+        };
+        let closed = Some(d.variant) == variant("WorldClosed");
+        let moved = Some(d.variant) == variant("PlayerChangedSpace");
+        let worlds = closed || moved;
         let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64];
         params.extend([ValTy::I64; 5]);
         if team {
             params.push(ValTy::I64);
+        }
+        if worlds {
+            params.extend([ValTy::I64; 2]);
         }
         let mut b = FnBuilder::new(world_dispatch_name(&frames[d.component], d), params, vec![]);
         let (handle, target, tid) = (b.param(0), b.param(1), b.param(2));
         let first = if team { 4 } else { 3 };
         let player: Vec<Operand> = (first..first + 5).map(|k| l(b.param(k))).collect();
         let team_value = team.then(|| l(b.param(3)));
+        let world_values = worlds.then(|| [l(b.param(8)), l(b.param(9))]);
         for &c in &d.reach {
             let present = self.carries(&mut b, frames, c, l(handle), l(target));
             let absent = b.un(UnOp::Eqz, ValTy::I32, l(present));
@@ -1939,18 +2136,37 @@ impl Glue<'_> {
         });
         let ctx = self.open_frames(&mut b, frames, &d.reach, l(handle), l(target));
         let mut args = vec![l(ctx), l(target), l(tid)];
-        match team_value {
+        let named = d.handler.params.len();
+        match (team_value, world_values) {
             // The team, then the player, as the handler names them.
-            Some(t) => {
-                if !d.handler.params.is_empty() {
+            (Some(t), _) => {
+                if named >= 1 {
                     args.push(t);
                 }
-                if d.handler.params.len() >= 2 {
+                if named >= 2 {
                     args.extend(player);
                 }
             }
-            None if !d.handler.params.is_empty() => args.extend(player),
-            None => {}
+            // The world that closed.
+            (None, Some([w, _])) if closed => {
+                if named >= 1 {
+                    args.push(w);
+                }
+            }
+            // The player, then the world they left and the one they came into.
+            (None, Some([from, to])) => {
+                if named >= 1 {
+                    args.extend(player);
+                }
+                if named >= 2 {
+                    args.push(from);
+                }
+                if named >= 3 {
+                    args.push(to);
+                }
+            }
+            (None, None) if named >= 1 => args.extend(player),
+            (None, None) => {}
         }
         b.call_fn(&d.handler.qualified, args, &[]);
         Self::flush_frames(&mut b, ctx);
@@ -2155,6 +2371,16 @@ pub(crate) fn zero_op(t: ValTy) -> Operand {
 /// The `variant` of a [`WorldDispatch`] that is a component's `on load` (a lost
 /// paused call), not a world event.
 pub const LOAD: u32 = u32::MAX;
+
+/// What a call of `world-spaces.scope-carrier` needs (the import, its signature, the
+/// scope's flat slots), and where its answer's entity is [O8; experience-worlds].
+struct CarrierCall<'a> {
+    callee: &'a patina_ir::Callee,
+    sig: &'a patina_wasm::abi::CoreSig,
+    flat: &'a [ValTy],
+    size: u32,
+    po: u32,
+}
 
 pub fn world_dispatch_name(frame: &Frame<'_>, d: &WorldDispatch<'_>) -> String {
     if d.variant == LOAD {

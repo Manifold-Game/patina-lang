@@ -1,0 +1,6 @@
+// The experience's ledger, on the experience's carrier.
+ScopeComponents(
+    id: "patina-worlds:experience",
+    scope: Experience,
+    components: ["patina-worlds:ledger"],
+)

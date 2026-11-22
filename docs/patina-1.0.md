@@ -199,8 +199,13 @@ delegation") aren't in the 91.
   and a rejoin.
 
 **Components, scopes and things kept**
-- [ ] Experience components, `experience.worlds(kind)`, `realm.open_world(…)` (O8,
-  dec:96-110). None is bound in the prelude.
+- [x] Experience components, `experience.worlds(kind)`, `realm.open_world(…)` (O8,
+  dec:120-131). experience-worlds: `experience.Ledger` on the experience's carrier,
+  `realm.open_world(@kind)` and `experience.worlds(@kind)` give `WorldSpace` values (kept
+  in any var), `crypt.Waves` reaches an open world's components; the engine's E1 adds the
+  `world_kind` asset. Not built: `realm.Comp`, `world`/`realm` as the code's own entity's
+  (both are the save's own), an unloaded world's component reading `none` (it fails the
+  run). e2e `worlds`.
 - [x] `on settings_changed` (dec:68-73). lang-core-3 (I8): hands `why: SettingsChange`
   (decided 2026-11-20).
 - [x] A component's `on catch_up` when its entity reloads (B5, dec:1341-1343).
@@ -615,10 +620,13 @@ client code's action states, the team changes and `player.teams(Kind)`, and left
   2026-11-21).
 - [x] `Brain.activity`, `target`, `keep_awake`, `style` (H6, H7). creatures-1 `c025b22`;
   `style` creatures-1b (item 7, engine E1 `brain_style`).
-- [ ] `World.open`, `reopen`, `close`, `of_kind`, `info`, `send_entity`, `send_player`
+- [x] `World.open`, `reopen`, `close`, `of_kind`, `info`, `send_entity`, `send_player`
   and the events `opened`, `closing`, `closed`, `player_changed_space` (O8:
   `realm.open_world`, `experience.worlds`). `can_edit` and `break_block` (B6) are reached
-  (blocks-1 `0c9319b`) and `dawn`/`dusk` handled (lang-core-3).
+  (blocks-1 `0c9319b`) and `dawn`/`dusk` handled (lang-core-3). experience-worlds: all
+  bound (`realm.open_world`, `crypt.close()`, `reopen()`, `experience.worlds`,
+  `crypt.is_open`, `player.send_to`; `on opened`, `on closing`, `on world_closed`,
+  `on player_changed_world`) but `send_entity`, left out in host-api.md. e2e `worlds`.
 - [x] `Block.placed`, `broken`, `neighbour_changed` (B3). blocks-1 `70c1b1b` (batch F).
 - [x] `Entity.settings_changed`, `equipped`, `unequipped` (dec:68-73; O6).
   `settings_changed` is handled (lang-core-3, batch E); `equipped` and `unequipped` are an

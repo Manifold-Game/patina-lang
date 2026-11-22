@@ -265,7 +265,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `World.component_at`, `set_component` | A block's `needs`: the component's record on the cell, read when a run starts and written back when it changed [B3; blocks-1b]. |
 | `World.now`, `tick`, `tick_rate`, `sun`, `random` | `now()`, `wait`, `on every`, `world.clock`, `random` [A8, T5]. |
 | `World.player_by_id`, `player_by_peer`, `player_of` | A player kept across a `wait`, or handed by an event (feature `player_lookup`). |
-| `World.players`, `scope_carrier` | `world.players`, a list of the world's players (`.count`, `for p in world.players`) [FL C01], and `world.carrier`. |
+| `World.players`, `scope_carrier` | `world.players`, a list of the world's players (`.count`, `for p in world.players`) [FL C01], and `world.carrier`; `experience.Ledger` and `crypt.Waves` on the experience's and a world's carriers [O8; experience-worlds]. |
 
 ### Events
 
@@ -314,7 +314,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.call_each` | waits | One call of a trait's function onto each of a list of things (the batch call, `specs/trait-calls.md` B1): decided by the owner 2026-11-15, to build when a rung needs it; in the engine since bulk-16 (crossmod-1's ask E4); not bound yet. |
 | `Player.allied` | left out | Which teams are allied is the team kinds' data; no decision asks it of a script. PROVISIONAL, reach-1. |
 | `Player.teams` | left out | Every team of any kind: no decision asks it. `player.teams(Party)` (M6) is `Player.teams_of_kind`, bound (client-team). |
-| `World.info`, `send_entity`, `send_player`, `open`, `reopen`, `close`, `of_kind` | waits | Worlds opened at runtime and reached through `experience.worlds(kind)` (O8, dec:109-113): experience components aren't built. |
+| `World.send_entity` | left out | A world is sent its players (`player.send_to(world)`); no decision moves another entity between worlds from a script. PROVISIONAL, experience-worlds. |
 | `World.downtime` | left out | How long the server was off is `now()` against a kept `Moment` (dec:477-485); code that was away is handed `away:` in `on catch_up`. PROVISIONAL, reach-1. |
 | `World.seed` | left out | Randomness is `random`, seeded by the engine (dec:962-963); predicted code never sees the terrain seed (dec:1359-1360). |
 | `World.set_time_of_day` | left out | The time of day is read (`world.clock.now`, `on dawn`; A8, dec:841-843); no decision sets it from a script, and `/time` is the admin's. PROVISIONAL, reach-1. |
@@ -333,7 +333,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.lod_changed` | waits | A creature's components get `on catch_up` on waking (H7, dec:1203-1205; B5); the reload half is `Entity.catch_up`, and waking waits on the engine's dormancy hook. |
 | `Entity.spawned` | left out | No decided form hears it: the examples that wrote `on spawned` are rejected (T5, T7), and a component starts from its vars' values. PROVISIONAL, reach-1. |
 | `Team.created`, `disbanded` | left out | A team is made and ended by its own kind's code (M6, dec:387), which knows; no decision hears it elsewhere. PROVISIONAL, reach-1. |
-| `World.opened`, `closing`, `closed`, `player_changed_space` | waits | Worlds opened at runtime (O8, dec:109-113). |
 | `World.player_changed_realm` | left out | `on player_entered_realm` is the same move, with the player's lasting id. |
 | `World.edit_refused` | left out | An edit is checked in its run (`set_block` fails `EditError`, `can_edit`); this event says the engine let one through that it then refused, an engine defect (its own words). |
 | `World.overflow` | left out | Records dropped past a handler inbox's limit: the engine's to report, not a script's to hear. PROVISIONAL, reach-1. |
