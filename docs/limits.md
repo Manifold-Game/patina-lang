@@ -538,7 +538,7 @@ Limits are for each mod, each tick:
   default is a value written out. A part of a value that can't be carried over (a
   case taken out of an enum in it) starts again at its starting value, in that entry
   alone; the entry, its key and what its cells hold stay. A save that changes which fields of a
-  map's value hold coins or stacks is refused ("`sales` holds items in
+  map's value hold coins or stacks is refused ("`sales` keeps coins or stacks in
   `sales/<key>/extra`, which this save no longer names: that would lose them."):
   taking a holding field out, or giving a struct that holds one a second, which moves
   its first from the entry's cell to one of its own.
