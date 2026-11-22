@@ -122,24 +122,20 @@ A timer is the engine's: the engine keeps when each runs next, with the entity.
 
 Limits are for each mod, each tick:
 
-- **64 searches of a region.** In a handler or a function that waits, the 65th
-  fails its run: "the world was not searched: too much asked this tick, or too wide
-  an area" (a search may reach 256 m at most, and the engine has one word for both).
-- **16,384 things found or read in all.** The search that meets it is handed what is
-  left **with no error**: a tower is told there are fewer enemies than there are. What
-  is asked after that fails, in a handler: "the entity's position was not read: too
-  much asked this tick".
-- **In a timer's code neither limit fails anything.** The timer that meets one is
-  left as it was, with nothing it did kept, and it and the timers after it run on the
-  next tick. Nothing is said. (A search wider than 256 m still fails its run.) So a
-  hundred towers that all come due on one tick fire 64 on that tick and 36 on the
-  next. What the row limit still does: the one tower that meets it in the middle of a
-  search is handed a short list.
+- **64 searches of a region, and 16,384 things found or read in all.** The search
+  or read that passes either is refused, never handed a short list, and the run that
+  met it waits for the next tick: nothing it did is kept, it counts no strike, and
+  nothing is said. A handler keeps its events for that run; in a timer's code, the
+  timer and the ones after it run on the next tick. So a hundred towers that all come
+  due on one tick fire as many as the tick has room for, and the rest on the next.
+- **One search: 4,096 things, the nearest first, in a region reaching 256 m at
+  most.** A search past either fails its line, in a timer too: "the world was not
+  searched: more than 4,096 things found, or an area reaching past 256 m". It is never
+  cut short, and it would meet the same limit on every tick, so it isn't put off:
+  search a smaller area, or for a rarer component.
 - With towers that fire twice a second, each started at its own point in the half
   second, a limit was first met at 240 towers with a thousand enemies in reach of
   each (the rows), and at 1,100 towers with a hundred (the searches).
-- One search gives at most 4,096 things, the nearest first; the rest are left out with
-  no error.
 - A list is written out anywhere (`[5, 8, 12]`; `[]` where its type is written) and
   asked `count`, `first`, `last`, `max_by`, `min_by`, `any`, `filter`, `contains`,
   `sort_by` and `map`, and looped over. `xs[i]` is the item at place `i`, counted from

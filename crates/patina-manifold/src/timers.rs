@@ -60,6 +60,9 @@ const ROW: i32 = 32;
 /// A search wider than this is refused for its width, not for the tick's limits
 /// (the engine's `MAX_QUERY_RADIUS`, in metres).
 const WIDEST: f64 = 256.0;
+/// The engine's code for a refusal at one of the tick's limits
+/// (`other("tick-limit")`, `tick_limit_refused`).
+const TICK_LIMIT: &str = "tick-limit";
 /// What is said of an interval that is no time above zero.
 pub const NO_INTERVAL: &str = "`every` needs a time above zero between runs, and this is not one now (is a rate zero?). The timer looks again in a second.";
 
@@ -373,15 +376,21 @@ impl Glue<'_> {
     }
 
     /// After a search or a read of entities whose answer is at `rp`, in a mod
-    /// with timers: when the engine refused it for size (`too-large`) while a
-    /// timer's code runs in its nested run, and `within` allows that to be one
-    /// of the tick's limits, the limit is noted and `nothing` is the answer.
-    /// The timer's function then undoes the run and the timers stop for the
-    /// tick ([`Self::timer_fn`]). Anywhere else the refusal fails the run, as it
-    /// did.
+    /// with timers: when the engine refused it at one of the tick's limits while
+    /// a timer's code runs in its nested run, the limit is noted and `nothing` is
+    /// the answer. The timer's function then undoes the run and the timers stop
+    /// for the tick ([`Self::timer_fn`]). Anywhere else the refusal fails the run,
+    /// as it did.
+    ///
+    /// Which refusal is a tick's limit: on an engine that says so
+    /// (`tick_limit_refused`, final list D01), `other("tick-limit")`, and a
+    /// `too-large` is the call's own limit, which fails the run (the timer would
+    /// meet it again on every tick). Before that engine, `too-large`, when
+    /// `within` allows that to be a tick's limit and not a region too wide.
     pub(crate) fn tick_limit(
         &self,
         b: &mut FnBuilder,
+        m: &mut Module,
         ret: &Type,
         rp: patina_ir::Local,
         within: Option<(Operand, Operand)>,
@@ -394,6 +403,40 @@ impl Glue<'_> {
         let Some(err) = err else {
             return Ok(());
         };
+        if self.resolved.tick_limit_refused {
+            let Some(other) = self
+                .types
+                .cases(&err)
+                .unwrap_or_default()
+                .iter()
+                .position(|(name, _)| name == "other")
+            else {
+                return Ok(());
+            };
+            let words_at = po + self.types.variant_payload(&err)?;
+            let (code, code_len) = Self::text(m, TICK_LIMIT);
+            let failed = b.load(MemTy::U8, l(rp), 0);
+            b.if_(l(failed), |b| {
+                let case = b.load(MemTy::U8, l(rp), po);
+                let is = b.bin32(BinOp::Eq, l(case), i32c(other as i32));
+                let nested = b.set(ValTy::I32, Expr::Op(Operand::Global(st.nested)));
+                let maybe = b.bin32(BinOp::And, l(is), l(nested));
+                b.if_(l(maybe), |b| {
+                    let at = b.load(MemTy::I32, l(rp), words_at);
+                    let len = b.load(MemTy::I32, l(rp), words_at + 4);
+                    let limit = b.call_fn(
+                        patina_ir::runtime::STR_EQ,
+                        vec![l(at), l(len), code, code_len],
+                        &[ValTy::I32],
+                    )[0];
+                    b.if_(l(limit), |b| {
+                        b.emit(Inst::SetGlobal(st.limit, i32c(1)));
+                        b.ret(nothing);
+                    });
+                });
+            });
+            return Ok(());
+        }
         let Some(too_large) = self
             .types
             .cases(&err)
