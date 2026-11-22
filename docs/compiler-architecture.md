@@ -898,6 +898,7 @@ emitted code runs.
 
 **`patina build --ship`** writes the component without its two names sections
 (`patina_wasm::ship`); `manifold.debug` and `patina:reload-shape` stay.
+`patina publish --strip-debug` drops `manifold.debug` too (`patina_wasm::ship::shipped`).
 
 ## The ninth slice
 

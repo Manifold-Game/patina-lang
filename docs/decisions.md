@@ -2717,9 +2717,10 @@ except where marked]:
   can't be converted and has no upgrade falls back to its starting value, with a warning
   before publishing [O5].
 - Changing who sees a var (`var` to `sync var`, or `sync` to `sync(owner)`) resets it to
-  its starting value, because each audience is saved separately; the studio warns on the
-  edit and the publish screen lists it [O5; agreed with the script-host-access engine
-  spec, 2026-11-10].
+  its starting value, because each audience is saved separately, unless an `upgrade`
+  sets it from the copy the other audience saved; the studio warns on the edit and the
+  publish screen lists it [O5; agreed with the script-host-access engine spec,
+  2026-11-10; the upgrade's carry 2026-11-22, versioning-2].
 - A release bumps the engine's persist version of each part whose saved shape changed;
   a build between releases declares that part a draft of the next version (below).
   Newer saves opened by an older release stay offline, unchanged. Before publishing, the
@@ -2754,13 +2755,30 @@ except where marked]:
   release that saved it (the shape ledger holds every released shape), and is
   maybe-nothing: it is read only with `if let` (`if let t = old.time_left { … }`) or
   `??`, since a copy from another older release may not have it. A copy whose saved
-  value is of another kind reads as missing. An upgrade sets only vars a saved copy
-  carries as plain values (ints, floats, times, angles, bools and text); an enum, a
-  `Task?` or a reference keeps its value by name or starts at its starting value. It
-  reads settings at their defaults (it has no world), and can't call functions, emit,
-  wait, start, fail or move amounts. One upgrade serves every part of the component: it
-  runs once per part, with that part's old fields, and answers that part's vars
-  [decided under the owner's delegation, 2026-11-11].
+  value is of another kind reads as missing. An upgrade sets vars a saved copy carries
+  as plain values (ints, floats, times, angles, bools and text) and enum cases; an
+  optional, a list, a `Task?` or a reference keeps its value by name or starts at its
+  starting value. It reads settings at their defaults (it has no world), and can't call
+  functions, emit, wait, start, fail or move amounts. One upgrade serves every part of
+  the component: it runs once per part, reads the old fields of every part the copy
+  saved (the engine merges them by name, this part's first), and answers that part's
+  vars [decided under the owner's delegation, 2026-11-11; enums and every part's fields
+  2026-11-22, versioning-2, on the engine's E1 and E2].
+- An old enum var in `upgrade(old)` reads as the case its release saved. When the
+  enum's cases are the release's, `old.weather` is today's `Weather?`; when they
+  changed, it is the released enum, a type of its own named `Weather as saved`, whose
+  cases are compared with `==` (`if w == .drizzle { weather = .storm }`). A saved case
+  the release didn't have reads as missing. An upgrade sets an enum by its case's name,
+  which the engine reads into whichever form the part holds. The alternative, reading an
+  old case as today's enum, would have no case for one the release removed, which is
+  what an upgrade most often handles [O5; decided under the owner's delegation,
+  2026-11-22, versioning-2].
+- An upgrade that reads an enum is declared to read the engine's `Variant` values
+  (`wire: Variants`); the others keep the default, so their components are the bytes
+  they were. A var that moved audience isn't warned about (P0971) when the upgrade sets
+  it and the part it moved into was saved before: a new part has no saved copy to
+  upgrade, so its vars start at their starting values [O5; decided under the owner's
+  delegation, 2026-11-22, versioning-2].
 - An enum case renamed is written `rain was drizzle`. Several old names, newest first, go
   in brackets (`storm was [gale, squall]`), since commas separate cases; a case with
   values puts `was` after them (`fired(at: Vec3) was shot`). Each part that holds the
@@ -2889,7 +2907,8 @@ except where marked]:
 - Costs in the studio are per handler, hook, timer or stroke, never per entity (T6, H7,
   E7).
 - Published releases keep the file names and lines that errors point at (never the
-  source); publishing with `--strip-debug` leaves them out.
+  source); publishing with `--strip-debug` leaves them out [built 2026-11-22,
+  versioning-2: it drops the `manifold.debug` section with the names].
 
 ## Speed and cost
 

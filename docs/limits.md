@@ -282,10 +282,12 @@ Limits are for each mod, each tick:
   (`"{x}"`). No saved state holds a trait value (a var can't, P0407), so nothing else
   keeps a struct's name. Data files are read by today's names: an old case or struct
   name in one is an error with a fix, not an alias.
-- `upgrade(old)` reads only its own part's old vars, and no enum: a var that moved to
-  another audience can't be carried by it, and an enum var keeps its value by name or
-  starts again. Both wait on the engine, which hands an upgrade one part's old record
-  and carries enums as no value it can read or set (versioning-1's asks E1 and E2).
+- `upgrade(old)` reads a var that moved to another audience and sets it only when the
+  part it moved into was saved before: a component's first synced var adds a part no
+  copy saved, and that part's vars start at their starting values (P0971 says so). An
+  old enum var whose cases changed is its own type (`Weather as saved`): it is compared
+  with `==`, never set into today's enum as a whole. An upgrade reads and sets no enum
+  whose cases carry values, and no optional, list or struct.
 
 ## Ranges and loops
 

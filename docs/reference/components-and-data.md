@@ -585,8 +585,12 @@ can't be removed: empty it in one release, remove it in the next.
 - Data files use today's names: an old case or struct name in one is an error that
   names it now and offers to write it.
 - `upgrade(old) { … }` runs once per saved component from an older release. It reads the
-  old fields as optionals (`if let t = old.time_left { … }`, `old.x ?? 0`), sets only this
-  component's vars, and can't call functions, wait, emit or reach the world.
+  old fields as optionals (`if let t = old.time_left { … }`, `old.x ?? 0`), every part's
+  (a var that moved from `var` to `sync var` too), sets only this component's vars, and
+  can't call functions, wait, emit or reach the world. It sets ints, floats, times,
+  angles, bools, text and enum cases. An old enum var reads the case its release saved:
+  when the enum's cases changed since, it is a type of its own (`Weather as saved`),
+  compared with `==` (`if w == .drizzle { weather = .storm }`).
 
 A save that a running game can't take live (a new component, a first synced var or
 setting, a var that changes audience) still compiles, with a warning at the line. The

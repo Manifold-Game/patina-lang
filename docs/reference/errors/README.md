@@ -370,7 +370,7 @@ under.
 | [P0964](p09.md#p0964-an-older-copys-var-is-read-as-if-it-is-always-there) | error | An older copy's var is read as if it is always there | `patina-sema/check.rs` |
 | [P0965](p09.md#p0965-old-is-used-as-a-value) | error | `old` is used as a value | `patina-sema/check.rs` |
 | [P0966](p09.md#p0966-an-upgrade-does-more-than-compute) | error | An upgrade does more than compute | `patina-sema/check.rs` |
-| [P0967](p09.md#p0967-an-upgrade-sets-a-var-that-isnt-a-plain-value) | error | An upgrade sets a var that isn't a plain value | `patina-sema/check.rs` |
+| [P0967](p09.md#p0967-an-upgrade-sets-a-var-that-isnt-a-plain-value-or-an-enums-case) | error | An upgrade sets a var that isn't a plain value or an enum's case | `patina-sema/check.rs` |
 | [P0968](p09.md#p0968-drag-isnt-called-on-the-handle-where-it-is-drawn) | error | `drag` isn't called on the handle where it is drawn | `patina-sema/editor.rs` |
 | [P0969](p09.md#p0969-a-gizmo-reads-a-setting-that-names-an-asset) | error | A gizmo reads a setting that names an asset | `patina-sema/editor.rs` |
 | [P0970](p09.md#p0970-the-edit-needs-a-restart) | warning | The edit needs a restart | `patina-db/reload.rs` |

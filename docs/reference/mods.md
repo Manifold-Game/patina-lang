@@ -184,6 +184,8 @@ built against another shape of a trait is never called with values it can't read
 A component built to ship (`patina build --ship`, `patina publish`) carries the interface
 (its `patina:interface` section), so a dependency given as a folder with its `mod.toml`
 and that component, and no `scripts/`, is built against as its scripts would be. Building against a `.mod` archive isn't built yet.
+A published component keeps its `manifold.debug` section, so an error in a release names
+its file and line (never the source); `patina publish --strip-debug` leaves it out.
 
 `patina publish` grades each release's interface against the last release's, which it
 keeps in `.patina/interface.pta` with the version it went out as:

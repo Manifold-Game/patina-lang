@@ -60,7 +60,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 351 decided entries; 38 of the 91 sketchbook IDs (42%) have a part not built; 1 entry still open (the four decide-or-cut items decided by the owner, 2026-11-21); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
+| 1 | Every decision built or cut | open | 351 decided entries; 37 of the 91 sketchbook IDs (41%) have a part not built; 1 entry still open (the four decide-or-cut items decided by the owner, 2026-11-21); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 130 of 168 members reached (77%), 24 left out, 14 waiting; 40 of 59 events reached (68%), 11 left out, 8 waiting; 5 of 5 resources read (tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: bulk-16's item state (`Item.*`) and crossmod's `call_each`, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 7 of 12 example folders still build on stand-in scripts and prelude stand-ins | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
@@ -68,7 +68,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (359 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 154 items: 108 done, 46 not (20 of them under criterion 1).
+The checklist below holds 154 items: 110 done, 44 not (18 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -82,8 +82,8 @@ are what is decided and not built yet. Each needs building, or cutting with a re
 decision. Studio and editor promises are under criterion 5; base library content is under
 criterion 3.
 
-The sketchbook IDs with a part below not built (38 of 91; batch A finished A4, C12 and
-T4, lang-core-4 A6, versioning-1 Q7): A5 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11 E1-E7 H3 H6 H7 M3 O4 O5 O6 O8 P1 P5 P6 Q2 T3
+The sketchbook IDs with a part below not built (37 of 91; batch A finished A4, C12 and
+T4, lang-core-4 A6, versioning-1 Q7, versioning-2 O5): A5 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11 E1-E7 H3 H6 H7 M3 O4 O6 O8 P1 P5 P6 Q2 T3
 T5 T6 X2 X3 X4 X5 X6. Counted by
 reading this list against the IDs; entries without an ID (those "decided under the owner's
 delegation") aren't in the 91.
@@ -345,11 +345,13 @@ delegation") aren't in the 91.
 - [x] An enum case renamed keeps its values (O5, dec:1692-1702). FL C21: versioning-1
   (`05be937`): `rain was drizzle` declares `variants_were` at every place a
   part holds the enum, and the engine loads a saved `drizzle` as `rain`.
-- [ ] `upgrade(old)` across parts and for enums (O5, dec:1692-1702). Waits on the
-  engine: versioning-1's asks E1 (an upgrade is handed every part's old record) and E2
-  (enums in `ScalarWire`, both ways). The compiler's half is small once they land. D10
-  is not needed for it.
-- [ ] `patina publish --strip-debug` (dec:1790-1791).
+- [x] `upgrade(old)` across parts and for enums (O5, dec:1692-1702). versioning-2, on
+  the engine's E1 and E2 (bulk-18, the slice `30485c3c28`): an upgrade reads every part
+  the copy saved, merged by name, so it carries a var that moved audience; it reads an
+  old enum by its saved case (`Weather as saved` when the cases changed) and sets one by
+  its case's name; an upgrade that reads an enum is declared `wire: Variants`.
+- [x] `patina publish --strip-debug` (dec:1790-1791). versioning-2: the release drops
+  `manifold.debug` with the names sections; a plain publish keeps it.
 
 **Still open in decisions.md: decide or cut** (dec:2794-2821)
 - [x] Senses from scripts, once the engine opens sensor hooks. Deferred past 1.0, nothing
