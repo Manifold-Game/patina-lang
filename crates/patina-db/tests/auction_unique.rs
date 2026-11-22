@@ -7,10 +7,11 @@ use review_sema_support::{Seen, alone, build};
 
 const EXAMPLE: &str = include_str!("../../../examples/scripts/05-auction-house/auction_house.pta");
 
-/// The coin purse (rung 3's) and the mail the example sends by (Q6): the ladder's
-/// stand-ins for folder 05.
+/// The coin purse (rung 3's) and the mail the example sends by (Q6), in the example's
+/// own mod: the compiler's copies (the mail a fixture), so these rules are checked in
+/// one mod; the ladder builds folder 05 on base-items' (ladder-on-base).
 const PURSE: &str = include_str!("../../../tests/mods/patina-coin/scripts/coin_purse.pta");
-const MAIL: &str = include_str!("../../../tests/mods/patina-auction/scripts/mail.pta");
+const MAIL: &str = include_str!("fixtures/mail.pta");
 
 fn house(src: &str) -> Option<Vec<Seen>> {
     let o = build(&[

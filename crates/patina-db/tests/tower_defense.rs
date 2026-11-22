@@ -9,7 +9,7 @@
 //!   values they give (`t3`). `entity.nearby`, `world.count`, `max` and `min`.
 
 mod review_sema_support;
-use review_sema_support::{Out, build, probe, read};
+use review_sema_support::{Out, build_on, probe, read};
 
 fn seen(o: &Out) -> Vec<(&'static str, u32, String)> {
     o.errors()
@@ -813,9 +813,10 @@ component Waves {
     assert!(sema.is_empty(), "{sema:#?}");
 }
 
-/// The example's folder as the ladder builds it: its scripts beside the base
-/// library's stand-ins (`tests/mods/patina-towers`), with one of the scripts
-/// replaced when a mistake is the one being read.
+/// The example's folder as the ladder builds it: its scripts on the base library
+/// (base-vitals' `Health`, base-logic's `Button`, base-items' `CoinPurse`, with what
+/// they need), with one of the scripts replaced when a mistake is the one being read
+/// [ladder-on-base].
 fn example(mistake: Option<&str>) -> Option<Out> {
     let folder = "examples/scripts/04-tower-defense";
     let mut files: Vec<(String, String)> = Vec::new();
@@ -823,12 +824,6 @@ fn example(mistake: Option<&str>) -> Option<Out> {
         files.push((
             format!("scripts/{name}.pta"),
             read(&format!("{folder}/{name}.pta")),
-        ));
-    }
-    for name in ["health", "button", "coin_purse"] {
-        files.push((
-            format!("scripts/base__{name}.pta"),
-            read(&format!("tests/mods/patina-towers/scripts/{name}.pta")),
         ));
     }
     if let Some(m) = mistake {
@@ -842,7 +837,16 @@ fn example(mistake: Option<&str>) -> Option<Out> {
         .iter()
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
-    build(&borrowed)
+    build_on(
+        &borrowed,
+        &[
+            "base-blocks",
+            "base-items",
+            "base-use",
+            "base-logic",
+            "base-vitals",
+        ],
+    )
 }
 
 /// The three scripts check, as written.

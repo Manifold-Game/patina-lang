@@ -60,10 +60,11 @@ data_format = 1
 [assets]
 dir = \"assets\"
 
-# The host game, whose player designation this replaces; the grapple, whose parts
-# the body carries.
+# base-player, the game the grapple builds on, whose player designation this
+# replaces (not the host game canary-station, which binds the engine's movement
+# role as base-player does); the grapple, whose parts the body carries.
 [deps]
-canary-station = \"^0.1\"
+base-player = \"^0.1\"
 patina-grapple = \"^0.1\"
 "
         ),
@@ -87,8 +88,8 @@ patina-grapple = \"^0.1\"
         "patina-grapple:grapple",
         "patina-grapple:grapple--public",
         "patina-grapple:grapple--settings",
-        "patina-grapple:cooldown",
-        "patina-grapple:cooldown--settings",
+        "base:cooldown",
+        "base:cooldown--settings",
         "patina-grapple:spotter",
         "patina-grapple:spotter--public",
         "patina-grapple:grapple_rope",

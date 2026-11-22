@@ -3,7 +3,7 @@
 // before it. Each is a component of its own, so the engine's cost ledger keeps a row
 // for each. They are written into a copy of the towers' mod; nothing ships them.
 //
-// None hurts anything (`hurt(0)`): the enemies stand, and every run finds the same.
+// None hurts anything (`hurt(0.0)`): the enemies stand, and every run finds the same.
 
 // The timer alone: what a due run costs before it does anything.
 component BenchTimer {
@@ -97,7 +97,7 @@ component BenchShoot {
         let foes = entity.nearby(Enemy, within: range)
         seen = foes.count
         if let foe = foes.first {
-            foe.Health.hurt(0, by: entity)
+            foe.Health.hurt(0.0, by: entity)
             play_sound(sound)
             picked += 1
         }
@@ -116,7 +116,7 @@ component BenchSplash {
         let foes = entity.nearby(Enemy, within: range)
         seen = foes.count
         for foe in foes {
-            foe.Health.hurt(0, by: entity)
+            foe.Health.hurt(0.0, by: entity)
         }
         runs += 1
     }

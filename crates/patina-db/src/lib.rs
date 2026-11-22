@@ -1392,6 +1392,12 @@ impl Db {
             for c in &components {
                 let mut fields: Vec<(String, patina_sema::Ty)> = Vec::new();
                 for part in patina_manifold::decls::parts(c) {
+                    // A dependency's settings part (on its surface since
+                    // ladder-on-base C2) is its mod's alone: this mod neither versions,
+                    // drafts nor records it in its ledger, as no build before C2 saw it.
+                    if c.foreign.is_some() && part.settings {
+                        continue;
+                    }
                     let shape: Vec<String> = part
                         .vars
                         .iter()
@@ -2023,6 +2029,11 @@ impl Db {
         let mut waiting: BTreeMap<u32, String> = BTreeMap::new();
         // The names lowering spells types with: part of what a lowered body is.
         let mut names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
+        // And the dependencies' components after the mod's own, as the checker numbers
+        // them: a search for one names it [ladder-on-base C3].
+        names
+            .components
+            .extend(foreign.iter().map(|c| c.name.clone()));
         // The asset settings the backend keeps as their dense ids until code reads
         // one (criterion 4's C05).
         names.kept_assets = self.backend.kept_asset_types();

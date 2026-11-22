@@ -75,6 +75,7 @@ Someone giving a creature a personality: a magpie that steals shiny things playe
   - mistake `g2`: line 25, `return`: `hide_treasure` is a task: every way out says how it went.
 - `scripts/07-creature-hook/magpie.brain.ron` (magpie.brain.ron)
   - mistake `g3`: line 17, `shinyness`: magpie.pta has no `shinyness`.
+- `scripts/07-creature-hook/magpie.memories.ron` (magpie.memories.ron)
 
 ## 8. Grappling hook (`scripts/08-grapple`)
 
@@ -97,6 +98,7 @@ Two authors who have never heard of each other. One makes Frostcraft, with a Fro
 - `scripts/09-freeze-spell/beltworks__conveyor.pta` (beltworks/conveyor.pta)
   - mistake `r2`: line 11, `int`: `is_frozen` must return `bool`, as `Freezable` says.
 - `scripts/09-freeze-spell/mod.toml` (mod.toml (both))
+- `scripts/09-freeze-spell/beltworks__conveyor.block.ron` (beltworks/conveyor.block.ron)
 
 ## 10. Scatter brush and door gizmo (`scripts/10-scatter-brush`)
 
@@ -115,9 +117,13 @@ A pack maker building a long progression in the style of FTB Quests: chapters of
 
 - `scripts/11-questbook/questbook.pta` (questbook.pta)
 - `scripts/11-questbook/tasks.pta` (tasks.pta)
-  - mistake `u1`: line 16, `seen`: `counts` only works things out: the questbook keeps the progress.
+  - mistake `u1`: line 17, `seen`: `counts` only works things out: the questbook keeps the progress.
 - `scripts/11-questbook/harvest.quest.ron` (harvest.quest.ron)
   - mistake `u2`: line 9, `night_gardener`: first_seeds requires night_gardener, which requires first_seeds.
+- `scripts/11-questbook/progress.pta` (progress.pta)
+- `scripts/11-questbook/quests.pta` (quests.pta)
+- `scripts/11-questbook/rewards.pta` (rewards.pta)
+- `scripts/11-questbook/assets.txt` (assets.txt)
 
 ## 12. Frost staff (`scripts/12-frost-staff`)
 

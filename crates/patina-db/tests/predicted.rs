@@ -35,19 +35,20 @@ fn assets() -> Assets {
     a
 }
 
-/// A mod of the frost staff's folder: `staff` as its script, beside the base
-/// library's Cooldown and Effects stand-ins.
+/// A mod of the frost staff's folder: `staff` as its script, beside the compiler's
+/// cooldown and effects fixtures (components of its own mod; the example builds on
+/// base-logic's and base-vitals', across mods).
 fn db(backend: &Arc<Backend>, staff: &str) -> Db {
     let mut db = Db::new(Arc::clone(backend));
     db.set_assets(assets());
     db.set_file("scripts/frost_staff.pta", staff.to_string());
     db.set_file(
         "scripts/cooldown.pta",
-        read("tests/mods/patina-frost/scripts/cooldown.pta"),
+        read("crates/patina-db/tests/fixtures/cooldown.pta"),
     );
     db.set_file(
         "scripts/effects.pta",
-        read("tests/mods/patina-frost/scripts/effects.pta"),
+        read("crates/patina-db/tests/fixtures/effects.pta"),
     );
     db
 }
@@ -366,7 +367,7 @@ fn predicted_code_that_only_the_server_may_run_is_refused() {
 #[test]
 fn a_function_predicted_code_calls_is_checked_too() {
     let Some(backend) = backend() else { return };
-    let cooldown = read("tests/mods/patina-frost/scripts/cooldown.pta").replace(
+    let cooldown = read("crates/patina-db/tests/fixtures/cooldown.pta").replace(
         "    pub fn start_for(user: Entity) {\n",
         "    var starts = 0\n\n    pub fn start_for(user: Entity) {\n        starts += 1\n",
     );

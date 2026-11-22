@@ -32,7 +32,7 @@ mod support;
 use manifold_client_state::overlay::protocol::FrameShape;
 use manifold_mod_test::{ModTest, PresserOptions, ServeOptions};
 use manifold_modloader::{ContractSummary, ModuleOrigin, ModuleSet, SetModule};
-use publish_support::{EXAMPLES, publish, standins};
+use publish_support::{EXAMPLES, deps_of, publish};
 use support::player_pack;
 
 const DT: f32 = 1.0 / 60.0;
@@ -145,7 +145,7 @@ fn each_example_mod_publishes_with_its_browser_form() {
             &wasm,
             &dir.join("mod.toml"),
             &entry,
-            &[standins()],
+            &deps_of(example),
         )
         .unwrap();
         for c in &native.results {
@@ -213,7 +213,16 @@ fn each_example_mod_publishes_with_its_browser_form() {
     }
 
     // The server's own derivation over a module set holding the published mods.
-    let standins = manifold_modloader::DevModDirs::new(vec![standins()], None)
+    // The stand-ins' data and the base packs the examples build on, each once.
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    for example in EXAMPLES {
+        for d in deps_of(example) {
+            if !dirs.contains(&d) {
+                dirs.push(d);
+            }
+        }
+    }
+    let standins = manifold_modloader::DevModDirs::new(dirs, None)
         .load()
         .unwrap();
     modules.extend(standins);
@@ -255,8 +264,8 @@ fn a_presser_predicts_and_draws_from_the_published_grapple() {
             "patina-grapple:grapple",
             "patina-grapple:grapple--public",
             "patina-grapple:grapple--settings",
-            "patina-grapple:cooldown",
-            "patina-grapple:cooldown--settings",
+            "base:cooldown",
+            "base:cooldown--settings",
             "patina-grapple:spotter",
             "patina-grapple:spotter--public",
             "patina-grapple:grapple_rope",
@@ -264,8 +273,14 @@ fn a_presser_predicts_and_draws_from_the_published_grapple() {
         ],
         true,
     );
-    let booted = ModTest::engine_alone()
-        .with_dev_mod(standins())
+    support::players_on_base_player(&players);
+    // The published grapple installed, and what it builds on beside it: the stand-ins'
+    // data and the base packs, with what they need.
+    let mut test = ModTest::engine_alone();
+    for d in deps_of(&EXAMPLES[0]) {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(&players)
         .with_base_packs(&installed)
         .boot()
@@ -361,7 +376,7 @@ fn every_case_of_the_examples_is_compared_and_runs() {
             &wasm,
             &dir.join("mod.toml"),
             &entry,
-            &[standins()],
+            &deps_of(example),
         )
         .unwrap();
         for c in native

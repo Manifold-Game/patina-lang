@@ -10,7 +10,7 @@ component MagpieLog {
 
     on magpie.hid(kind: Item) {
         hid += 1
-        if kind == @patina-magpie:gold_nugget {
+        if kind == @base:gold_nugget {
             nuggets += 1
         }
     }

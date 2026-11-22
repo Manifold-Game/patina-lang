@@ -230,3 +230,161 @@ component Bell {
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();
 }
+
+/// A lever's Cooldown `per: .everyone`: one time for all its users, kept on the lever's
+/// own reaction cooldowns since ladder-on-base (so predicted code may ask it too). Ada's
+/// pull starts it, so bo's pull at once is refused, as a recharge per player would not
+/// be; after it, bo's pull goes.
+///
+/// A game can't write an enum setting in data yet ("a composite field cannot be
+/// written in data yet", the engine's data stage), so this test builds a copy of
+/// base-logic whose `per` starts at `.everyone`: its code as base-logic has it.
+#[test]
+fn a_cooldown_per_everyone_is_one_time_for_all_its_users() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    // base-logic, `per` starting at `.everyone`, built here; the packs it needs as they are.
+    let mut base = base_packs(&["base-logic"]);
+    let logic = tmp.path().join("base-logic");
+    support::copy_tree(
+        base.iter().find(|d| d.ends_with("base-logic")).unwrap(),
+        &logic,
+    );
+    let script = logic.join("scripts/cooldown.pta");
+    let text = std::fs::read_to_string(&script).unwrap();
+    let everyone = text.replace(
+        "let per = CooldownPer.player",
+        "let per = CooldownPer.everyone",
+    );
+    assert_ne!(text, everyone);
+    std::fs::write(&script, everyone).unwrap();
+    let needs: Vec<std::path::PathBuf> = base
+        .iter()
+        .filter(|d| !d.ends_with("base-logic"))
+        .cloned()
+        .collect();
+    Session::open(&logic, &needs)
+        .build()
+        .expect("base-logic builds with `per: .everyone`");
+    for d in base.iter_mut().filter(|d| d.ends_with("base-logic")) {
+        *d = logic.clone();
+    }
+
+    let game = tmp.path().join("patina-e2e-levers");
+    write(
+        &game,
+        "mod.toml",
+        "[package]
+id = \"patina-e2e-levers\"
+name = \"patina-e2e-levers\"
+display_name = \"patina-e2e-levers\"
+version = \"0.1.0\"
+sdk = \"0.2\"
+side = \"both\"
+kind = \"game-module\"
+wasm = \"levers.component.wasm\"
+data_format = 1
+
+[deps]
+base-logic = \"^0.1\"
+
+[runtime]
+memory = \"scratch\"
+",
+    );
+    write(
+        &game,
+        "scripts/lever.pta",
+        "component Lever {
+    needs recharge: Cooldown
+    sync var pulls = 0
+    on use(user: Player) {
+        if !recharge.ready_for(user) { return }
+        recharge.start_for(user)
+        pulls += 1
+    }
+}
+",
+    );
+    Session::open(&game, &base)
+        .build()
+        .expect("the lever builds against base-logic");
+    let pack = "patina-e2e-levers-things";
+    let players = tmp.path().join(pack);
+    player_pack(&players, pack, &[], false);
+    write(
+        &players,
+        "data/archetypes/lever.ron",
+        &format!(
+            "Archetype(id: \"{pack}:lever\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"base:cooldown\": (),
+        \"base:cooldown--settings\": (),
+        \"patina-e2e-levers:lever\": (),
+        \"patina-e2e-levers:lever--public\": (),
+    }})
+"
+        ),
+    );
+    let mut test = ModTest::at(&game);
+    for dir in &base {
+        test = test.with_dev_mod(dir);
+    }
+    let booted = test
+        .with_dev_mod(repo().join("tests/mods/test-patina"))
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the lever and base-logic boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut bo = server.join("bo").expect("bo joins");
+    let (mut ada_body, mut bo_body) = (None, None);
+    for _ in 0..400 {
+        ada_body = ada_body.or_else(|| {
+            ada.player_id()
+                .and_then(|p| support::body_of(&mut server, p))
+        });
+        bo_body = bo_body.or_else(|| {
+            bo.player_id()
+                .and_then(|p| support::body_of(&mut server, p))
+        });
+        if ada_body.is_some() && bo_body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada, &mut bo], 1).unwrap();
+    }
+    let (ada_body, bo_body) = (ada_body.expect("ada's body"), bo_body.expect("bo's body"));
+    let at = support::position(&mut server, ada_body);
+    let lever = support::spawn(&mut server, &format!("{pack}:lever"), at);
+    server.step_with(&mut [&mut ada, &mut bo], 2).unwrap();
+    let pulls = |server: &mut manifold_mod_test::Server| {
+        ints(&support::part(
+            server,
+            lever,
+            "patina-e2e-levers:lever--public",
+        ))
+    };
+    support::use_entity(&mut server, ada_body, lever);
+    server.step_with(&mut [&mut ada, &mut bo], 4).unwrap();
+    assert_eq!(pulls(&mut server), [1], "ada's pull");
+    support::use_entity(&mut server, bo_body, lever);
+    server.step_with(&mut [&mut ada, &mut bo], 4).unwrap();
+    assert_eq!(
+        pulls(&mut server),
+        [1],
+        "bo's at once: one time for everyone"
+    );
+    let rate = support::tick_rate(&mut server);
+    server
+        .step_with(&mut [&mut ada, &mut bo], rate + 10)
+        .unwrap();
+    support::use_entity(&mut server, bo_body, lever);
+    server.step_with(&mut [&mut ada, &mut bo], 4).unwrap();
+    assert_eq!(pulls(&mut server), [2], "bo's after the recharge");
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}

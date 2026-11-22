@@ -1,9 +1,11 @@
 # Rung 9's mod (docs/slice-9-report.md): the tower defense of
 # examples/scripts/04-tower-defense, as written but for its keys (the towers' sound
-# is test-patina's creak; the goblin and the brute are this mod's own prefabs). The
-# base library's Health, Button and CoinPurse stand in as Patina (health.pta,
-# button.pta, coin_purse.pta); its PathFollower is the engine's own follower. The
-# waves are a world component: `data/scope_components/` puts them on every world.
+# is test-patina's creak; the goblin and the brute are this mod's own prefabs), on the
+# base library: base-vitals' Health (over the engine's damage pipeline, so an enemy
+# carries the stats and the damage receiver it needs), base-logic's Button and
+# base-items' CoinPurse (ladder-on-base). Its PathFollower is the engine's own
+# follower. The waves are a world component: `data/scope_components/` puts them on
+# every world.
 # sleeper.pta is test-only: what idle paused calls cost a tick.
 # keeper.pta is test-only too: an entity kept across a save, a restart and a load.
 # builder.pta is test-only too: a tower spawned as a player's own (`owner:`).
@@ -22,6 +24,10 @@ data_format = 1
 # dependencies'.
 [deps]
 test-patina = "^0.1"
+# The enemies' Health, the waves' start Button and the players' CoinPurse.
+base-vitals = "^0.1"
+base-logic = "^0.1"
+base-items = "^0.1"
 
 # The waves spawn enemies and tell the world what wave it is; an enemy that dies
 # or arrives removes itself, whoever placed it.

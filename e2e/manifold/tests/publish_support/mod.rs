@@ -65,6 +65,9 @@ impl Packer for EnginePacker {
 pub struct Example {
     pub id: &'static str,
     pub extra: &'static [&'static str],
+    /// The base packs it builds on (ladder-on-base), which its build is given with what
+    /// they need ([`crate::support::base_packs`]).
+    pub base: &'static [&'static str],
     /// The parity gate's cases (the engine's E2, on E7's stage): server systems,
     /// client systems, predicted handlers, and all it matched (an unknown system a
     /// side among them): every case.
@@ -76,6 +79,8 @@ pub const EXAMPLES: &[Example] = &[
     Example {
         id: "patina-grapple",
         extra: &["examples/scripts/08-grapple/grapple_rope.pta"],
+        // Its recharge and its pull.
+        base: &["base-logic", "base-player"],
         // The rope's frame system; three predicted handlers (the grapple's press, the
         // spotter's, the motion's end); an unknown system a side.
         cases: (0, 1, 3, 6),
@@ -83,6 +88,9 @@ pub const EXAMPLES: &[Example] = &[
     Example {
         id: "patina-frost",
         extra: &[],
+        // The staff's Cooldown and Effects, and the two effects it applies
+        // (base-player's slowness and swiftness).
+        base: &["base-logic", "base-vitals", "base-player"],
         // No system; the cast, predicted; an unknown system a side.
         cases: (0, 0, 1, 3),
     },
@@ -90,6 +98,69 @@ pub const EXAMPLES: &[Example] = &[
 
 pub fn standins() -> PathBuf {
     repo().join("tests/mods/base-standins")
+}
+
+/// What `example` is built and loaded with: the stand-ins' data, and the base packs it
+/// builds on with what they need.
+pub fn deps_of(example: &Example) -> Vec<PathBuf> {
+    std::iter::once(standins())
+        .chain(if example.base.is_empty() {
+            Vec::new()
+        } else {
+            crate::support::base_packs(example.base)
+        })
+        .collect()
+}
+
+/// The base packs `names` and every pack they need, each as a game installs it, in
+/// `stage` as `<id>.mod` (ladder-on-base): a data pack packed by the engine's data
+/// pack packer; a code pack published by the engine's packer from the component its
+/// checkout commits, with its browser form, its parity gate staged with the packs it
+/// needs. Each is packed from a copy under `root`, never in the base checkout.
+pub fn stage_base_packs(root: &Path, names: &[&str], stage: &Path) {
+    std::fs::create_dir_all(stage).unwrap();
+    for dir in crate::support::base_packs(names) {
+        let id = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let copy = root.join("base-staged").join(&id);
+        crate::support::copy_tree(&dir, &copy);
+        let manifest = copy.join("mod.toml");
+        let toml = std::fs::read_to_string(&manifest).unwrap();
+        let out = stage.join(format!("{id}.mod"));
+        let wasm = toml.lines().find_map(|l| {
+            l.trim()
+                .strip_prefix("wasm")
+                .and_then(|r| r.trim().strip_prefix('='))
+                .map(|v| v.trim().trim_matches('"').to_string())
+        });
+        let Some(wasm) = wasm else {
+            let packed = cargo_mod::data_pack::pack(&manifest)
+                .unwrap_or_else(|e| panic!("{id}: the data pack packs: {e:#}"));
+            std::fs::write(&out, packed.bytes).unwrap();
+            continue;
+        };
+        // The packs it needs, for its parity gate's stage.
+        let deps: Vec<PathBuf> = crate::support::base_packs(&[id.as_str()])
+            .into_iter()
+            .filter(|d| *d != dir)
+            .collect();
+        let started = std::time::Instant::now();
+        let published = publish_component(&PublishInput {
+            manifest: &manifest,
+            component: &copy.join(&wasm),
+            out: Some(&out),
+            provenance: None,
+            assets_validated: false,
+            allow_uncompared: false,
+            deps: &deps,
+        })
+        .unwrap_or_else(|e| panic!("{id}: the engine's packer publishes it: {e:#}"));
+        eprintln!(
+            "{id}: published in {} ms, {} B, parity {} cases",
+            started.elapsed().as_millis(),
+            published.bytes,
+            published.receipt.matched_cases
+        );
+    }
 }
 
 /// Publish `example` from a copy of its folder under `root`: the driver's
@@ -104,7 +175,7 @@ pub fn publish(
         let from = repo().join(extra);
         std::fs::copy(&from, dir.join("scripts").join(from.file_name().unwrap())).unwrap();
     }
-    let mut session = Session::open(&dir, &[standins()]);
+    let mut session = Session::open(&dir, &deps_of(example));
     let packer = EnginePacker::default();
     let started = std::time::Instant::now();
     let p = session.driver.publish(&packer).expect("the packer runs");

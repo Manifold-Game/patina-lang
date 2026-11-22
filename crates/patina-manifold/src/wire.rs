@@ -8,7 +8,9 @@
 //! bool one byte, an enum's case a varint (followed, for a case with values, by
 //! that case's values and no other's), text its length and bytes, a struct its
 //! fields in order, a place three floats, and an entity its handle and its lasting
-//! id as two varints. A list is postcard's sequence (its length, then each item) and
+//! id as two varints. A unique value, an amount or an item stack, is the handle the
+//! run holds it by, which the callee holds from then on; a stack then its kind's key
+//! and its count. A list is postcard's sequence (its length, then each item) and
 //! a map a sequence of its entries in order, each its key then its value; each side
 //! builds its own rows from them [crossmod-1].
 //!
@@ -111,6 +113,11 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             *k += 1;
             5
         }
+        // An item stack: its handle, then its kind's key and its count.
+        Ty::Host(h) if h.repr == Repr::Stack => {
+            *k += 1;
+            5 + room(Ty::Str, vals, k, texts) + room(Ty::Int, vals, k, texts)
+        }
         other => {
             *k += flat(other).len();
             0
@@ -209,6 +216,17 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             let wide = b.un(UnOp::ExtendU, ValTy::I32, l(vals[*k]));
             put_varint(b, p, l(wide));
             *k += 1;
+        }
+        // An item stack, unique too: the handle the run holds it by, which the callee
+        // holds from then on, then what it shows, its kind's key and its count (the
+        // engine keeps amounts and stacks in one table of held values) [X4; ladder-on-
+        // base C1].
+        Ty::Host(h) if h.repr == Repr::Stack => {
+            let wide = b.un(UnOp::ExtendU, ValTy::I32, l(vals[*k]));
+            put_varint(b, p, l(wide));
+            *k += 1;
+            encode(b, Ty::Str, vals, k, p);
+            encode(b, Ty::Int, vals, k, p);
         }
         // A placed thing or a team: its lasting id, a varint [K2g].
         Ty::Host(h) if h.repr == Repr::Placed => {
@@ -348,6 +366,13 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             let v = read_varint(b, p);
             b.assign(outs[*k], Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
             *k += 1;
+        }
+        Ty::Host(h) if h.repr == Repr::Stack => {
+            let v = read_varint(b, p);
+            b.assign(outs[*k], Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
+            *k += 1;
+            decode(b, Ty::Str, outs, k, p);
+            decode(b, Ty::Int, outs, k, p);
         }
         Ty::Host(h) if h.repr == Repr::Placed => {
             let v = read_varint(b, p);

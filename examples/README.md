@@ -9,6 +9,12 @@ export again rather than editing these files.
 node tools/export_corpus.js
 ```
 
+The suite holds this: `cargo test -p patina-corpus --test examples_generated` runs the
+export into a folder of its own and fails on any generated file (`scripts/`, `decisions/`,
+`INDEX.md`, `corpus.json`) that differs from the one here. It needs Node;
+`PATINA_SKIP_NODE_TESTS=1` skips it and says so. The README, `assets.txt` and
+`host-names.json` here are kept by hand.
+
 ## What's here
 
 | Path | What it is | What a tool should do with it |

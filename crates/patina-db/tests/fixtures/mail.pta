@@ -1,7 +1,7 @@
-// The mail, as a stand-in for the engine's (Q6): what is sent to a player reaches
-// them in this world. Coins go into their purse at once when they are here, and
-// wait for them when they are away. Items wait in the mail until the player is
-// here and has room. Mail across worlds is the engine's to give (E6).
+// A fixture of the compiler's tests, not base-items' Mail: the mail in the mod that
+// sends by it, so the rung-10 tests compile the auction house beside it in one mod.
+// The auction's test mod and the e2e use base-items' Mail, across mods (ladder-on-
+// base; it was patina-auction's stand-in, its text as base's but not `pub`).
 
 struct Parcel {
     to: Player

@@ -1,7 +1,8 @@
 //! Rung 9 (the tower defense), end to end: `examples/scripts/04-tower-defense` as
 //! `tests/mods/patina-towers` has it (the example's three scripts with the mod's own
-//! keys; the base library's Health, Button and CoinPurse standing in as Patina; its
-//! PathFollower the engine's own), in a headless session.
+//! keys, on the base library: base-vitals' Health over the engine's damage pipeline,
+//! base-logic's Button and base-items' CoinPurse; its PathFollower the engine's own),
+//! in a headless session.
 //!
 //! - `the_engines_follower_walks_a_placed_path`: what the rung stands on, with no
 //!   Patina in it. An agent that is only data (a body that can walk, the engine's
@@ -64,7 +65,15 @@ use support::{Session, copy_sources, player_pack, reload, repo};
 
 const MOD: &str = "patina-towers";
 const PACK: &str = "patina-towers-pack";
-const HEALTH: &str = "patina-towers:health--public";
+/// base-vitals' Health: its part holds `current`, a float.
+const HEALTH: &str = "base:health";
+
+/// What the towers build on and the session loads (ladder-on-base): base-vitals'
+/// Health, base-logic's Button, base-items' CoinPurse, and base-player's title style
+/// and its layer (what the waves tell the world), with what they need.
+fn base() -> Vec<std::path::PathBuf> {
+    support::base_packs(&["base-player", "base-vitals", "base-logic", "base-items"])
+}
 
 /// A session with the towers' mod, a floor, and one player on it.
 struct Rig {
@@ -97,8 +106,10 @@ fn rig_as(parts: &[&str], extra: &[(String, String)], manifest: &dyn Fn(String) 
     copy_sources(MOD, &dir);
     let toml = dir.join("mod.toml");
     std::fs::write(&toml, manifest(std::fs::read_to_string(&toml).unwrap())).unwrap();
-    let content = repo().join("tests/mods/test-patina");
-    let mut towers = Session::open(&dir, std::slice::from_ref(&content));
+    let with: Vec<std::path::PathBuf> = std::iter::once(repo().join("tests/mods/test-patina"))
+        .chain(base())
+        .collect();
+    let mut towers = Session::open(&dir, &with);
     let built = towers
         .build()
         .unwrap_or_else(|e| panic!("the towers compile: {e:#?}"));
@@ -109,6 +120,8 @@ fn rig_as(parts: &[&str], extra: &[(String, String)], manifest: &dyn Fn(String) 
     );
     let pack = tmp.path().join(PACK);
     player_pack(&pack, PACK, parts, true);
+    // Its test enemies carry base-vitals' Health, and its players base-items' purse.
+    support::players_on_base(&pack, &["base-vitals", "base-items"]);
     for (rel, text) in extra {
         support::write(&pack, rel, text);
     }
@@ -126,11 +139,13 @@ fn rig_as(parts: &[&str], extra: &[(String, String)], manifest: &dyn Fn(String) 
 /// Serve the mod built under `tmp`, its world saved under it too, and join a
 /// player: the server, the player, their body and where it stands.
 fn serve(tmp: &std::path::Path) -> (Server, Client, u64, glam::Vec3) {
-    // The base library's `base:title` style stands in, for what the waves tell
-    // the world.
-    let booted = ModTest::at(tmp.join(MOD))
-        .with_dev_mod(repo().join("tests/mods/test-patina"))
-        .with_dev_mod(repo().join("tests/mods/base-standins"))
+    // The base packs the towers build on, and base-player's `base:title` style and
+    // its HUD layer, for what the waves tell the world.
+    let mut test = ModTest::at(tmp.join(MOD)).with_dev_mod(repo().join("tests/mods/test-patina"));
+    for d in base() {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(tmp.join(PACK))
         .boot()
         .expect("the mods boot");
@@ -192,9 +207,11 @@ impl Rig {
         )
     }
 
-    /// What is left of an enemy's health, or none when the enemy is gone.
+    /// What is left of an enemy's health (base-vitals' `current`, whole in these
+    /// tests), or none when the enemy is gone.
     fn health(&mut self, enemy: u64) -> Option<i64> {
-        support::part_or_none(&mut self.server, enemy, HEALTH).map(|b| support::int_at(&b, &mut 0))
+        support::part_or_none(&mut self.server, enemy, HEALTH)
+            .map(|b| support::f64_at(&b, &mut 0).round() as i64)
     }
 
     fn no_problems(&mut self) {
@@ -281,6 +298,10 @@ fn the_engines_follower_walks_a_placed_path() {
         .iter()
         .map(|w| format!("{w:?}"))
         .filter(|w| w.contains("nav") || w.contains("follow"))
+        // Not the follower's: base-blocks (which base-items needs) declares contact
+        // damage types whose hazard classes are base-survival's, which this session
+        // doesn't load, and the engine says so once at load.
+        .filter(|w| !w.contains("is in no hazard class"))
         .collect();
     assert!(warnings.is_empty(), "{warnings:#?}");
     assert!(
@@ -732,11 +753,10 @@ fn a_towers_timer_after_a_restart() {
         "manifold-nav:path-follower": (speed: 3.0),
         "{MOD}:enemy": (),
         "{MOD}:enemy--settings": (),
-        "{MOD}:health": (),
-        "{MOD}:health--public": (current: 1000),
-        "{MOD}:health--settings": (max: 1000),
+        {health}
     }})
-"#
+"#,
+            health = health_parts(1000),
         ),
     )]);
     let tower = r.put("tower", 0.0, 3.0);
@@ -805,17 +825,23 @@ fn tower_data(name: &str, settings: &str) -> (String, String) {
     )
 }
 
+/// base-vitals' Health at `h` and at most `h`, with what it needs on the thing: the
+/// stats it is bounded by (`base:max_health`) and the engine's damage receiver over
+/// `base:health`.
+fn health_parts(h: i64) -> String {
+    format!(
+        r#""manifold-gameplay:stats": (base: {{ "base:max_health": {h}.0 }}),
+        "manifold-gameplay:damage-receiver": (resource: "base:health",
+            death: (corpse: Linger(ticks: 400), despawn: AfterCorpse)),
+        "base:health": (current: {h}.0),
+        "base:health--settings": (max: {h}.0),"#
+    )
+}
+
 /// An enemy of the test's own, in the pack: the mod's goblin with `health` as its
-/// Health parts (nothing, for an enemy with no Health at all).
+/// Health (nothing, for an enemy with no Health at all).
 fn enemy_data(name: &str, health: Option<i64>) -> (String, String) {
-    let health = health.map_or(String::new(), |h| {
-        format!(
-            r#"
-        "{MOD}:health": (),
-        "{MOD}:health--public": (current: {h}),
-        "{MOD}:health--settings": (max: {h}),"#
-        )
-    });
+    let health = health.map_or(String::new(), |h| format!("\n        {}", health_parts(h)));
     (
         format!("data/archetypes/{name}.ron"),
         format!(
@@ -948,9 +974,13 @@ fn timers_start_apart_and_keep_time() {
 #[test]
 fn an_enemy_dies_and_pays() {
     use manifold_engine::entity_identity::Owner;
-    const PURSE: &str = "patina-towers:coin_purse--public";
-    // The player carries a purse.
-    let mut r = rig_with(&["patina-towers:coin_purse", PURSE], &[]);
+    // The player carries base-items' purse; its balance is the coins' mirror in the
+    // owner part.
+    const PURSE: &str = "base:coin_purse--owner";
+    let mut r = rig_with(&["base:coin_purse", PURSE], &[]);
+    let balance = |server: &mut Server, body: u64| {
+        support::varint(&support::part(server, body, PURSE), &mut 0)
+    };
     let body = r.body;
     let player = player_of(&mut r.server, body);
     let goblin = r.put("goblin", 2.0, 4.0);
@@ -966,7 +996,7 @@ fn an_enemy_dies_and_pays() {
         Some(Owner::Player(player)),
         "the tower is ada's"
     );
-    assert_eq!(support::first_int(&mut r.server, body, PURSE), 0);
+    assert_eq!(balance(&mut r.server, body), 0);
 
     // Two shots end the goblin: its Health says who did it, once, and the Enemy
     // beside it pays the bounty to that tower's owner and removes itself.
@@ -990,7 +1020,7 @@ fn an_enemy_dies_and_pays() {
     // the engine's owner of the tower (rows carry it from engine `ee4543477`;
     // before it `by.owner` was none for everything, and this was 0).
     assert_eq!(
-        support::first_int(&mut r.server, body, PURSE),
+        balance(&mut r.server, body),
         5,
         "the goblin's bounty, in ada's purse"
     );
@@ -1008,11 +1038,7 @@ fn an_enemy_dies_and_pays() {
         !support::alive(&mut r.server, second),
         "the second goblin is gone"
     );
-    assert_eq!(
-        support::first_int(&mut r.server, body, PURSE),
-        5,
-        "nobody was paid for it"
-    );
+    assert_eq!(balance(&mut r.server, body), 5, "nobody was paid for it");
     r.server.shutdown().unwrap();
 }
 
@@ -1198,7 +1224,7 @@ fn a_failed_shot_does_not_stop_a_tower() {
     assert!(
         notices
             .iter()
-            .all(|n| n.contains("the entity has no Health")),
+            .all(|n| n.contains("doesn't carry that mod's component")),
         "{notices:#?}"
     );
     assert_eq!(r.health(sturdy), Some(1000), "a failed run did nothing");
@@ -1418,7 +1444,7 @@ fn a_live_edit_reaches_the_next_shot() {
     let tower_text = r.towers.file("tower.pta");
     let harder = tower_text.replace(
         "foe.Health.hurt(damage, by: entity)",
-        "foe.Health.hurt(damage * 2, by: entity)",
+        "foe.Health.hurt(damage * 2.0, by: entity)",
     );
     assert_ne!(harder, tower_text);
     r.towers.save("tower.pta", &harder).expect("it compiles");
@@ -1666,8 +1692,10 @@ fn a_tower_built_by_a_player_is_theirs() {
     let without = text.replace("\"entity.others\", ", "");
     assert_ne!(without, text, "the towers mod lists `entity.others`");
     std::fs::write(&toml, without).unwrap();
-    let content = repo().join("tests/mods/test-patina");
-    let errors = Session::open(&dir, std::slice::from_ref(&content))
+    let with: Vec<std::path::PathBuf> = std::iter::once(repo().join("tests/mods/test-patina"))
+        .chain(base())
+        .collect();
+    let errors = Session::open(&dir, &with)
         .build()
         .err()
         .expect("towers without `entity.others` aren't built");

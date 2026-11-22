@@ -30,7 +30,7 @@
 //
 // It prints `grapple: PASS {evidence}` and exits 0, or the first failure and 1.
 
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -66,7 +66,14 @@ const near = (a, b, m) => dist(a, b) <= m;
 
 const mods = [
   join(BUILT, 'test-world.mod'),
-  join(BUILT, 'canary-station.mod'),
+  // Not the host game canary-station: the grapple builds on base-player, which binds the
+  // engine's movement role as canary-station does, and the engine refuses one role bound
+  // twice. base-player is this session's game (ladder-on-base).
+  // The base packs the grapple builds on, as the test staged them (ladder-on-base).
+  ...readdirSync(stage)
+    .filter((f) => f.startsWith('base-') && f.endsWith('.mod') && f !== 'base-standins.mod')
+    .sort()
+    .map((f) => join(stage, f)),
   join(stage, 'base-standins.mod'),
   join(stage, 'patina-grapple.mod'),
   join(stage, 'patina-e2e-browser.mod'),

@@ -750,6 +750,9 @@ enum Callee<'a> {
     Case(ast::Expr<'a>, &'a SyntaxToken),
     /// `ItemStack.mint(…)`: a function of a type of the host's, called on the type.
     TypeFn(ast::Expr<'a>, &'a SyntaxToken),
+    /// `realm.report(player, …)`: a realm component's function, on the realm the player
+    /// is in [K7; base-lib-4].
+    Realm(ast::Expr<'a>, &'a SyntaxToken),
     /// `value.f(…)`.
     Method(ast::Expr<'a>, &'a SyntaxToken),
     /// `value?.f(…)`.
@@ -774,6 +777,9 @@ enum Callee<'a> {
 
 /// What `receiver.name` is (see [`Cx::member_of`]).
 enum MemberOf {
+    /// A setting's placed thing carrying a component (`let hill: Zone`): that
+    /// component's function or `pub var`, on the thing [K2d; base-lib-4].
+    Carried(u16),
     /// `ticket.destroy()` on a unique struct [A6; lang-core-4].
     Destroy,
     /// `kind.names` on a trait value: its struct's names [Q7; versioning-1].
@@ -5667,13 +5673,6 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        // A setting that points at a placed thing carrying a component (`let hill:
-        // Zone`, the mod's or a dependency's): the component's function, or its `pub
-        // var` read, on that thing (`hill.only_team(Side)`) [K2d; base-lib-4].
-        // Out of line (call K): `member` is a level of every nested call on a value.
-        if let Some(ci) = self.carried_member(&receiver, n) {
-            return self.carried_call(receiver, ci, n, call, range, how);
-        }
         match self.member_of(&receiver, n, call.is_some()) {
             MemberOf::HolderFn(ci) => self.holder_call(ci, receiver, n, call, range, how),
             MemberOf::Host(member) => self.host_member(receiver, member, n, call, range, how),
@@ -5707,6 +5706,12 @@ impl Cx<'_> {
             MemberOf::HolderFn(_) | MemberOf::Host(_) | MemberOf::Component(_) => {
                 unreachable!("told apart in `member`")
             }
+            // A setting that points at a placed thing carrying a component (`let hill:
+            // Zone`, the mod's or a dependency's): the component's function, or its
+            // `pub var` read, on that thing (`hill.only_team(Side)`) [K2d; base-lib-4].
+            // Told apart in `member_of` and handled here (call K): `member` is a level
+            // of every nested call on a value.
+            MemberOf::Carried(ci) => self.carried_call(receiver, ci, n, call, range, how),
             MemberOf::Destroy => self.destroy(receiver, call.unwrap_or(&[]), range),
             MemberOf::Field(index, ty) => field_of(receiver, index, ty, range),
             MemberOf::Place => self.vec_member(receiver, n, range),
@@ -6536,11 +6541,13 @@ impl Cx<'_> {
         {
             return Some(QueryOf::Trait(t as u16));
         }
+        // The mod's own component, or a dependency's `pub` one: the engine finds what
+        // carries it by its part, whichever mod placed it [ladder-on-base C3].
         if let Some(c) = self
             .cx
             .components
             .iter()
-            .position(|c| c.name == name.text && c.is_component() && c.foreign.is_none())
+            .position(|c| c.name == name.text && c.is_component())
         {
             return Some(QueryOf::Component(c as u16));
         }
@@ -7784,6 +7791,9 @@ impl Cx<'_> {
 
     /// What `receiver.n` is. A name that is nothing there is reported here.
     fn member_of(&mut self, receiver: &Expr, n: &SyntaxToken, called: bool) -> MemberOf {
+        if let Some(ci) = self.carried_member(receiver, n) {
+            return MemberOf::Carried(ci);
+        }
         if receiver.ty.is_error() {
             return MemberOf::Unknown;
         }
@@ -9026,7 +9036,7 @@ impl Cx<'_> {
                 return error_expr(range);
             }
         };
-        let mut checked = if target.rest {
+        let checked = if target.rest {
             self.args_rest(&target, call.unwrap_or_default(), range)
         } else {
             self.args_with(
@@ -9038,9 +9048,26 @@ impl Cx<'_> {
             )
         };
         self.args_carry(&target, &checked);
-        // A dependency's `extend` function: called through the host as a free
-        // function of its mod, on the value it extends, an entity's (`entity.motion`)
-        // [K2c; base-lib-4, Q8].
+        self.holder_call_of(ci, target, receiver, checked, n, range, how)
+    }
+
+    /// [`Self::holder_call`]'s call, its arguments checked: a dependency's `extend`
+    /// function is called through the host as a free function of its mod, on the value
+    /// it extends, an entity's (`entity.motion`) [K2c; base-lib-4, Q8]; any other is the
+    /// mod's own, its receiver first. Out of line, so `holder_call`, a level of every
+    /// nested call on a value, keeps one way out in its frame (call K).
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)] // reason: holder_call's state, handed on whole
+    fn holder_call_of(
+        &mut self,
+        ci: usize,
+        target: Box<CallTarget>,
+        receiver: Box<Expr>,
+        mut checked: Vec<Expr>,
+        n: &SyntaxToken,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
         if self.cx.components[ci].foreign.is_some() {
             return self.foreign_extend_call(ci, target, receiver, checked, n, range);
         }
@@ -10653,11 +10680,7 @@ impl Cx<'_> {
             Callee::Mint(base, m) => self.mint_call(base, m, args, range),
             Callee::TypeFn(base, m) => self.type_fn(base, m, args, range, how),
             Callee::Case(base, n) => self.case_call(base, n, args, range),
-            // `realm.report(player, …)`: a realm component's function, on the realm
-            // the player is in [K7; base-lib-4].
-            Callee::Method(base, name) if self.names_realm(base) => {
-                self.realm_call(base.range(), name, args, range, how)
-            }
+            Callee::Realm(base, name) => self.realm_call(base.range(), name, args, range, how),
             Callee::Method(base, name) => {
                 if self.cell {
                     self.cell_edit_set(base, name, args, range);
@@ -10725,6 +10748,10 @@ impl Cx<'_> {
             {
                 Callee::TypeFn(base, m)
             }
+            AK::Field {
+                base: Some(base),
+                name: Some(name),
+            } if self.names_realm(base) => Callee::Realm(base, name),
             AK::Field {
                 base: Some(base),
                 name: Some(name),

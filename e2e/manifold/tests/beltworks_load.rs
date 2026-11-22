@@ -19,7 +19,7 @@
 mod support;
 
 use manifold_mod_test::{ModTest, Presser, PresserOptions, ServeOptions, Server};
-use support::{Session, copy_sources, player_pack, repo};
+use support::{Session, copy_sources, player_pack};
 
 const NOVA_MOD: &str = "patina-nova";
 const BELT_MOD: &str = "patina-beltworks";
@@ -68,16 +68,17 @@ struct Rig {
 
 fn rig() -> Rig {
     let tmp = tempfile::tempdir().unwrap();
-    let standins = repo().join("tests/mods/base-standins");
+    // The stand-ins' data and base-logic (the nova's Cooldown, the trait).
+    let deps = support::standins_and_base(&["base-logic"]);
     let nova_dir = tmp.path().join(NOVA_MOD);
     copy_sources(NOVA_MOD, &nova_dir);
     std::fs::remove_file(nova_dir.join("scripts/puddle.pta")).unwrap();
-    Session::open(&nova_dir, std::slice::from_ref(&standins))
+    Session::open(&nova_dir, &deps)
         .build()
         .unwrap_or_else(|e| panic!("the nova compiles: {e:#?}"));
     let belt_dir = tmp.path().join(BELT_MOD);
     copy_sources(BELT_MOD, &belt_dir);
-    Session::open(&belt_dir, std::slice::from_ref(&standins))
+    Session::open(&belt_dir, &deps)
         .build()
         .unwrap_or_else(|e| panic!("the conveyor compiles: {e:#?}"));
     let pack = tmp.path().join(PACK);
@@ -87,8 +88,8 @@ fn rig() -> Rig {
         &[
             "patina-nova:frost_nova",
             "patina-nova:frost_nova--settings",
-            "patina-nova:cooldown",
-            "patina-nova:cooldown--settings",
+            "base:cooldown",
+            "base:cooldown--settings",
             "patina-nova:census",
             "patina-nova:census--public",
             "patina-nova:census--settings",
@@ -96,8 +97,11 @@ fn rig() -> Rig {
         ],
         true,
     );
-    let booted = ModTest::at(&nova_dir)
-        .with_dev_mod(&standins)
+    let mut test = ModTest::at(&nova_dir);
+    for d in &deps {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(&belt_dir)
         .with_dev_mod(&pack)
         .boot()

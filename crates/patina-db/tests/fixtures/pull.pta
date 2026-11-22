@@ -1,7 +1,7 @@
-// Stand-in for the base library's motions (decisions, P4: the base library ships
-// `Pull`, `Tether`, `Dash`, `Leap` and `Launch` with shortcuts such as
-// `entity.motion.pull(...)`), which are written in Patina and aren't written yet:
-// the pull the grapple uses, and its shortcut.
+// A fixture of the compiler's tests, not base-player's Pull: a motion and its
+// shortcut in the mod that uses them, so backend, motion and cost tests compile the
+// grapple beside them in one mod. The grapple's test mod and the e2e use base-player's,
+// across mods (ladder-on-base; it was patina-grapple's stand-in).
 
 // A pull toward a point at a speed. It moves the body straight at the point,
 // lands on it in the last step, and holds it there until something ends it.

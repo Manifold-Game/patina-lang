@@ -1006,6 +1006,15 @@ pub fn remote_guard_fn(name: &str, stays: bool) -> Function {
     b.finish()
 }
 
+/// A remote entry's guard that never asks for the caller's frames: a dependency's
+/// function, when nothing of the caller's mod can be reached back (it offers no
+/// trait, the one way another mod's code comes back to its components, X3).
+pub fn remote_guard_never_fn(name: &str) -> Function {
+    let mut b = FnBuilder::new(name, vec![ValTy::I64, ValTy::I64], vec![ValTy::I32]);
+    b.ret(vec![i32c(0)]);
+    b.finish()
+}
+
 /// The guard of a callee whose code reaches other entities but can touch only
 /// `elsewhere` of the mod's components (`patina_sema::access::Access::
 /// guard_reads_frames`): `(frame table, own handle, target's handle) -> bool`. The

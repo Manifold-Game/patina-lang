@@ -27,23 +27,46 @@ struct Live {
     user: u64,
     at: glam::Vec3,
     /// What it was booted from: the mod's folder, `with`'s and the players' pack.
-    from: (PathBuf, PathBuf, PathBuf),
+    from: (PathBuf, Vec<PathBuf>, PathBuf),
     _tmp: tempfile::TempDir,
 }
 
 /// `mod_id` built by the driver (its scripts may name `with`'s assets) and booted
-/// with `with` in a development session, one player whose body carries `parts`.
+/// with `with` (a folder of `tests/mods`) in a development session, one player whose
+/// body carries `parts`.
 fn live(mod_id: &str, with: &str, parts: &[&str], options: ServeOptions) -> Live {
+    live_prepared(
+        mod_id,
+        &[repo().join("tests/mods").join(with)],
+        parts,
+        options,
+        |_| {},
+    )
+}
+
+/// [`live`], with the mods `with` and the test's copy of the mod changed by `prepare`
+/// before it is built.
+fn live_prepared(
+    mod_id: &str,
+    with: &[PathBuf],
+    parts: &[&str],
+    options: ServeOptions,
+    prepare: impl FnOnce(&Path),
+) -> Live {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(mod_id);
     copy_sources(mod_id, &dir);
-    let with = repo().join("tests/mods").join(with);
-    let mut session = Session::open(&dir, std::slice::from_ref(&with));
+    prepare(&dir);
+    let with = with.to_vec();
+    let mut session = Session::open(&dir, &with);
     session
         .build()
         .unwrap_or_else(|e| panic!("`{mod_id}` compiles: {e:#?}"));
     let players = tmp.path().join("patina-e2e-player");
     player_pack(&players, "patina-e2e-player", parts, false);
+    if with.iter().any(|d| d.ends_with("base-player")) {
+        support::players_on_base_player(&players);
+    }
     let (server, ada, user, at) = boot(&dir, &with, &players, options);
     Live {
         session,
@@ -60,15 +83,15 @@ fn live(mod_id: &str, with: &str, parts: &[&str], options: ServeOptions) -> Live
 /// ada in it: the server, her client, her body and where she stands.
 fn boot(
     dir: &Path,
-    with: &Path,
+    with: &[PathBuf],
     players: &Path,
     options: ServeOptions,
 ) -> (Server, Client, u64, glam::Vec3) {
-    let booted = ModTest::at(dir)
-        .with_dev_mod(with)
-        .with_dev_mod(players)
-        .boot()
-        .expect("the mod boots");
+    let mut test = ModTest::at(dir);
+    for d in with {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test.with_dev_mod(players).boot().expect("the mod boots");
     let mut server = booted
         .serve_with(options.development())
         .expect("a development session");
@@ -231,12 +254,33 @@ fn changed_types_keep_or_reset_as_the_check_says() {
 /// R9d: predicted code that stops reaching a component with settings changes how
 /// that component's settings part is replicated (to the owner's machine or not).
 /// The build warns that the edit needs a restart, and the engine refuses it.
+///
+/// The rule is about the mod's own parts, so the staff here needs a cooldown and
+/// effects of its own mod: the compiler's fixtures in place of base's, which the test
+/// mod takes across mods (ladder-on-base). The two effects it applies are still
+/// base-player's, loaded with what it needs.
 #[test]
 fn dropping_the_cooldown_is_refused_for_replication() {
     const MOD_ID: &str = "patina-frost";
-    let mut w = live(
+    let own = |dir: &Path| {
+        for f in ["cooldown", "effects"] {
+            std::fs::copy(
+                repo().join(format!("crates/patina-db/tests/fixtures/{f}.pta")),
+                dir.join(format!("scripts/{f}.pta")),
+            )
+            .unwrap();
+        }
+        let toml = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
+        let toml: String = toml
+            .lines()
+            .filter(|l| !l.starts_with("base-logic =") && !l.starts_with("base-vitals ="))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        std::fs::write(dir.join("mod.toml"), toml).unwrap();
+    };
+    let mut w = live_prepared(
         MOD_ID,
-        "base-standins",
+        &support::standins_and_base(&["base-player"]),
         &[
             "patina-frost:frost_staff",
             "patina-frost:frost_staff--public",
@@ -247,6 +291,7 @@ fn dropping_the_cooldown_is_refused_for_replication() {
             "patina-frost:effects--public",
         ],
         ServeOptions::default(),
+        own,
     );
     let warnings = w.save("frost_staff.pta", |s| {
         s.replace(

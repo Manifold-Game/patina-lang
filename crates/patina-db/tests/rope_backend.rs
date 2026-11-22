@@ -23,13 +23,10 @@ fn grapple_files() -> Vec<(&'static str, String)> {
             "grapple_rope.pta",
             read("examples/scripts/08-grapple/grapple_rope.pta"),
         ),
-        (
-            "pull.pta",
-            read("tests/mods/patina-grapple/scripts/pull.pta"),
-        ),
+        ("pull.pta", read("crates/patina-db/tests/fixtures/pull.pta")),
         (
             "cooldown.pta",
-            read("tests/mods/patina-grapple/scripts/cooldown.pta"),
+            read("crates/patina-db/tests/fixtures/cooldown.pta"),
         ),
     ]
 }

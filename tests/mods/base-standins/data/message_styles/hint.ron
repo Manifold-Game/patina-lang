@@ -1,2 +1,0 @@
-// The base library's `base:hint` style, as a test stand-in.
-MessageStyle(id: "base:hint", lifetime_ms: 4000, fade_ms: 400, shown: 1, arrival: Replace)

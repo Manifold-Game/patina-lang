@@ -1730,8 +1730,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
 - Predicted code reads only what the player's machine has: its own body and aim,
   settings, synced vars (anyone's) and loaded blocks; reading a plain `var` is an error.
   It changes only what the engine can predict and undo: its component's own synced vars,
-  a `Cooldown` with `per: player` or `per: item` (one with `per: everyone` is started in
-  `server { }`), motions and tags on its own body, and cues. World edits, items, damage,
+  a `Cooldown` of any `per` (its time is a reaction cooldown the player's machine knows:
+  the user's, or the Cooldown's own entity's for `per: everyone`; ladder-on-base,
+  2026-11-21, the orchestrator's call), motions and tags on its own body, and cues. World edits, items, damage,
   other entities and players, `tell`, `start`, `emit` and `request` go in `server { }`;
   `wait` isn't allowed. `server { }` is a statement. Called functions are checked the
   same way; another mod's function may be called only if its interface marks it safe in
@@ -2865,8 +2866,12 @@ except where marked]:
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
   `group`, `ready_for(user)` and `start_for(user)`; a call may name its own group
   (`ready_for(user, group: "dash")`, `start_for(user, group: "dash", for: 60s)`) beside the
-  component's [base-lib-3, built 2026-11-20, on parameter defaults]. A cooldown with `per: player` or
-  `per: item` is predictable; one with `per: everyone` is started in `server { }` (P3).
+  component's [base-lib-3, built 2026-11-20, on parameter defaults]. A cooldown is
+  predictable whatever its `per`: `per: player` keeps each user's time on their reaction
+  cooldowns, and `per: everyone` one time for all users on the Cooldown's own entity's,
+  which the player's machine knows too, so predicted code in another mod may ask and
+  start either (K3, E8) [ladder-on-base, built 2026-11-21, the orchestrator's call; before,
+  `per: everyone` kept a map of times on the server and was started in `server { }`].
 - Respawning belongs to spawners, not to the things they spawn [C10].
 
 ## Debugging

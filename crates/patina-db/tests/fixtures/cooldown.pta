@@ -1,0 +1,16 @@
+// A fixture of the compiler's tests, not base's Cooldown: a recharge per player in
+// the mod using it, on the engine's reaction cooldowns, so backend and predicted
+// tests compile a script beside a component of its own mod. The examples and their
+// test mods use base-logic's, across mods (ladder-on-base: patina-frost's stand-in).
+
+component Cooldown {
+    let length = 1s                       // how long it takes to recharge
+
+    pub fn ready_for(user: Entity) -> bool {
+        return user.cooldown_ready("cooldown")
+    }
+
+    pub fn start_for(user: Entity) {
+        user.start_cooldown("cooldown", for: length)
+    }
+}

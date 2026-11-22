@@ -35,7 +35,7 @@ use std::time::Duration;
 use manifold_ecs::{Entity, VoxelWorld};
 use manifold_engine::dyn_value::DynScalar;
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
-use support::{Saved, Session, copy_sources, player_pack, reload, repo};
+use support::{Saved, Session, copy_sources, player_pack, reload};
 
 const MOD_ID: &str = "patina-koth";
 const KOTH: &str = "patina-koth:king_of_the_hill";
@@ -361,12 +361,15 @@ fn boot_server(dir: &Path, tmp: &Path, saves: Option<&Path>) -> Server {
     let players = tmp.join("patina-e2e-player");
     if !players.exists() {
         player_pack(&players, "patina-e2e-player", &[], false);
+        support::players_on_base_player(&players);
     }
-    let booted = ModTest::at(dir)
-        .with_dev_mod(repo().join("tests/mods/base-standins"))
-        .with_dev_mod(&players)
-        .boot()
-        .expect("the mod boots");
+    // base-player's `base:title` style and its HUD layer, for the titles the round
+    // tells the world.
+    let mut test = ModTest::at(dir);
+    for d in support::base_packs(&["base-player"]) {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test.with_dev_mod(&players).boot().expect("the mod boots");
     let mut options = ServeOptions::default().development();
     if let Some(s) = saves {
         options = options.saves_in(s);

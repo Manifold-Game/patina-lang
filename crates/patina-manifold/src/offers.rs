@@ -239,6 +239,11 @@ pub fn struct_offered<'a>(
     out
 }
 
+/// `patina.entity.lasting_id(entity) -> id`: [`Glue::lasting_id`] as a function of the
+/// module, so code can ask inside a block it builds (a predictable function's entry
+/// asks on the server only).
+pub const LASTING_ID: &str = "patina.entity.lasting_id";
+
 impl Glue<'_> {
     /// `patina.offer.<Struct>.<fn>(bundle, entity, args, len) -> (reply, len)`: a
     /// function a struct offers for a dependency's trait, as the host runs it for a
@@ -295,6 +300,19 @@ impl Glue<'_> {
         let reply = crate::xcalls::answer_bytes(&mut b, tf.ret, tf.fails, &r);
         b.ret(reply.to_vec());
         Ok(b.finish())
+    }
+
+    /// [`LASTING_ID`], added to the module once.
+    pub(crate) fn lasting_id_fn(&self, m: &mut Module) -> Result<(), String> {
+        if m.function(LASTING_ID).is_some() {
+            return Ok(());
+        }
+        let mut b = FnBuilder::new(LASTING_ID, vec![ValTy::I64], vec![ValTy::I64]);
+        let entity = b.param(0);
+        let id = self.lasting_id(m, &mut b, l(entity))?;
+        b.ret(vec![l(id)]);
+        m.functions.push(b.finish());
+        Ok(())
     }
 
     /// The lasting id of the entity with handle `entity`, which `emit`, `start`

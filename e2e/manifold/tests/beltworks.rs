@@ -1,8 +1,8 @@
 //! Rung 11 end to end: a block that offers a trait across mods, through the
 //! conveyor of `examples/scripts/09-freeze-spell`.
 //!
-//! Three mods: the trait `Freezable` in the base library (here
-//! `tests/mods/base-standins`); the caster `tests/mods/patina-nova`, with its own
+//! Three mods: the trait `Freezable` in the base library (base-logic, loaded as the
+//! pack, which gives the nova its `Cooldown` too; ladder-on-base); the caster `tests/mods/patina-nova`, with its own
 //! offerer (`puddle.pta`) left out, so that its search in a region goes by
 //! `entity.offering-near` and finds block cells too; and
 //! `tests/mods/patina-beltworks`, whose conveyor is a block, the example's script as
@@ -56,17 +56,18 @@ struct Rig {
 /// The session.
 fn rig() -> Rig {
     let tmp = tempfile::tempdir().unwrap();
-    let standins = repo().join("tests/mods/base-standins");
+    // The stand-ins' data and base-logic (the nova's Cooldown, the trait).
+    let deps = support::standins_and_base(&["base-logic"]);
     let nova_dir = tmp.path().join(NOVA_MOD);
     copy_sources(NOVA_MOD, &nova_dir);
     // The caster offers nothing itself: its search finds blocks too.
     std::fs::remove_file(nova_dir.join("scripts/puddle.pta")).unwrap();
-    let mut nova = Session::open(&nova_dir, std::slice::from_ref(&standins));
+    let mut nova = Session::open(&nova_dir, &deps);
     nova.build()
         .unwrap_or_else(|e| panic!("the nova compiles: {e:#?}"));
     let belt_dir = tmp.path().join(BELT_MOD);
     copy_sources(BELT_MOD, &belt_dir);
-    let mut belt = Session::open(&belt_dir, std::slice::from_ref(&standins));
+    let mut belt = Session::open(&belt_dir, &deps);
     let built = belt
         .build()
         .unwrap_or_else(|e| panic!("the conveyor compiles: {e:#?}"));
@@ -82,8 +83,8 @@ fn rig() -> Rig {
         &[
             "patina-nova:frost_nova",
             "patina-nova:frost_nova--settings",
-            "patina-nova:cooldown",
-            "patina-nova:cooldown--settings",
+            "base:cooldown",
+            "base:cooldown--settings",
             "patina-nova:census",
             "patina-nova:census--public",
             "patina-nova:census--settings",
@@ -106,8 +107,11 @@ fn rig() -> Rig {
 /// Serve the built mods, the world saved under `tmp`, and join the caster: the
 /// server, the caster, and where they stand.
 fn serve(tmp: &Path, nova_dir: &Path, belt_dir: &Path) -> (Server, Presser, glam::Vec3) {
-    let booted = ModTest::at(nova_dir)
-        .with_dev_mod(repo().join("tests/mods/base-standins"))
+    let mut test = ModTest::at(nova_dir);
+    for d in support::standins_and_base(&["base-logic"]) {
+        test = test.with_dev_mod(d);
+    }
+    let booted = test
         .with_dev_mod(belt_dir)
         .with_dev_mod(tmp.join(PACK))
         .boot()
@@ -319,7 +323,7 @@ fn a_frozen_conveyor_survives_a_restart() {
 #[test]
 fn a_mod_without_build_state_is_refused_at_the_line() {
     let tmp = tempfile::tempdir().unwrap();
-    let standins = repo().join("tests/mods/base-standins");
+    let deps = support::standins_and_base(&["base-logic"]);
     let belt_dir = tmp.path().join(BELT_MOD);
     copy_sources(BELT_MOD, &belt_dir);
     let manifest = belt_dir.join("mod.toml");
@@ -327,7 +331,7 @@ fn a_mod_without_build_state_is_refused_at_the_line() {
     let without = text.replace("uses = [\"build.state\"]", "uses = []");
     assert_ne!(text, without, "the conveyor mod lists `build.state`");
     std::fs::write(&manifest, without).unwrap();
-    let errors = Session::open(&belt_dir, std::slice::from_ref(&standins))
+    let errors = Session::open(&belt_dir, &deps)
         .build()
         .err()
         .expect("a conveyor without `build.state` isn't built");

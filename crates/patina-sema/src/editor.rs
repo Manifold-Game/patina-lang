@@ -123,9 +123,11 @@ pub fn gizmo_targets(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic
         let Some((target, at)) = components[gi].gizmo_for.clone() else {
             continue;
         };
+        // The mod's own, or a dependency's `pub` one, whose settings its surface gives
+        // [E5; ladder-on-base C2].
         let found = components
             .iter()
-            .position(|c| c.name == target && c.is_component() && c.foreign.is_none());
+            .position(|c| c.name == target && c.is_component());
         match found {
             Some(ci) => {
                 let (settings, vars) =

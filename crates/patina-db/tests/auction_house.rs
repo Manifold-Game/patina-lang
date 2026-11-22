@@ -276,13 +276,13 @@ fn what_each_new_thing_costs_in_bytes() {
     assert!(over.is_empty(), "over the gates: {over:#?}");
 }
 
-/// The example with the stand-ins the ladder builds it with: the coin purse and
-/// the mail.
+/// The example in one mod with the coin purse (rung 3's) and the mail (the compiler's
+/// fixture), as the ladder built it before ladder-on-base put folder 05 on base-items.
 #[test]
 fn what_the_examples_mod_is() {
     let house = read("examples/scripts/05-auction-house/auction_house.pta");
     let purse = read("tests/mods/patina-coin/scripts/coin_purse.pta");
-    let mail = read("tests/mods/patina-auction/scripts/mail.pta");
+    let mail = read("crates/patina-db/tests/fixtures/mail.pta");
     let all = [
         ("scripts/auction_house.pta", house.as_str()),
         ("scripts/base__purse.pta", purse.as_str()),

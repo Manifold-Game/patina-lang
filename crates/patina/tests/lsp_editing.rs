@@ -931,7 +931,7 @@ fn a_brains_members_and_events_complete_and_hover() {
     let dir = folder("creatures-1-names");
     let m = dir.join("patina-magpie");
     copy_test_mod("patina-magpie", &m);
-    let mut c = Client::start(Some(&engine), json!({}));
+    let mut c = Client::start(Some(&engine), magpie_options());
     let p = c.open(&m.join("scripts/magpie.pta"));
     c.drain();
     let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
@@ -1138,7 +1138,7 @@ fn a_brains_style_completes_and_hovers() {
     let dir = folder("creatures-1b-names");
     let m = dir.join("patina-magpie");
     copy_test_mod("patina-magpie", &m);
-    let mut c = Client::start(Some(&engine), json!({}));
+    let mut c = Client::start(Some(&engine), magpie_options());
     let p = c.open(&m.join("scripts/magpie.pta"));
     c.drain();
     let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
