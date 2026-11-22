@@ -476,9 +476,10 @@ pub struct Session {
     /// The ledger with the last linked build's drafts recorded: what a publish of
     /// that build writes (D09).
     recorded: Option<ShapeLedger>,
-    /// The mod's public data keys, `(kind, key)`: what its own data and assets declare
-    /// in its namespace, which a release's interface lists for grading [X6].
-    public_keys: BTreeSet<(String, String)>,
+    /// The mod's public data keys, `(kind, key)`, each with the keys it was released
+    /// under (its data's `was`): what its own data and assets declare in its
+    /// namespace, which a release's interface lists for grading [X6].
+    public_keys: BTreeMap<(String, String), Vec<String>>,
 }
 
 /// What one folder gives a mod's assets ([`Session::dir_assets`]).
@@ -489,8 +490,9 @@ struct DirAssets {
     known: BTreeSet<(String, String)>,
     theirs: BTreeMap<(String, String), String>,
     own_data: BTreeMap<String, String>,
-    /// The mod's own public data keys (its own folder only) [X6].
-    public_keys: Option<BTreeSet<(String, String)>>,
+    /// The mod's own public data keys, each with the keys it was released under (its
+    /// own folder only) [X6].
+    public_keys: Option<BTreeMap<(String, String), Vec<String>>>,
 }
 
 impl Session {
@@ -550,7 +552,7 @@ impl Session {
             editor: None,
             running_stamp: None,
             recorded: None,
-            public_keys: BTreeSet::new(),
+            public_keys: BTreeMap::new(),
         };
         // A folder that is no mod is said at once, not at the first build.
         let disk = Rc::clone(&s.disk);
@@ -838,11 +840,17 @@ impl Session {
         // its namespace, not what it lists by hand [X6].
         let public_keys = (k == 0).then(|| {
             let ns = self.db.namespace().unwrap_or(&self.m.id).to_string();
-            assets
+            let mut keys: BTreeMap<(String, String), Vec<String>> = assets
                 .iter()
                 .filter(|(key, kind)| patina_manifold::assets::is_public_key(kind, key, &ns))
-                .map(|(key, kind)| (kind.to_string(), key.to_string()))
-                .collect()
+                .map(|(key, kind)| ((kind.to_string(), key.to_string()), Vec::new()))
+                .collect();
+            for (kind, old, key) in assets.renames() {
+                if let Some(was) = keys.get_mut(&(kind.to_string(), key.to_string())) {
+                    was.push(old.to_string());
+                }
+            }
+            keys
         });
         // What is listed by hand has no declaring mod, and is not checked.
         if let Ok(Text::Utf8(text)) = reads.text(&dir.join("assets.txt")) {
@@ -1466,14 +1474,15 @@ impl Session {
     /// What a release's interface is graded as: its `pub` surface, then its public
     /// data keys, one comment line each [X6].
     fn graded_interface(&self, surface: &str) -> String {
-        let none: &[String] = &[];
         format!(
             "{surface}{}",
-            patina_sema::grade::data_keys_block(self.public_keys.iter().map(|(kind, key)| (
-                kind.as_str(),
-                key.as_str(),
-                none
-            )))
+            patina_sema::grade::data_keys_block(
+                self.public_keys.iter().map(|((kind, key), was)| (
+                    kind.as_str(),
+                    key.as_str(),
+                    was.as_slice()
+                ))
+            )
         )
     }
 

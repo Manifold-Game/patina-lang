@@ -209,8 +209,18 @@ patch). The same version packed again is the same release only if its interface 
 The interface includes the mod's public data keys: every key its own data and assets
 declare in its namespace (`@pumps:pump` as an item, `@pumps:pipe` as a block), with its
 kind. A dependent's data and scripts name them, and saves keep them, so a key removed or
-renamed is a breaking change. Keys listed by hand in `assets.txt` aren't the mod's own and
-aren't graded. A release recorded before keys were graded compares none.
+renamed is a breaking change, unless the renamed entry keeps its old key:
+
+```ron
+// pumps 0.3.0: data/items/pump.ron, released in 0.2 as pumps:old_pump
+ItemKind(id: "pumps:pump", was: ["pumps:old_pump"], components: {})
+```
+
+A script or data file that names `@pumps:old_pump` still builds, as `@pumps:pump`, with a
+warning (P0449) and a fix; the engine reads data, patches and saves the same way. A
+rename that keeps its old key is compatible; dropping the old key before the next major
+version is breaking. Keys listed by hand in `assets.txt` aren't the mod's own and aren't
+graded. A release recorded before keys were graded compares none.
 
 `deprecated("why")` before an item or a member (on its line or the one before) keeps it
 working, on the interface with its words, until the mod's next major version. A

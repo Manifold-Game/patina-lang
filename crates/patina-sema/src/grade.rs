@@ -438,6 +438,21 @@ pub fn grade(old: &str, new: &str) -> Graded {
     }
     // Its public data keys: one gone breaks a dependent's data and saves that name
     // it, unless the entry that replaced it keeps it as an alias.
+    // An old key an alias kept, dropped before the next major version.
+    for ((kind, key), was) in &old_keys {
+        for old in was {
+            let kept = new_keys
+                .iter()
+                .any(|((k, n), w)| k == kind && (n == old || w.contains(old)));
+            if !kept {
+                note(
+                    Grade::Breaking,
+                    format!("`{key}` ({kind}) no longer keeps its old key `{old}`"),
+                    &mut grade,
+                );
+            }
+        }
+    }
     for (kind, key) in old_keys.keys() {
         if new_keys.contains_key(&(kind.clone(), key.clone())) {
             continue;
@@ -781,6 +796,15 @@ pub component Ledger: Watched {
         let g = grade(&v1, &renamed);
         assert_eq!(g.grade, Grade::Compatible, "{:?}", g.why);
         assert!(g.why.unwrap().contains("renamed `pumps:tube`"));
+        // An alias dropped breaks a dependent that still names it.
+        let dropped = with(&[("item", "pumps:pump", none), ("block", "pumps:tube", none)]);
+        let g = grade(&renamed, &dropped);
+        assert_eq!(g.grade, Grade::Breaking);
+        assert!(
+            g.why
+                .unwrap()
+                .contains("no longer keeps its old key `pumps:pipe`")
+        );
         // An alias held by an entry of another kind keeps nothing.
         let elsewhere = with(&[
             ("item", "pumps:pump", none),

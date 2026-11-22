@@ -104,9 +104,49 @@ pub struct Assets {
     /// The memory kinds the mod, its dependencies and the engine declare, by key
     /// [H6]: what `brain.recall` and `remember` are typed by.
     memory_kinds: BTreeMap<String, crate::brains::MemoryKindDef>,
+    /// Keys entries were released under (their data's `was: [..]`), `(old key,
+    /// kind)` to the key now: the engine resolves an old key to the entry with a
+    /// warning, and so does the checker (P0449) [X6, renamed data keys].
+    renames: BTreeMap<(String, String), String>,
 }
 
 impl Assets {
+    /// `old`, a key an entry of `kind` was released under, names `key` now.
+    pub fn add_rename(&mut self, kind: &str, old: impl Into<String>, key: impl Into<String>) {
+        self.renames
+            .insert((old.into(), kind.to_string()), key.into());
+    }
+
+    /// The key `old` names now, when it is no key itself but a key an entry was
+    /// released under.
+    pub fn renamed(&self, old: &str) -> Option<&str> {
+        if self.kinds.contains_key(old) {
+            return None;
+        }
+        self.renames
+            .range((old.to_string(), String::new())..)
+            .take_while(|((o, _), _)| o == old)
+            .map(|(_, key)| key.as_str())
+            .next()
+    }
+
+    /// [`Assets::renamed`], for an entry of `kind`.
+    pub fn renamed_as(&self, old: &str, kind: &str) -> Option<&str> {
+        if self.has(old, kind) {
+            return None;
+        }
+        self.renames
+            .get(&(old.to_string(), kind.to_string()))
+            .map(String::as_str)
+    }
+
+    /// Every `(kind, old key, key now)`.
+    pub fn renames(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.renames
+            .iter()
+            .map(|((old, kind), key)| (kind.as_str(), old.as_str(), key.as_str()))
+    }
+
     /// What one brain file holds: its brains and trees as the mod's own (each
     /// brain's activities also `activity` assets [H6]), its memory kinds (also
     /// `memory` assets).
@@ -189,6 +229,9 @@ impl Assets {
     pub fn extend(&mut self, other: &Assets) {
         for (key, kind) in other.iter() {
             self.add(kind, key);
+        }
+        for (kind, old, key) in other.renames() {
+            self.add_rename(kind, old, key);
         }
         for ((key, kind), mod_id) in &other.strangers {
             self.set_stranger(kind, key, mod_id);
@@ -5482,7 +5525,17 @@ pub fn asset(
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<(Const, Ty)> {
-    let key = t.text.trim_start_matches('@').to_string();
+    let mut key = t.text.trim_start_matches('@').to_string();
+    // A key the entry was released under: the entry, warned as a deprecated name
+    // is, until its mod's next major version [X6, renamed data keys].
+    if let Some(now) = cx.assets.renamed(&key) {
+        diags.push(
+            Diagnostic::warning("P0449", t.range, format!("`@{key}` was renamed `@{now}`"))
+                .help("the old key works until its mod's next major version")
+                .fix(format!("Use @{now}"), t.range, format!("@{now}")),
+        );
+        key = now.to_string();
+    }
     // The kind a message names a key by: one scripts can name, if it is any.
     let kind_of = |key: &str| -> Option<&str> {
         cx.assets

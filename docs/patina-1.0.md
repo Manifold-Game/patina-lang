@@ -354,7 +354,7 @@ delegation") aren't in the 91.
   Not yet: a raced waiting call (S5, deferred to batch V; its race lost the task, P0809
   meanwhile).
   The rest verified in batch U (patina-lang `619fe8c` on bulk-20 `4456b2f4eb`, PR #593).
-- [ ] Each release's interface graded against the last (breaking, compatible, internal),
+- [x] Each release's interface graded against the last (breaking, compatible, internal),
   a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,
   dec:1417-1423).
   - Built (crossmod-1): grading at `patina publish` (`.patina/interface.pta`), a contract's
@@ -365,13 +365,21 @@ delegation") aren't in the 91.
     `a_contract_mod_publishes_its_surface_without_code`, 2026-11-22).
   - Public data keys in the graded interface (2026-11-22, `tools/published-packages`): the
     release's record lists the keys its own data declares, by kind; one gone is breaking,
-    one added compatible, one its replacing entry keeps as an alias compatible
-    (`grade.rs`'s `a_public_data_key_gone_breaks_and_one_kept_as_an_alias_does_not`,
-    `publish_driver`'s `x6_a_public_data_key_gone_is_graded_breaking`).
-  - Left: data-key aliases themselves, the engine data registry's (engine ask EA2,
-    `specs/packages-grading-engine-asks.md`): an entry's `was` keys resolved and warned,
-    and the compiler reading them into the record. Grading already reads them.
-    Batch V: tools-lsp's `tools/data-key-aliases` (EA2 and the compiler's half).
+    one added compatible (`grade.rs`'s
+    `a_public_data_key_gone_breaks_and_one_kept_as_an_alias_does_not`, `publish_driver`'s
+    `x6_a_public_data_key_gone_is_graded_breaking`).
+  - Data-key aliases (batch V, `tools/data-key-aliases`; engine EA2 on
+    `patina/data-key-aliases`): an entry lists the keys it was released under
+    (`was: ["pumps:old_pump"]`). The engine's data stage resolves a reference, a patch
+    target and a saved key by an old key to the entry, with a `DATA019` warning, and
+    refuses an alias that is a key or another entry's alias (`data::tests`'
+    `a_renamed_entry_keeps_its_old_key_as_an_alias`, `an_alias_is_one_key_of_one_entry`).
+    The compiler reads `was` into its catalog: a script or data file naming an old key
+    builds as the key now, with P0449 and its fix (`creatures_asks`'
+    `a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now`,
+    `assets::tests::an_entrys_was_keys_are_renames_of_its_key`). Grading: a rename that
+    keeps its alias is compatible, an alias dropped breaking (`publish_driver`'s
+    `x6_a_public_data_key_gone_is_graded_breaking`).
 - [x] Building against a published package instead of the dependency's source; a joint
   swap of a provider and its dependents at reload (X6, dec:1424-1432, 1489-1493). FL C15.
   - crossmod-1: a component built to ship carries its surface (`patina:interface`, only for
