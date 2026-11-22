@@ -187,7 +187,13 @@ fn carried_surface(
     let wasm = package_of_mod_toml(toml)
         .1
         .unwrap_or_else(|| format!("{}.component.wasm", id.replace('-', "_")));
-    let bytes = reads.bytes(&dir.join(&wasm)).ok()??;
+    // A published package names its component `mod.wasm`, whatever `mod.toml` says.
+    let bytes = match reads.bytes(&dir.join(&wasm)).ok()? {
+        Some(b) => b,
+        None => reads
+            .bytes(&dir.join(crate::archive::PACKAGE_COMPONENT))
+            .ok()??,
+    };
     let data = patina_manifold::package::custom_section(&bytes, patina_sema::interface::SECTION)?;
     patina_sema::Interface::from_section(id, &data)
 }
@@ -461,16 +467,30 @@ pub struct Session {
     /// The ledger with the last linked build's drafts recorded: what a publish of
     /// that build writes (D09).
     recorded: Option<ShapeLedger>,
+    /// The mod's public data keys, `(kind, key)`: what its own data and assets declare
+    /// in its namespace, which a release's interface lists for grading [X6].
+    public_keys: BTreeSet<(String, String)>,
 }
 
 impl Session {
-    /// Open the mod folder `dir`; `with` are the mods whose assets it may name.
+    /// Open the mod folder `dir`; `with` are the mods whose assets it may name. A
+    /// `with` entry may be a dependency's published package (`pumps.mod`), read as the
+    /// folder it was packed from ([`crate::archive`]).
     pub fn open(
         disk: Rc<dyn Disk>,
         host: Rc<dyn Host>,
         dir: &Path,
         with: &[PathBuf],
     ) -> Result<Self, String> {
+        let archives = crate::archive::ArchiveDisk::new(disk);
+        // A package that can't be read is said at once, not left as a dependency
+        // that declares nothing.
+        for w in with {
+            if let Some(why) = archives.problem(w) {
+                return Err(format!("--with {}: {why}", w.display()));
+            }
+        }
+        let disk: Rc<dyn Disk> = Rc::new(archives);
         let backend = host.backend()?;
         Self::open_with(disk, host, dir, with, backend)
     }
@@ -507,6 +527,7 @@ impl Session {
             editor: None,
             running_stamp: None,
             recorded: None,
+            public_keys: BTreeSet::new(),
         };
         // A folder that is no mod is said at once, not at the first build.
         let disk = Rc::clone(&s.disk);
@@ -790,6 +811,16 @@ impl Session {
                     }
                 }
                 assets.extend(&file);
+            }
+            // The mod's own public data keys: what its data and assets declare in
+            // its namespace, not what it lists by hand [X6].
+            if k == 0 {
+                let ns = self.db.namespace().unwrap_or(&self.m.id).to_string();
+                self.public_keys = assets
+                    .iter()
+                    .filter(|(key, kind)| patina_manifold::assets::is_public_key(kind, key, &ns))
+                    .map(|(key, kind)| (kind.to_string(), key.to_string()))
+                    .collect();
             }
             // What is listed by hand has no declaring mod, and is not checked.
             if let Ok(Text::Utf8(text)) = reads.text(&dir.join("assets.txt")) {
@@ -1161,11 +1192,12 @@ impl Session {
         // The interface graded against the last release's: a version that
         // understates the change is refused [X6; crossmod-1].
         let surface = self.db.interface(&id);
+        let graded_text = self.graded_interface(&surface.text);
         let released = self.mod_version();
         if let Some((last, text)) = self.last_interface()
             && let Some(version) = &released
         {
-            let graded = patina_sema::grade::grade(&text, &surface.text);
+            let graded = patina_sema::grade::grade(&text, &graded_text);
             if let Some(why) = patina_sema::grade::understated(&last, version, &graded) {
                 return Ok(Publication {
                     summary: format!(
@@ -1216,7 +1248,7 @@ impl Session {
         let (summary, archive) = match archive {
             Some(archive) => match self
                 .record_release()
-                .and_then(|()| self.record_interface(&surface.text, released.as_deref()))
+                .and_then(|()| self.record_interface(&graded_text, released.as_deref()))
             {
                 Ok(()) => (summary, Some(archive)),
                 Err(e) => {
@@ -1261,11 +1293,12 @@ impl Session {
             });
         }
         let surface = self.db.interface(&id);
+        let graded_text = self.graded_interface(&surface.text);
         let released = self.mod_version();
         if let Some((last, text)) = self.last_interface()
             && let Some(version) = &released
         {
-            let graded = patina_sema::grade::grade(&text, &surface.text);
+            let graded = patina_sema::grade::grade(&text, &graded_text);
             if let Some(why) = patina_sema::grade::understated(&last, version, &graded) {
                 return Ok(Publication {
                     summary: format!(
@@ -1307,7 +1340,7 @@ impl Session {
             },
         };
         if archive.is_some() {
-            self.record_interface(&surface.text, released.as_deref())?;
+            self.record_interface(&graded_text, released.as_deref())?;
         }
         Ok(Publication {
             build,
@@ -1329,6 +1362,20 @@ impl Session {
         let (first, rest) = text.split_once('\n')?;
         let version = first.strip_prefix("// version ")?.trim().to_string();
         Some((version, rest.to_string()))
+    }
+
+    /// What a release's interface is graded as: its `pub` surface, then its public
+    /// data keys, one comment line each [X6].
+    fn graded_interface(&self, surface: &str) -> String {
+        let none: &[String] = &[];
+        format!(
+            "{surface}{}",
+            patina_sema::grade::data_keys_block(self.public_keys.iter().map(|(kind, key)| (
+                kind.as_str(),
+                key.as_str(),
+                none
+            )))
+        )
     }
 
     /// Write the released surface, what the next release is graded against [X6].

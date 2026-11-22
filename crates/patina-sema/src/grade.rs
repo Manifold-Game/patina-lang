@@ -13,6 +13,13 @@
 //!   default, a `pub var`;
 //! - **internal:** the surface is the same.
 //!
+//! A release's public data keys are graded too (decisions.md X6, "public data keys"):
+//! the record of a release ([`data_keys_block`]) lists each key its own data declares,
+//! with its kind. A key gone is breaking, unless the entry that took its place lists it
+//! as an alias (`was`), which is compatible; a key added is compatible. A record
+//! written before keys were listed has no `// data keys` line, and its keys are not
+//! compared.
+//!
 //! Marking something `deprecated("…")` is compatible: it still works, with a warning
 //! where a dependent uses it, until the mod's next major version.
 //!
@@ -275,8 +282,68 @@ fn without_deprecations(text: &str) -> String {
 
 const BACKSLASH: char = '\\';
 
+/// The line a release record's data keys follow, even when there are none.
+const DATA_KEYS: &str = "// data keys";
+
+/// What a release record's data-key line starts with: `// data key <kind> <key>`,
+/// then ` was <old key>, <old key>` for the keys the entry was released under.
+const DATA_KEY: &str = "// data key ";
+
+/// A mod's public data keys as its release record lists them, after its surface:
+/// one comment line each, `(kind, key, aliases)` sorted, so the record reads the same
+/// on every machine. Comments, so the record still parses as the surface it holds.
+pub fn data_keys_block<'a>(
+    keys: impl IntoIterator<Item = (&'a str, &'a str, &'a [String])>,
+) -> String {
+    let mut lines: Vec<String> = keys
+        .into_iter()
+        .map(|(kind, key, was)| {
+            let mut line = format!("{DATA_KEY}{kind} {key}");
+            if !was.is_empty() {
+                let mut was = was.to_vec();
+                was.sort();
+                line.push_str(&format!(" was {}", was.join(", ")));
+            }
+            line
+        })
+        .collect();
+    lines.sort();
+    lines.dedup();
+    std::iter::once(DATA_KEYS.to_string())
+        .chain(lines)
+        .map(|l| l + "\n")
+        .collect()
+}
+
+/// The data keys a release record lists, `(kind, key)` to the keys it was released
+/// under; none when the record lists no keys at all (written before they were).
+fn data_keys(text: &str) -> Option<BTreeMap<(String, String), Vec<String>>> {
+    if !text.lines().any(|l| l.trim() == DATA_KEYS) {
+        return None;
+    }
+    let keys = text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix(DATA_KEY))
+        .filter_map(|rest| {
+            let (head, was) = match rest.split_once(" was ") {
+                Some((head, was)) => (head, was.split(", ").map(str::to_string).collect()),
+                None => (rest, Vec::new()),
+            };
+            let (kind, key) = head.trim().split_once(' ')?;
+            Some(((kind.to_string(), key.trim().to_string()), was))
+        })
+        .collect();
+    Some(keys)
+}
+
 /// Grade the surface `new` against the last release's, `old`.
 pub fn grade(old: &str, new: &str) -> Graded {
+    // Both records' keys, or neither's: one written before keys were listed
+    // compares none.
+    let (old_keys, new_keys) = match (data_keys(old), data_keys(new)) {
+        (Some(o), Some(n)) => (o, n),
+        _ => Default::default(),
+    };
     let newly: Vec<String> = {
         let (was, is) = (deprecated_in(old), deprecated_in(new));
         is.into_keys().filter(|k| !was.contains_key(k)).collect()
@@ -369,6 +436,38 @@ pub fn grade(old: &str, new: &str) -> Graded {
             &mut grade,
         );
     }
+    // Its public data keys: one gone breaks a dependent's data and saves that name
+    // it, unless the entry that replaced it keeps it as an alias.
+    for (kind, key) in old_keys.keys() {
+        if new_keys.contains_key(&(kind.clone(), key.clone())) {
+            continue;
+        }
+        let renamed = new_keys
+            .iter()
+            .find(|((k, _), was)| k == kind && was.contains(key))
+            .map(|((_, to), _)| to);
+        match renamed {
+            Some(to) => note(
+                Grade::Compatible,
+                format!("the {kind} `{key}` is renamed `{to}`, which keeps it as an alias"),
+                &mut grade,
+            ),
+            None => note(
+                Grade::Breaking,
+                format!("the data key `{key}` ({kind}) is gone"),
+                &mut grade,
+            ),
+        }
+    }
+    for (kind, key) in new_keys.keys() {
+        if !old_keys.contains_key(&(kind.clone(), key.clone())) {
+            note(
+                Grade::Compatible,
+                format!("the data key `{key}` ({kind}) is new"),
+                &mut grade,
+            );
+        }
+    }
     Graded { grade, why }
 }
 
@@ -410,7 +509,7 @@ pub fn understated(old: &str, new: &str, graded: &Graded) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Grade, grade, understated};
+    use super::{Grade, data_keys_block, grade, understated};
 
     const V1: &str = "pub enum Short { empty, few(left: int) }
 
@@ -619,5 +718,71 @@ pub component Ledger: Watched {
         assert!(understated("1.2.0", "1.2.0", &compatible).is_some());
         assert!(understated("1.2.0", "1.1.9", &internal).is_some());
         assert!(understated("1.2.0", "one", &internal).is_some());
+    }
+
+    /// X6's "public data keys": a release's record lists them, and a key gone is
+    /// breaking unless its entry keeps it as an alias; one added is compatible.
+    #[test]
+    fn a_public_data_key_gone_breaks_and_one_kept_as_an_alias_does_not() {
+        let none: &[String] = &[];
+        let with = |keys: &[(&str, &str, &[String])]| {
+            format!("{V1}{}", data_keys_block(keys.iter().copied()))
+        };
+        let v1 = with(&[("item", "pumps:pump", none), ("block", "pumps:pipe", none)]);
+        // Written sorted, one line a key, and read back as the same release.
+        assert!(
+            v1.ends_with(
+                "// data keys\n// data key block pumps:pipe\n// data key item pumps:pump\n"
+            ),
+            "{v1}"
+        );
+        assert_eq!(grade(&v1, &v1).grade, Grade::Internal);
+        // A record from before keys were listed compares none, either way.
+        assert_eq!(grade(V1, &v1).grade, Grade::Internal);
+        assert_eq!(grade(&v1, V1).grade, Grade::Internal);
+        // A release with no keys lists that it has none, and one added to it is new.
+        let empty = with(&[]);
+        assert!(empty.ends_with("// data keys\n"), "{empty}");
+        assert_eq!(grade(&empty, &v1).grade, Grade::Compatible);
+
+        let added = with(&[
+            ("item", "pumps:pump", none),
+            ("block", "pumps:pipe", none),
+            ("item", "pumps:valve", none),
+        ]);
+        let g = grade(&v1, &added);
+        assert_eq!(g.grade, Grade::Compatible);
+        assert!(g.why.unwrap().contains("`pumps:valve` (item) is new"));
+
+        let gone = with(&[("item", "pumps:pump", none)]);
+        let g = grade(&v1, &gone);
+        assert_eq!(g.grade, Grade::Breaking);
+        assert!(
+            g.why
+                .as_deref()
+                .unwrap()
+                .contains("`pumps:pipe` (block) is gone")
+        );
+        assert!(understated("1.2.0", "1.3.0", &g).is_some());
+
+        // The same key as another kind is another key.
+        let rekinded = with(&[("item", "pumps:pump", none), ("item", "pumps:pipe", none)]);
+        assert_eq!(grade(&v1, &rekinded).grade, Grade::Breaking);
+
+        let was = vec!["pumps:pipe".to_string()];
+        let renamed = with(&[
+            ("item", "pumps:pump", none),
+            ("block", "pumps:tube", was.as_slice()),
+        ]);
+        assert!(renamed.contains("// data key block pumps:tube was pumps:pipe\n"));
+        let g = grade(&v1, &renamed);
+        assert_eq!(g.grade, Grade::Compatible, "{:?}", g.why);
+        assert!(g.why.unwrap().contains("renamed `pumps:tube`"));
+        // An alias held by an entry of another kind keeps nothing.
+        let elsewhere = with(&[
+            ("item", "pumps:pump", none),
+            ("item", "pumps:tube", was.as_slice()),
+        ]);
+        assert_eq!(grade(&v1, &elsewhere).grade, Grade::Breaking);
     }
 }

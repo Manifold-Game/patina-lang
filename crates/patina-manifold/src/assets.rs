@@ -35,6 +35,27 @@ pub fn kind_of_folder(folder: &str) -> Option<&'static str> {
     })
 }
 
+/// The kinds of the build's own bookkeeping, kept beside the real ones (which
+/// archetype players join as, what each carries, an action's scope, a screen's
+/// subject): no registry's, so no data key a dependent names.
+const BOOKKEEPING: &[&str] = &[
+    "player_archetype",
+    "archetype_component",
+    "player_component",
+    "action_local",
+    "action_button",
+    "screen_subject",
+];
+
+/// Whether `(kind, key)` of a mod's own data, in its namespace `ns`, is one of its
+/// public data keys: a key of a registry, which a dependent's data, scripts and saves
+/// name, so a release's interface lists it and grading compares it [X6].
+pub fn is_public_key(kind: &str, key: &str, ns: &str) -> bool {
+    !BOOKKEEPING.contains(&kind)
+        && !key.contains('#')
+        && key.split_once(':').is_some_and(|(n, _)| n == ns)
+}
+
 /// Add the entries of one data file (`path` relative to the mod, `data/items/key.ron`)
 /// to `assets`. The file is read as RON ([`crate::ron`]): what a comment or a
 /// string says is not data.

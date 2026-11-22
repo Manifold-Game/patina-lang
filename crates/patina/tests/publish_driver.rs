@@ -600,4 +600,117 @@ fn a_contract_mod_publishes_its_surface_without_code() {
     assert!(surface.contains("pub trait Pokeable"), "{surface}");
     let kept = String::from_utf8(disk.get("mod/.patina/interface.pta").unwrap()).unwrap();
     assert!(kept.starts_with("// version 0.1.0\n"), "{kept}");
+
+    // A contract's release is graded as any mod's (X6): a case gone at the same
+    // version understates a breaking change, and is refused before anything is packed.
+    let packed = disk.get("mod/vocab.mod");
+    disk.put(
+        "mod/scripts/vocab.pta",
+        "pub trait Pokeable {\n    fn poke()\n}\n\npub enum Heat { cold }\n",
+    );
+    let p = s.publish(&packer).unwrap();
+    assert_eq!(p.archive, None, "{}", p.summary);
+    assert!(
+        p.summary.contains("0.1.0 after 0.1.0") && p.summary.contains("warm"),
+        "{}",
+        p.summary
+    );
+    assert_eq!(disk.get("mod/vocab.mod"), packed, "nothing was packed");
+    assert_eq!(
+        String::from_utf8(disk.get("mod/.patina/interface.pta").unwrap()).unwrap(),
+        kept,
+        "the released surface is kept"
+    );
+}
+
+/// X6's "public data keys": a release's record lists the keys its own data declares
+/// in its namespace, and the next release is graded against them. A key gone at the
+/// same version understates a breaking change and is refused; one added is a
+/// compatible change. Another namespace's key and what only an archetype carries are
+/// no public key of this mod's.
+#[test]
+fn x6_a_public_data_key_gone_is_graded_breaking() {
+    let Some(backend) = backend() else { return };
+    let disk = std::rc::Rc::new(MemDisk::new());
+    disk.put(
+        "mod/mod.toml",
+        "[package]\nid = \"vocab\"\nname = \"vocab\"\ndisplay_name = \"vocab\"\nversion = \"0.1.0\"\n\
+         sdk = \"0.2\"\nside = \"both\"\nkind = \"contract\"\ndata_format = 1\n",
+    );
+    disk.put("mod/scripts/vocab.pta", "pub enum Heat { cold, warm }\n");
+    disk.put(
+        "mod/data/sound_events/chimes.ron",
+        "[SoundEvent(id: \"vocab:chime\"), SoundEvent(id: \"vocab:gong\"), SoundEvent(id: \"other:bell\")]\n",
+    );
+    let mut s = review_driver_support::session(&disk, &backend, &[]);
+    let packer = FakePacker::new(&disk, &backend);
+    let p = s.publish(&packer).unwrap();
+    assert!(p.archive.is_some(), "{}", p.summary);
+    let kept = String::from_utf8(disk.get("mod/.patina/interface.pta").unwrap()).unwrap();
+    assert!(
+        kept.ends_with(
+            "// data keys\n// data key sound vocab:chime\n// data key sound vocab:gong\n"
+        ),
+        "{kept}"
+    );
+    // The surface dependents compile against lists no keys.
+    let surface = String::from_utf8(disk.get("mod/interface.pta").unwrap()).unwrap();
+    assert!(!surface.contains("data key"), "{surface}");
+
+    // The same release again is internal.
+    let p = s.publish(&packer).unwrap();
+    assert!(p.archive.is_some(), "{}", p.summary);
+
+    // A key added at the same version: the interface grew.
+    disk.put(
+        "mod/data/sound_events/chimes.ron",
+        "[SoundEvent(id: \"vocab:chime\"), SoundEvent(id: \"vocab:gong\"), SoundEvent(id: \"vocab:horn\")]\n",
+    );
+    let p = s.publish(&packer).unwrap();
+    assert_eq!(p.archive, None, "{}", p.summary);
+    assert!(
+        p.summary.contains("grew") && p.summary.contains("vocab:horn"),
+        "{}",
+        p.summary
+    );
+
+    // A key gone at a new patch version: breaking, refused, the record kept.
+    disk.put(
+        "mod/data/sound_events/chimes.ron",
+        "[SoundEvent(id: \"vocab:chime\")]\n",
+    );
+    edit(
+        &disk,
+        "mod/mod.toml",
+        "version = \"0.1.0\"",
+        "version = \"0.1.1\"",
+    );
+    let p = s.publish(&packer).unwrap();
+    assert_eq!(p.archive, None, "{}", p.summary);
+    assert!(
+        p.summary.contains("breaks dependents")
+            && p.summary.contains("`vocab:gong` (sound) is gone"),
+        "{}",
+        p.summary
+    );
+    assert_eq!(
+        String::from_utf8(disk.get("mod/.patina/interface.pta").unwrap()).unwrap(),
+        kept
+    );
+
+    // At a new minor version (below 1.0, the breaking one) it publishes.
+    edit(
+        &disk,
+        "mod/mod.toml",
+        "version = \"0.1.1\"",
+        "version = \"0.2.0\"",
+    );
+    let p = s.publish(&packer).unwrap();
+    assert!(p.archive.is_some(), "{}", p.summary);
+    let kept = String::from_utf8(disk.get("mod/.patina/interface.pta").unwrap()).unwrap();
+    assert!(
+        kept.starts_with("// version 0.2.0\n")
+            && kept.ends_with("// data keys\n// data key sound vocab:chime\n"),
+        "{kept}"
+    );
 }

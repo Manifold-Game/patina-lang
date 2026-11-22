@@ -30,6 +30,10 @@ wasm-encoder = "0.254.2"
 wasmparser = "0.254.2"
 wit-component = "0.254.2"
 wit-parser = "0.254.2"
+# A published package (`.mod`) read as a folder (`patina::archive`): the engine's
+# pin, exact, as its packer and reader use it (zip 2.6 changed `read::ZipFile`'s
+# generics within 2.x).
+zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
 
 # A release of the creator toolchain (`tools/release/`): built as `release`, with thin
 # LTO and no symbols, for the smallest download. Built only by the release scripts.

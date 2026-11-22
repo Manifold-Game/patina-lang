@@ -3,6 +3,7 @@
 //! ([`publish`]), and formatting scripts ([`fmt`]). `main.rs` is the command line around
 //! it.
 
+pub mod archive;
 pub mod disk;
 pub mod driver;
 pub mod fmt;

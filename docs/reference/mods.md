@@ -183,7 +183,11 @@ built against another shape of a trait is never called with values it can't read
 
 A component built to ship (`patina build --ship`, `patina publish`) carries the interface
 (its `patina:interface` section), so a dependency given as a folder with its `mod.toml`
-and that component, and no `scripts/`, is built against as its scripts would be. Building against a `.mod` archive isn't built yet.
+and that component, and no `scripts/`, is built against as its scripts would be. So is its
+published package: `--with pumps.mod` reads the archive as the folder it was packed from, its
+component being `mod.wasm`. A contract mod's package carries its surface as `interface.pta`
+at its root, which the engine's packer packs beside `mod.toml` (and refuses a contract
+without).
 A published component keeps its `manifold.debug` section, so an error in a release names
 its file and line (never the source); `patina publish --strip-debug` leaves it out.
 
@@ -193,13 +197,20 @@ keeps in `.patina/interface.pta` with the version it went out as:
 - **breaking:** something a dependent may use is gone or changed: a `pub` item, a
   function's signature or its marks, an enum's case, a struct's field, a trait's
   function, or a trait function or struct field added with no default; a `pub fn` made
-  `internal` is gone;
-- **compatible:** only additions, or something newly marked `deprecated("…")`;
+  `internal` is gone; a public data key is gone;
+- **compatible:** only additions (a public data key among them), or something newly
+  marked `deprecated("…")`;
 - **internal:** the interface is the same (an `internal fn` added or changed is).
 
 A version that understates the grade is refused before anything is packed: breaking
 needs a new major version, compatible a new minor one (below 1.0, a new minor and a new
 patch). The same version packed again is the same release only if its interface is.
+
+The interface includes the mod's public data keys: every key its own data and assets
+declare in its namespace (`@pumps:pump` as an item, `@pumps:pipe` as a block), with its
+kind. A dependent's data and scripts name them, and saves keep them, so a key removed or
+renamed is a breaking change. Keys listed by hand in `assets.txt` aren't the mod's own and
+aren't graded. A release recorded before keys were graded compares none.
 
 `deprecated("why")` before an item or a member (on its line or the one before) keeps it
 working, on the interface with its words, until the mod's next major version. A

@@ -877,6 +877,11 @@ impl Db {
         self.namespace = namespace;
     }
 
+    /// The namespace its `mod.toml` names, when it names one [K1].
+    pub fn namespace(&self) -> Option<&str> {
+        self.namespace.as_deref()
+    }
+
     pub fn remove_file(&mut self, path: &str) {
         self.files.remove(path);
         self.screens.remove(path);
