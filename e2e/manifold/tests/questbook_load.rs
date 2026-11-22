@@ -52,19 +52,24 @@ const EVERY: u32 = 80;
 /// reward's `kind`) decoded with it once a revision, so a call through one neither
 /// compares names nor decodes: 2,793 → 2,458; 439 → 104; 12,825 → 8,805; 12,147 →
 /// 10,313; 9,975 → 9,544; the call between mods unchanged (1,472).
+/// Re-set in batch Q2 (2026-11-21, engine bulk-18 `7a5f8818d7`, release, pinned, the lease
+/// alone, no CI), the orchestrator's call: perf-opt-1's lower values as the final head
+/// measures them, with batch P's optional `TaskEntry.was` (versioning-1, ~9 fuel a task:
+/// the three cells `hear` loads): 2,458 → 2,467; 104 → 113; 8,805 → 8,913; 10,313 →
+/// 10,376; the claim and the call between mods as they were (9,544, 1,472).
 const RUNS: [(&str, u64); 6] = [
     (
         "a happened run, 1 open quest of 1 task, nothing counts",
-        2_458,
+        2_467,
     ),
-    ("a counts call (a Collect) and its guard", 104),
+    ("a counts call (a Collect) and its guard", 113),
     (
         "a happened run, 5 open quests of 2 tasks, one counts",
-        8_805,
+        8_913,
     ),
     (
         "a happened run that completes a quest and opens the next",
-        10_313,
+        10_376,
     ),
     (
         "a claim, two rewards (items, and coins through the currency)",
@@ -88,7 +93,9 @@ const RUNS: [(&str, u64); 6] = [
 /// Re-set by perf/trait-values-in-data (2026-11-21, engine `9d6c963cf2`, release,
 /// pinned, the machine alone, no CI): each pickup's calls through its tasks' kinds no
 /// longer decode (450,112 / 44,181,752 / 440,863,688 at `c9ad9c2` on this engine).
-const LOAD: [(usize, u64); 3] = [(1, 371_362), (100, 36_167_422), (1_000, 360_840_048)];
+/// Re-set in batch Q2 (bulk-18 `7a5f8818d7`, as the runs above): as the final head measures,
+/// with batch P's optional `was` (371,362 / 36,167,422 / 360,840,048 before).
+const LOAD: [(usize, u64); 3] = [(1, 370_672), (100, 36_264_688), (1_000, 361_773_718)];
 
 fn profile() -> &'static str {
     if cfg!(debug_assertions) {
