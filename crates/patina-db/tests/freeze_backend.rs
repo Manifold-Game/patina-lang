@@ -1995,10 +1995,16 @@ fn what_a_mods_bytes_are() {
     // and the allocator says why it failed (D61). Budget the measurement, held to a
     // tenth over it (1,637; 1,400 before).
     gate("patina-nova's words", part(&nova, "words"), 1_637);
+    // lists-seams S6 (lang-core-2, batch U): a loop of trait calls on narrow things is
+    // one `calls.call-each` (one host call for the loop, not one a thing), so the caster's
+    // first trait call brings `patina.each.Freezable.freeze` (494 B) with its import and
+    // glue: against the same caster with neither, core +1,418 -> +2,118 and component
+    // +2,703 -> +3,813 at lists-seams' head; the batch 15 more (+2,133 / +3,828), against
+    // bulk-20. Budget the measurement (3,081 shipped; 2,300 before), held to a tenth over it.
     gate(
         "the caller's first trait call",
         shipped(&one) - shipped(&none),
-        2_300,
+        3_081,
     );
     gate(
         "a second trait function called",
