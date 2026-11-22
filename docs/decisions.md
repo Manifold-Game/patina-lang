@@ -2105,9 +2105,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   major version; renamed data keys can carry an alias [X6]. (Built since crossmod-1:
   `patina publish` grades the release against the last one's interface and refuses a
   version that understates it; `deprecated("…")` warns a dependent's use, P0449; public
-  data keys are in the graded interface, 2026-11-22. Not built yet: renamed data keys'
-  aliases, the engine's data registry's (EA2); `deprecated` on a struct's field or a
-  trait's function.)
+  data keys are in the graded interface, 2026-11-22; renamed data keys keep their old keys
+  as aliases (`was`, the engine's data stage, batch V). Not built yet: `deprecated` on a
+  struct's field or a trait's function.)
 - `internal fn` is one level between a component's own `fn` and `pub fn`: every
   component of its mod calls it, and the engine, and no other mod. Its mod's surface
   names it in a comment and doesn't declare it, so a dependent naming it is told why
@@ -2307,7 +2307,11 @@ asks E1-E6 in the crossmod-1 engine asks]:
   `// data key <kind> <key>` line for each key the mod's own data and assets declare in
   its namespace, of a registry's kind (not the build's own bookkeeping). A key gone is
   breaking, one added compatible, and a key the replacing entry of the same kind lists as
-  an alias (`was <old key>`) compatible, the day the engine's registry has aliases (EA2).
+  an alias (`was <old key>`) compatible; an alias dropped before the next major version
+  is breaking. The aliases are the engine data stage's (EA2, batch V): an entry's
+  `was: ["<ns>:<old>"]`, its own namespace only, resolved for references, patch targets
+  and saves with `DATA019`; the compiler reads them into its catalog, and an old key named
+  in a script or data file builds as the key now with P0449.
   Keys a mod lists by hand in `assets.txt` aren't its own and aren't graded. A record
   without the `// data keys` line was written before keys were listed, and compares none,
   so the first release after this isn't refused for keys it always had. The surface a

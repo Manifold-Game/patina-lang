@@ -581,10 +581,12 @@ Limits are for each mod, each tick:
   `interface.pta` at its root (the engine's packer, EA1), so a dependent builds against
   the contract's package as against its folder.
 - A release's public data keys are graded with its interface: the keys its own data and
-  assets declare in its namespace, by kind. A key gone is breaking. Renamed keys can't keep
-  an alias yet (the engine's data registry has none, engine ask EA2), so a rename is
-  breaking too. Keys listed by hand in `assets.txt` aren't graded, and a release recorded
-  before keys were graded compares none.
+  assets declare in its namespace, by kind. A key gone is breaking. A renamed entry keeps
+  its old keys with `was: ["<ns>:<old>"]` (the engine's data stage resolves them, with
+  `DATA019`), which grades compatible; dropping one before the next major version is
+  breaking. An old key is in the mod's own namespace only. Block names in a chunk's
+  palette take no alias. Keys listed by hand in `assets.txt` aren't graded, and a release
+  recorded before keys were graded compares none.
 - A dependency may be given as its published package (`--with pumps.mod`): it is read as
   the folder it was packed from, its surface from the component the package names
   `mod.wasm`. A package that isn't a zip archive, has an entry that leaves it, or passes

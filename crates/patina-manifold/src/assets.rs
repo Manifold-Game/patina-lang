@@ -119,14 +119,66 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
     let Some(kind) = parts.next().and_then(kind_of_folder) else {
         return;
     };
+    // `test:opens_doors` is `@test:tag/opens_doors` in a script.
+    let named = |key: String| match (kind, key.split_once(':')) {
+        ("tag", Some((ns, rest))) => format!("{ns}:tag/{}", rest.replace('.', "/")),
+        _ => key,
+    };
     for key in entry_ids(&toks) {
-        let key = match (kind, key.split_once(':')) {
-            // `test:opens_doors` is `@test:tag/opens_doors` in a script.
-            ("tag", Some((ns, rest))) => format!("{ns}:tag/{}", rest.replace('.', "/")),
-            _ => key,
-        };
-        assets.add(kind, key);
+        assets.add(kind, named(key));
     }
+    // The keys each entry was released under: the engine reads them as the entry
+    // (with a warning), until its mod's next major version [X6].
+    for (key, was) in entry_renames(&toks) {
+        let key = named(key);
+        for old in was {
+            assets.add_rename(kind, named(old), key.clone());
+        }
+    }
+}
+
+/// Each entry's `id` with the keys its `was: [..]` lists, for an entry that lists
+/// any: `Stat(id: "pumps:pump", was: ["pumps:old_pump"])`, in a file of one entry or
+/// a list of them [X6, renamed data keys].
+fn entry_renames(toks: &[ron::Token]) -> Vec<(String, Vec<String>)> {
+    // An entry's own bracket: the file's one value, or an item of its list.
+    let opens =
+        |t: &ron::Token| t.punct('(') && (t.depth == 0 || t.depth == 1 && t.outer == Some('['));
+    let mut entries: Vec<(Option<String>, Vec<String>)> = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        let t = &toks[i];
+        if opens(t) {
+            entries.push((None, Vec::new()));
+        } else if let Some(entry) = entries.last_mut()
+            && ron::in_entry(t)
+            && toks.get(i + 1).is_some_and(|c| c.punct(':'))
+        {
+            if t.ident("id") {
+                if let Some(id) = toks.get(i + 2).and_then(ron::Token::text) {
+                    entry.0 = Some(id.to_string());
+                }
+            } else if t.ident("was") && toks.get(i + 2).is_some_and(|b| b.punct('[')) {
+                let depth = toks[i + 2].depth;
+                let mut j = i + 3;
+                while j < toks.len() && !(toks[j].depth == depth && toks[j].punct(']')) {
+                    if toks[j].depth == depth + 1
+                        && let Some(old) = toks[j].text()
+                    {
+                        entry.1.push(old.to_string());
+                    }
+                    j += 1;
+                }
+                i = j;
+            }
+        }
+        i += 1;
+    }
+    entries
+        .into_iter()
+        .filter_map(|(id, was)| Some((id?, was)))
+        .filter(|(_, was)| !was.is_empty())
+        .collect()
 }
 
 /// A particle file's effect (`assets/**/particles/<name>.spawner.ron`, `id:
@@ -372,6 +424,47 @@ mod tests {
         let mut none = patina_sema::Assets::default();
         super::add_model_sockets(&mut none, "assets/x.model.ron", "(sockets: { \"a\": () })");
         assert_eq!(none.iter().count(), 0);
+    }
+
+    /// X6, renamed data keys: an entry's `was` keys are renames of its key, in a
+    /// file of one entry or a list, wherever the field stands in the entry; a nested
+    /// record's `was` and a comment are not.
+    #[test]
+    fn an_entrys_was_keys_are_renames_of_its_key() {
+        let mut assets = patina_sema::Assets::default();
+        add_data_file(
+            &mut assets,
+            "data/items/pump.ron",
+            "Item(id: \"pumps:pump\", was: [\"pumps:old_pump\", \"pumps:pump_v0\"], extra: (was: [\"pumps:no\"]))",
+        );
+        add_data_file(
+            &mut assets,
+            "data/sound_events/s.ron",
+            "[\n  SoundEvent(was: [\"pumps:clank\"], id: \"pumps:clunk\"),\n  // was: [\"pumps:nope\"]\n  SoundEvent(id: \"pumps:hiss\"),\n]",
+        );
+        add_data_file(
+            &mut assets,
+            "data/tags/t.ron",
+            "Tag(id: \"pumps:wet.very\", was: [\"pumps:damp\"])",
+        );
+        let got: Vec<(&str, &str, &str)> = assets.renames().collect();
+        assert_eq!(
+            got,
+            [
+                ("sound", "pumps:clank", "pumps:clunk"),
+                ("item", "pumps:old_pump", "pumps:pump"),
+                ("item", "pumps:pump_v0", "pumps:pump"),
+                ("tag", "pumps:tag/damp", "pumps:tag/wet/very"),
+            ]
+        );
+        assert_eq!(assets.renamed("pumps:old_pump"), Some("pumps:pump"));
+        assert_eq!(
+            assets.renamed_as("pumps:clank", "sound"),
+            Some("pumps:clunk")
+        );
+        assert_eq!(assets.renamed_as("pumps:clank", "item"), None);
+        // A key that is an entry is never read as an old one.
+        assert_eq!(assets.renamed("pumps:pump"), None);
     }
 
     #[test]

@@ -1017,7 +1017,19 @@ impl Cx<'_> {
                     .unwrap_or_default();
                 match &v.value {
                     Value::Str(key) => {
-                        if !self.assets.has(key, &kind) {
+                        // A key the entry was released under: the engine reads it as
+                        // the entry, with a warning [X6, renamed data keys].
+                        if let Some(now) = self.assets.renamed_as(key, &kind) {
+                            let d = Diagnostic::warning(
+                                "P0449",
+                                v.inner(),
+                                format!("`{key}` was renamed `{now}`"),
+                            )
+                            .help(format!(
+                                "name it `{now}`: the old key works until its mod's next major version"
+                            ));
+                            self.diags.push(d);
+                        } else if !self.assets.has(key, &kind) {
                             let near = closest(
                                 key,
                                 self.assets.keys().filter(|k| self.assets.has(k, &kind)),

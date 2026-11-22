@@ -339,3 +339,48 @@ fn another_entity_s_function_that_computes_only_writes_nothing_back() {
         "the engine runs a call's callee in `read` mode (E3)"
     );
 }
+
+/// X6, renamed data keys: a style its data lists `was: ["game:docile"]` is named by
+/// the old key with a warning (P0449) and the fix, and the build is the build that
+/// names it by its key now.
+#[test]
+fn a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now() {
+    let Some(backend) = backend() else { return };
+    let build = |src: &str| {
+        let mut a: Assets = assets();
+        for (file, text) in [("bird.brain.ron", BRAIN), ("bird.memories.ron", MEMORIES)] {
+            a.add_brain_data(patina_manifold::brain_defs::read(
+                file,
+                text,
+                &backend.slots,
+            ));
+        }
+        patina_manifold::assets::add_data_file(
+            &mut a,
+            "data/styles/tame.ron",
+            &STYLE.replace(
+                "id: \"game:tame\",",
+                "id: \"game:tame\", was: [\"game:docile\"],",
+            ),
+        );
+        patina_manifold::brain_defs::add_engine_kinds(&mut a);
+        build_with(&backend, &[("bird.pta", src)], a)
+    };
+    let old = build(&STYLED.replace("@game:tame", "@game:docile"));
+    let warned: Vec<_> = old
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "P0449")
+        .collect();
+    assert_eq!(warned.len(), 2, "{:#?}", old.diagnostics);
+    assert!(
+        warned[0]
+            .message
+            .contains("`@game:docile` was renamed `@game:tame`"),
+        "{:?}",
+        warned[0]
+    );
+    let old = linked(old);
+    let now = linked(build(STYLED));
+    assert_eq!(old.component, now.component, "the same component");
+}

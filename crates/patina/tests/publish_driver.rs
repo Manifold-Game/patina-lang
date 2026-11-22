@@ -713,4 +713,44 @@ fn x6_a_public_data_key_gone_is_graded_breaking() {
             && kept.ends_with("// data keys\n// data key sound vocab:chime\n"),
         "{kept}"
     );
+
+    // Renamed, keeping the old key as an alias (`was`): compatible, so a new patch
+    // version publishes, and the record lists the alias.
+    disk.put(
+        "mod/data/sound_events/chimes.ron",
+        "[SoundEvent(id: \"vocab:bell\", was: [\"vocab:chime\"])]\n",
+    );
+    edit(
+        &disk,
+        "mod/mod.toml",
+        "version = \"0.2.0\"",
+        "version = \"0.2.1\"",
+    );
+    let p = s.publish(&packer).unwrap();
+    assert!(p.archive.is_some(), "{}", p.summary);
+    let kept = String::from_utf8(disk.get("mod/.patina/interface.pta").unwrap()).unwrap();
+    assert!(
+        kept.ends_with("// data keys\n// data key sound vocab:bell was vocab:chime\n"),
+        "{kept}"
+    );
+
+    // The alias dropped before the next major (here, minor) version: breaking.
+    disk.put(
+        "mod/data/sound_events/chimes.ron",
+        "[SoundEvent(id: \"vocab:bell\")]\n",
+    );
+    edit(
+        &disk,
+        "mod/mod.toml",
+        "version = \"0.2.1\"",
+        "version = \"0.2.2\"",
+    );
+    let p = s.publish(&packer).unwrap();
+    assert_eq!(p.archive, None, "{}", p.summary);
+    assert!(
+        p.summary
+            .contains("no longer keeps its old key `vocab:chime`"),
+        "{}",
+        p.summary
+    );
 }
