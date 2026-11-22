@@ -1,9 +1,12 @@
 //! base-logic's `Zone` in Patina (base-lib-4), loaded as the pack, used by a game's
 //! mod through a setting typed by it (`let hill: Zone`, K2d): the game calls the
 //! zone's function on the placed thing the setting points at (`hill.holds(user)`).
-//! Its key is `base:zone` (K1). `only_team` waits on lists of players (FL C01).
+//! Its key is `base:zone` (K1). The judge also has the hill tell the players in it a
+//! message (`hill.tell("…")`): the game's text crosses the call, and base-logic tells
+//! it (rung 18, V).
 //!
-//! A judge, used by ada: she stands in the hill (1); then 20 m away (still 1).
+//! A judge, used by ada: she stands in the hill (1, and she is told); then 20 m away
+//! (still 1, and nothing more is told).
 
 mod support;
 
@@ -51,6 +54,7 @@ component Judge {
     sync var holds = 0
     on use(user: Player) {
         if hill.holds(user) { holds += 1 }
+        hill.tell(\"You hold the hill.\")
     }
 }
 ",
@@ -133,14 +137,27 @@ component Judge {
             &format!("{HILL}:judge--public"),
         ))
     };
+    let told = |ada: &manifold_mod_test::Client| {
+        ada.messages()
+            .iter()
+            .filter(|m| support::is_text(&m.text, "You hold the hill."))
+            .count()
+    };
     support::use_entity(&mut server, body, judge);
     server.step_with(&mut [&mut ada], 4).unwrap();
     assert_eq!(public(&mut server), [1], "she stands in the hill");
+    assert_eq!(told(&ada), 1, "the hill told her: {:?}", ada.messages());
     support::place(&mut server, body, at + glam::Vec3::new(20.0, 0.0, 0.0));
     server.step_with(&mut [&mut ada], 4).unwrap();
     support::use_entity(&mut server, body, judge);
     server.step_with(&mut [&mut ada], 4).unwrap();
     assert_eq!(public(&mut server), [1], "20 m away: not in it");
+    assert_eq!(
+        told(&ada),
+        1,
+        "20 m away, nothing more: {:?}",
+        ada.messages()
+    );
     let problems = support::notices(&mut server);
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();

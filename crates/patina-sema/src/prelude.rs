@@ -592,6 +592,11 @@ impl HostPrelude {
     /// A list or a map of what crosses travels too, in a call to a `pub fn`, which an
     /// event's raise doesn't carry yet [crossmod-1 V], and so does a list or a map of
     /// players, or keyed by them (`[Player]`, `[Player: int]`) [lists-seams S1].
+    ///
+    /// A `text`, as an argument or the result itself: its message (its key and its
+    /// values) crosses as the bytes it is, and whoever tells it, the callee too, tells
+    /// the caller's message, read from the caller's catalog [C11; rung 18, V]. Not yet
+    /// in a struct, an optional, a list or an event.
     pub fn travels(&self, ty: Ty) -> bool {
         // A thing as the engine's own reference to it, alone, in a list or
         // optional [lists-seams S2].
@@ -599,6 +604,7 @@ impl HostPrelude {
         let thing = |t: Ty| matches!(t, Ty::Thing(_) | Ty::Trait(_));
         let in_rows = |t: Ty| self.crosses(t) || t == Ty::Player || thing(t);
         self.crosses(ty)
+            || ty == Ty::Text
             || self.carries(ty)
             || thing(ty)
             || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::Thing(_)))
