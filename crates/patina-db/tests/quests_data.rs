@@ -840,3 +840,55 @@ pub struct Note {
     assert!(!all.contains(patina_ir::DATA_OFFER), "{all}");
     assert!(o.pir("Reader.use").contains(patina_ir::DATA_OFFER));
 }
+
+/// A tag in a data file (item 657's report key, Q11): written as Patina names it,
+/// `ns:tag/a/b`, the value code compares with `@ns:tag/a/b`. The schema declares
+/// the field a `String`, which the engine keeps as written: its tag registry keys
+/// the tag `ns:a.b`, which the field is not. The compiler checks it names a tag;
+/// the host's spelling is not one (P0615).
+#[test]
+fn a_tag_in_data_is_written_as_patina_names_it_and_declared_as_a_string() {
+    const TAGGED: &str = "pub data Marker in \"markers/\"
+
+pub struct Marker {
+    id: string
+    key: Tag
+}
+";
+    let Some(o) = build_types(
+        TAGGED,
+        &[(
+            "markers/door.ron",
+            "Marker(id: \"game:door\", key: \"base:tag/opens_doors\")\n",
+        )],
+    ) else {
+        return;
+    };
+    o.clean();
+    let linked = o.build.linked.as_ref().unwrap();
+    let (_, schema) = linked
+        .data_files
+        .iter()
+        .find(|(p, _)| p == "data/declarations/data_kinds.ron")
+        .expect("the schema is written");
+    assert!(
+        schema.contains("(name: \"key\", ty: String),"),
+        "{schema}"
+    );
+    assert!(!schema.contains("manifold:tag"), "{schema}");
+    // The host's spelling of the same tag names none.
+    let Some(o) = build_types(
+        TAGGED,
+        &[(
+            "markers/door.ron",
+            "Marker(id: \"game:door\", key: \"base:opens_doors\")\n",
+        )],
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.message.as_str()),
+        ("P0615", "there is no tag `base:opens_doors`")
+    );
+}
