@@ -267,6 +267,9 @@ pub enum Text {
 pub struct Reads<'d> {
     disk: &'d dyn Disk,
     record: RefCell<Record>,
+    /// Each path as [`Reads::unchanged`] looked at it: once a reading, however many
+    /// records name it.
+    looked: RefCell<Record>,
 }
 
 impl<'d> Reads<'d> {
@@ -274,11 +277,38 @@ impl<'d> Reads<'d> {
         Reads {
             disk,
             record: RefCell::new(Record::new()),
+            looked: RefCell::new(Record::new()),
         }
     }
 
     pub fn into_record(self) -> Record {
         self.record.into_inner()
+    }
+
+    /// Whether the disk shows every path of `record` as it was: [`look_again`], each
+    /// path looked at once however many records ask (a mod's dependencies share
+    /// most of what they read).
+    pub fn unchanged(&self, record: &Record) -> bool {
+        let mut looked = self.looked.borrow_mut();
+        record.iter().all(|(path, mark)| {
+            let now = looked.entry(path.clone()).or_insert_with(|| match mark {
+                Mark::File(_) => Mark::File(self.disk.stamp(path)),
+                Mark::Dir(_) => {
+                    let mut entries = self.disk.list(path);
+                    entries.sort();
+                    Mark::Dir(entries)
+                }
+            });
+            now == mark
+        })
+    }
+
+    /// Take `record` as read through this too: what another reading of the disk
+    /// saw (a dependency's surface, kept or made with its own reads).
+    pub fn join(&self, record: &Record) {
+        self.record
+            .borrow_mut()
+            .extend(record.iter().map(|(p, m)| (p.clone(), m.clone())));
     }
 
     /// A file's bytes; `Ok(None)` when it is missing. The stamp is taken before the
