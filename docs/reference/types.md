@@ -115,6 +115,12 @@ internal: keys, ids, names in data. A literal is `text` or `string` by where it 
   words: the same words are one message, and words that change are a new one. A
   translation is a file of the same keys in `locales/<language>/`; where it has none, a
   player reads the mod's own words.
+- **Words in data are in the catalog too:** the `text` fields of the mod's data files (a
+  quest's title), the defaults of its data structs' `text` fields, and the text its
+  archetypes give its components' settings and vars. A chapter the mod writes for
+  another mod's kind of data is the mod's own, so its words are in the mod's catalog. A
+  key starts with the mod's id. Until the engine translates words in data, players read
+  a data file's text and a text setting as written.
 - **Each `{…}` is put in for each reader**, on their machine:
   - an `int` or a `float`, in the reader's way of writing numbers;
   - a `time`, as a span (`1:30`);
