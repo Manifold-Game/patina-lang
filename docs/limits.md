@@ -1,12 +1,12 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch P
-(2026-11-21: on batch O's `c9ad9c2`, with the formatter's R1 and R2, versioning-1's renames
-that keep saved state, base-lib-4's compiler halves and `internal fn`'s compiler half),
-against the engine's slice on bulk-17 (`9d6c963cf2`) and the base library at `86bd28b`
-(base-lib-4's packs on bulk-17; a component built before bulk-16 is refused at boot, since
-bulk-16 changed the declarations in place).
+to, and what a script meets at the engine's limits. As of patina-lang batch Q
+(2026-11-21: on batch P's `f467025`, with the ladder on base, trait values in kept data
+decoded once a revision, tags and cues, and `internal fn` refused by the engine), against
+the engine's slice on bulk-18 (`f557c79df4`) and the base library at `4181a5c` (base-lib-4's
+and ladder-on-base's packs, rebuilt for bulk-18's declarations v18; a component built
+before bulk-16 is refused at boot, since bulk-16 changed the declarations in place).
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice

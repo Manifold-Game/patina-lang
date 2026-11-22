@@ -44,7 +44,10 @@ cost-items, criterion-4 and screens-text-1, against bulk-16 `e4bd64faca` and bas
 bulk-17 `9d6c963cf2`) and batch P (`batch/2026-11-21p`: the formatter's R1 and R2,
 versioning-1, base-lib-4's compiler halves and `internal fn`'s compiler half, against
 bulk-17 and base `86bd28b`) did the same; batch P recorded base-lib-4's calls in
-decisions.md and recounted criterion 2 from `host_reach`.
+decisions.md and recounted criterion 2 from `host_reach`. Batch Q (`batch/2026-11-21q`:
+ladder-on-base, trait values decoded once a revision, tags and cues, and `internal fn`'s
+engine half proven, against bulk-18 `f557c79df4` and base `4181a5c`, base-lib-4's and
+ladder-on-base's packs together, rebuilt for bulk-18's declarations) did the same.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -57,15 +60,15 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 349 decided entries; 38 of the 91 sketchbook IDs (42%) have a part not built; 1 entry still open (the four decide-or-cut items decided by the owner, 2026-11-21); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
+| 1 | Every decision built or cut | open | 351 decided entries; 38 of the 91 sketchbook IDs (42%) have a part not built; 1 entry still open (the four decide-or-cut items decided by the owner, 2026-11-21); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 130 of 168 members reached (77%), 24 left out, 14 waiting; 40 of 59 events reached (68%), 11 left out, 8 waiting; 5 of 5 resources read (tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: bulk-16's item state (`Item.*`) and crossmod's `call_each`, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); 2 of 12 example folders still build on stand-in scripts and prelude stand-ins (03, 11; 04, 05, 08, 09, 10 and 12 build on base's code since ladder-on-base) | the stand-ins retired for what base now has; `Burnable` and `Powered`'s functions decided; Sides (engine asks E14, E15), the motions, Zone, the happenings stream |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L); a block's screen opened `on: block`, hovered as `open_screen` (batch M) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
-| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (357 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
+| 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (359 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 154 items: 112 done, 42 not (21 of them under criterion 1).
+The checklist below holds 154 items: 113 done, 41 not (20 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -74,7 +77,7 @@ now (rung 17: `03-minigame/compare/`, on rung 1 alone), the option M2 rejected.
 
 ## 1. Every decision in decisions.md is built or explicitly cut
 
-[decisions.md](decisions.md) holds 349 decided entries and 1 still open (base's `Burnable` and `Powered` functions; the owner decided the other four on 2026-11-21). The items below
+[decisions.md](decisions.md) holds 351 decided entries and 1 still open (base's `Burnable` and `Powered` functions; the owner decided the other four on 2026-11-21). The items below
 are what is decided and not built yet. Each needs building, or cutting with a recorded
 decision. Studio and editor promises are under criterion 5; base library content is under
 criterion 3.
@@ -359,11 +362,14 @@ delegation") aren't in the 91.
   under Screens above); the engine's screen subject already takes a block cell.
 - [x] Countdowns on screen. Decided by screens-text-1 (batch M): the data is a `Moment`
   var and its look the screen's (asked, E4, under Screens above); in text a span.
-- [ ] A `pub fn` that limits which mods may call it. Decided 2026-11-21: `internal fn`,
+- [x] A `pub fn` that limits which mods may call it. Decided 2026-11-21: `internal fn`,
   callable by its own mod and the host only, off the published interface; named mods
   deferred past 1.0. The compiler's half is built (`lang/internal-fn`, batch P: the parse,
-  the surface, P0230, the declarations' `callers`, gated on the engine's `internal_fns`).
-  Open until the engine's half lands in a bulk and its e2e proves another mod's call refused.
+  the surface, P0230, the declarations' `callers`, gated on the engine's `internal_fns`);
+  the engine's half landed in bulk-18 (`f557c79df4`, `internal_fns`, declarations v18), and
+  crossmod's `an_internal_fn_is_its_own_mods_and_the_engine_refuses_another` proves another
+  mod's call refused on it (batch Q: the clerk built while `tell` was `pub` boots, and the
+  engine refuses its call, "is internal to `patina-e2e-vault`").
 - [x] What `on settings_changed` hands its handler: `why: SettingsChange` (lang-core-3
   I8, batch E; decided by the owner, 2026-11-20).
 - [x] Conveyors, as an engine-backed base behaviour. Cut from Patina 1.0, moved to the engine

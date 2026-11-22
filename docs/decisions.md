@@ -2959,8 +2959,8 @@ in the review notes), the four items this list held:
   after base publishes would be a breaking release. Naming other mods in the list is deferred
   past 1.0; the list's shape makes it additive. (The compiler's half is built since
   `lang/internal-fn`, batch P: the parse, the surface, P0230 where a dependent calls one, the
-  declarations' `callers`, gated on the engine's `internal_fns`; the engine's half lands in a
-  later bulk.)
+  declarations' `callers`, gated on the engine's `internal_fns`; the engine's half landed in
+  bulk-18, batch Q, whose crossmod e2e proves another mod's call refused.)
 - **Conveyors: cut from Patina 1.0, moved to the engine and base backlog.** No engine moves
   things on a surface yet (the solver's tangent velocity waits for Daedalus C and F); a
   conveyor is then a `base:conveyor` block as a data key, not a `pub` script type. Example
