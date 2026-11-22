@@ -9,8 +9,9 @@
 //!
 //! - **build**: the compiler's build of the save;
 //! - **announced**: from the save to the page hearing the server announce the reload.
-//!   The harness host's code watch looks every 500 ms, so this is 0 to 500 ms
-//!   whatever the code, plus the host's reload: printed, never held to a measure;
+//!   The file system wakes the harness host's code watch (it waits 20 ms for the
+//!   save's files to be still), then the host reloads (a debug build): printed, never
+//!   held to a measure;
 //! - **the page's work**: what the page itself measures (`reloadCosts`): from the
 //!   fetched artifact to its instantiated code (the check, the glue generated in the
 //!   page's worker, the jco instantiation), wall time on the page's main thread.

@@ -7,17 +7,18 @@
 //!   driver's session over the folder, which reads every input again and writes the
 //!   component);
 //! - **seen**: how long the engine's code watch took to see the written component.
-//!   It looks every 500 ms (`manifold_server::code_watch::POLL`), so this is 0 to
-//!   500 ms whatever the code: printed and bounded, never held to a measure;
+//!   The file system wakes it, and it takes a save once its files have been still for
+//!   20 ms (`manifold_server::code_watch::SETTLE`; Patina decision 747), so this is
+//!   that wait and the thread's handoff;
 //! - **reload**: the server's step that takes the saved folder (the engine reads it
 //!   again, meters and compiles the new component with Cranelift, instantiates it,
 //!   migrates the resident state, swaps it in) and runs its tick.
 //!
 //! Save to live code is the three added up. Every save's must be under a second (the
-//! target, `performance-goals.md`, "Iteration"); the build's and the reload's medians
-//! are gated at what was measured and a tenth; and the two gates with the watch's
-//! whole interval must add up to under a second, so a pass means every save is live
-//! within a second, wherever in the watch's interval it lands.
+//! target, `performance-goals.md`, "Iteration"); the medians of all three are gated at
+//! what was measured and a tenth, and the three gates must add up to under a second.
+//! (Where no file-system watcher starts the engine looks every 500 ms instead; the gate
+//! machine has one.)
 //!
 //! Each save is a new edit (a warning's text, stamped with this run's clock), so its
 //! component has never been compiled: the engine's compile cache, in memory and on
@@ -38,8 +39,6 @@ use support::{Session, reload};
 const SAVES: usize = 7;
 /// The text each save changes: the end of a warning in `progress.pta`.
 const LINE: &str = "of its rewards unclaimed\")";
-/// The engine's code watch looks this often (`manifold_server::code_watch::POLL`).
-const POLL_US: u64 = 500_000;
 
 /// The medians as measured, µs: the build of a save and the reload step. Each is the
 /// highest of three runs' medians at release, pinned, the lease alone; the gate is a
@@ -67,6 +66,13 @@ const POLL_US: u64 = 500_000;
 /// their folders listed, their files stamped, each once), so a dependency's edit is seen.
 const BUILD_US: u64 = 22_911;
 const RELOAD_US: u64 = 49_125;
+/// The median of the watch's part, µs, measured as the two above. Set in batch W
+/// (2026-11-22, Patina decision 747: the file system wakes the engine's code watch, which
+/// looked every 500 ms before; engine `dcfb453c23` on bulk-21 `ff15deb6ab`, release,
+/// pinned, the lease alone, no CI): 21,163, 21,177 and 21,293 µs, the highest taken. It
+/// is the watch's 20 ms settle (`manifold_server::code_watch::SETTLE`) and about 1 ms of
+/// handoff; saves were live 76-81 ms after the save (470 ms before).
+const SEEN_US: u64 = 21_293;
 
 fn profile() -> &'static str {
     if cfg!(debug_assertions) {
@@ -213,12 +219,13 @@ fn the_largest_example_is_live_within_a_second_of_a_save() {
     );
     gated("the build of a save, µs (median)", build, BUILD_US);
     gated("the reload step, µs (median)", reload, RELOAD_US);
-    if BUILD_US > 0 && RELOAD_US > 0 {
-        let worst = gate(BUILD_US) + POLL_US + gate(RELOAD_US);
-        eprintln!("gate: the gates and the watch's whole interval: {worst} µs (under 1,000,000)");
+    gated("the watch seeing a save, µs (median)", median(seens.clone()), SEEN_US);
+    if BUILD_US > 0 && RELOAD_US > 0 && SEEN_US > 0 {
+        let sum = gate(BUILD_US) + gate(SEEN_US) + gate(RELOAD_US);
+        eprintln!("gate: the three gates: {sum} µs (under 1,000,000)");
         assert!(
-            worst < 1_000_000,
-            "the gates and the watch's interval add up to {worst} µs: a save could be live after a second"
+            sum < 1_000_000,
+            "the three gates add up to {sum} µs: a save could be live after a second"
         );
     }
     server.shutdown().unwrap();

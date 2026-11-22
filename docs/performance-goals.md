@@ -71,10 +71,11 @@ keeping its state and paused code carrying on.
 |---|---|
 | A full build of an example mod | 22–58 ms |
 | A rebuild of one edited body | 24–41 ms |
-| A save live in the engine, headless | 92–594 ms (the watch polls twice a second) |
+| A save live in the engine, headless | 92–594 ms with the watch polling twice a second; the largest example 76–81 ms since the file system wakes it (747) |
 | A save live in the game | 0.46–0.7 s |
 
-That holds on every example, with Cranelift alone. It is measured, not yet gated.
+That holds on every example, with Cranelift alone, the one tier for 1.0 (747). The
+largest example's save is gated natively (`reload_load`).
 
 - **The browser.** A save reloads there too, between ticks, and isn't timed. Publishing
   for it (the compiler, jco's transpile and the parity gate in Chromium) takes
