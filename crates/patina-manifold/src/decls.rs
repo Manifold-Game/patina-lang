@@ -218,18 +218,6 @@ pub fn asset_registry_of<'r>(
     asset_registry(ty, prelude, registries)
 }
 
-/// An asset key as its registry spells it: Patina names a tag `ns:tag/a/b`, the
-/// host's tag registry `ns:a.b`.
-pub fn host_key(registry: &str, key: &str) -> String {
-    if registry == "manifold:tag"
-        && let Some((ns, rest)) = key.split_once(':')
-    {
-        let rest = rest.strip_prefix("tag/").unwrap_or(rest);
-        return format!("{ns}:{}", rest.replace('/', "."));
-    }
-    key.to_string()
-}
-
 /// A member's field kind (`FieldKindWire`).
 fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, String>) -> Value {
     if let Some(r) = asset_registry(ty, prelude, registries) {
@@ -647,17 +635,17 @@ pub fn default_data(
     let mut fields = Vec::new();
     for &i in &part.vars {
         let (name, ty, init) = part.member(c, i);
-        if let (Some(r), Const::Asset(key)) = (asset_registry(ty, prelude, registries), init) {
-            fields.push(format!("{name}: \"{}\"", host_key(r, key)));
+        if let (Some(_), Const::Asset(key)) = (asset_registry(ty, prelude, registries), init) {
+            fields.push(format!("{name}: \"{key}\""));
         }
         // One that may be missing, written [rung 13].
         if let (Ty::Opt(t), Const::Asset(key)) = (ty, init)
-            && let Some(r) = asset_registry(*t, prelude, registries)
+            && asset_registry(*t, prelude, registries).is_some()
         {
-            fields.push(format!("{name}: Some(\"{}\")", host_key(r, key)));
+            fields.push(format!("{name}: Some(\"{key}\")"));
         }
         // A list of assets, each by key: the whole list (E21) [T3].
-        if let (Some(r), Const::List(items)) = (
+        if let (Some(_), Const::List(items)) = (
             ty.item()
                 .and_then(|t| asset_registry(t, prelude, registries)),
             init,
@@ -665,7 +653,7 @@ pub fn default_data(
             let keys: Vec<String> = items
                 .iter()
                 .filter_map(|c| match c {
-                    Const::Asset(key) => Some(format!("\"{}\"", host_key(r, key))),
+                    Const::Asset(key) => Some(format!("\"{key}\"")),
                     _ => None,
                 })
                 .collect();

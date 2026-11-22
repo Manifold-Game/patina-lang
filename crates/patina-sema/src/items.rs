@@ -5531,6 +5531,40 @@ fn not_constant<T>(e: ast::Expr<'_>, diags: &mut Vec<Diagnostic>) -> Option<T> {
 /// An asset literal: its key, and its type from the kind the catalog gives the key.
 /// A key that is several kinds scripts can name (an item and a sound) is the one
 /// `want` says, and must be told which when nothing says.
+/// A tag's key as the engine knows it, its only identity: `@ns:tag/a/b` in source
+/// is `ns:a.b`. Patina's spelling is compile-time syntax, resolved here: run-time
+/// values, data files and saves carry this key (owner, 2026-11-22; item 657).
+pub fn tag_engine_key(key: &str) -> String {
+    let key = key.trim_start_matches('@');
+    match key.split_once(':') {
+        Some((ns, rest)) => {
+            let rest = rest.strip_prefix("tag/").unwrap_or(rest);
+            format!("{ns}:{}", rest.replace('/', "."))
+        }
+        None => key.replace('/', "."),
+    }
+}
+
+/// [`tag_engine_key`] the other way, for what a person reads: `ns:a.b` as source
+/// spells it, `ns:tag/a/b` (the catalog's key of the tag).
+pub fn tag_source_key(key: &str) -> String {
+    match key.split_once(':') {
+        Some((ns, rest)) if !rest.starts_with("tag/") => {
+            format!("{ns}:tag/{}", rest.replace('.', "/"))
+        }
+        _ => key.to_string(),
+    }
+}
+
+/// An asset's value: its key, a tag's as the engine knows it ([`tag_engine_key`]).
+fn asset_value(kind: &str, key: String) -> Const {
+    Const::Asset(if kind == "tag" {
+        tag_engine_key(&key)
+    } else {
+        key
+    })
+}
+
 pub fn asset(
     t: &SyntaxToken,
     want: Option<Ty>,
@@ -5613,12 +5647,12 @@ pub fn asset(
         }
         [(kind, ty)] => {
             theirs(kind);
-            Some((Const::Asset(key), *ty))
+            Some((asset_value(kind, key), *ty))
         }
         several => {
             if let Some((kind, ty)) = several.iter().find(|(_, ty)| Some(*ty) == wanted) {
                 theirs(kind);
-                return Some((Const::Asset(key), *ty));
+                return Some((asset_value(kind, key), *ty));
             }
             let kinds: Vec<String> = several
                 .iter()

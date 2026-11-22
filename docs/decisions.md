@@ -2813,6 +2813,27 @@ except where marked]:
     nothing else, so the build checks it. That costs a dependency: the reporter and the
     chapter both need the mod that declares the tag. The alternatives were `stat` (an
     entity's number) and a new asset kind.
+- **A tag has one identity: its engine key** (the owner, 2026-11-22; batch W):
+  - `@game:tag/visits` in source is compile-time syntax for the engine's key, `game:visits`.
+    The build resolves it.
+  - Run-time values carry the key: a comparison, a raise, a call across mods, a creature's
+    memory and `entity.tags` all see the same text the engine does. Nothing converts at run
+    time.
+  - A data file names a tag by its key (`Report(key: "game:visits")`). The schema declares
+    the field `Key("manifold:tag")`, so the engine checks it at load, and the compiler checks
+    it at build. Source's spelling in a data file is P0615, with the key as its fix.
+  - **Saves need no upgrade.** Every saved tag was already the engine's key:
+    - a setting is an `AssetRef`, an item's field a `RegistryRef` (nested ones too), and
+      a creature's memory the tag's dense id; each is saved by its key;
+    - no component var can hold a tag as text (a struct, map or list var refuses one,
+      P0407), and a brain task is never saved.
+    - What changes is reading a saved tag back: the engine's `game:visits` now equals
+      `@game:tag/visits`; before, it never did.
+  - **Rejected:**
+    - Patina's spelling at run time, with conversions at each host boundary: two identities,
+      which the questbook's data and a creature's recall got wrong.
+    - A string schema field holding Patina's spelling (the 14:40 stopgap): loses the
+      engine's load-time check.
 
 ## Saved state across versions
 

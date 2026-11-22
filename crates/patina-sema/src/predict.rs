@@ -541,7 +541,8 @@ impl Pass<'_> {
                             Whose::Other => false,
                         };
                         let key = args.first().and_then(|a| match &a.kind {
-                            ExprKind::Asset(s) => Some(engine_tag_key(s)),
+                            // Already the engine's key (`items::tag_engine_key`).
+                            ExprKind::Asset(s) => Some(s.clone()),
                             _ => None,
                         });
                         (w.found)(
@@ -689,18 +690,6 @@ impl Pass<'_> {
             "Client.play_fx" => Some((6, key?.to_string(), 0)),
             _ => None,
         }
-    }
-}
-
-/// A tag's key as the engine knows it: `@ns:tag/a/b` is `ns:a.b` [tags-and-cues].
-pub fn engine_tag_key(asset: &str) -> String {
-    let key = asset.trim_start_matches('@');
-    match key.split_once(':') {
-        Some((ns, rest)) => {
-            let rest = rest.strip_prefix("tag/").unwrap_or(rest);
-            format!("{ns}:{}", rest.replace('/', "."))
-        }
-        None => key.replace('/', "."),
     }
 }
 

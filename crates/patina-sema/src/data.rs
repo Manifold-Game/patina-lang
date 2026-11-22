@@ -1058,14 +1058,49 @@ impl Cx<'_> {
                     .and_then(|t| t.asset_kind.clone())
                     .unwrap_or_default();
                 match &v.value {
-                    Value::Str(key) => {
+                    // A tag is written as the engine keys it, `ns:a.b`, its only
+                    // identity; `ns:tag/a/b` is source's spelling of it, not data's
+                    // (owner, 2026-11-22; item 657).
+                    Value::Str(key) if kind == "tag" && key.contains(":tag/") => {
+                        let engine = crate::items::tag_engine_key(key);
+                        let d = self.err(
+                            "P0615",
+                            v.inner(),
+                            format!("a data file names a tag by its key, `{engine}`, not `{key}`"),
+                        );
+                        *d = d
+                            .clone()
+                            .help("`@ns:tag/a/b` is how scripts write a tag; its key is `ns:a.b`")
+                            .fix(
+                                format!("Use \"{engine}\""),
+                                v.inner(),
+                                format!("\"{engine}\""),
+                            );
+                    }
+                    Value::Str(written) => {
+                        // The catalog keys a tag as source spells it; a message names
+                        // it as the data does.
+                        let tag = kind == "tag";
+                        let key = &if tag {
+                            crate::items::tag_source_key(written)
+                        } else {
+                            written.clone()
+                        };
+                        let shown = |k: &str| {
+                            if tag {
+                                crate::items::tag_engine_key(k)
+                            } else {
+                                k.to_string()
+                            }
+                        };
                         // A key the entry was released under: the engine reads it as
                         // the entry, with a warning [X6, renamed data keys].
                         if let Some(now) = self.assets.renamed_as(key, &kind) {
+                            let now = shown(now);
                             let d = Diagnostic::warning(
                                 "P0449",
                                 v.inner(),
-                                format!("`{key}` was renamed `{now}`"),
+                                format!("`{written}` was renamed `{now}`"),
                             )
                             .help(format!(
                                 "name it `{now}`: the old key works until its mod's next major version"
@@ -1076,9 +1111,12 @@ impl Cx<'_> {
                                 key,
                                 self.assets.keys().filter(|k| self.assets.has(k, &kind)),
                             )
-                            .map(str::to_string);
-                            let d =
-                                self.err("P0615", v.inner(), format!("there is no {kind} `{key}`"));
+                            .map(shown);
+                            let d = self.err(
+                                "P0615",
+                                v.inner(),
+                                format!("there is no {kind} `{written}`"),
+                            );
                             if let Some(c) = near {
                                 *d = d.clone().help(format!("did you mean `{c}`?"));
                             }

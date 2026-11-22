@@ -10,8 +10,8 @@
 //!   ([`declared_shape`], creatures-1): a tick (`Tick` 2) is how long ago it was,
 //!   on the play clock (`world-time.tick` less it, at the world's rate); a list
 //!   (`EntityList` 7) its entities, at most as many as the kind holds. A tag
-//!   (`Tag` 4, engine E2) is a `manifold:tag` dense id: a script's key
-//!   (`@game:tag/shiny`, the host's `game:shiny`) is looked up at `remember`
+//!   (`Tag` 4, engine E2) is a `manifold:tag` dense id: a tag's key
+//!   (`game:shiny`, which source writes `@game:tag/shiny`) is looked up at `remember`
 //!   (`entity.asset-id`; one this world lacks fails the run) and turned back at
 //!   `recall` (`entity.asset-key`).
 //! - **A drop** (`ItemDrop.kind`, `count`, `dropped_by`): `amounts.read-drop`, its
@@ -197,95 +197,6 @@ fn put_f32(b: &mut FnBuilder, q: Local, x: Local) {
 
 /// The `manifold:tag` registry: what a tag memory's id is a dense id of.
 const TAG_REGISTRY: &str = "manifold:tag";
-
-/// A tag's key as Patina spells it (`ns:tag/a/b`), copied as the host spells it
-/// (`ns:a.b`): `tag/` after the colon left out, each later `/` a `.`.
-fn tag_to_host(b: &mut FnBuilder, key: Local, len: Local) -> (Local, Local) {
-    let out = b.call_fn(
-        patina_ir::runtime::ALLOC,
-        vec![l(len), i32c(1)],
-        &[ValTy::I32],
-    )[0];
-    let (i, o) = (
-        b.set(ValTy::I32, Expr::Op(i32c(0))),
-        b.set(ValTy::I32, Expr::Op(i32c(0))),
-    );
-    let colon_seen = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    b.loop_(|b| {
-        let done = b.bin32(BinOp::GeS, l(i), l(len));
-        b.emit(Inst::BrIf(l(done), 1));
-        let at = b.bin32(BinOp::Add, l(key), l(i));
-        let c = b.load(MemTy::U8, l(at), 0);
-        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
-        let ch = b.set(ValTy::I32, Expr::Op(l(c)));
-        let colon = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b':')));
-        let first = b.un(UnOp::Eqz, ValTy::I32, l(colon_seen));
-        let first_colon = b.bin32(BinOp::And, l(colon), l(first));
-        b.if_(l(first_colon), |b| {
-            b.assign(colon_seen, Expr::Op(i32c(1)));
-            // `tag/` right after it is the kind, not the key.
-            let rest = b.bin32(BinOp::Sub, l(len), l(i));
-            let room = b.bin32(BinOp::GeS, l(rest), i32c(4));
-            b.if_(l(room), |b| {
-                let next = b.bin32(BinOp::Add, l(key), l(i));
-                let w = b.load(MemTy::I32, l(next), 0);
-                let is = b.bin32(BinOp::Eq, l(w), i32c(i32::from_le_bytes(*b"tag/")));
-                b.if_(l(is), |b| {
-                    b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(4)));
-                });
-            });
-        });
-        let slash = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b'/')));
-        let after = b.bin32(BinOp::And, l(slash), l(colon_seen));
-        b.if_(l(after), |b| b.assign(ch, Expr::Op(i32c(i32::from(b'.')))));
-        let dst = b.bin32(BinOp::Add, l(out), l(o));
-        b.store(MemTy::U8, l(dst), 0, l(ch));
-        b.assign(o, Expr::Bin(BinOp::Add, ValTy::I32, l(o), i32c(1)));
-        b.emit(Inst::Br(0));
-    });
-    (out, o)
-}
-
-/// A tag's key as the host spells it (`ns:a.b`), copied as Patina spells it
-/// (`ns:tag/a/b`): `tag/` after the colon, each later `.` a `/`.
-fn tag_from_host(b: &mut FnBuilder, key: Local, len: Local) -> (Local, Local) {
-    let room = b.bin32(BinOp::Add, l(len), i32c(4));
-    let out = b.call_fn(
-        patina_ir::runtime::ALLOC,
-        vec![l(room), i32c(1)],
-        &[ValTy::I32],
-    )[0];
-    let (i, o) = (
-        b.set(ValTy::I32, Expr::Op(i32c(0))),
-        b.set(ValTy::I32, Expr::Op(i32c(0))),
-    );
-    let colon_seen = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    b.loop_(|b| {
-        let done = b.bin32(BinOp::GeS, l(i), l(len));
-        b.emit(Inst::BrIf(l(done), 1));
-        let at = b.bin32(BinOp::Add, l(key), l(i));
-        let c = b.load(MemTy::U8, l(at), 0);
-        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
-        let ch = b.set(ValTy::I32, Expr::Op(l(c)));
-        let dot = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b'.')));
-        let after = b.bin32(BinOp::And, l(dot), l(colon_seen));
-        b.if_(l(after), |b| b.assign(ch, Expr::Op(i32c(i32::from(b'/')))));
-        let dst = b.bin32(BinOp::Add, l(out), l(o));
-        b.store(MemTy::U8, l(dst), 0, l(ch));
-        b.assign(o, Expr::Bin(BinOp::Add, ValTy::I32, l(o), i32c(1)));
-        let colon = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b':')));
-        let first = b.un(UnOp::Eqz, ValTy::I32, l(colon_seen));
-        let first_colon = b.bin32(BinOp::And, l(colon), l(first));
-        b.if_(l(first_colon), |b| {
-            b.assign(colon_seen, Expr::Op(i32c(1)));
-            let dst = b.bin32(BinOp::Add, l(out), l(o));
-            b.store(MemTy::I32, l(dst), 0, i32c(i32::from_le_bytes(*b"tag/")));
-            b.assign(o, Expr::Bin(BinOp::Add, ValTy::I32, l(o), i32c(4)));
-        });
-        b.emit(Inst::Br(0));
-    });
-    (out, o)
-}
 
 impl Glue<'_> {
     fn brain_if(&self) -> String {
@@ -595,9 +506,9 @@ impl Glue<'_> {
                                 b.if_(l(found), |b| {
                                     let p = b.load(MemTy::I32, l(rp), po + some_po);
                                     let n = b.load(MemTy::I32, l(rp), po + some_po + 4);
-                                    let (kp, kl) = tag_from_host(b, p, n);
-                                    b.assign(vals[0], Expr::Op(l(kp)));
-                                    b.assign(vals[1], Expr::Op(l(kl)));
+                                    // The engine's key, a tag's value.
+                                    b.assign(vals[0], Expr::Op(l(p)));
+                                    b.assign(vals[1], Expr::Op(l(n)));
                                 });
                             }
                             "place" => {
@@ -725,8 +636,7 @@ impl Glue<'_> {
                     }
                     "tag" => {
                         // Its key, as the host's tag's dense id [engine E2].
-                        let (tp, tl) = (b.param(4), b.param(5));
-                        let (hp, hl) = tag_to_host(&mut b, tp, tl);
+                        let (hp, hl) = (b.param(4), b.param(5));
                         let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
                         let (callee, sig) = self.import(m, &entity_if, "asset-id")?;
                         let ret = self.types.result_of(&entity_if, "asset-id")?;

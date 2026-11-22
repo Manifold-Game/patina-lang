@@ -1127,6 +1127,10 @@ pub(crate) fn const_text(
         Const::Bool(b) => b.to_string(),
         Const::Int(i) => i.to_string(),
         Const::Str(s) => format!("{s:?}"),
+        // A tag's value is its engine key; code writes `@ns:tag/a/b` [item 657].
+        Const::Asset(k) if prelude.kind_of_asset_type(ty) == Some("tag") => {
+            format!("@{}", patina_sema::items::tag_source_key(k))
+        }
         Const::Asset(k) => format!("@{k}"),
         Const::Float(bits) => {
             let x = f64::from_bits(*bits);

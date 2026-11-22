@@ -841,13 +841,13 @@ pub struct Note {
     assert!(o.pir("Reader.use").contains(patina_ir::DATA_OFFER));
 }
 
-/// A tag in a data file (item 657's report key, Q11): written as Patina names it,
-/// `ns:tag/a/b`, the value code compares with `@ns:tag/a/b`. The schema declares
-/// the field a `String`, which the engine keeps as written: its tag registry keys
-/// the tag `ns:a.b`, which the field is not. The compiler checks it names a tag;
-/// the host's spelling is not one (P0615).
+/// A tag in a data file (item 657's report key, Q11): written by its key, as the
+/// engine knows it (`ns:a.b`), its only identity (owner, 2026-11-22). The schema
+/// declares the field `Key("manifold:tag")`, which the engine checks at load; the
+/// compiler checks it names a tag the catalog has. Source's spelling,
+/// `ns:tag/a/b`, is not a data file's: P0615, with the key as its fix.
 #[test]
-fn a_tag_in_data_is_written_as_patina_names_it_and_declared_as_a_string() {
+fn a_tag_in_data_is_written_by_its_engine_key() {
     const TAGGED: &str = "pub data Marker in \"markers/\"
 
 pub struct Marker {
@@ -855,13 +855,8 @@ pub struct Marker {
     key: Tag
 }
 ";
-    let Some(o) = build_types(
-        TAGGED,
-        &[(
-            "markers/door.ron",
-            "Marker(id: \"game:door\", key: \"base:tag/opens_doors\")\n",
-        )],
-    ) else {
+    let marker = |key: &str| format!("Marker(id: \"game:door\", key: \"{key}\")\n");
+    let Some(o) = build_types(TAGGED, &[("markers/door.ron", &marker("base:opens_doors"))]) else {
         return;
     };
     o.clean();
@@ -871,21 +866,32 @@ pub struct Marker {
         .iter()
         .find(|(p, _)| p == "data/declarations/data_kinds.ron")
         .expect("the schema is written");
-    assert!(schema.contains("(name: \"key\", ty: String),"), "{schema}");
-    assert!(!schema.contains("manifold:tag"), "{schema}");
-    // The host's spelling of the same tag names none.
+    assert!(
+        schema.contains("(name: \"key\", ty: Key(\"manifold:tag\")),"),
+        "{schema}"
+    );
+    // Source's spelling of it.
     let Some(o) = build_types(
         TAGGED,
-        &[(
-            "markers/door.ron",
-            "Marker(id: \"game:door\", key: \"base:opens_doors\")\n",
-        )],
+        &[("markers/door.ron", &marker("base:tag/opens_doors"))],
     ) else {
         return;
     };
     let e = o.only();
     assert_eq!(
         (e.code, e.message.as_str()),
-        ("P0615", "there is no tag `base:opens_doors`")
+        (
+            "P0615",
+            "a data file names a tag by its key, `base:opens_doors`, not `base:tag/opens_doors`"
+        )
+    );
+    // A tag the catalog lacks, named as data names it.
+    let Some(o) = build_types(TAGGED, &[("markers/door.ron", &marker("base:opens_gates"))]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.message.as_str()),
+        ("P0615", "there is no tag `base:opens_gates`")
     );
 }

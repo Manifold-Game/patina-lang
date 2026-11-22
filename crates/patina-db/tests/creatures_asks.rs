@@ -225,7 +225,7 @@ fn a_tag_is_remembered_as_its_id_and_recalled_as_its_key() {
     let linked = bird(&backend, MARKED);
     let mut run = Run::new(&linked, tag_host(true));
     let (kp, kl) = put_text(&mut run, 6 << 20, "game:mark");
-    let (tp, tl) = put_text(&mut run, (6 << 20) + 64, "game:tag/shiny");
+    let (tp, tl) = put_text(&mut run, (6 << 20) + 64, "game:shiny");
     run.call(
         "patina.host.brain.remember.tag",
         &[
@@ -240,7 +240,8 @@ fn a_tag_is_remembered_as_its_id_and_recalled_as_its_key() {
         ],
     )
     .unwrap();
-    // The host's spelling is looked up, and its id remembered: `Tag(7)`.
+    // A tag's value is its key (`@game:tag/shiny` is `game:shiny`, item 657): looked
+    // up as it is, and its id remembered: `Tag(7)`.
     let asked = run.m.host.asked("manifold:entity/entity#asset-id")[0].clone();
     let key = run
         .m
@@ -257,7 +258,7 @@ fn a_tag_is_remembered_as_its_id_and_recalled_as_its_key() {
         .unwrap()
         .to_vec();
     assert_eq!(value, [4, 7]);
-    // Recalled: id 7 is the key a script spells `game:tag/shiny`.
+    // Recalled: id 7 is the tag's key, a script's `@game:tag/shiny`.
     let got = run
         .call(
             "patina.host.brain.recall.tag",
@@ -271,7 +272,7 @@ fn a_tag_is_remembered_as_its_id_and_recalled_as_its_key() {
         .read(got[1].i32() as u32, got[2].i32() as u32)
         .unwrap()
         .to_vec();
-    assert_eq!(String::from_utf8(text).unwrap(), "game:tag/shiny");
+    assert_eq!(String::from_utf8(text).unwrap(), "game:shiny");
 }
 
 #[test]
@@ -281,7 +282,7 @@ fn a_tag_this_world_lacks_fails_the_run_at_remember() {
     let linked = bird(&backend, MARKED);
     let mut run = Run::new(&linked, tag_host(false));
     let (kp, kl) = put_text(&mut run, 6 << 20, "game:mark");
-    let (tp, tl) = put_text(&mut run, (6 << 20) + 64, "game:tag/shiny");
+    let (tp, tl) = put_text(&mut run, (6 << 20) + 64, "game:shiny");
     let r = run.call(
         "patina.host.brain.remember.tag",
         &[

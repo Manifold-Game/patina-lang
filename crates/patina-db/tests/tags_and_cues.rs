@@ -510,3 +510,60 @@ fn a_cue_not_kept_still_plays() {
     let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(errors.is_empty(), "{errors:#?}");
 }
+
+// ---- a saved tag (item 657) --------------------------------------------------------
+
+/// A tag kept in a setting: saved by the engine as its registry's ref, by its key.
+const KEEPER: &str = "component Keeper {
+    let mark = @game:tag/keys/brass
+    var matched = 0
+
+    on use(other) {
+        if mark == @game:tag/keys/brass { matched += 1 }
+    }
+}
+";
+
+/// A tag's value is its engine key (`@game:tag/keys/brass` is `game:keys.brass`), its
+/// only identity (owner, 2026-11-22). The engine saves a tag (a setting, an item's
+/// field, a creature's memory) by its key, and gives that key back: it equals the
+/// literal, and the declared default is the key.
+#[test]
+fn a_saved_tag_reads_back_as_the_literal_it_was() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(built(&backend, KEEPER));
+    let decls = declared(&backend, &linked);
+    let default_data = items(at(&decls, "server"))
+        .iter()
+        .flat_map(|m| items(at(m, "components")))
+        .find(|c| text(at(c, "local_id")) == "keeper--settings")
+        .and_then(|c| match c.field("default_data") {
+            Some(patina_host::Value::Option(Some(d))) => Some(text(d).to_string()),
+            _ => None,
+        });
+    assert_eq!(
+        default_data.as_deref(),
+        Some(r#"(mark: "game:keys.brass")"#)
+    );
+    let mut h = Scripted::new();
+    h.parts
+        .insert((4, part("keeper")), Bytes::default().int(0).done());
+    // The entity's own setting: dense id 3, the tag `game:keys.brass`.
+    h.parts.insert(
+        (4, part("keeper--settings")),
+        Bytes::default().uint(3).done(),
+    );
+    h.on("manifold:entity/entity#asset-key", |cx, args| {
+        assert_eq!(args[2].i32(), 3);
+        let rp = args[3].i32() as u32;
+        cx.u8(rp, 0);
+        cx.list_at(rp + 4, 1, 4, b"game:keys.brass");
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Keeper", "use", (4, 40), (5, 50)).unwrap();
+    assert_eq!(
+        run.host().parts[&(4, part("keeper"))],
+        Bytes::default().int(1).done()
+    );
+}

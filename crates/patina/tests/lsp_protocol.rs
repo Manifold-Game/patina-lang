@@ -853,6 +853,13 @@ fn a_data_file_being_typed_completes_fields_structs_and_keys() {
         !got.contains(&"frostcraft:ice_golem".to_string()),
         "{got:?}"
     );
+    // A tag's key: as the engine knows it, which is what data names it by (item 657).
+    let text = original.replacen(seeds, r#"Report(key: "ga"#, 1);
+    c.change(&quests, &text);
+    let at = c.pos(&quests, r#"key: "ga"#, 0, 8);
+    let got = labels(&c.completion(&quests, at));
+    assert!(got.contains(&"game:visits".to_string()), "{got:?}");
+    assert!(!got.iter().any(|g| g.contains(":tag/")), "{got:?}");
     assert_eq!(c.stop(), 0);
 }
 
