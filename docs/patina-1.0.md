@@ -140,6 +140,11 @@ delegation") aren't in the 91.
   title and a text setting are `text` shown as written (next item).
 - [ ] A data file's text (a quest's title) and a text setting keyed for translation, which
   needs the data files' words in the link step (screens-text-1's follow-up).
+  data-text-keys built the compiler's half: the catalog holds the data files' words (a
+  dependent's chapter of a pack's kind is the dependent's), the schema's defaults and
+  the archetypes' text, keys start with the mod id, and the reading code takes the
+  engine's message behind its features `data_words` and `component_words`. Waits on
+  the engine keying words in data as their writer's (data-text-keys E1, E2).
 - [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9): UTC date
   and time for every reader until text is formatted per reader (C11); a setting is `Moment?`.
 - [x] Optional component vars of any type, not only tasks and enums (dec:245-256).

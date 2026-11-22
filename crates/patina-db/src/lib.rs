@@ -1146,9 +1146,11 @@ impl Db {
                 }
             }
         }
-        diagnostics.extend(
-            patina_sema::data::check(&prelude, &self.assets, &self.data, &namespace).diagnostics,
-        );
+        let data_check = patina_sema::data::check(&prelude, &self.assets, &self.data, &namespace);
+        diagnostics.extend(data_check.diagnostics);
+        // The words its data files write for `text` fields: the mod's catalog's
+        // [data-text-keys].
+        let data_texts = data_check.texts;
         // The types every file sees, positions aside: what a file's items read.
         let types_shape = {
             let mut sides = Sides::default();
@@ -1436,6 +1438,7 @@ impl Db {
                         &part,
                         &prelude,
                         &self.backend.resolved.asset_registries,
+                        patina_manifold::decls::component_words(&self.backend.bundle),
                     );
                     let kinds = patina_manifold::package::kinds_text(&schema);
                     part_kinds.insert(
@@ -2184,7 +2187,7 @@ impl Db {
         }
         // Text for each reader: a text value is the engine's message, its key and
         // arguments, translated on the reader's machine [C11; screens-text-1].
-        names.text = self.backend.text_form(prelude.key_ns(mod_id));
+        names.text = self.backend.text_form(mod_id);
         // Code that waits for an event: a race that resolves drops the events its
         // calls paused on [I4c]. Without one, every body is as it was.
         names.event_waits = bodies.iter().any(|(_, _, body, _)| {
@@ -2377,6 +2380,8 @@ impl Db {
                 .collect(),
             realm_listed: patina_sema::data::realm_listed(&self.data),
             memory_types: self.assets.memory_types(),
+            data_texts: &data_texts,
+            data: &self.data,
         };
         match self.backend.link(&input) {
             Ok(mut linked) => {

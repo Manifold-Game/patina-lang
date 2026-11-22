@@ -487,7 +487,11 @@ impl Glue<'_> {
             )?;
         }
         // A text setting is its words, as data may write them: shown as written,
-        // a message once read [C11; screens-text-1].
+        // a message once read [C11; screens-text-1]. On an engine that keys the
+        // words data writes, it is the engine's message, its default the literal's
+        // [data-text-keys E2].
+        let setting_words = crate::decls::component_words(self.bundle);
+        let setting_text = if setting_words { text.as_ref() } else { None };
         for (i, s) in fr.component.settings.iter().enumerate() {
             Self::store_start(
                 &mut b,
@@ -496,7 +500,7 @@ impl Glue<'_> {
                 fr.layout.setting(i).offset,
                 s.ty,
                 &s.init,
-                None,
+                setting_text,
             )?;
         }
         let entity = b.load(MemTy::I64, l(ctx), lay.entity());
@@ -544,7 +548,7 @@ impl Glue<'_> {
             b.store(MemTy::I32, l(ctx), at + 4, l(ptr));
             b.store(MemTy::I32, l(ctx), at + 8, l(len));
         }
-        if text.is_some() {
+        if text.is_some() && !setting_words {
             for (i, s) in fr.component.settings.iter().enumerate() {
                 if s.ty != patina_sema::Ty::Text {
                     continue;

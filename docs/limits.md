@@ -646,16 +646,41 @@ Limits are for each mod, each tick:
 ## Text for each reader
 
 - **The catalog is the build's.** `locales/en/patina-text.ftl` is written at each build,
-  one message for each text literal the scripts write and each text var's starting
-  words. A key is the mod's, `<mod>.text.t` and eight hex digits of a hash of the words,
-  so a message moves to a new key when its words change, and its translations with
-  it. `mod.toml`'s `default_locale` isn't read: the catalog is `en`'s.
+  one message for each text the mod writes, with where its words are written:
+  - each text literal of the scripts, and each text var's and setting's starting words;
+  - each `text` value of the mod's data files: its own kinds' and a dependency's kind's
+    it writes (a game's chapter of base's kind is the game's), all the way down, trait
+    values among them;
+  - the defaults of `text` fields in its `data_kinds.ron`;
+  - the text its archetype files (an entry or a patch) write for its components'
+    settings and vars, its own and a dependency's.
+
+  A key is the mod's, `<mod id>.text.t` and eight hex digits of a hash of the words, so
+  a message moves to a new key when its words change, and its translations with it.
+  The same words in a script and in data are one message. A key starts with the mod's
+  **id**, also for a mod keyed in a namespace (`base-quests`, not `base`): the id names
+  the catalog the engine reads. `mod.toml`'s `default_locale` isn't read: the catalog is
+  `en`'s.
 - **A translation** is a file of the same keys in `locales/<language>/`, or a
   translation pack. Where it has no key, a player reads the mod's own words.
+- **Words in data are keyed by the engine as it loads them,** as their writer's (the mod
+  whose file holds them), when that mod's catalog has their key. This compiler is built
+  for that behind the engine's features, which the engine doesn't have yet
+  (data-text-keys E1, E2):
+  - with `data_words`, a `text` field is `Words` in the schema, and code reads the
+    engine's message as it is, at any depth;
+  - with `component_words`, a text setting is the engine's message, as a text var is
+    (a list of bytes with the role `Text`, so a screen shows it translated), starting at
+    its words' message.
 - **Shown as written in every language:**
-  - a text setting's words (data may write them);
-  - the `text` fields of the mod's data files, a quest's title among them. Data words
-    shown by key, once the build collects them, are a follow-up;
+  - on an engine without those features (today's): a text setting's words, and the
+    `text` fields of data files, a quest's title among them. A trait value's `text`
+    field, and one two records below the entry's or deeper, holds the words
+    themselves, not a message;
+  - words no build gathered: a data-kind patch's (`*.update.ron`, not read by this
+    compiler), a block definition's `settings`, and the files of a mod with no Patina
+    build;
+  - words typed in the inspector while the game runs;
   - a `string` put into text.
 - **A text var** is kept as the engine's message (a list of bytes to the engine, with the
   role `Text`). The kind changed with this compiler, so a part with a text var takes a
@@ -740,7 +765,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   each of the trait's functions under the struct's offer id (the engine's
   `calls.call-struct`): a free call with no entity, its bytes the struct as data
   encodes it, then the arguments. A `text` field of such a struct reads its words as
-  written, as a trait value's does. The dependency's code calling them, a trait value
+  written, as a trait value's does, until the engine keys words in data
+  (`data_words`; see Text for each reader). The dependency's code calling them, a trait value
   that is a dependent's struct, waits on the engine (E19: it writes such a struct in the
   library's data with no length, so the library can't step past it).
 - A data record's trait value written in a `string` is its struct's name

@@ -452,6 +452,20 @@ pub struct DataEntry {
 pub struct DataCheck {
     pub diagnostics: Vec<Diagnostic>,
     pub entries: Vec<DataEntry>,
+    /// Every `text` value the files write, all the way down, trait values among
+    /// them: words for players, which the build keys by their words in the mod's
+    /// catalog, as the engine keys them at load as their writer's [data-text-keys].
+    pub texts: Vec<DataText>,
+}
+
+/// Words a data file writes for a `text` field, and where.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataText {
+    pub words: String,
+    /// The file, as the mod names it (`data/quests/harvest.ron`).
+    pub file: String,
+    /// The line the words are written on, from 1.
+    pub line: u32,
 }
 
 /// The components the mod's data lists for a realm's scope, by key
@@ -549,6 +563,8 @@ struct Cx<'a> {
     diags: Vec<Diagnostic>,
     recs: Vec<Rec>,
     refs: Vec<RefUse>,
+    /// The words of each `text` value read, and where [data-text-keys].
+    texts: Vec<(String, TextRange)>,
     /// How many records the value being read is inside.
     depth: usize,
 }
@@ -665,6 +681,7 @@ pub fn check(
                 diags: Vec::new(),
                 recs: Vec::new(),
                 refs: Vec::new(),
+                texts: Vec::new(),
                 depth: 0,
             };
             if let Some(key) = cx.root(&node, root) {
@@ -703,11 +720,26 @@ pub fn check(
             out.diagnostics
                 .extend(cx.diags.into_iter().map(|d| d.in_file(&file)));
             refs.extend(cx.refs);
+            out.texts
+                .extend(cx.texts.into_iter().map(|(words, at)| DataText {
+                    words,
+                    file: file.clone(),
+                    line: line_of(text, at.start),
+                }));
         }
     }
     resolve_refs(&ids, &aliases, &refs, &mut out.diagnostics);
     circles(&refs, &ids, &mut out.diagnostics);
     out
+}
+
+/// The line, from 1, that byte `at` of `text` is on.
+fn line_of(text: &str, at: u32) -> u32 {
+    let at = (at as usize).min(text.len());
+    1 + text.as_bytes()[..at]
+        .iter()
+        .filter(|b| **b == b'\n')
+        .count() as u32
 }
 
 fn lower_words(name: &str) -> String {
@@ -954,6 +986,11 @@ impl Cx<'_> {
             }
             Ty::Str | Ty::Text => match &v.value {
                 Value::Str(s) => {
+                    // Words for players: the catalog's, keyed by their words. An
+                    // empty one is no message [data-text-keys].
+                    if ty == Ty::Text && target.is_none() && !s.is_empty() {
+                        self.texts.push((s.clone(), v.range));
+                    }
                     if let Some(t) = target {
                         self.refs.push(RefUse {
                             file: self.file.clone(),

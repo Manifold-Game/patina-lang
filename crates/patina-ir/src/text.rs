@@ -271,6 +271,10 @@ pub fn key_of(prefix: &str, h: u32) -> String {
 }
 
 /// The hash of words read from data: the hash of their template ([`Template::words`]).
+///
+/// The engine keys words written in data by the same rule, as their writer's
+/// (`<writer mod id>.text.t<8 hex>`, data-text-keys E1 and E2), so it is fixed: the
+/// 32-bit FNV-1a of the words' UTF-8 bytes, written as eight lowercase hex digits.
 pub fn hash_words(words: &str) -> u32 {
     hash_bytes(words.as_bytes())
 }
@@ -525,6 +529,24 @@ mod tests {
         assert_ne!(t.hash(), hash_words("{count} petals {left}"));
         assert_eq!(t.fluent(), "{ $count } petals {\"{\"}left{\"}\"}");
         assert_eq!(t.names(), ["count"]);
+    }
+
+    /// The rule the engine keys data's words by (data-text-keys): FNV-1a's own test
+    /// vectors, and the key of words under a writer's id.
+    #[test]
+    fn the_key_of_words_is_their_fnv1a_under_the_writer() {
+        assert_eq!(hash_words(""), 0x811c_9dc5);
+        assert_eq!(hash_words("a"), 0xe40c_292c);
+        assert_eq!(hash_words("foobar"), 0xbf9c_f968);
+        assert_eq!(
+            key_of("orchard-game.text", hash_words("a")),
+            "orchard-game.text.te40c292c"
+        );
+        // Words in a script and the same words in data are one message.
+        assert_eq!(
+            Template::words("The First Harvest").key("game.text"),
+            key_of("game.text", hash_words("The First Harvest"))
+        );
     }
 
     #[test]
