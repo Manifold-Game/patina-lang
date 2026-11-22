@@ -680,15 +680,18 @@ known (base-lib-4's report). The ladder still builds 2 of its 12 example folders
   the component). Not yet: a game's own task or reward kind running in base's code (E19:
   the engine writes a dependent's struct in the library's data with no length), claiming
   in an e2e, the questbook's screen (no `.ui.ron`; K8) and titles as `text` (K9).
-- [ ] `Freezable` and the base vocabulary of traits (X2). base-lib-1 `c299fc4` (batch H):
+- [x] `Freezable` and the base vocabulary of traits (X2). base-lib-1 `c299fc4` (batch H):
   `Freezable` in `base-logic` (base `68b9c86`, the owner's L5), shared by two mods in the
   freeze e2e. ladder-on-base: the stand-ins are gone. `patina-nova`, `patina-belt` and
   `patina-beltworks` build on base-logic's, the base-standins copy is gone, and the
   ladder's 09 builds frostcraft and beltworks against base-logic. The example's
   `base__freezable.pta`, base-logic's trait as it shows it, is still checked as a mod of its
-  own. base-lib-3: `Burnable` and `Powered` in base-logic (L5), **provisional**:
-  no decision gives their functions (spec 3.10), so theirs are base-lib-3's guess, unused
-  by any example, to be decided before base publishes them.
+  own. base-lib-3: `Burnable` and `Powered` in base-logic (L5). Their functions, which no
+  decision gave (spec 3.10), are settled **PROVISIONAL** at base-logic 0.2.0 (perf-opt-1,
+  batch V, base `d08cd14`): Freezable's shape, `ignite(duration: time) acts`,
+  `is_burning()`, `extinguished`; `power(on: bool) acts`, `is_powered()`,
+  `power_changed(on)`; putting a fire out is `Wet`'s, a power level a trait of its own. The
+  owner confirms before base publishes (owner queue).
 - [ ] `Hinge` and `Zone` (dec:123). base-lib-2 (`97b5d0d`): `Hinge`, with its gizmo, in
   base-logic, used by a game in `base_logic` on E7 (batch I). base-lib-4: `Zone` in
   base-logic (`holds(player)`), which a game reaches through a setting typed by it (`let
