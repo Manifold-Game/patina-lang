@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# patina-desktop-run <patina-lang-worktree> <slot> "<cmd>": run a compiler session's heavy,
+# UNTIMED build or test on the Windows desktop (i7-13700K, 24 threads, 64 GB).
+#
+#   - power-check --desktop before queueing and again once the lease is granted;
+#   - the DESKTOP lease (`lease run desktop --no-bellows`), as pc-run.sh takes it;
+#   - the worktree's COMMITTED HEAD when the run is queued (commit first; a WIP commit is fine;
+#     later commits don't change a queued run; the engine commit is fixed then too) pushed over ssh, never
+#     to GitHub, to the bare repo C:\Users\OWNER\cc-patina\patina.git as refs/laptop/<name>, and
+#     checked out detached and forced in C:\Users\OWNER\cc-patina\<name> (<name> = the worktree's
+#     folder name; untracked files are cleaned, target and node_modules kept);
+#   - the engine: the commit at HEAD of the checkout the worktree's `engine` link names (else
+#     $PATINA_MANIFOLD_ENGINE), pushed to the desktop's manifold repo as refs/patina-desktop/<name>
+#     and checked out detached in C:\Users\OWNER\cc-patina\<name>.engine; the checkout's `engine`
+#     is a junction to it (what tools/link-engine.ps1 makes) and PATINA_MANIFOLD_ENGINE names it;
+#   - <cmd> runs in cmd.exe at the checkout's root: chain with &&, no bash syntax. Output streams
+#     back; the exit code is propagated. `patina-desktop-run <wt> <slot> bash '<line>'` runs <line>
+#     in Git Bash instead (single quotes only inside <line>; no git commands in it);
+#   - environment there: CARGO_TARGET_DIR=C:\Users\OWNER\cc-patina\target\<slot> (one slot per
+#     parallel job; same slot = shared incremental cache), Bellows' daemonless local cache
+#     (RUSTC_WRAPPER=bellows.exe, the desktop's one store; `bellows run --` is rewritten to
+#     `bellows local --`), the toolchain's rust-lld, MANIFOLD_HOME=C:\Users\OWNER\cc-patina\home\<name>
+#     (emptied at the start of every run), MANIFOLD_MUTE=1, MANIFOLD_AUDIO=off;
+#   - the toolchain: the compiler's workspace has no rust-toolchain file, so on the laptop it builds
+#     with `rustup default` (1.96.1). C:\Users\OWNER\cc-patina\rust-toolchain.toml pins the same one
+#     for every checkout under it (rewritten every run from the laptop's `rustup default`, or
+#     PATINA_DESKTOP_TOOLCHAIN); e2e/manifold and the engine keep their own rust-toolchain.toml.
+#     A toolchain the desktop lacks fails the run: nothing is installed there;
+#   - one run per laptop worktree at a time (flock; a second waits, saying so);
+#   - the job runs inside pc-run's Windows job object (C:\Users\OWNER\pc-run-job.ps1): an early end
+#     (lease revoked, ^C, ssh lost) terminates exactly its processes, at once or by the next run;
+#   - PC_RUN_CORES=auto|all|ecores as pc-run: while flagship.exe runs in the owner's session the job
+#     is confined to the E-cores at BelowNormal (and CARGO_BUILD_JOBS=8);
+#   - disk: below 100 GB free on C: it evicts this tool's idle target slots (least recently used
+#     first); below 30 GB it refuses to start. Once a day: `bellows gc --local` to 150 GiB and slots
+#     unused for 3+ days deleted (logged to ~/patina-logs/desktop-run/slots/cleanup.log).
+#
+# Knobs: LEASE_EST (default 30m), LEASE_PRIO (default 0; short runs 10), PC_RUN_LABEL,
+#   LEASE_MODE=enforce|off (off: deliberate, loud and recorded as unleased),
+#   PATINA_DESKTOP_REV=<rev> (a commit of the worktree's repo instead of HEAD: e.g. a job's base,
+#     for the Windows-only-failure check), PATINA_DESKTOP_ENGINE_REV=<rev> (an engine commit
+#     instead of the engine link's HEAD).
+#   `patina-desktop-run --reap` terminates the desktop jobs of runs that ended abnormally.
+#
+# What stays on the laptop: every timing or cost run (taskset -c 0-3; never compare times across
+# machines), anything with Chromium, jco or Node's browser tests, the release gates
+# (e2e/manifold/release-gates.sh), patina-verify. State: ~/patina-logs/desktop-run/.
+# Usage note: ~/Documents/manifold/.scratch/patina-review-2026-11-11/specs/devx-patina-desktop.md
+set -euo pipefail
+
+# GIT_SSH_COMMAND for pushes to the desktop (cmd shell): cmd doesn't understand git's
+# single-quoted repo path, so rewrite it to double quotes (as pc-run's pc-ssh.sh).
+if [ "${1:-}" = --git-ssh ]; then
+  shift
+  args=("$@"); last=$(( ${#args[@]} - 1 ))
+  args[$last]="${args[$last]//\'/\"}"
+  exec ssh -o BatchMode=yes "${args[@]}"
+fi
+
+self=$(realpath "$0")
+state="$HOME/patina-logs/desktop-run"
+runs="$state/runs"; locks="$state/locks"; slots="$state/slots"
+mkdir -p "$runs" "$locks" "$slots"
+JOB='C:\Users\OWNER\pc-run-job.ps1'
+B='C:\Users\OWNER'
+P="$B\\cc-patina"
+ENGINE_REPO='C:/Users/OWNER/Documents/manifold'
+
+# Terminate the desktop jobs of runs that ended abnormally (records whose laptop pid is gone).
+reap() {
+  local f job pid dead=() kills=
+  for f in "$runs"/*.run; do
+    [ -e "$f" ] || continue
+    read -r job pid < "$f" || true
+    [[ "$job" =~ ^pc-run-patina-[A-Za-z0-9._-]+$ ]] || { rm -f "$f"; continue; }
+    if [ "${pid:-0}" = 0 ] || ! kill -0 "$pid" 2>/dev/null; then
+      dead+=("$f")
+      kills+="${kills:+ & }powershell -NoProfile -ExecutionPolicy Bypass -File $JOB -Name $job -Kill"
+    fi
+  done
+  [ ${#dead[@]} -gt 0 ] || return 0
+  local out
+  if out=$(timeout 120 ssh -n -o BatchMode=yes desktop "$kills" 2>&1); then
+    printf '%s %s\n' "$(date -u +%FT%TZ)" "$(printf '%s' "$out" | tr -d '\r' | tr '\n' ';')" >> "$runs/reap.log"
+    rm -f "${dead[@]}"
+  else
+    echo "$(date -u +%FT%TZ) reap failed (records kept): $out" >> "$runs/reap.log"
+  fi
+}
+if [ "${1:-}" = --reap ]; then reap; exit; fi
+
+die() { echo "patina-desktop-run: $*" >&2; exit 2; }
+[ $# -ge 3 ] || die "usage: patina-desktop-run <patina-lang-worktree> <slot> \"<cmd>\" (or: bash '<line>')"
+wt=$(realpath "$1"); slot=$2; shift 2
+name=$(basename "$wt")
+[[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || die "worktree folder name '$name': letters, digits, . _ - only"
+[[ "$slot" =~ ^[A-Za-z0-9._-]+$ ]] || die "slot '$slot': letters, digits, . _ - only"
+[ -f "$wt/crates/patina/Cargo.toml" ] || die "$wt is not a patina-lang checkout"
+cores=${PC_RUN_CORES:-auto}
+case $cores in
+  auto | all | ecores) ;;
+  *) die "PC_RUN_CORES=$cores: expected auto (the default), all or ecores" ;;
+esac
+lease_mode=${LEASE_MODE:-enforce}
+case $lease_mode in
+  enforce | off) ;;
+  *) die "LEASE_MODE=$lease_mode: expected enforce (the default) or off" ;;
+esac
+label=${PC_RUN_LABEL:-"$name/$slot: $*"}
+
+# The commits: the worktree's (HEAD unless PATINA_DESKTOP_REV), and the engine's.
+sha=$(git -C "$wt" rev-parse --verify "${PATINA_DESKTOP_REV:-HEAD}^{commit}") ||
+  die "no commit ${PATINA_DESKTOP_REV:-HEAD} in $wt"
+if [ -e "$wt/engine" ]; then
+  engine_wt=$(realpath "$wt/engine")
+elif [ -n "${PATINA_MANIFOLD_ENGINE:-}" ]; then
+  engine_wt=$(realpath "$PATINA_MANIFOLD_ENGINE")
+else
+  die "$wt has no engine link (and PATINA_MANIFOLD_ENGINE is unset): link one at engine/"
+fi
+esha=$(git -C "$engine_wt" rev-parse --verify "${PATINA_DESKTOP_ENGINE_REV:-HEAD}^{commit}") ||
+  die "no commit ${PATINA_DESKTOP_ENGINE_REV:-HEAD} in the engine checkout $engine_wt"
+tc=${PATINA_DESKTOP_TOOLCHAIN:-$(rustup default 2>/dev/null | awk '{print $1}')}
+tc=${tc%-x86_64-unknown-linux-gnu}
+[[ "$tc" =~ ^[A-Za-z0-9._-]+$ ]] || die "can't tell the laptop's default toolchain ('$tc'); set PATINA_DESKTOP_TOOLCHAIN"
+
+# PATINA_DESKTOP_LEASED marks the re-exec below, whose parent is the `lease` client itself.
+parent_is_lease() { [ "$(basename "$(readlink "/proc/$PPID/exe" 2>/dev/null)")" = lease ]; }
+if [ -n "${PATINA_DESKTOP_LEASED:-}" ] && ! parent_is_lease; then
+  echo "patina-desktop-run: ignoring PATINA_DESKTOP_LEASED (only its own re-exec under \`lease run\` sets it)" >&2
+  unset PATINA_DESKTOP_LEASED
+fi
+if [ -z "${PATINA_DESKTOP_LEASED:-}" ]; then
+  # Fail fast, before queueing: an unreachable or throttled desktop.
+  ~/.local/bin/power-check --desktop --quiet || exit 1
+  if [ -z "${PATINA_DESKTOP_REV:-}" ] && [ -n "$(git -C "$wt" status --porcelain --untracked-files=no)" ]; then
+    echo "patina-desktop-run: note: $wt has uncommitted changes; the desktop runs its HEAD ${sha:0:9} without them" >&2
+  fi
+  if [ -z "${PATINA_DESKTOP_ENGINE_REV:-}" ] && [ -n "$(git -C "$engine_wt" status --porcelain --untracked-files=no)" ]; then
+    echo "patina-desktop-run: note: the engine checkout $engine_wt has uncommitted changes; the desktop uses its HEAD ${esha:0:10} without them" >&2
+  fi
+  if [ "$lease_mode" = off ]; then
+    lease unleased desktop --label "${label:0:80}" --reason "LEASE_MODE=off (patina-desktop-run)" ||
+      echo "patina-desktop-run: WARNING: running UNLEASED on desktop (LEASE_MODE=off); \`lease\` could not record it" >&2
+  else
+    command -v lease >/dev/null ||
+      { echo "patina-desktop-run: \`lease\` is not on PATH, so the desktop lease cannot be taken; not running" >&2; exit 75; }
+    # --no-bellows: the laptop side only pushes and ssh-es; the desktop caches with its own `bellows local`.
+    # The commits and toolchain are fixed now, at queue time: a session that commits again while
+    # this run waits still gets the result for the commit it asked about.
+    PATINA_DESKTOP_REV=$sha PATINA_DESKTOP_ENGINE_REV=$esha PATINA_DESKTOP_TOOLCHAIN=$tc \
+      PATINA_DESKTOP_LEASED=1 exec lease run desktop --no-bellows --est "${LEASE_EST:-30m}" --prio "${LEASE_PRIO:-0}" \
+      --label "${label:0:80}" -- "$self" "$wt" "$slot" "$@"
+  fi
+else
+  # Granted: the owner's rule is checked again, for a throttle that set in while the job queued.
+  ~/.local/bin/power-check --desktop --quiet || exit 1
+fi
+
+# One run at a time per laptop worktree: they share its desktop checkouts. The kernel's lock,
+# released however its holder exits; the run's ssh inherits it.
+exec 9>>"$locks/$name.lock"
+if ! flock -n 9; then
+  echo "patina-desktop-run: waiting for the other run from worktree $name ($(cat "$locks/$name.holder" 2>/dev/null || echo unknown holder))" >&2
+  flock 9
+fi
+printf 'pid %s, slot %s, since %s\n' "$$" "$slot" "$(date -u +%FT%TZ)" > "$locks/$name.holder"
+reap || true
+job="pc-run-patina-$slot-$$-$(date +%s)"
+record="$runs/$job.run"
+touch "$slots/$slot"
+
+# Disk pressure: below min_gb free, evict this tool's least recently used idle slots; below
+# floor_gb even then, refuse to start (rather than run out mid-build).
+free_gb() {
+  ssh -n -o BatchMode=yes desktop "powershell -NoProfile -Command \"[math]::Floor((Get-PSDrive C).Free/1GB)\"" 2>/dev/null |
+    tr -d '\r' | grep -E '^[0-9]+$' | tail -1
+}
+desktop_slots() { ssh -n -o BatchMode=yes desktop "if exist $P\\target dir /b /ad $P\\target" 2>/dev/null | tr -d '\r'; }
+held_slots() {
+  local f job pid n held=" $slot "
+  for f in "$runs"/*.run; do
+    [ -e "$f" ] || continue
+    read -r job pid < "$f" || true
+    if [ "${pid:-0}" != 0 ] && kill -0 "$pid" 2>/dev/null; then n=${job#pc-run-patina-}; held+="${n%-*-*} "; fi
+  done
+  printf '%s' "$held"
+}
+free=$(free_gb || true)
+if [[ "${free:-}" =~ ^[0-9]+$ ]] && [ "$free" -lt "${PC_RUN_DISK_MIN_GB:-100}" ]; then
+  held=$(held_slots)
+  for s in $(desktop_slots | while read -r s; do [ -n "$s" ] && printf '%s %s\n' "$(stat -c %Y "$slots/$s" 2>/dev/null || echo 0)" "$s"; done | sort -n | awk '{print $2}'); do
+    [ "$free" -ge "${PC_RUN_DISK_MIN_GB:-100}" ] && break
+    [[ "$held" == *" $s "* ]] && continue
+    before=$free
+    if ssh -n -o BatchMode=yes desktop "rmdir /s /q $P\\target\\$s" >/dev/null 2>&1; then
+      rm -f "$slots/$s"; free=$(free_gb || echo "$before")
+      echo "$(date -u +%FT%TZ) evicted desktop slot $s for disk pressure ($before -> $free GB free)" | tee -a "$slots/cleanup.log" >&2
+    fi
+  done
+  if [ "$free" -lt "${PC_RUN_DISK_FLOOR_GB:-30}" ]; then
+    echo "patina-desktop-run: desktop disk low: $free GB free on C: even after evicting this tool's idle slots; free space on the desktop by hand" >&2
+    exit 1
+  fi
+fi
+
+# Get both commits onto the desktop (over ssh; never GitHub).
+ssh -n -o BatchMode=yes desktop "(if not exist $P\\patina.git\\HEAD git init -q --bare $P\\patina.git)"
+GIT_SSH_COMMAND="$self --git-ssh" git -C "$wt" push -q -f --receive-pack="git receive-pack" \
+  "desktop:C:/Users/OWNER/cc-patina/patina.git" "$sha:refs/laptop/$name"
+GIT_SSH_COMMAND="$self --git-ssh" git -C "$engine_wt" push -q -f --receive-pack="git receive-pack" \
+  "desktop:$ENGINE_REPO" "$esha:refs/patina-desktop/$name"
+W="$P\\$name"; E="$P\\$name.engine"
+checkout() { # <repo> <folder> <sha>
+  echo "(if not exist $2\\.git (git -C $1 worktree add -q -f --detach $2 $3) else (git -C $2 checkout -q -f --detach $3 && git -C $2 clean -qfd -e target -e node_modules))"
+}
+ssh -n -o BatchMode=yes desktop "$(checkout "$ENGINE_REPO" "$E" "$esha") && $(checkout "$P\\patina.git" "$W" "$sha") && (rmdir $W\\engine 2>nul & mklink /J $W\\engine $E >nul) && ((echo [toolchain]& echo channel = \"$tc\")> $P\\rust-toolchain.toml) && (rustup toolchain list | findstr /b /c:$tc- >nul || (echo patina-desktop-run: the desktop has no $tc toolchain; install it there by hand or set PATINA_DESKTOP_TOOLCHAIN 1>&2 && exit 3))"
+
+if [ "${1:-}" = bash ]; then
+  shift
+  line="$*"
+  cmd="\"C:\\Program Files\\Git\\bin\\bash.exe\" -c \"${line//\"/\\\"}\""
+else
+  cmd="$*"
+fi
+cmd="${cmd//bellows run --/bellows local --}"
+# Once a day: the desktop's Bellows store to 150 GiB (owner budget; a failed gc never fails the
+# command), and this tool's slots unused for 3+ days deleted (a slot with no stamp starts its clock now).
+stamp="$state/.bellows-gc-stamp"
+if [ -z "$(find "$stamp" -mmin -1440 2>/dev/null)" ]; then
+  touch "$stamp"
+  cmd="(bellows gc --local --max-mb 153600 >nul 2>&1 || cd .) && $cmd"
+  for s in $(desktop_slots); do
+    [ "$s" = "$slot" ] && continue
+    [ -e "$slots/$s" ] || { touch "$slots/$s"; continue; }
+    [ -n "$(find "$slots/$s" -mmin -4320)" ] && continue
+    if ssh -n -o BatchMode=yes desktop "rmdir /s /q $P\\target\\$s"; then
+      echo "$(date -u +%FT%TZ) deleted desktop slot $s (unused 3+ days)" >> "$slots/cleanup.log"
+      rm -f "$slots/$s"
+    fi
+  done
+fi
+# The owner playing (flagship.exe in a session other than this ssh session's 0): fewer jobs.
+jobs=
+if [ "$cores" = ecores ] || { [ "$cores" = auto ] &&
+     ssh -n -o BatchMode=yes desktop 'tasklist /FI "IMAGENAME eq flagship.exe" /FI "SESSION ne 0" /NH' 2>/dev/null |
+       grep -qi '^flagship.exe'; }; then
+  echo "patina-desktop-run: E-cores only at BelowNormal ($([ "$cores" = ecores ] && echo PC_RUN_CORES=ecores || echo 'flagship.exe is running on the desktop')); CARGO_BUILD_JOBS=8" >&2
+  jobs="set CARGO_BUILD_JOBS=8&& "
+fi
+# Link with the toolchain's own rust-lld (as pc-run; owner-approved for the engine).
+lld="for /f \"delims=\" %r in ('rustc --print sysroot') do @set CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=%r\\lib\\rustlib\\x86_64-pc-windows-msvc\\bin\\rust-lld.exe"
+H="$P\\home\\$name"
+on_signal() {
+  kill "${sshpid:-}" 2>/dev/null || true
+  echo "$job 0" > "$record"
+  setsid -f "$self" --reap >/dev/null 2>&1 < /dev/null
+  exit 143
+}
+trap on_signal INT TERM HUP
+echo "patina-desktop-run: $name at ${sha:0:9}, engine ${esha:0:10}, toolchain $tc, slot $slot (desktop $W)" >&2
+# The record lets a later run (or --reap) terminate this job if this script dies without cleaning up.
+echo "$job $$" > "$record"
+# The command line travels on stdin, so pc-run-job.ps1 hands it to cmd.exe exactly as sshd would.
+printf '%s' "cd /d $W && ${jobs}set CARGO_TARGET_DIR=$P\\target\\$slot&& set CARGO_TERM_COLOR=never&& set RUSTC_WRAPPER=$B\\.cargo\\bin\\bellows.exe&& set BELLOWS_LOCAL_ONLY=1&& set BELLOWS_STATE_DIR=$B\\AppData\\Local\\Bellows&& set PATINA_MANIFOLD_ENGINE=$E&& set MANIFOLD_HOME=$H&& set MANIFOLD_MUTE=1&& set MANIFOLD_AUDIO=off&& (rmdir /s /q $H 2>nul & mkdir $H) && ($lld) && $cmd" |
+  ssh -o BatchMode=yes desktop "powershell -NoProfile -ExecutionPolicy Bypass -File $JOB -Name $job -Cores $cores" &
+sshpid=$!
+code=0
+wait "$sshpid" || code=$?
+if [ "$code" = 255 ]; then
+  echo "$job 0" > "$record"   # ssh itself failed: the job may still be running
+  reap || true
+else
+  rm -f "$record"
+fi
+exit "$code"

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# orch-wait [secs]: block until one of my own ("orch:") lease jobs is released, at most secs
+# (default 300). Event-driven (tail -F on the lease log), not a poll. Prints what woke it.
+# Session turn-ends are read with list_sessions after each wake.
+secs=${1:-300}
+L=/home/logan/.local/state/bellows-lease/log.jsonl
+timeout "$secs" bash -c 2>/dev/null '
+  tail -n0 -F "$1" 2>/dev/null | grep --line-buffered -m1 "\"release\".*\"orch:" | python3 -c "import sys,json
+for l in sys.stdin:
+    e=json.loads(l); print(\"release\", e.get(\"machine\"), e.get(\"label\"), e.get(\"detail\")); break"
+' _ "$L"
+rc=$?; [ $rc = 124 ] && echo "quiet for ${secs}s"; date +%H:%M:%S

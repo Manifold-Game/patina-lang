@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# orch-heads: each lane's head and its newest "done:" commit not yet in the slice / main.
+R=/home/logan/Documents/manifold
+echo "slice $(git -C $R rev-parse --short claude/patina-slice)  main(patina) $(git -C /home/logan/Documents/patina-lang rev-parse --short origin/main)"
+for w in $R/.worktrees/lane-*; do
+  [ -d $w ] || continue
+  b=$(git -C $w rev-parse --abbrev-ref HEAD); h=$(git -C $w rev-parse --short HEAD)
+  ahead=$(git -C $w rev-list --count claude/patina-slice..HEAD 2>/dev/null)
+  done_c=$(git -C $w log --format='%h %s' claude/patina-slice..HEAD 2>/dev/null | grep -m1 ' done: ' )
+  echo "$(basename $w) $b $h +$ahead ${done_c:+DONE→ $done_c}"
+done
+for w in /home/logan/Documents/patina-lang-*; do
+  [ -d $w/.git ] || [ -f $w/.git ] || continue
+  b=$(git -C $w rev-parse --abbrev-ref HEAD); h=$(git -C $w rev-parse --short HEAD)
+  ahead=$(git -C $w rev-list --count origin/main..HEAD 2>/dev/null)
+  done_c=$(git -C $w log --format='%h %s' origin/main..HEAD 2>/dev/null | grep -m1 ' done: ')
+  echo "$(basename $w) $b $h +$ahead ${done_c:+DONE→ $done_c}"
+done
+E=/home/logan/Documents/manifold-enki-r16; echo "enki $(git -C $E rev-parse --short HEAD) slice-copy $(git -C /home/logan/Documents/manifold-enki-slice rev-parse --short HEAD)"

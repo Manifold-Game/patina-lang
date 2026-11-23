@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# orch-sessions: one line per lease holder and queue, for the orchestrator's wake check.
+lease status 2>&1 | sed 's/^/  /'

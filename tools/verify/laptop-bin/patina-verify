@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# patina-verify <ref> [quick|full]: check out <ref> of ~/Documents/patina-lang (detached) and
+# run the compiler's verification against the engine linked at engine/.
+#   quick: fmt, the suite, the ladder, the build.
+#   full:  quick + the engine end-to-end suite + the release load/cost gates.
+# Run it under `lease run laptop` (alone: the gates are timed).
+#
+# Speed (2026-11-18, the owner asked for the five changes):
+#  - The e2e suite runs at the e2e workspace's `test-fast` profile when it has one
+#    (release codegen with debug assertions and overflow checks on; the engine's own
+#    note measured unoptimised tests 5-10x slower). Older refs without it run at dev.
+#  - Load and cost tests are `#[ignore]`d in the e2e suite (they only gate at release)
+#    and run once here, at release, pinned to the Zen 5 cores, by the repo's own
+#    `e2e/manifold/release-gates.sh` (the list lives with the tests).
+#  - This is the one full run of a rung: sessions don't repeat it.
+set -u
+# The owner's rule (2026-11-18): never run on a throttled machine. power-check runs
+# here, after the lease is granted, so a lock that set in while the job queued is caught.
+~/.local/bin/power-check || { echo "patina-verify: refused, the machine is throttled (see above)"; exit 3; }
+ref="${1:-lane/main}"; mode="${2:-full}"
+cd ~/Documents/patina-lang || exit 2
+# The e2e build rewrites e2e/manifold/Cargo.lock against the linked engine (a generated file); a
+# leftover rewrite from the last verify blocked batch C's checkout (2026-11-19). Reset it first.
+git checkout -q -- e2e/manifold/Cargo.lock 2>/dev/null
+git checkout -q --detach "$ref" || exit 2
+export CARGO_BUILD_JOBS=12 BELLOWS_MAX_MB=381000 MANIFOLD_MUTE=1
+export PATINA_MANIFOLD_ENGINE="$HOME/Documents/manifold/.worktrees/patina-slice"
+t0=$(date +%s); lap() { echo "   ($(( ($(date +%s) - t0) / 60 )) min so far)"; }
+echo "== head $(git rev-parse --short HEAD) engine $(git -C engine rev-parse --short HEAD) $(date +%H:%M)"
+echo "== fmt"; cargo fmt --all --check && echo FMT_OK; lap
+# Stop at the first compile error (2026-11-21: batch P's verify ran every step and all 20 gates on a
+# tree that didn't build, a semantic merge conflict). Nothing after this means anything if it fails.
+echo "== check"; cargo check -q --workspace --all-targets 2>&1 | grep -E '^error' | head -20; rc=${PIPESTATUS[0]}
+echo "check exit=$rc"; [ "$rc" -eq 0 ] || { echo "patina-verify: stopped, the workspace doesn't build"; exit 1; }; lap
+echo "== suite"; cargo test --workspace --no-fail-fast -- --test-threads=12 2>&1 | grep -E '^test result|FAILED|failed|panicked|^error'; lap
+echo "== ladder"; cargo run -q -p patina-corpus -- --ladder --check 2>&1 | tail -8; lap
+echo "== build"; cargo build -q -p patina 2>&1 | tail -5; echo "build exit=$?"; lap
+# clippy was missing until 2026-11-19: batch A reached main with three warnings-as-errors.
+echo "== clippy"; cargo clippy -q --workspace --all-targets -- -D warnings 2>&1 | grep -E '^(error|warning)' | head -20; echo "clippy exit=${PIPESTATUS[0]}"; lap
+if [ "$mode" = full ]; then
+  cd e2e/manifold
+  export MANIFOLD_HOME="$(mktemp -d)"
+  profile=()
+  if grep -q '^\[profile.test-fast\]' Cargo.toml; then profile=(--profile test-fast); fi
+  echo "== e2e ${profile[*]:-dev} $(date +%H:%M)"
+  # Through patina-e2e (2026-11-19, devx-features section 6): the checkout at one fixed path with the
+  # engine as a real directory and its packages non-incremental, so the engine this builds is the
+  # one every compiler worktree's e2e run hits (a worktree that builds the engine: 253-275 s; one
+  # that hits it: 72 s). The release gates below stay outside it: only this run builds them.
+  # 2026-11-20 01:30 it broke rung 16's brushes_load (E0053 on BrushHost's methods): Enki's `enki`
+  # is cdylib+rlib, so its rlib (deps/libenki.rlib, no hash) was one file shared with plain builds
+  # of this checkout, and a build that found its own enki fresh linked the other's. patina-e2e v2
+  # builds in its own target dir (e2e/manifold/target/patina-e2e) and binds enki like engine:
+  # brushes and brushes_load built from two compiler worktrees (1bf422c 25 s, bdad0e4 18 s, every
+  # engine and Enki package but enki itself hit), a plain build between them changed nothing, and
+  # brushes passed (devx-features 6.3). On by default again; PATINA_VERIFY_E2E_WRAPPER=0 turns it off.
+  if [ "${PATINA_VERIFY_E2E_WRAPPER:-1}" = 1 ]; then wrap=(~/.local/bin/patina-e2e ~/Documents/patina-lang); else wrap=(); fi
+  e2e_out=$(mktemp -p "$HOME/patina-logs" e2e-out.XXXX)
+  "${wrap[@]}" bellows run -- cargo test -j 12 "${profile[@]}" --no-fail-fast -- --test-threads=6 2>&1 | tee "$e2e_out" | grep -E '^test result|FAILED|failed|panicked|^error|could not compile|bellows|patina-e2e'
+  echo "e2e exit=${PIPESTATUS[0]} $(date +%H:%M)"; lap
+  # The gates build the same e2e crates: if the e2e doesn't compile, they can only fail.
+  if grep -q 'could not compile' "$e2e_out"; then rm -f "$e2e_out"; echo "patina-verify: stopped, the e2e doesn't build (no gates run)"; exit 1; fi
+  rm -f "$e2e_out"
+  if [ -x release-gates.sh ]; then
+    # Rung 15's browser gates read the browser bundle built from the linked engine; it is
+    # cached until the engine's HEAD moves, so this is quick when nothing changed.
+    if [ -x ../browser/build-bundle.sh ]; then
+      echo "== browser bundle $(date +%H:%M)"
+      ../browser/build-bundle.sh 2>&1 | tail -3; echo "bundle exit=${PIPESTATUS[0]}"; lap
+    fi
+    echo "== release gates (pinned) $(date +%H:%M)"
+    ./release-gates.sh; echo "gates exit=$?"; lap
+  else
+    echo "== release gates: none in this ref (no e2e/manifold/release-gates.sh)"
+  fi
+fi
+echo DONE

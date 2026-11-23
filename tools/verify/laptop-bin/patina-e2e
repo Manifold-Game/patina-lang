@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# patina-e2e <compiler-checkout> <cmd...>: run <cmd> (e.g. `cargo test --profile test-fast ...`)
+# in <checkout>/e2e/manifold so that every compiler worktree shares the compile cache of what the
+# checkout links in: the engine (`engine/`), Enki (`enki/`, rung 16) and anything else linked at
+# its top level. It writes nothing into the checkout but build output, under
+# e2e/manifold/target/patina-e2e/, and deletes nothing.
+#
+# Measured (devx-features, 2026-11-19/20; numbers in
+# ~/Documents/manifold/.scratch/patina-review-2026-11-11/specs/devx-features.md, section 6.3):
+#  1. The path. Cargo hashes a path dependency outside the workspace root by its full path
+#     (`SourceId::stable_hash`), and the e2e workspace reaches the engine through
+#     `<checkout>/engine/crates/...` (Enki through `<checkout>/enki/...`). So each compiler worktree
+#     gave every engine crate its own `-C metadata`, and Bellows never matched one worktree's engine
+#     against another's. Here the checkout appears at one fixed path ($PATINA_E2E_ROOT, default
+#     ~/.patina-e2e) in a private mount namespace: every worktree builds the same identities, and
+#     concurrent runs from different worktrees each see their own checkout there. No root: an
+#     unprivileged user namespace maps root for the mounts, a nested one maps the caller's uid back.
+#  2. The links. The fixed root is a tmpfs scaffold of bind mounts in which every top-level
+#     symlink to a directory (engine, enki) is its target bound as a real directory. Through a
+#     symlink, Bellows refused inputs read via it ("symlinked compiler input is not cacheable",
+#     rebuilt every time), and manifold-wasm-abi's build script canonicalized its WIT path, so a
+#     fresh run and a restored run differed and manifold-mod-macros (and 29 crates above it)
+#     rebuilt in the next worktree.
+#  3. Incremental sessions. Bellows stores an incremental compile only when the unit's session
+#     started empty; a recompile reusing an older session stays in its checkout ("KEPT LOCAL"),
+#     so after the engine moved its crates were never stored. The scaffold's own
+#     .cargo/config.toml (in the tmpfs, never the checkout) builds every package of the linked
+#     checkouts non-incrementally: always stored, and the same identity for every run made through
+#     this helper (cargo puts the incremental flag into -C metadata, so every e2e run must use it
+#     to share). The compiler's crates and the tests stay incremental (the edit loop).
+#  4. Its own target dir (2026-11-20, rung 16's brushes_load). These builds are a second family of
+#     identities beside a plain `cargo test` in the same checkout, and Enki's `enki` crate is
+#     cdylib+rlib, so cargo names its rlib without a hash (deps/libenki.rlib): one file for both
+#     families. A plain build overwrote it, the next build here found its own enki fresh and
+#     linked the other family's rlib (E0053/E0308: two enki-brush-api and two engines). So this
+#     helper builds in e2e/manifold/target/patina-e2e (the scaffold config's build.target-dir;
+#     CARGO_TARGET_DIR still wins if the caller sets it). The tests' own nested builds
+#     (target/rung16/) name their target dirs explicitly and are one family either way.
+#
+# Measured on the laptop at engine 42525c6d6d (cargo test -j 12 --profile test-fast --no-run, fresh
+# targets): a compiler worktree that compiles the engine takes 253-275 s; the next worktree through
+# this helper hit all 93 engine units and took 72 s. Before, every worktree compiled them (about
+# 1,600 s of compile time each) and four of them on every build. Tests run inside the namespace as
+# usual (counter, door, publish checked).
+#
+# Every e2e build that should share must go through this helper: a plain build in a checkout has
+# that checkout's own engine identities (and incremental engine crates).
+set -euo pipefail
+src=$(realpath "${1:?usage: patina-e2e <compiler-checkout> <cmd...>}"); shift
+[ $# -gt 0 ] || { echo "patina-e2e: no command" >&2; exit 2; }
+manifest=$src/e2e/manifold/Cargo.toml
+[ -f "$manifest" ] || { echo "patina-e2e: $manifest not found" >&2; exit 2; }
+root=${PATINA_E2E_ROOT:-$HOME/.patina-e2e}
+mkdir -p "$root"
+target=$root/e2e/manifold/target/patina-e2e
+
+# The linked checkouts: every top-level symlink to a directory (engine, enki).
+links=()
+for e in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+  [ -L "$e" ] && [ -d "$e" ] && links+=("${e##*/}")
+done
+[ ${#links[@]} -gt 0 ] || echo "patina-e2e: $src links no checkout (no engine/ symlink?)" >&2
+
+# Their packages: every package the e2e workspace reaches through them (manifold-*, framescope,
+# cargo-mod, the patched hecs and parry3d, enki-*).
+pkgs=$(cargo metadata --offline --format-version 1 --manifest-path "$manifest" 2>/dev/null |
+  python3 -c '
+import json, sys
+src, links = sys.argv[1], sys.argv[2:]
+pre = tuple(f"{src}/{l}/" for l in links)
+print("\n".join(sorted({p["name"] for p in json.load(sys.stdin)["packages"]
+                        if pre and p["manifest_path"].startswith(pre)})))
+' "$src" "${links[@]}") || pkgs=
+profiles=dev
+grep -q '^\[profile\.test-fast\]' "$manifest" && profiles="dev test-fast"
+cfg="# Written by patina-e2e into its namespace's tmpfs root: its own target dir, and the linked"
+cfg+=$'\n'"# checkouts' packages non-incremental."
+cfg+=$'\n'"[build]"$'\n'"target-dir = \"$target\""
+for p in $pkgs; do
+  for prof in $profiles; do cfg+=$'\n'"[profile.$prof.package.\"$p\"]"$'\n'"incremental = false"; done
+done
+envtarget=
+if [ -z "$pkgs" ]; then
+  echo "patina-e2e: could not list the linked packages (cargo metadata failed); they stay incremental" >&2
+fi
+if [ -e "$src/.cargo" ]; then
+  echo "patina-e2e: $src/.cargo exists, so the linked packages stay incremental (not stored after an engine move); target dir via CARGO_TARGET_DIR" >&2
+  cfg=
+  envtarget=$target
+fi
+
+uid=$(id -u); gid=$(id -g)
+exec unshare --user --map-root-user --mount bash -c '
+  set -e
+  src=$1 root=$2 uid=$3 gid=$4 cfg=$5 envtarget=$6; shift 6
+  mount -t tmpfs -o mode=755 patina-e2e "$root"
+  for e in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    n=${e##*/}
+    if [ -L "$e" ] && [ -d "$e" ]; then mkdir "$root/$n"; mount --bind "$(realpath "$e")" "$root/$n"
+    elif [ -L "$e" ]; then cp -P "$e" "$root/$n"
+    elif [ -d "$e" ]; then mkdir "$root/$n"; mount --bind "$e" "$root/$n"
+    else : > "$root/$n"; mount --bind "$e" "$root/$n"; fi
+  done
+  if [ -n "$cfg" ]; then mkdir "$root/.cargo"; printf "%s\n" "$cfg" > "$root/.cargo/config.toml"; fi
+  if [ -n "$envtarget" ] && [ -z "${CARGO_TARGET_DIR:-}" ]; then export CARGO_TARGET_DIR=$envtarget; fi
+  cd "$root/e2e/manifold"
+  exec unshare --user --map-user="$uid" --map-group="$gid" "$@"' \
+  patina-e2e "$src" "$root" "$uid" "$gid" "$cfg" "$envtarget" "$@"

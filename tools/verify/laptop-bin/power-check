@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# power-check: refuse to start a build, test or timing run on a throttled laptop.
+# Owner's rule (2026-11-18): every queued run checks that power is working first.
+#
+# Fails (exit 1) unless all of these hold:
+#   - on AC power;
+#   - the firmware platform profile is `performance`;
+#   - a 1.5 s busy loop pinned to each Zen 5 core (CPUs 0-3) reaches >= 3.0 GHz.
+#     (Max is 5.16 GHz. The known fault on this chip: after an s2idle resume the EC
+#     locks every core at ~600 MHz until a reboot or an EC reset.)
+# Usage: power-check [--quiet]. Prints one OK line, or what is wrong and what to do.
+set -u
+quiet=${1:-}
+if [ "$quiet" = --desktop ] || [ "${2:-}" = --desktop ]; then
+  # The desktop (i7-13700K, Windows): its power plan, and a 2.5 s busy loop pinned to logical
+  # CPU 0 (a P-core) must reach >= 3.0 GHz (base 3.4). Reached over `ssh desktop`.
+  [ "${2:-}" = --desktop ] || quiet=${2:-}
+  ps='$s=[regex]::Match((powercfg /getactivescheme),"\((.+)\)").Groups[1].Value;
+$j=Start-Job {$p=[Diagnostics.Process]::GetCurrentProcess();$p.ProcessorAffinity=[IntPtr]1;$e=(Get-Date).AddSeconds(3);while((Get-Date) -lt $e){}};
+Start-Sleep -Milliseconds 1500;
+$c=(Get-Counter "\Processor Information(0,0)\% Processor Performance","\Processor Information(0,0)\Processor Frequency" -SampleInterval 1 -MaxSamples 1).CounterSamples;
+$perf=($c|?{$_.Path -like "*performance"}).CookedValue;$base=($c|?{$_.Path -like "*frequency"}).CookedValue;
+Wait-Job $j|Out-Null;Remove-Job $j;
+$up=[int]((Get-Date)-(Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalHours;
+$free=[int]((Get-PSDrive C).Free/1GB);
+"scheme=$s mhz=$([int]($base*$perf/100)) uptime_h=$up c_free_gb=$free"'
+  enc=$(printf '%s' "$ps" | iconv -t UTF-16LE | base64 -w0)
+  out=$(timeout 30 ssh -n -o BatchMode=yes -o ConnectTimeout=8 desktop "powershell -NoProfile -EncodedCommand $enc" 2>/dev/null | tr -d '\r' | grep '^scheme=')
+  if [ -z "$out" ]; then
+    echo "power-check FAILED: can't reach the desktop over ssh (after a reboot the agent has lost the key: run \`ssh desktop\` once and type the passphrase)" >&2
+    exit 1
+  fi
+  mhz=$(sed -n 's/.*mhz=\([0-9]*\).*/\1/p' <<<"$out"); scheme=$(sed -n 's/^scheme=\(.*\) mhz=.*/\1/p' <<<"$out")
+  if [ "${mhz:-0}" -lt 3000 ] || [ "$scheme" = "Power saver" ]; then
+    echo "power-check FAILED (desktop): $out" >&2
+    echo "  - a P-core reaches only ${mhz:-?} MHz under load, or the plan is Power saver. Do not queue desktop runs until this passes." >&2
+    exit 1
+  fi
+  [ "$quiet" = --quiet ] || echo "power-check OK (desktop): $out"
+  exit 0
+fi
+fail=0; why=()
+
+ac=$(cat /sys/class/power_supply/AC/online 2>/dev/null || echo "?")
+[ "$ac" = 1 ] || { fail=1; why+=("not on AC power (AC online=$ac)"); }
+
+prof=$(cat /sys/firmware/acpi/platform_profile 2>/dev/null || echo "?")
+[ "$prof" = performance ] || { fail=1; why+=("platform profile is '$prof', not performance (powerprofilesctl set performance)"); }
+
+min_mhz=99999; report=""
+for c in 0 1 2 3; do
+  taskset -c "$c" timeout 1.5 bash -c 'while :; do :; done' &
+  spin=$!
+  sleep 1
+  khz=$(cat /sys/devices/system/cpu/cpu$c/cpufreq/scaling_cur_freq 2>/dev/null || echo 0)
+  wait "$spin" 2>/dev/null
+  mhz=$((khz / 1000)); report+="cpu$c ${mhz} MHz  "
+  [ "$mhz" -lt "$min_mhz" ] && min_mhz=$mhz
+done
+if [ "$min_mhz" -lt 3000 ]; then
+  fail=1
+  why+=("Zen 5 cores reach only ${min_mhz} MHz under load (want >= 3000; max 5157). Likely the post-sleep EC lock: reboot, or shut down, unplug, hold power 15 s (EC reset)")
+fi
+
+if [ "$fail" = 0 ]; then
+  [ "$quiet" = --quiet ] || echo "power-check OK: AC, profile $prof, $report"
+  exit 0
+fi
+echo "power-check FAILED: $report" >&2
+for w in "${why[@]}"; do echo "  - $w" >&2; done
+echo "  Do not queue builds, tests or timing runs until this passes." >&2
+exit 1

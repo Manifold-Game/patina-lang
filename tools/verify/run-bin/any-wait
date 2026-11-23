@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# any-wait [secs] [label-regex]: block until a lease job matching label-regex (default: any) is released,
+# at most secs (default 1800). Event-driven (tail -F on the lease log), not a poll.
+secs=${1:-1800}; pat=${2:-.}
+L=/home/logan/.local/state/bellows-lease/log.jsonl
+timeout "$secs" bash -c 2>/dev/null '
+  tail -n0 -F "$1" 2>/dev/null | grep --line-buffered "\"release\"" | grep --line-buffered -m1 -E "$2" | python3 -c "import sys,json
+for l in sys.stdin:
+    e=json.loads(l); print(\"release\", e.get(\"machine\"), e.get(\"label\"), e.get(\"detail\")); break"
+' _ "$L" "$pat"
+rc=$?; [ $rc = 124 ] && echo "quiet for ${secs}s"; date +%H:%M:%S
