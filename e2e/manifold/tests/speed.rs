@@ -27,7 +27,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
+use patina::driver::EditorCheck;
 use patina_bench_kernels::KERNELS;
+use patina_manifold::decls;
+use patina_sema::ComponentSig;
 use support::{Session, repo};
 
 const PATINA: &str = "patina-bench";
@@ -90,29 +93,19 @@ fn archetype(pack: &Path, name: &str, parts: &[String]) {
     );
 }
 
-/// A Patina component's parts, at their declared values: those the build's shape
-/// ledger (`.patina/shapes.txt` in the mod folder) lists for it. A component has a
-/// `--public` part only with a `sync var`, a `--settings` part only with a setting.
-fn patina_parts(mod_dir: &Path, component: &str) -> Vec<String> {
-    let ledger = std::fs::read_to_string(mod_dir.join(".patina/shapes.txt"))
-        .expect("the build wrote its shape ledger");
-    let parts: Vec<String> = ledger
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| l.split_whitespace().next())
-        .filter(|part| {
-            *part == component
-                || part
-                    .strip_prefix(component)
-                    .is_some_and(|r| r.starts_with("--"))
-        })
-        .map(|part| format!("\"{PATINA}:{part}\": ()"))
-        .collect();
-    assert!(
-        !parts.is_empty(),
-        "the Patina bench mod has a `{component}`"
-    );
-    parts
+/// A Patina component's parts, at their declared values: those the compiler gives
+/// it (`patina_manifold::decls::parts`), from the mod's own components as the
+/// front-end check knows them. A component has a `--public` part only with a
+/// `sync var`, a `--settings` part only with a setting.
+fn patina_parts(components: &[ComponentSig], component: &str) -> Vec<String> {
+    let c = components
+        .iter()
+        .find(|c| c.foreign.is_none() && c.is_component() && decls::snake(&c.name) == component)
+        .unwrap_or_else(|| panic!("the Patina bench mod has a `{component}`"));
+    decls::parts(c)
+        .iter()
+        .map(|part| format!("\"{}\": ()", part.key(PATINA)))
+        .collect()
 }
 
 fn rig() -> Rig {
@@ -125,11 +118,21 @@ fn rig() -> Rig {
         "the Patina bench mod: {} bytes, built in {:?}",
         built.size, built.took
     );
+    // The parts the compiler gives each component. The shape ledger
+    // (`.patina/shapes.txt`) is a release's to write (D09), not a build's.
+    let components = session
+        .driver
+        .check_for_editor(EditorCheck::Front)
+        .expect("the Patina bench mod checks")
+        .analysis
+        .expect("a front-end check keeps its analysis")
+        .components
+        .clone();
     let rust = rust_guest();
     let pack = tmp.path().join(PACK);
     support::player_pack(&pack, PACK, &[], true);
     for k in KERNEL_COMPONENTS.iter().chain(&["idle", "scout"]) {
-        archetype(&pack, &format!("p-{k}"), &patina_parts(&dir, k));
+        archetype(&pack, &format!("p-{k}"), &patina_parts(&components, k));
         let fields = match *k {
             "idle" => "runs: 0",
             "scout" => "seen: 0, closest: 0.0",
@@ -143,16 +146,16 @@ fn rig() -> Rig {
     }
     // The diagnostics (bench/patina/scripts/diag.pta), and `maps` with 16 buckets.
     for d in ["ints_by_adding", "maps_no_map", "structs_flat"] {
-        archetype(&pack, &format!("p-{d}"), &patina_parts(&dir, d));
+        archetype(&pack, &format!("p-{d}"), &patina_parts(&components, d));
     }
-    let mut maps16 = patina_parts(&dir, "maps");
+    let mut maps16 = patina_parts(&components, "maps");
     for p in &mut maps16 {
         if p.contains("--settings") {
             *p = format!("\"{PATINA}:maps--settings\": (n: 100000, buckets: 16)");
         }
     }
     archetype(&pack, "p-maps16", &maps16);
-    let mut marker = patina_parts(&dir, "marker");
+    let mut marker = patina_parts(&components, "marker");
     marker.push(format!("\"{RUST}:marker\": (kind: 0)"));
     archetype(&pack, "marker", &marker);
     let booted = ModTest::at(&dir)
