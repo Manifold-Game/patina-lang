@@ -914,7 +914,8 @@ impl<'a> Glue<'a> {
                 | Lowering::WorldPlayers
                 | Lowering::PathFollow
                 | Lowering::PathProgress
-                | Lowering::EntityPath => {
+                | Lowering::EntityPath
+                | Lowering::PathPoints => {
                     used.fail = true;
                     self.world_fn(m, &self.resolved.lowerings[&binding])?
                 }
@@ -1475,7 +1476,8 @@ impl<'a> Glue<'a> {
                         | Lowering::WorldPlayers
                         | Lowering::PathFollow
                         | Lowering::PathProgress
-                        | Lowering::EntityPath => {
+                        | Lowering::EntityPath
+                        | Lowering::PathPoints => {
                             needed.insert(binding);
                             out.push(call(crate::world::name_of(lowering), args, results));
                         }

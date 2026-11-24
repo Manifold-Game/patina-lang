@@ -203,7 +203,7 @@ Limits are for each mod, each tick:
   under `[permissions] uses` in the mod's `mod.toml`; without it the run fails at the
   spawn and says so, and the build says so first (P0445).
 
-## Paths (`thing.path`)
+## Paths (`thing.path`, `path.points`)
 
 - **A path is a placed thing a setting points at, or an entity that carries one.**
   `let road: Path` is a path a creator placed. `thing.path` is an `Entity` as a
@@ -222,11 +222,30 @@ Limits are for each mod, each tick:
   despawned since it was asked.
 - It reads the one entity and searches nothing. An entity that is a path spends one of
   the 16,384 things a mod may read in a tick; one that is none spends nothing.
-- **Where a path goes isn't read.** There is no `path.points`: the engine keeps
-  `manifold-nav:path` to itself (no mod may read the component, and no function of
-  the mod interface gives a path's points), so a script can't ask for a path's corners,
-  nor set or change them: they come from the prefab's data or the editor. Nor is
-  whether a path is closed read. Waits for the engine.
+- **Where a path goes is read: `path.points`.** For a `Path` (a setting's, or
+  `thing.path`'s once it is unwrapped), `path.points` is a `[Vec3]`: the path's
+  corners as places in the world, in order. Each is a point of the path's data plus
+  where the path's entity is, so a path that was moved gives the moved places. A game
+  that keeps things off its road reads the corners here, with no second copy of them
+  in its script. Server code only: client code is refused it (P0854).
+  - Every `path.points` asks the engine again and makes a new list (a path has at
+    most 256 points). Keep the list (`let corners = road.points`) when a handler
+    uses it more than once. It spends none of the tick's 16,384 things read.
+  - A path that was never picked fails the run ("the path isn't set: pick its placed
+    thing in the viewport"). So does one the engine says is no path, in its words
+    ("reading where a path goes: the engine refused it (other): not-a-path"): the
+    entity is gone, or its path has fewer than two points (one `follow` would refuse
+    too). `thing.path` says only that the entity carries a path, so a path of one
+    point is a `Path` whose `points` fail the run.
+  - It needs an engine that publishes `Brain.path_points`. Against one that doesn't,
+    a mod that asks for a path's points isn't built ("this engine gives a mod no way
+    to a path's points"), and a mod that asks for none builds as before.
+- **Still not read or set.** Whether a path is closed isn't read: the engine gives
+  the points alone, so a script can't tell a loop from a line. The points aren't set
+  or changed from code, and no path is built from code: they come from the prefab's
+  data or the editor (the engine keeps `manifold-nav:path` itself out of a mod's
+  reach, and `world.spawn` gives a prefab's path as its data wrote it). Waits for the
+  engine.
 
 ## Damage, healing and effects
 

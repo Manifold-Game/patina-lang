@@ -223,6 +223,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Block.type_of` | `world.block_at(p)`, `block_as`, a block event's value [B6]. |
 | `Brain.carried`, `take_carried`, `put_down` | `entity.Carrier.held`, `carrier.take()`, `carrier.drop_here()` [H6]. |
 | `Brain.follow_path`, `path_progress` | `entity.PathFollower.follow(path)`, `.progress` [H6]. |
+| `Brain.path_points` | `path.points`: a `Path`'s corners as places in the world, in order [tier 1]. A mod that asks for them isn't built against an engine that publishes no `Brain.path_points`. |
 | `Brain.raise_event` | `emit` of an event a creature's brain names (`Event([Script("spooked")])`) [H6; creatures-1]. |
 | `Client.add_shake`, `play_fx`, `request`, `stop_cue` | `camera.shake(…)`, `entity.play_particles(@fx, at:)` and `requests.send(Component.request, …)` in client code [P6, A7; items-screens-1]; `cue.stop()` of the `Cue` client code's `play_cue` and `play_particles` give, kept in a client component's var [P6; owner 2026-11-21; tags-and-cues]. |
 | `Client.draw_frame` | A client component's `on frame` drawing [P6]. |

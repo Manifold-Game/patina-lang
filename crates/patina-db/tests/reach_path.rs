@@ -1,4 +1,4 @@
-//! Tier 1: `thing.path`, an entity as a path.
+//! Tier 1: `thing.path`, an entity as a path, and `path.points`, where it goes.
 //!
 //! A `Path` was only ever a placed thing a setting points at. `thing.path` gives an
 //! `Entity` as a `Path?`, so a path a game made itself (`world.spawn(@game:trace, at:
@@ -13,7 +13,13 @@
 //! - it is a `Path?`, not a `Path`, it can be kept in a `var`, and client code is
 //!   refused it.
 //!
-//! Not here: `path.points`. The engine gives a mod no way to a path's points.
+//! `path.points` gives a `Path`'s corners as places in the world, in order:
+//!
+//! - it asks the engine's `brain.path-points` by the path's lasting id, and the
+//!   `dvec3`s it answers are the list's `Vec3`s, in the engine's order;
+//! - the engine's refusal (`other("not-a-path")`) fails the run in its words;
+//! - an engine whose `host.json` has no `Brain.path_points` builds no mod that asks
+//!   for a path's points, and every mod that doesn't as before.
 
 mod review_backend_support;
 
@@ -220,4 +226,179 @@ fn client_code_is_refused_it() {
     let said = errors(&backend, src);
     assert_eq!(said.len(), 1, "{said:#?}");
     assert_eq!(said[0].0, "P0854", "{said:#?}");
+}
+
+// ---- `path.points` ----------------------------------------------------------------
+
+/// Reads the corners of the path `by` is. Each float holds one axis of every corner,
+/// earlier corners in the higher digits, so the order they came in shows.
+const SURVEYOR_SRC: &str = "component Surveyor {
+    sync var corners = 0
+    sync var xs = 0.0
+    sync var ys = 0.0
+    sync var zs = 0.0
+    on use(by: Entity) {
+        if let road = by.path {
+            for corner in road.points {
+                corners += 1
+                xs = xs * 100.0 + corner.x / 1m
+                ys = ys * 100.0 + corner.y / 1m
+                zs = zs * 100.0 + corner.z / 1m
+            }
+        }
+    }
+}
+";
+
+/// The trace's corners as the engine gives them: places in the world.
+const CORNERS: [[f64; 3]; 3] = [[10.0, 64.0, -4.0], [18.0, 64.0, -4.0], [18.0, 65.0, 2.5]];
+
+/// What the compiled code asked `brain.path-points`: the path.
+type Pointed = Rc<RefCell<Vec<u64>>>;
+
+/// [`host`] for the surveyor, whose `brain.path-points` answers [`CORNERS`] (as
+/// `result<list<dvec3>, brain-error>`: the tag, then the list at 4), or refuses
+/// with `other(refusal)`.
+fn points_host(decls: &patina_host::Value, refusal: Option<&'static str>) -> (Scripted, Pointed) {
+    let (mut h, _, _) = host(decls, true);
+    let pointed: Pointed = Rc::default();
+    let into = Rc::clone(&pointed);
+    h.on("manifold:entity/brain#path-points", move |cx, args| {
+        into.borrow_mut().push(args[0].i64() as u64);
+        let rp = args[1].i32() as u32;
+        match refusal {
+            // `other(string)` is `brain-error`'s fourth case; its words follow.
+            Some(code) => {
+                let words = cx.alloc(code.as_bytes());
+                cx.u8(rp, 1);
+                cx.u8(rp + 4, 3);
+                cx.u32(rp + 8, words);
+                cx.u32(rp + 12, code.len() as u32);
+            }
+            None => {
+                let mut bytes = Vec::new();
+                for v in CORNERS.iter().flatten() {
+                    bytes.extend_from_slice(&v.to_le_bytes());
+                }
+                cx.list_at(rp, 0, 4, &bytes);
+                cx.u32(rp + 8, CORNERS.len() as u32);
+            }
+        }
+        Ok(vec![])
+    });
+    (h, pointed)
+}
+
+/// A path's points are the engine's, in its order: asked once by the path's lasting
+/// id (the one the engine named for the entity), and each `dvec3` is a `Vec3`.
+#[test]
+fn a_paths_points_come_back_in_order_as_places() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("s.pta", SURVEYOR_SRC)]));
+    let decls = declared(&backend, &linked);
+    let (h, pointed) = points_host(&decls, None);
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Surveyor", "use", RUNNER, TRACE).unwrap();
+    assert_eq!(*pointed.borrow(), [TRACE_ID]);
+    let wrote = run
+        .host()
+        .written(RUNNER.0, part("surveyor--public"))
+        .last()
+        .map(|w| w.bytes.clone());
+    let want = Bytes::default()
+        .int(3)
+        .float(101_818.0)
+        .float(646_465.0)
+        .float(-40_397.5)
+        .done();
+    assert_eq!(wrote, Some(want));
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+}
+
+/// What the engine says is no path fails the run, in the engine's words, and
+/// nothing the handler did is kept.
+#[test]
+fn the_engines_refusal_of_a_paths_points_fails_the_run() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("s.pta", SURVEYOR_SRC)]));
+    let decls = declared(&backend, &linked);
+    let (h, pointed) = points_host(&decls, Some("not-a-path"));
+    let mut run = Run::new(&linked, h);
+    let out = run.dispatch("Surveyor", "use", RUNNER, TRACE);
+    assert!(
+        matches!(out, Err(Trap::Unreachable { .. })),
+        "the run should fail, but: {out:?}"
+    );
+    assert_eq!(*pointed.borrow(), [TRACE_ID]);
+    let why = run.host().failing.last().expect("a reason was given");
+    assert_eq!(
+        why,
+        "reading where a path goes: the engine refused it (other): not-a-path"
+    );
+    assert_ne!(run.host().journal.last(), Some(&"commit"));
+}
+
+/// `points` is a `Path`'s, a list of `Vec3`s, and the server's: a `Path?` is
+/// unwrapped first, a setting's path gives them too, and client code is refused.
+#[test]
+fn points_are_a_paths_and_the_servers() {
+    let Some(backend) = backend() else { return };
+    let placed = "component Gate {
+    let road: Path
+    var corners: [Vec3] = []
+    on use(by: Entity) {
+        corners = road.points
+    }
+}
+";
+    assert_eq!(errors(&backend, placed), []);
+    let unwrapped = "component Gate {
+    var n = 0
+    on use(by: Entity) {
+        n = by.path.points.count
+    }
+}
+";
+    let said = errors(&backend, unwrapped);
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert_eq!(said[0].0, "P0329", "it might be none: {said:#?}");
+    let client = "client component Glow {
+    let road: Path
+    var n = 0
+    on frame(dt: time) {
+        n = road.points.count
+    }
+}
+";
+    let said = errors(&backend, client);
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert_eq!(said[0].0, "P0854", "{said:#?}");
+}
+
+/// An engine whose `host.json` has no `Brain.path_points`: a mod that asks for a
+/// path's points isn't built, and says why; one that asks for none builds as before.
+#[test]
+fn an_engine_without_the_function_builds_no_mod_that_asks_for_points() {
+    let Some(engine) = engine() else { return };
+    let mut bundle =
+        patina_host::HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
+    let had = bundle
+        .description
+        .kinds
+        .get_mut("Brain")
+        .expect("the host's Brain")
+        .members
+        .remove("path_points");
+    assert!(had.is_some(), "this engine has `Brain.path_points`");
+    let backend = std::sync::Arc::new(patina_manifold::Backend::new(bundle).expect("a backend"));
+    let said = errors(&backend, SURVEYOR_SRC);
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(
+        said[0].1.contains(
+            "this engine gives a mod no way to a path's points (`Brain.path_points`): `path.points` isn't built against it"
+        ),
+        "{said:#?}"
+    );
+    // `thing.path` and `follow` ask for no points.
+    linked(build(&backend, &[("r.pta", RUNNER_SRC)]));
 }

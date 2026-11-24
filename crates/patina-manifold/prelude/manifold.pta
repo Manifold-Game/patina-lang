@@ -1131,6 +1131,17 @@ host let Pointer.face: Vec3? = "guest:pointer.face"
 // path, or that is gone. Server code's. It says the entity is a path, not that it can
 // be followed: the engine still refuses a path of fewer than two points. Asked of an
 // entity spawned in this run it fails the run, as anything asked of one does: ask on
-// a later tick. Where a path goes isn't read: the engine gives a mod no way to its
-// points.
+// a later tick. Where the path goes is its `points`, below.
 host let Entity.path: Path? = "guest:entity.path"
+
+// ---- Where a path goes [tier 1] -------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The path's corners as places in the world, in order: each point its data gives,
+// from where the path is, so a path that was moved gives the moved places. What a
+// game that keeps things off its road reads, with no second copy of the corners in its
+// script. Server code's. A path that was never picked fails the run, and so does one
+// the engine says is no path (it is gone, or has fewer than two points). Read each
+// time it is asked: keep the list (`let corners = road.points`) to ask once. Whether
+// the path is closed isn't read, and the points aren't set from code.
+host let Path.points: [Vec3] = "guest:path.points"
