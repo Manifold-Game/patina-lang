@@ -103,7 +103,7 @@ wasm = "patina_qreport.component.wasm"
 data_format = 1
 
 [deps]
-base-quests = "^0.3"
+base-quests = "^0.4"
 game = "^0.1"
 
 [runtime]
