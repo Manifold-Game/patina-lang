@@ -513,6 +513,20 @@ reviewed for exceptions is `PROVISIONAL-CALLS.md` in the review folder)
 
 ## 2. Every published engine call is reachable from Patina or left out on purpose
 
+**Corrected 2026-11-24: the figures below are against the script list, not the engine.**
+`host.json` was written for the examples and names 164 of the 376 functions of the
+engine's mod interface (`crates/manifold-wasm-abi/wit/`). Function by function
+([engine-interface.md](engine-interface.md), held by
+`crates/patina-db/tests/interface_reach.rs`): 164 on the list, 42 used by the compiled
+code, 20 not for a game's script, 20 unsorted, and **130 an author could want that
+Patina cannot reach**: 20 in tier 1 (input, the camera, overlays and picking, moving a
+player), 54 in tier 2, 46 in tier 3, 10 proposed as left out. Of the 23 views the engine
+serves client code, its contract publishes 5; the other 18 (the mouse pointer among them)
+wait on the engine. So of the 294 functions that are an author's business (164 + 130),
+the list covers 56%, and Patina reaches 79% of the list: under half of what a mod can do.
+The criterion is met when engine-interface.md has no row left in tiers 1 to 3 and no
+unsorted row.
+
 The engine's published surface is `host.json` (`crates/manifold-wasm-abi/wit/host.json` at
 the `engine` link, contract 0.2.0): at the slice `7dd998da91` (bulk-19), 16 kinds with 173
 members (`Item.call_on`, `call_on_waiting`, `offering_on`, `Client.held_items` and
