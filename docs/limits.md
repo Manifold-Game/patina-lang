@@ -203,6 +203,31 @@ Limits are for each mod, each tick:
   under `[permissions] uses` in the mod's `mod.toml`; without it the run fails at the
   spawn and says so, and the build says so first (P0445).
 
+## Paths (`thing.path`)
+
+- **A path is a placed thing a setting points at, or an entity that carries one.**
+  `let road: Path` is a path a creator placed. `thing.path` is an `Entity` as a
+  `Path?`: the path, when the entity carries the engine's `manifold-nav:path`; `none`
+  when it carries none or is gone. So a game can make its own path
+  (`world.spawn(@game:trace, at: place)`, a prefab whose data gives the component its
+  points) and hand it to `follower.follow`, with nobody placing one. Server code only:
+  client code is refused it (P0854).
+- **Not in the run that spawned it.** A new entity exists from the next tick
+  ("Spawning"), and `thing.path` needs an answer: asked of an entity spawned in this
+  run, the run fails and says "the entity was spawned in this run and exists from the
+  next tick". Keep the entity (an `Entity` `var`) and ask on a later tick; the `Path`
+  it gives can be kept too (`var road: Path? = none`).
+- `thing.path` says the entity is a path, not that it can be followed. `follow` still
+  fails the run when the engine refuses the path: one of fewer than two points, or one
+  despawned since it was asked.
+- It reads the one entity and searches nothing. An entity that is a path spends one of
+  the 16,384 things a mod may read in a tick; one that is none spends nothing.
+- **Where a path goes isn't read.** There is no `path.points`: the engine keeps
+  `manifold-nav:path` to itself (no mod may read the component, and no function of
+  the mod interface gives a path's points), so a script can't ask for a path's corners,
+  nor set or change them: they come from the prefab's data or the editor. Nor is
+  whether a path is closed read. Waits for the engine.
+
 ## Damage, healing and effects
 
 - `entity.damage(amount, kind:, by:)`, `entity.heal(amount, by:)` and

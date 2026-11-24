@@ -361,6 +361,9 @@ pub enum Lowering {
     PathFollow,
     /// `follower.progress`: the engine's `brain.path-progress`.
     PathProgress,
+    /// `thing.path`: the entity as a path, when it carries the engine's
+    /// `manifold-nav:path` (`entity.offering-on` by that one component) [tier 1].
+    EntityPath,
     /// `entity.aim`: the press's aim, which the predicted entry keeps [P5].
     Aim,
     /// `player.entity_within(range)`: `entity.aim-of`'s entity, if it hit one.
@@ -775,6 +778,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
                 && read_mode("manifold:item/containers#count")
         }
         "guest:path.progress" => read_mode("manifold:entity/brain#path-progress"),
+        "guest:entity.path" => read_mode("manifold:entity/entity#offering-on"),
         // Editor code's [E1 to E5; rung 16]: what a stroke covered and the world
         // before it, and what a gizmo reads, are worked out from the call's own
         // input; the stroke's edits, a handle's drag and a label are changes.
@@ -1256,6 +1260,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:vitals") => Lowering::Model,
             Some("guest:path.follow") => Lowering::PathFollow,
             Some("guest:path.progress") => Lowering::PathProgress,
+            Some("guest:entity.path") => Lowering::EntityPath,
             Some("Player.tell") => {
                 let (iface, func) = member_fn("Player", "tell")?;
                 Lowering::Tell { iface, func }

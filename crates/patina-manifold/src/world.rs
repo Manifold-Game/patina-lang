@@ -51,6 +51,12 @@ pub const CARRIER_ID: &str = "patina.host.carrier_id";
 pub const PATH_FOLLOW: &str = "patina.host.path.follow";
 /// `(handle, lasting id) -> progress`.
 pub const PATH_PROGRESS: &str = "patina.host.path.progress";
+/// `(handle, lasting id) -> path's lasting id`: the entity as a path, 0 when it is
+/// none [tier 1].
+pub const ENTITY_PATH: &str = "patina.host.entity.path";
+/// The engine's key of a placed path's component (`manifold_nav::PATH_KEY`): what
+/// `brain.follow-path` asks of the entity it is given.
+pub const PATH_COMPONENT: &str = "manifold-nav:path";
 
 /// [`SPAWN`] for a player: `(key, len, x, y, z, owner: Player?) -> (handle, lasting
 /// id)`, the owner as a `Player?` is everywhere (whether there is one, then the
@@ -377,6 +383,7 @@ pub fn name_of(l: &Lowering) -> &'static str {
         Lowering::WorldPlayers => WORLD_PLAYERS,
         Lowering::PathFollow => PATH_FOLLOW,
         Lowering::PathProgress => PATH_PROGRESS,
+        Lowering::EntityPath => ENTITY_PATH,
         _ => "patina.host.world.none",
     }
 }
@@ -610,6 +617,7 @@ impl Glue<'_> {
             Lowering::WorldPlayers => self.world_players_fn(m),
             Lowering::PathFollow => self.path_follow_fn(m),
             Lowering::PathProgress => self.path_progress_fn(m),
+            Lowering::EntityPath => self.entity_path_fn(m),
             Lowering::Spawn => self.spawn_fn(m, false),
             other => Err(format!(
                 "`{}` is not one of the world's functions",
@@ -1842,6 +1850,60 @@ impl Glue<'_> {
             b.assign(out, Expr::Un(UnOp::F32BitsToF64, ValTy::I32, l(bits)));
         });
         b.ret(vec![l(out)]);
+        Ok(b.finish())
+    }
+
+    /// [`ENTITY_PATH`]: the entity as a path [tier 1]. A path is its entity's
+    /// lasting id ([`PATH_FOLLOW`] hands it to `brain.follow-path`), so this asks
+    /// the engine one thing: whether the entity carries [`PATH_COMPONENT`]. That is
+    /// `entity.offering-on` by the one component type, which reads the one entity
+    /// and searches nothing; its row names the entity's lasting id, which is the
+    /// path. No row (it carries none, or is gone), or a carrier the engine keeps no
+    /// lasting id for (nothing could follow it), is 0, the `none` of `Path?`.
+    ///
+    /// An entity spawned in this run has no handle to ask by: the run fails as it
+    /// does for anything else asked of one ([`PENDING`]).
+    fn entity_path_fn(&self, m: &mut Module) -> Result<Function, String> {
+        if self.bundle.description.features.get("offering_on") != Some(&true) {
+            return Err(
+                "this engine can't ask one entity what it carries (`offering_on`, crossmod-1 E6): `entity.path` isn't built against it"
+                    .into(),
+            );
+        }
+        let iface = self.entity_iface();
+        let (offering_on, sig) = self.import(m, &iface, "offering-on")?;
+        let ret = self.types.result_of(&iface, "offering-on")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let which = self.types.param_of(&iface, "offering-on", "which")?;
+        let by_components = self.types.case(&which, "components")?;
+        let mut b = FnBuilder::new(ENTITY_PATH, vec![ValTy::I64, ValTy::I64], vec![ValTy::I64]);
+        let handle = b.param(0);
+        Self::refuse_pending(&mut b, m, handle);
+        // components(list): the one type id, where it is and how many.
+        let ty = crate::decls::type_id(PATH_COMPONENT).to_le_bytes().to_vec();
+        let types = b.un(UnOp::ExtendU, ValTy::I32, Operand::Data(m.data(ty)));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![
+            l(handle),
+            i32c(by_components as i32),
+            l(types),
+            i64c(1),
+            l(rp),
+        ];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: offering_on,
+            args,
+            results: vec![],
+        });
+        self.refuse_read(&mut b, m, &ret, rp, "asking whether an entity is a path")?;
+        let rows = b.load(MemTy::I32, l(rp), po);
+        let n = b.load(MemTy::I32, l(rp), po + 4);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(n));
+        b.if_(l(none), |b| b.ret(vec![i64c(0)]));
+        // `offer-ref { entity, id, component }`: the id is the path.
+        let id = b.load(MemTy::I64, l(rows), 8);
+        b.ret(vec![l(id)]);
         Ok(b.finish())
     }
 

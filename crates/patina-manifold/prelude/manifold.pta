@@ -1121,3 +1121,16 @@ host fn Pointer.on_ground(at: distance) -> Vec3? = "guest:pointer.on_ground"
 // ray met faces (one long, out of the block): `none` when it meets no block.
 host let Pointer.block: BlockPos? = "guest:pointer.block"
 host let Pointer.face: Vec3? = "guest:pointer.face"
+
+// ---- An entity's path [tier 1] --------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The entity as a path, when it carries the engine's path (`manifold-nav:path`): what
+// a follower's `follow` takes, for a path the game made itself (`world.spawn(@game:trace,
+// at: place)`) with no setting pointing at one. `none` for an entity that carries no
+// path, or that is gone. Server code's. It says the entity is a path, not that it can
+// be followed: the engine still refuses a path of fewer than two points. Asked of an
+// entity spawned in this run it fails the run, as anything asked of one does: ask on
+// a later tick. Where a path goes isn't read: the engine gives a mod no way to its
+// points.
+host let Entity.path: Path? = "guest:entity.path"
