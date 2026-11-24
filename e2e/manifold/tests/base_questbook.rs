@@ -4,13 +4,15 @@
 //! merges it into base's kind, E5) and lists base's `Questbook` and `Happenings` among
 //! its realm components.
 //!
-//! ada joins: her book (`QuestProgress` on her body) opens the quest. A use of the
-//! game's caller tells her realm what happened; the questbook counts it, and the quest
-//! is done. In the first test the task is base's own `Kill`. In the second the game
+//! ada joins: her book (`QuestProgress` on her body) opens the quest. She kills the
+//! game's prey: her body hears it and base's stream tells her realm (a game can't tell
+//! it a kill itself: `tell` is internal to base-quests); the questbook counts it, and
+//! the quest is done. In the first test the task is base's own `Kill`. In the second the game
 //! adds its own kind of task and of reward, which base's code, built before the game
 //! existed, calls through the host (E19: the engine hands base a dependent's struct
 //! as its key and its fields' bytes); ada then claims the quest's rewards once.
 
+mod prey;
 mod support;
 
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
@@ -106,8 +108,9 @@ struct Rig {
 }
 
 /// Serve a game whose chapter is `chapter` (`data/quests/<name>.ron`) and whose script
-/// is `script`, its caller on a pack of its own; the players' bodies carry base's
-/// stream, the book and `parts`.
+/// is `script`, its caller (when the script has one) on a pack of its own; the game
+/// has a prey to kill, and the players' bodies carry base's stream, the book and
+/// `parts`.
 fn serve(name: &str, chapter: &str, script: &str, parts: &[&str]) -> (Server, tempfile::TempDir) {
     home();
     let tmp = tempfile::tempdir().unwrap();
@@ -148,6 +151,7 @@ ScopeComponents(id: \"{GAME}:realm\", scope: Realm(\"manifold:default\"),
         ),
     );
     write(&game, &format!("data/quests/{name}.ron"), chapter);
+    prey::declare(&game, GAME);
     write(&game, &format!("scripts/{name}.pta"), script);
     let base = base_packs(&["base-quests", "base-items", "base-player"]);
     Session::open(&game, &base)
@@ -170,18 +174,20 @@ ScopeComponents(id: \"{GAME}:realm\", scope: Realm(\"manifold:default\"),
                 "data_format = 1\n\n[deps]\nbase-player = \"^0.1\"\n",
             ),
     );
-    write(
-        &players,
-        "data/archetypes/caller.ron",
-        &format!(
-            "Archetype(id: \"{PACK}:caller\", persistence: External,
+    if script.contains("component Caller") {
+        write(
+            &players,
+            "data/archetypes/caller.ron",
+            &format!(
+                "Archetype(id: \"{PACK}:caller\", persistence: External,
     components: {{
         \"manifold-sim:position\": (),
         \"{GAME}:caller\": (),
     }})
 "
-        ),
-    );
+            ),
+        );
+    }
     let mut test = ModTest::at(&game);
     for dir in &base {
         test = test.with_dev_mod(dir);
@@ -247,18 +253,11 @@ impl Rig {
         ))
     }
 
-    /// A caller beside ada, which her uses tell her realm through.
-    fn caller(&mut self) -> u64 {
-        let at = support::position(&mut self.server, self.body);
-        let caller = support::spawn(&mut self.server, &format!("{PACK}:caller"), at);
-        self.server.step_with(&mut [&mut self.ada], 2).unwrap();
-        caller
-    }
-
-    /// ada uses `caller`, and four ticks pass.
-    fn use_caller(&mut self, caller: u64) {
-        support::use_entity(&mut self.server, self.body, caller);
-        self.server.step_with(&mut [&mut self.ada], 4).unwrap();
+    /// ada kills a prey beside her, and ten ticks pass: the death lands in a tick or
+    /// two, her body hears it and base's stream tells her realm.
+    fn kill_prey(&mut self) {
+        prey::kill(&mut self.server, &self.ada, self.body, GAME);
+        self.server.step_with(&mut [&mut self.ada], 10).unwrap();
     }
 
     /// ada asks the realm's questbook for `quest`'s rewards (`on request claim`, its
@@ -324,7 +323,7 @@ Chapter(
     icon: \"base:leather\",
     quests: [
         (id: \"first\", title: \"First Blood\", at: (x: 0, y: 0),
-         tasks: [(id: \"one\", kind: Kill(creature: \"base:player\", count: 1))]),
+         tasks: [(id: \"one\", kind: Kill(creature: \"{GAME}:prey\", count: 1))]),
     ],
 )
 "
@@ -332,10 +331,12 @@ Chapter(
     let mut r = boot(
         "hunt",
         &chapter,
-        "// Tells the user's realm a kill, as a body's hit would.
-component Caller {
-    on use(user: Player) {
-        user.realm.Happenings.tell(user, what: .killed(@base:player))
+        "// The game's code, which this test doesn't run: its chapter is data.
+pub component Keepsake {
+    sync var held = 0
+
+    pub fn hold() {
+        held += 1
     }
 }
 ",
@@ -348,8 +349,7 @@ component Caller {
         "base:quest_progress--owner",
     ));
     let seen = seen(&support::part(&mut r.server, r.body, "base:quest_progress"));
-    let caller = r.caller();
-    r.use_caller(caller);
+    r.kill_prey();
     let after = book(&support::part(
         &mut r.server,
         r.body,
@@ -420,8 +420,8 @@ Chapter(
     quests: [
         (id: \"tracks\", title: \"Tracks\", at: (x: 0, y: 0),
          tasks: [
-             (id: \"hunt\", kind: Hunt(prey: \"base:player\", times: 2)),
-             (id: \"one\", kind: Kill(creature: \"base:player\", count: 1)),
+             (id: \"hunt\", kind: Hunt(prey: \"{GAME}:prey\", times: 2)),
+             (id: \"one\", kind: Kill(creature: \"{GAME}:prey\", count: 1)),
          ],
          rewards: [
              (id: \"medal\", kind: Medal(worth: 3)),
@@ -431,27 +431,13 @@ Chapter(
 )
 "
     );
-    let mut r = boot(
-        "trail",
-        &chapter,
-        &format!(
-            "{KINDS}\n// Tells a kill to the user's realm, as a body's hit would.
-component Caller {{
-    on use(user: Player) {{
-        user.realm.Happenings.tell(user, what: .killed(@base:player))
-    }}
-}}
-"
-        ),
-        &[&format!("{GAME}:medals")],
-    );
+    let mut r = boot("trail", &chapter, KINDS, &[&format!("{GAME}:medals")]);
     let quest = format!("{GAME}:trail/tracks");
     let won = format!("{GAME}:medals--public");
     let opened = r.book();
-    let caller = r.caller();
-    r.use_caller(caller);
+    r.kill_prey();
     let once = r.book();
-    r.use_caller(caller);
+    r.kill_prey();
     let twice = r.book();
     let before = support::first_int(&mut r.server, r.body, &won);
     r.claim(&quest);
@@ -513,7 +499,7 @@ fn the_questbook_screen_opens_and_its_claim_gives_the_reward() {
     icon: \"base:leather\",
     quests: [
         (id: \"first\", title: \"First Blood\", at: (x: 0, y: 0),
-         tasks: [(id: \"one\", kind: Kill(creature: \"base:player\", count: 1))],
+         tasks: [(id: \"one\", kind: Kill(creature: \"{GAME}:prey\", count: 1))],
          rewards: [(id: \"medal\", kind: Medal(worth: 2))]),
     ],
 )
@@ -524,10 +510,9 @@ fn the_questbook_screen_opens_and_its_claim_gives_the_reward() {
         &chapter,
         &format!(
             "{KINDS}
-// Tells a kill to the user's realm and opens base's questbook for them.
+// Opens base's questbook for the user.
 component Caller {{
     on use(user: Player) {{
-        user.realm.Happenings.tell(user, what: .killed(@base:player))
         user.open_screen(@base:questbook)
     }}
 }}
@@ -559,6 +544,8 @@ component Caller {{
     let at = support::position(&mut server, body);
     let caller = support::spawn(&mut server, &format!("{PACK}:caller"), at);
     run(&mut server, &mut ada, 2);
+    // ada kills a prey, then opens the book.
+    prey::kill(&mut server, ada.client(), body, GAME);
     support::use_entity(&mut server, body, caller);
     let mut screen = None;
     for _ in 0..60 {
@@ -571,8 +558,8 @@ component Caller {{
     let problems = support::notices(&mut server);
     let screen = screen.unwrap_or_else(|| panic!("the questbook opened for ada: {problems:#?}"));
     // The screen can reach ada before the realm has heard the kill: give the book the
-    // ticks the other tests give a use.
-    run(&mut server, &mut ada, 4);
+    // ticks the other tests give a kill.
+    run(&mut server, &mut ada, 10);
     let book = whole_book(&support::part(
         &mut server,
         body,

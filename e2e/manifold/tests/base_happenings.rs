@@ -7,11 +7,14 @@
 //! A use of the game's visitor reports 2 visits for the user: the realm's tally hears
 //! `.reported(@patina-e2e-tally:tag/visits, 2)`, a summed raise keyed by a tag the
 //! game's data declares (Q11), which the game's handler of a
-//! dependency's event must be marked to hear (base-lib-4's fix). A use of its caller
-//! tells a kill, a plain raise: heard too. A block ada places and breaks is heard on
+//! dependency's event must be marked to hear (base-lib-4's fix). A prey ada's hit
+//! kills is heard on her body, and base's stream tells her realm, a plain raise:
+//! heard too (only base's own bodies tell the stream; `tell` is internal to
+//! base-quests, so a game can't forge a kill). A block ada places and breaks is heard on
 //! her body (E16), and so is a hill (a trigger volume the engine watches) placed where
 //! she stands (item 657); base's stream tells her realm each.
 
+mod prey;
 mod support;
 
 use manifold_mod_test::{ModTest, ServeOptions};
@@ -69,6 +72,7 @@ component Tally {
     sync var placed = 0
     sync var broken = 0
     sync var entered = 0
+    sync var killed = 0
     on realm.happened(player: Player, what: Happened) {
         heard += 1
         match what {
@@ -80,16 +84,9 @@ component Tally {
             .entered(zone, amount) where zone == @patina-e2e-tally:hill => {
                 entered += amount
             }
+            .killed(victim) where victim == @patina-e2e-tally:prey => { killed += 1 }
             else => {}
         }
-    }
-}
-
-// Tells the realm a kill (a case with no summed value, so a plain raise): a probe
-// of where a report is lost.
-component Caller {
-    on use(user: Player) {
-        user.realm.Happenings.tell(user, what: .killed(@base:player))
     }
 }
 
@@ -123,6 +120,8 @@ component Visitor {
         "data/tags/visits.ron",
         &format!("Tag(id: \"{TALLY}:visits\")\n"),
     );
+    // What ada kills: a kill is a case with no summed value, so a plain raise.
+    prey::declare(&game, TALLY);
     let base = base_packs(&["base-quests"]);
     Session::open(&game, &base)
         .build()
@@ -141,18 +140,6 @@ component Visitor {
                 "data_format = 1\n",
                 "data_format = 1\n\n[deps]\nbase-player = \"^0.1\"\n",
             ),
-    );
-    write(
-        &players,
-        "data/archetypes/caller.ron",
-        &format!(
-            "Archetype(id: \"{PACK}:caller\", persistence: External,
-    components: {{
-        \"manifold-sim:position\": (),
-        \"{TALLY}:caller\": (),
-    }})
-"
-        ),
     );
     write(
         &players,
@@ -209,18 +196,17 @@ component Visitor {
         carrier,
         &format!("{TALLY}:tally--public"),
     ));
-    // The probe: the same report through `user.realm.Happenings`.
-    let caller = support::spawn(&mut server, &format!("{PACK}:caller"), at);
-    server.step_with(&mut [&mut ada], 2).unwrap();
-    support::use_entity(&mut server, body, caller);
-    server.step_with(&mut [&mut ada], 4).unwrap();
+    // A prey ada's hit kills: her body hears it (`killed`) and base's stream tells
+    // her realm. The death lands in a tick or two.
+    prey::kill(&mut server, &ada, body, TALLY);
+    server.step_with(&mut [&mut ada], 10).unwrap();
     let after_probe = ints(&support::part(
         &mut server,
         carrier,
         &format!("{TALLY}:tally--public"),
     ));
     eprintln!(
-        "tally after realm.report (a summed raise): {after_report:?}; after a told kill (a plain raise): {after_probe:?}"
+        "tally after realm.report (a summed raise): {after_report:?}; after a kill (a plain raise): {after_probe:?}"
     );
     // A block ada places, then breaks (the engine's E16): her body hears each, and
     // base's stream tells her realm. An edit run as her player, as a use's
@@ -292,22 +278,22 @@ component Visitor {
     ));
     assert_eq!(
         after_report,
-        [2, 1, 0, 0, 0],
+        [2, 1, 0, 0, 0, 0],
         "the realm's tally heard base's stream; visits {visits:?}; after the probe {after_probe:?}; the carrier carries base:happenings: {has_stream}; {problems:#?}"
     );
     assert_eq!(
         after_probe,
-        [2, 2, 0, 0, 0],
-        "a told kill (a plain raise) is heard too"
+        [2, 2, 0, 0, 0, 1],
+        "the prey ada killed, heard on her body and told to her realm (a plain raise): {problems:#?}"
     );
     assert_eq!(
         after_edits,
-        [2, 4, 1, 1, 0],
+        [2, 4, 1, 1, 0, 1],
         "the block ada placed and broke, heard on her body (E16): {problems:#?}"
     );
     assert_eq!(
         after_zone,
-        [2, 5, 1, 1, 1],
+        [2, 5, 1, 1, 1, 1],
         "the hill ada stood in, heard on her body with no search (item 657): {problems:#?}"
     );
     assert!(problems.is_empty(), "no problem: {problems:#?}");
