@@ -1954,8 +1954,12 @@ impl Db {
         {
             let ins: Vec<patina_sema::client::BodyIn<'_>> = bodies
                 .iter()
-                .map(|(ci, _, body, file)| patina_sema::client::BodyIn {
+                .map(|(ci, which, body, file)| patina_sema::client::BodyIn {
                     component: *ci,
+                    func: match which {
+                        BodyRef::Fn(f) => Some(*f),
+                        _ => None,
+                    },
                     body,
                     file,
                 })

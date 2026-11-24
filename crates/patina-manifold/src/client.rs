@@ -12,7 +12,9 @@
 //!   log, with its line and the entity (`diagnostics.report`, E8), ends that
 //!   entity's run, drops the shapes it added and leaves its vars as they were; the
 //!   other entities draw (answer 11). Its code returns instead of trapping
-//!   ([`ClientState::faulted`]).
+//!   ([`ClientState::faulted`]). So does a function it shares with the server (a
+//!   struct's or an extended type's that only computes), through a copy of it made
+//!   for client code when it can fault ([`client_faults`]).
 //! - **Shapes** are encoded as the engine's `FrameShape` (postcard), each kind's
 //!   encoder only when the mod draws that kind, into one buffer a frame takes from
 //!   the call's heap on its first shape. At most [`MOST_SHAPES`] a frame (the
@@ -2493,15 +2495,29 @@ impl Glue<'_> {
     }
 }
 
+/// How a shared function's copy for client code is named: `Lane.covers` is
+/// `Lane.covers@client`.
+pub const CLIENT_COPY: &str = "@client";
+
 /// Client code's faults return instead of trapping (answer 11): in each function of
 /// a client component (named `<Component>.…`), a fault (the host's fault call, then
 /// a trap) reports its problem (E8), marks the run faulted and returns; a call to another of client code's functions returns at
 /// once when the callee faulted. Run after the host instructions are lowered.
+///
+/// A function client code shares with the server (a struct's or an extended
+/// type's that only computes, `patina_sema::client::computes`) traps for the
+/// server and must return for a frame. So each one of the mod's source that
+/// client code reaches and that can fault, itself or through what it calls, is
+/// copied for client code ([`CLIENT_COPY`]): the copy's faults return as a client
+/// function's do, client code calls the copy, and the server's is left as it was.
+/// One that cannot fault is called as it is.
 pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) -> bool {
     let is_client = |name: &str| {
         name.split_once('.')
             .is_some_and(|(c, _)| client.iter().any(|x| x == c))
     };
+    let copied = shared_copies(m, &is_client);
+    let is_client = |name: &str| is_client(name) || name.ends_with(CLIENT_COPY);
     let mut names: Vec<String> = m
         .functions
         .iter()
@@ -2518,10 +2534,113 @@ pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) 
             continue;
         }
         let results = f.results.clone();
-        let body = std::mem::take(&mut f.body);
+        let mut body = std::mem::take(&mut f.body);
+        if !copied.is_empty() {
+            call_copies(&mut body, &copied);
+        }
         f.body = rewrite_faults(body, st, &results, &names, &mut faults);
     }
     faults
+}
+
+/// Copy, for client code, each function of the mod's source that client code
+/// reaches outside its own components and that can fault ([`client_faults`]).
+/// Gives the names copied; each copy is the function as it stands, named with
+/// [`CLIENT_COPY`], its calls not yet turned to the copies.
+fn shared_copies(m: &mut Module, is_client: &dyn Fn(&str) -> bool) -> Vec<String> {
+    // What a function calls, of the mod's source outside client code. Generated
+    // code (no declaration) is the same for every caller, as it was.
+    let shared = |m: &Module, name: &str| {
+        !is_client(name) && m.function(name).is_some_and(|f| f.decl.is_some())
+    };
+    let called = |m: &Module, body: &[Inst]| {
+        let mut out: Vec<String> = Vec::new();
+        crate::each_inst(body, &mut |i| {
+            if let Inst::Call {
+                callee: Callee::Func(name),
+                ..
+            } = i
+                && shared(m, name)
+                && !out.contains(name)
+            {
+                out.push(name.clone());
+            }
+        });
+        out
+    };
+    // Everything client code reaches, through the calls between them.
+    let mut reached: Vec<String> = Vec::new();
+    let mut next: Vec<String> = m
+        .functions
+        .iter()
+        .filter(|f| is_client(&f.name))
+        .flat_map(|f| called(m, &f.body))
+        .collect();
+    while let Some(name) = next.pop() {
+        if reached.contains(&name) {
+            continue;
+        }
+        if let Some(f) = m.function(&name) {
+            next.extend(called(m, &f.body));
+        }
+        reached.push(name);
+    }
+    if reached.is_empty() {
+        return reached;
+    }
+    // Of those, the ones that can fault: a fault of their own, or a call of one
+    // that can.
+    let faults = |body: &[Inst]| crate::calls(body, crate::glue::FAULT);
+    let mut copied: Vec<String> = Vec::new();
+    loop {
+        let more: Vec<String> = reached
+            .iter()
+            .filter(|name| !copied.contains(name))
+            .filter(|name| {
+                m.function(name).is_some_and(|f| {
+                    faults(&f.body) || called(m, &f.body).iter().any(|c| copied.contains(c))
+                })
+            })
+            .cloned()
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        copied.extend(more);
+    }
+    // In the module's order, so a build is the same build each time.
+    let copies: Vec<Function> = m
+        .functions
+        .iter()
+        .filter(|f| copied.contains(&f.name))
+        .map(|f| {
+            let mut copy = f.clone();
+            copy.name = format!("{}{CLIENT_COPY}", f.name);
+            copy
+        })
+        .collect();
+    m.functions.extend(copies);
+    copied
+}
+
+/// Turn each call of a function in `copied` to its copy for client code.
+fn call_copies(body: &mut [Inst], copied: &[String]) {
+    for i in body {
+        match i {
+            Inst::Call {
+                callee: Callee::Func(name),
+                ..
+            } if copied.contains(name) => name.push_str(CLIENT_COPY),
+            Inst::Block(b) | Inst::Loop(b) => call_copies(b, copied),
+            Inst::If {
+                then, otherwise, ..
+            } => {
+                call_copies(then, copied);
+                call_copies(otherwise, copied);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn rewrite_faults(
