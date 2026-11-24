@@ -287,6 +287,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `frame_clock` | `dt` and `on frame(dt:)` in client code [P6]. |
 | `local_player` | `me` in client code [P6]. |
 | `camera_view` | `camera` in client code: its `position`, `forward`, `up` and `fov` [P6; reach-1]. |
+| `pointer_view` | `pointer` in client code: its `free`, `over_view`, `origin`, `direction`, `block` and `face`, and `on_ground(at:)`, worked out from the ray. Its buttons, wheel, modifiers and the cursor's pixels aren't read [P6; tier 1]. |
 | `action_catalog`, `action_states` | Client code's `on press(@a)` and `on release(@a)`, once per input tick, and `me.input.held(@a)` and `.value(@a)`: an action's view handle found by its key in the catalog, its bits and value in the tick's states [P1, P6; client-team]. |
 
 ## Not reached

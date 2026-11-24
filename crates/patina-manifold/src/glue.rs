@@ -1607,7 +1607,7 @@ impl<'a> Glue<'a> {
                             use crate::bindings::ClientMember as C;
                             needed.insert(binding);
                             match member {
-                                C::Draw | C::Camera | C::Requests => {}
+                                C::Draw | C::Camera | C::Requests | C::Pointer => {}
                                 // The request, `Component.name`, then its values and
                                 // the entity's handle and id.
                                 C::Request => {
@@ -1639,6 +1639,20 @@ impl<'a> Glue<'a> {
                                     let name = crate::client::camera_fn_name(*member)
                                         .expect("a camera member");
                                     out.push(call(name, vec![], results));
+                                }
+                                // So is the pointer, and each of its members reads
+                                // the tick's pointer; `on_ground` is given its height
+                                // [P6; tier 1].
+                                C::PointerFree
+                                | C::PointerOverView
+                                | C::PointerOrigin
+                                | C::PointerDirection
+                                | C::PointerOnGround
+                                | C::PointerBlock
+                                | C::PointerFace => {
+                                    let name = crate::client::pointer_fn_name(*member)
+                                        .expect("a pointer member");
+                                    out.push(call(name, args, results));
                                 }
                                 C::Shake => out.push(call(crate::client::SHAKE, args, results)),
                                 C::Particles => {

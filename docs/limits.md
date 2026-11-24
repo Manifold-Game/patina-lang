@@ -1090,6 +1090,28 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `fov`. Its aspect, viewport size, mode and the mod controlling it aren't read
   (reach-1). Before the camera exists there is none, and reading `camera` ends that
   entity's frame, as `me` does.
+- `pointer` is this machine's pointer this client tick (the engine's
+  `manifold:pointer_view`; tier 1). `pointer.free` is whether the cursor is free, not
+  grabbed for looking around, and `pointer.over_view` whether it is over the game's view,
+  not a menu or a panel. `pointer.origin` and `pointer.direction` are the ray through the
+  cursor (through the screen's centre while it is grabbed); the direction is one long,
+  and zero before there is a camera. `pointer.block` is the block under the ray and
+  `pointer.face` the way the face the ray met faces, out of the block: both `none` when
+  the ray meets no block within the engine's 256 blocks, which is further than a player
+  reaches. `pointer.on_ground(at: height)` is where the ray crosses the level plane at
+  that height, `none` when the ray is level, points away from the plane or has no
+  direction; the compiled code works it out from the ray, so it sees no blocks, and its
+  place is as exact as the ray's `f32`s. The pointer's buttons, wheel and modifiers and
+  the cursor's place on the screen aren't read (a click is an action's `on press`), nor
+  an entity under the ray, nor the kind of the block under it. Before the pointer exists
+  there is none, and reading `pointer` ends that entity's run there, as `me` does. An
+  engine from before the pointer view was published builds every mod that doesn't read
+  `pointer`; one that does is refused at the build (P0990).
+- What client code does with what it points at is held by limits that were here before
+  it: a request carries no `BlockPos` and no `Vec3` (P0512), so a click sends a block's
+  `x`, `y` and `z` as ints or a place's as floats (`spot.x / 1m`), and server code can't
+  make a `BlockPos` of three ints yet; `pointer.block != none` and `pointer.face != none`
+  aren't compared (P0903: write `if let`); a var keeps no `BlockPos?` (P0407).
 
 ## In the browser (rung 15)
 
@@ -1346,8 +1368,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `match` over one needs `else` (P0715): shapes come as cases. It is made, handed
   to functions and matched; a var can't keep one yet (P0407), and `==` doesn't
   compare two (P0903). A script has a
-  `BlockPos` only in a block's code or a block event; an entity's code can't name
-  one yet, so it can't fill.
+  `BlockPos` only in a block's code or a block event, or from `pointer.block` in client
+  code; an entity's server code can't name one yet, so it can't fill.
 - **A block's other settings are its kind's**, read when its code runs, so a change
   to them in data reaches the code without building the mod again.
 - **A failed run of a block** is undone alone: each cell of a timer's runs (or of a

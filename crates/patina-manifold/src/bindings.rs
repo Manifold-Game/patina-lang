@@ -77,6 +77,23 @@ pub enum ClientMember {
     Request,
     /// `cue.stop()`: `local-cues.stop` [P6; tags-and-cues].
     StopCue,
+    /// `pointer`: this machine's pointer this tick (`manifold:pointer_view`), carried
+    /// as nothing [P6; tier 1].
+    Pointer,
+    /// `pointer.free`: the cursor is free, not grabbed for looking.
+    PointerFree,
+    /// `pointer.over_view`: it is over the game's view, not a menu or a panel.
+    PointerOverView,
+    /// `pointer.origin`: where the ray through it starts.
+    PointerOrigin,
+    /// `pointer.direction`: the ray's unit direction.
+    PointerDirection,
+    /// `pointer.on_ground(at:)`: where the ray crosses the level plane at a height.
+    PointerOnGround,
+    /// `pointer.block`: the block under the ray.
+    PointerBlock,
+    /// `pointer.face`: the way the face the ray met faces.
+    PointerFace,
 }
 
 impl ClientMember {
@@ -99,6 +116,14 @@ impl ClientMember {
             "guest:client.requests" => Self::Requests,
             "guest:client.request" => Self::Request,
             "guest:client.stop_cue" => Self::StopCue,
+            "guest:pointer" => Self::Pointer,
+            "guest:pointer.free" => Self::PointerFree,
+            "guest:pointer.over_view" => Self::PointerOverView,
+            "guest:pointer.origin" => Self::PointerOrigin,
+            "guest:pointer.direction" => Self::PointerDirection,
+            "guest:pointer.on_ground" => Self::PointerOnGround,
+            "guest:pointer.block" => Self::PointerBlock,
+            "guest:pointer.face" => Self::PointerFace,
             _ => return None,
         })
     }

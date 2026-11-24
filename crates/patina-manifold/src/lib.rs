@@ -1814,6 +1814,12 @@ impl Backend {
                     m.functions.push(f);
                 }
             }
+            for name in client::POINTER_FNS {
+                if any(&m, name) {
+                    let f = glue.pointer_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
             let st = glue.client_state(&mut m);
             if client::client_faults(&mut m, st, &client_names) {
                 let f = glue.report_fn(&mut m)?;
@@ -4254,7 +4260,7 @@ impl Backend {
             read.dedup();
             client_systems.push(SystemDecl {
                 name: client::SYSTEM_SYNCED.into(),
-                // A `sync` event's handler may read `me` and `camera` too: the
+                // A `sync` event's handler may read `me`, `camera` and `pointer` too: the
                 // engine fails a run that reads a resource its system didn't
                 // declare (reach-1).
                 read_set: client_resources(&m, &glue)?,
@@ -4398,7 +4404,8 @@ impl Backend {
                     if dt {
                         ids.push(glue.frame_clock()?);
                     }
-                    // `me` reads the local player, and `camera` the camera.
+                    // `me` reads the local player, `camera` the camera, and
+                    // `pointer` the pointer.
                     ids.extend(client_resources(&m, &glue)?);
                     ids.sort_unstable();
                     ids
@@ -4779,7 +4786,7 @@ impl Backend {
 }
 
 /// The resources client code reads through what the module has: the local player
-/// for `me`, the camera for `camera` [P6; reach-1].
+/// for `me`, the camera for `camera` [P6; reach-1], the pointer for `pointer`.
 fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<u64>, String> {
     let mut ids = Vec::new();
     if m.function(client::ME).is_some() {
@@ -4797,6 +4804,10 @@ fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<
         }
         ids.push(glue.client_resource("action_catalog")?);
         ids.push(glue.client_resource("action_states")?);
+    }
+    // The pointer for `pointer` [P6; tier 1].
+    if client::POINTER_FNS.iter().any(|f| m.function(f).is_some()) {
+        ids.push(glue.pointer_view()?);
     }
     Ok(ids)
 }

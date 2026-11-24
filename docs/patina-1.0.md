@@ -521,8 +521,9 @@ engine's mod interface (`crates/manifold-wasm-abi/wit/`). Function by function
 code, 20 not for a game's script, 20 unsorted, and **130 an author could want that
 Patina cannot reach**: 20 in tier 1 (input, the camera, overlays and picking, moving a
 player), 54 in tier 2, 46 in tier 3, 10 proposed as left out. Of the 23 views the engine
-serves client code, its contract publishes 5; the other 18 (the mouse pointer among them)
-wait on the engine. So of the 294 functions that are an author's business (164 + 130),
+serves client code, its contract publishes 6 (the mouse pointer since 2026-11-24, which
+client code reads as `pointer`); the other 17 wait on the engine. So of the 294 functions
+that are an author's business (164 + 130),
 the list covers 56%, and Patina reaches 79% of the list: under half of what a mod can do.
 The criterion is met when engine-interface.md has no row left in tiers 1 to 3 and no
 unsorted row.
@@ -577,9 +578,9 @@ on bulk-12, batch I 153 members and 3 resources on bulk-11):
 | World | 31 | 1 | 18 | 7 | 5 | 12 | 5 | 0 | 4 | 3 |
 | **Total** | **173** | **30** | **107** | **10** | **26** | **61** | **30** | **14** | **6** | **11** |
 
-The resources: `frame_clock`, `local_player`, `camera_view`, `action_catalog` and
-`action_states` are read by client code. So 137 of 173 members (79%), 44 of 61 events (72%)
-and 5 of 5 resources are reached (items-1: an item's vars `Item.read_state` and
+The resources: `frame_clock`, `local_player`, `camera_view`, `action_catalog`,
+`action_states` and `pointer_view` are read by client code. So 137 of 173 members (79%), 44
+of 61 events (72%) and 6 of 6 resources are reached (items-1: an item's vars `Item.read_state` and
 `write_state`, its runs `active_with` and `state_of`, `item.Trait?.f()` `Item.call_on`,
 `me.Wand` `Client.held_items` and `held_state`, `on equipped` and `on unequipped`;
 tags-and-cues: `entity.tags` reaches `Reaction.has_tag` and `set_tag`, a client `Cue`

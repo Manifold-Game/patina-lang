@@ -112,16 +112,15 @@ as left out on purpose.
 
 Beside its functions the engine serves a mod's client half read-only views of the
 client's state. It registers 23 (`PLATFORM_CLIENT_SPEC_IDS` in the engine's
-`crates/manifold-client-state/src/bridged_specs.rs`). The mod contract publishes five
+`crates/manifold-client-state/src/bridged_specs.rs`). The mod contract publishes six
 of them (`[resources]` in `PAYLOADS.toml`): the camera view, the frame clock, the local
-player, the action states and the action catalog, which `host.json` lists and
-host-api.md accounts for. The other eighteen are served and not published, so no mod
-outside the engine's own is promised them. Each needs the engine to publish it before
-Patina can bind it. The test holds this table to the engine's list.
+player, the action states, the action catalog and the pointer view, which `host.json`
+lists and host-api.md accounts for. The other seventeen are served and not published, so
+no mod outside the engine's own is promised them. Each needs the engine to publish it
+before Patina can bind it. The test holds this table to the engine's list.
 
 | View | Tier | What it is |
 |---|---|---|
-| `manifold:pointer_view` | 1 | The mouse: its buttons, where the cursor is, the ray through it and what that ray hits. |
 | `manifold:cursor_target_view` | 1 | The block under the crosshair or the cursor. |
 | `manifold:input_device_view` | 1 | Which device the player is using. |
 | `manifold:input_ownership_view` | 1 | Which mod's input context holds the keys and the pointer. |

@@ -304,7 +304,7 @@ under.
 | [P0856](p08.md#p0856-client-code-reads-a-var-only-the-server-has) | error | Client code reads a var only the server has | `patina-sema/check.rs` |
 | [P0857](p08.md#p0857-a-client-components-var-is-sync) | error | A client component's var is `sync` | `patina-sema/client.rs` |
 | [P0858](p08.md#p0858-a-server-component-needs-a-client-component) | error | A server component needs a client component | `patina-sema/client.rs` |
-| [P0859](p08.md#p0859-me-or-camera-outside-client-code) | error | `me` or `camera` outside client code | `patina-sema/client.rs` |
+| [P0859](p08.md#p0859-me-camera-or-pointer-outside-client-code) | error | `me`, `camera` or `pointer` outside client code | `patina-sema/client.rs` |
 | [P0860](p08.md#p0860-drawing-or-a-machines-own-effect-outside-client-code) | error | Drawing or a machine's own effect outside client code | `patina-sema/client.rs` |
 | [P0861](p08.md#p0861-a-call-is-scheduled-for-later) | error | A call is scheduled for later | `patina-sema/check.rs` |
 | [P0862](p08.md#p0862-a-request-sent-isnt-named-written-out) | error | A request sent isn't named written out | `patina-sema/check.rs` |

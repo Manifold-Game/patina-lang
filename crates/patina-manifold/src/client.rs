@@ -99,6 +99,37 @@ pub const CAMERA_UP: &str = "patina.client.camera.up";
 pub const CAMERA_FOV: &str = "patina.client.camera.fov";
 /// Every camera function, as each member's.
 pub const CAMERA_FNS: [&str; 4] = [CAMERA_POSITION, CAMERA_FORWARD, CAMERA_UP, CAMERA_FOV];
+/// `pointer`'s members: this machine's pointer this tick, from
+/// `manifold:pointer_view` [P6; tier 1]. `free` and `over_view` give a bit; `origin`
+/// and `direction` three `f64`s; `on_ground(height)`, `block` and `face` whether
+/// there is one, then its three values.
+pub const POINTER_FREE: &str = "patina.client.pointer.free";
+pub const POINTER_OVER_VIEW: &str = "patina.client.pointer.over_view";
+pub const POINTER_ORIGIN: &str = "patina.client.pointer.origin";
+pub const POINTER_DIRECTION: &str = "patina.client.pointer.direction";
+pub const POINTER_ON_GROUND: &str = "patina.client.pointer.on_ground";
+pub const POINTER_BLOCK: &str = "patina.client.pointer.block";
+pub const POINTER_FACE: &str = "patina.client.pointer.face";
+/// Every pointer function, as each member's.
+pub const POINTER_FNS: [&str; 7] = [
+    POINTER_FREE,
+    POINTER_OVER_VIEW,
+    POINTER_ORIGIN,
+    POINTER_DIRECTION,
+    POINTER_ON_GROUND,
+    POINTER_BLOCK,
+    POINTER_FACE,
+];
+/// Where `PointerView`'s bytes (postcard) hold what the pointer functions read,
+/// which [`Glue::pointer_view`] checks against the engine's description: three
+/// button bytes, the wheel (two `f32`s), the modifiers and the cursor's place (two
+/// `f32`s) come first and aren't read.
+const POINTER_FREE_AT: u32 = 20;
+const POINTER_OVER_VIEW_AT: u32 = 21;
+const POINTER_ORIGIN_AT: u32 = 22;
+const POINTER_DIRECTION_AT: u32 = 34;
+/// Whether there is a block under the ray (an option's one byte), then the block.
+const POINTER_HIT_AT: u32 = 46;
 /// `patina.client.input.held(handle, id, key, len) -> held`: client code's
 /// `input.held(@a)`, this machine's own action states [P1, D5; client-team, E2].
 pub const INPUT_HELD: &str = "patina.client.input.held";
@@ -124,6 +155,20 @@ pub fn camera_fn_name(member: crate::bindings::ClientMember) -> Option<&'static 
         C::CameraForward => CAMERA_FORWARD,
         C::CameraUp => CAMERA_UP,
         C::CameraFov => CAMERA_FOV,
+        _ => return None,
+    })
+}
+/// The pointer function a pointer member calls.
+pub fn pointer_fn_name(member: crate::bindings::ClientMember) -> Option<&'static str> {
+    use crate::bindings::ClientMember as C;
+    Some(match member {
+        C::PointerFree => POINTER_FREE,
+        C::PointerOverView => POINTER_OVER_VIEW,
+        C::PointerOrigin => POINTER_ORIGIN,
+        C::PointerDirection => POINTER_DIRECTION,
+        C::PointerOnGround => POINTER_ON_GROUND,
+        C::PointerBlock => POINTER_BLOCK,
+        C::PointerFace => POINTER_FACE,
         _ => return None,
     })
 }
@@ -407,6 +452,242 @@ impl Glue<'_> {
             out.push(l(v));
         }
         b.ret(out);
+        Ok(b.finish())
+    }
+
+    /// `manifold:pointer_view`'s type id, after checking `PointerView` is, field by
+    /// field, what this compiler reads at fixed offsets up to `hit`, and that a
+    /// `PointerHit` starts with its block (`[i32; 3]`) and its face (`[i8; 3]`)
+    /// [P6; tier 1]. An engine from before the pointer was published has none.
+    pub(crate) fn pointer_view(&self) -> Result<u64, String> {
+        use patina_host::schema::{Prim, Ty as S};
+        let r = self.bundle.description.resources.get("pointer_view").ok_or(
+            "this engine tells client code no pointer (`resources.pointer_view`): `pointer` isn't built against it",
+        )?;
+        let shape = &self
+            .bundle
+            .schemas
+            .payloads
+            .get(&r.payload)
+            .ok_or_else(|| format!("the pointer's payload `{}` has no schema", r.payload))?
+            .shape;
+        let S::Ref(t) = shape else {
+            return Err(format!("the pointer's payload is {shape:?}, not a record"));
+        };
+        let arr = |p: Prim, n: usize| S::Array(Box::new(S::Prim(p)), n);
+        let starts_with = |ty: &str, want: &[(&str, S)]| -> Result<bool, String> {
+            let fields = self.bundle.schemas.fields(ty)?;
+            Ok(fields.len() >= want.len()
+                && fields
+                    .iter()
+                    .zip(want)
+                    .all(|(f, (n, ty))| f.name == *n && f.ty == *ty))
+        };
+        let have = |ty: &str| -> Result<Vec<String>, String> {
+            Ok(self
+                .bundle
+                .schemas
+                .fields(ty)?
+                .iter()
+                .map(|f| format!("{}: {:?}", f.name, f.ty))
+                .collect())
+        };
+        // Its offsets ([`POINTER_FREE_AT`] and the rest) are these fields' widths.
+        let view = [
+            ("buttons_held", S::Prim(Prim::U8)),
+            ("buttons_pressed", S::Prim(Prim::U8)),
+            ("buttons_released", S::Prim(Prim::U8)),
+            ("wheel", arr(Prim::F32, 2)),
+            ("modifiers", S::Prim(Prim::U8)),
+            ("cursor_px", arr(Prim::F32, 2)),
+            ("cursor_free", S::Prim(Prim::Bool)),
+            ("over_viewport", S::Prim(Prim::Bool)),
+            ("ray_origin", arr(Prim::F32, 3)),
+            ("ray_dir", arr(Prim::F32, 3)),
+            ("hit", S::Option(Box::new(S::Ref("PointerHit".into())))),
+        ];
+        if !starts_with(t, &view)? {
+            return Err(format!(
+                "the pointer is {:?}, not the buttons, the cursor, its ray and the block under it this compiler reads",
+                have(t)?
+            ));
+        }
+        let hit = [("pos", arr(Prim::I32, 3)), ("normal", arr(Prim::I8, 3))];
+        if !starts_with("PointerHit", &hit)? {
+            return Err(format!(
+                "the block under the pointer starts with {:?}, not its place and its face, which this compiler reads",
+                have("PointerHit")?
+            ));
+        }
+        Ok(r.type_id)
+    }
+
+    /// A pointer function ([`POINTER_FNS`]): the tick's pointer read once, and the
+    /// member's values from its bytes. `free` and `over_view` are a byte each; the
+    /// ray's start and direction three `f32`s each, given as `f64`s; the block under
+    /// it follows an option's byte, its place three zigzag varints and its face
+    /// three signed bytes. `on_ground(height)` is worked out here from the ray: no
+    /// engine call. No pointer yet: the run is marked faulted and gives zeros, and
+    /// the calling client code returns (`client_faults`), as for [`ME`].
+    pub(crate) fn pointer_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let id = self.pointer_view()?;
+        const READ: &str = "[method]resource-bundle-handle.read-resource";
+        let iface = self.iface("manifold:ecs/resource-bundle");
+        let (read, sig) = self.import(m, &iface, READ)?;
+        let opt = self.types.result_of(&iface, READ)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let r = Self::answer_area(m, self.types.size(&opt).max(4));
+        // An optional place or direction: whether it is there, then its three.
+        let maybe = |of: ValTy| vec![ValTy::I32, of, of, of];
+        let (params, results) = match name {
+            POINTER_FREE | POINTER_OVER_VIEW => (vec![], vec![ValTy::I32]),
+            POINTER_ORIGIN | POINTER_DIRECTION => (vec![], vec![ValTy::F64; 3]),
+            POINTER_ON_GROUND => (vec![ValTy::F64], maybe(ValTy::F64)),
+            POINTER_BLOCK => (vec![], maybe(ValTy::I64)),
+            POINTER_FACE => (vec![], maybe(ValTy::F64)),
+            other => return Err(format!("`{other}` is no pointer function")),
+        };
+        let mut b = FnBuilder::new(name, params, results.clone());
+        let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+        let args = vec![l(bundle), i64c(id as i64), r.clone()];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, r.clone(), 0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(zeros(&results));
+        });
+        let cur = b.load(MemTy::I32, r.clone(), po);
+        // Three `f32`s from `at`, as `f64`s.
+        let three = |b: &mut FnBuilder, at: u32| -> Vec<Operand> {
+            (0..3)
+                .map(|k| {
+                    let bits = b.load(MemTy::I32, l(cur), at + 4 * k);
+                    l(b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits)))
+                })
+                .collect()
+        };
+        // `none` unless there is a block under the ray; then where its bytes start.
+        let hit = |b: &mut FnBuilder| -> patina_ir::Local {
+            let there = b.load(MemTy::U8, l(cur), POINTER_HIT_AT);
+            let nothing = b.un(UnOp::Eqz, ValTy::I32, l(there));
+            b.if_(l(nothing), |b| b.ret(zeros(&results)));
+            b.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Add,
+                    ValTy::I32,
+                    l(cur),
+                    i32c(POINTER_HIT_AT as i32 + 1),
+                ),
+            )
+        };
+        match name {
+            POINTER_FREE | POINTER_OVER_VIEW => {
+                let at = if name == POINTER_FREE {
+                    POINTER_FREE_AT
+                } else {
+                    POINTER_OVER_VIEW_AT
+                };
+                let bit = b.load(MemTy::U8, l(cur), at);
+                b.ret(vec![l(bit)]);
+            }
+            POINTER_ORIGIN => {
+                let v = three(&mut b, POINTER_ORIGIN_AT);
+                b.ret(v);
+            }
+            POINTER_DIRECTION => {
+                let v = three(&mut b, POINTER_DIRECTION_AT);
+                b.ret(v);
+            }
+            // Where the ray meets the level plane at the height: `none` when it
+            // is level (a ray of no direction is), and when the plane is behind
+            // it. The height is given back as it was asked, not as the sum's.
+            POINTER_ON_GROUND => {
+                let height = b.param(0);
+                let o = three(&mut b, POINTER_ORIGIN_AT);
+                let d = three(&mut b, POINTER_DIRECTION_AT);
+                let zero = || Operand::F64(0f64.to_bits());
+                let f = |b: &mut FnBuilder, op: BinOp, x: Operand, y: Operand| {
+                    l(b.set(ValTy::F64, Expr::Bin(op, ValTy::F64, x, y)))
+                };
+                let level = b.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::F64, d[1].clone(), zero()),
+                );
+                b.if_(l(level), |b| b.ret(zeros(&results)));
+                let rise = f(&mut b, BinOp::Sub, l(height), o[1].clone());
+                let along = f(&mut b, BinOp::DivS, rise, d[1].clone());
+                // Not `along < 0`: a sum that is no number is no place either.
+                let ahead = b.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::F64, along.clone(), zero()),
+                );
+                let behind = b.un(UnOp::Eqz, ValTy::I32, l(ahead));
+                b.if_(l(behind), |b| b.ret(zeros(&results)));
+                let dx = f(&mut b, BinOp::Mul, along.clone(), d[0].clone());
+                let x = f(&mut b, BinOp::Add, o[0].clone(), dx);
+                let dz = f(&mut b, BinOp::Mul, along, d[2].clone());
+                let z = f(&mut b, BinOp::Add, o[2].clone(), dz);
+                b.ret(vec![i32c(1), x, l(height), z]);
+            }
+            // Each of the place's three: a varint, then its sign from its low bit.
+            POINTER_BLOCK => {
+                let at = hit(&mut b);
+                let mut out = vec![i32c(1)];
+                for _ in 0..3 {
+                    let v = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                    let shift = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                    b.loop_(|b| {
+                        let byte = b.load(MemTy::U8, l(at), 0);
+                        b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(1)));
+                        let low = b.bin32(BinOp::And, l(byte), i32c(0x7f));
+                        let low = b.un(UnOp::ExtendU, ValTy::I32, l(low));
+                        let part = b.set(
+                            ValTy::I64,
+                            Expr::Bin(BinOp::Shl, ValTy::I64, l(low), l(shift)),
+                        );
+                        b.assign(v, Expr::Bin(BinOp::Or, ValTy::I64, l(v), l(part)));
+                        b.assign(shift, Expr::Bin(BinOp::Add, ValTy::I64, l(shift), i64c(7)));
+                        let more = b.bin32(BinOp::And, l(byte), i32c(0x80));
+                        b.emit(Inst::BrIf(l(more), 0));
+                    });
+                    let half = b.bin64(BinOp::ShrU, l(v), i64c(1));
+                    let odd = b.bin64(BinOp::And, l(v), i64c(1));
+                    let sign = b.bin64(BinOp::Sub, i64c(0), l(odd));
+                    out.push(l(b.bin64(BinOp::Xor, l(half), l(sign))));
+                }
+                b.ret(out);
+            }
+            // Past the place's three varints, the face: three signed bytes.
+            POINTER_FACE => {
+                let at = hit(&mut b);
+                for _ in 0..3 {
+                    b.loop_(|b| {
+                        let byte = b.load(MemTy::U8, l(at), 0);
+                        b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(1)));
+                        let more = b.bin32(BinOp::And, l(byte), i32c(0x80));
+                        b.emit(Inst::BrIf(l(more), 0));
+                    });
+                }
+                let mut out = vec![i32c(1)];
+                for k in 0..3 {
+                    let byte = b.load(MemTy::U8, l(at), k);
+                    let up = b.bin32(BinOp::Shl, l(byte), i32c(24));
+                    let signed = b.bin32(BinOp::ShrS, l(up), i32c(24));
+                    let wide = b.un(UnOp::ExtendS, ValTy::I32, l(signed));
+                    out.push(l(b.un(UnOp::I64ToF64, ValTy::I64, l(wide))));
+                }
+                b.ret(out);
+            }
+            _ => unreachable!("checked above"),
+        }
         Ok(b.finish())
     }
 
@@ -2229,6 +2510,8 @@ pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) 
         .collect();
     // `me` before this machine's body spawns marks the run faulted.
     names.push(ME.to_string());
+    // So does `pointer` before this machine has one.
+    names.extend(POINTER_FNS.map(String::from));
     let mut faults = false;
     for f in &mut m.functions {
         if !is_client(&f.name) {

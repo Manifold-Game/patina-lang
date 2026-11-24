@@ -1096,3 +1096,28 @@ host type Cue: handle
 // a player's body [the engine's zone_happenings].
 host event zone_entered(zone: Archetype?) = "Entity.zone_entered"
 host event zone_left(zone: Archetype?) = "Entity.zone_left"
+
+// ---- The pointer [P6; tier 1] --------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// This machine's pointer this tick (`manifold:pointer_view`): client code's, like
+// `camera`. Its buttons, wheel, modifiers and place on the screen aren't read: a
+// click is an action's press (`on press(@a)`).
+host type Pointer: unit
+host let pointer: Pointer = "guest:pointer"
+// Whether the cursor is free: shown and moved, not grabbed for looking around.
+host let Pointer.free: bool = "guest:pointer.free"
+// Whether it is over the game's view, not a menu or a panel.
+host let Pointer.over_view: bool = "guest:pointer.over_view"
+// The ray through the cursor (through the screen's centre while it is grabbed): where
+// it starts, and its direction, one long (zero before there is a camera).
+host let Pointer.origin: Vec3 = "guest:pointer.origin"
+host let Pointer.direction: Vec3 = "guest:pointer.direction"
+// Where the ray crosses the level plane at height `at` (the place's y): `none` when
+// the ray is level, points away from the plane, or has no direction. Worked out from
+// `origin` and `direction`: it sees no blocks.
+host fn Pointer.on_ground(at: distance) -> Vec3? = "guest:pointer.on_ground"
+// The block under the ray, within the engine's 256 blocks, and the way the face the
+// ray met faces (one long, out of the block): `none` when it meets no block.
+host let Pointer.block: BlockPos? = "guest:pointer.block"
+host let Pointer.face: Vec3? = "guest:pointer.face"

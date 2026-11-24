@@ -296,8 +296,8 @@ A `client component` runs on every machine that can see its entity, and changes 
 things look there: it draws for the frame in `on frame(dt: time)`, plays local sounds and
 effects, and keeps vars of its own, which are never synced or saved. It reads its
 settings, the synced vars of what it needs, `entity`, `dt`, `me` (the player at this
-machine) and `camera` (this machine's view: its `position`, `forward`, `up` and `fov`),
-and asks the server with a request.
+machine), `camera` (this machine's view: its `position`, `forward`, `up` and `fov`) and
+`pointer` (this machine's pointer), and asks the server with a request.
 
 - It draws lines, rings, ropes and words (`draw.text("…", at:)`) in a colour (`.green`,
   `.rgb(255, 160, 0, alpha: 0.5)`; the rope's brass when none) and a width in screen
@@ -319,8 +319,35 @@ and asks the server with a request.
   another player's input reads nothing held.
 - A HUD layer or a screen on this machine binds its vars as it binds synced ones:
   `Bind("me/game:scope.zooms")`.
+- `pointer` is where this machine points this tick. `pointer.free` is whether the cursor
+  is free (not grabbed for looking around) and `pointer.over_view` whether it is over the
+  game's view, not a menu or a panel. `pointer.origin` and `pointer.direction` are the
+  ray through the cursor, or through the screen's centre while the cursor is grabbed: a
+  place and a direction one long. `pointer.block` is the `BlockPos?` of the block under
+  the ray and `pointer.face` the `Vec3?` its face there faces, out of the block; both are
+  `none` when the ray meets no block. `pointer.on_ground(at: 64m)` is the `Vec3?` where
+  the ray crosses the level plane at that height: `none` when the ray is level or points
+  away from the plane.
 - Each of these in server code is an error: drawing, this machine's effects and stopping
-  a cue P0860, `me` and `camera` P0859.
+  a cue P0860, `me`, `camera` and `pointer` P0859.
+
+```patina
+component Plot {
+    sync var marked = 0
+}
+
+client component PlotCursor {
+    needs plot: Plot
+
+    on frame {
+        if pointer.free && pointer.over_view {
+            if let spot = pointer.on_ground(at: 64m) {
+                draw.ring(at: spot, normal: .up, radius: 0.5m)
+            }
+        }
+    }
+}
+```
 
 ```patina
 component Book {
