@@ -1037,6 +1037,25 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `sync(viewers)` one (P0855): most machines don't have it, and reading one only its
   owner has waits for a test like `entity == me`. Server code, other entities' code,
   `emit`, `start`, `wait`, amounts and adding a component are refused (P0854).
+- It calls its own component's functions, and a function that only computes: a
+  struct's, or one added to a type with `extend`, of the mod's own, whose code reads
+  nothing but its parameters and `self`, gives back a value and does nothing else, and
+  calls only functions that do the same. The server calls the same function, so one
+  rule answers the server's check and the player's preview. This is narrower than the
+  "computes only" a brain's score is held to, which may read the world and its
+  component's vars. What is not computing, each P0854 at the call with the first such
+  thing in the function named: a component's var or setting (read through an entity it
+  was handed too), `entity`, any host member but a `BlockPos`'s parts and neighbours,
+  the six directions and a `Hit`'s `point` and `distance`, `world.all`, `data`,
+  `random`, `print`, `emit`, `start`, `wait`, amounts, a block's property, `if mod`,
+  whether an entity has a component, a `Player` turned to its body, a `server { }`
+  block, a call through a trait, and a call of a function that does any of these. A
+  needed component's function is refused whatever it does, and so is another mod's
+  (a surface doesn't say what a function reads).
+- A shared function that can fault (an `int` sum, `%`, a list's item) is in the mod
+  twice: client code calls a copy whose fault ends that entity's frame, as a fault in
+  the frame's own code does, and the server's still fails its run. One that can't
+  fault is one function, called by both.
 - It hears a `sync` event of a component it needs (`on hero.leveled_up(level: int)`)
   on each machine the event reaches, the frame after it arrives, with the entity's
   frames as `on frame` has them. Such a handler can't draw (an event comes once):
@@ -1076,8 +1095,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   listed in `assets.txt`); `camera.shake(strength:, for:, rate:, at:, within:)` shakes
   this player's camera (up to 10deg and 10 s; 15 Hz and 16 m when none), scaled by
   their own setting. At most 32 cues a frame for a mod; a refused cue or shake is
-  silent. A `play_cue` in a plain function client code calls is the server's sound:
-  only a client component's own functions play here. Each is P0860 in server code.
+  silent. A `play_cue` in a function client code shares with the server would be the
+  server's sound, so it is not computing and the call is P0854: only a client
+  component's own functions play here. Each is P0860 in server code.
   `random` checks in client code but is not tested there. In a browser, see below.
 - In a client component, `play_cue` and `play_particles` give the `Cue` they played,
   which `cue.stop()` stops; a refused one is `none` (the engine's id 0). Only a client

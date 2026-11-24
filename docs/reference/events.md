@@ -328,6 +328,15 @@ machine), `camera` (this machine's view: its `position`, `forward`, `up` and `fo
   `none` when the ray meets no block. `pointer.on_ground(at: 64m)` is the `Vec3?` where
   the ray crosses the level plane at that height: `none` when the ray is level or points
   away from the plane.
+- It calls its own functions, and a function that only computes: a struct's function, or
+  one added to a type with `extend`, that reads nothing but its parameters and `self`,
+  gives back a value and does nothing else, and calls only functions like it. Server
+  code calls the same function, so a rule is written once and the server's check and
+  the player's preview can't drift apart. A function that reads a component's var or
+  setting, asks the world anything, or changes anything is refused at the call
+  (P0854), and its help names the first such thing. A needed component's functions
+  are the server's, whatever they do. (This is narrower than the "computes only" of a
+  brain's score, which may read the world.)
 - Each of these in server code is an error: drawing, this machine's effects and stopping
   a cue P0860, `me`, `camera` and `pointer` P0859.
 
@@ -364,6 +373,42 @@ client component BookHud {
         let hand = entity.socket(@base:hand_r)
         draw.line(from: hand, to: hand + 1m * .up, colour: .green, width: 3.0)
         draw.text("opened {book.opens}", at: hand, colour: .yellow, on_top: true)
+    }
+}
+```
+
+One test of a spot, asked by the server before it builds and by the player's machine
+to colour the cursor:
+
+```patina
+extend Vec3 {
+    fn on_road() -> bool => self.x > -14m && self.x < 10m && self.z > -9m && self.z < -7m
+}
+
+component Builder {
+    sync var placed = 0
+
+    on request place(player: Player, x: float, z: float) {
+        let spot = x * .east + 64.0 * .up + z * .south
+        if spot.on_road() {
+            player.tell("Not on the road.")
+            return
+        }
+        placed += 1
+    }
+}
+
+client component BuildCursor {
+    needs builder: Builder
+
+    on frame {
+        if let spot = pointer.on_ground(at: 64m) {
+            if spot.on_road() {
+                draw.ring(at: spot, normal: .up, radius: 0.5m, colour: .red)
+            } else {
+                draw.ring(at: spot, normal: .up, radius: 0.5m, colour: .green)
+            }
+        }
     }
 }
 ```
