@@ -1889,6 +1889,13 @@ impl Backend {
                 let f = glue.would_use_fn(&mut m)?;
                 m.functions.push(f);
             }
+            // The player's device [tier 1].
+            for name in client::DEVICE_FNS {
+                if any(&m, name) {
+                    let f = glue.device_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
             // A client call the engine refused is reported with its line.
             let refusing = client::REFUSING_FNS.iter().any(|f| m.function(f).is_some());
             if refusing {
@@ -4259,7 +4266,7 @@ impl Backend {
         // The loads of some of a component's parts that the entries above asked
         // for.
         // Client code's one frame system [P6; rung 14].
-        let frame_runs: Vec<client::FrameRun<'_>> = input
+        let mut frame_runs: Vec<client::FrameRun<'_>> = input
             .components
             .iter()
             .enumerate()
@@ -4268,7 +4275,7 @@ impl Backend {
                 c.handlers
                     .iter()
                     .enumerate()
-                    .filter(|(_, h)| h.event == "frame")
+                    .filter(|(_, h)| h.event == "frame" || h.event == client::DEVICE_CHANGED_EVENT)
                     .map(move |(hi, h)| (ci, hi, h))
             })
             .map(|(ci, hi, h)| client::FrameRun {
@@ -4453,7 +4460,11 @@ impl Backend {
                         .into(),
                 );
             }
-            let dt = frame_runs.iter().any(|r| !r.handler.params.is_empty());
+            // A change of device is heard before the frame's `on frame` [tier 1].
+            frame_runs.sort_by_key(|r| r.handler.event != client::DEVICE_CHANGED_EVENT);
+            let dt = frame_runs
+                .iter()
+                .any(|r| r.handler.event == "frame" && !r.handler.params.is_empty());
             let sys = glue.frame_system(&mut m, &frame_runs, &frames, dt)?;
             client_fns.push(sys.name.clone());
             m.functions.push(sys);
@@ -4882,6 +4893,14 @@ fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<
     // The pointer for `pointer` [P6; tier 1].
     if client::POINTER_FNS.iter().any(|f| m.function(f).is_some()) {
         ids.push(glue.pointer_view()?);
+    }
+    // The device for `me.device`, `me.gamepad` and `on device_changed` [tier 1].
+    if client::DEVICE_FNS
+        .iter()
+        .chain([&client::DEVICE_CHANGED])
+        .any(|f| m.function(f).is_some())
+    {
+        ids.push(glue.input_device_view()?);
     }
     Ok(ids)
 }

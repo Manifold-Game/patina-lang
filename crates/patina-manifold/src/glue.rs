@@ -117,6 +117,9 @@ pub struct Glue<'a> {
     /// The frame's labels so far, made when client code draws words: the engine
     /// takes at most [`crate::client::MOST_LABELS`] a frame [items-screens-1].
     pub labels: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The device the frame before saw, -1 before the first, made when client code
+    /// hears `on device_changed` [tier 1].
+    pub device_seen: std::cell::RefCell<Option<patina_ir::GlobalId>>,
     /// Whether the function being lowered is client code's: its `play_cue` plays on
     /// this machine only [items-screens-1].
     pub in_client: std::cell::Cell<bool>,
@@ -396,6 +399,7 @@ impl<'a> Glue<'a> {
             draws: Default::default(),
             client: Default::default(),
             labels: Default::default(),
+            device_seen: Default::default(),
             in_client: Default::default(),
             client_components: Default::default(),
             world_screens: Default::default(),
@@ -1728,6 +1732,11 @@ impl<'a> Glue<'a> {
                                 // not passed [tier 1].
                                 C::WouldUse => {
                                     out.push(call(crate::client::WOULD_USE, vec![], results));
+                                }
+                                // The player's device, likewise [tier 1].
+                                C::Device => out.push(call(crate::client::DEVICE, vec![], results)),
+                                C::Gamepad => {
+                                    out.push(call(crate::client::GAMEPAD, vec![], results))
                                 }
                                 // The strengths and the time, after the player.
                                 C::Rumble => {

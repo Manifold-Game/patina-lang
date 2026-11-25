@@ -202,7 +202,10 @@ pub fn check(
                                     if t.starts_with("guest:client.input.")
                                         || matches!(
                                             t,
-                                            "guest:client.rumble" | "guest:client.would_use"
+                                            "guest:client.rumble"
+                                                | "guest:client.would_use"
+                                                | "guest:client.device"
+                                                | "guest:client.gamepad"
                                         ) =>
                                 {
                                     format!(

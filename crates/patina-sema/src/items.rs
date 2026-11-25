@@ -6867,6 +6867,17 @@ fn handler_sig(
             .help("put it in a `client component`, which only changes how things look"),
         ),
         (true, "frame") => {}
+        // The device the player is using changed: heard on their own machine, in
+        // the frame it changed [tier 1].
+        (false, "device_changed") => diags.push(
+            Diagnostic::error(
+                "P0852",
+                range,
+                "`device_changed` is client code's: it is the device of the player's own machine",
+            )
+            .help("put it in a `client component`, which hears it on the player's machine"),
+        ),
+        (true, "device_changed") => {}
         (true, "press" | "release") => {
             if let Some(p) = predicted {
                 diags.push(

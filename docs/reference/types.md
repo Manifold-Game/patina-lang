@@ -377,8 +377,11 @@ function's parameter can't name a trait in its `with` (P0210).
   `player.walk_speed`, `sprint_speed` and `sneak_speed` are the speeds their body moves
   at now, `none` when they have no body.
 - In client code, `me.would_use` is a `Use?`, the struct `Use { prompt: string, action:
-  Action, needs_hold: bool, hold: float? }` of what the crosshair would use now. Server
-  code reads none.
+  Action, needs_hold: bool, hold: float? }` of what the crosshair would use now;
+  `me.device` is a `Device` (`.keyboard_and_mouse`, `.gamepad`, `.touch`) and
+  `me.gamepad` a `Gamepad?` (`.xbox`, `.playstation`, `.switch_pro`, `.joycon_pair`,
+  `.joycon`, `.gamecube`, `.steam_controller`, `.steam_deck`, `.other`), none while no
+  pad is connected. Server code reads none of them.
 - A reference to an entity is its lasting id: a reference kept in a `var` becomes `none`
   when the thing goes, and a player kept in a var or a map is kept by id while offline.
 - `==` compares entities by their lasting ids, and assets by their keys.

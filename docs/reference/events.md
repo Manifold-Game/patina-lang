@@ -96,6 +96,7 @@ The host's prelude lists every event with its values. The common ones:
 | `settings_changed` | a component whose settings changed | `(why: SettingsChange)` |
 | `load` | a component that lost a paused call | none |
 | `frame` | a client component, each frame | `(dt: time)` |
+| `device_changed` | a client component, on the frame the player's device changed | `(to: Device)` |
 | `screen_closed` | the components of what the screen is about: the entity's, the team's, the world's; for anything else, the player's body | `(player: Player, screen: Screen)` |
 
 A handler of a block's or a brain's event names as many of its values as it wants, in
@@ -358,6 +359,13 @@ client component Prompt {
     }
 }
 ```
+
+- `me.device` is the device prompts show, a `Device` (`.keyboard_and_mouse`, `.gamepad`,
+  `.touch`), and `me.gamepad` the pad's family (`.xbox`, `.playstation`, `.switch_pro`,
+  `.joycon_pair`, `.joycon`, `.gamecube`, `.steam_controller`, `.steam_deck`, `.other`),
+  `none` while no pad is connected: what a HUD needs to show the right button pictures.
+  `on device_changed(to: Device)` is heard once, on the frame the device changes (never
+  on the first frame), before that frame's `on frame`.
 - A HUD layer or a screen on this machine binds its vars as it binds synced ones:
   `Bind("me/game:scope.zooms")`.
 - `pointer` is where this machine points this tick. `pointer.free` is whether the cursor
@@ -393,8 +401,9 @@ client component Prompt {
   are the server's, whatever they do. (This is narrower than the "computes only" of a
   brain's score, which may read the world.)
 - Each of these in server code is an error: drawing, this machine's effects, stopping
-  a cue, switching an input context, a rumble and `would_use` P0860, `me`, `camera` and
-  `pointer` P0859.
+  a cue, switching an input context, a rumble, `would_use`, `device` and `gamepad` P0860,
+  `me`, `camera` and `pointer` P0859, and `on device_changed` in a server component
+  P0852.
 
 ```patina
 component Wallet {

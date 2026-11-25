@@ -1283,7 +1283,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   frame ends there as at a fault: what it drew is dropped and its vars stay as they
   were. `leave` of a context that isn't on, or is another mod's, does nothing and says
   nothing. The engine's input events (a context suspended or resumed, the device
-  changed) aren't heard. Each is P0860 in server code, and an engine without them
+  changed) aren't heard: a change of device is heard from the device view instead
+  (`on device_changed`, below). Each is P0860 in server code, and an engine without them
   (`input_contexts`) builds no mod that uses them.
 - `me.rumble(low:, high:, for:)` is the engine's `input.play-haptic` of a `rumble`: each
   motor's strength held to 0..1, the time held to 65.535 s (a `u16` of milliseconds);
@@ -1303,6 +1304,21 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   The server decides the use; this is for a HUD. Each read is one call to the engine:
   read it once a frame and keep it. P0860 in server code; an engine without
   `use_target` builds no mod that reads it.
+- `me.device` is the engine's `manifold:input_device_view` (tier 1): the `Device` prompts
+  show (`.keyboard_and_mouse`, `.gamepad`, `.touch`), and `me.gamepad` the `Gamepad?` of
+  the connected pad (`.xbox`, `.playstation`, `.switch_pro`, `.joycon_pair`, `.joycon`,
+  `.gamecube`, `.steam_controller`, `.steam_deck`, `.other`), none while none is. The
+  view is refreshed once a frame; before its first refresh there is none, and reading
+  either ends that frame or handler, as reading `camera` does. A number past these
+  cases (a newer engine's) reads as `.keyboard_and_mouse` and as `.other`. The view's
+  menu mode (pointer or focus) and its bindings' generation aren't read.
+- `on device_changed(to: Device)` in a client component is heard once on the frame the
+  device differs from the frame before, never on the first frame the view is seen, nor
+  while there is none; a change of pad alone (`me.gamepad`) isn't one. It runs in the
+  frame system, before that frame's `on frame`, on each entity that carries the
+  component, and can't draw (it sets a var `on frame` draws). It doesn't run on a frame
+  after a reload: the device seen before is the module's and starts over. P0852 in a
+  server component.
 - What client code does with what it points at is held by limits that were here before
   it: a request carries no `BlockPos` and no `Vec3` (P0512), so a click sends a block's
   `x`, `y` and `z` as ints or a place's as floats (`spot.x / 1m`), and server code can't

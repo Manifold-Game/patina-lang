@@ -123,6 +123,10 @@ pub enum ClientMember {
     PointerEntity,
     /// `me.would_use`: `input.use-target` [tier 1].
     WouldUse,
+    /// `me.device`: `manifold:input_device_view`'s prompt device [tier 1].
+    Device,
+    /// `me.gamepad`: its pad's family [tier 1].
+    Gamepad,
 }
 
 impl ClientMember {
@@ -166,6 +170,8 @@ impl ClientMember {
             "guest:camera.trace" => Self::CameraTrace,
             "guest:pointer.entity" => Self::PointerEntity,
             "guest:client.would_use" => Self::WouldUse,
+            "guest:client.device" => Self::Device,
+            "guest:client.gamepad" => Self::Gamepad,
             _ => return None,
         })
     }

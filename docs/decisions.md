@@ -813,6 +813,28 @@ alternative]:
 - **The volume's index isn't read**: nothing in the language names an entity's usable
   volumes. The alternative: `use.volume: int`.
 
+How tier 1 bound the player's device [built 2026-11-25 on the engine's `edb445040a`; each
+call below decided within the rules, owner to confirm, with its alternative]:
+- **`me.device: Device` and `me.gamepad: Gamepad?`**, the view's `prompt_device` and
+  `family`, the pad's families named plainly (`switch_pro`, `joycon_pair`, `joycon`,
+  `other` for the engine's `NintendoPro`, `NintendoJoyConPair`, `NintendoJoyConSingle`
+  and `Generic`). The alternative: the engine's names.
+- **A number past the cases reads as the first `Device` and as `Gamepad.other`**: the
+  view's fields are bytes, with no case list in the engine's description for the build
+  to check against (as `camera.mode`'s `CameraModeWire` is checked: its read passes the
+  number through, which that check makes safe), so the read holds them. The
+  alternative: end the frame, as an absent view does, which would blank a HUD on a newer
+  engine's new device.
+- **An absent view ends the run** at the first read, as `camera` and `pointer` do.
+- **`on device_changed(to: Device)`** is the compiler's own event, raised in the frame
+  system from the view: the device is looked at once a frame and kept in a global of the
+  module; a frame whose device differs from the last one seen runs every carrier's
+  handler, before that frame's `on frame`. Not on the first frame seen, not while there
+  is no view, not on a change of pad alone, and not across a reload (the global starts
+  over). It can't draw, as a press handler can't. The alternatives: the engine's own
+  input events (`input.take-events`, its device change), which are not on the script
+  list; or no event, an author comparing `me.device` with a var of their own each frame.
+
 ## Time and waiting
 
 - `as: .title` (and `.subtitle`, `.hint`) is the base library's message style of that

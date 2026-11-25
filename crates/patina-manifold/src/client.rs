@@ -2367,8 +2367,21 @@ impl Glue<'_> {
         if dt {
             self.read_dt(&mut b, m, l(bundle), st)?;
         }
+        // `on device_changed(to:)`: the device looked at once a frame, its handlers
+        // run only on a frame it changed [tier 1].
+        let device = if runs.iter().any(|r| r.handler.event == DEVICE_CHANGED_EVENT) {
+            let f = self.device_changed_fn(m)?;
+            crate::glue::add_once(m, f);
+            let r = b.call_fn(DEVICE_CHANGED, vec![], &[ValTy::I32, ValTy::I32]);
+            Some((r[0], r[1]))
+        } else {
+            None
+        };
         let list = Self::answer_area(m, 8);
         for run in runs {
+            let heard = (run.handler.event == DEVICE_CHANGED_EVENT)
+                .then_some(device)
+                .flatten();
             let fr = &frames[run.component];
             // What the run reads and may write back: what its body touches.
             let touch = crate::frames::Touch::client(frames, &run.reach, run.access);
@@ -2384,13 +2397,27 @@ impl Glue<'_> {
                 list.clone(),
             ];
             self.checked_read(&query_sig, &args, &b)?;
-            b.emit(Inst::Call {
-                callee: query.clone(),
-                args,
-                results: vec![],
-            });
+            // A change's handlers ask for no entities on a frame it didn't change.
+            if let Some((changed, _)) = heard {
+                b.if_(l(changed), |b| {
+                    b.emit(Inst::Call {
+                        callee: query.clone(),
+                        args,
+                        results: vec![],
+                    });
+                });
+            } else {
+                b.emit(Inst::Call {
+                    callee: query.clone(),
+                    args,
+                    results: vec![],
+                });
+            }
             let at = b.load(MemTy::I32, list.clone(), 0);
             let n = b.load(MemTy::I32, list.clone(), 4);
+            if let Some((changed, _)) = heard {
+                b.assign(n, Expr::Bin(BinOp::Mul, ValTy::I32, l(n), l(changed)));
+            }
             let end = b.bin32(BinOp::Mul, l(n), i32c(8));
             let end = b.bin32(BinOp::Add, l(at), l(end));
             let mut failure: Result<(), String> = Ok(());
@@ -2441,9 +2468,15 @@ impl Glue<'_> {
                     // lasting id is not sent, so client code's id is the handle too
                     // (`entity == me` compares them).
                     let mut args = vec![l(ctx), l(entity), l(entity)];
+                    // The frame's `dt`, or the device a change is to.
                     if !run.handler.params.is_empty() {
-                        let bits = b.set(ValTy::I32, g(st.dt));
-                        args.push(l(b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits))));
+                        match heard {
+                            Some((_, to)) => args.push(l(to)),
+                            None => {
+                                let bits = b.set(ValTy::I32, g(st.dt));
+                                args.push(l(b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits))));
+                            }
+                        }
                     }
                     b.call_fn(&run.handler.qualified, args, &[]);
                     let faulted = b.set(ValTy::I32, g(st.faulted));
@@ -2831,9 +2864,11 @@ pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) 
         .collect();
     // `me` before this machine's body spawns marks the run faulted.
     names.push(ME.to_string());
-    // So do `camera` and `pointer` before this machine has one.
+    // So do `camera` and `pointer` before this machine has one, and the device
+    // before its first refresh [tier 1].
     names.extend(CAMERA_FNS.map(String::from));
     names.extend(POINTER_FNS.map(String::from));
+    names.extend(DEVICE_FNS.map(String::from));
     // And a client call the engine refused, which says so [tier 1].
     names.extend(REFUSING_FNS.map(String::from));
     // And a ray, which reads the camera or the pointer [tier 1].
@@ -4040,6 +4075,158 @@ impl Glue<'_> {
             l(going),
             l(progress),
         ]);
+        Ok(b.finish())
+    }
+}
+
+// ---- The player's device [tier 1] ------------------------------------------------------
+
+/// `me.device`: `manifold:input_device_view`'s `prompt_device`, a `Device` [tier 1].
+pub const DEVICE: &str = "patina.client.device";
+/// `me.gamepad`: its `family`, a `Gamepad?` (-1 while no pad is connected).
+pub const GAMEPAD: &str = "patina.client.gamepad";
+/// The device's members: each ends the run, as `camera`'s do, before the view's first
+/// refresh.
+pub const DEVICE_FNS: [&str; 2] = [DEVICE, GAMEPAD];
+/// The frame system's look at the device for `on device_changed(to:)`, once a frame:
+/// `() -> (changed, device)`. Not changed on the first frame it is seen, nor while
+/// there is no view.
+pub const DEVICE_CHANGED: &str = "patina.client.device_changed";
+/// The event a client component hears it by.
+pub const DEVICE_CHANGED_EVENT: &str = "device_changed";
+/// The prelude's `Device` cases (keyboard and mouse, gamepad, touch) and `Gamepad`
+/// cases (the engine's `GamepadFamily`, in its order, `other` its `Generic`): a
+/// number past them, from a newer engine, reads as the first `Device` and as
+/// `Gamepad.other`.
+const DEVICES: i32 = 3;
+const GAMEPADS: i32 = 9;
+
+impl Glue<'_> {
+    /// `manifold:input_device_view`'s type id, after checking `InputDeviceView` starts
+    /// with what this compiler reads at fixed offsets: `prompt_device` and `ui_mode`
+    /// (a byte each), then `family` (`Option<u8>`: a byte that says whether, then the
+    /// family) [tier 1].
+    pub(crate) fn input_device_view(&self) -> Result<u64, String> {
+        use patina_host::schema::{Prim, Ty as S};
+        let r = self.bundle.description.resources.get("input_device").ok_or(
+            "this engine tells client code no device (`resources.input_device`): `me.device`, `me.gamepad` and `on device_changed` aren't built against it",
+        )?;
+        let shape = &self
+            .bundle
+            .schemas
+            .payloads
+            .get(&r.payload)
+            .ok_or_else(|| format!("the device's payload `{}` has no schema", r.payload))?
+            .shape;
+        let S::Ref(t) = shape else {
+            return Err(format!("the device's payload is {shape:?}, not a record"));
+        };
+        let fields = self.bundle.schemas.fields(t)?;
+        let want = [
+            ("prompt_device", S::Prim(Prim::U8)),
+            ("ui_mode", S::Prim(Prim::U8)),
+            ("family", S::Option(Box::new(S::Prim(Prim::U8)))),
+        ];
+        let same = fields.len() >= want.len()
+            && fields
+                .iter()
+                .zip(&want)
+                .all(|(f, (n, ty))| f.name == *n && f.ty == *ty);
+        if !same {
+            let have: Vec<String> = fields
+                .iter()
+                .map(|f| format!("{}: {:?}", f.name, f.ty))
+                .collect();
+            return Err(format!(
+                "the device view is {have:?}, not the prompt device, the menu mode and the pad's family this compiler reads"
+            ));
+        }
+        Ok(r.type_id)
+    }
+
+    /// The frame's device view read: whether there is one, and where its bytes are.
+    fn read_device(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+    ) -> Result<(patina_ir::Local, patina_ir::Local), String> {
+        let id = self.input_device_view()?;
+        const READ: &str = "[method]resource-bundle-handle.read-resource";
+        let iface = self.iface("manifold:ecs/resource-bundle");
+        let (read, sig) = self.import(m, &iface, READ)?;
+        let opt = self.types.result_of(&iface, READ)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let area = Self::answer_area(m, self.types.size(&opt).max(4));
+        let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+        let args = vec![l(bundle), i64c(id as i64), area.clone()];
+        self.checked(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, area.clone(), 0);
+        let cur = b.load(MemTy::I32, area, po);
+        Ok((has, cur))
+    }
+
+    /// The `Device` at `cur`: its first byte, the first case when past the cases.
+    fn device_at(b: &mut FnBuilder, cur: patina_ir::Local) -> patina_ir::Local {
+        let d = b.load(MemTy::U8, l(cur), 0);
+        let past = b.bin32(BinOp::GeU, l(d), i32c(DEVICES));
+        b.if_(l(past), |b| b.assign(d, Expr::Op(i32c(0))));
+        d
+    }
+
+    /// A device function ([`DEVICE_FNS`]): the frame's device view read once. No view
+    /// yet (before the first frame's refresh): the run is marked faulted and gives
+    /// the first case or none, and the calling client code returns, as `camera`'s
+    /// members do [tier 1].
+    pub(crate) fn device_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let mut b = FnBuilder::new(name, vec![], vec![ValTy::I32]);
+        let (has, cur) = self.read_device(&mut b, m)?;
+        let gamepad = name == GAMEPAD;
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(vec![i32c(if gamepad { -1 } else { 0 })]);
+        });
+        if !gamepad {
+            let d = Self::device_at(&mut b, cur);
+            b.ret(vec![l(d)]);
+            return Ok(b.finish());
+        }
+        // `family`: none, or the pad's family after the byte that says so.
+        let some = b.load(MemTy::U8, l(cur), 2);
+        let absent = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(absent), |b| b.ret(vec![i32c(-1)]));
+        let f = b.load(MemTy::U8, l(cur), 3);
+        let past = b.bin32(BinOp::GeU, l(f), i32c(GAMEPADS));
+        b.if_(l(past), |b| b.assign(f, Expr::Op(i32c(GAMEPADS - 1))));
+        b.ret(vec![l(f)]);
+        Ok(b.finish())
+    }
+
+    /// [`DEVICE_CHANGED`]: the device this frame against the one the frame before
+    /// (a global of its own, -1 before the first look): changed only when both were
+    /// seen and differ. No view: unchanged, and nothing kept [tier 1].
+    pub(crate) fn device_changed_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let last = *self
+            .device_seen
+            .borrow_mut()
+            .get_or_insert_with(|| m.global(-1));
+        let mut b = FnBuilder::new(DEVICE_CHANGED, vec![], vec![ValTy::I32, ValTy::I32]);
+        let (has, cur) = self.read_device(&mut b, m)?;
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| b.ret(vec![i32c(0), i32c(0)]));
+        let d = Self::device_at(&mut b, cur);
+        let was = b.set(ValTy::I32, Expr::Op(Operand::Global(last)));
+        b.emit(Inst::SetGlobal(last, l(d)));
+        let differs = b.bin32(BinOp::Ne, l(was), l(d));
+        let seen = b.bin32(BinOp::GeS, l(was), i32c(0));
+        let changed = b.bin32(BinOp::And, l(differs), l(seen));
+        b.ret(vec![l(changed), l(d)]);
         Ok(b.finish())
     }
 }

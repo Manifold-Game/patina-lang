@@ -296,6 +296,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `local_player` | `me` in client code [P6]. |
 | `camera_view` | `camera` in client code: its `position`, `forward`, `up` and `fov` [P6; reach-1], and its `mode` [tier 1]. |
 | `pointer_view` | `pointer` in client code: its `free`, `over_view`, `origin`, `direction`, `block` and `face`, and `on_ground(at:)`, worked out from the ray. Its buttons, wheel, modifiers and the cursor's pixels aren't read [P6; tier 1]. |
+| `input_device` | `me.device` (its `prompt_device`, a `Device`) and `me.gamepad` (its `family`, a `Gamepad?`) in client code, and a client component's `on device_changed(to:)`, heard in the frame system on a frame the device differs from the one before. A number past the cases reads as the first `Device` and as `Gamepad.other`; `ui_mode` and `bindings_generation` are not read [tier 1]. |
 | `action_catalog`, `action_states` | Client code's `on press(@a)` and `on release(@a)`, once per input tick, and `me.input.held(@a)` and `.value(@a)`: an action's view handle found by its key in the catalog, its bits and value in the tick's states [P1, P6; client-team]. |
 
 ## Not reached
@@ -349,7 +350,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 
 | Resource | Status | Why |
 |---|---|---|
-| `cursor_target`, `input_device` | waits | The block under the crosshair, and the device the player is using (tier 1, `~/Documents/circuit-td/TIER-1.md` sections 2 and 4; published by the engine since `0d694b25df`): not yet reached, being bound next. |
+| `cursor_target` | waits | The block under the crosshair and the cell in front of its face (published by the engine since `0d694b25df`; `~/Documents/circuit-td/TIER-1.md`'s engine changes ask for it beside the pointer view): not yet reached; no binding has been approved for it. |
 
 ## Checking the corpus against the host
 

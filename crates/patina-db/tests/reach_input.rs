@@ -7,8 +7,9 @@
 //! machine's script log with the engine's reason and ends the handler, as a fault
 //! does. Server code is refused all three (P0860), and an engine without them
 //! builds no mod that uses them. `me.rumble(…)` is `input.play-haptic`, held to what
-//! the engine takes. `me.would_use` is `input.use-target`, a `Use?`. Fails without an
-//! engine.
+//! the engine takes. `me.would_use` is `input.use-target`, a `Use?`; `me.device` and
+//! `me.gamepad` read `manifold:input_device_view`, and `on device_changed(to:)` is heard
+//! from it once on a frame the device changed. Fails without an engine.
 
 mod review_backend_support;
 
@@ -699,24 +700,6 @@ fn what_the_player_would_use_is_read_as_the_engine_gives_it() {
     assert_eq!(run.host().asked(USE).len(), 3, "one call a frame");
 }
 
-/// It is client code's: server code is refused it (P0860).
-#[test]
-fn server_code_reads_no_use() {
-    let Some(backend) = backend() else { return };
-    for read in ["p.would_use == none"] {
-        let src = format!(
-            "component Shop {{\n    var seen = false\n    on use(other) {{\n        for p in world.players {{\n            seen = {read}\n        }}\n    }}\n}}\n"
-        );
-        let b = build_with(&backend, &[("shop.pta", &src)], input_assets());
-        let (code, msg) = first_error(&b);
-        assert_eq!(code, "P0860", "{read}: {msg}");
-        assert!(
-            msg.contains("the input of the player's own machine"),
-            "{msg}"
-        );
-    }
-}
-
 /// An engine without `use_target` (the feature and the member): a mod that reads
 /// `me.would_use` isn't built, and says why; one that doesn't builds.
 #[test]
@@ -743,4 +726,271 @@ fn an_engine_without_use_target_builds_no_mod_that_reads_it() {
         "{said:#?}"
     );
     linked(build_with(&backend, &[("p.pta", BUILDER)], input_assets()));
+}
+
+// ---- The player's device ---------------------------------------------------------------
+
+/// `manifold:input_device_view` as the engine's `InputDeviceView`, encoded by the
+/// engine's description of it (the menu mode and the bindings' generation, which
+/// client code doesn't read, not zero).
+fn device_view(backend: &Backend, prompt: u8, family: Option<u8>) -> Vec<u8> {
+    patina_host::value::encode_payload(
+        &backend.bundle.schemas,
+        "input-device",
+        &Value::record([
+            ("prompt_device", Value::Uint(u64::from(prompt))),
+            ("ui_mode", Value::Uint(1)),
+            (
+                "family",
+                family.map_or(Value::none(), |f| Value::some(Value::Uint(u64::from(f)))),
+            ),
+            ("bindings_generation", Value::Uint(300)),
+        ]),
+    )
+    .expect("the engine's `input-device` encodes")
+}
+
+/// A client's host with entity 4 in view, the local player and the device view as it
+/// is now (none: not refreshed yet).
+fn device_host(
+    decls: &Value,
+    backend: &Backend,
+    device: &Rc<RefCell<Option<Vec<u8>>>>,
+) -> Scripted {
+    let res = &backend.bundle.description.resources;
+    let (me_id, device_id) = (res["local_player"].type_id, res["input_device"].type_id);
+    let mut h = Scripted::new();
+    fresh(&mut h, decls, 4, true);
+    let d = Rc::clone(device);
+    h.on(READ, move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let id = args[1].i64() as u64;
+        if id == me_id {
+            cx.list_at(rp, 1, 4, &local_player());
+        } else if id == device_id {
+            match &*d.borrow() {
+                Some(bytes) => cx.list_at(rp, 1, 4, bytes),
+                None => cx.u8(rp, 0),
+            }
+        } else {
+            panic!("read resource {id}")
+        }
+        Ok(vec![])
+    });
+    h.on(QUERY, move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let p = cx.alloc(&4u64.to_le_bytes());
+        cx.u32(rp, p);
+        cx.u32(rp + 4, 1);
+        Ok(vec![])
+    });
+    h
+}
+
+/// The device's reads, `on device_changed` and the event's handler, beside what a
+/// HUD keeps: `device` and `pad` as numbers (-1 none), `changes` heard, `last` the
+/// device a change was to, `frames` the frames read and `at` how many there were
+/// when the last change was heard.
+const PAD: &str = "component Hook {
+    sync var n = 0
+}
+
+client component Pad {
+    needs hook: Hook
+    var device = -1
+    var pad = -1
+    var changes = 0
+    var last = -1
+    var frames = 0
+    var at = -1
+
+    on device_changed(to: Device) {
+        changes += 1
+        at = frames
+        if to == .gamepad {
+            last = 1
+        } else if to == .touch {
+            last = 2
+        } else {
+            last = 0
+        }
+    }
+
+    on frame {
+        let d = me.device
+        frames += 1
+        if d == .gamepad {
+            device = 1
+        } else if d == .touch {
+            device = 2
+        } else {
+            device = 0
+        }
+        if let g = me.gamepad {
+            if g == .xbox {
+                pad = 0
+            } else if g == .playstation {
+                pad = 1
+            } else if g == .other {
+                pad = 8
+            } else {
+                pad = 5
+            }
+        } else {
+            pad = -1
+        }
+    }
+}
+";
+
+/// The pad's client vars on entity 4, in order.
+fn pad_vars(run: &mut Run<'_>) -> Vec<i64> {
+    let bytes = &run.host().parts[&(4, part("pad--client"))];
+    let mut at = 0;
+    let mut ints = Vec::new();
+    for _ in 0..6 {
+        let mut v = 0u64;
+        let mut shift = 0;
+        loop {
+            let b = bytes[at];
+            at += 1;
+            v |= u64::from(b & 0x7f) << shift;
+            if b & 0x80 == 0 {
+                break;
+            }
+            shift += 7;
+        }
+        ints.push(((v >> 1) as i64) ^ -((v & 1) as i64));
+    }
+    ints
+}
+
+/// `me.device` and `me.gamepad` from the view's bytes, and `on device_changed(to:)`
+/// heard once on each frame the device differs from the frame before: not on the
+/// first frame it is seen, not while there is no view, not when only the pad
+/// changes, and before that frame's `on frame`. Before the view's first refresh the
+/// frame ends at the first read. A number past the cases, from a newer engine,
+/// reads as the keyboard and mouse, and a family past them as `other`.
+#[test]
+fn the_device_is_read_and_its_change_heard_once() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build_with(&backend, &[("pad.pta", PAD)], input_assets()));
+    let decls = declared(&backend, &linked);
+    let frame = system_named(&decls, "patina_frame");
+    let device_id = backend.bundle.description.resources["input_device"].type_id;
+    let reads = read_set_of(&decls, "patina_frame");
+    assert!(reads.contains(&device_id), "{reads:?}");
+    let device: Rc<RefCell<Option<Vec<u8>>>> = Rc::default();
+    let h = device_host(&decls, &backend, &device);
+    let mut run = Run::new(&linked, h);
+    start(&mut run);
+    let show = |run: &mut Run<'_>, now: Option<(u8, Option<u8>)>| {
+        *device.borrow_mut() = now.map(|(p, f)| device_view(&backend, p, f));
+        system(run, frame);
+        pad_vars(run)
+    };
+    // [device, pad, changes, last, frames, at]
+    assert_eq!(
+        show(&mut run, None),
+        [-1, -1, 0, -1, 0, -1],
+        "no view: the frame ends"
+    );
+    assert_eq!(
+        show(&mut run, Some((0, None))),
+        [0, -1, 0, -1, 1, -1],
+        "first seen: no change"
+    );
+    assert_eq!(show(&mut run, Some((0, None))), [0, -1, 0, -1, 2, -1]);
+    assert_eq!(
+        show(&mut run, Some((1, Some(1)))),
+        [1, 1, 1, 1, 3, 2],
+        "to a gamepad, heard before the frame"
+    );
+    assert_eq!(
+        show(&mut run, Some((1, Some(0)))),
+        [1, 0, 1, 1, 4, 2],
+        "another pad: no change of device"
+    );
+    assert_eq!(
+        show(&mut run, None),
+        [1, 0, 1, 1, 4, 2],
+        "no view: nothing heard, the frame ends"
+    );
+    assert_eq!(
+        show(&mut run, Some((2, None))),
+        [2, -1, 2, 2, 5, 4],
+        "to touch"
+    );
+    assert_eq!(
+        show(&mut run, Some((9, Some(20)))),
+        [0, 8, 3, 0, 6, 5],
+        "past the cases: the keyboard and mouse, the pad `other`"
+    );
+    assert_eq!(
+        show(&mut run, Some((0, Some(8)))),
+        [0, 8, 3, 0, 7, 5],
+        "the same device: nothing heard"
+    );
+}
+
+/// The read set a client system declares.
+fn read_set_of(decls: &Value, name: &str) -> Vec<u64> {
+    let s = systems_of(decls, "client")
+        .into_iter()
+        .find(|s| text(at(s, "name")) == name)
+        .unwrap_or_else(|| panic!("no client system `{name}`"));
+    items(at(s, "read_set")).iter().map(uint).collect()
+}
+
+/// All three are client code's: server code is refused each (P0860), and a server
+/// component's `on device_changed` (P0852).
+#[test]
+fn server_code_reads_no_use_and_no_device() {
+    let Some(backend) = backend() else { return };
+    for read in [
+        "p.would_use == none",
+        "p.device == .touch",
+        "p.gamepad == none",
+    ] {
+        let src = format!(
+            "component Shop {{\n    var seen = false\n    on use(other) {{\n        for p in world.players {{\n            seen = {read}\n        }}\n    }}\n}}\n"
+        );
+        let b = build_with(&backend, &[("shop.pta", &src)], input_assets());
+        let (code, msg) = first_error(&b);
+        assert_eq!(code, "P0860", "{read}: {msg}");
+        assert!(
+            msg.contains("the input of the player's own machine"),
+            "{msg}"
+        );
+    }
+    let src = "component Shop {\n    var n = 0\n    on device_changed(to: Device) {\n        n += 1\n    }\n}\n";
+    let b = build_with(&backend, &[("shop.pta", src)], input_assets());
+    let (code, msg) = first_error(&b);
+    assert_eq!(code, "P0852", "{msg}");
+    assert!(msg.contains("`device_changed` is client code's"), "{msg}");
+}
+
+/// An engine that publishes no device view: a mod that reads the device isn't
+/// built, and says why; one that doesn't builds.
+#[test]
+fn an_engine_without_the_device_view_builds_no_mod_that_reads_it() {
+    let Some(engine) = engine() else { return };
+    let mut bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
+    assert!(
+        bundle
+            .description
+            .resources
+            .remove("input_device")
+            .is_some()
+    );
+    let backend = Arc::new(Backend::new(bundle).expect("a backend"));
+    let said = errors(&backend, PAD);
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(
+        said[0].1.contains(
+            "this engine tells client code no device (`resources.input_device`): `me.device`, `me.gamepad` and `on device_changed` aren't built against it"
+        ),
+        "{said:#?}"
+    );
+    linked(build_with(&backend, &[("p.pta", PROMPT)], input_assets()));
 }

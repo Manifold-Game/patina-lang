@@ -1305,3 +1305,19 @@ struct Use {
 }
 // Client code's: none with nothing to use.
 host let Player.would_use: Use? = "guest:client.would_use"
+
+// ---- The player's device [tier 1] ----------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The kind of device the player is using, the one prompts show.
+enum Device { keyboard_and_mouse, gamepad, touch }
+// A gamepad's family, for its button pictures: `joycon_pair` is two Joy-Cons held
+// together, `joycon` one held alone, `other` any pad the engine doesn't tell apart.
+enum Gamepad { xbox, playstation, switch_pro, joycon_pair, joycon, gamecube, steam_controller, steam_deck, other }
+// The device this frame. Client code's.
+host let Player.device: Device = "guest:client.device"
+// The gamepad prompts show: none while no pad is connected. Client code's.
+host let Player.gamepad: Gamepad? = "guest:client.gamepad"
+// The device changed: heard once, by a client component, on the frame it differs
+// from the frame before (never on the first), before that frame's `on frame`.
+host event device_changed(to: Device) = "guest:device_changed"
