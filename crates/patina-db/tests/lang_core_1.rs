@@ -407,3 +407,70 @@ fn an_upgrade_cant_read_an_optional_vars_older_copy() {
         .validate_all(&linked.component)
         .expect("the component validates");
 }
+
+// ---- the prelude's free functions in a struct's and an `extend`'s functions -------
+
+/// `min` and `max` in a struct's function and in an `extend`'s: a bare name there
+/// was only the type's own, so the prelude's free functions were "not found".
+const HOLDERS: &str = "struct Span {
+    low: int
+    high: int
+
+    fn clamp(n: int) -> int => max(low, min(n, high))
+}
+
+extend Span {
+    fn widest(a: int, b: int, c: int) -> int {
+        return max(a, b, c) - min(low, high)
+    }
+}
+
+component Holders {
+    var out = 0
+
+    on use(other) {
+        let s = Span(low: 2, high: 9)
+        out = s.clamp(40) + 100 * s.clamp(-3) + 10000 * s.widest(4, b: 7, c: 5)
+    }
+}
+";
+
+#[test]
+fn free_functions_run_in_a_structs_and_an_extends_functions() {
+    let Some(_) = backend() else { return };
+    // 9, 100 * 2, 10000 * (7 - 2)
+    assert_eq!(used(HOLDERS, "Holders", "holders", seen(0)), seen(50209));
+}
+
+/// The game's own case (circuit-td `build.pta`): `extend Vec3` with `min` of two
+/// distances, beside the other free functions a bare name can call. (The game's
+/// gap note wrote the body as a bare `min(a, b)`; a `{ }` body gives its value with
+/// `return` [decisions: function bodies], so that is written here.)
+#[test]
+fn free_functions_check_in_an_extend_of_a_host_type() {
+    let Some(backend) = backend() else { return };
+    let src = "extend Vec3 {
+    fn nearer(a: distance, b: distance) -> distance {
+        return min(a, b)
+    }
+
+    fn farther(a: distance, b: distance) -> distance => max(a, b)
+
+    fn roll() -> int => random(in: 1..6)
+
+    fn stamp() -> Moment => now()
+}
+
+component Uses {
+    on use(other) {}
+}
+";
+    let b = build(&backend, &[("mod.pta", src)]);
+    let errors: Vec<_> = b
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| (d.code, d.message.clone()))
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+}

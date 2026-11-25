@@ -11069,14 +11069,8 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        // The greater or the lesser of two numbers.
-        if matches!(t.text.as_str(), "max" | "min") {
-            return self.min_max(t, args, range);
-        }
-        // `random(in: 2..4)`: a whole number in a range, drawn from the world's seed
-        // [T4].
-        if t.text == "random" {
-            return self.random_call(t, args, range);
+        if let Some(e) = self.free_call(t, args, range, how) {
+            return e;
         }
         // Not the component's own function: a function of its entity
         // (`play_sound(…)` plays from the entity) [decisions: calls default
@@ -11088,6 +11082,32 @@ impl Cx<'_> {
                 range: t.range,
             });
             return self.member(receiver, t, Some(args), range, how);
+        }
+        self.no_function(t);
+        self.args_alone(Some(args));
+        error_expr(range)
+    }
+
+    /// A call of one of the prelude's free functions by its bare name (`min`,
+    /// `max`, `random`, `now`, `random_offset`, and the refused `after`), in any
+    /// function: a component's, a struct's or an `extend`'s. `None` for any other
+    /// name. None of these is a function of an entity (the prelude has none so
+    /// named), so a component's entity functions can't hide them.
+    fn free_call(
+        &mut self,
+        t: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Option<Expr> {
+        // The greater or the lesser of two numbers.
+        if matches!(t.text.as_str(), "max" | "min") {
+            return Some(self.min_max(t, args, range));
+        }
+        // `random(in: 2..4)`: a whole number in a range, drawn from the world's seed
+        // [T4].
+        if t.text == "random" {
+            return Some(self.random_call(t, args, range));
         }
         // `now()`: the real-world time, the world's own [A8]. `random_offset(within:
         // 2)`: a step to a block near, the world's too [B6].
@@ -11114,14 +11134,12 @@ impl Cx<'_> {
                 ty: w.result,
                 range: t.range,
             });
-            return self.member(receiver, t, Some(args), range, how);
+            return Some(self.member(receiver, t, Some(args), range, how));
         }
         if t.text == "after" {
-            return self.after_call(t, args, range);
+            return Some(self.after_call(t, args, range));
         }
-        self.no_function(t);
-        self.args_alone(Some(args));
-        error_expr(range)
+        None
     }
 
     /// `after(7s, then: say_three)`: a call scheduled for later, the option M2
@@ -11210,6 +11228,13 @@ impl Cx<'_> {
                 range,
                 how,
             );
+        }
+        // Not the holder's, nor a function of its type: one of the prelude's free
+        // functions (`min(a, b)` in `extend Vec3`).
+        if self.cx.prelude.member(me_ty, &t.text).is_none()
+            && let Some(e) = self.free_call(t, args, range, how)
+        {
+            return e;
         }
         self.member(receiver, t, Some(args), range, how)
     }
