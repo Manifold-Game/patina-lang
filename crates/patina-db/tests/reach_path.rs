@@ -20,6 +20,16 @@
 //! - the engine's refusal (`other("not-a-path")`) fails the run in its words;
 //! - an engine whose `host.json` has no `Brain.path_points` builds no mod that asks
 //!   for a path's points, and every mod that doesn't as before.
+//!
+//! A follower's speed and pause [tier 1]:
+//!
+//! - `follow(path, speed:)` hands `brain.follow-path` the speed in metres a second,
+//!   and `follow(path)` hands it 0, which the engine reads as "keep the speed it has";
+//! - `pause()` is `brain.pause-path` of the follower; a later `follow` of the same
+//!   path goes on from where it stopped, which is the engine's to do (it keeps a
+//!   paused follower's place), so here it is the calls, in order, with their values;
+//! - an engine whose `host.json` has no `Brain.pause_path` builds no mod that
+//!   pauses, and every mod that doesn't as before.
 
 mod review_backend_support;
 
@@ -400,5 +410,157 @@ fn an_engine_without_the_function_builds_no_mod_that_asks_for_points() {
         "{said:#?}"
     );
     // `thing.path` and `follow` ask for no points.
+    linked(build(&backend, &[("r.pta", RUNNER_SRC)]));
+}
+
+// ---- A follower's speed and pause [tier 1] --------------------------------------------
+
+/// A walker that starts at its own speed, is slowed part-way by following again at
+/// a speed of its own, pauses, and goes on faster.
+const WALKER_SRC: &str = "component Walker {
+    on use(by: Entity) {
+        if let road = by.path {
+            entity.PathFollower.follow(road)
+            entity.PathFollower.follow(road, speed: 2.5m/s)
+            entity.PathFollower.pause()
+            entity.PathFollower.follow(road, speed: 90cm/s)
+        }
+    }
+}
+";
+
+/// The follower calls that reached the engine, in order: `follow` with the agent,
+/// the path and the speed, `pause` with the agent.
+#[derive(Debug, PartialEq)]
+enum Told {
+    Follow(u64, u64, f32),
+    Pause(u64),
+}
+
+fn walker_host(decls: &patina_host::Value) -> (Scripted, Rc<RefCell<Vec<Told>>>) {
+    let (mut h, _, _) = host(decls, true);
+    let told: Rc<RefCell<Vec<Told>>> = Rc::default();
+    let into = Rc::clone(&told);
+    h.on("manifold:entity/brain#follow-path", move |cx, args| {
+        let speed = match args[2] {
+            patina_interp::Val::F32(x) => x,
+            other => panic!("`speed` is an f32, found {other:?}"),
+        };
+        into.borrow_mut().push(Told::Follow(
+            args[0].i64() as u64,
+            args[1].i64() as u64,
+            speed,
+        ));
+        ok(cx, args)
+    });
+    let into = Rc::clone(&told);
+    h.on("manifold:entity/brain#pause-path", move |cx, args| {
+        into.borrow_mut().push(Told::Pause(args[0].i64() as u64));
+        ok(cx, args)
+    });
+    (h, told)
+}
+
+/// `follow` without a speed hands the engine 0 (the follower keeps its speed); with
+/// one, the speed in metres a second (`90cm/s` is 0.9); `pause` names the follower.
+/// Changing speed part-way is following the same path again: two calls of the same
+/// path, the second with the new speed.
+#[test]
+fn a_follower_is_given_a_speed_and_paused_and_goes_on() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("w.pta", WALKER_SRC)]));
+    let decls = declared(&backend, &linked);
+    let (h, told) = walker_host(&decls);
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Walker", "use", RUNNER, TRACE).unwrap();
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+    assert_eq!(
+        *told.borrow(),
+        [
+            Told::Follow(RUNNER.0, TRACE_ID, 0.0),
+            Told::Follow(RUNNER.0, TRACE_ID, 2.5),
+            Told::Pause(RUNNER.0),
+            Told::Follow(RUNNER.0, TRACE_ID, 0.9),
+        ]
+    );
+}
+
+/// A thing spawned part-way along a path starts from the nearest point of it, which
+/// is the engine's to find: `follow` of it on a later tick is the same call, by its
+/// handle. Asked of what was spawned in this run (no handle yet), `pause` fails the
+/// run as `follow` does, and the engine is told nothing.
+#[test]
+fn pausing_what_was_just_spawned_fails_the_run() {
+    let Some(backend) = backend() else { return };
+    let src = "component Stopper {
+    on use(by: Entity) {
+        by.PathFollower.pause()
+    }
+}
+";
+    let linked = linked(build(&backend, &[("s.pta", src)]));
+    let decls = declared(&backend, &linked);
+    let (h, told) = walker_host(&decls);
+    let mut run = Run::new(&linked, h);
+    let out = run.dispatch("Stopper", "use", RUNNER, (0, TRACE.1));
+    assert!(
+        matches!(out, Err(Trap::Unreachable { .. })),
+        "the run should fail, but: {out:?}"
+    );
+    let why = run.host().failing.last().expect("a reason was given");
+    assert!(
+        why.contains("the entity was spawned in this run and exists from the next tick"),
+        "{why}"
+    );
+    assert!(told.borrow().is_empty(), "{:?}", told.borrow());
+}
+
+/// `speed` is a speed, and `pause` is the server's: client code is refused it.
+#[test]
+fn a_followers_speed_is_a_speed_and_its_pause_the_servers() {
+    let Some(backend) = backend() else { return };
+    let plain = "component Gate {
+    let road: Path
+    on use(by: Entity) {
+        entity.PathFollower.follow(road, speed: 2.5)
+    }
+}
+";
+    let said = errors(&backend, plain);
+    assert_eq!(said.len(), 1, "a float isn't a speed: {said:#?}");
+    let client = "client component Glow {
+    on frame(dt: time) {
+        entity.PathFollower.pause()
+    }
+}
+";
+    let said = errors(&backend, client);
+    assert_eq!(said.len(), 1, "{said:#?}");
+}
+
+/// An engine whose `host.json` has no `Brain.pause_path`: a mod that pauses a
+/// follower isn't built, and says why; one that only follows builds as before.
+#[test]
+fn an_engine_without_the_function_builds_no_mod_that_pauses() {
+    let Some(engine) = engine() else { return };
+    let mut bundle =
+        patina_host::HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
+    let had = bundle
+        .description
+        .kinds
+        .get_mut("Brain")
+        .expect("the host's Brain")
+        .members
+        .remove("pause_path");
+    assert!(had.is_some(), "this engine has `Brain.pause_path`");
+    let backend = std::sync::Arc::new(patina_manifold::Backend::new(bundle).expect("a backend"));
+    let said = errors(&backend, WALKER_SRC);
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(
+        said[0].1.contains(
+            "this engine gives a mod no way to pause a path follower (`Brain.pause_path`): `follower.pause()` isn't built against it"
+        ),
+        "{said:#?}"
+    );
     linked(build(&backend, &[("r.pta", RUNNER_SRC)]));
 }

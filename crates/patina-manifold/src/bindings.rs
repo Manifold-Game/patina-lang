@@ -368,6 +368,8 @@ pub enum Lowering {
     PathFollow,
     /// `follower.progress`: the engine's `brain.path-progress`.
     PathProgress,
+    /// `follower.pause()`: the engine's `brain.pause-path` [tier 1].
+    PathPause,
     /// `thing.path`: the entity as a path, when it carries the engine's
     /// `manifold-nav:path` (`entity.offering-on` by that one component) [tier 1].
     EntityPath,
@@ -1271,6 +1273,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:vitals") => Lowering::Model,
             Some("guest:path.follow") => Lowering::PathFollow,
             Some("guest:path.progress") => Lowering::PathProgress,
+            Some("guest:path.pause") => Lowering::PathPause,
             Some("guest:entity.path") => Lowering::EntityPath,
             Some("guest:path.points") => Lowering::PathPoints,
             Some("Player.tell") => {

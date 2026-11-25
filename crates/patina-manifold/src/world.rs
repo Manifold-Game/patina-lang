@@ -47,8 +47,10 @@ pub const PLAYER_REALM: &str = "patina.host.player.realm";
 /// the engine just named (`entity.ref-of`). A refused read fails the run, and so
 /// does a carrier that is gone ([`crate::glue::Glue::carrier_id_fn`]).
 pub const CARRIER_ID: &str = "patina.host.carrier_id";
-/// `(handle, lasting id, path's lasting id)`.
+/// `(handle, lasting id, path's lasting id, whether a speed is given, the speed)`.
 pub const PATH_FOLLOW: &str = "patina.host.path.follow";
+/// `(handle, lasting id)`: the follower stops where it is [tier 1].
+pub const PATH_PAUSE: &str = "patina.host.path.pause";
 /// `(handle, lasting id) -> progress`.
 pub const PATH_PROGRESS: &str = "patina.host.path.progress";
 /// `(handle, lasting id) -> path's lasting id`: the entity as a path, 0 when it is
@@ -386,6 +388,7 @@ pub fn name_of(l: &Lowering) -> &'static str {
         Lowering::WorldPlayers => WORLD_PLAYERS,
         Lowering::PathFollow => PATH_FOLLOW,
         Lowering::PathProgress => PATH_PROGRESS,
+        Lowering::PathPause => PATH_PAUSE,
         Lowering::EntityPath => ENTITY_PATH,
         Lowering::PathPoints => PATH_POINTS,
         _ => "patina.host.world.none",
@@ -621,6 +624,7 @@ impl Glue<'_> {
             Lowering::WorldPlayers => self.world_players_fn(m),
             Lowering::PathFollow => self.path_follow_fn(m),
             Lowering::PathProgress => self.path_progress_fn(m),
+            Lowering::PathPause => self.path_pause_fn(m),
             Lowering::EntityPath => self.entity_path_fn(m),
             Lowering::PathPoints => self.path_points_fn(m),
             Lowering::Spawn => self.spawn_fn(m, false),
@@ -1789,19 +1793,25 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
-    /// [`PATH_FOLLOW`]: `brain.follow-path` at the follower's own speed (a speed of
-    /// 0 keeps what its prefab set). A path that was never picked fails the run; so
-    /// does the engine's refusal.
+    /// [`PATH_FOLLOW`]: `brain.follow-path` at the speed given, in metres a second,
+    /// or 0 when none is: the engine keeps the follower's speed for a speed that
+    /// isn't above 0 (its prefab's, or the last one given). A path that was never
+    /// picked fails the run; so does the engine's refusal.
     fn path_follow_fn(&self, m: &mut Module) -> Result<Function, String> {
         let brain = self.brain_iface();
         let (follow, sig) = self.import(m, &brain, "follow-path")?;
         let ret = self.types.result_of(&brain, "follow-path")?;
         let mut b = FnBuilder::new(
             PATH_FOLLOW,
-            vec![ValTy::I64, ValTy::I64, ValTy::I64],
+            vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::F64],
             vec![],
         );
         let (handle, path) = (b.param(0), b.param(2));
+        let speed = b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits())));
+        let given = b.param(4);
+        let has = b.param(3);
+        b.if_(l(has), |b| b.assign(speed, Expr::Op(l(given))));
+        let speed = b.un(UnOp::F64ToF32, ValTy::F64, l(speed));
         Self::refuse_pending(&mut b, m, handle);
         let unset = b.bin64(BinOp::Eq, l(path), i64c(0));
         let why = "the path isn't set: pick its placed thing in the viewport";
@@ -1814,7 +1824,7 @@ impl Glue<'_> {
             );
         });
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
-        let args = vec![l(handle), l(path), Operand::F32(0f32.to_bits()), l(rp)];
+        let args = vec![l(handle), l(path), l(speed), l(rp)];
         self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: follow,
@@ -1822,6 +1832,43 @@ impl Glue<'_> {
             results: vec![],
         });
         self.refuse_unless_ok(&mut b, m, &ret, rp, "the path was not followed")?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`PATH_PAUSE`]: `brain.pause-path` [tier 1]: the follower stops where it
+    /// stands and keeps its place, which `follow` of the same path goes on from. The
+    /// engine's refusal fails the run.
+    ///
+    /// An engine whose `host.json` has no `Brain.pause_path` gives a mod no way to
+    /// pause a follower: a mod that pauses one isn't built against it.
+    fn path_pause_fn(&self, m: &mut Module) -> Result<Function, String> {
+        if self
+            .bundle
+            .description
+            .member("Brain", "pause_path")
+            .is_err()
+        {
+            return Err(
+                "this engine gives a mod no way to pause a path follower (`Brain.pause_path`): `follower.pause()` isn't built against it"
+                    .into(),
+            );
+        }
+        let brain = self.brain_iface();
+        let (pause, sig) = self.import(m, &brain, "pause-path")?;
+        let ret = self.types.result_of(&brain, "pause-path")?;
+        let mut b = FnBuilder::new(PATH_PAUSE, vec![ValTy::I64, ValTy::I64], vec![]);
+        let handle = b.param(0);
+        Self::refuse_pending(&mut b, m, handle);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(handle), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: pause,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the follower was not paused")?;
         b.ret(vec![]);
         Ok(b.finish())
     }

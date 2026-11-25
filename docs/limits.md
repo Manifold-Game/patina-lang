@@ -203,7 +203,7 @@ Limits are for each mod, each tick:
   under `[permissions] uses` in the mod's `mod.toml`; without it the run fails at the
   spawn and says so, and the build says so first (P0445).
 
-## Paths (`thing.path`, `path.points`)
+## Paths (`thing.path`, `path.points`, `follow`, `pause`)
 
 - **A path is a placed thing a setting points at, or an entity that carries one.**
   `let road: Path` is a path a creator placed. `thing.path` is an `Entity` as a
@@ -240,6 +240,33 @@ Limits are for each mod, each tick:
   - It needs an engine that publishes `Brain.path_points`. Against one that doesn't,
     a mod that asks for a path's points isn't built ("this engine gives a mod no way
     to a path's points"), and a mod that asks for none builds as before.
+- **A follower's speed and pause: `follow(path, speed:)`, `pause()`.** Server code
+  only, as `follow` is.
+  - `follower.follow(road, speed: 2.5m/s)` walks at that speed (a `speed`: `m/s`,
+    `cm/s` or `km/h`), and keeps it until another is given; `follow(road)` keeps the
+    speed it has: its prefab's until one is given. The engine holds the speed to the
+    body's sprint speed at most and a twentieth of its walking speed at least, and
+    a speed that isn't above 0 changes nothing (to stop, `pause`).
+  - **Where it starts.** `follow` starts from the point of the path nearest where the
+    follower stands, measured across the ground (heights aren't compared). So a thing
+    spawned part-way along (where another died) starts there: spawn it at the place
+    and `follow` on a later tick (a thing spawned in this run fails the run, as above).
+  - **Changing speed part-way is following again.** `follow` of the path it already
+    walks, at a new speed, goes on from where it is; it doesn't start over. A tower
+    that slows what walks past follows again at a lower speed, and at the old one
+    when it has passed.
+  - `follower.pause()` stops it where it stands and keeps its place; `follow` of the
+    same path goes on from there, at the speed it had unless given another. A
+    follower that walks nothing stays as it is. `follow` of a different path starts
+    from that path's nearest point.
+  - Once it has arrived, `follow` of the same path starts from the end, where it
+    stands, and it arrives again at once: there is no "start over from the
+    beginning" (the engine has none for a script).
+  - Movement is the engine's: a test host shows which calls reach it, with which
+    speed, not the walk itself. `pause` needs an engine that publishes
+    `Brain.pause_path`: against one that doesn't, a mod that pauses isn't built ("this
+    engine gives a mod no way to pause a path follower"), and one that doesn't pause
+    builds as before.
 - **Still not read or set.** Whether a path is closed isn't read: the engine gives
   the points alone, so a script can't tell a loop from a line. The points aren't set
   or changed from code, and no path is built from code: they come from the prefab's

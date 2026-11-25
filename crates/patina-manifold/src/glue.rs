@@ -920,6 +920,7 @@ impl<'a> Glue<'a> {
                 | Lowering::WorldPlayers
                 | Lowering::PathFollow
                 | Lowering::PathProgress
+                | Lowering::PathPause
                 | Lowering::EntityPath
                 | Lowering::PathPoints => {
                     used.fail = true;
@@ -1482,6 +1483,7 @@ impl<'a> Glue<'a> {
                         | Lowering::WorldPlayers
                         | Lowering::PathFollow
                         | Lowering::PathProgress
+                        | Lowering::PathPause
                         | Lowering::EntityPath
                         | Lowering::PathPoints => {
                             needed.insert(binding);

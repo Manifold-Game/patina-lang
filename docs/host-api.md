@@ -222,7 +222,8 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Block.settings` | A block type's settings [B1]. |
 | `Block.type_of` | `world.block_at(p)`, `block_as`, a block event's value [B6]. |
 | `Brain.carried`, `take_carried`, `put_down` | `entity.Carrier.held`, `carrier.take()`, `carrier.drop_here()` [H6]. |
-| `Brain.follow_path`, `path_progress` | `entity.PathFollower.follow(path)`, `.progress` [H6]. |
+| `Brain.follow_path`, `path_progress` | `entity.PathFollower.follow(path)`, `.progress` [H6]; `follow(path, speed: 2.5m/s)`, the speed passed in metres a second (0 when none is given, which the engine reads as "keep its speed") [tier 1]. |
+| `Brain.pause_path` | `entity.PathFollower.pause()`: the follower stops where it stands and keeps its place, which `follow` of the same path goes on from [tier 1]. A mod that pauses isn't built against an engine that publishes no `Brain.pause_path`. A creature's brain's own path is still the brain's: this pauses the follower a script started. |
 | `Brain.path_points` | `path.points`: a `Path`'s corners as places in the world, in order [tier 1]. A mod that asks for them isn't built against an engine that publishes no `Brain.path_points`. |
 | `Brain.raise_event` | `emit` of an event a creature's brain names (`Event([Script("spooked")])`) [H6; creatures-1]. |
 | `Client.add_shake`, `play_fx`, `request`, `stop_cue` | `camera.shake(…)`, `entity.play_particles(@fx, at:)` and `requests.send(Component.request, …)` in client code [P6, A7; items-screens-1]; `cue.stop()` of the `Cue` client code's `play_cue` and `play_particles` give, kept in a client component's var [P6; owner 2026-11-21; tags-and-cues]. |
@@ -304,7 +305,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Item.offering_on` | left out | Which item component of a stack's kind offers a trait's function: `item.Trait?.f()` calls it and does nothing when none does, so nothing asks first; no stack is kept as a thing. |
 | `Reaction.cooldown_ready`, `start_cooldown` | left out | The `_of` forms, which name the entity. |
 | `Brain.hold_look` | left out | `entity.look_at` turns a creature's head; a task's look is let go when the task ends (dec:1121-1123). A look held past every task is the brain's data, not a script's (creatures-1). |
-| `Brain.pause_path` | left out | A script follows a path through `mover`. A brain's own path is the brain's: a script changes what it wants (a memory, a style), never pauses it (dec:1148-1149; creatures-1). |
 | `Amount.read` | left out | An amount is read where it is kept (a var's `.value`, a held one's); an amount in a block's cell isn't decided. PROVISIONAL, reach-1. |
 | `Block.pause_timer`, `resume_timer` | left out | A block's timers run while its chunk is loaded and are the engine's (B4, dec:962-963, 893-896); no decision pauses one from a script. PROVISIONAL, reach-1. |
 | `Block.sim_clock` | left out | Time away reaches block code as `on catch_up(missed:, away:)` (B5). PROVISIONAL, reach-1. |

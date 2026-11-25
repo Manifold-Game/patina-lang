@@ -483,12 +483,19 @@ host event player_changed_world(player: Player, from: WorldSpace, to: WorldSpace
 
 // The base library's PathFollower, standing in over the engine's own follower
 // (`manifold-nav:path-follower`): an entity that walks a placed path, moved by the
-// engine. Its speed is its prefab's.
+// engine. Its speed is its prefab's until `follow` gives it one.
 host type PathFollower: entity
 host let Entity.PathFollower: PathFollower = "guest:path.follower"
 
-// Walk the path, from where the entity stands on it, when the run succeeds.
-host fn PathFollower.follow(path: Path) = "guest:path.follow"
+// Walk the path when the run succeeds, from the point of the path nearest where the
+// entity stands (measured across the ground): one spawned part-way along starts
+// there, on a later tick than its spawn. At `speed` when given, which it keeps until
+// another is given (held by the engine to its body's sprint speed, and to a twentieth
+// of its walking speed at least); a speed that isn't above 0 changes nothing. Asked
+// again of the same path while it walks, or after `pause`, it goes on from where it
+// is: to slow it part-way, follow again with a new speed. Asked again once it has
+// arrived, it starts from the end, where it stands, and arrives again at once.
+host fn PathFollower.follow(path: Path, speed: speed? = none) = "guest:path.follow"
 
 // How far along its path it is, from 0 to 1; 0 when it has none.
 host let PathFollower.progress: float = "guest:path.progress"
@@ -1166,3 +1173,11 @@ host fn Draw.box(at: Vec3, size: Vec3, colour: Colour = .brass, width: float? = 
 // frame's 2,048, and six of its 65,536 line points: when the three don't fit, none is
 // drawn. Not the engine's marker, which draws an icon image and takes no colour.
 host fn Draw.marker(at: Vec3, colour: Colour = .brass, size: distance = 0.25m, width: float? = none, on_top: bool = false) = "guest:draw.marker"
+
+// ---- A path follower's pause [tier 1] -------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// Stop where it stands, keeping its place on the path: `follow` of the same path goes
+// on from there, at the speed it had unless given another. Server code's, as
+// `follow` is. A follower that walks nothing stays as it is.
+host fn PathFollower.pause() = "guest:path.pause"
