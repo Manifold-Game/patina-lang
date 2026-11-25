@@ -122,6 +122,10 @@ pub struct Names {
     /// The frames of the components client code needs, by component: client code
     /// reads their synced vars in the run's frame table [P6; rung 14].
     pub need_layouts: BTreeMap<u16, crate::frame::FrameLayout>,
+    /// Of those components' vars, the ones only the entity's owner's machine has
+    /// (`sync(owner)`), by component and var: a read asks first whether this
+    /// machine has them ([`crate::OWNERS_PART`]).
+    pub need_owners: std::collections::BTreeSet<(u16, usize)>,
     /// Client code's drawing bindings, each with the arguments that are a shape's
     /// ends (places it may anchor at a socket), and the binding of a model's
     /// socket [P6; rung 14].
@@ -332,6 +336,20 @@ impl Names {
                 .filter_map(|n| {
                     let i = components.iter().position(|x| x.name == n.component)?;
                     Some((i as u16, crate::frame::layout(&components[i])))
+                })
+                .collect(),
+            need_owners: components
+                .iter()
+                .filter(|c| c.client.is_some())
+                .flat_map(|c| &c.needs)
+                .filter_map(|n| components.iter().position(|x| x.name == n.component))
+                .flat_map(|i| {
+                    components[i]
+                        .vars
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, v)| v.audience == patina_sema::Audience::Owner)
+                        .map(move |(k, _)| (i as u16, k))
                 })
                 .collect(),
         }
@@ -5275,7 +5293,9 @@ impl Lw<'_> {
 
     /// A needed component's synced var, read by client code [P6; rung 14]: from that
     /// component's frame in the run's table, which the run decodes from the part the
-    /// entity carries, as a call to the needed component's function finds it.
+    /// entity carries, as a call to the needed component's function finds it. A
+    /// `sync(owner)` var is on its owner's machine only: the backend is asked first,
+    /// and ends the run on a machine without it ([`crate::OWNERS_PART`]).
     fn expr_need_var(&mut self, e: &TE) -> Vec<Operand> {
         let TK::NeedVar { component, var } = &e.kind else {
             unreachable!("`expr_need_var` lowers its own kind")
@@ -5284,6 +5304,13 @@ impl Lw<'_> {
             self.emit(Inst::Trap);
             return flat(e.ty).into_iter().map(zero_of).collect();
         };
+        if self.names.need_owners.contains(&(*component, *var)) {
+            self.emit(Inst::Call {
+                callee: Callee::Func(format!("{}{component}", crate::OWNERS_PART)),
+                args: vec![Operand::Local(CTX)],
+                results: vec![],
+            });
+        }
         let frame = self.temp(ValTy::I32);
         self.emit(Inst::Set(
             frame,

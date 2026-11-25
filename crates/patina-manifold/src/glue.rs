@@ -94,6 +94,11 @@ pub struct Glue<'a> {
     /// The loads of some of a component's parts that entries asked for: the
     /// component, the parts read, the parts written back.
     pub some_loads: std::cell::RefCell<std::collections::BTreeSet<(usize, u32, u32)>>,
+    /// The components whose `sync(owner)` vars client code reads: a load of their
+    /// owner's part that only reads it also notes whether the entity carries it,
+    /// which the read asks (`frames::Glue::owners_fn`). A mod with no such read has
+    /// the loads it always had.
+    pub owner_reads: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     /// The events with values that code emits: the component and the event. Each
     /// gets a function that writes its values out and raises it ([`emit_name`]).
     pub emits: std::cell::RefCell<std::collections::BTreeSet<(String, String)>>,
@@ -384,6 +389,7 @@ impl<'a> Glue<'a> {
             pred_global: bundle_global,
             part_states: false,
             some_loads: Default::default(),
+            owner_reads: Default::default(),
             emits: Default::default(),
             synced: Default::default(),
             timers: None,

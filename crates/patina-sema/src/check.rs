@@ -10289,15 +10289,16 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Lookup {
         let comp = &self.cx.components[ci as usize];
-        // Client code reads the synced vars of what it needs [P6]: the ones every
-        // machine that sees the entity has. A var only the server has, or only its
-        // owner's machine, is refused (rung 14).
+        // Client code reads the synced vars of what it needs [P6]: a `sync` var, which
+        // every machine that sees the entity has, and a `sync(owner)` one, which only
+        // its owner's machine has: read anywhere else, it ends that entity's run (the
+        // owner's rule, 2026-11-24). A var only the server has is refused (rung 14).
         if call.is_none()
             && self.component.client.is_some()
             && let Some((var, v)) = comp.var(&n.text)
         {
             match v.audience {
-                crate::items::Audience::Public => {
+                crate::items::Audience::Public | crate::items::Audience::Owner => {
                     return Lookup::Done(Box::new(Expr {
                         kind: ExprKind::NeedVar { component: ci, var },
                         ty: v.ty,
@@ -10315,21 +10316,6 @@ impl Cx<'_> {
                             "client code reads what every machine that sees the entity has: make it `sync var {}` in `{}`",
                             n.text, comp.name
                         ))
-                    }));
-                }
-                _ => {
-                    self.report(diag(|| {
-                        Diagnostic::error(
-                            "P0855",
-                            n.range,
-                            format!(
-                                "`{}` reaches only some machines: client code can't read it yet",
-                                n.text
-                            ),
-                        )
-                        .help(
-                            "client code reads `sync` vars, which every machine that sees the entity has; reading one only its owner has waits for `me`",
-                        )
                     }));
                 }
             }

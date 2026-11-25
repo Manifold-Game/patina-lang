@@ -300,7 +300,6 @@ under.
 | [P0852](p08.md#p0852-on-frame-in-a-server-component) | error | `on frame` in a server component | `patina-sema/items.rs` |
 | [P0853](p08.md#p0853-client-code-hears-an-event-it-cant) | error | Client code hears an event it can't | `patina-sema/items.rs` |
 | [P0854](p08.md#p0854-client-code-does-what-only-the-server-does) | error | Client code does what only the server does | `patina-sema/client.rs` |
-| [P0855](p08.md#p0855-client-code-reads-a-var-only-some-machines-have) | error | Client code reads a var only some machines have | `patina-sema/check.rs` |
 | [P0856](p08.md#p0856-client-code-reads-a-var-only-the-server-has) | error | Client code reads a var only the server has | `patina-sema/check.rs` |
 | [P0857](p08.md#p0857-a-client-components-var-is-sync) | error | A client component's var is `sync` | `patina-sema/client.rs` |
 | [P0858](p08.md#p0858-a-server-component-needs-a-client-component) | error | A server component needs a client component | `patina-sema/client.rs` |

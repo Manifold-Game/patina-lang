@@ -328,6 +328,12 @@ machine), `camera` (this machine's view: its `position`, `forward`, `up` and `fo
   `none` when the ray meets no block. `pointer.on_ground(at: 64m)` is the `Vec3?` where
   the ray crosses the level plane at that height: `none` when the ray is level or points
   away from the plane.
+- Of what it needs it reads the `sync` vars, which every machine that sees the entity
+  has, and the `sync(owner)` vars, which only the owner's machine has. On any other
+  machine a read of a `sync(owner)` var ends that entity's frame, or that handler:
+  nothing it drew in that frame is shown, its vars stay as they were, and it is no
+  problem in the script log. Code that should do something on every machine leaves
+  before the read: `if entity != me { return }`. A plain `var` is the server's (P0856).
 - It calls its own functions, and a function that only computes: a struct's function, or
   one added to a type with `extend`, that reads nothing but its parameters and `self`,
   gives back a value and does nothing else, and calls only functions like it. Server
@@ -339,6 +345,22 @@ machine), `camera` (this machine's view: its `position`, `forward`, `up` and `fo
   brain's score, which may read the world.)
 - Each of these in server code is an error: drawing, this machine's effects and stopping
   a cue P0860, `me`, `camera` and `pointer` P0859.
+
+```patina
+component Wallet {
+    sync(owner) var picked = ""
+}
+
+client component Builder {
+    needs wallet: Wallet
+
+    on frame {
+        if entity != me { return }
+        if wallet.picked == "" { return }
+        draw.ring(at: entity.socket(@base:hand_r), normal: .up, radius: 1m)
+    }
+}
+```
 
 ```patina
 component Plot {

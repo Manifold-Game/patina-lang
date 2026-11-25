@@ -1806,6 +1806,28 @@ impl Backend {
                 let f = glue.me_fn(&mut m)?;
                 m.functions.push(f);
             }
+            // Each component whose `sync(owner)` vars client code reads: whether
+            // this machine has its owner's part (the owner's rule, 2026-11-24).
+            let mut owners: std::collections::BTreeSet<usize> = Default::default();
+            for f in &m.functions {
+                each_inst(&f.body, &mut |i| {
+                    if let patina_ir::Inst::Call {
+                        callee: patina_ir::Callee::Func(n),
+                        ..
+                    } = i
+                        && let Some(c) = n.strip_prefix(patina_ir::OWNERS_PART)
+                        && let Ok(c) = c.parse::<usize>()
+                    {
+                        owners.insert(c);
+                    }
+                });
+            }
+            for c in owners {
+                glue.owner_reads.borrow_mut().insert(c);
+                let st = glue.client_state(&mut m);
+                let f = glue.owners_fn(&frames, c, st.faulted)?;
+                m.functions.push(f);
+            }
             // This machine's own input, as client code reads it [P1, D5; client-team].
             add_input_fns(&mut m, &glue)?;
             for name in client::CAMERA_FNS {

@@ -15,6 +15,12 @@
 //!   ([`ClientState::faulted`]). So does a function it shares with the server (a
 //!   struct's or an extended type's that only computes), through a copy of it made
 //!   for client code when it can fault ([`client_faults`]).
+//! - **A need's `sync(owner)` var** is on its owner's machine only (the engine sends
+//!   a `--owner` part to the client controlling the entity). A read of one asks the
+//!   run's record of the part (`Glue::owners_fn`): on a machine without it the run
+//!   is marked faulted with nothing reported, as `me` marks it before there is one,
+//!   so that entity's run ends, its shapes are dropped and its vars left as they
+//!   were (the owner's rule, 2026-11-24).
 //! - **Shapes** are encoded as the engine's `FrameShape` (postcard), each kind's
 //!   encoder only when the mod draws that kind, into one buffer a frame takes from
 //!   the call's heap on its first shape. At most [`MOST_SHAPES`] a frame (the
@@ -2528,6 +2534,13 @@ pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) 
     names.push(ME.to_string());
     // So does `pointer` before this machine has one.
     names.extend(POINTER_FNS.map(String::from));
+    // And a read of a `sync(owner)` var on a machine that isn't its owner's.
+    names.extend(
+        m.functions
+            .iter()
+            .filter(|f| f.name.starts_with(patina_ir::OWNERS_PART))
+            .map(|f| f.name.clone()),
+    );
     let mut faults = false;
     for f in &mut m.functions {
         if !is_client(&f.name) {

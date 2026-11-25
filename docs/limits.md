@@ -1074,13 +1074,29 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   they stood at the last input tick; another player's or entity's input reads nothing
   held. Each read finds the action by its key in the catalog (a reload that adds an
   action renumbers them), so it costs a walk of the session's action keys.
-- It reads its settings, the `sync` vars of what it `needs`, its `entity`, `dt` and
-  `me`. A run loads only the parts its body reads, and writes back its own vars only
-  when its body changes one (criterion 4's C07): an entity walked with an empty
-  `on frame` costs its needs' check and the call. A need's server-only var is refused (P0856), and so is a `sync(owner)` or
-  `sync(viewers)` one (P0855): most machines don't have it, and reading one only its
-  owner has waits for a test like `entity == me`. Server code, other entities' code,
-  `emit`, `start`, `wait`, amounts and adding a component are refused (P0854).
+- It reads its settings, the `sync` and `sync(owner)` vars of what it `needs`, its
+  `entity`, `dt` and `me`. A run loads only the parts its body reads, and writes back
+  its own vars only when its body changes one (criterion 4's C07): an entity walked
+  with an empty `on frame` costs its needs' check and the call. A need's server-only
+  var is refused (P0856). Server code, other entities' code, `emit`, `start`, `wait`,
+  amounts and adding a component are refused (P0854).
+- A need's `sync(owner)` var is read on the machine that has it (the owner's rule,
+  2026-11-24). The engine sends a component's `--owner` part to the client
+  controlling the entity (a team's own entity: to its members) and to no other, so a
+  machine has the part or does not, and the run's load of it notes which. On a
+  machine without it (another player's entity, one no client controls, the player's
+  own before the part has come) the read ends that entity's frame, or that handler,
+  as `me` does before there is one: what the run drew is dropped, its vars stay as
+  they were, nothing is logged, and the other entities run. It is the read that
+  ends the run: code that leaves first (`if entity != me { return }`) runs whole on
+  every machine, and pays nothing for the read it doesn't reach. Each read costs a
+  call that looks at the part's record; the part itself is asked of the entity once
+  a run, with the other parts the body reads, whether the read is reached or not.
+  Only a need's `sync` part is looked for before a run, so a run starts on an
+  entity whose needed component has owner's vars alone whether or not the entity
+  carries it. `sync(viewers)` is refused where it is declared (P0406), so there is
+  no such var to read; P0855, which refused these reads, is no longer given and
+  stays reserved.
 - It calls its own component's functions, and a function that only computes: a
   struct's, or one added to a type with `extend`, of the mod's own, whose code reads
   nothing but its parameters and `self`, gives back a value and does nothing else, and

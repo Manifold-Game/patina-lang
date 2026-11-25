@@ -19,9 +19,10 @@
 //! - outside client code, drawing and a model's drawn sockets are refused (P0860),
 //!   and so are `me`, `camera` and `pointer` (P0859).
 //!
-//! Reading a need's var is checked where it is resolved (`check.rs`): a server-only
-//! var is P0856, a `sync(owner)` or `sync(viewers)` one P0855. A write to a need's var
-//! is q3's P0850.
+//! Reading a need's var is checked where it is resolved (`check.rs`): a `sync` var and
+//! a `sync(owner)` one are read (the owner's only on its owner's machine: anywhere
+//! else the read ends that entity's run), a server-only var is P0856. A write to a
+//! need's var is q3's P0850.
 
 use patina_syntax::TextRange;
 
