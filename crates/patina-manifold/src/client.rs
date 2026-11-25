@@ -1398,15 +1398,9 @@ impl Glue<'_> {
         );
         let half = b.set(ValTy::F64, Expr::Un(UnOp::FAbs, ValTy::F64, l(half)));
         let mut ends = Vec::new();
-        for k in 0..3 {
-            let lo = b.set(
-                ValTy::F64,
-                Expr::Bin(BinOp::Sub, ValTy::F64, l(v[k]), l(half)),
-            );
-            let hi = b.set(
-                ValTy::F64,
-                Expr::Bin(BinOp::Add, ValTy::F64, l(v[k]), l(half)),
-            );
+        for &c in &v[..3] {
+            let lo = b.set(ValTy::F64, Expr::Bin(BinOp::Sub, ValTy::F64, l(c), l(half)));
+            let hi = b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(c), l(half)));
             ends.push((lo, hi));
         }
         // The colour's alpha and the width are the style's floats.
@@ -3472,10 +3466,7 @@ impl Glue<'_> {
             ));
         }
         let modes = self.bundle.schemas.variants("CameraModeWire")?;
-        let named: Vec<(String, u32)> = modes
-            .iter()
-            .map(|v| (v.name.clone(), v.index as u32))
-            .collect();
+        let named: Vec<(String, u32)> = modes.iter().map(|v| (v.name.clone(), v.index)).collect();
         let ours: Vec<(String, u32)> = CAMERA_MODES
             .iter()
             .enumerate()

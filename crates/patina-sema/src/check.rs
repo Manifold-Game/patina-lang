@@ -13374,8 +13374,9 @@ impl Cx<'_> {
                 )
                 .label(op_range, "the comparison")
             }));
-        } else if !(is_none_check(&a, &b) || is_none_check(&b, &a))
-            && (!self.equatable(a.ty) || !self.equatable(b.ty))
+        } else if !(is_none_check(&a, &b)
+            || is_none_check(&b, &a)
+            || (self.equatable(a.ty) && self.equatable(b.ty)))
         {
             let odd = if self.equatable(a.ty) { b.ty } else { a.ty };
             let what = odd.name(&self.cx);

@@ -98,6 +98,12 @@ struct Cast {
 }
 
 type Answers = Rc<RefCell<Vec<Option<Hit>>>>;
+/// The raycasts a client's host was asked for, kept.
+type Casts = Rc<RefCell<Vec<Cast>>>;
+/// What a client's host was told to draw, kept: each frame's buffer.
+type Drawn = Rc<RefCell<Vec<Vec<u8>>>>;
+/// A ray case: what the two raycasts answer, and what is drawn.
+type RayCase = ([Option<Hit>; 2], Vec<Vec<u8>>);
 
 /// A client's host with entity 4 in view, the camera and the pointer shown (or no
 /// camera), each raycast answered with the next of `answers` and kept.
@@ -106,7 +112,7 @@ fn client(
     linked: &patina_manifold::Linked,
     camera: bool,
     answers: &Answers,
-) -> (Scripted, Rc<RefCell<Vec<Cast>>>, Rc<RefCell<Vec<Vec<u8>>>>) {
+) -> (Scripted, Casts, Drawn) {
     let decls = declared(backend, linked);
     let r = &backend.bundle.description.resources;
     let (camera_id, pointer_id) = (r["camera_view"].type_id, r["pointer_view"].type_id);
@@ -134,13 +140,13 @@ fn client(
         cx.u32(rp + 4, 1);
         Ok(vec![])
     });
-    let drawn: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
+    let drawn: Drawn = Rc::default();
     let into = Rc::clone(&drawn);
     h.on(DRAW, move |cx, args| {
         into.borrow_mut().push(cx.bytes(args[0], args[1]));
         ok(cx, args)
     });
-    let casts: Rc<RefCell<Vec<Cast>>> = Rc::default();
+    let casts: Casts = Rc::default();
     let kept = Rc::clone(&casts);
     let next = Rc::clone(answers);
     let schemas = backend.bundle.schemas.clone();
@@ -324,7 +330,7 @@ fn a_frame_casts_from_the_eye_and_along_the_pointer() {
         let d = f64::from(d);
         [0, 1, 2].map(|k| EYE[k] + along[k] * d)
     };
-    let cases: Vec<([Option<Hit>; 2], Vec<Vec<u8>>)> = vec![
+    let cases: Vec<RayCase> = vec![
         // Its own entity, further than 5 m; the pointer on it too.
         (
             [Some(Hit::Entity(4, 0, 5.5)), Some(Hit::Entity(4, 0, 9.0))],

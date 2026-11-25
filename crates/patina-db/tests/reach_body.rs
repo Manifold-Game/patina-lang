@@ -500,13 +500,13 @@ fn a_move_is_a_change_and_the_speeds_are_reads() {
             .id
     };
     let tp = id("guest:player.teleport");
-    assert_eq!(r.reads[&tp], false);
-    assert_eq!(r.client[&tp], false);
+    assert!(!r.reads[&tp]);
+    assert!(!r.client[&tp]);
     assert_eq!(r.predicted[&tp], patina_sema::prelude::Predicted::Server);
     for s in ["walk", "sprint", "sneak"] {
         let b = id(&format!("guest:player.{s}_speed"));
-        assert_eq!(r.reads[&b], true, "{s}");
-        assert_eq!(r.client[&b], false, "{s}");
+        assert!(r.reads[&b], "{s}");
+        assert!(!r.client[&b], "{s}");
     }
     // Client code is refused it.
     let src = "client component Hop {\n    on frame(dt: time) {\n        let at = me.teleport(to: entity.position) ?? return\n    }\n}\n";

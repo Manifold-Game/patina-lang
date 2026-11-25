@@ -330,9 +330,9 @@ impl Glue<'_> {
             b.ret(vec![i32c(0), Operand::F64(0f64.to_bits())])
         });
         let off = b.set(ValTy::I32, Expr::Op(i32c(at[0] as i32)));
-        for k in 1..3 {
+        for (k, &to) in at.iter().enumerate().skip(1) {
             let is = b.bin32(BinOp::Eq, l(which), i32c(k as i32));
-            b.if_(l(is), |b| b.assign(off, Expr::Op(i32c(at[k] as i32))));
+            b.if_(l(is), |b| b.assign(off, Expr::Op(i32c(to as i32))));
         }
         let addr = b.bin32(BinOp::Add, l(rp), l(off));
         let bits = b.load(MemTy::I32, l(addr), 0);

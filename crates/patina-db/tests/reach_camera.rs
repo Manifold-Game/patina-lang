@@ -428,6 +428,10 @@ fn camera_view_in(fov: f32, mode: u64) -> Vec<u8> {
 /// What the scripted engine answers a camera call with: none is ok; else the
 /// `camera-error` case, and the words of one that carries them.
 type Refusal = Rc<RefCell<Option<(u8, Option<&'static str>)>>>;
+/// The frames a client's host was told to draw, kept: each frame's buffer.
+type Frames = Rc<RefCell<Vec<Vec<u8>>>>;
+/// The reports a client's host was made, kept.
+type Reports = Rc<RefCell<Vec<String>>>;
 
 /// A client's host with entity 4 in view and the camera `view` shows, which answers
 /// each camera call as `refuse` says, keeps the frames drawn and the reports made.
@@ -436,11 +440,7 @@ fn camera_host(
     camera_id: u64,
     view: &Rc<RefCell<Vec<u8>>>,
     refuse: &Refusal,
-) -> (
-    Scripted,
-    Rc<RefCell<Vec<Vec<u8>>>>,
-    Rc<RefCell<Vec<String>>>,
-) {
+) -> (Scripted, Frames, Reports) {
     let mut h = Scripted::new();
     fresh(&mut h, decls, 4, true);
     let shown = Rc::clone(view);
