@@ -322,6 +322,12 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `World.set_time_of_day` | left out | The time of day is read (`world.clock.now`, `on dawn`; A8, dec:841-843); no decision sets it from a script, and `/time` is the admin's. PROVISIONAL, reach-1. |
 | `World.remove_component` | left out | A needed component's record goes with its block (the engine removes it on a break); no decision removes one from a script while the block stands (blocks-1b). |
 | `World.surface_at` | left out | In a brush, `world.surface_at` reads the stroke's own area (rung 16), never the live world; no decision reads the surface from server code. PROVISIONAL, reach-1. |
+| `Input.push_context`, `pop_context`, `context_active` | waits | A client's input contexts switched from code, `me.input.enter(@game:placing)`, `leave` and the test of one (tier 1, `~/Documents/circuit-td/TIER-1.md` section 2; the engine's since `0d694b25df`): being bound next. |
+| `Input.rumble` | waits | A rumble on the player's pad, `me.rumble(low:, high:, for:)` (tier 1, section 2). No host plays one yet: the engine answers false everywhere. |
+| `Input.use_target` | waits | What the crosshair would use now, for a HUD (`me.would_use`, tier 1, section 2): not yet reached, being bound next. |
+| `Camera.set_mode`, `set_pose`, `set_fly_speed` | waits | Client code moving the camera: its mode, a detached camera's pose and the spectator's fly speed (tier 1, section 3; the engine's since `0d694b25df`): being bound next. |
+| `Client.trace` | waits | A ray from client code against the world (tier 1, section 4): not yet reached, being bound next. |
+| `Player.teleport`, `body_speeds` | waits | Putting a player somewhere, and their body's speeds (tier 1, section 5): not yet reached, being bound next. |
 
 ### Events
 
@@ -341,7 +347,9 @@ Names are `Kind.name`; a bare name takes the kind before it.
 
 ### Resources
 
-Every resource `host.json` publishes is reached (client-team).
+| Resource | Status | Why |
+|---|---|---|
+| `cursor_target`, `input_device` | waits | The block under the crosshair, and the device the player is using (tier 1, `~/Documents/circuit-td/TIER-1.md` sections 2 and 4; published by the engine since `0d694b25df`): not yet reached, being bound next. |
 
 ## Checking the corpus against the host
 

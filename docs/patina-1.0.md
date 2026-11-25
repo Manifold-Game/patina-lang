@@ -67,7 +67,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
 | 1 | Every decision built or cut | open | 357 decided entries; 37 of the 91 sketchbook IDs (41%) have a part not built; no entry still open (the four decide-or-cut items decided by the owner, 2026-11-21, base's trait functions 2026-11-22); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
-| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 137 of 173 members reached (79%), 26 left out, 10 waiting; 44 of 61 events reached (72%), 11 left out, 6 waiting; 5 of 5 resources read (batch V, item 657: the engine's `zone_entered` and `zone_left`; items-1: item state, `Item.call_on`, `Client.held_items`, `equipped`/`unequipped`, on bulk-19; tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: crossmod's `call_each`, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, a hit's region, a creature's catch-up |
+| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 145 of 185 members reached (78%), 26 left out, 14 waiting; 49 of 62 events reached (79%), 11 left out, 2 waiting; 6 of 8 resources read, 2 waiting (recounted 2026-11-24 after the engine's `0d694b25df` put input contexts, the camera, a client ray, a player's teleport and two views on the list; batch V, item 657: the engine's `zone_entered` and `zone_left`; items-1: item state, `Item.call_on`, `Client.held_items`, `equipped`/`unequipped`, on bulk-19; tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: crossmod's `call_each`, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, a hit's region, a creature's catch-up |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); no example folder builds on a stand-in (03 and 11 build on base's code since ladder-on-base 2; 04, 05, 08, 09, 10 and 12 since ladder-on-base) | `Burnable` and `Powered`'s functions decided; the motions |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L); a block's screen opened `on: block`, hovered as `open_screen` (batch M) | the studio connection |
@@ -514,17 +514,19 @@ reviewed for exceptions is `PROVISIONAL-CALLS.md` in the review folder)
 ## 2. Every published engine call is reachable from Patina or left out on purpose
 
 **Corrected 2026-11-24: the figures below are against the script list, not the engine.**
-`host.json` was written for the examples and names 164 of the 376 functions of the
+`host.json` was written for the examples and names 176 of the 377 functions of the
 engine's mod interface (`crates/manifold-wasm-abi/wit/`). Function by function
 ([engine-interface.md](engine-interface.md), held by
-`crates/patina-db/tests/interface_reach.rs`): 164 on the list, 42 used by the compiled
-code, 20 not for a game's script, 20 unsorted, and **130 an author could want that
-Patina cannot reach**: 20 in tier 1 (input, the camera, overlays and picking, moving a
-player), 54 in tier 2, 46 in tier 3, 10 proposed as left out. Of the 23 views the engine
-serves client code, its contract publishes 6 (the mouse pointer since 2026-11-24, which
-client code reads as `pointer`); the other 17 wait on the engine. So of the 294 functions
-that are an author's business (164 + 130),
-the list covers 56%, and Patina reaches 79% of the list: under half of what a mod can do.
+`crates/patina-db/tests/interface_reach.rs`): 176 on the list, 42 used by the compiled
+code, 20 not for a game's script, 20 unsorted, and **119 an author could want that
+Patina cannot reach**: 9 in tier 1 (a base context, a context's cursor, commands and
+input events; the camera's drags; overlays that stay), 54 in tier 2, 46 in tier 3, 10
+proposed as left out. Of the 23 views the engine serves client code, its contract
+publishes 8 (the mouse pointer since 2026-11-24, which client code reads as `pointer`;
+the cursor target and the input device since the engine's `0d694b25df`); the other 15
+wait on the engine. So of the 295 functions that are an author's business (176 + 119),
+the list covers 60%, and Patina reaches 78% of the list's members: under half of what a
+mod can do.
 The criterion is met when engine-interface.md has no row left in tiers 1 to 3 and no
 unsorted row.
 
