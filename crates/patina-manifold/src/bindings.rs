@@ -115,6 +115,12 @@ pub enum ClientMember {
     CameraMoveTo,
     /// `camera.set_fly_speed(…)`: `camera.set-spectator-speed` [tier 1].
     CameraFlySpeed,
+    /// `camera.trace(toward:, within:, hits:)`: `world-overlay.raycast` from the eye
+    /// [tier 1].
+    CameraTrace,
+    /// `pointer.entity(within:)`: `world-overlay.raycast` along the pointer's ray,
+    /// its entity [tier 1].
+    PointerEntity,
 }
 
 impl ClientMember {
@@ -155,6 +161,8 @@ impl ClientMember {
             "guest:camera.set_mode" => Self::CameraSetMode,
             "guest:camera.move_to" => Self::CameraMoveTo,
             "guest:camera.set_fly_speed" => Self::CameraFlySpeed,
+            "guest:camera.trace" => Self::CameraTrace,
+            "guest:pointer.entity" => Self::PointerEntity,
             _ => return None,
         })
     }
@@ -1104,6 +1112,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some(t) if ClientMember::of_target(t).is_some() => true,
             // A screen client code opens or closes on its own machine [P6].
             Some("guest:screen.open" | "guest:screen.close") => true,
+            // A hit's parts: worked out from the hit itself, which in client code is
+            // `camera.trace`'s [tier 1].
+            Some("guest:hit.point" | "guest:hit.distance" | "guest:hit.entity") => true,
             // This machine's own input [P1, D5; client-team].
             Some(
                 "guest:input" | "guest:player.input" | "guest:input.held" | "guest:input.value",

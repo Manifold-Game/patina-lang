@@ -350,6 +350,14 @@ machine), `camera` (this machine's view: its `position`, `forward`, `up`, `fov` 
   `none` when the ray meets no block. `pointer.on_ground(at: 64m)` is the `Vec3?` where
   the ray crosses the level plane at that height: `none` when the ray is level or points
   away from the plane.
+- `camera.trace(toward: camera.forward, within: 60m)` is the nearest thing along a ray
+  from the camera's eye, as this machine has the world: a `Hit?` like a server trace's,
+  its `point`, `distance` and `entity` (`hits: .blocks` leaves entities out).
+  `pointer.entity(within: 100m)` is the `Entity?` under the pointer, `none` when a block
+  is nearer: `pointer.entity(within: 100m) == entity` is whether the pointer is on this
+  entity. A hit's entity is the same kind of value as `entity`, and this machine's own
+  body is never hit. Each is one call to the engine: cast once a frame and keep the
+  hit.
 - Of what it needs it reads the `sync` vars, which every machine that sees the entity
   has, and the `sync(owner)` vars, which only the owner's machine has. On any other
   machine a read of a `sync(owner)` var ends that entity's frame, or that handler:

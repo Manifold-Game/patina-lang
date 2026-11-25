@@ -137,6 +137,15 @@ pub const CAMERA_MOVE_TO: &str = "patina.client.camera.move_to";
 pub const CAMERA_FLY_SPEED: &str = "patina.client.camera.fly_speed";
 /// Every camera control function.
 pub const CAMERA_CONTROL_FNS: [&str; 3] = [CAMERA_SET_MODE, CAMERA_MOVE_TO, CAMERA_FLY_SPEED];
+/// `camera.trace(toward:, within:, hits:)`: `world-overlay.raycast` from the camera's
+/// eye, `(dx, dy, dz, within, hits) -> Hit?` [tier 1].
+pub const CAMERA_TRACE: &str = "patina.client.camera.trace";
+/// `pointer.entity(within:)`: `world-overlay.raycast` along the pointer's ray,
+/// entities included, `(within) -> Entity?` [tier 1].
+pub const POINTER_ENTITY: &str = "patina.client.pointer.entity";
+/// Every ray function: each reads the camera or the pointer, and ends the run as
+/// they do before there is one.
+pub const RAY_FNS: [&str; 2] = [CAMERA_TRACE, POINTER_ENTITY];
 /// `me.input.enter(@ctx)`: `input.push-context` of the context's key, given its site
 /// and the run's entity after it, `(key, len, site, subject)` [tier 1].
 pub const INPUT_ENTER: &str = "patina.client.input.enter";
@@ -2843,6 +2852,8 @@ pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) 
     names.extend(POINTER_FNS.map(String::from));
     // And a client call the engine refused, which says so [tier 1].
     names.extend(REFUSING_FNS.map(String::from));
+    // And a ray, which reads the camera or the pointer [tier 1].
+    names.extend(RAY_FNS.map(String::from));
     // And a read of a `sync(owner)` var on a machine that isn't its owner's.
     names.extend(
         m.functions
@@ -3732,5 +3743,233 @@ impl Glue<'_> {
                 Ok(b.finish())
             }
         }
+    }
+}
+
+// ---- A ray from client code [tier 1] --------------------------------------------------
+
+/// The longest ray, in blocks (the engine's `MAX_RAY_DISTANCE`).
+pub const MOST_RAY: f64 = 4_096.0;
+
+impl Glue<'_> {
+    /// A ray function ([`RAY_FNS`]), after checking this engine has `client_raycast`:
+    /// one without builds no mod that casts a ray from client code. Each is the
+    /// engine's `world-overlay.raycast` (`Client.trace`), its pickable overlay nodes
+    /// not asked for.
+    ///
+    /// - [`CAMERA_TRACE`]`(dx, dy, dz, within, hits) -> Hit?`: from the camera's eye
+    ///   ([`CAMERA_POSITION`]) along the direction made one long, entities included
+    ///   unless `hits` is `.blocks`; with `.entities` a block hit is none. The hit's
+    ///   point is the eye plus the direction times the distance; its entity the
+    ///   engine's session handle, as both of client code's entity values.
+    /// - [`POINTER_ENTITY`]`(within) -> Entity?`: along the pointer's ray
+    ///   ([`POINTER_ORIGIN`], [`POINTER_DIRECTION`]), entities included: the entity
+    ///   when the nearest hit is one.
+    ///
+    /// `within` is held to 0..4,096 blocks, as the engine holds it. No camera or
+    /// pointer yet: the run is marked faulted and gives none, and the calling client
+    /// code returns, as for [`Self::camera_fn`]. The engine's answer is a postcard
+    /// `RayHit`, its variants and fields checked here against the bundle's.
+    pub(crate) fn ray_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        use patina_host::schema::{Payload, Prim, Ty as S};
+        if !self.has_feature("client_raycast") {
+            return Err(
+                "this engine gives client code no ray (`client_raycast`): `camera.trace` and `pointer.entity` aren't built against it"
+                    .into(),
+            );
+        }
+        // The variants this compiler reads, in the engine's order.
+        let p = S::Prim;
+        let arr = |t: Prim| S::Array(Box::new(S::Prim(t)), 3);
+        let want: [(&str, Vec<(&str, S)>); 3] = [
+            (
+                "Block",
+                vec![
+                    ("pos", arr(Prim::I32)),
+                    ("normal", arr(Prim::I8)),
+                    ("value", p(Prim::U32)),
+                    ("distance", p(Prim::F32)),
+                ],
+            ),
+            (
+                "Overlay",
+                vec![
+                    ("node", p(Prim::U32)),
+                    ("normal", arr(Prim::F32)),
+                    ("distance", p(Prim::F32)),
+                ],
+            ),
+            (
+                "Entity",
+                vec![
+                    ("entity", p(Prim::U64)),
+                    ("id", p(Prim::U64)),
+                    ("distance", p(Prim::F32)),
+                ],
+            ),
+        ];
+        let have = self.bundle.schemas.variants("RayHit")?;
+        let same = have.len() == want.len()
+            && have.iter().zip(&want).enumerate().all(|(i, (v, (n, fs)))| {
+                v.index as usize == i
+                    && v.name == *n
+                    && matches!(&v.payload, Payload::Struct(f)
+                        if f.len() == fs.len()
+                            && f.iter().zip(fs).all(|(a, (n, t))| a.name == *n && a.ty == *t))
+            });
+        if !same {
+            return Err(format!(
+                "the engine's ray hit is {have:?}, not the block, overlay and entity this compiler reads"
+            ));
+        }
+        let (iface, func) = self.host_fn("Client", "trace")?;
+        let (cast, sig) = self.import(m, &iface, &func)?;
+        let options = self.types.param_of(&iface, &func, "options")?;
+        if self.types.flat(&options)? != [ValTy::I32, ValTy::I32] {
+            return Err(format!(
+                "the engine's ray options are {options:?}, not the two flags this compiler sets"
+            ));
+        }
+        let opt = self.types.result_of(&iface, &func)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let st = self.client_state(m);
+        let camera = name == CAMERA_TRACE;
+        let (params, results) = if camera {
+            let mut r = vec![ValTy::I32];
+            r.extend([ValTy::F64; 4]);
+            r.extend([ValTy::I32, ValTy::I64, ValTy::I64]);
+            (
+                vec![ValTy::F64, ValTy::F64, ValTy::F64, ValTy::F64, ValTy::I32],
+                r,
+            )
+        } else {
+            (vec![ValTy::F64], vec![ValTy::I32, ValTy::I64, ValTy::I64])
+        };
+        let none: Vec<Operand> = results
+            .iter()
+            .map(|t| match t {
+                ValTy::F64 => Operand::F64(0),
+                ValTy::I64 => i64c(0),
+                _ => i32c(0),
+            })
+            .collect();
+        let mut b = FnBuilder::new(name, params, results);
+        let faulted = |b: &mut FnBuilder| {
+            let f = b.set(ValTy::I32, Expr::Op(Operand::Global(st.faulted)));
+            b.if_(l(f), |b| b.ret(none.clone()));
+        };
+        // Where the ray starts and the way it goes.
+        let (origin, dir, within, hits) = if camera {
+            let o = b.call_fn(CAMERA_POSITION, vec![], &[ValTy::F64; 3]);
+            faulted(&mut b);
+            let d: Vec<patina_ir::Local> = (0..3).map(|k| b.param(k)).collect();
+            (o, d, b.param(3), Some(b.param(4)))
+        } else {
+            let o = b.call_fn(POINTER_ORIGIN, vec![], &[ValTy::F64; 3]);
+            faulted(&mut b);
+            let d = b.call_fn(POINTER_DIRECTION, vec![], &[ValTy::F64; 3]);
+            faulted(&mut b);
+            (o, d, b.param(0), None)
+        };
+        // One long: the engine makes it so, and the point is found along it.
+        let sq = b.set(ValTy::F64, Expr::Op(Operand::F64(0)));
+        for d in &dir {
+            let s = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(*d), l(*d)));
+            b.assign(sq, Expr::Bin(BinOp::Add, ValTy::F64, l(sq), l(s)));
+        }
+        let len = b.un(UnOp::FSqrt, ValTy::F64, l(sq));
+        // Not above 0 (zero, or not a number): no ray.
+        let long = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GtS, ValTy::F64, l(len), Operand::F64(0)),
+        );
+        let short = b.un(UnOp::Eqz, ValTy::I32, l(long));
+        b.if_(l(short), |b| b.ret(none.clone()));
+        let unit: Vec<patina_ir::Local> = dir
+            .iter()
+            .map(|d| {
+                b.set(
+                    ValTy::F64,
+                    Expr::Bin(BinOp::DivS, ValTy::F64, l(*d), l(len)),
+                )
+            })
+            .collect();
+        let max = held_f64(&mut b, l(within), 0.0, MOST_RAY);
+        let max = b.un(UnOp::F64ToF32, ValTy::F64, l(max));
+        // Entities, unless only blocks are asked for (`Hits.blocks` is 0).
+        let entities = match hits {
+            Some(h) => b.bin32(BinOp::Ne, l(h), i32c(0)),
+            None => b.set(ValTy::I32, Expr::Op(i32c(1))),
+        };
+        let rp = Self::alloc(&mut b, self.types.size(&opt).max(16), 8);
+        let mut args: Vec<Operand> = origin.iter().map(|o| l(*o)).collect();
+        for u in &unit {
+            let x = b.un(UnOp::F64ToF32, ValTy::F64, l(*u));
+            args.push(l(x));
+        }
+        args.extend([l(max), i32c(0), l(entities), l(rp)]);
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: cast,
+            args,
+            results: vec![],
+        });
+        let some = b.load(MemTy::U8, l(rp), 0);
+        let absent = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(absent), |b| b.ret(none.clone()));
+        let at = b.load(MemTy::I32, l(rp), po);
+        let cur = b.set(ValTy::I32, Expr::Op(l(at)));
+        let case = crate::codec::read_varint32(&mut b, cur);
+        let dist = b.set(ValTy::F64, Expr::Op(Operand::F64(0)));
+        let hit = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let f32_at = |b: &mut FnBuilder, cur: patina_ir::Local| {
+            let bits = b.load(MemTy::I32, l(cur), 0);
+            b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits))
+        };
+        // A block: its place's three zigzag varints, its face's three bytes, its value.
+        let is_block = b.bin32(BinOp::Eq, l(case), i32c(0));
+        b.if_(l(is_block), |b| {
+            for _ in 0..3 {
+                crate::codec::read_varint(b, cur);
+            }
+            b.assign(cur, Expr::Bin(BinOp::Add, ValTy::I32, l(cur), i32c(3)));
+            crate::codec::read_varint(b, cur);
+            let d = f32_at(b, cur);
+            b.assign(dist, Expr::Op(l(d)));
+        });
+        // An entity: its session handle, its durable id (unread), its distance.
+        let is_entity = b.bin32(BinOp::Eq, l(case), i32c(2));
+        b.if_(l(is_entity), |b| {
+            let h = crate::codec::read_varint(b, cur);
+            b.assign(hit, Expr::Op(l(h)));
+            crate::codec::read_varint(b, cur);
+            let d = f32_at(b, cur);
+            b.assign(dist, Expr::Op(l(d)));
+        });
+        if !camera {
+            let other = b.un(UnOp::Eqz, ValTy::I32, l(is_entity));
+            b.if_(l(other), |b| b.ret(none.clone()));
+            b.ret(vec![i32c(1), l(hit), l(hit)]);
+            return Ok(b.finish());
+        }
+        // No overlay is asked for: one is no hit. Nor, with `.entities`, a block.
+        let either = b.bin32(BinOp::Or, l(is_block), l(is_entity));
+        let neither = b.un(UnOp::Eqz, ValTy::I32, l(either));
+        b.if_(l(neither), |b| b.ret(none.clone()));
+        let only = b.bin32(BinOp::Eq, l(hits.expect("the camera's")), i32c(1));
+        let hidden = b.bin32(BinOp::And, l(only), l(is_block));
+        b.if_(l(hidden), |b| b.ret(none.clone()));
+        let mut out = vec![i32c(1)];
+        for (o, u) in origin.iter().zip(&unit) {
+            let far = b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Mul, ValTy::F64, l(*u), l(dist)),
+            );
+            let x = b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(*o), l(far)));
+            out.push(l(x));
+        }
+        out.extend([l(dist), l(is_entity), l(hit), l(hit)]);
+        b.ret(out);
+        Ok(b.finish())
     }
 }

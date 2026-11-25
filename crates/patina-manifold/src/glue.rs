@@ -1684,6 +1684,14 @@ impl<'a> Glue<'a> {
                                     let a = args[args.len() - n..].to_vec();
                                     out.push(call(name, a, results));
                                 }
+                                // A ray: the camera's from its eye, the pointer's
+                                // along its ray; each call's values [tier 1].
+                                C::CameraTrace => {
+                                    out.push(call(crate::client::CAMERA_TRACE, args, results));
+                                }
+                                C::PointerEntity => {
+                                    out.push(call(crate::client::POINTER_ENTITY, args, results));
+                                }
                                 // The camera moved: each call's values, then its site
                                 // and the run's entity [tier 1].
                                 C::CameraSetMode | C::CameraMoveTo | C::CameraFlySpeed => {

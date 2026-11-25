@@ -742,6 +742,32 @@ each call below decided within the rules, owner to confirm, with its alternative
   assigns to. The alternative: `camera.fly_speed = 20m/s`, which needs one.
 - **A refusal** is reported and ends the handler, as a refused `enter` is.
 
+How tier 1 bound a ray from client code [built 2026-11-25 on the engine's `59eb7a6b93`;
+each call below decided within the rules, owner to confirm, with its alternative]:
+- **`camera.trace(toward:, within:, hits: Hits = .anything) -> Hit?`** gives a server
+  trace's `Hit`, so an author learns one ray: its `point` (worked out from the engine's
+  distance along the direction made one long), its `distance`, and its `entity`. The
+  engine's block and face are not given: a server `Hit` carries neither, and
+  `pointer.block`/`pointer.face` are the pointer's. The alternatives: a client hit type
+  of its own with the block and its face; or `Hit.block` and `Hit.face` on both sides,
+  which needs the server's trace read wider too.
+- **`hits:` as on the server, but a block always stops a client ray**: the engine tests
+  blocks on every ray, so `.entities` gives `none` when a block is nearer than any
+  entity, and `.blocks` leaves entities out of the engine's test. The alternative:
+  refuse `.entities` in client code.
+- **`pointer.entity(within:) -> Entity?`**, the one question a component's client code
+  asks of the pointer ("is it on me"), over the same engine call. The alternative:
+  `pointer.trace(within:, hits:) -> Hit?`, of which code reads `entity`.
+- **A hit's entity is this machine's handle twice**, as every entity value of client
+  code is (`entity == me` compares them), so `hit.entity == entity` and the hit is
+  usable wherever client code takes an `Entity`; the engine's durable id is not read.
+  The alternative: the durable id as the value's second half, which would equal no
+  other client entity.
+- **No skip of the local player's own body**: the engine never tests it (only remote
+  players' boxes and the entities it animates from the server's state), so nothing of
+  ours is needed; recorded in limits.md. The alternative: compare each entity hit with
+  `me` and cast again past it, should the engine ever test the local body.
+
 ## Time and waiting
 
 - `as: .title` (and `.subtitle`, `.hint`) is the base library's message style of that

@@ -1846,6 +1846,13 @@ impl Backend {
             }
             // This machine's own input, as client code reads it [P1, D5; client-team].
             add_input_fns(&mut m, &glue)?;
+            // A ray, before the camera's and the pointer's members it reads [tier 1].
+            for name in client::RAY_FNS {
+                if any(&m, name) {
+                    let f = glue.ray_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
             for name in client::CAMERA_FNS {
                 if any(&m, name) {
                     let f = glue.camera_fn(&mut m, name)?;

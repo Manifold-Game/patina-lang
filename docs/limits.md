@@ -1221,10 +1221,32 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   direction; the compiled code works it out from the ray, so it sees no blocks, and its
   place is as exact as the ray's `f32`s. The pointer's buttons, wheel and modifiers and
   the cursor's place on the screen aren't read (a click is an action's `on press`), nor
-  an entity under the ray, nor the kind of the block under it. Before the pointer exists
+  the kind of the block under it; the entity under it is `pointer.entity(within:)`,
+  below. Before the pointer exists
   there is none, and reading `pointer` ends that entity's run there, as `me` does. An
   engine from before the pointer view was published builds every mod that doesn't read
   `pointer`; one that does is refused at the build (P0990).
+- `camera.trace(toward:, within:, hits: .anything)` and `pointer.entity(within:)` are
+  the engine's client ray (`world-overlay.raycast`, `Client.trace`; tier 1).
+  `camera.trace` casts from `camera.position` along `toward`, which the compiled code
+  makes one long (a zero one casts nothing and is `none`); `pointer.entity` along
+  `pointer.origin` and `pointer.direction`. `within` is held to 0..4,096 m, the engine's
+  longest ray. The ray meets the first block within it and, unless `hits` is `.blocks`,
+  the entities this machine shows (by their posed hit boxes where it animates them, a
+  remote player's body box otherwise): the nearer wins. A block always stops it: with
+  `.entities`, a block nearer than any entity gives `none`, and `pointer.entity` is
+  `none` when a block is nearer. This machine's own body is never hit: the engine tests
+  remote players' boxes and the entities it animates from the server's state, and the
+  local body is neither. The engine casts from an `f32` place, so far from the world's
+  origin the start is as exact as that. The `Hit` is a server trace's: its `point` (the
+  start plus the direction times the distance, worked out here), its `distance`, and
+  its `entity` by this machine's handle, which is what `entity` and `me` are in client
+  code (`hit.entity == entity`); the engine's durable id for it is not read. A hit has
+  no block or face, as a server's has none (`pointer.block` and `pointer.face` are the
+  pointer's). Overlay nodes are not asked for. Each call asks the engine at once: it
+  sets no limit a frame or a mod, and a ray costs the blocks it walks and the entities
+  this machine shows. Server code is refused both (P0859); an engine without
+  `client_raycast` builds no mod that casts one.
 - `camera.set_mode(m)`, `camera.move_to(place, yaw:, pitch:, fov:, over:)` and
   `camera.set_fly_speed(speed)` are the engine's `request-camera-mode`,
   `request-camera-pose` and `set-spectator-speed` (tier 1). The engine takes them only

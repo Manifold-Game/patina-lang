@@ -1242,3 +1242,24 @@ host fn Camera.move_to(place: Vec3, yaw: angle, pitch: angle, fov: angle? = none
 // The spectator camera's fly speed while this mod holds the camera: above 0, held to
 // 1,000 m/s.
 host fn Camera.set_fly_speed(speed: speed) = "guest:camera.set_fly_speed"
+
+// ---- A ray from client code [tier 1] --------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The nearest thing along a ray from the camera's eye (`camera.position`) the way
+// `toward` points (any length; none for a zero one), within `within` (held to
+// 4,096 m), in this machine's world: the first block, and, unless `hits` is `.blocks`,
+// the entities it shows (by their posed hit boxes where it animates them, a remote
+// player's body box otherwise). The hit is a server trace's `Hit`: its `point`, its
+// `distance` and its `entity`, which is `entity`'s kind of value here (`hit.entity ==
+// entity`). This machine's own body is never hit, and a block always stops the ray:
+// with `.entities`, a block nearer than any entity gives none. Client code's. Each
+// call asks the engine at once (it walks the blocks up to `within` and tests every
+// entity this machine shows; the engine sets no limit a frame), so cast once a frame
+// and keep the hit, not once for each thing drawn.
+host fn Camera.trace(toward: Vec3, within: distance, hits: Hits = .anything) -> Hit? = "guest:camera.trace"
+// The entity under the pointer: the ray through `pointer.origin` along
+// `pointer.direction`, within `within` (held to 4,096 m), as `camera.trace` casts it.
+// None when a block is nearer, or nothing is there. Client code's:
+// `pointer.entity(within: 100m) == entity` is whether the pointer is on this one.
+host fn Pointer.entity(within: distance) -> Entity? = "guest:pointer.entity"
