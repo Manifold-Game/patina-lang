@@ -1641,6 +1641,8 @@ impl<'a> Glue<'a> {
                                 }
                                 // A box's place and size, then its style [tier 1].
                                 C::Box => out.push(call(crate::client::BOX, args, results)),
+                                // Three lines, the marker's own encoder [tier 1].
+                                C::Marker => out.push(call(crate::client::MARKER, args, results)),
                                 C::Me => out.push(call(crate::client::ME, args, results)),
                                 // The camera is nothing (above); each of its members
                                 // reads the frame's camera [P6; reach-1].

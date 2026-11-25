@@ -1713,18 +1713,26 @@ impl Backend {
             }
             // A box's encoder is one, whatever its place [tier 1].
             let boxed = any(&m, client::BOX);
-            if !asked.is_empty() || boxed {
+            // A marker's too: three lines' worth of the buffer [tier 1].
+            let marked = any(&m, client::MARKER);
+            if !asked.is_empty() || boxed || marked {
                 let sh = glue.shapes()?;
                 let box_size = client::BOX_BYTES + sh.style.len() as i32;
+                let line_size = client::LINE_BYTES + sh.style.len() as i32;
                 let most = asked
                     .iter()
                     .filter_map(|n| Glue::encoder_of(n))
                     .map(|(base, combo, names)| Glue::shape_size(&sh, base, &combo, &names))
                     .chain(boxed.then_some(box_size))
+                    .chain(marked.then_some(line_size))
                     .max()
                     .unwrap_or(0);
                 if boxed {
                     let f = glue.box_fn(&mut m, &sh, most)?;
+                    m.functions.push(f);
+                }
+                if marked {
+                    let f = glue.marker_fn(&mut m, &sh, most);
                     m.functions.push(f);
                 }
                 for n in &asked {

@@ -59,6 +59,11 @@ pub const BOX: &str = "patina.draw.box";
 /// A box's bytes but its style: kind, two corners (`[f64; 3]`), the turn
 /// (`[f32; 4]`).
 pub(crate) const BOX_BYTES: i32 = 1 + 24 + 24 + 16;
+/// `patina.draw.marker(at x y z, colour…, size, width…, on_top)`: three lines through
+/// a place, one along each axis [tier 1].
+pub const MARKER: &str = "patina.draw.marker";
+/// A line's bytes but its style: kind, `At(from)`, `At(to)`.
+pub(crate) const LINE_BYTES: i32 = 1 + 25 + 25;
 /// `patina.client.socket(entity, key, len) -> x y z`.
 pub const SOCKET: &str = "patina.client.socket";
 /// `patina.draw.text.<a|s>[:name](words, len, at…, colour…, size, on_top)`: a label
@@ -190,6 +195,16 @@ pub const MOST_SHAPES: i32 = 2048;
 /// Segments of a rope and of a ring.
 const ROPE_SEGMENTS: i32 = 16;
 const RING_SEGMENTS: i32 = 32;
+/// The most line points one mod draws in a frame (the engine's
+/// `MAX_FRAME_LINE_POINTS`): a shape that would pass it is left out, as one past
+/// [`MOST_SHAPES`] is, never the whole frame [tier 1].
+pub const MOST_POINTS: i32 = 65_536;
+/// The line points each shape costs, as the engine counts them: a line its two ends,
+/// a rope and a ring one more than their segments, a box 24 (two for each edge).
+const LINE_POINTS: i32 = 2;
+const ROPE_POINTS: i32 = ROPE_SEGMENTS + 1;
+const RING_POINTS: i32 = RING_SEGMENTS + 1;
+const BOX_POINTS: i32 = 24;
 
 /// What the frame system and client code share, in globals.
 #[derive(Clone, Copy, Debug)]
@@ -200,6 +215,8 @@ pub struct ClientState {
     /// Bytes of shapes in it, and how many.
     pub len: GlobalId,
     pub count: GlobalId,
+    /// Line points in it, as the engine counts them [tier 1].
+    pub points: GlobalId,
     /// The entity's run faulted: its code returns at once, up to the system.
     pub faulted: GlobalId,
     /// This frame's `dt`, as an `f32`'s bits.
@@ -214,6 +231,7 @@ impl ClientState {
             buf: m.global(0),
             len: m.global(0),
             count: m.global(0),
+            points: m.global(0),
             faulted: m.global(0),
             dt: m.global(0),
             side: m.global(0),
@@ -1046,12 +1064,25 @@ impl Glue<'_> {
         })
     }
 
-    /// Where the next shape goes, or 0 when the frame has its most: the buffer is
-    /// taken on the frame's first shape, with room for the most.
-    fn shape_at(&self, b: &mut FnBuilder, st: ClientState, most_bytes: i32) -> patina_ir::Local {
+    /// Where the next `shapes` shapes of `points` line points go, or 0 when they
+    /// would pass the frame's most shapes or most points: the buffer is taken on the
+    /// frame's first shape, with room for the most.
+    fn shape_at(
+        &self,
+        b: &mut FnBuilder,
+        st: ClientState,
+        most_bytes: i32,
+        shapes: i32,
+        points: i32,
+    ) -> patina_ir::Local {
         let at = b.set(ValTy::I32, Expr::Op(i32c(0)));
         let count = b.set(ValTy::I32, g(st.count));
-        let room = b.bin32(BinOp::LtS, l(count), i32c(MOST_SHAPES));
+        let count = b.bin32(BinOp::Add, l(count), i32c(shapes));
+        let room = b.bin32(BinOp::LeS, l(count), i32c(MOST_SHAPES));
+        let drawn = b.set(ValTy::I32, g(st.points));
+        let drawn = b.bin32(BinOp::Add, l(drawn), i32c(points));
+        let fits = b.bin32(BinOp::LeS, l(drawn), i32c(MOST_POINTS));
+        let room = b.bin32(BinOp::And, l(room), l(fits));
         b.if_(l(room), |b| {
             let buf = b.set(ValTy::I32, g(st.buf));
             let none = b.un(UnOp::Eqz, ValTy::I32, l(buf));
@@ -1072,14 +1103,52 @@ impl Glue<'_> {
         at
     }
 
-    /// The shape of `size` bytes at the buffer's end is in.
-    fn shape_in(b: &mut FnBuilder, st: ClientState, size: i32) {
+    /// The `shapes` shapes of `size` bytes and `points` line points at the buffer's
+    /// end are in.
+    fn shape_in(b: &mut FnBuilder, st: ClientState, size: i32, shapes: i32, points: i32) {
         let len = b.set(ValTy::I32, g(st.len));
         let len = b.bin32(BinOp::Add, l(len), i32c(size));
         b.emit(Inst::SetGlobal(st.len, l(len)));
         let count = b.set(ValTy::I32, g(st.count));
-        let count = b.bin32(BinOp::Add, l(count), i32c(1));
+        let count = b.bin32(BinOp::Add, l(count), i32c(shapes));
         b.emit(Inst::SetGlobal(st.count, l(count)));
+        let drawn = b.set(ValTy::I32, g(st.points));
+        let drawn = b.bin32(BinOp::Add, l(drawn), i32c(points));
+        b.emit(Inst::SetGlobal(st.points, l(drawn)));
+    }
+
+    /// A ring the engine would refuse, and with it the whole frame, mended or left
+    /// out: a negative radius is taken as its length, as a box's size is; a ring
+    /// whose normal has no length (its square under 1e-12, as the engine reads it)
+    /// is left out. The radius, and whether the ring is drawn [tier 1].
+    fn ring_guard(
+        b: &mut FnBuilder,
+        normal: &[patina_ir::Local],
+        radius: patina_ir::Local,
+    ) -> (patina_ir::Local, patina_ir::Local) {
+        let r = b.set(ValTy::F64, Expr::Op(l(radius)));
+        let neg = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::F64, l(r), Operand::F64(0f64.to_bits())),
+        );
+        b.if_(l(neg), |b| {
+            b.assign(r, Expr::Un(UnOp::FNeg, ValTy::F64, l(r)))
+        });
+        let sq = b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits())));
+        for n in normal {
+            let nn = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(*n), l(*n)));
+            b.assign(sq, Expr::Bin(BinOp::Add, ValTy::F64, l(sq), l(nn)));
+        }
+        let some = b.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::GeS,
+                ValTy::F64,
+                l(sq),
+                Operand::F64(1.0e-12f64.to_bits()),
+            ),
+        );
+        (r, some)
     }
 
     /// Whether every one of `vals` is finite.
@@ -1116,7 +1185,7 @@ impl Glue<'_> {
         let size = 1 + 25 + 25 + 4 + 1 + sh.style.len() as i32;
         let ok = Self::finite(&mut b, &v);
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, most);
+            let at = self.shape_at(b, st, most, 1, ROPE_POINTS);
             b.if_(l(at), |b| {
                 b.store(MemTy::U8, l(at), 0, i32c(i32::from(sh.rope)));
                 Self::point(b, at, 1, sh.at, &v[0..3]);
@@ -1124,7 +1193,7 @@ impl Glue<'_> {
                 Self::f32_at(b, at, 51, l(v[6]));
                 b.store(MemTy::U8, l(at), 55, i32c(ROPE_SEGMENTS));
                 Self::const_bytes(b, at, 56, &sh.style);
-                Self::shape_in(b, st, size);
+                Self::shape_in(b, st, size, 1, ROPE_POINTS);
             });
         });
         b.ret(vec![]);
@@ -1139,13 +1208,13 @@ impl Glue<'_> {
         let size = 1 + 25 + 25 + sh.style.len() as i32;
         let ok = Self::finite(&mut b, &v);
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, most);
+            let at = self.shape_at(b, st, most, 1, LINE_POINTS);
             b.if_(l(at), |b| {
                 b.store(MemTy::U8, l(at), 0, i32c(i32::from(sh.line)));
                 Self::point(b, at, 1, sh.at, &v[0..3]);
                 Self::point(b, at, 26, sh.at, &v[3..6]);
                 Self::const_bytes(b, at, 51, &sh.style);
-                Self::shape_in(b, st, size);
+                Self::shape_in(b, st, size, 1, LINE_POINTS);
             });
         });
         b.ret(vec![]);
@@ -1157,11 +1226,14 @@ impl Glue<'_> {
     pub(crate) fn ring_fn(&self, m: &mut Module, sh: &Shapes, most: i32) -> Function {
         let st = self.client_state(m);
         let mut b = FnBuilder::new(plain(RING), vec![ValTy::F64; 7], vec![]);
-        let v: Vec<_> = (0..7).map(|i| b.param(i)).collect();
+        let mut v: Vec<_> = (0..7).map(|i| b.param(i)).collect();
         let size = 1 + 25 + 12 + 4 + 1 + sh.style.len() as i32;
+        let (r, drawn) = Self::ring_guard(&mut b, &v[3..6], v[6]);
+        v[6] = r;
         let ok = Self::finite(&mut b, &v);
+        let ok = b.bin32(BinOp::And, l(ok), l(drawn));
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, most);
+            let at = self.shape_at(b, st, most, 1, RING_POINTS);
             b.if_(l(at), |b| {
                 b.store(MemTy::U8, l(at), 0, i32c(i32::from(sh.ring)));
                 Self::point(b, at, 1, sh.at, &v[0..3]);
@@ -1171,7 +1243,7 @@ impl Glue<'_> {
                 Self::f32_at(b, at, 38, l(v[6]));
                 b.store(MemTy::U8, l(at), 42, i32c(RING_SEGMENTS));
                 Self::const_bytes(b, at, 43, &sh.style);
-                Self::shape_in(b, st, size);
+                Self::shape_in(b, st, size, 1, RING_POINTS);
             });
         });
         b.ret(vec![]);
@@ -1236,7 +1308,7 @@ impl Glue<'_> {
             turn.extend(x.to_le_bytes());
         }
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, most);
+            let at = self.shape_at(b, st, most, 1, BOX_POINTS);
             b.if_(l(at), |b| {
                 b.store(MemTy::U8, l(at), 0, i32c(i32::from(kind)));
                 for k in 0..3 {
@@ -1245,11 +1317,86 @@ impl Glue<'_> {
                 }
                 Self::const_bytes(b, at, 49, &turn);
                 Self::style_from(b, at, BOX_BYTES as u32, sh, &v[6..]);
-                Self::shape_in(b, st, BOX_BYTES + sh.style.len() as i32);
+                Self::shape_in(b, st, BOX_BYTES + sh.style.len() as i32, 1, BOX_POINTS);
             });
         });
         b.ret(vec![]);
         Ok(b.finish())
+    }
+
+    /// [`MARKER`]: three lines through `at`, one along each axis, each `size` long in
+    /// all (its sign not read), in the style the call names: three shapes and six
+    /// line points of the frame's, all three or none. A marker whose place, size or
+    /// style isn't finite is left out [tier 1].
+    pub(crate) fn marker_fn(&self, m: &mut Module, sh: &Shapes, most: i32) -> Function {
+        let st = self.client_state(m);
+        // `at`, the colour, `size`, the width and `on_top`, in the prelude's order.
+        let mut params = vec![ValTy::F64; 3];
+        params.extend([ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::F64]);
+        params.push(ValTy::F64);
+        params.extend([ValTy::I32, ValTy::F64, ValTy::I32]);
+        let mut b = FnBuilder::new(MARKER, params.clone(), vec![]);
+        let v: Vec<_> = (0..params.len()).map(|i| b.param(i)).collect();
+        let mut style = v[3..8].to_vec();
+        style.extend(&v[9..12]);
+        let half = b.set(
+            ValTy::F64,
+            Expr::Bin(
+                BinOp::Mul,
+                ValTy::F64,
+                l(v[8]),
+                Operand::F64(0.5f64.to_bits()),
+            ),
+        );
+        let neg = b.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::LtS,
+                ValTy::F64,
+                l(half),
+                Operand::F64(0f64.to_bits()),
+            ),
+        );
+        b.if_(l(neg), |b| {
+            b.assign(half, Expr::Un(UnOp::FNeg, ValTy::F64, l(half)))
+        });
+        let mut ends = Vec::new();
+        for k in 0..3 {
+            let lo = b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Sub, ValTy::F64, l(v[k]), l(half)),
+            );
+            let hi = b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Add, ValTy::F64, l(v[k]), l(half)),
+            );
+            ends.push((lo, hi));
+        }
+        // The colour's alpha and the width are the style's floats.
+        let mut floats = v[0..3].to_vec();
+        floats.extend(ends.iter().flat_map(|(lo, hi)| [*lo, *hi]));
+        floats.extend([v[7], v[10]]);
+        let ok = Self::finite(&mut b, &floats);
+        let size = LINE_BYTES + sh.style.len() as i32;
+        b.if_(l(ok), |b| {
+            let at = self.shape_at(b, st, most, 3, 3 * LINE_POINTS);
+            b.if_(l(at), |b| {
+                for (k, (lo, hi)) in ends.iter().enumerate() {
+                    let off = (size * k as i32) as u32;
+                    let mut from = v[0..3].to_vec();
+                    let mut to = v[0..3].to_vec();
+                    from[k] = *lo;
+                    to[k] = *hi;
+                    b.store(MemTy::U8, l(at), off, i32c(i32::from(sh.line)));
+                    Self::point(b, at, off + 1, sh.at, &from);
+                    Self::point(b, at, off + 26, sh.at, &to);
+                    Self::style_from(b, at, off + LINE_BYTES as u32, sh, &style);
+                }
+                Self::shape_in(b, st, 3 * size, 3, 3 * LINE_POINTS);
+            });
+        });
+        b.ret(vec![]);
+        b.finish()
     }
 
     /// A drawing call's encoder and arguments: the ends that are places pass the
@@ -1437,13 +1584,24 @@ impl Glue<'_> {
             RING => 4,
             _ => 0,
         };
+        let tail_at = params.len();
         params.extend(std::iter::repeat_n(ValTy::F64, tail));
         let style_at = params.len();
         if styled {
             params.extend(style_params());
         }
         let mut b = FnBuilder::new(name, params.clone(), vec![]);
-        let vals: Vec<_> = (0..params.len()).map(|i| b.param(i)).collect();
+        let mut vals: Vec<_> = (0..params.len()).map(|i| b.param(i)).collect();
+        // A ring's radius and normal, as the engine takes them.
+        let drawn = match base {
+            RING => {
+                let normal = vals[tail_at..tail_at + 3].to_vec();
+                let (r, ok) = Self::ring_guard(&mut b, &normal, vals[tail_at + 3]);
+                vals[tail_at + 3] = r;
+                Some(ok)
+            }
+            _ => None,
+        };
         let floats: Vec<_> = vals
             .iter()
             .zip(&params)
@@ -1451,13 +1609,21 @@ impl Glue<'_> {
             .map(|(v, _)| *v)
             .collect();
         let ok = Self::finite(&mut b, &floats);
+        if let Some(drawn) = drawn {
+            b.assign(ok, Expr::Bin(BinOp::And, ValTy::I32, l(ok), l(drawn)));
+        }
         let kind = match base {
             ROPE => sh.rope,
             RING => sh.ring,
             _ => sh.line,
         };
+        let pts = match base {
+            ROPE => ROPE_POINTS,
+            RING => RING_POINTS,
+            _ => LINE_POINTS,
+        };
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, most);
+            let at = self.shape_at(b, st, most, 1, pts);
             b.if_(l(at), |b| {
                 let here = b.set(ValTy::I32, Expr::Op(l(at)));
                 let mut off: u32 = 0;
@@ -1536,6 +1702,9 @@ impl Glue<'_> {
                 let count = b.set(ValTy::I32, g(st.count));
                 let count = b.bin32(BinOp::Add, l(count), i32c(1));
                 b.emit(Inst::SetGlobal(st.count, l(count)));
+                let points = b.set(ValTy::I32, g(st.points));
+                let points = b.bin32(BinOp::Add, l(points), i32c(pts));
+                b.emit(Inst::SetGlobal(st.points, l(points)));
             });
         });
         b.ret(vec![]);
@@ -1754,7 +1923,7 @@ impl Glue<'_> {
             .collect();
         let ok = Self::finite(&mut b, &floats);
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, most);
+            let at = self.shape_at(b, st, most, 1, 0);
             b.if_(l(at), |b| {
                 let here = b.set(ValTy::I32, Expr::Op(l(at)));
                 b.store(MemTy::U8, l(here), 0, i32c(i32::from(kind)));
@@ -2147,6 +2316,7 @@ impl Glue<'_> {
         b.emit(Inst::SetGlobal(st.buf, i32c(0)));
         b.emit(Inst::SetGlobal(st.len, i32c(0)));
         b.emit(Inst::SetGlobal(st.count, i32c(0)));
+        b.emit(Inst::SetGlobal(st.points, i32c(0)));
         let labels = *self.labels.borrow();
         if let Some(n) = labels {
             b.emit(Inst::SetGlobal(n, i32c(0)));
@@ -2221,6 +2391,7 @@ impl Glue<'_> {
                     );
                     let len = b.set(ValTy::I32, g(st.len));
                     let count = b.set(ValTy::I32, g(st.count));
+                    let points = b.set(ValTy::I32, g(st.points));
                     let drawn = labels.map(|n| b.set(ValTy::I32, Expr::Op(Operand::Global(n))));
                     b.emit(Inst::SetGlobal(st.faulted, i32c(0)));
                     // On a client an entity is known by this machine's handle: its
@@ -2240,6 +2411,7 @@ impl Glue<'_> {
                         |b| {
                             b.emit(Inst::SetGlobal(st.len, l(len)));
                             b.emit(Inst::SetGlobal(st.count, l(count)));
+                            b.emit(Inst::SetGlobal(st.points, l(points)));
                             if let (Some(n), Some(d)) = (labels, drawn) {
                                 b.emit(Inst::SetGlobal(n, l(d)));
                             }

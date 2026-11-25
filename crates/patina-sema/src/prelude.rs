@@ -819,7 +819,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             let ty = ty_of(param.ty(), &mut diags);
             // A default is an enum case: `as: Style = .chat`, `until: Until = .itself`.
             // Or nothing, for a value that may be missing: `owner: Player? = none`.
-            // Or a bool: `drops: bool = true`.
+            // Or a bool: `drops: bool = true`. Or a number: `size: distance = 0.25m`.
             let default = param.default().and_then(|d| match (d.kind(), ty) {
                 (ast::ExprKind::Name(n), Ty::Opt(_)) if n.text == "none" => {
                     Some(crate::items::Const::None)
@@ -836,6 +836,10 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
                     .case(&c.text)
                     .filter(|i| pl.cases[*i].1.is_empty())
                     .map(|i| crate::items::Const::Case(i as u16)),
+                // Or a number, as a field's is: `size: distance = 0.25m` [tier 1].
+                (_, Ty::Int | Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed) => {
+                    field_default(d, &pn.text, ty, &p, &mut diags)
+                }
                 _ => None,
             });
             params.push(ParamSig {

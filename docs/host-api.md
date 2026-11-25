@@ -226,7 +226,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Brain.path_points` | `path.points`: a `Path`'s corners as places in the world, in order [tier 1]. A mod that asks for them isn't built against an engine that publishes no `Brain.path_points`. |
 | `Brain.raise_event` | `emit` of an event a creature's brain names (`Event([Script("spooked")])`) [H6; creatures-1]. |
 | `Client.add_shake`, `play_fx`, `request`, `stop_cue` | `camera.shake(…)`, `entity.play_particles(@fx, at:)` and `requests.send(Component.request, …)` in client code [P6, A7; items-screens-1]; `cue.stop()` of the `Cue` client code's `play_cue` and `play_particles` give, kept in a client component's var [P6; owner 2026-11-21; tags-and-cues]. |
-| `Client.draw_frame` | A client component's `on frame` drawing [P6]: ropes, lines, rings, words, and boxes (`draw.box`, `FrameShape::Box`) [tier 1]. |
+| `Client.draw_frame` | A client component's `on frame` drawing [P6]: ropes, lines, rings, words, and boxes (`draw.box`, `FrameShape::Box`) [tier 1]; markers (`draw.marker`) as three `FrameShape::Line`s, not the engine's `FrameShape::Marker` [tier 1]. |
 | `Data.entries`, `revision` | `data.all(Chapter)`, and knowing when a kind changed [Q1]. |
 | `Diagnostics.enter`, `leave`, `failing`, `print`, `report` | Every run's frame, its failure, `print`, and a fault in client code [D11]. |
 | `Entity.apply_effect_for` | `entity.apply_effect(effect, for: 3s)`, and base's `Effects.apply(e, for:)`: the `ApplyEffectFor` op the glue writes for an effect given a time (reach-1); its own member since bulk-14 (base-lib-1's ask E9). |

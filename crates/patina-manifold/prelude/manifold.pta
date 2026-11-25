@@ -1155,3 +1155,14 @@ host let Path.points: [Vec3] = "guest:path.points"
 // from 0.5 to 64), hidden behind the world unless it is `on_top`. `at` is a place:
 // `entity.socket(@base:hand_r)` given here is where the socket is drawn this frame.
 host fn Draw.box(at: Vec3, size: Vec3, colour: Colour = .brass, width: float? = none, on_top: bool = false) = "guest:draw.box"
+
+// ---- A marker in the frame [tier 1] ---------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// A small three-way cross at a place this frame: three lines through `at`, one along
+// each of the world's axes, each `size` long in all (its sign isn't read). Drawn as
+// `draw.line` is: in `colour`, `width` screen pixels wide (2 when none; held from 0.5
+// to 64), hidden behind the world unless it is `on_top`. It is three shapes of the
+// frame's 2,048, and six of its 65,536 line points: when the three don't fit, none is
+// drawn. Not the engine's marker, which draws an icon image and takes no colour.
+host fn Draw.marker(at: Vec3, colour: Colour = .brass, size: distance = 0.25m, width: float? = none, on_top: bool = false) = "guest:draw.marker"

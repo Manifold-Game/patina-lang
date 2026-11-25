@@ -96,6 +96,9 @@ pub enum ClientMember {
     PointerFace,
     /// `draw.box(at:, size:, …)`: a box's edges, square to the world [tier 1].
     Box,
+    /// `draw.marker(at:, …)`: three lines through a place, one along each axis
+    /// [tier 1].
+    Marker,
 }
 
 impl ClientMember {
@@ -127,6 +130,7 @@ impl ClientMember {
             "guest:pointer.block" => Self::PointerBlock,
             "guest:pointer.face" => Self::PointerFace,
             "guest:draw.box" => Self::Box,
+            "guest:draw.marker" => Self::Marker,
             _ => return None,
         })
     }

@@ -300,9 +300,10 @@ machine), `camera` (this machine's view: its `position`, `forward`, `up` and `fo
 `pointer` (this machine's pointer), and asks the server with a request.
 
 - It draws lines, rings, ropes, boxes (`draw.box(at:, size:)`, a box's edges centred on
-  a place) and words (`draw.text("…", at:)`) in a colour (`.green`,
-  `.rgb(255, 160, 0, alpha: 0.5)`; the rope's brass when none) and a width in screen
-  pixels, on top of the world with `on_top: true`.
+  a place), markers (`draw.marker(at:)`, a small three-way cross at a place) and words
+  (`draw.text("…", at:)`) in a colour (`.green`, `.rgb(255, 160, 0, alpha: 0.5)`; the
+  rope's brass when none) and a width in screen pixels, on top of the world with
+  `on_top: true`.
 - `entity.play_cue(@sound, at:)` plays a sound on this machine only, and
   `entity.play_particles(@fx, at:)` a particle effect; `camera.shake(strength:, for:)`
   shakes this player's camera, scaled by their own setting.
