@@ -1711,14 +1711,22 @@ impl Backend {
                     }
                 });
             }
-            if !asked.is_empty() {
+            // A box's encoder is one, whatever its place [tier 1].
+            let boxed = any(&m, client::BOX);
+            if !asked.is_empty() || boxed {
                 let sh = glue.shapes()?;
+                let box_size = client::BOX_BYTES + sh.style.len() as i32;
                 let most = asked
                     .iter()
                     .filter_map(|n| Glue::encoder_of(n))
                     .map(|(base, combo, names)| Glue::shape_size(&sh, base, &combo, &names))
+                    .chain(boxed.then_some(box_size))
                     .max()
                     .unwrap_or(0);
+                if boxed {
+                    let f = glue.box_fn(&mut m, &sh, most)?;
+                    m.functions.push(f);
+                }
                 for n in &asked {
                     let Some((base, combo, _)) = Glue::encoder_of(n) else {
                         continue;

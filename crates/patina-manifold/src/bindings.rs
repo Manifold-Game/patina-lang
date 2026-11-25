@@ -94,6 +94,8 @@ pub enum ClientMember {
     PointerBlock,
     /// `pointer.face`: the way the face the ray met faces.
     PointerFace,
+    /// `draw.box(at:, size:, …)`: a box's edges, square to the world [tier 1].
+    Box,
 }
 
 impl ClientMember {
@@ -124,6 +126,7 @@ impl ClientMember {
             "guest:pointer.on_ground" => Self::PointerOnGround,
             "guest:pointer.block" => Self::PointerBlock,
             "guest:pointer.face" => Self::PointerFace,
+            "guest:draw.box" => Self::Box,
             _ => return None,
         })
     }

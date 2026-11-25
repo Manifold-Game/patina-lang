@@ -1639,6 +1639,8 @@ impl<'a> Glue<'a> {
                                     let (name, args) = self.draw_call(m, *member, args)?;
                                     out.push(call(&name, args, results));
                                 }
+                                // A box's place and size, then its style [tier 1].
+                                C::Box => out.push(call(crate::client::BOX, args, results)),
                                 C::Me => out.push(call(crate::client::ME, args, results)),
                                 // The camera is nothing (above); each of its members
                                 // reads the frame's camera [P6; reach-1].

@@ -54,6 +54,11 @@ pub const ROPE: &str = "patina.draw.rope";
 pub const LINE: &str = "patina.draw.line";
 /// `patina.draw.ring(at x y z, normal x y z, radius)`.
 pub const RING: &str = "patina.draw.ring";
+/// `patina.draw.box(at x y z, size x y z, style…)`: a box's edges [tier 1].
+pub const BOX: &str = "patina.draw.box";
+/// A box's bytes but its style: kind, two corners (`[f64; 3]`), the turn
+/// (`[f32; 4]`).
+pub(crate) const BOX_BYTES: i32 = 1 + 24 + 24 + 16;
 /// `patina.client.socket(entity, key, len) -> x y z`.
 pub const SOCKET: &str = "patina.client.socket";
 /// `patina.draw.text.<a|s>[:name](words, len, at…, colour…, size, on_top)`: a label
@@ -298,6 +303,9 @@ pub struct Shapes {
     pub ring: u8,
     pub at: u8,
     pub socket: u8,
+    /// `FrameShape::Box`'s, or why this compiler can't draw the engine's box: asked
+    /// only by a mod that draws one [tier 1].
+    pub boxed: Result<u8, String>,
     pub style: Vec<u8>,
     /// `Color::Srgba8` and `DepthMode::Always`: a style a call names [items-screens-1].
     pub srgba: u8,
@@ -1008,6 +1016,7 @@ impl Glue<'_> {
             "Ring",
             &["centre", "normal", "radius", "segments", "style"],
         )?;
+        let boxed = fields("FrameShape", "Box", &["min", "max", "rotation", "style"]);
         let at = fields("FramePoint", "At", &[])?;
         let socket = fields("FramePoint", "Socket", &["entity", "socket", "offset"])?;
         let names: Vec<&str> = s.fields("Style")?.iter().map(|f| f.name.as_str()).collect();
@@ -1029,6 +1038,7 @@ impl Glue<'_> {
             ring,
             at,
             socket,
+            boxed,
             style,
             srgba,
             always,
@@ -1166,6 +1176,80 @@ impl Glue<'_> {
         });
         b.ret(vec![]);
         b.finish()
+    }
+
+    /// [`BOX`]: kind, the corners `at - size / 2` and `at + size / 2` (each part of
+    /// `size` taken as its length), not turned, the style the call names. A box whose
+    /// corners or style aren't finite is left out [tier 1].
+    pub(crate) fn box_fn(
+        &self,
+        m: &mut Module,
+        sh: &Shapes,
+        most: i32,
+    ) -> Result<Function, String> {
+        let kind = sh.boxed.clone()?;
+        let st = self.client_state(m);
+        let mut params = vec![ValTy::F64; 6];
+        params.extend(style_params());
+        let mut b = FnBuilder::new(BOX, params.clone(), vec![]);
+        let v: Vec<_> = (0..params.len()).map(|i| b.param(i)).collect();
+        let mut lo = Vec::new();
+        let mut hi = Vec::new();
+        for k in 0..3 {
+            let half = b.set(
+                ValTy::F64,
+                Expr::Bin(
+                    BinOp::Mul,
+                    ValTy::F64,
+                    l(v[3 + k]),
+                    Operand::F64(0.5f64.to_bits()),
+                ),
+            );
+            let neg = b.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::LtS,
+                    ValTy::F64,
+                    l(half),
+                    Operand::F64(0f64.to_bits()),
+                ),
+            );
+            b.if_(l(neg), |b| {
+                b.assign(half, Expr::Un(UnOp::FNeg, ValTy::F64, l(half)))
+            });
+            lo.push(b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Sub, ValTy::F64, l(v[k]), l(half)),
+            ));
+            hi.push(b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Add, ValTy::F64, l(v[k]), l(half)),
+            ));
+        }
+        // The colour's alpha and the width are the style's floats.
+        let mut floats = lo.clone();
+        floats.extend(&hi);
+        floats.extend([v[10], v[12]]);
+        let ok = Self::finite(&mut b, &floats);
+        let mut turn = Vec::new();
+        for x in [0f32, 0.0, 0.0, 1.0] {
+            turn.extend(x.to_le_bytes());
+        }
+        b.if_(l(ok), |b| {
+            let at = self.shape_at(b, st, most);
+            b.if_(l(at), |b| {
+                b.store(MemTy::U8, l(at), 0, i32c(i32::from(kind)));
+                for k in 0..3 {
+                    b.store(MemTy::F64, l(at), 1 + 8 * k as u32, l(lo[k]));
+                    b.store(MemTy::F64, l(at), 25 + 8 * k as u32, l(hi[k]));
+                }
+                Self::const_bytes(b, at, 49, &turn);
+                Self::style_from(b, at, BOX_BYTES as u32, sh, &v[6..]);
+                Self::shape_in(b, st, BOX_BYTES + sh.style.len() as i32);
+            });
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
     }
 
     /// A drawing call's encoder and arguments: the ends that are places pass the

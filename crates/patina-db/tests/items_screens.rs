@@ -637,6 +637,95 @@ fn shaking_playing_and_drawing_words_are_client_codes() {
     }
 }
 
+// ---- `draw.box` [tier 1] -------------------------------------------------------------
+
+/// A box as the engine takes it: kind, the corners, not turned, the style.
+fn boxed(
+    backend: &patina_manifold::Backend,
+    min: [f64; 3],
+    max: [f64; 3],
+    rgba: [u8; 4],
+    width: f32,
+    depth: &str,
+) -> Vec<u8> {
+    let mut out = vec![idx(backend, "FrameShape", "Box")];
+    for x in min.into_iter().chain(max) {
+        out.extend(x.to_le_bytes());
+    }
+    for x in [0f32, 0.0, 0.0, 1.0] {
+        out.extend(x.to_le_bytes());
+    }
+    style(backend, &mut out, rgba, width, depth);
+    out
+}
+
+const BOXES: &str = "client component Boxes {
+    on frame {
+        let hand = entity.socket(@base:hand_r)
+        draw.box(at: hand, size: 2m * .east + 4m * .up + 1m * .south, colour: .green, width: 6.0, on_top: true)
+        draw.box(at: hand, size: 1m * .up)
+        draw.box(at: hand, size: -2m * .up, width: 100.0)
+        draw.box(at: hand, size: 1m * .up, width: 0.1)
+        draw.box(at: hand, size: (1.0 / 0.0) * .up)
+    }
+}
+";
+
+#[test]
+fn client_code_draws_a_box_centred_on_a_place_in_its_style() {
+    let backend = backend().expect("an engine");
+    let linked = linked(build(&backend, &[("boxes.pta", BOXES)]));
+    let decls = declared(&backend, &linked);
+    const BODY: u64 = 4;
+    let mut h = Scripted::new();
+    fresh(&mut h, &decls, BODY, true);
+    let drawn = client_host(&mut h, &backend, vec![BODY]);
+    let mut run = Run::new(&linked, h);
+    frame(&mut run);
+    let [x, y, z] = HAND;
+    let brass = [0xc8, 0x9b, 0x5a, 0xff];
+    // The given values: 2 m east, 4 m up, 1 m south across, green, 6 px, on top.
+    let mut want = vec![4u8];
+    want.extend(boxed(
+        &backend,
+        [x - 1.0, y - 2.0, z - 0.5],
+        [x + 1.0, y + 2.0, z + 0.5],
+        [0x50, 0xc8, 0x50, 0xff],
+        6.0,
+        "Always",
+    ));
+    // The defaults: brass, 2 px, hidden behind the world.
+    let flat = ([x, y - 0.5, z], [x, y + 0.5, z]);
+    want.extend(boxed(&backend, flat.0, flat.1, brass, 2.0, "Occluded"));
+    // A size's sign isn't read, and a width is held to 64 px and to half a pixel.
+    want.extend(boxed(
+        &backend,
+        [x, y - 1.0, z],
+        [x, y + 1.0, z],
+        brass,
+        64.0,
+        "Occluded",
+    ));
+    want.extend(boxed(&backend, flat.0, flat.1, brass, 0.5, "Occluded"));
+    // A box that isn't finite is left out.
+    assert_eq!(*drawn.borrow(), [want]);
+}
+
+#[test]
+fn a_box_is_client_codes() {
+    let backend = backend().expect("an engine");
+    let src = "component Loud {
+    on use(other) {
+        draw.box(at: entity.position, size: 1m * .up)
+    }
+}
+";
+    let b = build(&backend, &[("mod.pta", src)]);
+    let (code, words) = first_error(&b);
+    assert_eq!(code, "P0860", "{words}");
+    assert!(words.contains("draws on players' machines"), "{words}");
+}
+
 // ---- I2: `requests.send` from client code (dec:447-450) ------------------------------
 
 /// The requests a client sent: about which entity, to which component, which

@@ -1122,14 +1122,18 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   it sets a var that `on frame` draws. Every mod's synced events reach a machine's
   handler system and its key picks its own: a mod with many pays a little for each
   other mod's.
-- It draws `draw.rope`, `draw.line` and `draw.ring`, each in `colour:` (a `Colour`:
-  `.brass`, the rope's and the default, a named one or `.rgb(r, g: …, b: …, alpha:
-  …)`, each part held to 0..255), `width:` screen pixels (2 when none, held to
-  0.5..64) and hidden behind the world unless `on_top: true`; and `draw.text(words,
-  at:, colour:, size:, on_top:)`, one label of `text` (white, `.body` by default).
-  Named colours are fixed sRGB, not the player's theme. No markers or boxes. At most
-  2,048 shapes a frame for a mod, of them 128 labels; the ones past it are left out,
-  and so is a shape with a value that isn't finite and words past 256 bytes. A frame
+- It draws `draw.rope`, `draw.line`, `draw.ring` and `draw.box(at:, size:)` (a box's
+  edges, centred on `at`, `size` across each axis, its sign not read, square to the
+  world's axes), each in `colour:` (a `Colour`: `.brass`, the rope's and the default, a
+  named one or `.rgb(r, g: …, b: …, alpha: …)`, each part held to 0..255), `width:`
+  screen pixels (2 when none, held to 0.5..64) and hidden behind the world unless
+  `on_top: true`; and `draw.text(words, at:, colour:, size:, on_top:)`, one label of
+  `text` (white, `.body` by default). Named colours are fixed sRGB, not the player's
+  theme. A box isn't turned or filled, though the engine's can be, and its `at` is a
+  place, never a socket the engine follows. No markers: the engine's marker draws an
+  icon image, not a colour, and Patina names no icon. At most 2,048 shapes a frame for
+  a mod, of them 128 labels; the ones past it are left out, and so is a shape with a
+  value that isn't finite and words past 256 bytes. A frame
   that draws words takes a buffer of about 600 KB the first time.
 - `entity.socket(@base:hand_r)` written as a `draw.` call's end is the socket the
   engine finds when it draws; used as a value it is the pose drawn this frame. A model

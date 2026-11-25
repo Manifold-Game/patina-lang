@@ -1145,3 +1145,13 @@ host let Entity.path: Path? = "guest:entity.path"
 // time it is asked: keep the list (`let corners = road.points`) to ask once. Whether
 // the path is closed isn't read, and the points aren't set from code.
 host let Path.points: [Vec3] = "guest:path.points"
+
+// ---- A box in the frame [tier 1] ------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// A box's edges this frame, centred on a place and `size` across along each axis (a
+// part's sign isn't read), its sides square to the world's axes. A box is a shape, as
+// `draw.line` is: drawn in `colour`, `width` screen pixels wide (2 when none; held
+// from 0.5 to 64), hidden behind the world unless it is `on_top`. `at` is a place:
+// `entity.socket(@base:hand_r)` given here is where the socket is drawn this frame.
+host fn Draw.box(at: Vec3, size: Vec3, colour: Colour = .brass, width: float? = none, on_top: bool = false) = "guest:draw.box"
