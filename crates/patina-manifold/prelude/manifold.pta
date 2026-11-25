@@ -896,7 +896,8 @@ host fn Entity.apply_effect(effect: Effect, for: time? = none, by: Entity? = non
 
 // ---- The camera [P6; reach-1] -------------------------------------------------------
 // This machine's camera this frame (`manifold:camera_view`): client code's, like `me`.
-// Its aspect, viewport, mode and controller aren't read (PROVISIONAL, reach-1).
+// Its aspect, viewport and controller aren't read (PROVISIONAL, reach-1); its mode is
+// `camera.mode`, at the end (tier 1).
 host type Camera: unit
 host let camera: Camera = "guest:camera"
 // Where the eye is.
@@ -1209,3 +1210,35 @@ host fn Input.in(context: InputContext) -> bool = "guest:client.input.active"
 // Client code's. No machine rumbles yet: every host the engine has today answers
 // that it can't, so this does nothing anywhere for now.
 host fn Player.rumble(low: float, high: float, for: time) = "guest:client.rumble"
+
+// ---- The camera moved [tier 1] --------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The camera's mode: following the player's body (`first_person`), a detached camera
+// that flies (`spectator`), a detached camera looking straight down (`top_down`), or
+// behind the body (`third_person`) or in front of it looking back
+// (`third_person_front`), which the player picks.
+enum CameraMode { first_person, spectator, top_down, third_person, third_person_front }
+// The camera's mode this frame.
+host let Camera.mode: CameraMode = "guest:camera.mode"
+
+// Client code moving this machine's camera. The engine takes these only from the mod
+// whose exclusive input context holds the input, or from any mod when none does. Each
+// refusal goes to this machine's script log with the line and the engine's reason,
+// and the handler ends there, as at a fault.
+
+// Ask for a mode: `.spectator` or `.top_down` takes the camera, and `.first_person`
+// gives it back to the player (their mode and field of view as they were). The
+// third-person modes are the player's to pick: asking for one is refused.
+host fn Camera.set_mode(mode: CameraMode) = "guest:camera.set_mode"
+// Move the detached camera: its eye to `place`, turned `yaw` and tilted `pitch`, with
+// a vertical field of view of `fov` (held to 10deg..150deg; the player's own when
+// none), at once or blended over `over` (held to 10 s). Yaw 0deg looks north (along
+// -z), and a positive yaw turns left: 90deg looks west, -90deg east, 180deg south.
+// Pitch 0deg looks level, a positive one up: -90deg looks straight down. Top-down
+// keeps looking straight down and takes only the place. Refused in first person: ask
+// for a detached mode first.
+host fn Camera.move_to(place: Vec3, yaw: angle, pitch: angle, fov: angle? = none, over: time = 0s) = "guest:camera.move_to"
+// The spectator camera's fly speed while this mod holds the camera: above 0, held to
+// 1,000 m/s.
+host fn Camera.set_fly_speed(speed: speed) = "guest:camera.set_fly_speed"

@@ -725,6 +725,23 @@ decided within the rules, owner to confirm, with its alternative]:
   held to 0..1 and the time to a `u16` of milliseconds, the answer not read. The
   alternative: leave it unbound until a host rumbles.
 
+How tier 1 bound the camera's controls [built 2026-11-24 on the engine's `0d694b25df`;
+each call below decided within the rules, owner to confirm, with its alternative]:
+- **`camera.mode`** is a `CameraMode` of all five of the engine's view modes, the
+  third-person ones included. **`camera.set_mode(m)`** takes the same type; a
+  third-person mode, which the engine can't be asked for, is refused by the compiled
+  code with words of ours, as an engine refusal is reported. The alternative: two
+  enums, one of the modes code can ask for.
+- **`camera.move_to(place, yaw:, pitch:, fov: angle? = none, over: time = 0s)`**:
+  `yaw` and `pitch` are required, since the camera's own can't be worked out exactly
+  from `camera.forward` without trigonometry the language lacks. Angles pass through
+  as the engine's (yaw 0 looks north, -z, positive turns left; pitch positive up); `fov`
+  is held to 10..150 degrees and `over` to 10 s. The alternatives: a compass yaw
+  (clockwise from north); optional angles once the language has `atan2`.
+- **`camera.set_fly_speed(speed)`**, a call: the prelude has no host member code
+  assigns to. The alternative: `camera.fly_speed = 20m/s`, which needs one.
+- **A refusal** is reported and ends the handler, as a refused `enter` is.
+
 ## Time and waiting
 
 - `as: .title` (and `.subtitle`, `.hint`) is the base library's message style of that

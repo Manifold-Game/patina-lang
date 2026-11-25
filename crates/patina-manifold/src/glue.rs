@@ -1651,7 +1651,8 @@ impl<'a> Glue<'a> {
                                 C::CameraPosition
                                 | C::CameraForward
                                 | C::CameraUp
-                                | C::CameraFov => {
+                                | C::CameraFov
+                                | C::CameraMode => {
                                     let name = crate::client::camera_fn_name(*member)
                                         .expect("a camera member");
                                     out.push(call(name, vec![], results));
@@ -1679,6 +1680,17 @@ impl<'a> Glue<'a> {
                                         C::InputEnter => (crate::client::INPUT_ENTER, 4),
                                         C::InputLeave => (crate::client::INPUT_LEAVE, 2),
                                         _ => (crate::client::INPUT_ACTIVE, 2),
+                                    };
+                                    let a = args[args.len() - n..].to_vec();
+                                    out.push(call(name, a, results));
+                                }
+                                // The camera moved: each call's values, then its site
+                                // and the run's entity [tier 1].
+                                C::CameraSetMode | C::CameraMoveTo | C::CameraFlySpeed => {
+                                    let (name, n) = match member {
+                                        C::CameraSetMode => (crate::client::CAMERA_SET_MODE, 3),
+                                        C::CameraMoveTo => (crate::client::CAMERA_MOVE_TO, 10),
+                                        _ => (crate::client::CAMERA_FLY_SPEED, 3),
                                     };
                                     let a = args[args.len() - n..].to_vec();
                                     out.push(call(name, a, results));

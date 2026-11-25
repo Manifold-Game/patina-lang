@@ -253,6 +253,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Item.active_with`, `state_of` | The run's item found among its holder's active items: an item task's by its lasting identity, a predicted handler's by the call's ordinal; a predicted handler's synced vars read as the player's machine shows them [O6; items-1]. |
 | `Item.call_on` | `item.Trait?.f(…)` in an item's code: a trait's function on the run's own stack, through the one item component of its kind that offers it; nothing when none does [items-1, R12.5]. |
 | `Client.held_items`, `held_state` | `me.Wand` in client code: the local player's first active wand and its synced vars, as their machine shows them [items-1, R12.3]. |
+| `Camera.set_mode`, `set_pose`, `set_fly_speed` | `camera.set_mode(.top_down)`, `camera.move_to(place, yaw:, pitch:, fov:, over:)` and `camera.set_fly_speed(speed)` in client code [tier 1]: angles in radians as the engine takes them, the field of view held to 10..150 degrees, the blend to 10 s, the speed to 1,000. A refusal is a problem in the script log with its line and the engine's reason, and ends the handler. |
 | `Input.push_context`, `pop_context`, `context_active` | `me.input.enter(@game:placing)`, `leave` and `in` in client code: the context's key, an `InputContext` asset of the mod's `data/declarations/contexts.ron` [tier 1]. A refused `enter` is a problem in the script log with its line and the engine's reason, and ends the handler. |
 | `Input.rumble` | `me.rumble(low:, high:, for:)` in client code: a `rumble`, each motor held to 0..1 and the time to a `u16` of milliseconds [tier 1]. No host plays one yet. |
 | `Player.realm` | `player.realm` [O8; rung 13]. |
@@ -290,7 +291,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 |---|---|
 | `frame_clock` | `dt` and `on frame(dt:)` in client code [P6]. |
 | `local_player` | `me` in client code [P6]. |
-| `camera_view` | `camera` in client code: its `position`, `forward`, `up` and `fov` [P6; reach-1]. |
+| `camera_view` | `camera` in client code: its `position`, `forward`, `up` and `fov` [P6; reach-1], and its `mode` [tier 1]. |
 | `pointer_view` | `pointer` in client code: its `free`, `over_view`, `origin`, `direction`, `block` and `face`, and `on_ground(at:)`, worked out from the ray. Its buttons, wheel, modifiers and the cursor's pixels aren't read [P6; tier 1]. |
 | `action_catalog`, `action_states` | Client code's `on press(@a)` and `on release(@a)`, once per input tick, and `me.input.held(@a)` and `.value(@a)`: an action's view handle found by its key in the catalog, its bits and value in the tick's states [P1, P6; client-team]. |
 
@@ -325,7 +326,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `World.remove_component` | left out | A needed component's record goes with its block (the engine removes it on a break); no decision removes one from a script while the block stands (blocks-1b). |
 | `World.surface_at` | left out | In a brush, `world.surface_at` reads the stroke's own area (rung 16), never the live world; no decision reads the surface from server code. PROVISIONAL, reach-1. |
 | `Input.use_target` | waits | What the crosshair would use now, for a HUD (`me.would_use`, tier 1, section 2): not yet reached, being bound next. |
-| `Camera.set_mode`, `set_pose`, `set_fly_speed` | waits | Client code moving the camera: its mode, a detached camera's pose and the spectator's fly speed (tier 1, section 3; the engine's since `0d694b25df`): being bound next. |
 | `Client.trace` | waits | A ray from client code against the world (tier 1, section 4): not yet reached, being bound next. |
 | `Player.teleport`, `body_speeds` | waits | Putting a player somewhere, and their body's speeds (tier 1, section 5): not yet reached, being bound next. |
 

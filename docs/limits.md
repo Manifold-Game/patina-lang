@@ -1203,9 +1203,10 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   nothing, which `stop` passes over. Server code's `play_cue` gives nothing (P0303 if
   kept), and stopping a cue there is P0860. A cue's sound ending on its own leaves the
   var as it was: client code can't ask whether a cue still plays.
-- `camera` is this machine's camera this frame: its `position`, `forward`, `up` and
-  `fov`. Its aspect, viewport size, mode and the mod controlling it aren't read
-  (reach-1). Before the camera exists there is none, and reading `camera` ends that
+- `camera` is this machine's camera this frame: its `position`, `forward`, `up`,
+  `fov` and `mode` (a `CameraMode`: `.first_person`, `.spectator`, `.top_down`,
+  `.third_person`, `.third_person_front`; tier 1). Its aspect, viewport size and the mod
+  controlling it aren't read. Before the camera exists there is none, and reading `camera` ends that
   entity's frame, as `me` does.
 - `pointer` is this machine's pointer this client tick (the engine's
   `manifold:pointer_view`; tier 1). `pointer.free` is whether the cursor is free, not
@@ -1224,12 +1225,34 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   there is none, and reading `pointer` ends that entity's run there, as `me` does. An
   engine from before the pointer view was published builds every mod that doesn't read
   `pointer`; one that does is refused at the build (P0990).
+- `camera.set_mode(m)`, `camera.move_to(place, yaw:, pitch:, fov:, over:)` and
+  `camera.set_fly_speed(speed)` are the engine's `request-camera-mode`,
+  `request-camera-pose` and `set-spectator-speed` (tier 1). The engine takes them only
+  from the mod whose exclusive input context holds the input, or from any mod when none
+  does. `set_mode` asks for `.first_person` (giving the camera back), `.spectator` or
+  `.top_down`; a third-person mode is the player's to pick and is refused by the
+  compiled code before the engine is asked. `move_to`'s `yaw` and `pitch` are required:
+  the camera's own can't be worked out exactly from `camera.forward` without the
+  trigonometry the language doesn't have. Yaw 0deg looks north (-z), positive turns
+  left (90deg is west); pitch positive looks up. They are passed as the engine's `f32`
+  radians, unheld (the engine clamps the pitch). `fov` is held to 10deg..150deg (none
+  keeps the player's), `over` to 0..10 s (0, the default, jumps), and the fly speed to
+  at most 1,000 m/s (a speed not above 0 is the engine's to refuse). Top-down takes
+  only the place. A refusal (`not-controller`; `first-person`, a pose while the camera
+  follows the body; `invalid` with the engine's word for the value) is a problem in
+  this machine's script log with its line and the engine's reason, and that frame or
+  handler ends there as at a fault. The fly speed is a call, not an assignment: the
+  prelude has no host member code assigns to. Drags of the camera
+  (`set-camera-bindings`) aren't reached. P0859 in server code; an engine without
+  `camera_control` builds no mod that moves the camera.
 - `me.input.enter(@ctx)`, `me.input.leave(@ctx)` and `me.input.in(@ctx)` are the
   engine's `input.push-context`, `pop-context` and `context-active` of the context's key
   (tier 1). A context is an `InputContext` asset: its key must be an `id` of the mod's
-  (or a dependency's) `data/declarations/contexts.ron`, P0601 otherwise. What a context
-  holds (its actions, whether it is exclusive, its cursor) is the data's: code can't
-  make one, set its cursor or replace the game's base context. They act on this
+  (or a dependency's) `data/declarations/contexts.ron`, P0601 otherwise. A context the mod
+  declares is the mod's own to push. What a context is (whether it is exclusive, its
+  cursor) is its data's, and which actions it holds is each action's (its entry in
+  `actions.ron` names its contexts): code can't make one, set its cursor or replace the
+  game's base context. They act on this
   machine's input whichever entity's `input` they are called on: write `me.input`.
   `enter` takes hold from the next frame, so `in` right after it is still false. A
   refused `enter` (`unknown-context`: no mod declares it; `not-owner`: another mod's;

@@ -296,7 +296,7 @@ A `client component` runs on every machine that can see its entity, and changes 
 things look there: it draws for the frame in `on frame(dt: time)`, plays local sounds and
 effects, and keeps vars of its own, which are never synced or saved. It reads its
 settings, the synced vars of what it needs, `entity`, `dt`, `me` (the player at this
-machine), `camera` (this machine's view: its `position`, `forward`, `up` and `fov`) and
+machine), `camera` (this machine's view: its `position`, `forward`, `up`, `fov` and `mode`) and
 `pointer` (this machine's pointer), and asks the server with a request.
 
 - It draws lines, rings, ropes, boxes (`draw.box(at:, size:)`, a box's edges centred on
@@ -329,6 +329,14 @@ machine), `camera` (this machine's view: its `position`, `forward`, `up` and `fo
   `enter` (no mod declares the context, it is another mod's, or it is a base context),
   the reason is a problem in this machine's script log with the line, and the handler
   ends there, as at a fault.
+- `camera.set_mode(.top_down)` asks for a camera mode (`.first_person` gives the camera
+  back, `.spectator` and `.top_down` take it); `camera.move_to(place, yaw: 90deg,
+  pitch: -30deg, fov: 70deg, over: 0.5s)` jumps or blends the detached camera to a pose
+  (yaw 0deg looks north and positive turns left, so 90deg looks west; `fov` and `over`
+  may be left out); `camera.set_fly_speed(20m/s)` sets the spectator camera's speed.
+  The engine takes them from the mod whose exclusive input context holds the input, or
+  from any mod when none does; a refusal is a problem in the script log with the
+  engine's reason, and the handler ends there.
 - `me.rumble(low:, high:, for:)` rumbles this machine's gamepad (each motor 0 to 1): no
   machine rumbles yet, so it does nothing for now.
 - A HUD layer or a screen on this machine binds its vars as it binds synced ones:

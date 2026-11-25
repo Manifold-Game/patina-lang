@@ -116,7 +116,27 @@ pub const CAMERA_FORWARD: &str = "patina.client.camera.forward";
 pub const CAMERA_UP: &str = "patina.client.camera.up";
 pub const CAMERA_FOV: &str = "patina.client.camera.fov";
 /// Every camera function, as each member's.
-pub const CAMERA_FNS: [&str; 4] = [CAMERA_POSITION, CAMERA_FORWARD, CAMERA_UP, CAMERA_FOV];
+/// `camera.mode`: the varint after the view's fixed fields, the `CameraMode`'s case
+/// [tier 1].
+pub const CAMERA_MODE: &str = "patina.client.camera.mode";
+pub const CAMERA_FNS: [&str; 5] = [
+    CAMERA_POSITION,
+    CAMERA_FORWARD,
+    CAMERA_UP,
+    CAMERA_FOV,
+    CAMERA_MODE,
+];
+/// `camera.set_mode(mode)`: `camera.request-camera-mode`, `(mode, site, subject)`
+/// [tier 1].
+pub const CAMERA_SET_MODE: &str = "patina.client.camera.set_mode";
+/// `camera.move_to(place, yaw:, pitch:, fov:, over:)`: `camera.request-camera-pose`,
+/// `(x, y, z, yaw, pitch, fov given, fov, over, site, subject)` [tier 1].
+pub const CAMERA_MOVE_TO: &str = "patina.client.camera.move_to";
+/// `camera.set_fly_speed(speed)`: `camera.set-spectator-speed`, `(speed, site,
+/// subject)` [tier 1].
+pub const CAMERA_FLY_SPEED: &str = "patina.client.camera.fly_speed";
+/// Every camera control function.
+pub const CAMERA_CONTROL_FNS: [&str; 3] = [CAMERA_SET_MODE, CAMERA_MOVE_TO, CAMERA_FLY_SPEED];
 /// `me.input.enter(@ctx)`: `input.push-context` of the context's key, given its site
 /// and the run's entity after it, `(key, len, site, subject)` [tier 1].
 pub const INPUT_ENTER: &str = "patina.client.input.enter";
@@ -137,7 +157,12 @@ pub const REPORT_REFUSED: &str = "patina.client.report_refused";
 /// Client calls that report the engine's refusal ([`REPORT_REFUSED`]), mark the run
 /// faulted and return: the calling client code returns after them, as after a
 /// fault ([`client_faults`]).
-pub const REFUSING_FNS: [&str; 1] = [INPUT_ENTER];
+pub const REFUSING_FNS: [&str; 4] = [
+    INPUT_ENTER,
+    CAMERA_SET_MODE,
+    CAMERA_MOVE_TO,
+    CAMERA_FLY_SPEED,
+];
 /// `pointer`'s members: this machine's pointer this tick, from
 /// `manifold:pointer_view` [P6; tier 1]. `free` and `over_view` give a bit; `origin`
 /// and `direction` three `f64`s; `on_ground(height)`, `block` and `face` whether
@@ -194,6 +219,7 @@ pub fn camera_fn_name(member: crate::bindings::ClientMember) -> Option<&'static 
         C::CameraForward => CAMERA_FORWARD,
         C::CameraUp => CAMERA_UP,
         C::CameraFov => CAMERA_FOV,
+        C::CameraMode => CAMERA_MODE,
         _ => return None,
     })
 }
@@ -464,6 +490,9 @@ impl Glue<'_> {
     /// the field of view's `f32`s, as `f64`s). No camera yet: the run is marked
     /// faulted and gives zeros, and the calling client code returns, as for [`ME`].
     pub(crate) fn camera_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        if name == CAMERA_MODE {
+            return self.camera_mode_fn(m);
+        }
         let st = self.client_state(m);
         let id = self.camera_view()?;
         const READ: &str = "[method]resource-bundle-handle.read-resource";
@@ -3349,5 +3378,359 @@ impl Glue<'_> {
         b.call(play, args, &[ValTy::I32]);
         b.ret(vec![]);
         Ok(b.finish())
+    }
+}
+
+// ---- The camera moved [tier 1] --------------------------------------------------------
+
+/// The camera's modes as the prelude's `CameraMode` has them, in its order, each with
+/// the engine's name for it in `CameraModeWire`, and in `camera-mode` when client code
+/// can ask for it.
+const CAMERA_MODES: [(&str, Option<&str>); 5] = [
+    ("FirstPerson", Some("first-person")),
+    ("Spectator", Some("spectator")),
+    ("TopDown", Some("top-down")),
+    ("ThirdPerson", None),
+    ("ThirdPersonFront", None),
+];
+
+/// The most a blend takes, in milliseconds (the engine's).
+pub const MOST_BLEND_MS: f64 = 10_000.0;
+/// A field of view's least and most, in degrees (the engine's).
+pub const FOV_DEGREES: (f64, f64) = (10.0, 150.0);
+/// The spectator's most fly speed, in blocks a second (the engine's).
+pub const MOST_FLY_SPEED: f64 = 1_000.0;
+
+impl Glue<'_> {
+    /// [`CAMERA_MODE`]: the frame's camera read once, its mode the varint after the
+    /// field of view, the aspect (`f32`) and the viewport's two varints, after checking
+    /// the view's fields and `CameraModeWire`'s cases are the ones this compiler reads
+    /// (the prelude's `CameraMode` is their order). No camera yet: as [`Self::camera_fn`].
+    fn camera_mode_fn(&self, m: &mut Module) -> Result<Function, String> {
+        use patina_host::schema::{Prim, Ty as S};
+        let st = self.client_state(m);
+        let id = self.camera_view()?;
+        let r = &self.bundle.description.resources["camera_view"];
+        let shape = &self
+            .bundle
+            .schemas
+            .payloads
+            .get(&r.payload)
+            .ok_or_else(|| format!("the camera's payload `{}` has no schema", r.payload))?
+            .shape;
+        let S::Ref(t) = shape else {
+            return Err(format!("the camera's payload is {shape:?}, not a record"));
+        };
+        let fields = self.bundle.schemas.fields(t)?;
+        let want = [
+            ("aspect", S::Prim(Prim::F32)),
+            ("viewport_px", S::Array(Box::new(S::Prim(Prim::U32)), 2)),
+            ("mode", S::Ref("CameraModeWire".into())),
+        ];
+        let same = fields.len() >= 7
+            && fields[4..7]
+                .iter()
+                .zip(&want)
+                .all(|(f, (n, ty))| f.name == *n && f.ty == *ty);
+        if !same {
+            let have: Vec<String> = fields
+                .iter()
+                .map(|f| format!("{}: {:?}", f.name, f.ty))
+                .collect();
+            return Err(format!(
+                "the camera is {have:?}, not its field of view followed by the aspect, the viewport and the mode this compiler reads"
+            ));
+        }
+        let modes = self.bundle.schemas.variants("CameraModeWire")?;
+        let named: Vec<(String, u32)> = modes
+            .iter()
+            .map(|v| (v.name.clone(), v.index as u32))
+            .collect();
+        let ours: Vec<(String, u32)> = CAMERA_MODES
+            .iter()
+            .enumerate()
+            .map(|(i, (n, _))| (n.to_string(), i as u32))
+            .collect();
+        if named != ours {
+            return Err(format!(
+                "the camera's modes are {named:?}, not the five this compiler names (`CameraMode`)"
+            ));
+        }
+        const READ: &str = "[method]resource-bundle-handle.read-resource";
+        let iface = self.iface("manifold:ecs/resource-bundle");
+        let (read, sig) = self.import(m, &iface, READ)?;
+        let opt = self.types.result_of(&iface, READ)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let area = Self::answer_area(m, self.types.size(&opt).max(4));
+        let mut b = FnBuilder::new(CAMERA_MODE, vec![], vec![ValTy::I32]);
+        let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+        let args = vec![l(bundle), i64c(id as i64), area.clone()];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, area.clone(), 0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(vec![i32c(0)]);
+        });
+        // Past the eye, the two directions, the field of view and the aspect.
+        let cur = b.load(MemTy::I32, area, po);
+        let p = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Add, ValTy::I32, l(cur), i32c(24 + 12 + 12 + 4 + 4)),
+        );
+        let _w = crate::codec::read_varint(&mut b, p);
+        let _h = crate::codec::read_varint(&mut b, p);
+        let mode = crate::codec::read_varint32(&mut b, p);
+        b.ret(vec![l(mode)]);
+        Ok(b.finish())
+    }
+
+    /// The engine's camera function for `member` of `Camera`, after checking this
+    /// engine has `camera_control`: one without builds no mod that moves the camera.
+    #[allow(clippy::type_complexity)]
+    fn camera_control(
+        &self,
+        m: &mut Module,
+        member: &str,
+    ) -> Result<
+        (
+            Callee,
+            patina_wasm::abi::CoreSig,
+            wit_parser::Type,
+            String,
+            String,
+        ),
+        String,
+    > {
+        if !self.has_feature("camera_control") {
+            return Err(
+                "this engine gives client code no way to move the camera (`camera_control`): `camera.set_mode`, `move_to` and `set_fly_speed` aren't built against it"
+                    .into(),
+            );
+        }
+        let (iface, func) = self.host_fn("Camera", member)?;
+        let (call, sig) = self.import(m, &iface, &func)?;
+        let ret = self.types.result_of(&iface, &func)?;
+        Ok((call, sig, ret, iface, func))
+    }
+
+    /// How the camera's refusals are said ([`Self::report_unless_ok`]).
+    const CAMERA_WORDS: [(&'static str, &'static str); 5] = [
+        (
+            "not-controller",
+            "another mod's exclusive input context holds the input, and with it the camera",
+        ),
+        (
+            "first-person",
+            "the camera follows the body in first person: ask for `.spectator` or `.top_down` first",
+        ),
+        ("invalid", "a value out of range"),
+        ("wrong-side", "it was asked on the server"),
+        (
+            "outside-system",
+            "it was asked outside one of the mod's client systems",
+        ),
+    ];
+
+    /// A camera control function ([`CAMERA_CONTROL_FNS`]) [tier 1]:
+    ///
+    /// - [`CAMERA_SET_MODE`]`(mode, site, subject)`: `camera.request-camera-mode` of the
+    ///   `CameraMode`'s case by its name; a third-person case, which the engine can't be
+    ///   asked for, is reported as a refusal of ours.
+    /// - [`CAMERA_MOVE_TO`]`(x, y, z, yaw, pitch, fov?, over, site, subject)`:
+    ///   `request-camera-pose` with the angles in radians as the engine takes them (yaw
+    ///   0 looks along -Z, north, and positive turns left; positive pitch looks up), the
+    ///   field of view held to 10..150 degrees, and the blend's seconds held to 0..10
+    ///   as milliseconds.
+    /// - [`CAMERA_FLY_SPEED`]`(speed, site, subject)`: `set-spectator-speed`, the speed
+    ///   in metres (blocks) a second held to at most 1,000; one not above 0 is the
+    ///   engine's to refuse.
+    ///
+    /// Each refusal is reported with its line and ends the run ([`Self::report_unless_ok`]).
+    pub(crate) fn camera_control_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        let member = match name {
+            CAMERA_SET_MODE => "set_mode",
+            CAMERA_MOVE_TO => "set_pose",
+            CAMERA_FLY_SPEED => "set_fly_speed",
+            other => return Err(format!("`{other}` is no camera control function")),
+        };
+        let (call, sig, ret, iface, func) = self.camera_control(m, member)?;
+        let f32_of = |b: &mut FnBuilder, v: Operand| b.un(UnOp::F64ToF32, ValTy::F64, v);
+        match name {
+            CAMERA_SET_MODE => {
+                let ty = self.types.param_of(&iface, &func, "mode")?;
+                let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32, ValTy::I64], vec![]);
+                let (mode, site, subject) = (b.param(0), b.param(1), b.param(2));
+                // The engine's case for each of ours it can be asked for.
+                let wire = b.set(ValTy::I32, Expr::Op(i32c(-1)));
+                for (i, (_, asked)) in CAMERA_MODES.iter().enumerate() {
+                    if let Some(asked) = asked {
+                        let k = self.types.case(&ty, asked)? as i32;
+                        let is = b.bin32(BinOp::Eq, l(mode), i32c(i as i32));
+                        b.if_(l(is), |b| b.assign(wire, Expr::Op(i32c(k))));
+                    }
+                }
+                let st = self.client_state(m);
+                let (what, what_len) = Self::text(m, "the camera's mode wasn't set: ");
+                let (why, why_len) = Self::text(
+                    m,
+                    "a third-person mode is the player's to choose; code asks for `.first_person`, `.spectator` or `.top_down`",
+                );
+                let ours = b.bin32(BinOp::LtS, l(wire), i32c(0));
+                b.if_(l(ours), |b| {
+                    b.call_fn(
+                        REPORT_REFUSED,
+                        vec![
+                            what,
+                            what_len,
+                            i32c(0),
+                            i32c(0),
+                            why,
+                            why_len,
+                            i32c(0),
+                            i32c(0),
+                            l(site),
+                            l(subject),
+                        ],
+                        &[],
+                    );
+                    b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+                    b.ret(vec![]);
+                });
+                let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                let args = vec![l(wire), l(rp)];
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee: call,
+                    args,
+                    results: vec![],
+                });
+                self.report_unless_ok(
+                    &mut b,
+                    m,
+                    &ret,
+                    rp,
+                    ("the camera's mode wasn't set: ", None, ""),
+                    &Self::CAMERA_WORDS,
+                    (l(site), l(subject)),
+                )?;
+                b.ret(vec![]);
+                Ok(b.finish())
+            }
+            CAMERA_MOVE_TO => {
+                let ty = self.types.param_of(&iface, &func, "pose")?;
+                let flat = self.types.flat(&ty)?;
+                let want = [
+                    ValTy::F64,
+                    ValTy::F64,
+                    ValTy::F64,
+                    ValTy::F32,
+                    ValTy::F32,
+                    ValTy::I32,
+                    ValTy::F32,
+                ];
+                if flat != want {
+                    return Err(format!(
+                        "the engine's camera pose is {flat:?}, which this compiler does not place"
+                    ));
+                }
+                let mut params = vec![ValTy::F64; 5];
+                params.extend([ValTy::I32, ValTy::F64, ValTy::F64, ValTy::I32, ValTy::I64]);
+                let mut b = FnBuilder::new(name, params, vec![]);
+                let p: Vec<patina_ir::Local> = (0..10).map(|k| b.param(k)).collect();
+                let yaw = f32_of(&mut b, l(p[3]));
+                let pitch = f32_of(&mut b, l(p[4]));
+                let (lo, hi) = FOV_DEGREES;
+                // None keeps the player's: the engine reads no value then, and 0 is
+                // passed.
+                let fov = b.set(ValTy::F64, Expr::Op(Operand::F64(0)));
+                let given = held_f64(&mut b, l(p[6]), lo.to_radians(), hi.to_radians());
+                b.if_(l(p[5]), |b| b.assign(fov, Expr::Op(l(given))));
+                let fov = f32_of(&mut b, l(fov));
+                let ms = b.set(
+                    ValTy::F64,
+                    Expr::Bin(
+                        BinOp::Mul,
+                        ValTy::F64,
+                        l(p[7]),
+                        Operand::F64(1000f64.to_bits()),
+                    ),
+                );
+                let ms = held_f64(&mut b, l(ms), 0.0, MOST_BLEND_MS);
+                let ms = b.un(UnOp::F64ToI64, ValTy::F64, l(ms));
+                let ms = b.un(UnOp::Wrap, ValTy::I64, l(ms));
+                let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                let args = vec![
+                    l(p[0]),
+                    l(p[1]),
+                    l(p[2]),
+                    l(yaw),
+                    l(pitch),
+                    l(p[5]),
+                    l(fov),
+                    l(ms),
+                    l(rp),
+                ];
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee: call,
+                    args,
+                    results: vec![],
+                });
+                self.report_unless_ok(
+                    &mut b,
+                    m,
+                    &ret,
+                    rp,
+                    ("the camera wasn't moved: ", None, ""),
+                    &Self::CAMERA_WORDS,
+                    (l(p[8]), l(p[9])),
+                )?;
+                b.ret(vec![]);
+                Ok(b.finish())
+            }
+            _ => {
+                let mut b = FnBuilder::new(name, vec![ValTy::F64, ValTy::I32, ValTy::I64], vec![]);
+                let (given, site, subject) = (b.param(0), b.param(1), b.param(2));
+                let speed = b.set(ValTy::F64, Expr::Op(l(given)));
+                let high = b.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::GtS,
+                        ValTy::F64,
+                        l(speed),
+                        Operand::F64(MOST_FLY_SPEED.to_bits()),
+                    ),
+                );
+                b.if_(l(high), |b| {
+                    b.assign(speed, Expr::Op(Operand::F64(MOST_FLY_SPEED.to_bits())))
+                });
+                let s32 = f32_of(&mut b, l(speed));
+                let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                let args = vec![l(s32), l(rp)];
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee: call,
+                    args,
+                    results: vec![],
+                });
+                self.report_unless_ok(
+                    &mut b,
+                    m,
+                    &ret,
+                    rp,
+                    ("the camera's fly speed wasn't set: ", None, ""),
+                    &Self::CAMERA_WORDS,
+                    (l(site), l(subject)),
+                )?;
+                b.ret(vec![]);
+                Ok(b.finish())
+            }
+        }
     }
 }

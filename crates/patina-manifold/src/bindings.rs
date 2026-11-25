@@ -107,6 +107,14 @@ pub enum ClientMember {
     InputActive,
     /// `me.rumble(low:, high:, for:)`: `input.play-haptic` [tier 1].
     Rumble,
+    /// `camera.mode`: the camera's mode this frame [tier 1].
+    CameraMode,
+    /// `camera.set_mode(…)`: `camera.request-camera-mode` [tier 1].
+    CameraSetMode,
+    /// `camera.move_to(…)`: `camera.request-camera-pose` [tier 1].
+    CameraMoveTo,
+    /// `camera.set_fly_speed(…)`: `camera.set-spectator-speed` [tier 1].
+    CameraFlySpeed,
 }
 
 impl ClientMember {
@@ -143,6 +151,10 @@ impl ClientMember {
             "guest:client.input.leave" => Self::InputLeave,
             "guest:client.input.active" => Self::InputActive,
             "guest:client.rumble" => Self::Rumble,
+            "guest:camera.mode" => Self::CameraMode,
+            "guest:camera.set_mode" => Self::CameraSetMode,
+            "guest:camera.move_to" => Self::CameraMoveTo,
+            "guest:camera.set_fly_speed" => Self::CameraFlySpeed,
             _ => return None,
         })
     }

@@ -1865,6 +1865,13 @@ impl Backend {
                     m.functions.push(f);
                 }
             }
+            // The camera moved [tier 1].
+            for name in client::CAMERA_CONTROL_FNS {
+                if any(&m, name) {
+                    let f = glue.camera_control_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
             if any(&m, client::RUMBLE) {
                 let f = glue.rumble_fn(&mut m)?;
                 m.functions.push(f);
