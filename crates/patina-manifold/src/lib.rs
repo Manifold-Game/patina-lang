@@ -11,6 +11,7 @@ pub mod assets;
 pub mod bindings;
 pub mod block_defs;
 pub mod blocks;
+pub mod body;
 pub mod brain_defs;
 pub mod brushes;
 pub mod calling;

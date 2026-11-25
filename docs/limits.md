@@ -1431,6 +1431,44 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - A server `on release(@a, held: time)` is given how long the key was held, as a
   predicted one is (its relay raises it). A press is given nothing (P0502).
 
+## Moving a player (`player.teleport`, tier 1)
+
+- `player.teleport(to:, yaw:, pitch:)` is the engine's `player-body.teleport-player`
+  (`Player.teleport`, feature `player_body`) of the player's connection. `to` is where
+  the feet stand, as `player.position` reads them; the engine takes the eye. It stands
+  the feet its body's eye offset below the eye it is given (the eyes socket of the
+  body's model, or its archetype's eye offset; lower while it crouches), which no host
+  member reads, so the compiled code measures it: the first move asks for the eye
+  1.62 m above `to` (a standing eye), the feet it stood are read back (one
+  `read-entities`), and the landed eye less those feet is the offset. A body whose eye
+  is not 1.62 m straight up is moved a second time, in the same call and tick, with
+  the measured offset, and its feet then stand at `to`. When the engine refuses that
+  second move the body stays where the first stood it, within its eye's difference
+  from 1.62 m of `to`, and that place is given back. The place given back is where
+  the feet stand: a body that doesn't fit at `to` stands in the nearest spot within
+  8 blocks that does, upward first, as the engine finds it.
+- Without `yaw` and `pitch` the body keeps its own look, its row's yaw and pitch
+  (`read-entities`, read before the move). Given, they are the engine's radians: yaw
+  0deg looks north (-z), positive turns left; pitch positive looks up, held by the
+  engine to the view's limit.
+- The engine's `unknown-peer`, `no-body`, `not-loaded` and `no-room` are
+  `TeleportError`'s `away`, `no_body`, `unloaded` and `no_room` (nothing moved);
+  `invalid` (a value that isn't finite) and `not-permitted` (the server denies the
+  node) fail the run in the engine's words. `entity.teleport` under `[permissions]
+  uses` is asked for at the build (P0445): a mod that lists only
+  `entity.teleport.self` is refused it, though the engine would move a player who
+  holds the node.
+- The move happens at the call, in this tick, and the body's velocity is cleared. The
+  engine does not undo it with the run (its effect is `kept`), so a run that fails
+  after a move leaves the player moved: move a player last. It is a change: refused in
+  code that computes only (a brain's score or condition), in client code (P0854) and,
+  in predicted code, outside `server { }`.
+- `player.walk_speed`, `sprint_speed` and `sneak_speed` are the engine's `body-speeds`,
+  the speeds its movement uses this tick (after a slow or a haste), each a `speed?`:
+  `none` for a player who is away or has no body. Each read is one call. They are
+  reads, so code that computes only may use them.
+- An engine without `player_body` builds no mod that moves a player or reads a speed.
+
 ## Tags
 
 - `entity.tags.contains(@t)` reads a gameplay tag and its descendants: in server code

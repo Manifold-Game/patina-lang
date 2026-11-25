@@ -1263,3 +1263,27 @@ host fn Camera.trace(toward: Vec3, within: distance, hits: Hits = .anything) -> 
 // None when a block is nearer, or nothing is there. Client code's:
 // `pointer.entity(within: 100m) == entity` is whether the pointer is on this one.
 host fn Pointer.entity(within: distance) -> Entity? = "guest:pointer.entity"
+
+// ---- Moving a player [tier 1] ---------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// Why a player wasn't moved: they are away (not connected), they have no body, the
+// place or the ground under it isn't loaded on the server, or no spot within 8 blocks
+// fits their body. Nothing moved.
+enum TeleportError { away, no_body, unloaded, no_room }
+// Move the player's body so its feet stand at `to` (where `player.position` reads
+// them), looking `yaw` and `pitch`: yaw 0deg looks north (along -z) and a positive yaw
+// turns left, so 90deg looks west, -90deg east and 180deg south; pitch 0deg looks
+// level and a positive one up (held to the view's limit). Without them the player
+// keeps looking the way they were. A body that doesn't fit there stands in the
+// nearest spot within 8 blocks that does, upward first: the place given back is where
+// its feet stand now. The move happens at the call, in this tick, and stops the body;
+// it is not undone if the run fails later, so move a player last. A value that isn't
+// a number fails the run. Server code's; the mod lists `entity.teleport` under
+// `[permissions] uses`.
+host fn Player.teleport(to: Vec3, yaw: angle? = none, pitch: angle? = none) -> Vec3 fails TeleportError needs "entity.teleport" = "guest:player.teleport"
+// The speeds the player's body walks, sprints and sneaks at now, after its movement
+// settings and any slow or haste: none when they have no body or are away.
+host let Player.walk_speed: speed? = "guest:player.walk_speed"
+host let Player.sprint_speed: speed? = "guest:player.sprint_speed"
+host let Player.sneak_speed: speed? = "guest:player.sneak_speed"

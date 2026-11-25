@@ -768,6 +768,31 @@ each call below decided within the rules, owner to confirm, with its alternative
   ours is needed; recorded in limits.md. The alternative: compare each entity hit with
   `me` and cast again past it, should the engine ever test the local body.
 
+How tier 1 bound moving a player [built 2026-11-25 on the engine's `59eb7a6b93`; each
+call below decided within the rules, owner to confirm, with its alternative]:
+- **`to` is the feet**, where `player.position` reads them, and the place given back
+  is the feet too. The engine takes the eye and its offset is the body's (a model's
+  eyes socket, a crouch), read by no host member, so the compiled code measures it: a
+  first move to `to` plus a standing eye (1.62 m), the feet read back, and a second
+  move with the measured offset when that wasn't it. Exact, at the cost of a second
+  move for a body whose eye isn't 1.62 m straight up. The alternatives: `to` as the
+  eye, as the engine has it (`eye:`); or one move with a fixed 1.62 m, off by the
+  body's difference; or an engine member that gives the offset.
+- **Without `yaw:` and `pitch:` the player keeps looking the way they were**: the
+  body's row (`read-entities`), read before the move. The alternative: north and
+  level, which turns every player moved without a look.
+- **`enum TeleportError { away, no_body, unloaded, no_room }`**: `away` as a player
+  who is away is said elsewhere (`player.online`), `unloaded` as `EditError` says it.
+  `invalid` and `not-permitted` fail the run in the engine's words. The alternatives:
+  the engine's names (`unknown_peer`, `not_loaded`); or `not_permitted` as a case.
+- **The move happens at the call and stays**: the engine's effect is `kept`, so a
+  later failure in the run doesn't undo it (limits.md says to move a player last).
+  The alternative: queue the move to the run's success, which could give back no
+  place and no `TeleportError`.
+- **`needs "entity.teleport"`**: the node that moves any connected player, held at the
+  build (P0445). The alternative: accept `entity.teleport.self` too and leave the
+  refusal to the engine.
+
 ## Time and waiting
 
 - `as: .title` (and `.subtitle`, `.hint`) is the base library's message style of that

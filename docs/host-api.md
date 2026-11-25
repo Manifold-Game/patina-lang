@@ -257,6 +257,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Input.push_context`, `pop_context`, `context_active` | `me.input.enter(@game:placing)`, `leave` and `in` in client code: the context's key, an `InputContext` asset of the mod's `data/declarations/contexts.ron` [tier 1]. A refused `enter` is a problem in the script log with its line and the engine's reason, and ends the handler. |
 | `Client.trace` | `camera.trace(toward:, within:, hits:)` and `pointer.entity(within:)` in client code [tier 1]: from the camera's eye or along the pointer's ray, the direction made one long, `within` held to 4,096 blocks, overlays not asked for; the hit's point worked out from the distance, its entity by this machine's handle. |
 | `Input.rumble` | `me.rumble(low:, high:, for:)` in client code: a `rumble`, each motor held to 0..1 and the time to a `u16` of milliseconds [tier 1]. No host plays one yet. |
+| `Player.teleport`, `body_speeds` | `player.teleport(to:, yaw:, pitch:)` and `player.walk_speed`, `sprint_speed`, `sneak_speed` in server code [tier 1]: `to` is the feet, the eye measured by a first move (and a second when the body's eye isn't a standing one), the look the body's own (`read-entities`) when none is given; four refusals are `TeleportError`'s cases. |
 | `Player.realm` | `player.realm` [O8; rung 13]. |
 | `Player.receive` | `player.receive(stack)`. |
 | `Reaction.server_begin`, `server_end` | `server { }` in predicted code [P2]. |
@@ -327,7 +328,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `World.remove_component` | left out | A needed component's record goes with its block (the engine removes it on a break); no decision removes one from a script while the block stands (blocks-1b). |
 | `World.surface_at` | left out | In a brush, `world.surface_at` reads the stroke's own area (rung 16), never the live world; no decision reads the surface from server code. PROVISIONAL, reach-1. |
 | `Input.use_target` | waits | What the crosshair would use now, for a HUD (`me.would_use`, tier 1, section 2): not yet reached, being bound next. |
-| `Player.teleport`, `body_speeds` | waits | Putting a player somewhere, and their body's speeds (tier 1, section 5): not yet reached, being bound next. |
 
 ### Events
 

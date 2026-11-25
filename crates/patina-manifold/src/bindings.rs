@@ -402,6 +402,11 @@ pub enum Lowering {
     PathProgress,
     /// `follower.pause()`: the engine's `brain.pause-path` [tier 1].
     PathPause,
+    /// `player.teleport(to:, yaw:, pitch:)`: `player-body.teleport-player` [tier 1].
+    PlayerTeleport,
+    /// `player.walk_speed`, `sprint_speed`, `sneak_speed` (0, 1, 2):
+    /// `player-body.body-speeds` [tier 1].
+    PlayerSpeeds(u8),
     /// `thing.path`: the entity as a path, when it carries the engine's
     /// `manifold-nav:path` (`entity.offering-on` by that one component) [tier 1].
     EntityPath,
@@ -822,6 +827,9 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
                 && read_mode("manifold:item/containers#count")
         }
         "guest:path.progress" => read_mode("manifold:entity/brain#path-progress"),
+        "guest:player.walk_speed" | "guest:player.sprint_speed" | "guest:player.sneak_speed" => {
+            read_mode("manifold:entity/player-body#body-speeds")
+        }
         "guest:entity.path" => read_mode("manifold:entity/entity#offering-on"),
         "guest:path.points" => read_mode("manifold:entity/brain#path-points"),
         // Editor code's [E1 to E5; rung 16]: what a stroke covered and the world
@@ -1309,6 +1317,10 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:path.follow") => Lowering::PathFollow,
             Some("guest:path.progress") => Lowering::PathProgress,
             Some("guest:path.pause") => Lowering::PathPause,
+            Some("guest:player.teleport") => Lowering::PlayerTeleport,
+            Some("guest:player.walk_speed") => Lowering::PlayerSpeeds(0),
+            Some("guest:player.sprint_speed") => Lowering::PlayerSpeeds(1),
+            Some("guest:player.sneak_speed") => Lowering::PlayerSpeeds(2),
             Some("guest:entity.path") => Lowering::EntityPath,
             Some("guest:path.points") => Lowering::PathPoints,
             Some("Player.tell") => {

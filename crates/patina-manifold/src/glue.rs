@@ -952,6 +952,12 @@ impl<'a> Glue<'a> {
                 // Whether an entity's handle is still to come: answered in place.
                 Lowering::Pending => continue,
                 Lowering::EntityWithin { func } => self.entity_within_fn(m, func)?,
+                // A player's body moved, and its speeds [tier 1].
+                Lowering::PlayerTeleport => {
+                    used.fail = true;
+                    self.player_teleport_fn(m)?
+                }
+                Lowering::PlayerSpeeds(_) => self.player_speeds_fn(m)?,
                 Lowering::WorldTrace { func } => self.world_trace_fn(m, func)?,
                 Lowering::Trace { func } => {
                     for f in
@@ -1504,6 +1510,21 @@ impl<'a> Glue<'a> {
                         }
                         // The press's aim is the predicted run's: nothing to carry.
                         Lowering::Aim => {}
+                        // A player (peer, id, body), then the place and the look
+                        // [tier 1].
+                        Lowering::PlayerTeleport => {
+                            needed.insert(binding);
+                            out.push(call(crate::body::PLAYER_TELEPORT, args, results));
+                        }
+                        // The player's connection, and which speed.
+                        Lowering::PlayerSpeeds(k) => {
+                            needed.insert(binding);
+                            out.push(call(
+                                crate::body::PLAYER_SPEEDS,
+                                vec![args[0].clone(), Operand::I32(i32::from(*k))],
+                                results,
+                            ));
+                        }
                         // A player: peer, durable id, body; then the range.
                         Lowering::EntityWithin { .. } => {
                             needed.insert(binding);
