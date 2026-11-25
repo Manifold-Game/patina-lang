@@ -339,6 +339,25 @@ machine), `camera` (this machine's view: its `position`, `forward`, `up`, `fov` 
   engine's reason, and the handler ends there.
 - `me.rumble(low:, high:, for:)` rumbles this machine's gamepad (each motor 0 to 1): no
   machine rumbles yet, so it does nothing for now.
+- `me.would_use` is what the crosshair would use now, or `none`: its `prompt` (a
+  `string`, as the game's data wrote it), its `action` (an `Action`), whether it
+  `needs_hold`, and a hold's progress, `hold` (a `float?` from 0 to 1). It drives a
+  prompt on the HUD; the server decides the use.
+
+```patina
+client component Prompt {
+    var words = ""
+    var progress = 0.0
+    on frame {
+        if let use = me.would_use {
+            words = use.prompt
+            progress = use.hold ?? 0.0
+        } else {
+            words = ""
+        }
+    }
+}
+```
 - A HUD layer or a screen on this machine binds its vars as it binds synced ones:
   `Bind("me/game:scope.zooms")`.
 - `pointer` is where this machine points this tick. `pointer.free` is whether the cursor
@@ -374,8 +393,8 @@ machine), `camera` (this machine's view: its `position`, `forward`, `up`, `fov` 
   are the server's, whatever they do. (This is narrower than the "computes only" of a
   brain's score, which may read the world.)
 - Each of these in server code is an error: drawing, this machine's effects, stopping
-  a cue, switching an input context and a rumble P0860, `me`, `camera` and `pointer`
-  P0859.
+  a cue, switching an input context, a rumble and `would_use` P0860, `me`, `camera` and
+  `pointer` P0859.
 
 ```patina
 component Wallet {

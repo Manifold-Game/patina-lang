@@ -1884,6 +1884,11 @@ impl Backend {
                 let f = glue.rumble_fn(&mut m)?;
                 m.functions.push(f);
             }
+            // What the player would use [tier 1].
+            if any(&m, client::WOULD_USE) {
+                let f = glue.would_use_fn(&mut m)?;
+                m.functions.push(f);
+            }
             // A client call the engine refused is reported with its line.
             let refusing = client::REFUSING_FNS.iter().any(|f| m.function(f).is_some());
             if refusing {

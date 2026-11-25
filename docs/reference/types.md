@@ -376,6 +376,9 @@ function's parameter can't name a trait in its `with` (P0210).
   `mod.toml`, and the move is not undone if the run fails after it.
   `player.walk_speed`, `sprint_speed` and `sneak_speed` are the speeds their body moves
   at now, `none` when they have no body.
+- In client code, `me.would_use` is a `Use?`, the struct `Use { prompt: string, action:
+  Action, needs_hold: bool, hold: float? }` of what the crosshair would use now. Server
+  code reads none.
 - A reference to an entity is its lasting id: a reference kept in a `var` becomes `none`
   when the thing goes, and a player kept in a var or a map is kept by id while offline.
 - `==` compares entities by their lasting ids, and assets by their keys.

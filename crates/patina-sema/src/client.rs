@@ -200,7 +200,10 @@ pub fn check(
                                 // This machine's input [tier 1].
                                 Some(t)
                                     if t.starts_with("guest:client.input.")
-                                        || t == "guest:client.rumble" =>
+                                        || matches!(
+                                            t,
+                                            "guest:client.rumble" | "guest:client.would_use"
+                                        ) =>
                                 {
                                     format!(
                                         "`{}` is client code's: it is the input of the player's own machine",

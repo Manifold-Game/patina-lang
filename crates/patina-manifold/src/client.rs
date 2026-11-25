@@ -3957,3 +3957,89 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 }
+
+// ---- What the player would use [tier 1] ------------------------------------------------
+
+/// `me.would_use`: `input.use-target`, `() -> (some, prompt, its length, action, its
+/// length, needs a hold, a hold under way, its progress)`, a `Use?` [tier 1].
+pub const WOULD_USE: &str = "patina.client.would_use";
+
+impl Glue<'_> {
+    /// [`WOULD_USE`]: `input.use-target`, its answer read from the call's area: the
+    /// prompt and the action as the engine's texts, whether a hold is needed (its
+    /// ticks above 0), and a hold's progress when one is under way. None with nothing
+    /// to use. An engine without it (`use_target`) builds no mod that reads it
+    /// [tier 1].
+    pub(crate) fn would_use_fn(&self, m: &mut Module) -> Result<Function, String> {
+        if !self.has_feature("use_target") {
+            return Err(
+                "this engine tells client code nothing of what the player would use (`use_target`): `me.would_use` isn't built against it"
+                    .into(),
+            );
+        }
+        let (iface, func) = self.host_fn("Input", "use_target")?;
+        let (call, sig) = self.import(m, &iface, &func)?;
+        let opt = self.types.result_of(&iface, &func)?;
+        let (po, view) = self.types.option_payload(&opt)?;
+        let field = |name: &str| -> Result<(u32, wit_parser::Type), String> {
+            let (at, ty) = self.types.field(&view, name)?;
+            Ok((po + at, ty))
+        };
+        let (prompt, pt) = field("prompt")?;
+        let (action, at) = field("action")?;
+        let (ticks, tt) = field("hold-ticks")?;
+        let (hold, ht) = field("hold")?;
+        let (hold_at, _) = self.types.option_payload(&ht)?;
+        if !self.types.is_string(&pt)
+            || !self.types.is_string(&at)
+            || self.types.flat(&tt)? != [ValTy::I32]
+            || self.types.flat(&ht)? != [ValTy::I32, ValTy::F32]
+        {
+            return Err(format!(
+                "the engine's use view is {view:?}, not the prompt, action, hold ticks and hold this compiler reads"
+            ));
+        }
+        // Whether, the prompt, the action, whether a hold is needed, whether one is
+        // under way, and its progress.
+        let mut results = vec![ValTy::I32; 7];
+        results.push(ValTy::F64);
+        let mut b = FnBuilder::new(WOULD_USE, vec![], results);
+        let rp = Self::alloc(&mut b, self.types.size(&opt).max(8), 8);
+        let args = vec![l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        let some = b.load(MemTy::U8, l(rp), 0);
+        let absent = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(absent), |b| {
+            let mut none = vec![i32c(0); 7];
+            none.push(Operand::F64(0));
+            b.ret(none);
+        });
+        let pp = b.load(MemTy::I32, l(rp), prompt);
+        let pn = b.load(MemTy::I32, l(rp), prompt + 4);
+        let ap = b.load(MemTy::I32, l(rp), action);
+        let an = b.load(MemTy::I32, l(rp), action + 4);
+        // `hold-ticks`, a `u16`: the low two bytes of the four read.
+        let t = b.load(MemTy::I32, l(rp), ticks);
+        let t = b.bin32(BinOp::And, l(t), i32c(0xffff));
+        let needs = b.bin32(BinOp::Ne, l(t), i32c(0));
+        let going = b.load(MemTy::U8, l(rp), hold);
+        let bits = b.load(MemTy::I32, l(rp), hold + hold_at);
+        let progress = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
+        b.ret(vec![
+            i32c(1),
+            l(pp),
+            l(pn),
+            l(ap),
+            l(an),
+            l(needs),
+            l(going),
+            l(progress),
+        ]);
+        Ok(b.finish())
+    }
+}

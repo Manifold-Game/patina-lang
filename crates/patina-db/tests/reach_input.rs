@@ -7,7 +7,8 @@
 //! machine's script log with the engine's reason and ends the handler, as a fault
 //! does. Server code is refused all three (P0860), and an engine without them
 //! builds no mod that uses them. `me.rumble(…)` is `input.play-haptic`, held to what
-//! the engine takes. Fails without an engine.
+//! the engine takes. `me.would_use` is `input.use-target`, a `Use?`. Fails without an
+//! engine.
 
 mod review_backend_support;
 
@@ -531,4 +532,215 @@ fn server_code_does_not_rumble() {
     let b = build_with(&backend, &[("shop.pta", src)], input_assets());
     let (code, msg) = first_error(&b);
     assert_eq!(code, "P0860", "{msg}");
+}
+// ---- What the player would use --------------------------------------------------------
+
+const USE: &str = "manifold:input/input#use-target";
+
+/// What the engine says the crosshair would use: its prompt, its action, the ticks
+/// it must be held and a hold's progress.
+#[derive(Clone, Copy)]
+struct Target {
+    prompt: &'static str,
+    action: &'static str,
+    ticks: u16,
+    hold: Option<f32>,
+}
+
+/// A client's host with entity 4 in view, the local player and what the crosshair
+/// would use now.
+fn use_host(decls: &Value, backend: &Backend, target: &Rc<RefCell<Option<Target>>>) -> Scripted {
+    let me_id = backend.bundle.description.resources["local_player"].type_id;
+    let mut h = Scripted::new();
+    fresh(&mut h, decls, 4, true);
+    h.on(READ, move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let id = args[1].i64() as u64;
+        assert_eq!(id, me_id, "read resource {id}");
+        cx.list_at(rp, 1, 4, &local_player());
+        Ok(vec![])
+    });
+    h.on(QUERY, move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let p = cx.alloc(&4u64.to_le_bytes());
+        cx.u32(rp, p);
+        cx.u32(rp + 4, 1);
+        Ok(vec![])
+    });
+    // `option<use-view>`: whether at 0, the record at 4 (the prompt at 0, the
+    // volume at 8, the action at 12, the hold ticks at 20, the hold at 24 and its
+    // progress at 28), as the canonical ABI lays it out.
+    let t = Rc::clone(target);
+    h.on(USE, move |cx, args| {
+        let rp = args[0].i32() as u32;
+        match *t.borrow() {
+            None => cx.u8(rp, 0),
+            Some(t) => {
+                cx.u8(rp, 1);
+                let p = cx.alloc(t.prompt.as_bytes());
+                cx.u32(rp + 4, p);
+                cx.u32(rp + 8, t.prompt.len() as u32);
+                cx.u8(rp + 12, 3);
+                let a = cx.alloc(t.action.as_bytes());
+                cx.u32(rp + 16, a);
+                cx.u32(rp + 20, t.action.len() as u32);
+                cx.u32(rp + 24, u32::from(t.ticks) | 0xabcd_0000);
+                match t.hold {
+                    Some(x) => {
+                        cx.u8(rp + 28, 1);
+                        cx.u32(rp + 32, x.to_bits());
+                    }
+                    None => cx.u8(rp + 28, 0),
+                }
+            }
+        }
+        Ok(vec![])
+    });
+    h
+}
+
+/// The client system named `name`'s index.
+fn system_named(decls: &Value, name: &str) -> i32 {
+    systems_of(decls, "client")
+        .iter()
+        .position(|s| text(at(s, "name")) == name)
+        .unwrap_or_else(|| panic!("no client system `{name}`")) as i32
+}
+
+/// The proposal's prompt, with what else a HUD reads.
+const PROMPT: &str = "component Hook {
+    sync var n = 0
+}
+
+client component Prompt {
+    needs hook: Hook
+    var words = \"\"
+    var progress = 0.0
+    var hold = false
+    var shop = false
+    var seen = 0
+
+    on frame {
+        if let use = me.would_use {
+            words = use.prompt
+            progress = use.hold ?? -1.0
+            hold = use.needs_hold
+            shop = use.action == @game:shop
+            seen += 1
+        } else {
+            words = \"\"
+            progress = -2.0
+        }
+    }
+}
+";
+
+/// `me.would_use` each frame, as the engine answers: its prompt as written, a hold
+/// needed when its ticks are above 0 (the `u16`'s bytes alone), its progress while
+/// one is under way, the action an `Action`; none with nothing to use.
+#[test]
+fn what_the_player_would_use_is_read_as_the_engine_gives_it() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build_with(
+        &backend,
+        &[("prompt.pta", PROMPT)],
+        input_assets(),
+    ));
+    let decls = declared(&backend, &linked);
+    let target: Rc<RefCell<Option<Target>>> = Rc::default();
+    let h = use_host(&decls, &backend, &target);
+    let mut run = Run::new(&linked, h);
+    start(&mut run);
+    let frame = system_named(&decls, "patina_frame");
+    let vars = |run: &mut Run<'_>| run.host().parts[&(4, part("prompt--client"))].clone();
+
+    *target.borrow_mut() = Some(Target {
+        prompt: "game.gate.open",
+        action: "game:shop",
+        ticks: 20,
+        hold: Some(0.25),
+    });
+    system(&mut run, frame);
+    let want = Bytes::default()
+        .text("game.gate.open")
+        .float(0.25)
+        .byte(1)
+        .byte(1)
+        .int(1)
+        .done();
+    assert_eq!(vars(&mut run), want, "a hold under way");
+
+    *target.borrow_mut() = Some(Target {
+        prompt: "Talk",
+        action: "other:thing",
+        ticks: 0,
+        hold: None,
+    });
+    system(&mut run, frame);
+    let want = Bytes::default()
+        .text("Talk")
+        .float(-1.0)
+        .byte(0)
+        .byte(0)
+        .int(2)
+        .done();
+    assert_eq!(vars(&mut run), want, "a press, another action");
+
+    *target.borrow_mut() = None;
+    system(&mut run, frame);
+    let want = Bytes::default()
+        .text("")
+        .float(-2.0)
+        .byte(0)
+        .byte(0)
+        .int(2)
+        .done();
+    assert_eq!(vars(&mut run), want, "nothing to use");
+    assert_eq!(run.host().asked(USE).len(), 3, "one call a frame");
+}
+
+/// It is client code's: server code is refused it (P0860).
+#[test]
+fn server_code_reads_no_use() {
+    let Some(backend) = backend() else { return };
+    for read in ["p.would_use == none"] {
+        let src = format!(
+            "component Shop {{\n    var seen = false\n    on use(other) {{\n        for p in world.players {{\n            seen = {read}\n        }}\n    }}\n}}\n"
+        );
+        let b = build_with(&backend, &[("shop.pta", &src)], input_assets());
+        let (code, msg) = first_error(&b);
+        assert_eq!(code, "P0860", "{read}: {msg}");
+        assert!(
+            msg.contains("the input of the player's own machine"),
+            "{msg}"
+        );
+    }
+}
+
+/// An engine without `use_target` (the feature and the member): a mod that reads
+/// `me.would_use` isn't built, and says why; one that doesn't builds.
+#[test]
+fn an_engine_without_use_target_builds_no_mod_that_reads_it() {
+    let Some(engine) = engine() else { return };
+    let mut bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
+    bundle
+        .description
+        .features
+        .insert("use_target".into(), false);
+    let input = bundle
+        .description
+        .kinds
+        .get_mut("Input")
+        .expect("the host's Input");
+    assert!(input.members.remove("use_target").is_some());
+    let backend = Arc::new(Backend::new(bundle).expect("a backend"));
+    let said = errors(&backend, PROMPT);
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(
+        said[0].1.contains(
+            "this engine tells client code nothing of what the player would use (`use_target`): `me.would_use` isn't built against it"
+        ),
+        "{said:#?}"
+    );
+    linked(build_with(&backend, &[("p.pta", BUILDER)], input_assets()));
 }

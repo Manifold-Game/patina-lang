@@ -1290,6 +1290,19 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   none at or under zero. No host plays one yet (the engine answers false everywhere),
   so it does nothing today; the answer isn't read. The triggers' rumble isn't reached.
   P0860 in server code.
+- `me.would_use` is the engine's `input.use-target` (tier 1), a `Use?`: what the
+  crosshair would use now, as this machine predicts it (one of an entity's usable
+  volumes). `use.prompt` is a `string`, the volume's prompt exactly as the game's data
+  wrote it (a catalog key or words; the engine doesn't say which), so it is shown as
+  written, never translated; `use.action` is the `Action` that uses it, by the key the
+  engine gives (`use.action == @game:use`); `use.needs_hold` is whether its hold ticks
+  are above 0 (a press uses it otherwise): the ticks aren't given as a `time`, since
+  client code can't read the tick rate (`world-time.tick-rate` is the server's); and
+  `use.hold` is a hold's progress from 0 to 1 while one is under way, else none. The
+  volume's index among its entity's volumes isn't read. It is none with nothing to use.
+  The server decides the use; this is for a HUD. Each read is one call to the engine:
+  read it once a frame and keep it. P0860 in server code; an engine without
+  `use_target` builds no mod that reads it.
 - What client code does with what it points at is held by limits that were here before
   it: a request carries no `BlockPos` and no `Vec3` (P0512), so a click sends a block's
   `x`, `y` and `z` as ints or a place's as floats (`spot.x / 1m`), and server code can't

@@ -121,6 +121,8 @@ pub enum ClientMember {
     /// `pointer.entity(within:)`: `world-overlay.raycast` along the pointer's ray,
     /// its entity [tier 1].
     PointerEntity,
+    /// `me.would_use`: `input.use-target` [tier 1].
+    WouldUse,
 }
 
 impl ClientMember {
@@ -163,6 +165,7 @@ impl ClientMember {
             "guest:camera.set_fly_speed" => Self::CameraFlySpeed,
             "guest:camera.trace" => Self::CameraTrace,
             "guest:pointer.entity" => Self::PointerEntity,
+            "guest:client.would_use" => Self::WouldUse,
             _ => return None,
         })
     }

@@ -1287,3 +1287,21 @@ host fn Player.teleport(to: Vec3, yaw: angle? = none, pitch: angle? = none) -> V
 host let Player.walk_speed: speed? = "guest:player.walk_speed"
 host let Player.sprint_speed: speed? = "guest:player.sprint_speed"
 host let Player.sneak_speed: speed? = "guest:player.sneak_speed"
+
+// ---- What the player would use [tier 1] ----------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// What the crosshair would use now, as this machine predicts it: one of an entity's
+// usable volumes (its `on use`). `prompt` is the volume's prompt as the game's data
+// gives it (a catalog key or words, as written there), `action` the input action
+// that uses it, `needs_hold` whether it is held rather than pressed, and `hold` a
+// hold's progress from 0 to 1 while one is under way. The server decides the use:
+// this is for showing a prompt.
+struct Use {
+    prompt: string
+    action: Action
+    needs_hold: bool
+    hold: float?
+}
+// Client code's: none with nothing to use.
+host let Player.would_use: Use? = "guest:client.would_use"

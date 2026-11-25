@@ -1724,6 +1724,11 @@ impl<'a> Glue<'a> {
                                     let a = args[args.len() - n..].to_vec();
                                     out.push(call(name, a, results));
                                 }
+                                // What the player would use: read alone, the player
+                                // not passed [tier 1].
+                                C::WouldUse => {
+                                    out.push(call(crate::client::WOULD_USE, vec![], results));
+                                }
                                 // The strengths and the time, after the player.
                                 C::Rumble => {
                                     let a = args[args.len() - 3..].to_vec();

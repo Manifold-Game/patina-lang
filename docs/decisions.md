@@ -793,6 +793,26 @@ call below decided within the rules, owner to confirm, with its alternative]:
   build (P0445). The alternative: accept `entity.teleport.self` too and leave the
   refusal to the engine.
 
+How tier 1 bound what the player would use [built 2026-11-25 on the engine's
+`edb445040a`; each call below decided within the rules, owner to confirm, with its
+alternative]:
+- **`me.would_use: Use?`**, a prelude struct `Use { prompt, action, needs_hold, hold }`,
+  so `if let use = me.would_use` reads it whole. The name `Use` agrees with an entity's
+  `on use`, which is the use the server then decides. The alternative: a host type with
+  members, as `Hit` is, which a struct's plain fields don't need.
+- **`use.prompt` is a `string`**, the engine's words as the game's data wrote them: the
+  engine says only "a catalog key or text", so the compiled code can't tell which, and a
+  `text` would claim a translation it can't give. A HUD var of `string` holds it as is.
+  The alternative: `text`, as the engine's `plain` words, showing a catalog key
+  untranslated; or a catalog key looked up, when the engine says it is one.
+- **`use.action` is an `Action`**, the engine's key as an asset value is (`use.action ==
+  @game:use`). The alternative: a `string`, which compares with no action literal.
+- **`use.needs_hold: bool`**, not a `time`: the engine gives the hold in ticks, and
+  client code can't read the tick rate (`world-time.tick-rate` is server code's). The
+  alternative: `hold_time: time` once the client is given the tick rate.
+- **The volume's index isn't read**: nothing in the language names an entity's usable
+  volumes. The alternative: `use.volume: int`.
+
 ## Time and waiting
 
 - `as: .title` (and `.subtitle`, `.hint`) is the base library's message style of that
