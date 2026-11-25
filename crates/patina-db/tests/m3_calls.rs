@@ -126,3 +126,57 @@ component Spawner {
         "the held start comes first, in the entity's test:\n{arm}"
     );
 }
+
+/// 167 with a host function's last parameter that defaults to `none` (tier 1's
+/// `follow(path, speed:)`): held calls that never give it hold no speed, so the held
+/// function and the follow it makes are as they were before speeds; one that gives
+/// it holds the speed and hands it on, and a call on an entity that is there is made
+/// with the speed or without it as written.
+#[test]
+fn a_held_follow_holds_a_speed_only_when_one_is_given() {
+    let src = |speed: &str| {
+        format!(
+            "component Lane {{
+    let road: Path
+    let goblin: Prefab = @game:goblin
+    on use(by: Player) {{
+        let e = world.spawn(goblin, at: by.position)
+        e.PathFollower.follow(road)
+        let f = world.spawn(goblin, at: by.position)
+        f.PathFollower.follow(road{speed})
+    }}
+}}
+"
+        )
+    };
+    let Some(o) = probe(&src("")) else { return };
+    o.clean();
+    let held = o.pir("Lane.held#PathFollower.follow");
+    assert!(
+        held.contains("call patina.host.path.follow(") && !held.contains("F64"),
+        "no speed is held:\n{held}"
+    );
+    let used = o.pir("Lane.use");
+    assert!(
+        !used.contains("path.follow.at"),
+        "no speed is given:\n{used}"
+    );
+
+    let Some(o) = probe(&src(", speed: 2m/s")) else {
+        return;
+    };
+    o.clean();
+    let held = o.pir("Lane.held#PathFollower.follow");
+    assert!(
+        held.contains("call patina.host.path.follow.at("),
+        "the speed is held and handed on:\n{held}"
+    );
+    let used = o.pir("Lane.use");
+    assert!(
+        used.contains("call patina.host.path.follow(")
+            && used.contains("call patina.host.path.follow.at(")
+            && used.contains("store.F64")
+            && used.contains("2f64"),
+        "each call as written, and the speed held:\n{used}"
+    );
+}

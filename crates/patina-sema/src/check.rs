@@ -7401,6 +7401,16 @@ impl Cx<'_> {
             return None;
         }
         let (fi, f) = self.component.func(&held.name())?;
+        // The held function leaves out a host function's last parameters that
+        // default to `none` when no call it was made for gives them
+        // ([`crate::items::held_calls`]): a call that gives one is made as it stands.
+        let kept = f.params.len() - 1;
+        if args
+            .get(kept..)
+            .is_some_and(|rest| rest.iter().any(|a| a.kind != ExprKind::None))
+        {
+            return None;
+        }
         let pending = self.cx.prelude.member(Ty::Entity, "pending")?;
         let range = e.range;
         let entity = Expr {
@@ -7409,7 +7419,7 @@ impl Cx<'_> {
             range,
         };
         let mut handed = vec![entity.clone()];
-        handed.extend(args.iter().cloned());
+        handed.extend(args.iter().take(kept).cloned());
         Some(Stmt::If {
             cond: Expr {
                 kind: ExprKind::HostCall {

@@ -922,13 +922,32 @@ impl<'a> Glue<'a> {
                 | Lowering::PlayerRealm
                 | Lowering::EntityPlayers
                 | Lowering::WorldPlayers
-                | Lowering::PathFollow
                 | Lowering::PathProgress
                 | Lowering::PathPause
                 | Lowering::EntityPath
                 | Lowering::PathPoints => {
                     used.fail = true;
                     self.world_fn(m, &self.resolved.lowerings[&binding])?
+                }
+                // One for a `follow` that names a speed, one for a `follow` that
+                // names none: a mod has the ones it calls [tier 1].
+                Lowering::PathFollow => {
+                    used.fail = true;
+                    let called = |m: &Module, name: &str| {
+                        m.functions.iter().any(|f| crate::calls(&f.body, name))
+                    };
+                    let at = called(m, crate::world::PATH_FOLLOW_AT);
+                    for f in &m.functions {
+                        if crate::calls(&f.body, crate::world::PATH_FOLLOW_AT)
+                            || crate::calls(&f.body, crate::world::PATH_FOLLOW)
+                        {
+                        }
+                    }
+                    if at && called(m, crate::world::PATH_FOLLOW) {
+                        let plain = self.path_follow_fn(m, false)?;
+                        add(m, plain);
+                    }
+                    self.path_follow_fn(m, at)?
                 }
                 // Worlds, realms and the experience [O8; experience-worlds].
                 Lowering::Worlds(call) => {
@@ -1491,13 +1510,28 @@ impl<'a> Glue<'a> {
                         | Lowering::PlayerRealm
                         | Lowering::EntityPlayers
                         | Lowering::WorldPlayers
-                        | Lowering::PathFollow
                         | Lowering::PathProgress
                         | Lowering::PathPause
                         | Lowering::EntityPath
                         | Lowering::PathPoints => {
                             needed.insert(binding);
                             out.push(call(crate::world::name_of(lowering), args, results));
+                        }
+                        // A `follow` with no speed written (the last two values are
+                        // a speed that is not there) is the plain follow, and a mod
+                        // that never names a speed has no code for one [tier 1].
+                        Lowering::PathFollow => {
+                            needed.insert(binding);
+                            let at = matches!(args.get(3), Some(flag) if *flag != Operand::I32(0));
+                            out.push(if at {
+                                call(crate::world::PATH_FOLLOW_AT, args, results)
+                            } else {
+                                call(
+                                    crate::world::PATH_FOLLOW,
+                                    args[..3.min(args.len())].to_vec(),
+                                    results,
+                                )
+                            });
                         }
                         Lowering::Worlds(c) => {
                             needed.insert(binding);

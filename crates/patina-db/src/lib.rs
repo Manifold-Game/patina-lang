@@ -181,6 +181,15 @@ fn held(
                 };
             }
             let m = prelude.member(on.ty, func)?;
+            // The last parameters it does not hold default to `none`.
+            let mut args = args;
+            for p in m.params.iter().skip(args.len()) {
+                args.push(Expr {
+                    kind: ExprKind::None,
+                    ty: p.ty,
+                    range,
+                });
+            }
             Expr {
                 kind: ExprKind::HostCall {
                     binding: m.id,

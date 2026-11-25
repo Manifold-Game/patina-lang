@@ -47,8 +47,11 @@ pub const PLAYER_REALM: &str = "patina.host.player.realm";
 /// the engine just named (`entity.ref-of`). A refused read fails the run, and so
 /// does a carrier that is gone ([`crate::glue::Glue::carrier_id_fn`]).
 pub const CARRIER_ID: &str = "patina.host.carrier_id";
-/// `(handle, lasting id, path's lasting id, whether a speed is given, the speed)`.
+/// `(handle, lasting id, path's lasting id)`: at the follower's own speed.
 pub const PATH_FOLLOW: &str = "patina.host.path.follow";
+/// `(handle, lasting id, path's lasting id, whether a speed is given, the speed)`:
+/// a `follow` that names a speed [tier 1].
+pub const PATH_FOLLOW_AT: &str = "patina.host.path.follow.at";
 /// `(handle, lasting id)`: the follower stops where it is [tier 1].
 pub const PATH_PAUSE: &str = "patina.host.path.pause";
 /// `(handle, lasting id) -> progress`.
@@ -622,7 +625,7 @@ impl Glue<'_> {
             Lowering::PlayerRealm => self.player_realm_fn(m),
             Lowering::EntityPlayers => self.entity_players_fn(m),
             Lowering::WorldPlayers => self.world_players_fn(m),
-            Lowering::PathFollow => self.path_follow_fn(m),
+            Lowering::PathFollow => self.path_follow_fn(m, false),
             Lowering::PathProgress => self.path_progress_fn(m),
             Lowering::PathPause => self.path_pause_fn(m),
             Lowering::EntityPath => self.entity_path_fn(m),
@@ -1793,25 +1796,31 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
-    /// [`PATH_FOLLOW`]: `brain.follow-path` at the speed given, in metres a second,
-    /// or 0 when none is: the engine keeps the follower's speed for a speed that
-    /// isn't above 0 (its prefab's, or the last one given). A path that was never
-    /// picked fails the run; so does the engine's refusal.
-    fn path_follow_fn(&self, m: &mut Module) -> Result<Function, String> {
+    /// [`PATH_FOLLOW`]: `brain.follow-path` at the follower's own speed (0, which
+    /// the engine reads as "keep the speed it has"); with `at`, [`PATH_FOLLOW_AT`]:
+    /// at the speed given, in metres a second, or 0 when none is. A mod has the ones
+    /// it calls, so one that never names a speed is as it was before speeds. A path
+    /// that was never picked fails the run; so does the engine's refusal.
+    pub(crate) fn path_follow_fn(&self, m: &mut Module, at: bool) -> Result<Function, String> {
         let brain = self.brain_iface();
         let (follow, sig) = self.import(m, &brain, "follow-path")?;
         let ret = self.types.result_of(&brain, "follow-path")?;
-        let mut b = FnBuilder::new(
-            PATH_FOLLOW,
-            vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::F64],
-            vec![],
-        );
+        let mut params = vec![ValTy::I64, ValTy::I64, ValTy::I64];
+        if at {
+            params.extend([ValTy::I32, ValTy::F64]);
+        }
+        let name = if at { PATH_FOLLOW_AT } else { PATH_FOLLOW };
+        let mut b = FnBuilder::new(name, params, vec![]);
         let (handle, path) = (b.param(0), b.param(2));
-        let speed = b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits())));
-        let given = b.param(4);
-        let has = b.param(3);
-        b.if_(l(has), |b| b.assign(speed, Expr::Op(l(given))));
-        let speed = b.un(UnOp::F64ToF32, ValTy::F64, l(speed));
+        let speed = if at {
+            let speed = b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits())));
+            let given = b.param(4);
+            let has = b.param(3);
+            b.if_(l(has), |b| b.assign(speed, Expr::Op(l(given))));
+            l(b.un(UnOp::F64ToF32, ValTy::F64, l(speed)))
+        } else {
+            Operand::F32(0f32.to_bits())
+        };
         Self::refuse_pending(&mut b, m, handle);
         let unset = b.bin64(BinOp::Eq, l(path), i64c(0));
         let why = "the path isn't set: pick its placed thing in the viewport";
@@ -1824,7 +1833,7 @@ impl Glue<'_> {
             );
         });
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
-        let args = vec![l(handle), l(path), l(speed), l(rp)];
+        let args = vec![l(handle), l(path), speed, l(rp)];
         self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: follow,

@@ -1128,8 +1128,10 @@ pub fn held_calls(
     prelude: &HostPrelude,
     components: &mut [ComponentSig],
 ) {
-    // What each component calls that way.
-    let mut found: Vec<(String, Held)> = Vec::new();
+    // What each component calls that way, and each call's arguments: by the label
+    // each is written with (none for the first, which is taken by its place).
+    type Labels = Vec<Option<String>>;
+    let mut found: Vec<(String, Held, Vec<Labels>)> = Vec::new();
     for (path, tree) in files {
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
@@ -1150,7 +1152,7 @@ pub fn held_calls(
                     };
                     let Some(ExprKind::Call {
                         callee: Some(callee),
-                        ..
+                        args,
                     }) = st.expr().map(|e| e.kind())
                     else {
                         continue;
@@ -1188,17 +1190,26 @@ pub fn held_calls(
                         }
                         _ => continue,
                     };
-                    let pair = (owner.text.clone(), held);
-                    if !found.contains(&pair) {
-                        found.push(pair);
+                    let site: Labels = args
+                        .iter()
+                        .enumerate()
+                        .map(|(k, a)| a.label().filter(|_| k > 0).map(|l| l.text.clone()))
+                        .collect();
+                    match found
+                        .iter_mut()
+                        .find(|(o, h, _)| *o == owner.text && *h == held)
+                    {
+                        Some((_, _, sites)) => sites.push(site),
+                        None => found.push((owner.text.clone(), held, vec![site])),
                     }
                 }
             }
         }
     }
-    for (owner, held) in found {
-        // What the call takes, if it is one that can be held.
-        let params: Option<Vec<(String, Ty)>> = match &held {
+    for (owner, held, sites) in found {
+        // What the call takes, if it is one that can be held: each parameter, and
+        // whether it is a host function's that defaults to `none`.
+        let params: Option<Vec<(String, Ty, bool)>> = match &held {
             Held::Component { component, func } => components
                 .iter()
                 .find(|c| c.is_component() && c.name == *component)
@@ -1207,7 +1218,7 @@ pub fn held_calls(
                 .map(|(_, f)| {
                     f.params
                         .iter()
-                        .map(|p| (p.label().to_string(), p.ty))
+                        .map(|p| (p.label().to_string(), p.ty, false))
                         .collect()
                 }),
             Held::Host { part, func } => {
@@ -1221,10 +1232,40 @@ pub fn held_calls(
                 receiver
                     .and_then(|r| prelude.member(r, func))
                     .filter(|m| m.kind == crate::prelude::MemberKind::Fn && m.result == Ty::Unit)
-                    .map(|m| m.params.iter().map(|p| (p.name.clone(), p.ty)).collect())
+                    .map(|m| {
+                        m.params
+                            .iter()
+                            .map(|p| (p.name.clone(), p.ty, p.default == Some(Const::None)))
+                            .collect()
+                    })
             }
         };
-        let Some(params) = params else { continue };
+        let Some(mut params) = params else { continue };
+        // A host function's last parameters that default to `none` and that no call
+        // gives are not held: the held function hands `none` for them, so a mod that
+        // never gives one is as it was before the parameter was added
+        // (`follow(path, speed:)`, tier 1). Read by place, or by label, as a call's
+        // arguments are bound.
+        let given = sites
+            .iter()
+            .flat_map(|site| {
+                site.iter().enumerate().map(|(k, label)| {
+                    label
+                        .as_ref()
+                        .and_then(|l| params.iter().position(|(n, _, _)| n == l))
+                        .unwrap_or(k)
+                        + 1
+                })
+            })
+            .max()
+            .unwrap_or(0);
+        let kept = params
+            .iter()
+            .rposition(|(_, _, none)| !none)
+            .map_or(0, |i| i + 1)
+            .max(given)
+            .min(params.len());
+        params.truncate(kept);
         let Some(c) = components.iter_mut().find(|c| c.name == owner) else {
             continue;
         };
@@ -1245,7 +1286,7 @@ pub fn held_calls(
             default: None,
         };
         let mut all = vec![param("on#".to_string(), Ty::Entity)];
-        all.extend(params.into_iter().map(|(n, ty)| param(n, ty)));
+        all.extend(params.into_iter().map(|(n, ty, _)| param(n, ty)));
         let qualified = format!("{}.{name}", c.name);
         c.fns.push(FnSig {
             predictable: Predictable::No,
