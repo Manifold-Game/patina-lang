@@ -407,3 +407,123 @@ fn an_upgrade_cant_read_an_optional_vars_older_copy() {
         .validate_all(&linked.component)
         .expect("the component validates");
 }
+
+// ---- the prelude's free functions in a struct's and an `extend`'s functions -------
+
+/// `min` and `max` in a struct's function and in an `extend`'s: a bare name there
+/// was only the type's own, so the prelude's free functions were "not found".
+const HOLDERS: &str = "struct Span {
+    low: int
+    high: int
+
+    fn clamp(n: int) -> int => max(low, min(n, high))
+}
+
+extend Span {
+    fn widest(a: int, b: int, c: int) -> int {
+        return max(a, b, c) - min(low, high)
+    }
+}
+
+component Holders {
+    var out = 0
+
+    on use(other) {
+        let s = Span(low: 2, high: 9)
+        out = s.clamp(40) + 100 * s.clamp(-3) + 10000 * s.widest(4, b: 7, c: 5)
+    }
+}
+";
+
+#[test]
+fn free_functions_run_in_a_structs_and_an_extends_functions() {
+    let Some(_) = backend() else { return };
+    // 9, 100 * 2, 10000 * (7 - 2)
+    assert_eq!(used(HOLDERS, "Holders", "holders", seen(0)), seen(50209));
+}
+
+/// The game's own case (circuit-td `build.pta`): `extend Vec3` with `min` of two
+/// distances, beside the other free functions a bare name can call. (The game's
+/// gap note wrote the body as a bare `min(a, b)`; a `{ }` body gives its value with
+/// `return` [decisions: function bodies], so that is written here.)
+#[test]
+fn free_functions_check_in_an_extend_of_a_host_type() {
+    let Some(backend) = backend() else { return };
+    let src = "extend Vec3 {
+    fn nearer(a: distance, b: distance) -> distance {
+        return min(a, b)
+    }
+
+    fn farther(a: distance, b: distance) -> distance => max(a, b)
+
+    fn roll() -> int => random(in: 1..6)
+
+    fn stamp() -> Moment => now()
+}
+
+component Uses {
+    on use(other) {}
+}
+";
+    let b = build(&backend, &[("mod.pta", src)]);
+    let errors: Vec<_> = b
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| (d.code, d.message.clone()))
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+// ---- any optional compared with `none` --------------------------------------------
+
+/// `x == none` and `x != none` ask only whether a value is there, so they need no
+/// `==` of the type inside: a `Path?`, a `BlockPos?` and a struct's optional as
+/// well as an `int?`, a `Vec3?` and an `Entity?`. Each comparison adds its own digit
+/// to `out`, so a wrong one shows where.
+const NONES: &str = "struct Span {
+    low: int
+    high: int
+}
+
+component Nones {
+    var out = 0
+    var road: Path? = none
+
+    fn pos(p: BlockPos?) -> int {
+        if p == none { return 1 }
+        return 0
+    }
+
+    fn pos_there(p: BlockPos?) -> int {
+        if p != none { return 1 }
+        return 0
+    }
+
+    on use(other) {
+        var digits = 0
+        let span: Span? = Span(low: 1, high: 2)
+        let gone: Span? = none
+        let n: int? = 3
+        let v: Vec3? = none
+        let e: Entity? = other
+        if road == none { digits += 1 }
+        if road != none { digits += 10 }
+        digits += 100 * pos(none) + 1000 * pos_there(none)
+        if span != none { digits += 10000 }
+        if span == none { digits += 100000 }
+        if gone == none { digits += 1000000 }
+        if none != gone { digits += 10000000 }
+        if n != none && v == none && e != none { digits += 100000000 }
+        out = digits
+    }
+}
+";
+
+#[test]
+fn any_optional_compares_with_none() {
+    let Some(_) = backend() else { return };
+    // `out`, then `road`: none, the engine's `Option` without a value.
+    let part = |n: i64| [seen(n), vec![0]].concat();
+    assert_eq!(used(NONES, "Nones", "nones", part(0)), part(101010101));
+}

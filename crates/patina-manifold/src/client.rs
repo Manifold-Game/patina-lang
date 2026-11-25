@@ -2788,7 +2788,8 @@ pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) 
         .collect();
     // `me` before this machine's body spawns marks the run faulted.
     names.push(ME.to_string());
-    // So does `pointer` before this machine has one.
+    // So do `camera` and `pointer` before this machine has one.
+    names.extend(CAMERA_FNS.map(String::from));
     names.extend(POINTER_FNS.map(String::from));
     // And a read of a `sync(owner)` var on a machine that isn't its owner's.
     names.extend(

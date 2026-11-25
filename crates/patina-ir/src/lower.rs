@@ -7307,6 +7307,14 @@ impl Lw<'_> {
         if matches!(op, TB::And | TB::Or) {
             return self.binary_logic(op, a, b);
         }
+        if matches!(op, TB::Eq | TB::Ne) {
+            if let Some(out) = self.binary_none(op, a, b) {
+                return out;
+            }
+            if let Some(out) = self.binary_none(op, b, a) {
+                return out;
+            }
+        }
         // Both operands, left then right. A chain of operators nests one level a
         // term, so this frame keeps only the two values; what is done with them
         // nests no further and has frames of its own (call K).
@@ -7334,6 +7342,29 @@ impl Lw<'_> {
         } else {
             self.binary_values(op, a.ty, b.ty, av, bv, at)
         }
+    }
+
+    /// `x == none` (`none` written as `none` here) of an `x: T?` whose `T` has no
+    /// `==` of its own: whether `x` is there, as `if let` asks it, and `!=` the other
+    /// way. The `none` is a constant and isn't worked out. An `Entity?` or an
+    /// asset's `T?` (which `==` compared before any other optional could be) keeps
+    /// the comparison it had, so mods already built compile to the same bytes.
+    fn binary_none(&mut self, op: TB, none: &TE, x: &TE) -> Option<Vec<Operand>> {
+        let Ty::Opt(inner) = x.ty else {
+            return None;
+        };
+        let compared =
+            matches!(*inner, Ty::Entity) || matches!(*inner, Ty::Host(h) if h.repr == Repr::Asset);
+        if !matches!(none.kind, TK::None) || compared {
+            return None;
+        }
+        let v = self.expr(x);
+        let there = self.is_some(x.ty, &v);
+        Some(if op == TB::Ne {
+            vec![there]
+        } else {
+            vec![self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, there))]
+        })
     }
 
     /// A block's place and an offset, axis by axis [B6]. Coordinates are well

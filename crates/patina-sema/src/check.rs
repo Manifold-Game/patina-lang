@@ -11069,14 +11069,8 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        // The greater or the lesser of two numbers.
-        if matches!(t.text.as_str(), "max" | "min") {
-            return self.min_max(t, args, range);
-        }
-        // `random(in: 2..4)`: a whole number in a range, drawn from the world's seed
-        // [T4].
-        if t.text == "random" {
-            return self.random_call(t, args, range);
+        if let Some(e) = self.free_call(t, args, range, how) {
+            return e;
         }
         // Not the component's own function: a function of its entity
         // (`play_sound(…)` plays from the entity) [decisions: calls default
@@ -11088,6 +11082,32 @@ impl Cx<'_> {
                 range: t.range,
             });
             return self.member(receiver, t, Some(args), range, how);
+        }
+        self.no_function(t);
+        self.args_alone(Some(args));
+        error_expr(range)
+    }
+
+    /// A call of one of the prelude's free functions by its bare name (`min`,
+    /// `max`, `random`, `now`, `random_offset`, and the refused `after`), in any
+    /// function: a component's, a struct's or an `extend`'s. `None` for any other
+    /// name. None of these is a function of an entity (the prelude has none so
+    /// named), so a component's entity functions can't hide them.
+    fn free_call(
+        &mut self,
+        t: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Option<Expr> {
+        // The greater or the lesser of two numbers.
+        if matches!(t.text.as_str(), "max" | "min") {
+            return Some(self.min_max(t, args, range));
+        }
+        // `random(in: 2..4)`: a whole number in a range, drawn from the world's seed
+        // [T4].
+        if t.text == "random" {
+            return Some(self.random_call(t, args, range));
         }
         // `now()`: the real-world time, the world's own [A8]. `random_offset(within:
         // 2)`: a step to a block near, the world's too [B6].
@@ -11114,14 +11134,12 @@ impl Cx<'_> {
                 ty: w.result,
                 range: t.range,
             });
-            return self.member(receiver, t, Some(args), range, how);
+            return Some(self.member(receiver, t, Some(args), range, how));
         }
         if t.text == "after" {
-            return self.after_call(t, args, range);
+            return Some(self.after_call(t, args, range));
         }
-        self.no_function(t);
-        self.args_alone(Some(args));
-        error_expr(range)
+        None
     }
 
     /// `after(7s, then: say_three)`: a call scheduled for later, the option M2
@@ -11210,6 +11228,13 @@ impl Cx<'_> {
                 range,
                 how,
             );
+        }
+        // Not the holder's, nor a function of its type: one of the prelude's free
+        // functions (`min(a, b)` in `extend Vec3`).
+        if self.cx.prelude.member(me_ty, &t.text).is_none()
+            && let Some(e) = self.free_call(t, args, range, how)
+        {
+            return e;
         }
         self.member(receiver, t, Some(args), range, how)
     }
@@ -13307,7 +13332,9 @@ impl Cx<'_> {
             )
     }
 
-    /// `a == b`, `a != b`.
+    /// `a == b`, `a != b`. A value that may be `none` compared with `none` asks only
+    /// whether it is there, so the type inside needs no `==` of its own
+    /// (`road == none` of a `Path?`).
     fn equality(
         &mut self,
         op: BinOp,
@@ -13337,7 +13364,9 @@ impl Cx<'_> {
                 )
                 .label(op_range, "the comparison")
             }));
-        } else if !self.equatable(a.ty) || !self.equatable(b.ty) {
+        } else if !(is_none_check(&a, &b) || is_none_check(&b, &a))
+            && (!self.equatable(a.ty) || !self.equatable(b.ty))
+        {
             let odd = if self.equatable(a.ty) { b.ty } else { a.ty };
             let what = odd.name(&self.cx);
             self.report(diag(|| {
@@ -15380,3 +15409,9 @@ fn label_key(checked: &mut [Expr]) {
 /// Freezable = x`): the entity's local, its type, the hidden local holding the thing on
 /// it that offers the trait, and the trait [X3; trait-remainders].
 type TraitBound = (LocalId, Ty, LocalId, u16);
+
+/// `x == none`'s two sides, `none` written first here: whether a value that may be
+/// `none` is there.
+fn is_none_check(none: &Expr, x: &Expr) -> bool {
+    matches!(none.kind, ExprKind::None) && matches!(x.ty, Ty::Opt(_))
+}

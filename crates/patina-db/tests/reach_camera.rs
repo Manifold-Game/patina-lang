@@ -288,3 +288,114 @@ fn what_the_camera_costs_in_bytes() {
         );
     }
 }
+
+// ---- Before there is a camera ---------------------------------------------------------
+
+const MARK: &str = "component Hook {
+    sync var at: Vec3? = none
+}
+
+client component Mark {
+    needs hook: Hook
+
+    on frame {
+        draw.line(from: camera.position, to: camera.position)
+        entity.play_cue(@base:door_creak, at: camera.position)
+    }
+}
+";
+
+/// Before this machine has a camera, reading `camera` ends the entity's frame, as
+/// `me` and `pointer` do (limits, "`camera` is this machine's camera"): the
+/// handler returns at its first read, so nothing is drawn and the sound after it is
+/// never asked for. It went on with zeros: a line at the world's origin, and the
+/// sound played there.
+#[test]
+fn before_there_is_a_camera_the_frame_ends() {
+    const SOUND: &str = "manifold:render/local-cues#play-sound";
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("mark.pta", MARK)]));
+    let decls = declared(&backend, &linked);
+    let camera_id = backend.bundle.description.resources["camera_view"].type_id;
+    let now: Rc<RefCell<Option<Vec<u8>>>> = Rc::default();
+    let mut h = Scripted::new();
+    fresh(&mut h, &decls, 4, true);
+    let shown = Rc::clone(&now);
+    h.on(
+        "manifold:ecs/resource-bundle#[method]resource-bundle-handle.read-resource",
+        move |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            assert_eq!(args[1].i64() as u64, camera_id, "only the camera is read");
+            match &*shown.borrow() {
+                Some(bytes) => cx.list_at(rp, 1, 4, bytes),
+                None => cx.u8(rp, 0),
+            }
+            Ok(vec![])
+        },
+    );
+    h.on(
+        "manifold:ecs/resource-bundle#[method]resource-bundle-handle.query-entities",
+        move |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            let p = cx.alloc(&4u64.to_le_bytes());
+            cx.u32(rp, p);
+            cx.u32(rp + 4, 1);
+            Ok(vec![])
+        },
+    );
+    let drawn: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
+    let into = Rc::clone(&drawn);
+    h.on(
+        "manifold:render/world-overlay#draw-frame",
+        move |cx, args| {
+            into.borrow_mut().push(cx.bytes(args[0], args[1]));
+            ok(cx, args)
+        },
+    );
+    h.on(SOUND, |_, _| Ok(vec![patina_interp::Val::I64(1)]));
+    let mut run = Run::new(&linked, h);
+    const AT: u32 = 3 << 20;
+    run.m.mem.ensure(AT + 16);
+    run.m.mem.write(AT, &[1, 1]).unwrap();
+    run.call(
+        "patina.export.start",
+        &[
+            patina_interp::Val::I32(AT as i32),
+            patina_interp::Val::I32(2),
+        ],
+    )
+    .unwrap();
+    let frame = |run: &mut Run<'_>| {
+        run.call(
+            "patina.export.run_system",
+            &[patina_interp::Val::I32(0), patina_interp::Val::I32(1)],
+        )
+        .unwrap();
+        run.call("patina.rt.post", &[patina_interp::Val::I32(0)])
+            .unwrap();
+    };
+
+    // None yet.
+    frame(&mut run);
+    assert!(
+        run.host().asked(SOUND).is_empty(),
+        "no sound: {:?}",
+        run.host().asked(SOUND)
+    );
+    assert!(
+        drawn.borrow().iter().all(|f| f == &[0]),
+        "nothing drawn: {:?}",
+        drawn.borrow()
+    );
+    let before = drawn.borrow().len();
+
+    // The next frame has one: the line and the sound, at the eye.
+    *now.borrow_mut() = Some(camera_view(1.0));
+    frame(&mut run);
+    let mut want = vec![1u8];
+    want.extend(line(&backend, EYE, EYE));
+    assert_eq!(drawn.borrow()[before..], [want]);
+    let sound = run.host().asked(SOUND);
+    assert_eq!(sound.len(), 1);
+    assert_eq!(sound[0].args[3], patina_interp::Val::F64(EYE[0]));
+}
