@@ -702,6 +702,29 @@ away, owner to confirm, with its alternative]:
   P0515. The alternatives: a value of plain numbers; a button's value as the engine
   gives it, 1 when held.
 
+How tier 1 bound input contexts [built 2026-11-24 on the engine's `0d694b25df`; the
+owner decided that contexts stay data and code only switches them; each call below
+decided within the rules, owner to confirm, with its alternative]:
+- **A context is an `InputContext` asset**, `@game:placing`, checked at the build
+  against the `id`s of the mod's and its dependencies' `data/declarations/contexts.ron`
+  as an action's key is against `actions.ron` (P0601). The alternative: a plain
+  string, checked only by the engine when it is pushed.
+- **`me.input.enter(@c)`, `leave(@c)` and `in(@c)`** on `Input`, client code only
+  (P0860 in server code). `in` is a member name like any other: the parser reads a
+  word after `.` as a name, as `Ease.in` already is. They act on this machine's input
+  whichever entity's `input` they are called on. The alternatives: `active` for `in`;
+  refusing them on anything but `me`.
+- **A refused `enter` is reported and ends the handler**: the engine's reason, our
+  words for it and the context's key are a problem in this machine's script log with
+  the line (`diagnostics.report`, as a client fault is), and the handler or frame
+  returns there, as at a fault. No client call had a `fails` type, a shake's refusal
+  is silent, and a screen's would fail the whole run; this is the one client fault
+  path, so a switch that didn't happen says why. The alternative: a `fails` type the
+  code handles.
+- **`me.rumble(low:, high:, for:)`** is bound though no host plays one yet: the strengths
+  held to 0..1 and the time to a `u16` of milliseconds, the answer not read. The
+  alternative: leave it unbound until a host rumbles.
+
 ## Time and waiting
 
 - `as: .title` (and `.subtitle`, `.hint`) is the base library's message style of that

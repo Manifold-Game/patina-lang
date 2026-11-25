@@ -197,6 +197,16 @@ pub fn check(
                                     "`{}` is client code's: a cue is the machine's that played it",
                                     m.name
                                 ),
+                                // This machine's input [tier 1].
+                                Some(t)
+                                    if t.starts_with("guest:client.input.")
+                                        || t == "guest:client.rumble" =>
+                                {
+                                    format!(
+                                        "`{}` is client code's: it is the input of the player's own machine",
+                                        m.name
+                                    )
+                                }
                                 Some(t) if t.starts_with("guest:client.") => format!(
                                     "`{}` is client code's: it plays on players' machines",
                                     m.name

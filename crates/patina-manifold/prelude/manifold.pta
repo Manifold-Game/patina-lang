@@ -1181,3 +1181,31 @@ host fn Draw.marker(at: Vec3, colour: Colour = .brass, size: distance = 0.25m, w
 // on from there, at the speed it had unless given another. Server code's, as
 // `follow` is. A follower that walks nothing stays as it is.
 host fn PathFollower.pause() = "guest:path.pause"
+
+// ---- Input contexts and rumble [tier 1] ----------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// An input context, declared in the mod's data by its `id`
+// (`data/declarations/contexts.ron`): `@game:placing`. It is a set of the game's input
+// actions with a cursor of its own; the data says which, and code only switches it
+// [owner, 2026-11-24].
+host type InputContext: asset(input_context)
+
+// Switch this machine's input to one of the mod's own contexts: its actions and its
+// cursor take hold from the next frame. Client code's, on `me.input` (whichever
+// entity's input it is called on, it is this machine's). When the engine refuses it
+// (no mod declares the context, it is another mod's, or it is a base context) the
+// reason goes to this machine's script log with the line, and the handler ends
+// there, as at a fault.
+host fn Input.enter(context: InputContext) = "guest:client.input.enter"
+// Switch it off again: nothing when it isn't on, or is another mod's.
+host fn Input.leave(context: InputContext) = "guest:client.input.leave"
+// Whether a context, any mod's, is on and not suspended under another, as of the
+// engine's last look at the input this frame: an `enter` shows from the next.
+host fn Input.in(context: InputContext) -> bool = "guest:client.input.active"
+
+// Rumble this machine's gamepad: its low- and high-frequency motors at `low` and
+// `high` (each held to 0..1) for `for` (held to 65.535 s; nothing at or under zero).
+// Client code's. No machine rumbles yet: every host the engine has today answers
+// that it can't, so this does nothing anywhere for now.
+host fn Player.rumble(low: float, high: float, for: time) = "guest:client.rumble"

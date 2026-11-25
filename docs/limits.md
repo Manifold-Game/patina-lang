@@ -1224,6 +1224,27 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   there is none, and reading `pointer` ends that entity's run there, as `me` does. An
   engine from before the pointer view was published builds every mod that doesn't read
   `pointer`; one that does is refused at the build (P0990).
+- `me.input.enter(@ctx)`, `me.input.leave(@ctx)` and `me.input.in(@ctx)` are the
+  engine's `input.push-context`, `pop-context` and `context-active` of the context's key
+  (tier 1). A context is an `InputContext` asset: its key must be an `id` of the mod's
+  (or a dependency's) `data/declarations/contexts.ron`, P0601 otherwise. What a context
+  holds (its actions, whether it is exclusive, its cursor) is the data's: code can't
+  make one, set its cursor or replace the game's base context. They act on this
+  machine's input whichever entity's `input` they are called on: write `me.input`.
+  `enter` takes hold from the next frame, so `in` right after it is still false. A
+  refused `enter` (`unknown-context`: no mod declares it; `not-owner`: another mod's;
+  `wrong-band`: a base context) is a problem in this machine's script log with its
+  line, the context's key and the engine's name for the reason, and that handler or
+  frame ends there as at a fault: what it drew is dropped and its vars stay as they
+  were. `leave` of a context that isn't on, or is another mod's, does nothing and says
+  nothing. The engine's input events (a context suspended or resumed, the device
+  changed) aren't heard. Each is P0860 in server code, and an engine without them
+  (`input_contexts`) builds no mod that uses them.
+- `me.rumble(low:, high:, for:)` is the engine's `input.play-haptic` of a `rumble`: each
+  motor's strength held to 0..1, the time held to 65.535 s (a `u16` of milliseconds);
+  none at or under zero. No host plays one yet (the engine answers false everywhere),
+  so it does nothing today; the answer isn't read. The triggers' rumble isn't reached.
+  P0860 in server code.
 - What client code does with what it points at is held by limits that were here before
   it: a request carries no `BlockPos` and no `Vec3` (P0512), so a click sends a block's
   `x`, `y` and `z` as ints or a place's as floats (`spot.x / 1m`), and server code can't

@@ -117,6 +117,27 @@ pub const CAMERA_UP: &str = "patina.client.camera.up";
 pub const CAMERA_FOV: &str = "patina.client.camera.fov";
 /// Every camera function, as each member's.
 pub const CAMERA_FNS: [&str; 4] = [CAMERA_POSITION, CAMERA_FORWARD, CAMERA_UP, CAMERA_FOV];
+/// `me.input.enter(@ctx)`: `input.push-context` of the context's key, given its site
+/// and the run's entity after it, `(key, len, site, subject)` [tier 1].
+pub const INPUT_ENTER: &str = "patina.client.input.enter";
+/// `me.input.leave(@ctx)`: `input.pop-context`, `(key, len)` [tier 1].
+pub const INPUT_LEAVE: &str = "patina.client.input.leave";
+/// `me.input.in(@ctx)`: `input.context-active`, `(key, len) -> bool` [tier 1].
+pub const INPUT_ACTIVE: &str = "patina.client.input.active";
+/// Every input context function.
+pub const INPUT_CONTEXT_FNS: [&str; 3] = [INPUT_ENTER, INPUT_LEAVE, INPUT_ACTIVE];
+/// `me.rumble(low:, high:, for:)`: `input.play-haptic` of a rumble, `(low, high,
+/// seconds)` [tier 1].
+pub const RUMBLE: &str = "patina.client.rumble";
+/// `report_refused(what, len, key, len, how, len, words, len, site, subject)`: the
+/// four texts joined, reported with the call's line and entity
+/// (`diagnostics.report`, as a client fault is): the engine's refusal of a client
+/// call [tier 1].
+pub const REPORT_REFUSED: &str = "patina.client.report_refused";
+/// Client calls that report the engine's refusal ([`REPORT_REFUSED`]), mark the run
+/// faulted and return: the calling client code returns after them, as after a
+/// fault ([`client_faults`]).
+pub const REFUSING_FNS: [&str; 1] = [INPUT_ENTER];
 /// `pointer`'s members: this machine's pointer this tick, from
 /// `manifold:pointer_view` [P6; tier 1]. `free` and `over_view` give a bit; `origin`
 /// and `direction` three `f64`s; `on_ground(height)`, `block` and `face` whether
@@ -2791,6 +2812,8 @@ pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) 
     // So do `camera` and `pointer` before this machine has one.
     names.extend(CAMERA_FNS.map(String::from));
     names.extend(POINTER_FNS.map(String::from));
+    // And a client call the engine refused, which says so [tier 1].
+    names.extend(REFUSING_FNS.map(String::from));
     // And a read of a `sync(owner)` var on a machine that isn't its owner's.
     names.extend(
         m.functions
@@ -3041,4 +3064,290 @@ pub(crate) fn leb_u64(b: &mut FnBuilder, here: patina_ir::Local, v: patina_ir::L
         b.assign(here, Expr::Bin(BinOp::Add, ValTy::I32, l(here), i32c(1)));
         b.emit(Inst::BrIf(l(more), 0));
     });
+}
+
+// ---- Input contexts and rumble [tier 1] ------------------------------------------------
+
+/// [`REPORT_REFUSED`].
+pub(crate) fn report_refused_fn() -> Function {
+    let mut params = vec![ValTy::I32; 9];
+    params.push(ValTy::I64);
+    let mut b = FnBuilder::new(REPORT_REFUSED, params, vec![]);
+    let texts: Vec<(patina_ir::Local, patina_ir::Local)> = (0..4)
+        .map(|k| (b.param(2 * k), b.param(2 * k + 1)))
+        .collect();
+    let total = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    for (_, n) in &texts {
+        b.assign(total, Expr::Bin(BinOp::Add, ValTy::I32, l(total), l(*n)));
+    }
+    let buf = b.call_fn(
+        patina_ir::runtime::ALLOC,
+        vec![l(total), i32c(1)],
+        &[ValTy::I32],
+    )[0];
+    let at = b.set(ValTy::I32, Expr::Op(l(buf)));
+    for (p, n) in &texts {
+        b.emit(Inst::Copy {
+            dst: l(at),
+            src: l(*p),
+            len: l(*n),
+        });
+        b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), l(*n)));
+    }
+    let (site, subject) = (b.param(8), b.param(9));
+    b.call_fn(
+        crate::glue::REPORT,
+        vec![l(buf), l(total), l(site), l(subject)],
+        &[],
+    );
+    b.ret(vec![]);
+    b.finish()
+}
+
+/// Hold `v` to `lo..=hi`.
+pub(crate) fn held_f64(b: &mut FnBuilder, v: Operand, lo: f64, hi: f64) -> patina_ir::Local {
+    let x = b.set(ValTy::F64, Expr::Op(v));
+    let low = b.set(
+        ValTy::I32,
+        Expr::Bin(BinOp::LtS, ValTy::F64, l(x), Operand::F64(lo.to_bits())),
+    );
+    b.if_(l(low), |b| {
+        b.assign(x, Expr::Op(Operand::F64(lo.to_bits())))
+    });
+    let high = b.set(
+        ValTy::I32,
+        Expr::Bin(BinOp::GtS, ValTy::F64, l(x), Operand::F64(hi.to_bits())),
+    );
+    b.if_(l(high), |b| {
+        b.assign(x, Expr::Op(Operand::F64(hi.to_bits())))
+    });
+    x
+}
+
+impl Glue<'_> {
+    /// Whether the engine's `host.json` says it has `feature`.
+    pub(crate) fn has_feature(&self, feature: &str) -> bool {
+        self.bundle
+            .description
+            .features
+            .get(feature)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// After a client call whose answer (`ret`, at `rp`) may be a refusal: on one,
+    /// [`REPORT_REFUSED`] says `what`, the `key` when there is one (its address and
+    /// length), `then`, how the engine refused it (`the engine refused it (<case>)`
+    /// and our words for the case, from `words`; the engine's own words after them
+    /// for a case that carries text), with the call's line and entity (`site`,
+    /// `subject`); the run is marked faulted and the function returns, so the
+    /// calling client code does too [tier 1].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn report_unless_ok(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        ret: &wit_parser::Type,
+        rp: patina_ir::Local,
+        (what, key, then): (&str, Option<(Operand, Operand)>, &str),
+        words: &[(&str, &str)],
+        (site, subject): (Operand, Operand),
+    ) -> Result<(), String> {
+        let st = self.client_state(m);
+        let (po, _, err) = self.types.result_payload(ret)?;
+        let err = err.ok_or("a refusal with no error type")?;
+        let cases = self.types.cases(&err)?;
+        let words_at = po + self.types.variant_payload(&err).unwrap_or(4);
+        let (wp, wl) = Self::text(m, what);
+        let (kp, kl) = key.unwrap_or((i32c(0), i32c(0)));
+        let mut said: Vec<(Operand, Operand, bool)> = Vec::new();
+        for (name, carries) in &cases {
+            let ours = words
+                .iter()
+                .find(|(c, _)| c == name)
+                .map(|(_, w)| format!(": {w}"))
+                .unwrap_or_default();
+            let texted = carries.as_ref().is_some_and(|t| self.types.is_string(t));
+            let sep = if texted { ": " } else { "" };
+            let (p, n) = Self::text(
+                m,
+                &format!("{then}the engine refused it ({name}){ours}{sep}"),
+            );
+            said.push((p, n, texted));
+        }
+        let (dp, dn) = Self::text(m, &format!("{then}the engine refused it"));
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            let case = b.load(MemTy::U8, l(rp), po);
+            let hp = b.set(ValTy::I32, Expr::Op(dp));
+            let hn = b.set(ValTy::I32, Expr::Op(dn));
+            let xp = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            let xn = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            for (i, (p, n, texted)) in said.iter().enumerate() {
+                let is = b.bin32(BinOp::Eq, l(case), i32c(i as i32));
+                b.if_(l(is), |b| {
+                    b.assign(hp, Expr::Op(p.clone()));
+                    b.assign(hn, Expr::Op(n.clone()));
+                    if *texted {
+                        let p = b.load(MemTy::I32, l(rp), words_at);
+                        let n = b.load(MemTy::I32, l(rp), words_at + 4);
+                        b.assign(xp, Expr::Op(l(p)));
+                        b.assign(xn, Expr::Op(l(n)));
+                    }
+                });
+            }
+            b.call_fn(
+                REPORT_REFUSED,
+                vec![wp, wl, kp, kl, l(hp), l(hn), l(xp), l(xn), site, subject],
+                &[],
+            );
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(vec![]);
+        });
+        Ok(())
+    }
+
+    /// An input context function ([`INPUT_CONTEXT_FNS`]): `input.push-context`,
+    /// `pop-context` or `context-active` of the context's key. A refused push is
+    /// reported with its line and ends the run ([`Self::report_unless_ok`]): no mod
+    /// declares the context (`unknown-context`), it is another mod's (`not-owner`) or
+    /// a base context (`wrong-band`). An engine without them (`input_contexts`)
+    /// builds no mod that switches one [tier 1].
+    pub(crate) fn input_context_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        if !self.has_feature("input_contexts") {
+            return Err(
+                "this engine gives client code no input contexts (`input_contexts`): `me.input.enter`, `leave` and `in` aren't built against it"
+                    .into(),
+            );
+        }
+        let member = match name {
+            INPUT_ENTER => "push_context",
+            INPUT_LEAVE => "pop_context",
+            INPUT_ACTIVE => "context_active",
+            other => return Err(format!("`{other}` is no input context function")),
+        };
+        let (iface, func) = self.host_fn("Input", member)?;
+        let (call, sig) = self.import(m, &iface, &func)?;
+        match name {
+            INPUT_ENTER => {
+                let ret = self.types.result_of(&iface, &func)?;
+                let mut b = FnBuilder::new(
+                    name,
+                    vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
+                    vec![],
+                );
+                let (key, len) = (b.param(0), b.param(1));
+                let (site, subject) = (b.param(2), b.param(3));
+                let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                let args = vec![l(key), l(len), l(rp)];
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee: call,
+                    args,
+                    results: vec![],
+                });
+                self.report_unless_ok(
+                    &mut b,
+                    m,
+                    &ret,
+                    rp,
+                    (
+                        "the input context `",
+                        Some((l(key), l(len))),
+                        "` wasn't entered: ",
+                    ),
+                    &[
+                        (
+                            "unknown-context",
+                            "no mod declares it (`data/declarations/contexts.ron`)",
+                        ),
+                        (
+                            "not-owner",
+                            "it is another mod's, and a mod enters only its own",
+                        ),
+                        (
+                            "wrong-band",
+                            "it is a base context, which only the game's data sets",
+                        ),
+                        ("wrong-side", "it was asked on the server"),
+                        (
+                            "outside-system",
+                            "it was asked outside one of the mod's client systems",
+                        ),
+                    ],
+                    (l(site), l(subject)),
+                )?;
+                b.ret(vec![]);
+                Ok(b.finish())
+            }
+            INPUT_LEAVE => {
+                let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32], vec![]);
+                let args = vec![l(b.param(0)), l(b.param(1))];
+                self.checked(&sig, &args, &b)?;
+                b.call(call, args, &[]);
+                b.ret(vec![]);
+                Ok(b.finish())
+            }
+            _ => {
+                let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32], vec![ValTy::I32]);
+                let args = vec![l(b.param(0)), l(b.param(1))];
+                self.checked(&sig, &args, &b)?;
+                let on = b.call(call, args, &[ValTy::I32]);
+                b.ret(vec![l(on[0])]);
+                Ok(b.finish())
+            }
+        }
+    }
+
+    /// [`RUMBLE`]: `input.play-haptic` of a `rumble`, the two motors' strengths held
+    /// to 0..1 and the time to what a `u16` of milliseconds carries (0 to 65.535 s);
+    /// none at or under zero. Its answer (false on every host today: no machine
+    /// rumbles yet) is not read. An engine without it (`rumble`) builds no mod that
+    /// rumbles [tier 1].
+    pub(crate) fn rumble_fn(&self, m: &mut Module) -> Result<Function, String> {
+        if !self.has_feature("rumble") {
+            return Err(
+                "this engine gives client code no rumble (`rumble`): `me.rumble(…)` isn't built against it"
+                    .into(),
+            );
+        }
+        let (iface, func) = self.host_fn("Input", "rumble")?;
+        let (play, sig) = self.import(m, &iface, &func)?;
+        let ty = self.types.param_of(&iface, &func, "effect")?;
+        let flat = self.types.flat(&ty)?;
+        if flat != [ValTy::I32, ValTy::F32, ValTy::F32, ValTy::I32] {
+            return Err(format!(
+                "the engine's haptic effect is {flat:?}, which this compiler does not rumble"
+            ));
+        }
+        let case = self.types.case(&ty, "rumble")? as i32;
+        let mut b = FnBuilder::new(RUMBLE, vec![ValTy::F64; 3], vec![]);
+        let none = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LeS, ValTy::F64, l(b.param(2)), Operand::F64(0)),
+        );
+        b.if_(l(none), |b| b.ret(vec![]));
+        let (low, high, secs) = (b.param(0), b.param(1), b.param(2));
+        let lo = held_f64(&mut b, l(low), 0.0, 1.0);
+        let hi = held_f64(&mut b, l(high), 0.0, 1.0);
+        let ms = b.set(
+            ValTy::F64,
+            Expr::Bin(
+                BinOp::Mul,
+                ValTy::F64,
+                l(secs),
+                Operand::F64(1000f64.to_bits()),
+            ),
+        );
+        let ms = held_f64(&mut b, l(ms), 0.0, 65535.0);
+        let lo32 = b.un(UnOp::F64ToF32, ValTy::F64, l(lo));
+        let hi32 = b.un(UnOp::F64ToF32, ValTy::F64, l(hi));
+        let ms64 = b.un(UnOp::F64ToI64, ValTy::F64, l(ms));
+        let ms32 = b.un(UnOp::Wrap, ValTy::I64, l(ms64));
+        let args = vec![i32c(case), l(lo32), l(hi32), l(ms32)];
+        self.checked(&sig, &args, &b)?;
+        b.call(play, args, &[ValTy::I32]);
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
 }

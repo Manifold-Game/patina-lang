@@ -99,6 +99,14 @@ pub enum ClientMember {
     /// `draw.marker(at:, …)`: three lines through a place, one along each axis
     /// [tier 1].
     Marker,
+    /// `me.input.enter(@ctx)`: `input.push-context` [tier 1].
+    InputEnter,
+    /// `me.input.leave(@ctx)`: `input.pop-context` [tier 1].
+    InputLeave,
+    /// `me.input.in(@ctx)`: `input.context-active` [tier 1].
+    InputActive,
+    /// `me.rumble(low:, high:, for:)`: `input.play-haptic` [tier 1].
+    Rumble,
 }
 
 impl ClientMember {
@@ -131,6 +139,10 @@ impl ClientMember {
             "guest:pointer.face" => Self::PointerFace,
             "guest:draw.box" => Self::Box,
             "guest:draw.marker" => Self::Marker,
+            "guest:client.input.enter" => Self::InputEnter,
+            "guest:client.input.leave" => Self::InputLeave,
+            "guest:client.input.active" => Self::InputActive,
+            "guest:client.rumble" => Self::Rumble,
             _ => return None,
         })
     }

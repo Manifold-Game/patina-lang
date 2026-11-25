@@ -1858,8 +1858,24 @@ impl Backend {
                     m.functions.push(f);
                 }
             }
+            // Input contexts and rumble [tier 1].
+            for name in client::INPUT_CONTEXT_FNS {
+                if any(&m, name) {
+                    let f = glue.input_context_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
+            if any(&m, client::RUMBLE) {
+                let f = glue.rumble_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            // A client call the engine refused is reported with its line.
+            let refusing = client::REFUSING_FNS.iter().any(|f| m.function(f).is_some());
+            if refusing {
+                m.functions.push(client::report_refused_fn());
+            }
             let st = glue.client_state(&mut m);
-            if client::client_faults(&mut m, st, &client_names) {
+            if client::client_faults(&mut m, st, &client_names) || refusing {
                 let f = glue.report_fn(&mut m)?;
                 m.functions.push(f);
                 client::drop_unused_fault(&mut m);

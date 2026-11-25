@@ -319,6 +319,18 @@ machine), `camera` (this machine's view: its `position`, `forward`, `up` and `fo
   handler, a press handler can't draw: it sets a var `on frame` draws.
 - `me.input.held(@a)` and `me.input.value(@a)` read this machine's own input this tick;
   another player's input reads nothing held.
+- `me.input.enter(@game:placing)` switches this machine's input to one of the mod's
+  input contexts, a set of its actions with a cursor of its own that its
+  `data/declarations/contexts.ron` declares (the key is checked against it, as an
+  action's is). Its actions and cursor take hold from the next frame.
+  `me.input.leave(@game:placing)` switches it off (nothing when it isn't on), and
+  `me.input.in(@game:placing)` is whether it is on and not suspended under another. The
+  data says what a context holds; code only switches it. When the engine refuses an
+  `enter` (no mod declares the context, it is another mod's, or it is a base context),
+  the reason is a problem in this machine's script log with the line, and the handler
+  ends there, as at a fault.
+- `me.rumble(low:, high:, for:)` rumbles this machine's gamepad (each motor 0 to 1): no
+  machine rumbles yet, so it does nothing for now.
 - A HUD layer or a screen on this machine binds its vars as it binds synced ones:
   `Bind("me/game:scope.zooms")`.
 - `pointer` is where this machine points this tick. `pointer.free` is whether the cursor
@@ -345,8 +357,9 @@ machine), `camera` (this machine's view: its `position`, `forward`, `up` and `fo
   (P0854), and its help names the first such thing. A needed component's functions
   are the server's, whatever they do. (This is narrower than the "computes only" of a
   brain's score, which may read the world.)
-- Each of these in server code is an error: drawing, this machine's effects and stopping
-  a cue P0860, `me`, `camera` and `pointer` P0859.
+- Each of these in server code is an error: drawing, this machine's effects, stopping
+  a cue, switching an input context and a rumble P0860, `me`, `camera` and `pointer`
+  P0859.
 
 ```patina
 component Wallet {

@@ -131,6 +131,11 @@ pub struct Names {
     /// socket [P6; rung 14].
     pub draw_points: Vec<(patina_host::BindingId, Vec<usize>)>,
     pub socket: Option<patina_host::BindingId>,
+    /// Client code's calls whose refusal by the engine ends the run with the
+    /// engine's reason in the script log, as a fault does: each is handed, after its
+    /// arguments, its site and the run's entity, for the problem's line and subject
+    /// ([`reports_refusal`]) [tier 1].
+    pub sited: Vec<patina_host::BindingId>,
     /// A handle's `drag` and the place of its `sets:` among its arguments: the
     /// setting it ties is passed as its index, not its value [E5; rung 18].
     pub drag: Option<(patina_host::BindingId, usize)>,
@@ -309,6 +314,11 @@ impl Names {
                 .all_members()
                 .find(|m| m.target.as_deref() == Some("guest:socket"))
                 .map(|m| m.id),
+            sited: prelude
+                .all_members()
+                .filter(|m| m.target.as_deref().is_some_and(reports_refusal))
+                .map(|m| m.id)
+                .collect(),
             drag: prelude
                 .all_members()
                 .find(|m| m.target.as_deref() == Some(patina_sema::editor::DRAG))
@@ -1046,6 +1056,19 @@ struct Res {
 
 const CTX: Local = Local(0);
 const SELF_HANDLE: Local = Local(1);
+/// Whether a client call's refusal by the engine is reported with its line, so it
+/// is handed its site and the run's entity ([`Names::sited`]): switching an input
+/// context and moving the camera [tier 1].
+pub fn reports_refusal(target: &str) -> bool {
+    matches!(
+        target,
+        "guest:client.input.enter"
+            | "guest:camera.set_mode"
+            | "guest:camera.move_to"
+            | "guest:camera.set_fly_speed"
+    )
+}
+
 const SELF_ID: Local = Local(2);
 
 impl Lw<'_> {
@@ -6188,6 +6211,13 @@ impl Lw<'_> {
                 continue;
             }
             flat_args.extend(self.expr(a));
+        }
+        // A client call the engine may refuse says so with its line [tier 1].
+        if self.names.sited.contains(binding) {
+            let pos = self.pos(e.range);
+            self.sites.push(pos);
+            flat_args.push(Operand::I32(self.sites.len() as i32 - 1));
+            flat_args.push(Operand::Local(SELF_ID));
         }
         // A host function that can fail gives its status first [A1].
         let results: Vec<Local> = flat_result(e.ty, fails)

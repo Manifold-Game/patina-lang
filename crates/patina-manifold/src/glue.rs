@@ -1671,6 +1671,23 @@ impl<'a> Glue<'a> {
                                     out.push(call(name, args, results));
                                 }
                                 C::Shake => out.push(call(crate::client::SHAKE, args, results)),
+                                // The context's key, after the input's entity; a push
+                                // is handed its site and the run's entity too
+                                // [tier 1].
+                                C::InputEnter | C::InputLeave | C::InputActive => {
+                                    let (name, n) = match member {
+                                        C::InputEnter => (crate::client::INPUT_ENTER, 4),
+                                        C::InputLeave => (crate::client::INPUT_LEAVE, 2),
+                                        _ => (crate::client::INPUT_ACTIVE, 2),
+                                    };
+                                    let a = args[args.len() - n..].to_vec();
+                                    out.push(call(name, a, results));
+                                }
+                                // The strengths and the time, after the player.
+                                C::Rumble => {
+                                    let a = args[args.len() - 3..].to_vec();
+                                    out.push(call(crate::client::RUMBLE, a, results));
+                                }
                                 C::Particles => {
                                     out.push(call(crate::client::PARTICLES, args, results))
                                 }
