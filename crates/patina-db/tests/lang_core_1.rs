@@ -474,3 +474,56 @@ component Uses {
         .collect();
     assert!(errors.is_empty(), "{errors:#?}");
 }
+
+// ---- any optional compared with `none` --------------------------------------------
+
+/// `x == none` and `x != none` ask only whether a value is there, so they need no
+/// `==` of the type inside: a `Path?`, a `BlockPos?` and a struct's optional as
+/// well as an `int?`, a `Vec3?` and an `Entity?`. Each comparison adds its own digit
+/// to `out`, so a wrong one shows where.
+const NONES: &str = "struct Span {
+    low: int
+    high: int
+}
+
+component Nones {
+    var out = 0
+    var road: Path? = none
+
+    fn pos(p: BlockPos?) -> int {
+        if p == none { return 1 }
+        return 0
+    }
+
+    fn pos_there(p: BlockPos?) -> int {
+        if p != none { return 1 }
+        return 0
+    }
+
+    on use(other) {
+        var digits = 0
+        let span: Span? = Span(low: 1, high: 2)
+        let gone: Span? = none
+        let n: int? = 3
+        let v: Vec3? = none
+        let e: Entity? = other
+        if road == none { digits += 1 }
+        if road != none { digits += 10 }
+        digits += 100 * pos(none) + 1000 * pos_there(none)
+        if span != none { digits += 10000 }
+        if span == none { digits += 100000 }
+        if gone == none { digits += 1000000 }
+        if none != gone { digits += 10000000 }
+        if n != none && v == none && e != none { digits += 100000000 }
+        out = digits
+    }
+}
+";
+
+#[test]
+fn any_optional_compares_with_none() {
+    let Some(_) = backend() else { return };
+    // `out`, then `road`: none, the engine's `Option` without a value.
+    let part = |n: i64| [seen(n), vec![0]].concat();
+    assert_eq!(used(NONES, "Nones", "nones", part(0)), part(101010101));
+}

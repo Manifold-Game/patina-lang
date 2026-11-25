@@ -13332,7 +13332,9 @@ impl Cx<'_> {
             )
     }
 
-    /// `a == b`, `a != b`.
+    /// `a == b`, `a != b`. A value that may be `none` compared with `none` asks only
+    /// whether it is there, so the type inside needs no `==` of its own
+    /// (`road == none` of a `Path?`).
     fn equality(
         &mut self,
         op: BinOp,
@@ -13362,7 +13364,9 @@ impl Cx<'_> {
                 )
                 .label(op_range, "the comparison")
             }));
-        } else if !self.equatable(a.ty) || !self.equatable(b.ty) {
+        } else if !(is_none_check(&a, &b) || is_none_check(&b, &a))
+            && (!self.equatable(a.ty) || !self.equatable(b.ty))
+        {
             let odd = if self.equatable(a.ty) { b.ty } else { a.ty };
             let what = odd.name(&self.cx);
             self.report(diag(|| {
@@ -15405,3 +15409,9 @@ fn label_key(checked: &mut [Expr]) {
 /// Freezable = x`): the entity's local, its type, the hidden local holding the thing on
 /// it that offers the trait, and the trait [X3; trait-remainders].
 type TraitBound = (LocalId, Ty, LocalId, u16);
+
+/// `x == none`'s two sides, `none` written first here: whether a value that may be
+/// `none` is there.
+fn is_none_check(none: &Expr, x: &Expr) -> bool {
+    matches!(none.kind, ExprKind::None) && matches!(x.ty, Ty::Opt(_))
+}

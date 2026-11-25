@@ -283,6 +283,59 @@ fn the_frame_reads_the_pointer_as_the_engine_writes_it() {
     assert_eq!(ground(&up, 64.0), None);
 }
 
+/// Client code asks whether there is a block or a face under the pointer with
+/// `!= none` and `== none` (limits had them as P0903, written with `if let`): a
+/// `BlockPos?` and a `Vec3?` asked only whether they are there.
+const THERE: &str = "component Hook {
+    sync var at: Vec3? = none
+}
+
+client component Point {
+    needs hook: Hook
+
+    on frame {
+        if pointer.block != none {
+            draw.line(from: pointer.origin, to: pointer.origin)
+        }
+        if pointer.block == none {
+            draw.line(from: pointer.direction, to: pointer.direction)
+        }
+        if none == pointer.face {
+            draw.line(from: pointer.direction, to: pointer.origin)
+        }
+    }
+}
+";
+
+#[test]
+fn client_code_compares_the_block_and_the_face_with_none() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("point.pta", THERE)]));
+    let decls = declared(&backend, &linked);
+    let id = pointer_id(&backend);
+    let nothing = Pointer { hit: None, ..DOWN };
+    for (what, p) in [("a block", DOWN), ("nothing", nothing)] {
+        let mut h = Scripted::new();
+        fresh(&mut h, &decls, 4, true);
+        let drawn = client(&mut h, vec![(id, shown(Some(view(&backend, &p))))]);
+        let mut run = Run::new(&linked, h);
+        start(&mut run);
+        system(&mut run, 0);
+        let o = p.origin.map(f64::from);
+        let d = p.dir.map(f64::from);
+        let shapes = if p.hit.is_some() {
+            vec![line(&backend, o, o)]
+        } else {
+            vec![line(&backend, d, d), line(&backend, d, o)]
+        };
+        let mut want = vec![shapes.len() as u8];
+        for sh in &shapes {
+            want.extend(sh);
+        }
+        assert_eq!(*drawn.borrow(), [want], "{what}");
+    }
+}
+
 // ---- Each member's function, asked directly -------------------------------------------
 
 /// The POINT mod started on a client whose pointer is `now`.

@@ -1190,8 +1190,7 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - What client code does with what it points at is held by limits that were here before
   it: a request carries no `BlockPos` and no `Vec3` (P0512), so a click sends a block's
   `x`, `y` and `z` as ints or a place's as floats (`spot.x / 1m`), and server code can't
-  make a `BlockPos` of three ints yet; `pointer.block != none` and `pointer.face != none`
-  aren't compared (P0903: write `if let`); a var keeps no `BlockPos?` (P0407).
+  make a `BlockPos` of three ints yet; a var keeps no `BlockPos?` (P0407).
 
 ## In the browser (rung 15)
 
