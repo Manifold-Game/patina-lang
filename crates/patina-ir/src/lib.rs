@@ -111,6 +111,8 @@ pub enum UnOp {
     ExtendS,
     /// `-x` of an `f64`.
     FNeg,
+    /// `|x|` of an `f64`.
+    FAbs,
     /// An `f64` rounded down, to an `f64`.
     FFloor,
     /// An `f64` rounded up, to an `f64`.

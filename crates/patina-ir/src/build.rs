@@ -82,6 +82,7 @@ impl FnBuilder {
             UnOp::F64ToF32 => ValTy::F32,
             UnOp::ExtendU | UnOp::ExtendS | UnOp::F64ToI64 | UnOp::F64Bits => ValTy::I64,
             UnOp::FNeg
+            | UnOp::FAbs
             | UnOp::FFloor
             | UnOp::FCeil
             | UnOp::FSqrt

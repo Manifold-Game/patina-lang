@@ -1125,7 +1125,9 @@ impl Glue<'_> {
 
     /// Where the next `shapes` shapes of `points` line points go, or 0 when they
     /// would pass the frame's most shapes or most points: the buffer is taken on the
-    /// frame's first shape, with room for the most.
+    /// frame's first shape, with room for the most. When there is room the shapes
+    /// and their points are counted at once: the caller writes them and adds their
+    /// bytes ([`Self::shape_in`]).
     fn shape_at(
         &self,
         b: &mut FnBuilder,
@@ -1143,6 +1145,9 @@ impl Glue<'_> {
         let fits = b.bin32(BinOp::LeS, l(drawn), i32c(MOST_POINTS));
         let room = b.bin32(BinOp::And, l(room), l(fits));
         b.if_(l(room), |b| {
+            // Counted in here, so each encoder adds only its bytes after.
+            b.emit(Inst::SetGlobal(st.count, l(count)));
+            b.emit(Inst::SetGlobal(st.points, l(drawn)));
             let buf = b.set(ValTy::I32, g(st.buf));
             let none = b.un(UnOp::Eqz, ValTy::I32, l(buf));
             b.if_(l(none), |b| {
@@ -1162,18 +1167,12 @@ impl Glue<'_> {
         at
     }
 
-    /// The `shapes` shapes of `size` bytes and `points` line points at the buffer's
-    /// end are in.
-    fn shape_in(b: &mut FnBuilder, st: ClientState, size: i32, shapes: i32, points: i32) {
+    /// The `size` bytes of the shapes at the buffer's end are in (they were counted
+    /// by [`Self::shape_at`]).
+    fn shape_in(b: &mut FnBuilder, st: ClientState, size: i32) {
         let len = b.set(ValTy::I32, g(st.len));
         let len = b.bin32(BinOp::Add, l(len), i32c(size));
         b.emit(Inst::SetGlobal(st.len, l(len)));
-        let count = b.set(ValTy::I32, g(st.count));
-        let count = b.bin32(BinOp::Add, l(count), i32c(shapes));
-        b.emit(Inst::SetGlobal(st.count, l(count)));
-        let drawn = b.set(ValTy::I32, g(st.points));
-        let drawn = b.bin32(BinOp::Add, l(drawn), i32c(points));
-        b.emit(Inst::SetGlobal(st.points, l(drawn)));
     }
 
     /// A ring the engine would refuse, and with it the whole frame, mended or left
@@ -1185,16 +1184,12 @@ impl Glue<'_> {
         normal: &[patina_ir::Local],
         radius: patina_ir::Local,
     ) -> (patina_ir::Local, patina_ir::Local) {
-        let r = b.set(ValTy::F64, Expr::Op(l(radius)));
-        let neg = b.set(
-            ValTy::I32,
-            Expr::Bin(BinOp::LtS, ValTy::F64, l(r), Operand::F64(0f64.to_bits())),
+        let r = b.set(ValTy::F64, Expr::Un(UnOp::FAbs, ValTy::F64, l(radius)));
+        let sq = b.set(
+            ValTy::F64,
+            Expr::Bin(BinOp::Mul, ValTy::F64, l(normal[0]), l(normal[0])),
         );
-        b.if_(l(neg), |b| {
-            b.assign(r, Expr::Un(UnOp::FNeg, ValTy::F64, l(r)))
-        });
-        let sq = b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits())));
-        for n in normal {
+        for n in &normal[1..] {
             let nn = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(*n), l(*n)));
             b.assign(sq, Expr::Bin(BinOp::Add, ValTy::F64, l(sq), l(nn)));
         }
@@ -1210,18 +1205,23 @@ impl Glue<'_> {
         (r, some)
     }
 
-    /// Whether every one of `vals` is finite.
+    /// Whether every one of `vals` is finite, with one compare for them all: `v - v`
+    /// is 0 for a finite value and NaN for any other, and `(0 + v) - v` is the same,
+    /// while NaN stays NaN; so the chain `((v0 - v0) + v1) - v1 …` equals itself only
+    /// when every one is finite. Each step reads the one before off the stack.
     fn finite(b: &mut FnBuilder, vals: &[patina_ir::Local]) -> patina_ir::Local {
-        let all = b.set(ValTy::I32, Expr::Op(i32c(1)));
-        for v in vals {
-            let d = b.set(ValTy::F64, Expr::Bin(BinOp::Sub, ValTy::F64, l(*v), l(*v)));
-            let ok = b.set(
-                ValTy::I32,
-                Expr::Bin(BinOp::Eq, ValTy::F64, l(d), Operand::F64(0f64.to_bits())),
-            );
-            b.assign(all, Expr::Bin(BinOp::And, ValTy::I32, l(all), l(ok)));
+        let Some((first, rest)) = vals.split_first() else {
+            return b.set(ValTy::I32, Expr::Op(i32c(1)));
+        };
+        let mut acc = b.set(
+            ValTy::F64,
+            Expr::Bin(BinOp::Sub, ValTy::F64, l(*first), l(*first)),
+        );
+        for v in rest {
+            let up = b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(acc), l(*v)));
+            acc = b.set(ValTy::F64, Expr::Bin(BinOp::Sub, ValTy::F64, l(up), l(*v)));
         }
-        all
+        b.set(ValTy::I32, Expr::Bin(BinOp::Eq, ValTy::F64, l(acc), l(acc)))
     }
 
     fn point(b: &mut FnBuilder, at: patina_ir::Local, off: u32, tag: u8, xyz: &[patina_ir::Local]) {
@@ -1252,7 +1252,7 @@ impl Glue<'_> {
                 Self::f32_at(b, at, 51, l(v[6]));
                 b.store(MemTy::U8, l(at), 55, i32c(ROPE_SEGMENTS));
                 Self::const_bytes(b, at, 56, &sh.style);
-                Self::shape_in(b, st, size, 1, ROPE_POINTS);
+                Self::shape_in(b, st, size);
             });
         });
         b.ret(vec![]);
@@ -1273,7 +1273,7 @@ impl Glue<'_> {
                 Self::point(b, at, 1, sh.at, &v[0..3]);
                 Self::point(b, at, 26, sh.at, &v[3..6]);
                 Self::const_bytes(b, at, 51, &sh.style);
-                Self::shape_in(b, st, size, 1, LINE_POINTS);
+                Self::shape_in(b, st, size);
             });
         });
         b.ret(vec![]);
@@ -1302,7 +1302,7 @@ impl Glue<'_> {
                 Self::f32_at(b, at, 38, l(v[6]));
                 b.store(MemTy::U8, l(at), 42, i32c(RING_SEGMENTS));
                 Self::const_bytes(b, at, 43, &sh.style);
-                Self::shape_in(b, st, size, 1, RING_POINTS);
+                Self::shape_in(b, st, size);
             });
         });
         b.ret(vec![]);
@@ -1336,18 +1336,7 @@ impl Glue<'_> {
                     Operand::F64(0.5f64.to_bits()),
                 ),
             );
-            let neg = b.set(
-                ValTy::I32,
-                Expr::Bin(
-                    BinOp::LtS,
-                    ValTy::F64,
-                    l(half),
-                    Operand::F64(0f64.to_bits()),
-                ),
-            );
-            b.if_(l(neg), |b| {
-                b.assign(half, Expr::Un(UnOp::FNeg, ValTy::F64, l(half)))
-            });
+            let half = b.set(ValTy::F64, Expr::Un(UnOp::FAbs, ValTy::F64, l(half)));
             lo.push(b.set(
                 ValTy::F64,
                 Expr::Bin(BinOp::Sub, ValTy::F64, l(v[k]), l(half)),
@@ -1376,7 +1365,7 @@ impl Glue<'_> {
                 }
                 Self::const_bytes(b, at, 49, &turn);
                 Self::style_from(b, at, BOX_BYTES as u32, sh, &v[6..]);
-                Self::shape_in(b, st, BOX_BYTES + sh.style.len() as i32, 1, BOX_POINTS);
+                Self::shape_in(b, st, BOX_BYTES + sh.style.len() as i32);
             });
         });
         b.ret(vec![]);
@@ -1407,18 +1396,7 @@ impl Glue<'_> {
                 Operand::F64(0.5f64.to_bits()),
             ),
         );
-        let neg = b.set(
-            ValTy::I32,
-            Expr::Bin(
-                BinOp::LtS,
-                ValTy::F64,
-                l(half),
-                Operand::F64(0f64.to_bits()),
-            ),
-        );
-        b.if_(l(neg), |b| {
-            b.assign(half, Expr::Un(UnOp::FNeg, ValTy::F64, l(half)))
-        });
+        let half = b.set(ValTy::F64, Expr::Un(UnOp::FAbs, ValTy::F64, l(half)));
         let mut ends = Vec::new();
         for k in 0..3 {
             let lo = b.set(
@@ -1451,7 +1429,7 @@ impl Glue<'_> {
                     Self::point(b, at, off + 26, sh.at, &to);
                     Self::style_from(b, at, off + LINE_BYTES as u32, sh, &style);
                 }
-                Self::shape_in(b, st, 3 * size, 3, 3 * LINE_POINTS);
+                Self::shape_in(b, st, 3 * size);
             });
         });
         b.ret(vec![]);
@@ -1595,13 +1573,22 @@ impl Glue<'_> {
         1 + ends + tail + style
     }
 
-    /// Store `bytes` at `base + off`: eight at a time, then one at a time.
+    /// Store `bytes` at `base + off`: eight at a time, the rest as one more eight
+    /// over the end of those (or one at a time when there are fewer than eight).
     fn const_bytes(b: &mut FnBuilder, base: patina_ir::Local, off: u32, bytes: &[u8]) {
         let mut k = 0;
+        let word =
+            |at: usize| i64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes"));
         while k + 8 <= bytes.len() {
-            let v = i64::from_le_bytes(bytes[k..k + 8].try_into().expect("eight bytes"));
-            b.store(MemTy::I64, l(base), off + k as u32, Operand::I64(v));
+            b.store(MemTy::I64, l(base), off + k as u32, Operand::I64(word(k)));
             k += 8;
+        }
+        // The last few bytes as one more eight, over some already written (with
+        // the same values): one store, not one a byte.
+        if k < bytes.len() && bytes.len() >= 8 {
+            let at = bytes.len() - 8;
+            b.store(MemTy::I64, l(base), off + at as u32, Operand::I64(word(at)));
+            return;
         }
         while k < bytes.len() {
             b.store(
@@ -1684,40 +1671,47 @@ impl Glue<'_> {
         b.if_(l(ok), |b| {
             let at = self.shape_at(b, st, most, 1, pts);
             b.if_(l(at), |b| {
-                let here = b.set(ValTy::I32, Expr::Op(l(at)));
-                let mut off: u32 = 0;
-                b.store(MemTy::U8, l(here), off, i32c(i32::from(kind)));
-                off += 1;
+                // Where the shape is written up to, past each socket's entity.
+                let here = at;
+                let mut off: u32 = 1;
+                // A first end at a socket: the kind and the socket's tag in one store,
+                // whose two bytes after are the entity's and its tail's, written next.
+                let mut tagged = combo.starts_with('s');
+                if tagged {
+                    let two = i32::from(kind) | i32::from(sh.socket) << 8;
+                    b.store(MemTy::I32, l(here), 0, i32c(two));
+                } else {
+                    b.store(MemTy::U8, l(here), 0, i32c(i32::from(kind)));
+                }
                 let mut k = 0;
                 let mut sockets = names.iter();
                 for c in combo.chars() {
                     if c == 's' {
                         let entity = vals[k];
                         k += 1;
-                        b.store(MemTy::U8, l(here), off, i32c(i32::from(sh.socket)));
+                        if !std::mem::take(&mut tagged) {
+                            b.store(MemTy::U8, l(here), off, i32c(i32::from(sh.socket)));
+                        }
                         off += 1;
-                        // The entity, a LEB128 `u64`; the places count from its end.
-                        b.assign(
-                            here,
-                            Expr::Bin(BinOp::Add, ValTy::I32, l(here), i32c(off as i32)),
-                        );
-                        off = 0;
-                        let v = b.set(ValTy::I64, Expr::Op(l(entity)));
+                        // The entity, a LEB128 `u64`, at `here + off`; `here` moves past
+                        // each byte, so what follows counts from its end. Each byte is
+                        // the value's low byte with the top bit set when more follow (a
+                        // byte store keeps only the low eight bits), and the entity's
+                        // own parameter is shifted down as it goes.
                         b.loop_(|b| {
-                            let low = b.set(
-                                ValTy::I64,
-                                Expr::Bin(BinOp::And, ValTy::I64, l(v), Operand::I64(0x7f)),
-                            );
-                            b.assign(v, Expr::Bin(BinOp::ShrU, ValTy::I64, l(v), Operand::I64(7)));
                             let more = b.set(
                                 ValTy::I32,
-                                Expr::Bin(BinOp::Ne, ValTy::I64, l(v), Operand::I64(0)),
+                                Expr::Bin(BinOp::GeU, ValTy::I64, l(entity), Operand::I64(0x80)),
                             );
-                            let low = b.un(UnOp::Wrap, ValTy::I64, l(low));
+                            let low = b.un(UnOp::Wrap, ValTy::I64, l(entity));
                             let flag = b.bin32(BinOp::Shl, l(more), i32c(7));
                             let byte = b.bin32(BinOp::Or, l(low), l(flag));
-                            b.store(MemTy::U8, l(here), 0, l(byte));
+                            b.store(MemTy::U8, l(here), off, l(byte));
                             b.assign(here, Expr::Bin(BinOp::Add, ValTy::I32, l(here), i32c(1)));
+                            b.assign(
+                                entity,
+                                Expr::Bin(BinOp::ShrU, ValTy::I64, l(entity), Operand::I64(7)),
+                            );
                             b.emit(Inst::BrIf(l(more), 0));
                         });
                         let rest = Self::socket_tail(sockets.next().map_or("", String::as_str));
@@ -1753,17 +1747,10 @@ impl Glue<'_> {
                     Self::const_bytes(b, here, off, &sh.style);
                 }
                 off += sh.style.len() as u32;
-                let end = b.bin32(BinOp::Add, l(here), i32c(off as i32));
-                let size = b.bin32(BinOp::Sub, l(end), l(at));
-                let len = b.set(ValTy::I32, g(st.len));
-                let len = b.bin32(BinOp::Add, l(len), l(size));
+                // The buffer's bytes now end at `here + off`, two past its count.
+                let end = b.bin32(BinOp::Add, l(here), i32c(off as i32 - 2));
+                let len = b.bin32(BinOp::Sub, l(end), Operand::Global(st.buf));
                 b.emit(Inst::SetGlobal(st.len, l(len)));
-                let count = b.set(ValTy::I32, g(st.count));
-                let count = b.bin32(BinOp::Add, l(count), i32c(1));
-                b.emit(Inst::SetGlobal(st.count, l(count)));
-                let points = b.set(ValTy::I32, g(st.points));
-                let points = b.bin32(BinOp::Add, l(points), i32c(pts));
-                b.emit(Inst::SetGlobal(st.points, l(points)));
             });
         });
         b.ret(vec![]);
@@ -2052,9 +2039,6 @@ impl Glue<'_> {
                 let total = b.set(ValTy::I32, g(st.len));
                 let total = b.bin32(BinOp::Add, l(total), l(size));
                 b.emit(Inst::SetGlobal(st.len, l(total)));
-                let count = b.set(ValTy::I32, g(st.count));
-                let count = b.bin32(BinOp::Add, l(count), i32c(1));
-                b.emit(Inst::SetGlobal(st.count, l(count)));
                 let n = b.bin32(BinOp::Add, Operand::Global(labels), i32c(1));
                 b.emit(Inst::SetGlobal(labels, l(n)));
             });
