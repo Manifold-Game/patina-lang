@@ -1,0 +1,15 @@
+# Unit tests live under tests/src, not in src (see the README). This reads source text
+# only; nothing is built.
+name: unit-test-layout
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/split_tests.py --check .
