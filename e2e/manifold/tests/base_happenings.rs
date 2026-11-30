@@ -241,8 +241,7 @@ component Visitor {
                 if place {
                     edit::set_block(world, run, space, pos, id).expect("ada places it");
                 } else {
-                    edit::break_block(world, run, space, pos, edit::Drops::No)
-                        .expect("ada breaks it");
+                    edit::break_block(world, run, space, pos).expect("ada breaks it");
                 }
                 edit::commit_run(world, run);
             })
