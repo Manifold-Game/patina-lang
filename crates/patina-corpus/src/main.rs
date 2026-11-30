@@ -46,10 +46,7 @@ fn climb(root: &Path, files: &[PathBuf], check: bool, no_engine: bool) -> i32 {
     let backend = if no_engine {
         None
     } else {
-        if !engine
-            .join("crates/manifold-wasm-abi/wit/host.json")
-            .exists()
-        {
+        if !engine.join("crates/manifold-wit/wit/host.json").exists() {
             eprintln!(
                 "ladder: no engine at {}: rungs 2 to 4 need its host bundle. Set \
                  PATINA_MANIFOLD_ENGINE to a Manifold checkout (or link one at engine/), or \

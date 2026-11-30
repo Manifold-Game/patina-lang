@@ -12,7 +12,7 @@ fn engine() -> Option<PathBuf> {
     let path = std::env::var_os("PATINA_MANIFOLD_ENGINE")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../engine"));
-    if path.join("crates/manifold-wasm-abi/wit/host.json").exists() {
+    if path.join("crates/manifold-wit/wit/host.json").exists() {
         return Some(path);
     }
     if std::env::var_os("PATINA_SKIP_ENGINE_TESTS").is_some_and(|v| v == "1") {

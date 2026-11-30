@@ -28,7 +28,7 @@ $root = (Resolve-Path (Join-Path $here '..\..')).Path
 if ($Engine -eq '') { $Engine = Join-Path $root 'engine' }
 $Engine = (Get-Item $Engine).FullName
 if ((Get-Item $Engine).LinkType -eq 'Junction') { $Engine = (Get-Item $Engine).Target | Select-Object -First 1 }
-if (-not (Test-Path (Join-Path $Engine 'crates\manifold-wasm-abi\wit\host.json'))) { Write-Error "build.ps1: no engine checkout at $Engine"; exit 2 }
+if (-not (Test-Path (Join-Path $Engine 'crates\manifold-wit\wit\host.json'))) { Write-Error "build.ps1: no engine checkout at $Engine"; exit 2 }
 if ($Out -eq '') { $Out = Join-Path $root 'target\release-archives' }
 
 # The commits: given (PATINA_BUILD_COMMIT, PATINA_ENGINE_COMMIT), else asked of git.
@@ -44,7 +44,7 @@ if ([string]::IsNullOrEmpty($engineCommit)) {
 }
 if ([string]::IsNullOrEmpty($Version)) { $Version = "0.0.0-local." + ($commit -replace '-dirty$', '') }
 $target = ((rustc -vV | Select-String '^host: ') -replace '^host: ', '').Trim()
-$contract = (Get-Content (Join-Path $Engine 'crates\manifold-wasm-abi\wit\CONTRACT_VERSION') -TotalCount 1).Trim()
+$contract = (Get-Content (Join-Path $Engine 'crates\manifold-wit\wit\CONTRACT_VERSION') -TotalCount 1).Trim()
 $track = ($contract.Split('.')[0..1]) -join '.'
 $name = "patina-$Version-$target"
 Write-Host "build.ps1: $name (SDK $track, contract $contract, engine $engineCommit)"
@@ -66,10 +66,10 @@ $env:CARGO_TARGET_DIR = $saved
 $stage = Join-Path $Out "stage\$name"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 $sdk = Join-Path $stage "sdk\$track"
-New-Item -ItemType Directory -Force (Join-Path $stage 'bin'), (Join-Path $sdk 'crates\manifold-wasm-abi'), (Join-Path $sdk 'crates\manifold-contract'), (Join-Path $sdk 'docs\engine-content') | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $stage 'bin'), (Join-Path $sdk 'crates\manifold-wit'), (Join-Path $sdk 'crates\manifold-contract'), (Join-Path $sdk 'docs\engine-content') | Out-Null
 Copy-Item (Join-Path $patinaTarget 'dist\patina.exe') (Join-Path $stage 'bin\patina.exe')
 Copy-Item (Join-Path $engineTarget 'release\cargo-mod.exe') (Join-Path $stage 'bin\cargo-mod.exe')
-Copy-Item -Recurse (Join-Path $Engine 'crates\manifold-wasm-abi\wit') (Join-Path $sdk 'crates\manifold-wasm-abi\wit')
+Copy-Item -Recurse (Join-Path $Engine 'crates\manifold-wit\wit') (Join-Path $sdk 'crates\manifold-wit\wit')
 Copy-Item (Join-Path $Engine 'crates\manifold-contract\signatures.txt') (Join-Path $sdk 'crates\manifold-contract\')
 Copy-Item (Join-Path $Engine 'docs\engine-content\*.ron') (Join-Path $sdk 'docs\engine-content\')
 $utf8 = New-Object System.Text.UTF8Encoding $false

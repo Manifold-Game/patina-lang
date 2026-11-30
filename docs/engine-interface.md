@@ -6,7 +6,7 @@ engine offers a mod more than it names. This page accounts for the rest, so that
 Patina can't reach is written down and not merely absent.
 
 Every function of every interface under the engine's
-`crates/manifold-wasm-abi/wit/` is in exactly one place:
+`crates/manifold-wit/wit/` is in exactly one place:
 
 - **on the script list**: a `host.json` member names it, and host-api.md says whether
   Patina reaches that member;

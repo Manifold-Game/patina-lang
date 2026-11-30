@@ -1,7 +1,7 @@
 # Host API: what Patina gets from Manifold
 
 Manifold now describes its host surface in one generated file, **`host.json`**
-(`crates/manifold-wasm-abi/wit/host.json` in the engine repository, written by
+(`crates/manifold-wit/wit/host.json` in the engine repository, written by
 `cargo run -p contract-describe` beside `contract.json`, golden-checked, and embedded in
 the SDK, where `cargo mod host-description` prints it). It is the authority for every
 host name a script uses: the built-in kinds and their members, events with their channel,

@@ -6,7 +6,7 @@
 //                                                     host description and lists the
 //                                                     ones it doesn't describe
 //
-// Manifold's host description is `crates/manifold-wasm-abi/wit/host.json` in the engine
+// Manifold's host description is `crates/manifold-wit/wit/host.json` in the engine
 // repository (`cargo mod host-description` prints the one an engine build was made with).
 // The check matches Patina's spelling to the host's loosely: a member by its kind and
 // name, a free function by name on any kind, an event by name (`entity.motion.ended` as

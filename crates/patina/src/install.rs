@@ -7,7 +7,7 @@
 //! ```text
 //! bin/patina(.exe)
 //! bin/cargo-mod(.exe)                               the engine's packer for the SDK
-//! sdk/<track>/crates/manifold-wasm-abi/wit/…        host.json, contract.json, ORDER, the packages
+//! sdk/<track>/crates/manifold-wit/wit/…        host.json, contract.json, ORDER, the packages
 //! sdk/<track>/crates/manifold-contract/signatures.txt
 //! sdk/<track>/docs/engine-content/*.ron
 //! sdk/<track>/SDK.toml                              the engine commit and contract it came from
@@ -54,7 +54,7 @@ pub fn root_of(exe: &Path) -> Option<PathBuf> {
 
 /// Whether `dir` holds a host bundle in an engine checkout's layout.
 pub fn is_bundle(dir: &Path) -> bool {
-    dir.join("crates/manifold-wasm-abi/wit/host.json").is_file()
+    dir.join("crates/manifold-wit/wit/host.json").is_file()
         && dir
             .join("crates/manifold-contract/signatures.txt")
             .is_file()

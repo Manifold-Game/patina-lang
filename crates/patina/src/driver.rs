@@ -326,7 +326,7 @@ impl EngineCheckout {
 impl Host for EngineCheckout {
     fn stamp(&self) -> u64 {
         let mut h = DefaultHasher::new();
-        Self::stamp_into(&self.0.join("crates/manifold-wasm-abi/wit"), &mut h);
+        Self::stamp_into(&self.0.join("crates/manifold-wit/wit"), &mut h);
         Self::stamp_into(&self.0.join(patina_host::ENGINE_CONTENT_DIR), &mut h);
         let signatures = self.0.join("crates/manifold-contract/signatures.txt");
         if let Ok(meta) = std::fs::metadata(&signatures) {

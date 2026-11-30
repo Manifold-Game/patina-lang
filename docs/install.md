@@ -18,7 +18,7 @@ patina-<version>-<target>/
                           (`patina lsp`) and `patina publish`
   bin/cargo-mod(.exe)     Manifold's packer for the SDK, which `patina publish` runs
   sdk/<track>/            the host bundle of each SDK the release supports
-    crates/manifold-wasm-abi/wit/        host.json, contract.json, ORDER, the WIT packages
+    crates/manifold-wit/wit/        host.json, contract.json, ORDER, the WIT packages
     crates/manifold-contract/signatures.txt
     docs/engine-content/*.ron            the keys the engine ships
     SDK.toml                             the engine commit and contract it was copied from

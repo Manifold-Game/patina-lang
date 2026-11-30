@@ -515,7 +515,7 @@ reviewed for exceptions is `PROVISIONAL-CALLS.md` in the review folder)
 
 **Corrected 2026-11-24: the figures below are against the script list, not the engine.**
 `host.json` was written for the examples and names 176 of the 377 functions of the
-engine's mod interface (`crates/manifold-wasm-abi/wit/`). Function by function
+engine's mod interface (`crates/manifold-wit/wit/`). Function by function
 ([engine-interface.md](engine-interface.md), held by
 `crates/patina-db/tests/interface_reach.rs`): 176 on the list, 42 used by the compiled
 code, 20 not for a game's script, 20 unsorted, and **119 an author could want that
@@ -530,7 +530,7 @@ mod can do.
 The criterion is met when engine-interface.md has no row left in tiers 1 to 3 and no
 unsorted row.
 
-The engine's published surface is `host.json` (`crates/manifold-wasm-abi/wit/host.json` at
+The engine's published surface is `host.json` (`crates/manifold-wit/wit/host.json` at
 the `engine` link, contract 0.2.0): at the slice `7dd998da91` (bulk-19), 16 kinds with 173
 members (`Item.call_on`, `call_on_waiting`, `offering_on`, `Client.held_items` and
 `held_state` with bulk-19; `Events.handled_parts` came with D06, `Brain.style` and

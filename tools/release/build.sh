@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 engine=$(readlink -f "$engine")
-[ -f "$engine/crates/manifold-wasm-abi/wit/host.json" ] || { echo "build.sh: no engine checkout at $engine" >&2; exit 2; }
+[ -f "$engine/crates/manifold-wit/wit/host.json" ] || { echo "build.sh: no engine checkout at $engine" >&2; exit 2; }
 
 # The commits: given (PATINA_BUILD_COMMIT, PATINA_ENGINE_COMMIT), else asked of git.
 commit="${PATINA_BUILD_COMMIT:-}"
@@ -46,7 +46,7 @@ if [ -z "$engine_commit" ]; then
 fi
 [ -n "$version" ] || version="0.0.0-local.${commit%-dirty}"
 target=$(rustc -vV | sed -n 's/^host: //p')
-contract=$(tr -d '[:space:]' < "$engine/crates/manifold-wasm-abi/wit/CONTRACT_VERSION")
+contract=$(tr -d '[:space:]' < "$engine/crates/manifold-wit/wit/CONTRACT_VERSION")
 track=$(echo "$contract" | cut -d. -f1,2)
 name="patina-$version-$target"
 echo "build.sh: $name (SDK $track, contract $contract, engine $engine_commit)"
@@ -65,8 +65,8 @@ mkdir -p "$stage/bin" "$stage/sdk/$track/crates/manifold-contract" "$stage/sdk/$
 cp "$patina_target/dist/patina" "$stage/bin/patina"
 cp "$engine_target/release/cargo-mod" "$stage/bin/cargo-mod"
 # The host bundle, in an engine checkout's layout.
-mkdir -p "$stage/sdk/$track/crates/manifold-wasm-abi"
-cp -R "$engine/crates/manifold-wasm-abi/wit" "$stage/sdk/$track/crates/manifold-wasm-abi/wit"
+mkdir -p "$stage/sdk/$track/crates/manifold-wit"
+cp -R "$engine/crates/manifold-wit/wit" "$stage/sdk/$track/crates/manifold-wit/wit"
 cp "$engine/crates/manifold-contract/signatures.txt" "$stage/sdk/$track/crates/manifold-contract/"
 mkdir -p "$stage/sdk/$track/docs/engine-content"
 cp "$engine"/docs/engine-content/*.ron "$stage/sdk/$track/docs/engine-content/"

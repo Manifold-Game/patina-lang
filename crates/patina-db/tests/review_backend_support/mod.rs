@@ -411,7 +411,7 @@ fn unquote(s: &str) -> String {
 
 impl Classes {
     pub fn read(engine: &std::path::Path) -> Classes {
-        let wit = engine.join("crates/manifold-wasm-abi/wit");
+        let wit = engine.join("crates/manifold-wit/wit");
         let text = std::fs::read_to_string(wit.join("ATTRIBUTES.toml")).expect("ATTRIBUTES.toml");
         let mut attributes = std::collections::BTreeMap::new();
         let mut iface = String::new();
