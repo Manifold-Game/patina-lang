@@ -16,7 +16,9 @@ component every player carries needs no `with` on a `Player`. Logic for a whole 
 **world component**, one per world, listed in the experience's data
 (`data/scope_components/<name>.ron`); it hears `player_joined`, `player_left`, `dawn` and
 `dusk`. A **realm** component is one per realm (a named group of worlds), and an
-**experience** component one overall.
+**experience** component one overall. Code reaches them as `world.Waves`,
+`realm.Questbook` (the realm its world is in; `player.realm.Questbook` is the player's)
+and `experience.Ledger`.
 
 `entity.add(C)` adds one of the mod's own components to an entity at run time: it does
 nothing if the entity already has one, it can't add another mod's component, and a failed

@@ -1368,12 +1368,18 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 ## Worlds, realms and the experience
 
 - **Three levels of shared state** [O8]: `world.Waves` (one per world, on the world's
-  carrier), `player.realm.Questbook` (a realm's), and `experience.Ledger` (one overall).
+  carrier), `realm.Questbook` or `player.realm.Questbook` (a realm's), and
+  `experience.Ledger` (one overall).
   Which components sit on which carrier is the experience's data,
   `data/scope_components/<name>.ron` (`scope: World`, `Realm("<key>")` or `Experience`).
   Reading another component's var isn't built (P0909): its `pub fn`s are called.
 - **`world` and `realm` are the save's own world and its realm** in this compiler, not
-  the world the code's entity is in. `realm.Comp` isn't built; `player.realm.Comp` is.
+  the world the code's entity is in (that needs an engine call for an entity's world;
+  `world-spaces` has only `realm-of-player`). `realm.Comp` is the component on the
+  carrier of the realm the save's own world is in: `world-info` of that world names the
+  realm, and `scope-carrier` of the realm is the carrier, each asked at the read. A
+  world the engine names no realm of, or a realm with no components of its own, fails
+  the run in words. `player.realm.Comp` is the player's realm's.
 - **A world opened by code**, `realm.open_world(@game:crypt)`, is a `WorldSpace`: safe to
   keep in any component's var. It opens when the run succeeds, at the tick's end; a
   failed run opens nothing. It joins its kind's realm (the kind's data says which).

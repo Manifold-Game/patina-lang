@@ -451,7 +451,8 @@ host let World.space: WorldSpace = "guest:world.space"
 host fn Experience.worlds(kind: WorldKind) -> [WorldSpace] = "World.of_kind"
 
 // The realm the code runs in (the save's own world's in this compiler): a named group
-// of worlds. `realm.report(player, …)` and `on realm.<event>` reach its components.
+// of worlds. Its own components are `realm.Questbook`; `realm.report(player, …)` and
+// `on realm.<event>` reach them too.
 host type Realm: unit
 host let realm: Realm = "guest:realm"
 
@@ -1338,3 +1339,11 @@ host let Hit.normal: Vec3 = "guest:hit.normal"
 // The block it hit: none when it hit an entity. Server and predicted code's, as
 // `normal` is.
 host let Hit.block: BlockPos? = "guest:hit.block"
+
+// ---- The realm's own components [O8] ---------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The entity a realm's own components are on (`realm.Questbook`): the carrier of the
+// realm this world (the save's own in this compiler) is in. A world in no realm, or a
+// realm with no components of its own, fails the run.
+host let Realm.carrier: Entity = "guest:realm.carrier"
