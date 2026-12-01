@@ -1,0 +1,9 @@
+// Test-only: a usable block that rolls a loot table and keeps its stacks in a list
+// (B7; scripts/hoard.pta).
+Block(
+    name: "patina-crops:hoard",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-crops:block/ticker"),
+    traits: { "manifold:usable": true },
+)
