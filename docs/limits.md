@@ -1322,7 +1322,7 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - What client code does with what it points at is held by limits that were here before
   it: a request carries no `BlockPos` and no `Vec3` (P0512), so a click sends a block's
   `x`, `y` and `z` as ints or a place's as floats (`spot.x / 1m`), and server code can't
-  make a `BlockPos` of three ints yet; a var keeps no `BlockPos?` (P0407).
+  make a `BlockPos` of three ints yet.
 
 ## In the browser (rung 15)
 
@@ -1615,8 +1615,10 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   needs `world_fill` and `task_event_waits` from the engine.
 - **An `Area` is a box only**, `Area.box(a, to: b)`, either corner first. A
   `match` over one needs `else` (P0715): shapes come as cases. It is made, handed
-  to functions and matched; a var can't keep one yet (P0407), and `==` doesn't
-  compare two (P0903). A script has a
+  to functions and matched, and a var keeps one that may be missing (`var zone:
+  Area? = none`), saved and synced, as it keeps a `BlockPos?`; a plain `Area` or
+  `BlockPos` var is refused, as a plain `Vec3` one is (P0407). An event or a call to
+  another mod doesn't carry one yet. `==` doesn't compare two (P0903). A script has a
   `BlockPos` only in a block's code or a block event, or from `pointer.block` in client
   code; an entity's server code can't name one yet, so it can't fill.
 - **A block's other settings are its kind's**, read when its code runs, so a change

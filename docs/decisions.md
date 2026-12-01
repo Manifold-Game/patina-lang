@@ -1642,9 +1642,10 @@ the provisional call, with its alternative]:
   run's world; the block is its type's default value. The alternative: always as the mod.
 - **A shape the engine can't fill is refused at the call in words.** No such shape exists
   yet. The alternative: refused by the checker.
-- Not built: keeping an `Area` in a var, syncing or sending it (a var holds no enum with
-  values and no `BlockPos` yet, P0407; `==` doesn't compare two, P0903), which is one
-  change for every such enum; functions over an `Area` (`contains`, `cells`, `bounds`);
+- Built (areas, 2026-12-01): a var keeps an `Area?` and a `BlockPos?`, saved and synced,
+  and with them any enum whose cases carry plain values or places, as one that may be
+  missing, as it keeps a `Vec3?`. Not built: sending one (an event's or another mod's
+  call); `==` on two (P0903); functions over an `Area` (`contains`, `cells`, `bounds`);
   a zone's, selection's or stroke's `area`.
 
 Decided by the owner, 2026-11-20 (blocks-1's engine asks E3 and E6), where the language
@@ -3287,5 +3288,5 @@ distance, a speed, a rate or a bool in text, and a time of day for each reader; 
 trait function that `fails`; a mod's type named like an engine enum whose cases carry
 values; a typed loop binding; qualifying a clashing name; a narrower
 type on a mod's own event; another entity's waiting function, and another mod's
-started or raced; times in ticks outside a block timer; an `Area` kept in a var. Functions and constants outside a component are open
+started or raced; times in ticks outside a block timer. Functions and constants outside a component are open
 questions (grammar.md), not decisions.
