@@ -5893,7 +5893,12 @@ impl Cx<'_> {
             // of every nested call on a value.
             MemberOf::Carried(ci) => self.carried_call(receiver, ci, n, call, range, how),
             MemberOf::Destroy => self.destroy(receiver, call.unwrap_or(&[]), range),
-            MemberOf::Field(index, ty) => field_of(receiver, index, ty, range),
+            MemberOf::Field(index, ty) => {
+                if let Ty::Struct(s) = receiver.ty {
+                    self.deprecated_member(&s.name.clone(), &n.text, n.range);
+                }
+                field_of(receiver, index, ty, range)
+            }
             MemberOf::Place => self.vec_member(receiver, n, range),
             MemberOf::VecCall => self.vec_call(receiver, n, call.unwrap_or_default(), range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
@@ -5916,7 +5921,7 @@ impl Cx<'_> {
                 self.rung13_member(m, n, receiver, call, range)
             }
             // Each in a function of its own (call K).
-            MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range, how),
+            MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, n.range, call, range, how),
             MemberOf::TraitNames => Expr {
                 kind: ExprKind::TraitNames(receiver),
                 ty: Ty::list(Ty::Str),
@@ -6118,12 +6123,15 @@ impl Cx<'_> {
         self.host_value(Box::new(thing_entity(thing, range)), member, n, call, range)
     }
 
-    /// Function `mi` of trait `t`, called on a thing that offers it [X3].
+    /// Function `mi` of trait `t`, called on a thing that offers it [X3]; `at`
+    /// names it.
+    #[allow(clippy::too_many_arguments)]
     fn trait_call(
         &mut self,
         thing: Box<Expr>,
         t: u16,
         mi: usize,
+        at: TextRange,
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
         how: How,
@@ -6131,6 +6139,9 @@ impl Cx<'_> {
         let tr = &self.cx.prelude.traits[t as usize];
         let f = tr.fns[mi].clone();
         let name = format!("{}.{}", tr.name, f.name);
+        // One its mod marks `deprecated("…")`: it works, and goes in the mod's next
+        // major version [X6].
+        self.deprecated_member(&tr.name.clone(), &f.name, at);
         let args = self.args(&f.name, &f.params, call.unwrap_or(&[]), range);
         // On a thing, a failure crosses as its error's value (crossmod-1), and is
         // handled as a mod's own call's is (P0703).
@@ -9611,6 +9622,7 @@ impl Cx<'_> {
             self.diags.push(d);
             return value.map_or(FieldArg::Skip, FieldArg::Alone);
         };
+        self.deprecated_member(&shape.name.clone(), &fname, frange);
         if given[i].is_some() {
             self.report(diag(|| {
                 Diagnostic::error("P0432", frange, format!("`{fname}` is given twice"))
@@ -11402,7 +11414,7 @@ impl Cx<'_> {
             }));
             return error_expr(range);
         }
-        self.trait_call(receiver, t, mi, Some(args), range, how)
+        self.trait_call(receiver, t, mi, name.range, Some(args), range, how)
     }
 
     /// Whether `base` of a `?.` call is `item.<Trait>` in an item's code
@@ -15380,6 +15392,24 @@ fn cell_edit(at: TextRange, mask: bool) -> Diagnostic {
     Diagnostic::error("P0947", at, message).help(
         "It runs on thousands of cells at once, in any order, so it can't change anything itself.",
     )
+}
+
+impl Cx<'_> {
+    /// P0449 at `at`: member `member` of a dependency's type `owner` (a struct's
+    /// field, a trait's function), which its mod marks `deprecated("…")` [X6]. The
+    /// mod's own types are never marked: only a dependency's surface is read for
+    /// marks.
+    #[inline(never)]
+    fn deprecated_member(&mut self, owner: &str, member: &str, at: TextRange) {
+        let Some(why) = self.cx.prelude.deprecated.get(&format!("{owner}.{member}")) else {
+            return;
+        };
+        let Some(module) = self.cx.prelude.origins.get(owner) else {
+            return;
+        };
+        let (why, module) = (why.clone(), module.clone());
+        self.report(diag(|| deprecated_use(at, member, &module, &why)));
+    }
 }
 
 /// P0449: a use of what a dependency marks `deprecated("why")` [X6; crossmod-1 I].

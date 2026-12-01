@@ -712,8 +712,8 @@ Limits are for each mod, each tick:
   write runs the trait's default against the component's surface. Two mods offering one
   trait for one component type: the mod later in load order is refused at load, the
   notice naming both, and the first offer keeps working (the engine's E5, bulk-19).
-- `deprecated("…")` marks an item or a member; a dependent's use is a warning (P0449). Not
-  yet on a struct's field or a trait's function.
+- `deprecated("…")` marks an item or a member, a struct's field and a trait's function
+  among them; a dependent's use is a warning (P0449).
 - An `internal fn` is called by every component of its mod and by the engine, and by no
   other mod: a dependent naming it is P0230, and the engine refuses another mod's call on
   every route (declarations v18, `internal_fns`). A trait's function can't be one (P0429).

@@ -344,6 +344,7 @@ impl<'t> Parser<'t> {
                     if self.ellipsis() {
                         continue;
                     }
+                    self.modifiers();
                     if self.at("event") {
                         self.event_decl()?;
                     } else {

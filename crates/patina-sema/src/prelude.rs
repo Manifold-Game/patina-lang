@@ -2230,8 +2230,9 @@ fn holds_rows(ty: Ty) -> bool {
     }
 }
 
-/// A dependency's surface's `deprecated("…")` items and members, into `out`
-/// [X6; crossmod-1 I].
+/// A dependency's surface's `deprecated("…")` items and members, into `out`: a
+/// type by its name, a member as `Type.member` (a component's function, event and
+/// `pub var`, a struct's field, a trait's function) [X6; crossmod-1 I].
 pub(crate) fn deprecations(
     sf: ast::SourceFile<'_>,
     out: &mut std::collections::BTreeMap<String, String>,
@@ -2252,6 +2253,24 @@ pub(crate) fn deprecations(
     }
     for a in sf.amounts() {
         put(a.syntax(), a.name());
+    }
+    // A struct's fields and a trait's functions, as `Struct.field` and
+    // `Trait.function` [X6].
+    for s in sf.structs() {
+        let Some(name) = s.name() else { continue };
+        for f in s.fields() {
+            if let (Some(n), Some(why)) = (f.name(), ast::deprecation(f.syntax())) {
+                out.insert(format!("{}.{}", name.text, n.text), why);
+            }
+        }
+    }
+    for t in sf.traits() {
+        let Some(name) = t.name() else { continue };
+        for f in t.fns() {
+            if let (Some(n), Some(why)) = (f.name(), ast::deprecation(f.syntax())) {
+                out.insert(format!("{}.{}", name.text, n.text), why);
+            }
+        }
     }
     for c in sf.components() {
         let Some(name) = c.name() else { continue };

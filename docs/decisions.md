@@ -2254,8 +2254,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   `patina publish` grades the release against the last one's interface and refuses a
   version that understates it; `deprecated("…")` warns a dependent's use, P0449; public
   data keys are in the graded interface, 2026-11-22; renamed data keys keep their old keys
-  as aliases (`was`, the engine's data stage, batch V). Not built yet: `deprecated` on a
-  struct's field or a trait's function.)
+  as aliases (`was`, the engine's data stage, batch V); `deprecated` on a struct's field and
+  a trait's function, warned where a dependent reads or gives the field or calls the
+  function, 2026-12-01.)
 - `internal fn` is one level between a component's own `fn` and `pub fn`: every
   component of its mod calls it, and the engine, and no other mod. Its mod's surface
   names it in a comment and doesn't declare it, so a dependent naming it is told why
@@ -2416,8 +2417,9 @@ asks E1-E6 in the crossmod-1 engine asks]:
   grades compatible and removing a deprecated item stays breaking (the alternative,
   internal, hides the signal semver guides count as minor); `deprecated("…")` stands on
   the item's or member's line or the line before, and a dependent's use of the type,
-  component, function or event warns (P0449), not yet on a struct field or a trait
-  function (the alternative, `@deprecated`, isn't what the decision writes).
+  component, function or event warns (P0449), and since 2026-12-01 a struct field read or
+  given and a trait function called (the alternative, `@deprecated`, isn't what the
+  decision writes).
 - **A glue holder's `self` is the dependency's component on the entity** (G), reached
   through the host as a `needs` is; its offer is declared under the dependency's
   component type; its function declares no reads or writes of its own; the trait's

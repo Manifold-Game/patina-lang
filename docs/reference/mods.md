@@ -223,8 +223,10 @@ version is breaking. Keys listed by hand in `assets.txt` aren't the mod's own an
 graded. A release recorded before keys were graded compares none.
 
 `deprecated("why")` before an item or a member (on its line or the one before) keeps it
-working, on the interface with its words, until the mod's next major version. A
-dependent that names it, calls it or hears it gets a warning, P0449, with those words.
+working, on the interface with its words, until the mod's next major version. A member is
+a component's function, event or `pub var`, a struct's field or a trait's function. A
+dependent that names it, calls it, hears it, reads the field or gives it in a struct's
+value gets a warning, P0449, with those words.
 
 ```patina
 pub component Bank {
@@ -241,7 +243,7 @@ pub component Bank {
 ```
 
 **Not built yet:** `import`, to rename a dependency's name; running an `if mod` block,
-which waits for the engine; `deprecated("…")` on a struct's field or a trait's function;
+which waits for the engine;
 aliases for renamed data keys, which the engine's data registry keeps; hearing a trait's
 events from a mod this one doesn't depend on, which waits for the engine. Still open: naming other mods an `internal fn` admits besides its own (after 1.0; the
 engine's declaration already holds a list).
