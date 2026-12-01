@@ -357,8 +357,10 @@ Limits are for each mod, each tick:
   it runs only for copies a release saved: between two saves of one draft, a var it sets
   is carried as any var is, and `P0971` says when that starts it again.
 - A missing `.patina/shapes.txt` numbers a development build's drafts from 1, with a
-  warning when a component was built before; `patina publish` refuses when the folder's
-  component or archive carries released versions the file would have held.
+  warning when the folder's component carries a release's versions (a released part, or
+  a draft past 1). A mod never published has no ledger, since no build writes one, and
+  rebuilding it says nothing. `patina publish` refuses when the folder's component or
+  archive carries released versions the file would have held.
 - An enum case renamed with `was` (`rain was drizzle`) keeps its saved values, wherever
   a part holds the enum. Only the case's name: its values' fields keep their names (a
   `was` on a case's field is not built), and a case renamed without `was` loses every
