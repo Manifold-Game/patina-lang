@@ -555,7 +555,10 @@ confirm, with its alternative]:
   checks. Client code sends one with `requests.send(…)` [A7, P6; agreed with the
   script-host-access engine spec, 2026-11-10].
 - A request's sender with no written type is a `Player`. A string a request carries is
-  at most 256 bytes. A screen sends an int or a case as `U16`/`U32` and a float as `F32`.
+  at most 256 bytes. A screen sends an int or a case as `U16`/`U32` and a float as `F32`;
+  an int may also come as an `F32` that is a whole number, as the engine sends a number
+  written in a screen's document and a script's number a screen shows (one with a fraction,
+  an infinity or NaN is no int) [A2, 2026-11-30].
   A request whose values do not decode is dropped and marked handled [decided under the
   owner's delegation, 2026-11-15]. The mod's own code says so in its script log, a
   warning at the handler, not a reported problem (items-screens-1, below). A request

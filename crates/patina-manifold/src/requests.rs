@@ -212,7 +212,11 @@ pub fn values_fn(full: bool, text: bool) -> Function {
         let cases = b.bin32(BinOp::ShrU, l(word), i32c(8));
         let is = |b: &mut FnBuilder, k: u32| b.bin32(BinOp::Eq, l(kind), i32c(k as i32));
         let read = |b: &mut FnBuilder| {
-            // A screen sends each value with its kind: the one the handler wants.
+            // A screen sends each value with its kind: the one the handler wants, or,
+            // for an `int`, an `F32` that is whole. A screen's number written in its
+            // document (`Literal(3)`) and a script's number it shows are `F32`s
+            // [A2: rung 10].
+            let int_as_float = b.set(ValTy::I32, Expr::Op(i32c(0)));
             b.if_(l(screen), |b| {
                 let tag = read_varint32(b, p);
                 let tag_is = |b: &mut FnBuilder, t: i32| b.bin32(BinOp::Eq, l(tag), i32c(t));
@@ -231,6 +235,10 @@ pub fn values_fn(full: bool, text: bool) -> Function {
                 b.if_(l(k_bool), |b| b.assign(fits, Expr::Op(l(boolean))));
                 let k_str = is(b, STR);
                 b.if_(l(k_str), |b| b.assign(fits, Expr::Op(l(string))));
+                let k_int = is(b, INT);
+                let as_float = b.bin32(BinOp::And, l(k_int), l(float));
+                b.assign(int_as_float, Expr::Op(l(as_float)));
+                b.assign(fits, Expr::Bin(BinOp::Or, ValTy::I32, l(fits), l(as_float)));
                 and(b, ok, fits);
             });
             let k_int = is(b, INT);
@@ -239,17 +247,39 @@ pub fn values_fn(full: bool, text: bool) -> Function {
             let k_str = is(b, STR);
             let k_case = is(b, CASE);
             b.if_(l(k_int), |b| {
-                let u = read_varint(b, p);
-                // Client code's are zigzag; a screen's `U16` and `U32` are not.
                 b.if_else(
-                    l(screen),
-                    |b| b.store(MemTy::I64, l(slot), 0, l(u)),
+                    l(int_as_float),
                     |b| {
-                        let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
-                        let low = b.bin64(BinOp::And, l(u), i64c(1));
-                        let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
-                        let v = b.bin64(BinOp::Xor, l(half), l(neg));
-                        b.store(MemTy::I64, l(slot), 0, l(v));
+                        // A screen's `F32`: whole and inside an `int`. Back from an `int`
+                        // it is the same number (NaN, an infinity and what saturates are
+                        // not), and 2^63, which saturates to the largest, is above it.
+                        let bits = b.load(MemTy::I32, l(p), 0);
+                        let v = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
+                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(4)));
+                        let n = b.un(UnOp::F64ToI64, ValTy::F64, l(v));
+                        let back = b.un(UnOp::I64ToF64, ValTy::I64, l(n));
+                        let same =
+                            b.set(ValTy::I32, Expr::Bin(BinOp::Eq, ValTy::F64, l(back), l(v)));
+                        and(b, ok, same);
+                        let top = Operand::F64(9_223_372_036_854_775_808f64.to_bits());
+                        let below = b.set(ValTy::I32, Expr::Bin(BinOp::LtS, ValTy::F64, l(v), top));
+                        and(b, ok, below);
+                        b.store(MemTy::I64, l(slot), 0, l(n));
+                    },
+                    |b| {
+                        let u = read_varint(b, p);
+                        // Client code's are zigzag; a screen's `U16` and `U32` are not.
+                        b.if_else(
+                            l(screen),
+                            |b| b.store(MemTy::I64, l(slot), 0, l(u)),
+                            |b| {
+                                let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+                                let low = b.bin64(BinOp::And, l(u), i64c(1));
+                                let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
+                                let v = b.bin64(BinOp::Xor, l(half), l(neg));
+                                b.store(MemTy::I64, l(slot), 0, l(v));
+                            },
+                        );
                     },
                 );
             });

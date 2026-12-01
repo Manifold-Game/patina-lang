@@ -344,13 +344,17 @@ fn mods_without_creatures_are_what_main_builds() {
 /// the belt's conveyor and crate 673 (593; 28,668 / 21,116), the conveyor's `thaw_in`
 /// now calling `thaw`; beltworks' conveyor block 415 (366; 35,106 / 26,646). Every
 /// other mod is byte for byte as it was. Measured on bulk-21 `ff15deb6ab`.
+///
+/// A2 (2026-11-30): a screen's `int` may come as a whole `F32`, and the request decoder
+/// takes it: the auction, whose requests take ints, 96 bytes more (96 shipped;
+/// 45,958 / 35,657 before). Every other mod is byte for byte as it was.
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (36_601, 27_934)),
     ("patina-belt", (29_341, 21_709)),
     ("patina-grapple", (25_567, 19_346)),
     ("patina-towers", (70_160, 57_114)),
     ("patina-coin", (33_463, 24_932)),
-    ("patina-auction", (45_958, 35_657)),
+    ("patina-auction", (46_054, 35_753)),
     ("patina-beltworks", (35_521, 27_012)),
 ];
 
