@@ -292,6 +292,22 @@ fn shown(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// Whether a component carries persist versions a release recorded in the ledger
+/// (D09): a part at a released version, or a draft past 1, which a release had the
+/// version before. A component from before it carried its shape (format 1, or none)
+/// is from before D09, when every build was recorded. A component whose parts are
+/// all drafts of 1, or that has none, knows no release: a build without the ledger
+/// declares it again.
+fn carries_release(component: &[u8]) -> bool {
+    match ReloadShape::from_component(component) {
+        Some(shape) => shape
+            .parts
+            .values()
+            .any(|p| !p.draft || p.version.is_some_and(|v| v > 1)),
+        None => true,
+    }
+}
+
 /// Where the host bundle comes from, and whether it changed.
 pub trait Host {
     /// A number that changes when the bundle's files do.
@@ -1592,8 +1608,10 @@ impl Session {
         }
         let ledger_path = self.ledger_path();
         // The ledger is the only record of the mod's persist versions: one that
-        // cannot be read whole stops the build, and one that is missing where a
-        // component was built is said.
+        // cannot be read whole stops the build, and one that is missing where the
+        // folder's component carries a release's versions is said. A component of
+        // drafts of 1 (a mod never published, whose folder no build gives a ledger)
+        // is what this build declares again: nothing starts again.
         let unreadable = |why: &dyn std::fmt::Display| format!("{}: {why}", shown(&ledger_path));
         let ledger = match reads.text(&ledger_path).map_err(|e| unreadable(&e))? {
             Text::Utf8(t) => {
@@ -1602,7 +1620,11 @@ impl Session {
             Text::NotUtf8 { .. } => return Err(unreadable(&"not UTF-8 text")),
             Text::Missing => {
                 let component = self.component_path();
-                if self.disk.stamp(&component).is_some() {
+                if self
+                    .disk
+                    .read(&component)
+                    .is_ok_and(|bytes| carries_release(&bytes))
+                {
                     notes.push(format!(
                         "patina: warning: {} is missing, but {} was built before: persist versions start again at 1, and a game or a saved world that has the earlier build's will refuse this one. Restore the file if you can (it belongs in version control)",
                         shown(&ledger_path),

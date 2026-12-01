@@ -1,0 +1,20 @@
+# P5's e2e mod: a key whose predicted press traces the aim as a ray and as a sphere,
+# and a key whose server press traces a segment down to the floor, each reading the
+# hit's normal and block. Fixture content in its own namespace.
+[package]
+id = "patina-traces"
+name = "patina-traces"
+display_name = "Patina Traces"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_traces.component.wasm"
+data_format = 1
+
+[deps]
+base-standins = "^0.1"
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

@@ -140,7 +140,6 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         quiet: None,
         drag_refused: false,
         ticks_ok: false,
-        loot_at: None,
         fill_at: None,
         start_args: false,
         brush_fix: None,
@@ -586,9 +585,6 @@ struct Cx<'a> {
     /// Checking a block timer's interval, where a count of ticks (`20t`) is the
     /// engine's to time [B4; blocks-1b].
     ticks_ok: bool,
-    /// A `for` loop's list being checked, where `Loot.roll(…)` may stand [B7;
-    /// blocks-1b].
-    loot_at: Option<TextRange>,
     /// A `wait`'s operand being checked, where `world.fill(…)` may stand [B6;
     /// world-fill].
     fill_at: Option<TextRange>,
@@ -818,6 +814,8 @@ enum Callee<'a> {
     ToInt(&'a SyntaxToken),
     /// `Pull(…)`: a struct.
     Struct(&'a SyntaxToken),
+    /// `BlockPos(x: 4, y: 64, z: -2)`: a block's place from its numbers [B6; areas].
+    Place(&'a SyntaxToken),
     /// `.keep(…)`: a case of the enum the context wants.
     DotCase(&'a SyntaxToken),
     /// A bare name in a struct's or an extended type's function.
@@ -950,7 +948,7 @@ pub const PLAY_CUE: &str = "Client.play_sound";
 /// tags-and-cues].
 pub const TAGS_ADD: &str = "guest:tags.add";
 pub const TAGS_REMOVE: &str = "guest:tags.remove";
-/// `Loot.roll(table)`'s target: a loop's list, given the call's place [B7; blocks-1b].
+/// `Loot.roll(table)`'s target: a list of stacks, given the call's place [B7; blocks-1b].
 pub const LOOT_ROLL: &str = "guest:loot.roll";
 /// `world.fill(area, with:)`'s target: only waited [B6; world-fill].
 pub const WORLD_FILL: &str = "guest:world.fill";
@@ -1816,9 +1814,7 @@ impl Cx<'_> {
             Some((l, _)) => {
                 // A list from somewhere else: a query's, or one a local holds.
                 self.map_ok = true;
-                self.loot_at = Some(l.range());
                 let list = self.expr(l, None);
-                self.loot_at = None;
                 // A range other than `a..b` written here: `0 until n`, `3 down_to
                 // 1`, `0..100 step 10`, or one a local holds [T4].
                 if list.ty.range_of().is_some() {
@@ -1873,17 +1869,19 @@ impl Cx<'_> {
                 self.scopes.pop();
                 if let Some(at) = self.waiting_loops.iter().position(|r| *r == name.range) {
                     self.waiting_loops.remove(at);
-                    // A roll's stacks are handed on in their turns, and a wait ends
-                    // the run: those still to come would vanish [B7; blocks-1b].
-                    if matches!(&list.kind, ExprKind::HostCall { binding, .. }
-                        if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
-                            == Some(LOOT_ROLL))
-                    {
+                    // A roll's stacks, or a list of unique values a local keeps, are
+                    // handed on in their turns, and a wait ends the run: those still
+                    // to come would vanish [B7; blocks-1b].
+                    if item.is_unique() {
+                        let rolled = matches!(&list.kind, ExprKind::HostCall { binding, .. }
+                            if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
+                                == Some(LOOT_ROLL));
+                        let whose = if rolled { "the roll" } else { "its list" };
                         self.report(diag(|| {
                             Diagnostic::error(
                                 "P0726",
                                 range,
-                                "this loop waits while the roll still has stacks to hand on: each one would vanish",
+                                format!("this loop waits while {whose} still has stacks to hand on: each one would vanish"),
                             )
                             .help("hand each stack on in its turn and let the loop end: wait after the loop")
                         }));
@@ -5893,7 +5891,12 @@ impl Cx<'_> {
             // of every nested call on a value.
             MemberOf::Carried(ci) => self.carried_call(receiver, ci, n, call, range, how),
             MemberOf::Destroy => self.destroy(receiver, call.unwrap_or(&[]), range),
-            MemberOf::Field(index, ty) => field_of(receiver, index, ty, range),
+            MemberOf::Field(index, ty) => {
+                if let Ty::Struct(s) = receiver.ty {
+                    self.deprecated_member(&s.name.clone(), &n.text, n.range);
+                }
+                field_of(receiver, index, ty, range)
+            }
             MemberOf::Place => self.vec_member(receiver, n, range),
             MemberOf::VecCall => self.vec_call(receiver, n, call.unwrap_or_default(), range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
@@ -5916,7 +5919,7 @@ impl Cx<'_> {
                 self.rung13_member(m, n, receiver, call, range)
             }
             // Each in a function of its own (call K).
-            MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range, how),
+            MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, n.range, call, range, how),
             MemberOf::TraitNames => Expr {
                 kind: ExprKind::TraitNames(receiver),
                 ty: Ty::list(Ty::Str),
@@ -5989,8 +5992,8 @@ impl Cx<'_> {
             // `requests.send(AuctionHouse.buy, …)`: its values are the request's
             // [A7, P6; items-screens-1].
             Some(REQUEST_SEND) => self.request_send(receiver, member, n, args, range, how),
-            // `Loot.roll(@game:bloom_pick)`: a loop's list, given the call's place
-            // [B7; blocks-1b].
+            // `Loot.roll(@game:bloom_pick)`: a list of the stacks rolled, given the
+            // call's place [B7; blocks-1b].
             Some(LOOT_ROLL) => self.loot_roll(receiver, member, n, args, range, how),
             // `world.fill(…)` takes ticks: only waited [B6; world-fill]. Waited, it is
             // a host call as any other.
@@ -6118,12 +6121,15 @@ impl Cx<'_> {
         self.host_value(Box::new(thing_entity(thing, range)), member, n, call, range)
     }
 
-    /// Function `mi` of trait `t`, called on a thing that offers it [X3].
+    /// Function `mi` of trait `t`, called on a thing that offers it [X3]; `at`
+    /// names it.
+    #[allow(clippy::too_many_arguments)]
     fn trait_call(
         &mut self,
         thing: Box<Expr>,
         t: u16,
         mi: usize,
+        at: TextRange,
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
         how: How,
@@ -6131,6 +6137,9 @@ impl Cx<'_> {
         let tr = &self.cx.prelude.traits[t as usize];
         let f = tr.fns[mi].clone();
         let name = format!("{}.{}", tr.name, f.name);
+        // One its mod marks `deprecated("…")`: it works, and goes in the mod's next
+        // major version [X6].
+        self.deprecated_member(&tr.name.clone(), &f.name, at);
         let args = self.args(&f.name, &f.params, call.unwrap_or(&[]), range);
         // On a thing, a failure crosses as its error's value (crossmod-1), and is
         // handled as a mod's own call's is (P0703).
@@ -7702,6 +7711,20 @@ impl Cx<'_> {
         if kind == ListFn::Contains {
             return self.list_contains(list, item, n, call, range);
         }
+        // A new list of the same unique values would copy each of them: a list of
+        // stacks is looked at, taken from and looped over, never copied [A6; B7].
+        if matches!(kind, ListFn::Filter | ListFn::SortBy) && item.is_unique() {
+            let (name, what) = (kind.name(), self.a(item));
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0906",
+                    n.range,
+                    format!("`{name}` makes a new list of the same items, and each is {what}, which can't be copied"),
+                )
+                .help("take the ones you want out with `remove(at:)`, or loop over the list and choose in each turn")
+            }));
+            return error_expr(range);
+        }
         if matches!(kind, ListFn::First | ListFn::Last) {
             return Expr {
                 kind: ExprKind::ListFn {
@@ -8477,10 +8500,11 @@ impl Cx<'_> {
     /// about, this component's own when it is left out. A record is not sent from
     /// client code (P0865). The call carries the request as `Component.name`.
     #[inline(never)]
-    /// `Loot.roll(table)` [B7; blocks-1b]: the stacks a roll gives are handed on
-    /// one by one, so the call is a `for` loop's list (P0728). The call's place in
-    /// the mod's code goes with it, so the engine draws two calls apart and a
-    /// replay draws the same.
+    /// `Loot.roll(table)` [B7; blocks-1b]: the stacks a roll gives, a list of
+    /// unique values, held where the call is: a `for` loop's list, or kept in a
+    /// local and handed on from there (the unique pass follows it, A6). The call's
+    /// place in the mod's code goes with it, so the engine draws two calls apart
+    /// and a replay draws the same.
     fn loot_roll(
         &mut self,
         receiver: Box<Expr>,
@@ -8490,18 +8514,6 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        if self.loot_at.take() != Some(range) {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0728",
-                    range,
-                    "a roll's stacks are handed on one by one: `Loot.roll` is a loop's list",
-                )
-                .help("write `for stack in Loot.roll(@game:bloom_pick) { player.receive(stack) }`")
-            }));
-            self.args_alone(Some(args));
-            return error_expr(range);
-        }
         let Some(f) = self.host_fn_head(member, args) else {
             return error_expr(range);
         };
@@ -9425,10 +9437,14 @@ impl Cx<'_> {
                 "it waits, and a waiting `extend` function isn't called from another mod yet"
                     .to_string(),
             )
-        } else if on_entity || receiver.ty.is_error() {
+        } else if on_entity
+            || receiver.ty.is_error()
+            || self.cx.prelude.extend_receiver_crosses(receiver.ty)
+        {
+            // A value other than an entity's goes as its bytes, first (X4 batch).
             self.cx.prelude.not_callable(f)
         } else {
-            Some("it extends a value that isn't an entity's, and only an entity's crosses as the call's own".to_string())
+            Some("it extends a value that can't cross between mods".to_string())
         };
         if let Some(why) = why {
             self.report(diag(|| {
@@ -9611,6 +9627,7 @@ impl Cx<'_> {
             self.diags.push(d);
             return value.map_or(FieldArg::Skip, FieldArg::Alone);
         };
+        self.deprecated_member(&shape.name.clone(), &fname, frange);
         if given[i].is_some() {
             self.report(diag(|| {
                 Diagnostic::error("P0432", frange, format!("`{fname}` is given twice"))
@@ -10966,6 +10983,7 @@ impl Cx<'_> {
             Callee::OptMethod(base, name) => self.opt_call(base, name, args, range, how),
             Callee::ToInt(t) => self.to_int(t, args, range),
             Callee::Struct(t) => self.struct_call(t, args, range),
+            Callee::Place(t) => self.place_call(t, args, range),
             Callee::DotCase(n) => self.dot_case_call(n, args, expected, range),
             Callee::HolderOwn(t) => self.holder_own_call(t, args, range, how),
             Callee::OwnFn(t) => self.component_call(self.comp_index, t, Some(args), range, how),
@@ -11051,6 +11069,15 @@ impl Cx<'_> {
                     && self.cx.prelude.strukt(&t.text).is_some() =>
             {
                 Callee::Struct(t)
+            }
+            // `BlockPos(x: 4, y: 64, z: -2)` [B6; areas].
+            AK::Name(t)
+                if self.lookup(&t.text).is_none()
+                    && self.component.func(&t.text).is_none()
+                    && t.text == "BlockPos"
+                    && self.cx.prelude.ty(&t.text) == self.cx.prelude.host_ty("BlockPos") =>
+            {
+                Callee::Place(t)
             }
             // `.keep(velocity)`: a case with values, of the enum the context wants.
             AK::DotCase(Some(n)) => Callee::DotCase(n),
@@ -11284,6 +11311,41 @@ impl Cx<'_> {
         self.struct_lit(sig, t, args, range)
     }
 
+    /// `BlockPos(x: 4, y: 64, z: -2)`: a block's place from three whole numbers,
+    /// each labelled as a struct's fields are (a value named as its axis is written
+    /// once, `BlockPos(x, y, z: 0)`), in any code [B6; areas].
+    fn place_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let Some(pos) = self.cx.prelude.host_ty("BlockPos") else {
+            return error_expr(range);
+        };
+        let axes = crate::ty::StructTy {
+            name: "BlockPos".into(),
+            fields: ["x", "y", "z"]
+                .into_iter()
+                .map(|n| (n.to_string(), Ty::Int))
+                .collect(),
+            unique: false,
+        };
+        let sig = crate::prelude::StructSig {
+            name: "BlockPos".into(),
+            ty: Ty::strukt(axes),
+            defaults: vec![None; 3],
+            broken: vec![false; 3],
+            field_ranges: vec![t.range; 3],
+            traits: Vec::new(),
+            public: false,
+            file: String::new(),
+            name_range: t.range,
+            refs: vec![None; 3],
+        };
+        let mut e = self.struct_lit(&sig, t, args, range);
+        // Its three numbers, as the place's flat values are.
+        if !e.ty.is_error() {
+            e.ty = pos;
+        }
+        e
+    }
+
     fn opt_call(
         &mut self,
         base: ast::Expr<'_>,
@@ -11402,7 +11464,7 @@ impl Cx<'_> {
             }));
             return error_expr(range);
         }
-        self.trait_call(receiver, t, mi, Some(args), range, how)
+        self.trait_call(receiver, t, mi, name.range, Some(args), range, how)
     }
 
     /// Whether `base` of a `?.` call is `item.<Trait>` in an item's code
@@ -13282,14 +13344,7 @@ impl Cx<'_> {
         let x = self.expr(value, Some(item));
         self.expect(&x, item, "what is looked for");
         if !item.is_error() && !self.equatable(item) {
-            let what = item.name(&self.cx);
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0903",
-                    n.range,
-                    format!("comparing {what}s isn't supported by this compiler yet"),
-                )
-            }));
+            self.uncompared(item, n.range);
             return error_expr(range);
         }
         if x.ty.is_error() || item.is_error() {
@@ -13324,6 +13379,17 @@ impl Cx<'_> {
             // Two placed things or teams: the same by their lasting ids
             // (`party == team`) [M6; rung 13].
             || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
+            // Two block places, axis by axis, and two areas, the same when they hold
+            // the same cells [B6; areas].
+            || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::BlockPos)
+            || t.is_area()
+            // Two lists, item by item at each place, and two structs, field by field,
+            // when their items' or fields' types compare [T3, dec:1001].
+            || match t {
+                Ty::List(item) => self.equatable(*item),
+                Ty::Struct(s) => s.fields.iter().all(|(_, f)| self.equatable(*f)),
+                _ => false,
+            }
             || matches!(
                 t,
                 Ty::Int
@@ -13340,6 +13406,46 @@ impl Cx<'_> {
                     | Ty::Player
                     | Ty::Error
             )
+    }
+
+    /// Why `==` doesn't compare a list or a struct of `t`: the innermost struct
+    /// with a field whose type it doesn't compare, that field, and its type
+    /// (`Spot`'s `at`, a `Vec3`). None when it is a list's items themselves.
+    fn uncompared_field(&self, t: Ty) -> Option<(String, String, Ty)> {
+        match t {
+            Ty::List(item) => self.uncompared_field(*item),
+            Ty::Struct(s) => s
+                .fields
+                .iter()
+                .find(|(_, f)| !self.equatable(*f))
+                .map(|(name, f)| {
+                    self.uncompared_field(*f)
+                        .unwrap_or_else(|| (s.name.clone(), name.clone(), *f))
+                }),
+            _ => None,
+        }
+    }
+
+    /// P0903 at `at` for comparing values of `t`, naming the field that keeps a
+    /// list or struct of them from comparing.
+    fn uncompared(&mut self, t: Ty, at: TextRange) {
+        let what = t.name(&self.cx);
+        let why = self
+            .uncompared_field(t)
+            .map(|(s, field, f)| (s, field, self.a(f)));
+        self.report(diag(|| {
+            let d = Diagnostic::error(
+                "P0903",
+                at,
+                format!("comparing {what}s isn't supported by this compiler yet"),
+            );
+            match why {
+                Some((s, field, f)) => d.help(format!(
+                    "field `{field}` of `{s}` is {f}, which `==` doesn't compare"
+                )),
+                None => d,
+            }
+        }));
     }
 
     /// `a == b`, `a != b`. A value that may be `none` compared with `none` asks only
@@ -13379,14 +13485,7 @@ impl Cx<'_> {
             || (self.equatable(a.ty) && self.equatable(b.ty)))
         {
             let odd = if self.equatable(a.ty) { b.ty } else { a.ty };
-            let what = odd.name(&self.cx);
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0903",
-                    op_range,
-                    format!("comparing {what}s isn't supported by this compiler yet"),
-                )
-            }));
+            self.uncompared(odd, op_range);
         }
         binary_of(op, a, b, Ty::Bool, range)
     }
@@ -15380,6 +15479,24 @@ fn cell_edit(at: TextRange, mask: bool) -> Diagnostic {
     Diagnostic::error("P0947", at, message).help(
         "It runs on thousands of cells at once, in any order, so it can't change anything itself.",
     )
+}
+
+impl Cx<'_> {
+    /// P0449 at `at`: member `member` of a dependency's type `owner` (a struct's
+    /// field, a trait's function), which its mod marks `deprecated("…")` [X6]. The
+    /// mod's own types are never marked: only a dependency's surface is read for
+    /// marks.
+    #[inline(never)]
+    fn deprecated_member(&mut self, owner: &str, member: &str, at: TextRange) {
+        let Some(why) = self.cx.prelude.deprecated.get(&format!("{owner}.{member}")) else {
+            return;
+        };
+        let Some(module) = self.cx.prelude.origins.get(owner) else {
+            return;
+        };
+        let (why, module) = (why.clone(), module.clone());
+        self.report(diag(|| deprecated_use(at, member, &module, &why)));
+    }
 }
 
 /// P0449: a use of what a dependency marks `deprecated("why")` [X6; crossmod-1 I].

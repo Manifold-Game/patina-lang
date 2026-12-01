@@ -744,3 +744,111 @@ fn a_components_catch_up_counts_one_timer_and_doesnt_wait() {
     let starts = "    var running: Task? = none\n    fn later() {\n        wait 1s\n    }\n    on catch_up(missed: int, away: time) {\n        running = start later()\n    }\n";
     assert_eq!(hive(&format!("{timer}{starts}")), Vec::new());
 }
+
+/// `src` with each edit of a fix made, from the last to the first.
+fn fixed(src: &str, fix: &patina_sema::Fix) -> String {
+    let mut out = src.to_string();
+    let mut edits: Vec<_> = fix.edits.iter().collect();
+    edits.sort_by_key(|e| std::cmp::Reverse(e.range.start));
+    for e in edits {
+        assert_eq!(e.file, None, "{fix:#?}");
+        out.replace_range(e.range.start as usize..e.range.end as usize, &e.insert);
+    }
+    out
+}
+
+#[test]
+fn a_chance_written_as_an_if_is_moved_into_the_timers_header() {
+    // B4: a chance written as an `if` inside the handler runs every roll, so the
+    // build offers to move it into the header (dec: "Block timers are `on every`").
+    for (body, said_at, header, after) in [
+        // The whole body under a draw: the header takes its chance, the body its
+        // lines.
+        (
+            "    on every 2s {\n        if random(in: 0..99) < 5 {\n            block.stage = 1\n            block.lit = true\n        }\n    }",
+            "random(in: 0..99) < 5",
+            "on every 2s, chance: 0.05",
+            "    on every 2s, chance: 0.05 {\n        block.stage = 1\n        block.lit = true\n    }",
+        ),
+        // A timer with a chance already: the two multiply.
+        (
+            "    on every 20t, chance: 0.5 {\n        if random(in: 0 until 4) < 1 { block.stage = 1 }\n    }",
+            "random(in: 0 until 4) < 1",
+            "on every 20t, chance: 0.125",
+            "    on every 20t, chance: 0.125 {\n        block.stage = 1\n    }",
+        ),
+        // Its opening line leaving most runs: the rest runs on the other rolls, and
+        // a `~` timer's average grows by the chance.
+        (
+            "    on every ~grow_time {\n        if random(in: 0.0..1.0) >= 0.25 { return }\n        block.stage = 1\n    }",
+            "random(in: 0.0..1.0) >= 0.25",
+            "on every ~grow_time / 0.25",
+            "    on every ~grow_time / 0.25 {\n        block.stage = 1\n    }",
+        ),
+        // The draw on the right.
+        (
+            "    on every 2s {\n        if 0.1 > random(in: 0.0..1.0) {\n            block.stage = 1\n        }\n    }",
+            "0.1 > random(in: 0.0..1.0)",
+            "on every 2s, chance: 0.1",
+            "    on every 2s, chance: 0.1 {\n        block.stage = 1\n    }",
+        ),
+        // A setting under a draw from 0 to 1 is the chance itself.
+        (
+            "    let rarity = 0.05\n\n    on every 2s {\n        if random(in: 0.0..1.0) < rarity {\n            block.stage = 1\n        }\n    }",
+            "random(in: 0.0..1.0) < rarity",
+            "on every 2s, chance: rarity",
+            "    let rarity = 0.05\n\n    on every 2s, chance: rarity {\n        block.stage = 1\n    }",
+        ),
+    ] {
+        // The definition's setting, declared.
+        let body = &format!("    let grow_time = 8min\n\n{body}");
+        let after = &format!("    let grow_time = 8min\n\n{after}");
+        let src = format!("block Bloom {{\n{body}\n}}\n");
+        let d = bloom(body);
+        only_not_built(&d);
+        let hint = d
+            .iter()
+            .find(|d| d.code == "P0518")
+            .unwrap_or_else(|| panic!("P0518 for\n{body}\n{d:#?}"));
+        assert_eq!(hint.severity, Severity::Warning);
+        assert_eq!(at(&src, hint), said_at, "{body}");
+        assert_eq!(
+            hint.message,
+            "this chance is rolled in the handler, every time the timer runs: in the timer's header, it is drawn for the block's type at once and nothing runs between"
+        );
+        assert_eq!(
+            hint.help.as_deref(),
+            Some(format!("move it into the header: `{header}`").as_str())
+        );
+        let fix = &hint.fixes[0];
+        assert_eq!(fix.title, "Move the chance into the timer's header");
+        let after_src = format!("block Bloom {{\n{after}\n}}\n");
+        assert_eq!(fixed(&src, fix), after_src, "{body}");
+        // What the fix leaves builds, and is not said again.
+        let d = bloom(after);
+        only_not_built(&d);
+        assert!(!d.iter().any(|d| d.code == "P0518"), "{d:#?}");
+    }
+    // Not a chance the header can take: an `else`, other lines after the `if`, a
+    // chance from a local, a draw that is always or never under it, a range timer,
+    // and a component's timer, which runs exactly (P0451).
+    for body in [
+        "    on every 2s {\n        if random(in: 0..99) < 5 {\n            block.stage = 1\n        } else {\n            block.stage = 2\n        }\n    }",
+        "    on every 2s {\n        if random(in: 0..99) < 5 {\n            block.stage = 1\n        }\n        block.lit = true\n    }",
+        "    on every 2s {\n        let n = 5\n        if random(in: 0..99) < n {\n            block.stage = 1\n        }\n    }",
+        "    on every 2s {\n        if random(in: 0..99) < 100 {\n            block.stage = 1\n        }\n    }",
+        "    on every 6min..10min {\n        if random(in: 0..99) < 5 {\n            block.stage = 1\n        }\n    }",
+        "    on every 2s {\n        if block.stage < 3 {\n            block.stage = 1\n        }\n    }",
+    ] {
+        let d = bloom(&format!("    let grow_time = 8min\n\n{body}"));
+        assert!(!d.iter().any(|d| d.code == "P0518"), "{body}\n{d:#?}");
+    }
+    let d = diagnostics(
+        &[(
+            "hive.pta",
+            "component Hive {\n    var honey = 0\n\n    on every 2s {\n        if random(in: 0..99) < 5 {\n            honey += 1\n        }\n    }\n}\n",
+        )],
+        &[],
+    );
+    assert!(!d.iter().any(|d| d.code == "P0518"), "{d:#?}");
+}

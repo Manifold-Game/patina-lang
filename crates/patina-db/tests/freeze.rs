@@ -653,7 +653,8 @@ component C {
 
 /// What is `pub` is `pub` all the way down, and a `pub` trait's functions take and
 /// give only what can be handed to another mod: since rung 13 a player (its lasting
-/// id), an asset (its key) and a value that may be missing cross too.
+/// id), an asset (its key) and a value that may be missing cross too, and since the
+/// X4 batch a `text`; a task doesn't.
 #[test]
 fn a_pub_signature_is_pub_all_the_way_down_and_crosses() {
     let Some(backend) = backend() else { return };
@@ -664,6 +665,7 @@ pub trait Freezable {
     fn say(words: text) acts
     fn who() -> Player
     fn maybe(n: int?)
+    fn after(t: Task)
 }
 trait Inside {
     fn say(words: text, why: Reason) acts
@@ -693,9 +695,9 @@ trait Inside {
             ),
             (
                 "P0443",
-                5,
-                "text".to_string(),
-                "`text` can't cross between mods in this compiler yet.".to_string()
+                8,
+                "Task".to_string(),
+                "`Task` can't cross between mods in this compiler yet.".to_string()
             ),
         ]
     );

@@ -635,7 +635,8 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   keyword [the representation, `play_particles` and the var's place decided under the
   owner's delegation, 2026-11-21; the alternative, a `client var` in a server component,
   would put a machine's own value in the server's component].
-- **Not built:** item behaviour (O6, the engine's asks E5-E8). HUD values, Local actions
+- **Built since (items-1):** item behaviour (O6), all but base `Cooldown`'s `per: .item`,
+  which is the base library's (re-audit 2026-12-01). HUD values, Local actions
   and `entity.input` are built (client-team, below), and `requests.send` runs end to end.
 
 How screens-text-1 built block screens, text for each reader and countdowns in text
@@ -1137,7 +1138,10 @@ call below decided within the rules, owner to confirm, with its alternative]:
   order. A key is a number, a quantity, a moment or a string (by its bytes); a float that
   is not a number goes last; a `bool` or an enum key is refused. There is no descending
   form [decided by the owner, 2026-11-20, accepting the provisional call]. `map(f)` gives a
-  new list of what `f` gives. `==` on lists is not built.
+  new list of what `f` gives. Two lists are `==` when they have as many items and each
+  is `==` to the other's at its place; a list compares when its items do, and two
+  structs when every field does (dec:1001), a field or an item `==` doesn't compare
+  (a map, a `Vec3`, an `int?`) being P0903 still [built 2026-12-01, equality].
 - A `for` over a list may `wait` inside it, and goes on over the list as it was when it
   began; over a list of entities or things it may not, since one gone while it waits
   would move the items after it [decided by the owner, 2026-11-20, accepting the
@@ -1533,7 +1537,9 @@ owner, 2026-11-20, accepting the provisional call]:
     and the reason. Its reason must be fixed text, a literal or a setting (P0467); an
     amount's `mint` takes any `string` reason [corrected to the compiler, 2026-11-20].
   - `Loot.roll(table)` gives stacks from a data loot table, logged under that table. It is
-    a `for` loop's list (`for stack in Loot.roll(@game:chest) { … }`, blocks-1b, below).
+    a `for` loop's list (`for stack in Loot.roll(@game:chest) { … }`, blocks-1b, below),
+    or kept as a local list of unique stacks (`let drops = Loot.roll(…)`; built
+    2026-12-01, below).
   - `player.receive(stack)` follows the experience's delivery rule for script rewards
     (default: inventory, overflow at the feet). `inventory.give(stack) fails .full` and
     `world.drop(stack, at:)` are the explicit forms; `stack.burn(reason)` is a named sink.
@@ -1596,9 +1602,16 @@ owner, 2026-11-20, accepting the provisional call, with its alternative]:
   a number; another use of a setting (`1 / rate`, `grow_time + 30s`) is worked out at load
   and warned (P0446), not refused. A `chance:` naming a setting stays fixed at load. The
   alternatives: any use of a setting refused; a chance followed too.
-- **`Loot.roll(@table)` is a `for` loop's list only** (P0728): each turn holds one stack
-  and hands it on. The decided `let drops = Loot.roll(…)` waits on lists of unique
-  values. A loop over a roll can't `break`, `return` or `wait` (P0726). The roll's site is
+- **`Loot.roll(@table)` is a `for` loop's list** (P0728 until 2026-12-01): each turn holds
+  one stack and hands it on. A loop over a roll can't `break`, `return` or `wait` (P0726).
+  The decided `let drops = Loot.roll(…)` is built (2026-12-01, night-loot), as a list of
+  unique values under A6: the list is unique as a whole (passed, returned, never copied,
+  never left to vanish, not held across a `wait`); `drops[i]`, `first`, `last`, `max_by`,
+  `min_by` and a closure's item are looks; `remove(at: i)` takes one out, held; a `for`
+  over the list takes it, and each turn hands its stack on, with P0726 as for a roll;
+  `filter` and `sort_by` would copy and are P0906; `xs[i] = v` loses the stack there
+  (P0706). P0728 is no longer raised. These details follow A6 where B7 is silent and
+  wait on the owner's review. The roll's site is
   the call's place in the code (`Component@offset`), so a replay rolls the same. The
   alternatives: a list value; what a loop leaves burned; a site written by the script.
 - **`needs` on a block** keeps the component on the block's cell, as the engine's block
@@ -1642,10 +1655,17 @@ the provisional call, with its alternative]:
   run's world; the block is its type's default value. The alternative: always as the mod.
 - **A shape the engine can't fill is refused at the call in words.** No such shape exists
   yet. The alternative: refused by the checker.
-- Not built: keeping an `Area` in a var, syncing or sending it (a var holds no enum with
-  values and no `BlockPos` yet, P0407; `==` doesn't compare two, P0903), which is one
-  change for every such enum; functions over an `Area` (`contains`, `cells`, `bounds`);
-  a zone's, selection's or stroke's `area`.
+- Built (areas, 2026-12-01): a var keeps an `Area?` and a `BlockPos?`, saved and synced,
+  and with them any enum whose cases carry plain values or places, as one that may be
+  missing, as it keeps a `Vec3?`. `==` on two areas compares the cells they hold (a box
+  written either corner first is the same box), and on two `BlockPos` each axis.
+  `area.contains(pos)`, `area.cells` (from the smaller corner, along `x`, then `z`,
+  then up `y`; at most 32,768, as a fill takes, or the run fails) and `area.bounds`
+  (the smallest box that holds it, its smaller corner first), worked out by the
+  compiled code. Any code makes a `BlockPos` from its numbers, `BlockPos(x: 4, y: 64,
+  z: -2)`, labelled as a struct's fields are (the spelling Circuit's tier 2 proposal A1
+  suggested, still the owner's to confirm). Not built: sending one (an event's or
+  another mod's call); a zone's, selection's or stroke's `area`.
 
 Decided by the owner, 2026-11-20 (blocks-1's engine asks E3 and E6), where the language
 meets them; the E6 items are built (the engine's bulk-12, the compiler's blocks-e6, below),
@@ -2243,7 +2263,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   (Built since crossmod-1, the compiler's half: `if mod x { … } else { … }` is checked
   against the dependency's surface, its names exist only inside (P0621); since
   crossmod-unignore it runs, asking the engine whether the mod loaded (`calls.is-loaded`,
-  E2, bulk-16). Not built yet: optional data patches.)
+  E2, bulk-16). Optional data patches are built in the engine as `Patch(optional: true)`,
+  with its test (re-audit 2026-12-01).)
 - Each release publishes its interface (everything `pub` with its types, trait contracts,
   event parameters and public data keys), written by the compiler. The studio grades
   changes against the last release as breaking, compatible or internal, and publishing
@@ -2254,8 +2275,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   `patina publish` grades the release against the last one's interface and refuses a
   version that understates it; `deprecated("…")` warns a dependent's use, P0449; public
   data keys are in the graded interface, 2026-11-22; renamed data keys keep their old keys
-  as aliases (`was`, the engine's data stage, batch V). Not built yet: `deprecated` on a
-  struct's field or a trait's function.)
+  as aliases (`was`, the engine's data stage, batch V); `deprecated` on a struct's field and
+  a trait's function, warned where a dependent reads or gives the field or calls the
+  function, 2026-12-01.)
 - `internal fn` is one level between a component's own `fn` and `pub fn`: every
   component of its mod calls it, and the engine, and no other mod. Its mod's surface
   names it in a comment and doesn't declare it, so a dependent naming it is told why
@@ -2416,8 +2438,9 @@ asks E1-E6 in the crossmod-1 engine asks]:
   grades compatible and removing a deprecated item stays breaking (the alternative,
   internal, hides the signal semver guides count as minor); `deprecated("…")` stands on
   the item's or member's line or the line before, and a dependent's use of the type,
-  component, function or event warns (P0449), not yet on a struct field or a trait
-  function (the alternative, `@deprecated`, isn't what the decision writes).
+  component, function or event warns (P0449), and since 2026-12-01 a struct field read or
+  given and a trait function called (the alternative, `@deprecated`, isn't what the
+  decision writes).
 - **A glue holder's `self` is the dependency's component on the entity** (G), reached
   through the host as a `needs` is; its offer is declared under the dependency's
   component type; its function declares no reads or writes of its own; the trait's
@@ -2478,13 +2501,14 @@ asks E1-E6 in the crossmod-1 engine asks]:
   racing in `wait first` goes through the same function, raced as a local waiting call
   is; a race resumes a call paused on another mod's answer whenever it is woken, since
   the answer wakes the task, not the call (lists-seams S5).
-- Not built: a list or a map in an optional, an enum's case, an event's values or a trait's call. Built since (lists-seams): a list or a map of
+- Not built: a list or a map in an event's values or a trait's call. Built since (lists-seams): a list or a map of
   entities or players, a thing and a struct's trait value in a call to a `pub fn`
   (S1-S3), `call-each` for a loop of trait calls on narrow things (S6), and the bulk read
   for a list function whose closure reads one var of the mod's own component (S7: one
   shared entry a component part, `patina.bulk.part.<part>`, by the var's offset and
   width; measured in `specs/s7-measure.md`: at 100 entities `max_by`'s own cost falls
-  from 92 to 50 µs).
+  from 92 to 50 µs). Built since (X4 batch, 2026-12-01): a list or a map in an optional,
+  or in a struct an enum's case holds, in a call to a `pub fn`.
 
 How crossmod-unignore built crossmod-1's engine-backed halves [built 2026-11-21 on the
 engine's bulk-16; each call below decided under the owner's delegation, with its
@@ -2628,7 +2652,8 @@ flags any to change]:
   are (`entity.motion.pull(…)`): through the host, as a free function of the dependency,
   run as it, the receiver first; only on a value an entity backs, and never one that waits
   (P0215) (K2c, `5ee9494`, `d47ce17`). The alternative: the extend compiled into each
-  caller, run as the caller.
+  caller, run as the caller. Built since (X4 batch, 2026-12-01): on a value that crosses
+  as a `pub fn`'s argument does, as its bytes, run on no entity; a player's still isn't.
 - **Predicted code may call a dependency's function on the presser's own body** when the
   dependency's build marks it predictable on its surface (`// predicted`, or `// predicted
   on its first` when only its first parameter is asked of the press), and the declaration
@@ -3016,7 +3041,9 @@ except where marked]:
   recovered from an archive would give only the newest release, and `upgrade` would lose
   its older types. A development build without a ledger numbers its drafts from 1, with
   a warning when a component was built before [decided under the owner's delegation,
-  2026-11-19].
+  2026-11-19]; only when that component carries a release's versions (a released part,
+  or a draft past 1), since a mod never published has no ledger and its drafts of 1 are
+  declared again [narrowed 2026-12-01, play kit finding 6].
 - In `upgrade(old)`, `old.time_left` has the type the var had in the newest earlier
   release that saved it (the shape ledger holds every released shape), and is
   maybe-nothing: it is read only with `if let` (`if let t = old.time_left { … }`) or
@@ -3287,5 +3314,5 @@ distance, a speed, a rate or a bool in text, and a time of day for each reader; 
 trait function that `fails`; a mod's type named like an engine enum whose cases carry
 values; a typed loop binding; qualifying a clashing name; a narrower
 type on a mod's own event; another entity's waiting function, and another mod's
-started or raced; times in ticks outside a block timer; an `Area` kept in a var. Functions and constants outside a component are open
+started or raced; times in ticks outside a block timer. Functions and constants outside a component are open
 questions (grammar.md), not decisions.

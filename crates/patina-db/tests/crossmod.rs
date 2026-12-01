@@ -358,10 +358,10 @@ fn w_a_text_crosses_a_call_both_ways() {
     assert!(b.linked.is_some(), "it links");
 }
 
-/// A `text` crosses as a `pub fn`'s own argument or result only: not yet in a list
-/// (or a struct, an optional or an event).
+/// A `text` crosses in a list too, and the callee tells each: the caller's messages
+/// (X4 batch; before, P0215 refused it). `x4_compound.rs` has the bytes.
 #[test]
-fn w_a_list_of_texts_does_not_cross_yet() {
+fn w_a_list_of_texts_crosses() {
     let Some(backend) = backend() else { return };
     let s = belts(
         &backend,
@@ -386,12 +386,8 @@ fn w_a_list_of_texts_does_not_cross_yet() {
 ",
         vec![s],
     );
-    let e = errors(&b);
-    assert!(
-        e.iter()
-            .any(|(c, m)| *c == "P0215" && m.contains("`messages` can't cross")),
-        "{e:#?}"
-    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(b.linked.is_some(), "it links");
 }
 
 #[test]
@@ -1306,4 +1302,123 @@ component Ice: Freezable {
             errors(&b)
         );
     }
+}
+
+/// A provider that marks a struct's field and a trait's function `deprecated("…")`.
+const OLD_CRATES: &str = "pub struct Crate {
+    deprecated(\"use `items`\")
+    count: int = 0
+    items: int = 0
+}
+
+pub trait Freezable {
+    deprecated(\"use `chill`\") fn freeze(length: time) acts
+    fn chill(length: time) acts
+}
+
+pub component Conveyor: Freezable {
+    var frozen_for = 0s
+
+    fn freeze(length: time) acts {
+        frozen_for = length
+    }
+
+    fn chill(length: time) acts {
+        frozen_for = length
+    }
+}
+";
+
+#[test]
+fn x6_a_deprecated_field_and_trait_function_are_warned_where_used() {
+    // X6: `deprecated` on a struct's field and a trait's function, as on an item or
+    // a component's member: on the surface, and a dependent's use warns (P0449).
+    let Some(backend) = backend() else { return };
+    let s = belts(&backend, OLD_CRATES);
+    for line in [
+        "deprecated(\"use `items`\")",
+        "deprecated(\"use `chill`\") fn freeze(length: time) acts",
+    ] {
+        assert!(s.text.contains(line), "{line:?} in:\n{}", s.text);
+    }
+    let b = dependent(
+        &backend,
+        "component Freezer {
+    var n = 0
+
+    on use(by: Player) {
+        let c = Crate(count: 2, items: 3)
+        n = c.count + c.items
+        if let f = entity.Freezable? {
+            f.freeze(2s)
+            f.chill(1s)
+        }
+    }
+}
+
+component Ice: Freezable {
+    var cold = 0s
+
+    fn freeze(length: time) acts {
+        cold = length
+    }
+
+    fn chill(length: time) acts {
+        cold = length
+    }
+}
+",
+        vec![s],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(
+        b.linked.is_some(),
+        "it links: what is deprecated still works"
+    );
+    let warned: Vec<(String, Option<String>)> = b
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "P0449")
+        .map(|d| (d.message.clone(), d.help.clone()))
+        .collect();
+    let named = |what: &str| {
+        warned
+            .iter()
+            .filter(|(m, _)| m.starts_with(&format!("`{what}`")))
+            .count()
+    };
+    // The field where a literal gives it and where it is read; the function where
+    // it is called, not where `Ice` offers it.
+    assert_eq!(named("count"), 2, "{warned:#?}");
+    assert_eq!(named("freeze"), 1, "{warned:#?}");
+    assert_eq!(named("items"), 0, "{warned:#?}");
+    assert_eq!(named("chill"), 0, "{warned:#?}");
+    assert_eq!(warned.len(), 3, "{warned:#?}");
+    assert!(
+        warned.iter().any(|(m, h)| m
+            == "`count` is deprecated in `belts`: it goes in that mod's next major version"
+            && h.as_deref() == Some("use `items`")),
+        "{warned:#?}"
+    );
+    assert!(
+        warned
+            .iter()
+            .any(|(m, h)| m.starts_with("`freeze`") && h.as_deref() == Some("use `chill`")),
+        "{warned:#?}"
+    );
+    // The provider's own use is no warning.
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/belts.pta",
+        format!(
+            "{OLD_CRATES}\ncomponent Packer {{\n    var n = 0\n\n    on use(by: Player) {{\n        let c = Crate(count: 2)\n        n = c.count\n    }}\n}}\n"
+        ),
+    );
+    let own = db.build("belts", &Default::default());
+    assert!(
+        !own.diagnostics.iter().any(|d| d.code == "P0449"),
+        "{:#?}",
+        own.diagnostics
+    );
 }

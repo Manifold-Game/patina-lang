@@ -451,13 +451,15 @@ impl Ty {
     }
 
     /// Whether a value of this type can't be copied, only handed over, and can't
-    /// vanish [A6, A9]: an amount, an item stack, and a struct or optional holding
-    /// one.
+    /// vanish [A6, A9]: an amount, an item stack, and a struct, an optional or a
+    /// list holding one [B7].
     pub fn is_unique(self) -> bool {
         match self {
             Ty::Amount(_) => true,
             Ty::Host(h) => h.repr == Repr::Stack,
-            Ty::Opt(t) => t.is_unique(),
+            // A list of stacks (`Loot.roll(…)` kept in a local) is in one place at a
+            // time, as each of its items is [A6; B7].
+            Ty::Opt(t) | Ty::List(t) => t.is_unique(),
             Ty::Struct(s) => s.unique || s.fields.iter().any(|(_, t)| t.is_unique()),
             _ => false,
         }
@@ -553,6 +555,17 @@ impl Ty {
             self,
             Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate
         )
+    }
+
+    /// Whether this is the prelude's `Area` (`enum Area { box(from: BlockPos, to:
+    /// BlockPos) }`): an enum named so whose every case's values are block places.
+    /// A struct of the same shape is the same type, so the shape says it [B6; areas].
+    pub fn is_area(self) -> bool {
+        matches!(self, Ty::Payload(p) if p.name == "Area"
+        && p.cases.iter().all(|(_, fs)| {
+            fs.iter()
+                .all(|(_, t)| matches!(t, Ty::Host(h) if h.repr == Repr::BlockPos))
+        }))
     }
 
     /// Whether `none` of `T?` is a value `T` never takes (a task id of 0, an enum

@@ -16,7 +16,9 @@ component every player carries needs no `with` on a `Player`. Logic for a whole 
 **world component**, one per world, listed in the experience's data
 (`data/scope_components/<name>.ron`); it hears `player_joined`, `player_left`, `dawn` and
 `dusk`. A **realm** component is one per realm (a named group of worlds), and an
-**experience** component one overall.
+**experience** component one overall. Code reaches them as `world.Waves`,
+`realm.Questbook` (the realm its world is in; `player.realm.Questbook` is the player's)
+and `experience.Ledger`.
 
 `entity.add(C)` adds one of the mod's own components to an entity at run time: it does
 nothing if the entity already has one, it can't add another mod's component, and a failed
@@ -73,7 +75,8 @@ needs on every machine, and the `sync(owner)` vars on the owner's machine.
 
 A var's starting value is a literal. A var of an entity, player or thing type is kept by
 lasting id and reads `none` once the thing is gone. A var may be optional (`var anchor:
-Vec3? = none`), a list, a map, or a struct of plain values that may be missing.
+Vec3? = none`, `var corner: BlockPos? = none`, `var zone: Area? = none`), a list, a map,
+or a struct of plain values that may be missing.
 
 ## Traits
 
@@ -146,15 +149,19 @@ the run is about (`block.position`).
   interval that is a setting, or a setting times or over a number (`~grow_time`,
   `stages * 20t`), follows the setting when a data patch or a live edit changes it; one
   that uses a setting any other way is worked out when the mod loads, and the build
-  warns (P0446).
+  warns (P0446). A chance written as an `if` that is the whole handler, or its
+  opening line that leaves it (`if random(in: 0..99) < 5 { … }`), is rolled every time the
+  timer runs: the build warns, and its fix moves the chance into the header (P0518).
 - **`needs` on a block** keeps a component of the mod on the block's cell, read when the
   block's run starts and written back when it changed; the block calls its functions. The
   component keeps plain vars only, hears no events, has no settings and doesn't wait
   (P0456), and its code names no `entity` (P0465). In `on broken` it reads its starting
   values: its record went with the block.
-- **`Loot.roll(@table)`** rolls a loot table (`data/loot_tables/`), as a `for` loop's list
-  only (P0728): each turn holds one stack and hands it on, and the loop can't `break`,
-  `return` or `wait` (P0726). It needs `item.give`.
+- **`Loot.roll(@table)`** rolls a loot table (`data/loot_tables/`) and gives its stacks,
+  a list: a `for` loop's list, where each turn holds one stack and hands it on and the
+  loop can't `break`, `return` or `wait` (P0726), or kept in a local
+  (`let drops = Loot.roll(@game:chest_loot)`), a list of unique stacks (see
+  [Things that can't be copied](#things-that-cant-be-copied)). It needs `item.give`.
 - `on catch_up(missed: int, away: time)` runs once per block when its chunk loads, with
   how many timer runs it missed and how long it was away.
 - `on use(player: Player)` runs for a block whose definition marks it `manifold:usable`.
@@ -447,6 +454,11 @@ burned, and leaving one unspent is an error at the first line after its last use
 quick fix that inserts the hand-over. A value given away in only one branch "might be
 gone" after it. A unique value the run holds can't be held across a `wait`.
 
+A list of stacks (`let drops = Loot.roll(@game:chest_loot)`) is unique as a whole: it is
+given to a function that takes it, returned, or spent by a `for` over it, each turn
+handing its stack on. Reading an item (`drops[0]`, `drops.first`) gives a look, and
+`drops.remove(at: 0)` takes one out to hand on (see [Lists](types.md#lists)).
+
 `ticket.destroy()` spends a `unique struct`'s value on purpose. One that holds an item
 stack or coins isn't destroyed (P0727): the engine keeps count of those, so burn the
 coins or hand the stack on, and what is left then ends with nothing to keep. A `unique
@@ -624,7 +636,9 @@ path that says whose state it is (`me/game:quest_progress.open`, an entity in a 
 can list the entities with a component (`all(game:counter, first: 4)`). The compiler
 checks each binding against the scripts: a wrong component or var is an error in the
 screen file, and binding a var that isn't synced is an error whose quick fix adds `sync`
-to the var. A `client component`'s vars are each machine's own, kept on the entity there,
+to the var. A `sync(owner)` var reaches its owner only, so binding one under a subject
+other than the reader (`me`, or a team of theirs, whose members own it) is a warning
+(P0626). A `client component`'s vars are each machine's own, kept on the entity there,
 so a HUD layer or a screen on that machine binds them too (`me/game:scope.zooms`): they
 show what client code counts on that machine and never reach the server. Scripts never push to a screen; the screen follows the state. A player's screen reaches
 the server only through [requests](events.md#requests).

@@ -77,7 +77,13 @@ pub fn stored(ty: Ty) -> Stored {
         {
             Stored::I64
         }
-        Ty::Host(h) if h.repr == patina_sema::Repr::Point => {
+        // A place, or a block's place [B6; areas].
+        Ty::Host(h)
+            if matches!(
+                h.repr,
+                patina_sema::Repr::Point | patina_sema::Repr::BlockPos
+            ) =>
+        {
             Stored::Cells(crate::lower::flat(ty).len() as u32)
         }
         Ty::Struct(_) | Ty::Payload(_) => Stored::Cells(crate::lower::flat(ty).len() as u32),

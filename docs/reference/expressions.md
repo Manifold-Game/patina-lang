@@ -70,8 +70,10 @@ component Grid {
 ## Comparison and logic
 
 `==` and `!=` compare values of one type: numbers and quantities by value, text by its
-characters, structs field by field, enum cases (without values), entities by lasting id
-and assets by key. `<`, `<=`, `>`, `>=` order numbers, quantities, moments and times of
+characters, structs field by field, lists item by item (as many items, each the same at
+its place), enum cases (without values), entities by lasting id,
+assets by key, block places axis by axis, and areas by the cells they hold (a box
+written either corner first is the same box). `<`, `<=`, `>`, `>=` order numbers, quantities, moments and times of
 day. `x in range` asks whether a range holds `x`. `!`, `&&` and `||` take `bool`s, and
 `&&` and `||` stop as soon as the answer is known.
 

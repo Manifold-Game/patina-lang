@@ -420,11 +420,20 @@ impl Glue<'_> {
             .get(module)
             .map_or(module, String::as_str);
         // A dependency's `extend` function: its receiver is the entity the call is
-        // made on, and goes first in its arguments, to a free function [K2c].
+        // made on, and goes first in its arguments, to a free function [K2c]; or,
+        // of a value other than an entity's, that value's bytes (X4 batch).
         let free = !c.is_component();
         let own: &[patina_sema::items::HandlerParam] =
             if free { &f.params[1..] } else { &f.params };
-        let mut params = vec![ValTy::I64, ValTy::I64];
+        let recv = match c.holder {
+            patina_sema::items::Holder::Extend(t) if free && !HostPrelude::extends_entity(t) => t,
+            _ => Ty::Entity,
+        };
+        let mut params = match recv {
+            Ty::Entity => vec![ValTy::I64, ValTy::I64],
+            other => flat(other),
+        };
+        let width = params.len();
         for p in own {
             params.extend(flat(p.ty));
         }
@@ -435,12 +444,12 @@ impl Glue<'_> {
             results.clone(),
         );
         let handle = b.param(0);
-        let receiver = [b.param(0), b.param(1)];
-        let locals: Vec<Local> = (2..params.len()).map(|i| b.param(i)).collect();
+        let receiver: Vec<Local> = (0..width).map(|i| b.param(i)).collect();
+        let locals: Vec<Local> = (width..params.len()).map(|i| b.param(i)).collect();
         let mut texts = Vec::new();
         let mut fixed = 0;
         if free {
-            fixed += wire::sized(&mut b, Ty::Entity, &receiver, &mut 0, &mut texts);
+            fixed += wire::sized(&mut b, recv, &receiver, &mut 0, &mut texts);
         }
         let mut k = 0;
         for p in own {
@@ -457,7 +466,7 @@ impl Glue<'_> {
         )[0];
         let q = b.set(ValTy::I32, Expr::Op(l(buf)));
         if free {
-            wire::encode(&mut b, Ty::Entity, &receiver, &mut 0, q);
+            wire::encode(&mut b, recv, &receiver, &mut 0, q);
         }
         let mut k = 0;
         for p in own {
@@ -525,7 +534,9 @@ impl Glue<'_> {
     /// free function (`target::free`) [K2c; base-lib-4]: `(bundle, _, args, len)`,
     /// its receiver the arguments' first value, an entity, then its parameters. It
     /// runs with no frames of its own (an `extend` holds no state), on the receiver.
-    pub fn free_fn_entry(&self, f: &FnSig) -> Result<Function, String> {
+    /// An `extend` of `ty`, a value other than an entity's, reads its receiver as
+    /// that value's bytes and runs on no entity (X4 batch).
+    pub fn free_fn_entry(&self, f: &FnSig, ty: Ty) -> Result<Function, String> {
         let mut b = FnBuilder::new(
             crate::offers::entry_name(&f.qualified),
             vec![ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
@@ -535,10 +546,18 @@ impl Glue<'_> {
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
         self.no_timer_runs(&mut b);
         let p = b.set(ValTy::I32, Expr::Op(l(args)));
-        let receiver = [b.local(ValTy::I64), b.local(ValTy::I64)];
-        wire::decode(&mut b, Ty::Entity, &receiver, &mut 0, p);
-        let mut call_args = vec![i32c(0), l(receiver[0]), l(receiver[1])];
-        call_args.extend(receiver.iter().map(|r| l(*r)));
+        let mut call_args = Vec::new();
+        if HostPrelude::extends_entity(ty) {
+            let receiver = [b.local(ValTy::I64), b.local(ValTy::I64)];
+            wire::decode(&mut b, Ty::Entity, &receiver, &mut 0, p);
+            call_args.extend([i32c(0), l(receiver[0]), l(receiver[1])]);
+            call_args.extend(receiver.iter().map(|r| l(*r)));
+        } else {
+            let receiver: Vec<Local> = flat(ty).into_iter().map(|t| b.local(t)).collect();
+            wire::decode(&mut b, ty, &receiver, &mut 0, p);
+            call_args.extend([i32c(0), i64c(0), i64c(0)]);
+            call_args.extend(receiver.into_iter().map(l));
+        }
         for param in f.params.iter().skip(1) {
             let outs: Vec<Local> = flat(param.ty).into_iter().map(|t| b.local(t)).collect();
             wire::decode(&mut b, param.ty, &outs, &mut 0, p);

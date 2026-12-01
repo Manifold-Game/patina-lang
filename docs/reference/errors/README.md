@@ -198,6 +198,7 @@ under.
 | [P0515](p05.md#p0515-a-buttons-value-is-read) | error | A button's value is read | `patina-sema/check.rs` |
 | [P0516](p05.md#p0516-client-codes-press-is-marked-predicted) | error | Client code's press is marked `predicted` | `patina-sema/items.rs` |
 | [P0517](p05.md#p0517-client-codes-release-names-how-long-it-was-held) | error | Client code's release names how long it was held | `patina-sema/items.rs` |
+| [P0518](p05.md#p0518-a-block-timers-chance-is-written-as-an-if) | warning | A block timer's chance is written as an `if` | `patina-sema/blocks.rs` |
 | [P0601](p06.md#p0601-there-is-no-asset-or-no-component-by-that-name) | error | There is no asset, or no component, by that name | `patina-manifold/screens.rs`, `patina-sema/items.rs` |
 | [P0602](p06.md#p0602-a-screen-names-a-var-the-component-doesnt-have) | error | A screen names a var the component doesn't have | `patina-manifold/screens.rs`, `patina-sema/items.rs` |
 | [P0603](p06.md#p0603-a-screen-shows-a-var-that-isnt-sync) | error | A screen shows a var that isn't `sync` | `patina-manifold/screens.rs` |
@@ -221,6 +222,7 @@ under.
 | [P0622](p06.md#p0622-if-mod-names-a-mod-that-isnt-a-dependency) | error | `if mod` names a mod that isn't a dependency | `patina-sema/check.rs` |
 | [P0623](p06.md#p0623-if-mod-names-a-required-dependency) | warning | `if mod` names a required dependency | `patina-sema/check.rs` |
 | [P0625](p06.md#p0625-a-blocks-state-names-a-property-or-value-its-definition-doesnt-declare) | error | A block's state names a property or value its definition doesn't declare | `patina-sema/blocks.rs` |
+| [P0626](p06.md#p0626-a-screen-shows-an-owners-var-under-another-subject) | warning | A screen shows an owner's var under another subject | `patina-manifold/screens.rs` |
 | [P0701](p07.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/items.rs` |
 | [P0702](p07.md#p0702-a-function-fails-with-something-other-than-an-enum) | error | A function fails with something other than an enum | `patina-sema/items.rs` |
 | [P0703](p07.md#p0703-a-call-that-can-fail-isnt-handled) | error | A call that can fail isn't handled | `patina-sema/check.rs` |
@@ -248,7 +250,6 @@ under.
 | [P0725](p07.md#p0725-a-closure-hands-over-a-unique-value) | error | A closure hands over a unique value | `patina-sema/unique.rs` |
 | [P0726](p07.md#p0726-a-loop-over-a-roll-stops-early-or-waits) | error | A loop over a roll stops early or waits | `patina-sema/check.rs`, `patina-sema/unique.rs` |
 | [P0727](p07.md#p0727-a-unique-value-that-is-counted-cant-be-destroyed) | error | A unique value that is counted can't be destroyed | `patina-sema/check.rs` |
-| [P0728](p07.md#p0728-lootroll-is-not-a-loops-list) | error | `Loot.roll` is not a loop's list | `patina-sema/check.rs` |
 | [P0729](p07.md#p0729-a-unique-struct-is-passed-where-a-trait-is-wanted) | error | A unique struct is passed where a trait is wanted | `patina-sema/check.rs` |
 | [P0801](p08.md#p0801-the-hosts-prelude-declares-a-type-of-a-kind-it-has-no-name-for) | error | The host's prelude declares a type of a kind it has no name for | `patina-sema/prelude.rs` |
 | [P0802](p08.md#p0802-the-hosts-prelude-names-a-type-it-doesnt-declare) | error | The host's prelude names a type it doesn't declare | `patina-sema/prelude.rs` |

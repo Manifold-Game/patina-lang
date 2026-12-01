@@ -930,6 +930,9 @@ impl Parser {
                 if self.at("}") || self.at_eof() {
                     break;
                 }
+                // A field or a function may be marked, as a component's members are
+                // [X6].
+                self.deprecation();
                 if self.at("fn")
                     || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
                 {
@@ -951,6 +954,7 @@ impl Parser {
                         "expected a field (`name: Type`) or a function, found {found}"
                     ));
                 }
+                self.marked = None;
             }
             self.expect("}");
         }
@@ -969,6 +973,9 @@ impl Parser {
                 if self.at("}") || self.at_eof() {
                     break;
                 }
+                // A function or an event may be marked, as a component's members
+                // are [X6].
+                self.deprecation();
                 if self.at("fn") {
                     self.fn_member();
                 } else if self.at("event") {
@@ -984,6 +991,7 @@ impl Parser {
                     let found = self.found();
                     self.recover(format!("expected `fn` or `event`, found {found}"));
                 }
+                self.marked = None;
             }
             self.expect("}");
         }

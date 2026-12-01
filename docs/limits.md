@@ -357,8 +357,10 @@ Limits are for each mod, each tick:
   it runs only for copies a release saved: between two saves of one draft, a var it sets
   is carried as any var is, and `P0971` says when that starts it again.
 - A missing `.patina/shapes.txt` numbers a development build's drafts from 1, with a
-  warning when a component was built before; `patina publish` refuses when the folder's
-  component or archive carries released versions the file would have held.
+  warning when the folder's component carries a release's versions (a released part, or
+  a draft past 1). A mod never published has no ledger, since no build writes one, and
+  rebuilding it says nothing. `patina publish` refuses when the folder's component or
+  archive carries released versions the file would have held.
 - An enum case renamed with `was` (`rain was drizzle`) keeps its saved values, wherever
   a part holds the enum. Only the case's name: its values' fields keep their names (a
   `was` on a case's field is not built), and a case renamed without `was` loses every
@@ -652,10 +654,12 @@ Limits are for each mod, each tick:
   caller's to keep and `cancel()`, which cancels the call), and it can be an arm of
   `wait first`, whose losing arm is cancelled with the call (lists-seams S4, S5). Not yet:
   one that fails (a function that waits can't fail anyway).
-- A `text` crosses as a `pub fn`'s own argument or result: its message (its key and its
+- A `text` crosses as a `pub fn`'s argument or result: its message (its key and its
   values) as the bytes it is, so a callee that tells it tells the caller's message, read
-  from the caller's catalog (`hill.tell("You hold the hill.")`, rung 18 V). Not yet in a
-  struct, an optional, a list, an event or a trait's function (P0443).
+  from the caller's catalog (`hill.tell("You hold the hill.")`, rung 18 V); and inside a
+  struct, an optional, an enum's case, a list or a map, as a `string` would (X4 batch). A
+  `pub` trait's function takes and gives one too, alone or inside what its call carries.
+  Not yet in an event's values (P0511).
 - A string crosses; so do a team or another placed thing (by its lasting id), a `T?` of
   anything that crosses (base-lib-2, K2g), and, in a call to a `pub fn`, a list or a map
   of what crosses (each side builds its own rows; crossmod-1), and a struct, an enum case
@@ -666,9 +670,10 @@ Limits are for each mod, each tick:
   or a block cell's, whatever either mod's things' width), and a struct's trait value
   alone or in a list, by its struct's name and bytes (lists-seams S1-S3). The callee calls
   a trait value's functions only for its own structs (a struct it doesn't know fails the
-  call in words, as a data value's does). Not yet: a list or a map in an optional or an
-  enum's case, and a list, a map, a thing or a trait value in an event's values or a
-  trait's call.
+  call in words, as a data value's does). A list or a map of what crosses may be
+  missing (`[int]?`, `[Player]?`), and an enum's case may hold one in a struct (a case's
+  own value can't be a list), in a call to a `pub fn` both ways (X4 batch). Not yet: a
+  list, a map, a thing or a trait value in an event's values or a trait's call.
 - A loop whose body only calls a trait's function on each thing of a list (`for t in
   things { t.warm(by) }`), with constant or local arguments and no failure, is one
   `calls.call-each` for other mods' things, the mod's own called directly between them, in
@@ -712,8 +717,8 @@ Limits are for each mod, each tick:
   write runs the trait's default against the component's surface. Two mods offering one
   trait for one component type: the mod later in load order is refused at load, the
   notice naming both, and the first offer keeps working (the engine's E5, bulk-19).
-- `deprecated("…")` marks an item or a member; a dependent's use is a warning (P0449). Not
-  yet on a struct's field or a trait's function.
+- `deprecated("…")` marks an item or a member, a struct's field and a trait's function
+  among them; a dependent's use is a warning (P0449).
 - An `internal fn` is called by every component of its mod and by the engine, and by no
   other mod: a dependent naming it is P0230, and the engine refuses another mod's call on
   every route (declarations v18, `internal_fns`). A trait's function can't be one (P0429).
@@ -732,9 +737,11 @@ Limits are for each mod, each tick:
   members are the component's.
 - A dependency's `extend` block's `pub fn`s are on its surface and called as the mod's
   own are (`entity.motion.pull(…)`): through the host, as a free function of the
-  dependency, run as it, on a value an entity backs (an `Entity`, a `Player`, `Motions`),
-  which goes first in the call (base-lib-4, K2c; Q8). An `extend` of any other type
-  can't be called from another mod yet (P0215).
+  dependency, run as it, the receiver first in the call. On a value an entity backs (an
+  `Entity`, `Motions`) the receiver is the entity (base-lib-4, K2c; Q8); on a value that
+  crosses as a `pub fn`'s argument does (a struct, a place, a number), its bytes, and it
+  runs on no entity (`span.width(by: 3)`, X4 batch). A player's `extend`, and one of a
+  unique value or of what doesn't cross, can't be called from another mod yet (P0215).
 - Predicted code may call a dependency's function on the presser's own body when the
   dependency's build marks it so on its surface (`// predicted`): its code, closed over
   what it calls, does only what both machines answer and asks the press's reaction for
@@ -1242,8 +1249,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   start plus the direction times the distance, worked out here), its `distance`, and
   its `entity` by this machine's handle, which is what `entity` and `me` are in client
   code (`hit.entity == entity`); the engine's durable id for it is not read. A hit has
-  no block or face, as a server's has none (`pointer.block` and `pointer.face` are the
-  pointer's). Overlay nodes are not asked for. Each call asks the engine at once: it
+  no block or normal here: a server's has both since P5, but reading either in client
+  code is P0854 (`pointer.block` and `pointer.face` are the pointer's). Overlay nodes are not asked for. Each call asks the engine at once: it
   sets no limit a frame or a mod, and a ray costs the blocks it walks and the entities
   this machine shows. Server code is refused both (P0859); an engine without
   `client_raycast` builds no mod that casts one.
@@ -1321,8 +1328,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   server component.
 - What client code does with what it points at is held by limits that were here before
   it: a request carries no `BlockPos` and no `Vec3` (P0512), so a click sends a block's
-  `x`, `y` and `z` as ints or a place's as floats (`spot.x / 1m`), and server code can't
-  make a `BlockPos` of three ints yet; a var keeps no `BlockPos?` (P0407).
+  `x`, `y` and `z` as ints or a place's as floats (`spot.x / 1m`), and server code makes
+  the `BlockPos` again: `BlockPos(x: x, y: y, z: z)`.
 
 ## In the browser (rung 15)
 
@@ -1368,12 +1375,18 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 ## Worlds, realms and the experience
 
 - **Three levels of shared state** [O8]: `world.Waves` (one per world, on the world's
-  carrier), `player.realm.Questbook` (a realm's), and `experience.Ledger` (one overall).
+  carrier), `realm.Questbook` or `player.realm.Questbook` (a realm's), and
+  `experience.Ledger` (one overall).
   Which components sit on which carrier is the experience's data,
   `data/scope_components/<name>.ron` (`scope: World`, `Realm("<key>")` or `Experience`).
   Reading another component's var isn't built (P0909): its `pub fn`s are called.
 - **`world` and `realm` are the save's own world and its realm** in this compiler, not
-  the world the code's entity is in. `realm.Comp` isn't built; `player.realm.Comp` is.
+  the world the code's entity is in (that needs an engine call for an entity's world;
+  `world-spaces` has only `realm-of-player`). `realm.Comp` is the component on the
+  carrier of the realm the save's own world is in: `world-info` of that world names the
+  realm, and `scope-carrier` of the realm is the carrier, each asked at the read. A
+  world the engine names no realm of, or a realm with no components of its own, fails
+  the run in words. `player.realm.Comp` is the player's realm's.
 - **A world opened by code**, `realm.open_world(@game:crypt)`, is a `WorldSpace`: safe to
   keep in any component's var. It opens when the run succeeds, at the tick's end; a
   failed run opens nothing. It joins its kind's realm (the kind's data says which).
@@ -1457,6 +1470,17 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   world (a block's cell's in block code, else the default world), at most 512 m, never
   rewound. Code that computes only may call it. In predicted code it goes in
   `server { }`: the engine rewinds a predicted run's trace.
+- `aim.trace(within:, hits:, shape: .sphere(r))` sweeps a sphere of radius `r` along
+  the aim (P5): the engine holds `r` to 8 m, takes one not above zero (or not a number)
+  as a ray, and is sent it as an `f32`. `world.trace` takes no shape: the decision gives
+  it none.
+- A `Hit`'s `normal` (a `Vec3`, the engine's `f32`s) and `block` (the cell, a
+  `BlockPos?`, none for an entity) are the engine's `TraceHitWire`'s; the block's value
+  is not read (`world.block_at(hit.block)` reads it). Predicted code reads both outside
+  `server { }`. Its `region` (an entity's hit volume) isn't bound: the engine gives
+  the region's index in the model's own list, not its key (`mymod:head`), and no host
+  call turns one into the other. Client code's `camera.trace` gives neither a normal nor
+  a block (P0854 to read them).
 - A server `on release(@a, held: time)` is given how long the key was held, as a
   predicted one is (its relay raises it). A press is given nothing (P0502).
 
@@ -1597,9 +1621,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - **A block's timer in ticks** (`on every 20t`, `~200t`, `20t..40t`) counts whole
   ticks, at least one: `0.5t` and a sum of seconds and ticks are P0475. Ticks are a
   block timer's only: `wait 20t` and an entity's `on every 20t` are P0902.
-- **`Loot.roll(@table)`** is a `for` loop's list (P0728): each turn hands its stack
-  on (P0706), and the loop can't `break`, `return` or `wait` while stacks are still
-  to come (P0726). A roll gives at most 64 stacks; it needs `item.give`. Two rolls in
+- **`Loot.roll(@table)`** is a `for` loop's list, or a local list of unique stacks
+  (`let drops = …`): each turn of a loop over it hands its stack on (P0706), and the
+  loop can't `break`, `return` or `wait` while stacks are still to come (P0726). A list
+  of stacks isn't kept in a component's `var`, and `filter` and `sort_by` of one are
+  refused (P0906). A roll gives at most 64 stacks; it needs `item.give`. Two rolls in
   one tick at one call's place draw apart, and the roll has no entity, luck or block
   of its own: a table's conditions on those don't hold.
 - **`wait world.fill(area, with: @kind)`** fills an `Area` with a block's type's
@@ -1615,10 +1641,15 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   needs `world_fill` and `task_event_waits` from the engine.
 - **An `Area` is a box only**, `Area.box(a, to: b)`, either corner first. A
   `match` over one needs `else` (P0715): shapes come as cases. It is made, handed
-  to functions and matched; a var can't keep one yet (P0407), and `==` doesn't
-  compare two (P0903). A script has a
-  `BlockPos` only in a block's code or a block event, or from `pointer.block` in client
-  code; an entity's server code can't name one yet, so it can't fill.
+  to functions and matched, and a var keeps one that may be missing (`var zone:
+  Area? = none`), saved and synced, as it keeps a `BlockPos?`; a plain `Area` or
+  `BlockPos` var is refused, as a plain `Vec3` one is (P0407). An event or a call to
+  another mod doesn't carry one yet. `==` compares two by the cells they hold, and two
+`BlockPos` axis by axis; a `BlockPos?` or an `Area?` is compared only with `none`,
+as an `int?` is (P0903). `area.cells` lists at most 32,768 cells, as a fill takes:
+listing a larger area fails the run. Any code makes a `BlockPos` from its numbers,
+  `BlockPos(x: 4, y: 64, z: -2)`, each labelled as a struct's fields are, so an
+  entity's server code can fill too.
 - **A block's other settings are its kind's**, read when its code runs, so a change
   to them in data reaches the code without building the mod again.
 - **A failed run of a block** is undone alone: each cell of a timer's runs (or of a

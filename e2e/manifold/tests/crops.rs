@@ -48,6 +48,10 @@
 //! - `a_broken_pinata_drops_its_loot_tables_stacks` (blocks-1b, E2): the test-only
 //!   piñata's `on broken` rolls its loot table (`Loot.roll`) and drops the stack it
 //!   gives, minted under the table.
+//! - `a_kept_roll_hands_on_each_of_its_stacks` (B7): the test-only hoard's use keeps
+//!   its loot table's roll in a local list (`let drops = Loot.roll(…)`), gives the
+//!   first stack, taken out with `remove(at:)`, to the player, and hands the list to
+//!   a function that drops the rest where it stands; the run balances.
 //! - `a_needed_component_is_kept_on_the_cell` (blocks-1b, E3b): the test-only
 //!   keeper's `needs counter: Counter` is a record on its cell, which its timer's runs
 //!   count on in turn, and which goes with the block when it breaks.
@@ -91,6 +95,7 @@ const BREAKER: &str = "patina-crops:breaker";
 const TALLY: &str = "patina-crops:tally";
 const PINATA: &str = "patina-crops:pinata";
 const KEEPER: &str = "patina-crops:keeper";
+const HOARD: &str = "patina-crops:hoard";
 const MASON: &str = "patina-crops:mason";
 const PETAL: &str = "patina-crops:night_petal";
 const DEW: &str = "patina-crops:dew";
@@ -1166,6 +1171,52 @@ fn a_broken_pinata_drops_its_loot_tables_stacks() {
         .collect();
     assert_eq!(rolled.len(), 1, "one roll's stack: {:?}", r.minted());
     assert_eq!((rolled[0].0.as_str(), rolled[0].1), (PETAL, 2));
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// B7: the test-only hoard (`scripts/hoard.pta`) keeps its roll in a local list. Used,
+/// its table gives two stacks, made under the table: the first (two petals), taken
+/// out with `remove(at:)`, reaches the player's bag; the list goes to a function that
+/// drops the rest (a dew) on the ground. Nothing is left held: the run is not undone
+/// as unbalanced, and nothing is said.
+#[test]
+fn a_kept_roll_hands_on_each_of_its_stacks() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, HOARD);
+    let before = r.ledger().len();
+    r.use_block(at);
+    r.step(4);
+    let mut rolled: Vec<_> = r
+        .minted()
+        .into_iter()
+        .filter(|(_, _, source)| source.contains("hoard"))
+        .map(|(kind, count, _)| (kind, count))
+        .collect();
+    rolled.sort();
+    assert_eq!(
+        rolled,
+        [(DEW.to_string(), 1), (PETAL.to_string(), 2)],
+        "one roll's two stacks: {:?}",
+        r.minted()
+    );
+    assert_eq!(r.petals(), 2, "the first stack, in the bag");
+    let after = r.ledger();
+    for e in &after[before..] {
+        eprintln!("ledger: {e}");
+    }
+    let landed: Vec<&String> = after[before..]
+        .iter()
+        .filter(|e| e.contains("Ground"))
+        .collect();
+    assert_eq!(
+        landed.len(),
+        1,
+        "the rest on the ground: {:#?}",
+        &after[before..]
+    );
+    assert!(landed[0].contains("count: 1"), "the dew: {}", landed[0]);
     r.no_problems();
     r.server.shutdown().unwrap();
 }

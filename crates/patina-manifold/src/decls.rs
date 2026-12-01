@@ -235,6 +235,15 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
             prelude,
             registries,
         ),
+        // A block's place: three whole numbers [B6; areas].
+        Ty::Host(h) if h.repr == Repr::BlockPos => record_kind(
+            ["x", "y", "z"]
+                .into_iter()
+                .map(|n| (n.to_string(), Ty::Int))
+                .collect(),
+            prelude,
+            registries,
+        ),
         Ty::Struct(s) => record_kind(s.fields.clone(), prelude, registries),
         Ty::Payload(p) => Value::variant(
             "Enum",
@@ -602,6 +611,8 @@ fn zero_bytes(ty: Ty, out: &mut Vec<u8>) {
             out.extend_from_slice(&0f64.to_le_bytes())
         }
         Ty::Host(h) if h.repr == Repr::Point => out.extend_from_slice(&[0; 24]),
+        // A block's place: three varints of 0 [B6; areas].
+        Ty::Host(h) if h.repr == Repr::BlockPos => out.extend_from_slice(&[0; 3]),
         Ty::Struct(s) => {
             for (_, t) in &s.fields {
                 zero_bytes(*t, out);

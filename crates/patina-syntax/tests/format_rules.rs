@@ -1062,3 +1062,13 @@ fn was_on_a_case_and_a_struct_is_spaced_as_a_vars() {
     same("enum Log {\n    seen(sky: Weather, at: int) was spotted\n    nothing\n}\n");
     same("struct Gather was Collect {\n    count: int = 1\n}\n");
 }
+
+#[test]
+fn x6_deprecated_on_a_field_and_a_trait_function_keeps_its_place() {
+    same(
+        "pub struct Crate {\n    deprecated(\"use `items`\")\n    count: int = 0\n    deprecated(\"why\") items: int = 0\n}\n",
+    );
+    same(
+        "pub trait Freezable {\n    deprecated(\"use `chill`\") fn freeze(length: time) acts\n}\n",
+    );
+}

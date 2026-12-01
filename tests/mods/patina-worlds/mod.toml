@@ -2,7 +2,8 @@
 # experience-worlds). A lever opens a crypt (a world kind of the mod's), sends the
 # player there and closes it; every world's watch hears its own world open and start
 # closing; the experience's ledger hears worlds close and players move between
-# worlds. Fixture content in its own namespace.
+# worlds; a counter reaches the default realm's own tally (`realm.Tally`). Fixture
+# content in its own namespace.
 [package]
 id = "patina-worlds"
 name = "patina-worlds"

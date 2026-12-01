@@ -186,7 +186,16 @@ pub enum Pure {
     /// A direction one metre long: `.up` is `[0, 1, 0]`, `.north` `[0, 0, -1]`
     /// [E5; rung 18].
     Direction([i8; 3]),
+    /// Whether an area holds a place [B6; areas].
+    AreaContains,
+    /// Every cell an area holds, at most [`AREA_CELLS`] [B6; areas].
+    AreaCells,
+    /// The smallest box that holds an area, its smaller corner first [B6; areas].
+    AreaBounds,
 }
+
+/// The most cells an area's `cells` lists: as many as a fill takes [B6; areas].
+pub const AREA_CELLS: i64 = 32_768;
 
 impl Pure {
     /// The member a host target names, when the compiled code works it out.
@@ -211,6 +220,9 @@ impl Pure {
             "guest:vec.south" => Pure::Direction([0, 0, 1]),
             "guest:vec.east" => Pure::Direction([1, 0, 0]),
             "guest:vec.west" => Pure::Direction([-1, 0, 0]),
+            "guest:shape.contains" => Pure::AreaContains,
+            "guest:shape.cells" => Pure::AreaCells,
+            "guest:shape.bounds" => Pure::AreaBounds,
             _ => return None,
         })
     }
@@ -415,13 +427,21 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
             Repr::Placed => vec![ValTy::I64],
             // x, y, z.
             Repr::Point => vec![ValTy::F64; 3],
-            // Its point, its distance, and its entity as an `Entity?`.
+            // Its point, its distance, its entity as an `Entity?`, then the way the
+            // surface faces as a `Vec3` and the block's cell as a `BlockPos?` [P5].
             Repr::Hit => vec![
                 ValTy::F64,
                 ValTy::F64,
                 ValTy::F64,
                 ValTy::F64,
                 ValTy::I32,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::I32,
+                ValTy::I64,
                 ValTy::I64,
                 ValTy::I64,
             ],
@@ -6295,7 +6315,178 @@ impl Lw<'_> {
                     })
                     .collect()
             }
+            Pure::AreaContains => {
+                let at = self.expr(&args[0]);
+                self.area_contains(&r, &at)
+            }
+            Pure::AreaBounds => {
+                let mut out = vec![Operand::I32(0)];
+                let ends: Vec<_> = (0..3)
+                    .map(|k| self.ends(r[1 + k].clone(), r[4 + k].clone()))
+                    .collect();
+                out.extend(ends.iter().map(|e| e.0.clone()));
+                out.extend(ends.iter().map(|e| e.1.clone()));
+                out
+            }
+            Pure::AreaCells => self.area_cells(&r, e.range),
         }
+    }
+
+    /// The smaller and the larger of two whole numbers.
+    fn ends(&mut self, a: Operand, b: Operand) -> (Operand, Operand) {
+        let (lo, hi) = (self.temp(ValTy::I64), self.temp(ValTy::I64));
+        let le = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LeS, ValTy::I64, a.clone(), b.clone()),
+        );
+        self.emit_if(
+            le,
+            vec![
+                Inst::Set(lo, Expr::Op(a.clone())),
+                Inst::Set(hi, Expr::Op(b.clone())),
+            ],
+            vec![Inst::Set(lo, Expr::Op(b)), Inst::Set(hi, Expr::Op(a))],
+        );
+        (Operand::Local(lo), Operand::Local(hi))
+    }
+
+    /// Whether area `r` (its case, then a box's corners) holds place `at`: on each
+    /// axis, between the corners' ends, whichever corner is the smaller [B6; areas].
+    fn area_contains(&mut self, r: &[Operand], at: &[Operand]) -> Vec<Operand> {
+        let le = |me: &mut Self, a: &Operand, b: &Operand| {
+            me.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LeS, ValTy::I64, a.clone(), b.clone()),
+            )
+        };
+        let and = |me: &mut Self, a: Operand, b: Operand| {
+            me.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, a, b))
+        };
+        let mut inside = Operand::I32(1);
+        for k in 0..3 {
+            let (f, t, p) = (&r[1 + k], &r[4 + k], &at[k]);
+            let (fp, pt) = (le(self, f, p), le(self, p, t));
+            let up = and(self, fp, pt);
+            let (tp, pf) = (le(self, t, p), le(self, p, f));
+            let down = and(self, tp, pf);
+            let axis = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, up, down));
+            inside = and(self, inside, axis);
+        }
+        vec![inside]
+    }
+
+    /// Area `r`'s cells as a list in this run's memory, from its smaller corner:
+    /// along `x`, then `z`, then up `y`. One with more than [`AREA_CELLS`] fails the
+    /// run [B6; areas].
+    fn area_cells(&mut self, r: &[Operand], at: TextRange) -> Vec<Operand> {
+        let ends: Vec<_> = (0..3)
+            .map(|k| self.ends(r[1 + k].clone(), r[4 + k].clone()))
+            .collect();
+        // Each axis' width. A span past the cap is refused before the product,
+        // which then can't wrap; the larger end less the smaller, unsigned, is the
+        // span whatever the ends are.
+        let mut big = Operand::I32(0);
+        let mut width = Vec::new();
+        for (lo, hi) in &ends {
+            let span = self.set(
+                ValTy::I64,
+                Expr::Bin(BinOp::Sub, ValTy::I64, hi.clone(), lo.clone()),
+            );
+            let over = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::GeU,
+                    ValTy::I64,
+                    span.clone(),
+                    Operand::I64(AREA_CELLS),
+                ),
+            );
+            big = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, big, over));
+            width.push(self.set(
+                ValTy::I64,
+                Expr::Bin(BinOp::Add, ValTy::I64, span, Operand::I64(1)),
+            ));
+        }
+        let xz = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Mul, ValTy::I64, width[0].clone(), width[2].clone()),
+        );
+        let n = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Mul, ValTy::I64, xz.clone(), width[1].clone()),
+        );
+        let over = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtU, ValTy::I64, Operand::I64(AREA_CELLS), n.clone()),
+        );
+        let big = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, big, over));
+        self.fault_if(
+            big,
+            format!("an area's `cells` lists at most {AREA_CELLS} cells, and this area holds more"),
+            at,
+        );
+        let item = Ty::Host(patina_sema::HostTy {
+            id: 0,
+            repr: Repr::BlockPos,
+        });
+        let stride = list_stride(item) as i32;
+        let n32 = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, n.clone()));
+        let bytes = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Mul, ValTy::I32, n32.clone(), Operand::I32(stride)),
+        );
+        let rows = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![bytes, Operand::I32(8)],
+            results: vec![rows],
+        });
+        let (i, row) = (self.temp(ValTy::I64), self.temp(ValTy::I32));
+        self.emit(Inst::Set(i, Expr::Op(Operand::I64(0))));
+        self.emit(Inst::Set(row, Expr::Op(Operand::Local(rows))));
+        self.out.push(Vec::new());
+        let done = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GeS, ValTy::I64, Operand::Local(i), n),
+        );
+        self.emit(Inst::BrIf(done, 1));
+        let along = |me: &mut Self, v: Operand, w: &Operand, lo: &Operand| {
+            let off = me.set(ValTy::I64, Expr::Bin(BinOp::RemU, ValTy::I64, v, w.clone()));
+            me.set(
+                ValTy::I64,
+                Expr::Bin(BinOp::Add, ValTy::I64, lo.clone(), off),
+            )
+        };
+        let x = along(self, Operand::Local(i), &width[0], &ends[0].0);
+        let rest = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::DivU, ValTy::I64, Operand::Local(i), width[0].clone()),
+        );
+        let z = along(self, rest, &width[2], &ends[2].0);
+        let up = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::DivU, ValTy::I64, Operand::Local(i), xz),
+        );
+        let y = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Add, ValTy::I64, ends[1].0.clone(), up),
+        );
+        self.store_row(item, Operand::Local(row), 0, vec![x, y, z]);
+        self.emit(Inst::Set(
+            row,
+            Expr::Bin(
+                BinOp::Add,
+                ValTy::I32,
+                Operand::Local(row),
+                Operand::I32(stride),
+            ),
+        ));
+        self.emit(Inst::Set(
+            i,
+            Expr::Bin(BinOp::Add, ValTy::I64, Operand::Local(i), Operand::I64(1)),
+        ));
+        self.loop_end();
+        vec![Operand::Local(rows), n32]
     }
 
     fn expr_call_waits(&mut self, e: &TE) -> Vec<Operand> {
@@ -6360,6 +6551,13 @@ impl Lw<'_> {
             && (self.works(entity) || args.iter().any(|a| self.works(a))))
         .then(|| self.open_nested(true));
         let mut flat_args = self.expr(entity);
+        // The entity it is called on, which the guard compares with the run's own:
+        // none for a dependency's `extend` of a value other than an entity's, whose
+        // receiver goes as its bytes (X4 batch).
+        let on = match flat(entity.ty).first() {
+            Some(ValTy::I64) => flat_args[0].clone(),
+            _ => Operand::I64(0),
+        };
         for a in args {
             flat_args.extend(self.expr(a));
         }
@@ -6373,7 +6571,7 @@ impl Lw<'_> {
         // there or reaches only components this run holds no frame of) needs
         // neither: its guard says which, from the frame table when it reaches
         // further.
-        let mut guard_args = vec![Operand::Local(SELF_HANDLE), flat_args[0].clone()];
+        let mut guard_args = vec![Operand::Local(SELF_HANDLE), on];
         if self.names.framed_guards.contains(qualified) {
             guard_args.insert(0, Operand::Local(CTX));
         }
@@ -7350,6 +7548,9 @@ impl Lw<'_> {
         // nests no further and has frames of its own (call K).
         let av = self.expr(a);
         let bv = self.expr(b);
+        if matches!(op, TB::Eq | TB::Ne) && (is_blockpos(a.ty) || a.ty.is_area()) {
+            return self.binary_cells(op, a.ty, av, bv);
+        }
         if is_blockpos(a.ty) || is_blockpos(b.ty) {
             return self.binary_blocks(op, av, bv);
         }
@@ -7413,6 +7614,140 @@ impl Lw<'_> {
                 )
             })
             .collect()
+    }
+
+    /// `==` on two block places, axis by axis, or on two areas: the same shape
+    /// holding the same cells. A box holds each axis from the smaller of its corners'
+    /// to the larger, whichever was written first, so two boxes are the same when
+    /// each axis has the same two ends [B6; areas].
+    fn binary_cells(&mut self, op: TB, ty: Ty, av: Vec<Operand>, bv: Vec<Operand>) -> Vec<Operand> {
+        let eq = |me: &mut Self, x: &Operand, y: &Operand| {
+            me.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Eq, ValTy::I64, x.clone(), y.clone()),
+            )
+        };
+        let and = |me: &mut Self, x: Operand, y: Operand| {
+            me.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, x, y))
+        };
+        let mut same = if ty.is_area() {
+            // The case, then a box's corners: `from`'s axes, then `to`'s.
+            let mut same = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Eq, ValTy::I32, av[0].clone(), bv[0].clone()),
+            );
+            for k in 0..3 {
+                let (af, at, bf, bt) = (&av[1 + k], &av[4 + k], &bv[1 + k], &bv[4 + k]);
+                let (ff, tt) = (eq(self, af, bf), eq(self, at, bt));
+                let (ft, tf) = (eq(self, af, bt), eq(self, at, bf));
+                let kept = and(self, ff, tt);
+                let turned = and(self, ft, tf);
+                let axis = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, kept, turned));
+                same = and(self, same, axis);
+            }
+            same
+        } else {
+            let mut same = eq(self, &av[0], &bv[0]);
+            for k in 1..3 {
+                let axis = eq(self, &av[k], &bv[k]);
+                same = and(self, same, axis);
+            }
+            same
+        };
+        if op == TB::Ne {
+            same = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, same));
+        }
+        vec![same]
+    }
+
+    /// Whether two values of `ty` are `==`, as an `i32`: a list's items at each
+    /// place ([`Self::same_lists`]), a struct's every field, a `T?` neither there
+    /// or both there and the same, and anything else as `==` has it [T3,
+    /// dec:1001]. Written in place, as a list's `contains` is: a type nests only
+    /// as deep as it is written.
+    fn same_values(
+        &mut self,
+        ty: Ty,
+        av: Vec<Operand>,
+        bv: Vec<Operand>,
+        at: TextRange,
+    ) -> Operand {
+        match ty {
+            Ty::List(item) => self.same_lists(*item, &av, &bv, at),
+            Ty::Struct(s) => {
+                let mut same = Operand::I32(1);
+                for (k, (_, fty)) in s.fields.iter().enumerate() {
+                    let (start, n) = field_span(ty, k);
+                    let (x, y) = (&av[start..start + n], &bv[start..start + n]);
+                    let field = self.same_values(*fty, x.to_vec(), y.to_vec(), at);
+                    same = if k == 0 {
+                        field
+                    } else {
+                        self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, same, field))
+                    };
+                }
+                same
+            }
+            Ty::Opt(inner) if !inner.has_niche() => {
+                self.binary_maybe_both(TB::Eq, *inner, av, bv, at)[0].clone()
+            }
+            _ => self
+                .binary_values(TB::Eq, ty, ty, av, bv, at)
+                .first()
+                .cloned()
+                .unwrap_or(Operand::I32(1)),
+        }
+    }
+
+    /// Whether two lists of `item`s are `==`: as many items, and each the same as
+    /// the other's at its place. The first that differs ends it.
+    fn same_lists(&mut self, item: Ty, av: &[Operand], bv: &[Operand], at: TextRange) -> Operand {
+        let stride = list_stride(item) as i32;
+        let same = self.temp(ValTy::I32);
+        self.emit(Inst::Set(
+            same,
+            Expr::Bin(BinOp::Eq, ValTy::I32, av[1].clone(), bv[1].clone()),
+        ));
+        let (pa, pb, i) = (
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+        );
+        self.emit(Inst::Set(pa, Expr::Op(av[0].clone())));
+        self.emit(Inst::Set(pb, Expr::Op(bv[0].clone())));
+        self.emit(Inst::Set(i, Expr::Op(Operand::I32(0))));
+        self.out.push(Vec::new());
+        let end = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(i), av[1].clone()),
+        );
+        let differs = self.set(
+            ValTy::I32,
+            Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(same)),
+        );
+        let done = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, end, differs));
+        self.emit(Inst::BrIf(done, 1));
+        let x = self.load_row(item, Operand::Local(pa), 0);
+        let y = self.load_row(item, Operand::Local(pb), 0);
+        let one = self.same_values(item, x, y, at);
+        self.emit(Inst::Set(same, Expr::Op(one)));
+        for p in [pa, pb] {
+            self.emit(Inst::Set(
+                p,
+                Expr::Bin(
+                    BinOp::Add,
+                    ValTy::I32,
+                    Operand::Local(p),
+                    Operand::I32(stride),
+                ),
+            ));
+        }
+        self.emit(Inst::Set(
+            i,
+            Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
+        ));
+        self.loop_end();
+        Operand::Local(same)
     }
 
     /// Two `T?` that carry whether they are there first: alike when neither is,
@@ -7523,8 +7858,23 @@ impl Lw<'_> {
         bv: Vec<Operand>,
         at: TextRange,
     ) -> Vec<Operand> {
+        // Two lists or two structs, and so a list's `contains` of either (a struct
+        // of no fields too) [T3, dec:1001].
+        if matches!(op, TB::Eq | TB::Ne) && matches!(aty, Ty::List(_) | Ty::Struct(_)) {
+            let same = self.same_values(aty, av, bv, at);
+            return vec![if op == TB::Ne {
+                self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, same))
+            } else {
+                same
+            }];
+        }
         if av.is_empty() || bv.is_empty() {
             return vec![];
+        }
+        // Two block places or two areas, as `==` has them (a list's `contains`
+        // too) [B6; areas].
+        if matches!(op, TB::Eq | TB::Ne) && (is_blockpos(aty) || aty.is_area()) {
+            return self.binary_cells(op, aty, av, bv);
         }
         // `min`, `max`: one of the two, whichever the comparison picks; the first
         // of two alike.
@@ -8510,6 +8860,13 @@ impl Lw<'_> {
                     Piece::Float,
                     Piece::Int,
                     Piece::Handle,
+                    Piece::Long,
+                    Piece::Float,
+                    Piece::Float,
+                    Piece::Float,
+                    Piece::Int,
+                    Piece::Long,
+                    Piece::Long,
                     Piece::Long,
                 ],
                 // A held value lasts one run: the checker keeps a stack from a wait.

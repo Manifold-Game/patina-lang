@@ -66,7 +66,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 357 decided entries; 37 of the 91 sketchbook IDs (41%) have a part not built; no entry still open (the four decide-or-cut items decided by the owner, 2026-11-21, base's trait functions 2026-11-22); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
+| 1 | Every decision built or cut | open | 357 decided entries; 16 of the 91 sketchbook IDs (18%) have a part not built (re-audited 2026-12-01; 37 before); no entry still open (the four decide-or-cut items decided by the owner, 2026-11-21, base's trait functions 2026-11-22); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 156 of 185 members reached (84%), 26 left out, 3 waiting; 49 of 62 events reached (79%), 11 left out, 2 waiting; 7 of 8 resources read, 1 waiting (recounted 2026-11-25 after tier 1 bound `me.would_use` and the input device view; recounted 2026-11-24 after the engine's `0d694b25df` put input contexts, the camera, a client ray, a player's teleport and two views on the list, and tier 1 bound input contexts, rumble, the camera's controls, the client ray and moving a player; batch V, item 657: the engine's `zone_entered` and `zone_left`; items-1: item state, `Item.call_on`, `Client.held_items`, `equipped`/`unequipped`, on bulk-19; tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: the cursor target view, crossmod's `call_each`, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, a hit's region, a creature's catch-up |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); no example folder builds on a stand-in (03 and 11 build on base's code since ladder-on-base 2; 04, 05, 08, 09, 10 and 12 since ladder-on-base) | `Burnable` and `Powered`'s functions decided; the motions |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
@@ -74,7 +74,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (370 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G); the language notes all written (late wakes, a cancelled out-of-fuel call, a divergence's effect order) | the owner adopts or changes the change policy |
 
-The checklist below holds 155 items: 135 done, 20 not (4 of them under criterion 1).
+The checklist below holds 155 items: 146 done, 9 not (none under criterion 1; recounted 2026-12-01).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -93,6 +93,19 @@ T4, lang-core-4 A6, versioning-1 Q7, versioning-2 O5): A5 A8 B2 B3 B4 B5 B6 B7 C
 T5 T6 X2 X3 X4 X5 X6. Counted by
 reading this list against the IDs; entries without an ID (those "decided under the owner's
 delegation") aren't in the 91.
+
+**Re-audited 2026-12-01** (the overnight run, branch `night/all`; each ID read against the
+code and tests on `main` `9defadd6`, evidence in `~/patina-logs/overnight-2026-12-01/audit-*.md`
+on the laptop). Fifteen of the 37 were already built and the list was stale: B2 C9 E1 E2 E4
+E6 H6 M3 P6 Q2 T5 T6 X2 X3 X5. The night built B4 (the chance's hint and fix, P0518), B7
+(`let drops = Loot.roll(…)`), T3 (`==` on lists, and on structs, dec:1001), X6
+(`deprecated` on a struct field and a trait function), and pinned H3 and P1 with tests.
+It built parts of B6 (an `Area`/`BlockPos` in a var, `==`, `contains`/`cells`/`bounds`,
+`BlockPos(x:, y:, z:)`, which awaits the owner's TIER-2 A1), C5 (the `sync(owner)` warning,
+P0626), P5 (`Hit.normal`, `Hit.block`, `shape: .sphere(r)`) and O8 (`realm.Comp`). Still
+with a part not built: A5 A8 B3 B5 B6 C5 C11 E3 E5 E7 H7 O4 O6 O8 P5 X4; what each lacks,
+and whether it is the engine's, the Studio's or the owner's, is in the audits. The `dec:`
+line numbers in this file are from before decisions.md grew; the audits cite current ones.
 
 **Values and types**
 - [x] Lists as values: kept in a `var`, across a `wait` or in a task; `queue[2]`;
@@ -169,8 +182,9 @@ delegation") aren't in the 91.
 
 **Time and waiting**
 - [x] Time of day: `world.clock.now`, `on dawn` (A8, dec:193, 471-475). lang-core-3 (I6):
-  `TimeOfDay` (`20:00`), `on dawn`/`on dusk` on the world's components; an entity's
-  `on dawn` and `day_length` are not built.
+  `TimeOfDay` (`20:00`), `on dawn`/`on dusk` on the world's components. An entity's
+  `on dawn` is overtaken (world-only, accepted by the owner, dec:1312-1314); `day_length`
+  is in no decision (re-audit 2026-12-01).
 - [x] `on tick` (T5, dec:811, 811). lang-core-3 (I2): a timer of one tick.
 - [x] A timer's code that waits (T5, dec:814-815). lang-core-3 (I3): a task its run starts;
   runs skip while it waits.
@@ -203,7 +217,8 @@ delegation") aren't in the 91.
   dec:120-131). experience-worlds: `experience.Ledger` on the experience's carrier,
   `realm.open_world(@kind)` and `experience.worlds(@kind)` give `WorldSpace` values (kept
   in any var), `crypt.Waves` reaches an open world's components; the engine's E1 adds the
-  `world_kind` asset. Not built: `realm.Comp`, `world`/`realm` as the code's own entity's
+  `world_kind` asset. `realm.Comp` built 2026-12-01 (`night/traces` `320458bd`). Not built:
+  `world`/`realm` as the code's own entity's
   (both are the save's own), an unloaded world's component reading `none` (it fails the
   run). e2e `worlds`.
 - [x] `on settings_changed` (dec:68-73). lang-core-3 (I8): hands `why: SettingsChange`
@@ -984,7 +999,8 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
 - [x] Quick fixes as code actions (milestone 1), covering the decided ones: missing match
   arms (dec:261), a bare value into `return` (dec:264-265), wrap in `server { }`
   (dec:1229-1230), add `sync` to a bound var (dec:437), add a block property (dec:857-858),
-  move a chance into the timer's header (dec:901-902), insert the hand-over of a unique
+  move a chance into the timer's header (dec:901-902; not built until 2026-12-01, P0518,
+  `night/hints` `69b137c3`), insert the hand-over of a unique
   value (dec:694-695). Code actions built (tools-lsp `fd67c79`, batch A): each fix the
   checker attaches is one. The last two, the missing arms (O1, P0712) and `sync` (C5,
   P0603), in milestone 2 (tools-lsp-2 `e522f16`).
@@ -1038,8 +1054,8 @@ how long.
   bulk-17's wide handler mask and bulk-18: `internal fn`, upgrades across parts, the ladder's
   asks, the settings cache, and the queue fixes). Main `4b8603e` is verified on `next`'s slice
   `30485c3c28`.
-- [ ] Enki's `claude/enki-patina` into Enki's `next` (FL O04): not merged (not on Enki's remote,
-  2026-11-22).
+- [x] Enki's `claude/enki-patina` into Enki's `next` (FL O04): merged as Enki #10 (`480bfd1`,
+  2026-11-23).
 - [ ] The rungs played in the game: none of rungs 8 to 16 has been launched (FL O02).
 - [x] The top defects fixed before strangers meet them: the final list's ten to do first
   (D01-D15, D27, D36, D38, D40, D42, D67, D68), several in progress tonight.

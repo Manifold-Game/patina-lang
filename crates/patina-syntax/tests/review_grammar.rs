@@ -327,3 +327,48 @@ fn x3_a_trait_asked_of_an_entity() {
     };
     assert_eq!(name.map(|t| t.text.as_str()), Some("Hot"));
 }
+
+/// X6: `deprecated("…")` marks a struct's field and a trait's function too, on its
+/// line or the line before.
+#[test]
+fn x6_deprecated_marks_a_struct_field_and_a_trait_function() {
+    let src = "pub struct Crate {
+    deprecated(\"use `items`\")
+    count: int = 0
+    items: int = 0
+}
+
+pub trait Freezable {
+    deprecated(\"use `chill`\") fn freeze(length: time) acts
+    fn chill(length: time) acts
+    deprecated() fn thaw() => 0
+}
+";
+    let p = clean(src);
+    let sf = ast::SourceFile::cast(&p.tree).unwrap();
+    let s = sf.structs().next().unwrap();
+    let fields: Vec<(String, Option<String>)> = s
+        .fields()
+        .map(|f| (f.name().unwrap().text.clone(), ast::deprecation(f.syntax())))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("count".to_string(), Some("use `items`".to_string())),
+            ("items".to_string(), None),
+        ]
+    );
+    let t = sf.traits().next().unwrap();
+    let fns: Vec<(String, Option<String>)> = t
+        .fns()
+        .map(|f| (f.name().unwrap().text.clone(), ast::deprecation(f.syntax())))
+        .collect();
+    assert_eq!(
+        fns,
+        [
+            ("freeze".to_string(), Some("use `chill`".to_string())),
+            ("chill".to_string(), None),
+            ("thaw".to_string(), Some(String::new())),
+        ]
+    );
+}

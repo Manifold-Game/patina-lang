@@ -214,7 +214,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Amount.put`, `take`, `value_of` | An amount kept in a var, or a map entry holding one: `self.coins.merge(x)`, `.split(n)`, `.value` [O7]. |
 | `Amount.held_kind`, `lift` | `inventory.take(slot)`, `carrier.take()`, a `given` stack [A6, H6]. |
 | `Amount.mint_stack` | `ItemStack.mint(kind, count:, reason:)`. |
-| `Amount.roll_loot` | `for stack in Loot.roll(@table)`, each stack read with `held_kind` and `held_value` [B7; blocks-1b]. |
+| `Amount.roll_loot` | `Loot.roll(@table)`, a loop's list or a local's (`let drops = …`), each stack read with `held_kind` and `held_value` [B7; blocks-1b]. |
 | `Amount.place` | `inventory.give(stack)`, `container.put`, `put_or_drop`, `world.drop`. |
 | `Block.default_value` | `world.set_block(at, to: @…)` [B6]. |
 | `Block.prop`, `prop_slot`, `with_prop` | Reading and writing a block's properties: `block.lit`, `block.lit = true` [B1]. |

@@ -242,3 +242,65 @@ fn a_save_that_moves_a_maps_items_to_other_cells_is_refused() {
     assert!(b.linked.is_some(), "{:#?}", s.rendered(&b));
     assert_eq!(said(&b), []);
 }
+
+/// Play kit finding 7: a live edit of rung 10's auction house logs "client code did
+/// not reload: ... its components changed" though its server code reloads. The
+/// compiler's half: the same source declares the same bytes, in a session or a new
+/// one, and so does an edit to a body. The kit's edit (`let listing_time = 24h` to
+/// `1min`) changes a setting's default, which the settings part
+/// (`auction_house--settings`) declares as its `default`, and nothing else: a
+/// component change the server migrates live. The refusal is the client's
+/// (`ModOrchestrator::reload_backend` refuses any change to a component on any
+/// side, the engine's `manifold-wasm-host-core/src/reload.rs`), not the compiler's.
+#[test]
+fn kit_finding_7_a_settings_edit_changes_only_its_default() {
+    use review_driver_support::{edit, scripts, session_of};
+    let Some(backend) = backend() else { return };
+    let files = scripts("patina-auction");
+    let declarations = |s: &mut Session, files: &Files| {
+        let b = s.save(files);
+        let linked = b.linked.as_ref();
+        linked
+            .unwrap_or_else(|| panic!("{:#?}", s.rendered(&b)))
+            .declarations
+            .clone()
+    };
+    let mut s = session_of(&backend, "patina-auction");
+    let first = declarations(&mut s, &files);
+    let fresh = declarations(&mut session_of(&backend, "patina-auction"), &files);
+    assert!(fresh == first, "the same source, the same declarations");
+    let file = "scripts/auction_house.pta";
+    let body = edit(
+        &files,
+        file,
+        "That's your own listing.",
+        "That is your own listing.",
+    );
+    assert!(
+        declarations(&mut s, &body) == first,
+        "an edit to a body declares nothing new"
+    );
+    // A duration setting's default is its seconds, an `F64`: 24h, then a minute.
+    let shorter = edit(
+        &files,
+        file,
+        "let listing_time = 24h",
+        "let listing_time = 1min",
+    );
+    let now = declarations(&mut s, &shorter);
+    let (day, minute) = (86_400f64.to_le_bytes(), 60f64.to_le_bytes());
+    let mut expected = first.clone();
+    let mut at = 0;
+    let mut found = 0;
+    while let Some(i) = expected[at..].windows(8).position(|w| w == day) {
+        expected[at + i..at + i + 8].copy_from_slice(&minute);
+        at += i + 8;
+        found += 1;
+    }
+    // Once in each side's manifest: shared, server and client.
+    assert_eq!(found, 3);
+    assert!(
+        now == expected,
+        "the settings part's default, and nothing else, changed"
+    );
+}

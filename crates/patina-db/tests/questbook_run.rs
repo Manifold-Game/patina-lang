@@ -1026,6 +1026,164 @@ fn a_report_is_raised_on_the_realms_carrier() {
     );
 }
 
+/// The engine's `world-info`: the save's own world, `(0, 0)`, in the realm `realm`
+/// when one is given, else in none (no world); each world asked, by its id's halves.
+fn world_info(
+    h: &mut Scripted,
+    backend: &patina_manifold::Backend,
+    realm: Option<&'static str>,
+    asked: Rc<RefCell<Vec<(i64, i64)>>>,
+) {
+    let t = Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let spaces = format!("manifold:world/world-spaces@{v}");
+    let (po, summary) = t
+        .option_payload(&t.result_of(&spaces, "world-info").unwrap())
+        .unwrap();
+    let (kind_at, _) = t.field(&summary, "kind").unwrap();
+    let (realm_at, _) = t.field(&summary, "realm").unwrap();
+    let (status_at, _) = t.field(&summary, "status").unwrap();
+    h.on("manifold:world/world-spaces#world-info", move |cx, args| {
+        asked.borrow_mut().push((args[0].i64(), args[1].i64()));
+        let rp = args[args.len() - 1].i32() as u32;
+        match realm {
+            None => cx.u8(rp, 0),
+            Some(name) => {
+                let kind = cx.alloc(b"manifold:overworld");
+                let name_at = cx.alloc(name.as_bytes());
+                cx.u8(rp, 1);
+                cx.u32(rp + po + kind_at, kind);
+                cx.u32(rp + po + kind_at + 4, 18);
+                cx.u32(rp + po + realm_at, name_at);
+                cx.u32(rp + po + realm_at + 4, name.len() as u32);
+                cx.u8(rp + po + status_at, 1);
+            }
+        }
+        Ok(vec![])
+    });
+}
+
+/// The reporter of [`a_report_is_raised_on_the_realms_carrier`], through the realm
+/// the code runs in (`realm.Happenings`) rather than the player's [O8].
+fn realm_reporter(backend: &Arc<patina_manifold::Backend>) -> patina_manifold::Linked {
+    let mut db = Db::new(Arc::clone(backend));
+    let mut a = assets();
+    a.add("tag", "game:tag/visits");
+    db.set_assets(a);
+    db.set_file(
+        "scripts/happenings.pta",
+        read_base("base-quests/scripts/happenings.pta"),
+    );
+    db.set_file(
+        "scripts/reporter.pta",
+        "component Reporter {
+    on use(user: Player) {
+        realm.Happenings.report(user, key: @game:tag/visits, amount: 2)
+    }
+}
+"
+        .to_string(),
+    );
+    linked(db.build(MOD, &Default::default()))
+}
+
+/// `realm.Happenings` is the component on the carrier of the realm the code's world
+/// is in: `world-info` of the save's own world, `(0, 0)`, names the realm, and
+/// `scope-carrier` of that realm is where the report is raised [O8].
+#[test]
+fn a_report_through_the_codes_realm_is_raised_on_its_carrier() {
+    let Some(backend) = backend() else { return };
+    let linked = realm_reporter(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
+        ..World::default()
+    }));
+    let raised = Rc::new(RefCell::new(Vec::new()));
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    realm(&mut h, &backend, Rc::clone(&raised));
+    world_info(&mut h, &backend, Some("realm"), Rc::clone(&asked));
+    give(&mut h, &decls, CARRIER.0, "happenings");
+    give(&mut h, &decls, 2, "reporter");
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Reporter", "use", (2, 20), (ANNE.body, ANNE.body_id))
+        .unwrap();
+    assert_eq!(asked.borrow().as_slice(), [(0, 0)]);
+    // The realm it asked the carrier of, by its name.
+    let scopes = run
+        .host()
+        .asked("manifold:world/world-spaces#scope-carrier");
+    assert_eq!(scopes.len(), 1);
+    assert!(
+        run.host()
+            .asked("manifold:world/world-spaces#realm-of-player")
+            .is_empty(),
+        "no player's realm is asked"
+    );
+    let values = Bytes::default()
+        .uint(ANNE.peer)
+        .uint(ANNE.high)
+        .uint(ANNE.low)
+        .uint(ANNE.body)
+        .uint(ANNE.body_id)
+        .uint(2)
+        .text("game:visits")
+        .done();
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [(
+            CARRIER.1,
+            "happenings.happened summed 2".to_string(),
+            values
+        )]
+    );
+}
+
+/// A world the engine knows nothing of is in no realm: reading its realm's component
+/// fails the run in words, and nothing is raised.
+#[test]
+fn the_codes_realm_read_from_no_world_fails_the_run() {
+    let Some(backend) = backend() else { return };
+    let linked = realm_reporter(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
+        ..World::default()
+    }));
+    let raised = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    realm(&mut h, &backend, Rc::clone(&raised));
+    world_info(&mut h, &backend, None, Rc::default());
+    give(&mut h, &decls, CARRIER.0, "happenings");
+    give(&mut h, &decls, 2, "reporter");
+    let mut run = Run::new(&linked, h);
+    let out = run.dispatch("Reporter", "use", (2, 20), (ANNE.body, ANNE.body_id));
+    assert!(out.is_err(), "the run fails: {out:?}");
+    let failed = format!("{:?}", run.host().failing);
+    assert!(failed.contains("in no realm"), "{failed}");
+    assert!(raised.borrow().is_empty());
+    assert!(
+        run.host()
+            .asked("manifold:world/world-spaces#scope-carrier")
+            .is_empty()
+    );
+}
+
+/// The end-to-end test's counter (`tests/mods/patina-worlds/scripts/tally.pta`, run
+/// by `e2e/manifold/tests/worlds.rs`) builds: `realm.Tally` reaches the realm's own
+/// component through its carrier.
+#[test]
+fn the_end_to_end_realm_counter_builds() {
+    let Some(backend) = backend() else { return };
+    let src = read("tests/mods/patina-worlds/scripts/tally.pta");
+    linked(build(&backend, &[("tally.pta", &src)]));
+}
+
 // ---- stage 6: data edits (spec 1.14) and reloads ---------------------------------------
 
 /// Anne alone, her body carrying her book, at revision 3 of the example's chapter.

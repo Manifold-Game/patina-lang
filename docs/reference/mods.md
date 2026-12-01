@@ -76,9 +76,10 @@ built while it was `pub` can't call it either. Its mod's surface names it in a c
   any mod that depends on it, and `world.all(Trait)` finds things of every loaded mod
   that offers it. Values cross as plain values and quantities, `bool`, `string`, `text`,
   places, `Entity`, a `Team` or another placed thing (by its lasting id), a `T?` of any
-  of these, and `pub` enums and structs of those. A call to a `pub fn` also carries lists
-  and maps of those, each side building its own. Not yet: lists or maps of entities, a
-  list in an optional, trait values, and lists in an event or a trait's call.
+  of these, and `pub` enums and structs of those, a `text` inside them too. A call to a
+  `pub fn` also carries lists and maps of those, each side building its own, of entities
+  and players too, in an optional or an enum's case too, and things and trait values. Not
+  yet: lists in an event or a trait's call.
 - **Waiting.** A dependency's function that waits (its surface marks it `// waits`) is
   called where the caller may wait, and the caller waits with it as one task: the
   callee's body runs in a task of its own mod, from the next tick, and the caller resumes
@@ -223,8 +224,10 @@ version is breaking. Keys listed by hand in `assets.txt` aren't the mod's own an
 graded. A release recorded before keys were graded compares none.
 
 `deprecated("why")` before an item or a member (on its line or the one before) keeps it
-working, on the interface with its words, until the mod's next major version. A
-dependent that names it, calls it or hears it gets a warning, P0449, with those words.
+working, on the interface with its words, until the mod's next major version. A member is
+a component's function, event or `pub var`, a struct's field or a trait's function. A
+dependent that names it, calls it, hears it, reads the field or gives it in a struct's
+value gets a warning, P0449, with those words.
 
 ```patina
 pub component Bank {
@@ -241,7 +244,7 @@ pub component Bank {
 ```
 
 **Not built yet:** `import`, to rename a dependency's name; running an `if mod` block,
-which waits for the engine; `deprecated("…")` on a struct's field or a trait's function;
+which waits for the engine;
 aliases for renamed data keys, which the engine's data registry keeps; hearing a trait's
 events from a mod this one doesn't depend on, which waits for the engine. Still open: naming other mods an `internal fn` admits besides its own (after 1.0; the
 engine's declaration already holds a list).

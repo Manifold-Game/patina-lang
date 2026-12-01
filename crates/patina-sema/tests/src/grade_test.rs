@@ -283,3 +283,37 @@ fn a_public_data_key_gone_breaks_and_one_kept_as_an_alias_does_not() {
     ]);
     assert_eq!(grade(&v1, &elsewhere).grade, Grade::Breaking);
 }
+
+#[test]
+fn deprecating_a_field_or_a_trait_function_is_compatible() {
+    // X6: a struct's field and a trait's function, marked on their line or the line
+    // before, grade as any other mark does.
+    for (from, to, name) in [
+        (
+            "    count: int = 1\n",
+            "    deprecated(\"use `name`\") count: int = 1\n",
+            "Line.count",
+        ),
+        (
+            "    count: int = 1\n",
+            "    deprecated(\"use `name`\")\n    count: int = 1\n",
+            "Line.count",
+        ),
+        (
+            "    fn poke() acts\n",
+            "    deprecated(\"use `seen`\") fn poke() acts\n",
+            "Watched.poke",
+        ),
+    ] {
+        let marked = V1.replace(from, to);
+        let g = grade(V1, &marked);
+        assert_eq!(g.grade, Grade::Compatible, "{to}: {g:?}");
+        assert!(
+            g.why
+                .as_deref()
+                .is_some_and(|w| w.contains(&format!("`{name}` is deprecated"))),
+            "{to}: {g:?}"
+        );
+        assert_eq!(grade(&marked, &marked).grade, Grade::Internal, "{to}");
+    }
+}

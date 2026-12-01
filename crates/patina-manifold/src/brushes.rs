@@ -1181,7 +1181,7 @@ fn advance(b: &mut FnBuilder, p: Local, by: Operand) {
 }
 
 /// A zigzag varint read at `p`, as an `i64`.
-fn read_zigzag(b: &mut FnBuilder, p: Local) -> Local {
+pub(crate) fn read_zigzag(b: &mut FnBuilder, p: Local) -> Local {
     let v = read_varint(b, p);
     let half = b.bin64(BinOp::ShrU, l(v), i64c(1));
     let sign = b.bin64(BinOp::And, l(v), i64c(1));

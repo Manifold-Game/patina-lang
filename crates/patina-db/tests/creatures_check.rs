@@ -1389,3 +1389,82 @@ fn a_score_calls_another_mod_s_function_its_surface_says_computes_only() {
         .collect();
     assert_eq!(codes, ["P0491"]);
 }
+
+/// A trait of the mod's, offered by a gem on the bird's entity: `gleam` computes
+/// only, `polish` acts.
+const SHINY: &str = "pub trait Shiny {
+    fn gleam() -> float
+    fn polish() acts
+}
+
+component Gem: Shiny {
+    var polished = 0
+
+    fn gleam() -> float {
+        return 0.5
+    }
+
+    fn polish() acts {
+        polished += 1
+    }
+}
+";
+
+#[test]
+fn a_score_calls_a_trait_function_that_isnt_marked_acts() {
+    // H3 through a trait (C16, provisional for the owner; trait-remainders): a call
+    // through a trait counts as a change unless the trait leaves its function
+    // unmarked, and the engine runs the callee in `read` mode. What it does today,
+    // pinned.
+    let checked = |line: &str| {
+        let members = format!(
+            "
+    let home: Marker
+    fn score(drop: ItemDrop) -> float {{
+        if let s = entity.Shiny? {{
+            {line}
+        }}
+        return 0.5
+    }}
+    fn idle() -> float {{ return 0.1 }}
+    fn go(drop: Entity) -> Outcome {{ return .done }}"
+        );
+        let src = format!("component Bird {{\n    needs brain: Brain\n{members}\n}}\n");
+        let brain = bird_brain(NAMES[0], NAMES[1], NAMES[2], NAMES[3]);
+        let d = diagnostics(
+            &[("bird.pta", &src), ("shiny.pta", SHINY)],
+            &[
+                ("bird.brain.ron", &brain),
+                ("bird.memories.ron", BIRD_MEMORIES),
+            ],
+        );
+        (src, d)
+    };
+    // Unmarked: it computes only, so a score may call it.
+    let (_, d) = checked("return s.gleam()");
+    assert_eq!(coded(&d), []);
+    // Marked `acts`: a change, said at the call as a change in the score is.
+    let (src, d) = checked("s.polish()");
+    let (text, e) = the_error(&src, &d);
+    assert_eq!((e.code, text), ("P0491", "s.polish()"));
+    assert_eq!(e.message, COMPUTES);
+    assert_eq!(
+        e.help.as_deref(),
+        Some(format!("It runs for every drop the bird sees, {OFTEN}").as_str())
+    );
+    // What offers the unmarked function is held to it where it is written.
+    let changing = SHINY.replace(
+        "    fn gleam() -> float {\n        return 0.5",
+        "    fn gleam() -> float {\n        polished += 1\n        return 0.5",
+    );
+    let d = diagnostics(&[("shiny.pta", &changing)], &[]);
+    let e: Vec<(&'static str, String)> = coded(&d);
+    assert_eq!(
+        e,
+        [(
+            "P0491",
+            "`gleam` only works things out: `Shiny`'s `gleam` isn't marked `acts`, so it changes nothing."
+                .to_string()
+        )]
+    );
+}
