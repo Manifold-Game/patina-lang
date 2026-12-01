@@ -1618,7 +1618,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   to functions and matched, and a var keeps one that may be missing (`var zone:
   Area? = none`), saved and synced, as it keeps a `BlockPos?`; a plain `Area` or
   `BlockPos` var is refused, as a plain `Vec3` one is (P0407). An event or a call to
-  another mod doesn't carry one yet. `==` doesn't compare two (P0903). A script has a
+  another mod doesn't carry one yet. `==` compares two by the cells they hold, and two
+`BlockPos` axis by axis; a `BlockPos?` or an `Area?` is compared only with `none`,
+as an `int?` is (P0903). A script has a
   `BlockPos` only in a block's code or a block event, or from `pointer.block` in client
   code; an entity's server code can't name one yet, so it can't fill.
 - **A block's other settings are its kind's**, read when its code runs, so a change

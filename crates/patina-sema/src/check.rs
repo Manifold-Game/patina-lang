@@ -13324,6 +13324,10 @@ impl Cx<'_> {
             // Two placed things or teams: the same by their lasting ids
             // (`party == team`) [M6; rung 13].
             || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
+            // Two block places, axis by axis, and two areas, the same when they hold
+            // the same cells [B6; areas].
+            || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::BlockPos)
+            || t.is_area()
             || matches!(
                 t,
                 Ty::Int

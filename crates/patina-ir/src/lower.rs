@@ -7350,6 +7350,9 @@ impl Lw<'_> {
         // nests no further and has frames of its own (call K).
         let av = self.expr(a);
         let bv = self.expr(b);
+        if matches!(op, TB::Eq | TB::Ne) && (is_blockpos(a.ty) || a.ty.is_area()) {
+            return self.binary_cells(op, a.ty, av, bv);
+        }
         if is_blockpos(a.ty) || is_blockpos(b.ty) {
             return self.binary_blocks(op, av, bv);
         }
@@ -7413,6 +7416,50 @@ impl Lw<'_> {
                 )
             })
             .collect()
+    }
+
+    /// `==` on two block places, axis by axis, or on two areas: the same shape
+    /// holding the same cells. A box holds each axis from the smaller of its corners'
+    /// to the larger, whichever was written first, so two boxes are the same when
+    /// each axis has the same two ends [B6; areas].
+    fn binary_cells(&mut self, op: TB, ty: Ty, av: Vec<Operand>, bv: Vec<Operand>) -> Vec<Operand> {
+        let eq = |me: &mut Self, x: &Operand, y: &Operand| {
+            me.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Eq, ValTy::I64, x.clone(), y.clone()),
+            )
+        };
+        let and = |me: &mut Self, x: Operand, y: Operand| {
+            me.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, x, y))
+        };
+        let mut same = if ty.is_area() {
+            // The case, then a box's corners: `from`'s axes, then `to`'s.
+            let mut same = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Eq, ValTy::I32, av[0].clone(), bv[0].clone()),
+            );
+            for k in 0..3 {
+                let (af, at, bf, bt) = (&av[1 + k], &av[4 + k], &bv[1 + k], &bv[4 + k]);
+                let (ff, tt) = (eq(self, af, bf), eq(self, at, bt));
+                let (ft, tf) = (eq(self, af, bt), eq(self, at, bf));
+                let kept = and(self, ff, tt);
+                let turned = and(self, ft, tf);
+                let axis = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, kept, turned));
+                same = and(self, same, axis);
+            }
+            same
+        } else {
+            let mut same = eq(self, &av[0], &bv[0]);
+            for k in 1..3 {
+                let axis = eq(self, &av[k], &bv[k]);
+                same = and(self, same, axis);
+            }
+            same
+        };
+        if op == TB::Ne {
+            same = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, same));
+        }
+        vec![same]
     }
 
     /// Two `T?` that carry whether they are there first: alike when neither is,
@@ -7525,6 +7572,11 @@ impl Lw<'_> {
     ) -> Vec<Operand> {
         if av.is_empty() || bv.is_empty() {
             return vec![];
+        }
+        // Two block places or two areas, as `==` has them (a list's `contains`
+        // too) [B6; areas].
+        if matches!(op, TB::Eq | TB::Ne) && (is_blockpos(aty) || aty.is_area()) {
+            return self.binary_cells(op, aty, av, bv);
         }
         // `min`, `max`: one of the two, whichever the comparison picks; the first
         // of two alike.

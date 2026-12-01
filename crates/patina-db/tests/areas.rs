@@ -160,3 +160,120 @@ fn a_var_keeps_an_area_or_a_place_only_as_one_that_may_be_missing() {
         assert!(errors(&src).contains(&"P0407"), "{ty}: {:?}", errors(&src));
     }
 }
+
+// ---- 2. `==` on two areas, and on two places -------------------------------------
+
+const SAME: &str = "component Plot {
+    var out = 0
+    var a: Area? = none
+    var b: Area? = none
+    var p: BlockPos? = none
+    var q: BlockPos? = none
+
+    on use(other) {
+        if let x = a {
+            if let y = b {
+                if x == y { out += 1 }
+                if x != y { out += 10 }
+            }
+        }
+        if let x = p {
+            if let y = q {
+                if x == y { out += 100 }
+                if x.above != y { out += 1000 }
+                if x.above == y { out += 10000 }
+            }
+        }
+    }
+}
+";
+
+/// `SAME`'s part: `out`, then the two areas and the two places.
+fn same(
+    out: i64,
+    a: ([i64; 3], [i64; 3]),
+    b: ([i64; 3], [i64; 3]),
+    p: [i64; 3],
+    q: [i64; 3],
+) -> Vec<u8> {
+    let bytes = some_box(Bytes::default().int(out), a.0, a.1);
+    let bytes = some_box(bytes, b.0, b.1);
+    some_pos(some_pos(bytes, p), q).done()
+}
+
+#[test]
+fn two_areas_are_equal_when_they_hold_the_same_cells() {
+    assert_eq!(errors(SAME), Vec::<&str>::new());
+    let run = |a, b, p, q| {
+        let after = used(SAME, "Plot", "plot", same(0, a, b, p, q));
+        let mut at = 0;
+        let mut n = 0u64;
+        let mut shift = 0;
+        // `out` is the part's first value, a varint.
+        loop {
+            let byte = after[at];
+            at += 1;
+            n |= u64::from(byte & 0x7f) << shift;
+            shift += 7;
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        ((n >> 1) as i64) ^ -((n & 1) as i64)
+    };
+    let (lo, hi) = ([1, 2, 3], [4, 5, 6]);
+    // The same box, either corner first, or its corners mixed: the same cells.
+    assert_eq!(run((lo, hi), (lo, hi), lo, lo), 1101);
+    assert_eq!(run((lo, hi), (hi, lo), lo, hi), 1001);
+    assert_eq!(run((lo, hi), ([1, 5, 3], [4, 2, 6]), lo, [1, 3, 3]), 10001);
+    // One cell more is another area.
+    assert_eq!(run((lo, hi), (lo, [4, 5, 7]), hi, lo), 1010);
+}
+
+/// A list's `contains` asks `==` of each item.
+const AMONG: &str = "component Plot {
+    var out = 0
+    var p: BlockPos? = none
+    var a: Area? = none
+
+    on use(other) {
+        if let x = p {
+            if [x.north, x.above].contains(x.above) { out += 1 }
+            if [x.north, x.below].contains(x.above) { out += 10 }
+            if let z = a {
+                if [z, .box(x, to: x)].contains(.box(x, to: x)) { out += 100 }
+                if [z].contains(.box(x, to: x.above)) { out += 1000 }
+            }
+        }
+    }
+}
+";
+
+#[test]
+fn a_list_of_places_or_areas_says_whether_it_holds_one() {
+    assert_eq!(errors(AMONG), Vec::<&str>::new());
+    let start = some_box(
+        some_pos(Bytes::default().int(0), [1, 2, 3]),
+        [9, 9, 9],
+        [9, 9, 9],
+    );
+    let after = some_box(
+        some_pos(Bytes::default().int(101), [1, 2, 3]),
+        [9, 9, 9],
+        [9, 9, 9],
+    );
+    assert_eq!(used(AMONG, "Plot", "plot", start.done()), after.done());
+}
+
+#[test]
+fn an_area_compares_only_with_an_area() {
+    let src = "component Plot {
+    var out = 0
+
+    fn odd(a: Area, p: BlockPos) -> bool {
+        return a == p
+    }
+}
+";
+    assert!(errors(src).contains(&"P0312"), "{:?}", errors(src));
+}

@@ -555,6 +555,17 @@ impl Ty {
         )
     }
 
+    /// Whether this is the prelude's `Area` (`enum Area { box(from: BlockPos, to:
+    /// BlockPos) }`): an enum named so whose every case's values are block places.
+    /// A struct of the same shape is the same type, so the shape says it [B6; areas].
+    pub fn is_area(self) -> bool {
+        matches!(self, Ty::Payload(p) if p.name == "Area"
+        && p.cases.iter().all(|(_, fs)| {
+            fs.iter()
+                .all(|(_, t)| matches!(t, Ty::Host(h) if h.repr == Repr::BlockPos))
+        }))
+    }
+
     /// Whether `none` of `T?` is a value `T` never takes (a task id of 0, an enum
     /// case of -1, a placed thing's id of 0), so `T?` is carried as a `T`. Any other
     /// optional carries whether it is there first [F1].

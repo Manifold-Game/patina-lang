@@ -1644,8 +1644,10 @@ the provisional call, with its alternative]:
   yet. The alternative: refused by the checker.
 - Built (areas, 2026-12-01): a var keeps an `Area?` and a `BlockPos?`, saved and synced,
   and with them any enum whose cases carry plain values or places, as one that may be
-  missing, as it keeps a `Vec3?`. Not built: sending one (an event's or another mod's
-  call); `==` on two (P0903); functions over an `Area` (`contains`, `cells`, `bounds`);
+  missing, as it keeps a `Vec3?`. `==` on two areas compares the cells they hold (a box
+  written either corner first is the same box), and on two `BlockPos` each axis. Not
+  built: sending one (an event's or another mod's call); functions over an `Area`
+  (`contains`, `cells`, `bounds`);
   a zone's, selection's or stroke's `area`.
 
 Decided by the owner, 2026-11-20 (blocks-1's engine asks E3 and E6), where the language
