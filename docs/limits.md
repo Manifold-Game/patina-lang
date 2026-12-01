@@ -654,10 +654,12 @@ Limits are for each mod, each tick:
   caller's to keep and `cancel()`, which cancels the call), and it can be an arm of
   `wait first`, whose losing arm is cancelled with the call (lists-seams S4, S5). Not yet:
   one that fails (a function that waits can't fail anyway).
-- A `text` crosses as a `pub fn`'s own argument or result: its message (its key and its
+- A `text` crosses as a `pub fn`'s argument or result: its message (its key and its
   values) as the bytes it is, so a callee that tells it tells the caller's message, read
-  from the caller's catalog (`hill.tell("You hold the hill.")`, rung 18 V). Not yet in a
-  struct, an optional, a list, an event or a trait's function (P0443).
+  from the caller's catalog (`hill.tell("You hold the hill.")`, rung 18 V); and inside a
+  struct, an optional, an enum's case, a list or a map, as a `string` would (X4 batch). A
+  `pub` trait's function takes and gives one too, alone or inside what its call carries.
+  Not yet in an event's values (P0511).
 - A string crosses; so do a team or another placed thing (by its lasting id), a `T?` of
   anything that crosses (base-lib-2, K2g), and, in a call to a `pub fn`, a list or a map
   of what crosses (each side builds its own rows; crossmod-1), and a struct, an enum case
@@ -668,9 +670,10 @@ Limits are for each mod, each tick:
   or a block cell's, whatever either mod's things' width), and a struct's trait value
   alone or in a list, by its struct's name and bytes (lists-seams S1-S3). The callee calls
   a trait value's functions only for its own structs (a struct it doesn't know fails the
-  call in words, as a data value's does). Not yet: a list or a map in an optional or an
-  enum's case, and a list, a map, a thing or a trait value in an event's values or a
-  trait's call.
+  call in words, as a data value's does). A list or a map of what crosses may be
+  missing (`[int]?`, `[Player]?`), and an enum's case may hold one in a struct (a case's
+  own value can't be a list), in a call to a `pub fn` both ways (X4 batch). Not yet: a
+  list, a map, a thing or a trait value in an event's values or a trait's call.
 - A loop whose body only calls a trait's function on each thing of a list (`for t in
   things { t.warm(by) }`), with constant or local arguments and no failure, is one
   `calls.call-each` for other mods' things, the mod's own called directly between them, in
@@ -734,9 +737,11 @@ Limits are for each mod, each tick:
   members are the component's.
 - A dependency's `extend` block's `pub fn`s are on its surface and called as the mod's
   own are (`entity.motion.pull(…)`): through the host, as a free function of the
-  dependency, run as it, on a value an entity backs (an `Entity`, a `Player`, `Motions`),
-  which goes first in the call (base-lib-4, K2c; Q8). An `extend` of any other type
-  can't be called from another mod yet (P0215).
+  dependency, run as it, the receiver first in the call. On a value an entity backs (an
+  `Entity`, `Motions`) the receiver is the entity (base-lib-4, K2c; Q8); on a value that
+  crosses as a `pub fn`'s argument does (a struct, a place, a number), its bytes, and it
+  runs on no entity (`span.width(by: 3)`, X4 batch). A player's `extend`, and one of a
+  unique value or of what doesn't cross, can't be called from another mod yet (P0215).
 - Predicted code may call a dependency's function on the presser's own body when the
   dependency's build marks it so on its surface (`// predicted`): its code, closed over
   what it calls, does only what both machines answer and asks the press's reaction for

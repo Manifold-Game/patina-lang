@@ -2110,3 +2110,170 @@ component Teller {{
         "the engine refused the clerk's call: {problems:#?}"
     );
 }
+
+const SHELF: &str = "patina-e2e-shelf";
+const ASKER: &str = "patina-e2e-asker";
+const AISLE: &str = "patina-e2e-aisle";
+
+/// The X4 batch: a list and a map that may be missing, a text inside a struct and a
+/// list, and a dependency's `extend` of its own struct, across a call between mods.
+/// Written on 2026-12-01 and not run that night (the night's rule); it runs in the
+/// final verification.
+#[test]
+fn compound_values_and_a_structs_extend_cross_a_call() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let shelf = tmp.path().join(SHELF);
+    a_mod(
+        &shelf,
+        SHELF,
+        "",
+        "pub struct Span {
+    low: int
+    high: int
+}
+
+extend Span {
+    pub fn width(by: int) -> int {
+        return (self.high - self.low) * by
+    }
+}
+
+pub struct Notice {
+    title: text
+    count: int
+}
+
+pub component Shelf {
+    sync var total = 0
+
+    pub fn take(of: [int]?) -> int {
+        if let all = of {
+            total += all.count
+            return all.count
+        }
+        return 100
+    }
+
+    pub fn stock() -> [int]? {
+        return [1, 2, 3]
+    }
+
+    pub fn tally(of: [string: int]?) -> int {
+        if let m = of {
+            return m.count
+        }
+        return 0
+    }
+
+    pub fn post(n: Notice) {
+        total += n.count
+    }
+
+    pub fn titles() -> [text] {
+        return [\"Hear ye!\", \"Oyez!\"]
+    }
+}
+",
+    );
+    let asker = tmp.path().join(ASKER);
+    a_mod(
+        &asker,
+        ASKER,
+        &format!("{SHELF} = \"^0.1\"\n"),
+        "component Asker {
+    needs shelf: Shelf
+    sync var got = 0
+    sync var none_back = 0
+    sync var listed = 0
+    sync var wide = 0
+    sync var titles = 0
+
+    on use(user: Entity) {
+        got = shelf.take([4, 5])
+        none_back = shelf.take(none)
+        if let st = shelf.stock() {
+            listed = st.count
+        }
+        var m: [string: int] = [:]
+        m[\"a\"] = 1
+        listed += 10 * shelf.tally(m)
+        shelf.post(Notice(title: \"Hear ye!\", count: 7))
+        wide = Span(low: 2, high: 7).width(by: 3)
+        titles = shelf.titles().count
+    }
+}
+",
+    );
+    Session::open(&shelf, &[])
+        .build()
+        .expect("the shelf builds");
+    Session::open(&asker, std::slice::from_ref(&shelf))
+        .build()
+        .expect("the asker builds against it");
+
+    let aisle = tmp.path().join(AISLE);
+    player_pack(&aisle, AISLE, &[], false);
+    write(
+        &aisle,
+        "data/archetypes/stall.ron",
+        &format!(
+            "Archetype(id: \"{AISLE}:stall\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{ASKER}:asker\": (),
+        \"{ASKER}:asker--public\": (),
+        \"{SHELF}:shelf\": (),
+        \"{SHELF}:shelf--public\": (),
+    }})
+"
+        ),
+    );
+
+    let booted = ModTest::at(&asker)
+        .with_dev_mod(&shelf)
+        .with_dev_mod(&aisle)
+        .boot()
+        .expect("the two mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let stall = support::spawn(&mut server, &format!("{AISLE}:stall"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+
+    support::use_entity(&mut server, body, stall);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    let shelf_vars = ints(&support::part(
+        &mut server,
+        stall,
+        &format!("{SHELF}:shelf--public"),
+    ));
+    assert_eq!(shelf_vars, [9], "two items taken, and the notice's seven");
+    let asker_vars = ints(&support::part(
+        &mut server,
+        stall,
+        &format!("{ASKER}:asker--public"),
+    ));
+    assert_eq!(
+        asker_vars,
+        [2, 100, 13, 15, 2],
+        "the list in an optional, none, the stock's three and the map's one, the span's \
+         width from the shelf's mod, and the two titles"
+    );
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}

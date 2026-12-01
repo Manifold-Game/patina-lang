@@ -358,10 +358,10 @@ fn w_a_text_crosses_a_call_both_ways() {
     assert!(b.linked.is_some(), "it links");
 }
 
-/// A `text` crosses as a `pub fn`'s own argument or result only: not yet in a list
-/// (or a struct, an optional or an event).
+/// A `text` crosses in a list too, and the callee tells each: the caller's messages
+/// (X4 batch; before, P0215 refused it). `x4_compound.rs` has the bytes.
 #[test]
-fn w_a_list_of_texts_does_not_cross_yet() {
+fn w_a_list_of_texts_crosses() {
     let Some(backend) = backend() else { return };
     let s = belts(
         &backend,
@@ -386,12 +386,8 @@ fn w_a_list_of_texts_does_not_cross_yet() {
 ",
         vec![s],
     );
-    let e = errors(&b);
-    assert!(
-        e.iter()
-            .any(|(c, m)| *c == "P0215" && m.contains("`messages` can't cross")),
-        "{e:#?}"
-    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(b.linked.is_some(), "it links");
 }
 
 #[test]

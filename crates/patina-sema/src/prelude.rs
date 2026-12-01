@@ -547,6 +547,12 @@ impl HostPrelude {
     /// plain values and quantities, places, entities, enums, and structs and
     /// cases made of those [X4].
     pub fn crosses(&self, ty: Ty) -> bool {
+        self.crosses_as(ty, false)
+    }
+
+    /// [`Self::crosses`], a `text` crossing too where `text` says so, alone or
+    /// anywhere inside: as its message's bytes, as a `string` does [C11; X4].
+    fn crosses_as(&self, ty: Ty, text: bool) -> bool {
         match ty {
             Ty::Int
             | Ty::Float
@@ -561,22 +567,23 @@ impl HostPrelude {
             | Ty::Enum(_)
             | Ty::Unit
             | Ty::Error => true,
-            Ty::Struct(s) => s.fields.iter().all(|(_, t)| self.crosses(*t)),
-            Ty::Payload(p) => p.cases.iter().all(|(_, fields)| {
-                fields
-                    .iter()
-                    .all(|(_, t)| self.crosses(*t) && !holds_rows(*t))
-            }),
+            Ty::Text => text,
+            Ty::Struct(s) => s.fields.iter().all(|(_, t)| self.crosses_as(*t, text)),
+            // A case's values may hold a list or a map, in a struct (X4 batch).
+            Ty::Payload(p) => p
+                .cases
+                .iter()
+                .all(|(_, fields)| fields.iter().all(|(_, t)| self.crosses_as(*t, text))),
             // A placed thing or a team, by its lasting id [K2g; base-lib-2].
             Ty::Host(h) => matches!(h.repr, Repr::Point | Repr::Placed),
             // An optional of what crosses: whether it is there, then its value
-            // [K2g; base-lib-2]. Not of a list or a map, yet.
-            Ty::Opt(t) => self.crosses(*t) && !holds_rows(*t),
+            // [K2g; base-lib-2], a list or a map too (X4 batch).
+            Ty::Opt(t) => self.crosses_as(*t, text),
             // A list or a map of what crosses, each side building its own rows
             // [crossmod-1]; a list of entities at an entity row's width
             // [lists-seams S1].
-            Ty::List(t) => self.crosses(*t),
-            Ty::Map(kv) => self.crosses(kv.0) && self.crosses(kv.1),
+            Ty::List(t) => self.crosses_as(*t, text),
+            Ty::Map(kv) => self.crosses_as(kv.0, text) && self.crosses_as(kv.1, text),
             _ => false,
         }
     }
@@ -593,25 +600,41 @@ impl HostPrelude {
     /// event's raise doesn't carry yet [crossmod-1 V], and so does a list or a map of
     /// players, or keyed by them (`[Player]`, `[Player: int]`) [lists-seams S1].
     ///
-    /// A `text`, as an argument or the result itself: its message (its key and its
-    /// values) crosses as the bytes it is, and whoever tells it, the callee too, tells
-    /// the caller's message, read from the caller's catalog [C11; rung 18, V]. Not yet
-    /// in a struct, an optional, a list or an event.
+    /// A `text`: its message (its key and its values) crosses as the bytes it is, and
+    /// whoever tells it, the callee too, tells the caller's message, read from the
+    /// caller's catalog [C11; rung 18, V]. As an argument or the result itself, and
+    /// inside a struct, an optional, an enum's case, a list or a map (X4 batch).
     pub fn travels(&self, ty: Ty) -> bool {
         // A thing as the engine's own reference to it, alone, in a list or
         // optional [lists-seams S2].
         // And a struct's trait value, by its struct's name and bytes [lists-seams S3].
         let thing = |t: Ty| matches!(t, Ty::Thing(_) | Ty::Trait(_));
-        let in_rows = |t: Ty| self.crosses(t) || t == Ty::Player || thing(t);
-        self.crosses(ty)
-            || ty == Ty::Text
-            || self.carries(ty)
+        let in_rows = |t: Ty| self.crosses_as(t, true) || t == Ty::Player || thing(t);
+        self.crosses_as(ty, true)
+            || self.carries_as(ty, true)
             || thing(ty)
             || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::Thing(_)))
             || matches!(ty, Ty::Amount(_))
             || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Stack)
             || matches!(ty, Ty::List(t) if in_rows(*t))
             || matches!(ty, Ty::Map(kv) if in_rows(kv.0) && in_rows(kv.1))
+            // Such a list or map that may be missing (X4 batch).
+            || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::List(_) | Ty::Map(_)) && self.travels(*t))
+    }
+
+    /// Whether `ty`, an `extend`'s type, is an entity's: the receiver of a call from
+    /// another mod is then the entity the call is made on [K2c; base-lib-4].
+    pub fn extends_entity(ty: Ty) -> bool {
+        matches!(ty, Ty::Entity) || matches!(ty, Ty::Host(h) if h.repr == Repr::Entity)
+    }
+
+    /// Whether another mod may call the `pub fn`s of an `extend` of `ty`, its
+    /// receiver the call's first value: an entity's type [K2c]; or a value that
+    /// travels as a `pub fn`'s argument does and isn't unique (a struct, a place,
+    /// a number), as its bytes (X4 batch). A player isn't one yet: its `extend`
+    /// would run on its body's parts, which the call doesn't lend.
+    pub fn extend_receiver_crosses(&self, ty: Ty) -> bool {
+        Self::extends_entity(ty) || (ty != Ty::Player && !ty.is_unique() && self.travels(ty))
     }
 
     /// Why another mod can't call `f`, a `pub fn` of a `pub` component, if it
@@ -643,22 +666,35 @@ impl HostPrelude {
     /// what [`Self::crosses`], and an asset (its key) or a player besides
     /// (`event hid(kind: Item)`, `event befriended(player: Player)`) [H2].
     pub fn carries(&self, ty: Ty) -> bool {
+        self.carries_as(ty, false)
+    }
+
+    /// What a `pub` trait's function may take and give, its call crossing between
+    /// mods: what an event carries, and a `text`, alone or inside (X4 batch).
+    pub fn trait_call_carries(&self, ty: Ty) -> bool {
+        self.carries_as(ty, true)
+    }
+
+    /// [`Self::carries`], a `text` carried too, alone or inside, where `text` says so.
+    fn carries_as(&self, ty: Ty, text: bool) -> bool {
         match ty {
             // What a struct or a case holds is carried the same way.
-            Ty::Struct(s) => return s.fields.iter().all(|(_, t)| self.carries(*t)),
+            Ty::Struct(s) => return s.fields.iter().all(|(_, t)| self.carries_as(*t, text)),
             Ty::Payload(p) => {
                 return p
                     .cases
                     .iter()
-                    .all(|(_, fields)| fields.iter().all(|(_, t)| self.carries(*t)));
+                    .all(|(_, fields)| fields.iter().all(|(_, t)| self.carries_as(*t, text)));
             }
-            Ty::Opt(t) => return self.carries(*t),
+            Ty::Opt(t) => return self.carries_as(*t, text),
             // An event's raise and a trait's call don't carry a list or a map yet:
             // only a call to a `pub fn` does [crossmod-1].
             Ty::List(_) | Ty::Map(_) => return false,
             _ => {}
         }
-        self.crosses(ty) || ty == Ty::Player || matches!(ty, Ty::Host(h) if h.repr == Repr::Asset)
+        self.crosses_as(ty, text)
+            || ty == Ty::Player
+            || matches!(ty, Ty::Host(h) if h.repr == Repr::Asset)
     }
 
     /// The asset type of asset kind `kind` (`item` to `Item`).
@@ -1797,7 +1833,7 @@ pub fn declare_types_from(
                         None | Some(Ty::Trait(_)) => false,
                         // A player crosses as its lasting id, an asset as its key, and
                         // either may be missing (`T?`) [X4, rung 13].
-                        Some(found) => prelude.carries(found),
+                        Some(found) => prelude.trait_call_carries(found),
                     };
                     if !crosses {
                         diags.push((
@@ -1810,7 +1846,7 @@ pub fn declare_types_from(
                                     ty.syntax().text().trim()
                                 ),
                             )
-                            .help("A `pub` trait's functions take and give plain values, places, entities, players, assets, enums, structs of those, and any of them that may be missing."),
+                            .help("A `pub` trait's functions take and give plain values, places, entities, players, assets, texts, enums, structs of those, and any of them that may be missing."),
                         ));
                     }
                 }
@@ -2213,20 +2249,6 @@ fn field_default(
             );
             None
         }
-    }
-}
-
-/// Whether a value of `ty` holds a list or a map.
-fn holds_rows(ty: Ty) -> bool {
-    match ty {
-        Ty::List(_) | Ty::Map(_) => true,
-        Ty::Opt(t) => holds_rows(*t),
-        Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_rows(*t)),
-        Ty::Payload(p) => p
-            .cases
-            .iter()
-            .any(|(_, fields)| fields.iter().any(|(_, t)| holds_rows(*t))),
-        _ => false,
     }
 }
 
