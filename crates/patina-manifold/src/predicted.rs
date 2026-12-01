@@ -45,11 +45,14 @@ pub const TRACE: &str = "patina.host.trace";
 /// `world_trace(from x y z, to x y z, hits) -> Hit?` [items-screens-1].
 pub const WORLD_TRACE: &str = "patina.host.world_trace";
 
-/// What a trace gives: whether it hit, the point and distance, and the entity.
-fn trace_results() -> Vec<ValTy> {
+/// What a trace gives: whether it hit, the point and distance, the entity, the way
+/// the surface faces, and the block's cell [P5].
+pub(crate) fn trace_results() -> Vec<ValTy> {
     let mut results = vec![ValTy::I32];
     results.extend([ValTy::F64; 4]);
     results.extend([ValTy::I32, ValTy::I64, ValTy::I64]);
+    results.extend([ValTy::F64; 3]);
+    results.extend([ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64]);
     results
 }
 pub const PLAY_CUE: &str = "patina.host.play_cue";
@@ -308,9 +311,10 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
-    /// `trace(within, hits) -> Hit?` from the press's eye along its view, through
-    /// `entity.trace`; a postcard `TraceSpecWire` in, the nearest `TraceHitWire` of
-    /// the answer out [P5].
+    /// `trace(within, hits, shape) -> Hit?` from the press's eye along its view,
+    /// through `entity.trace`; a postcard `TraceSpecWire` in, the nearest
+    /// `TraceHitWire` of the answer out [P5]. `shape` is a `TraceShape`: its case
+    /// (`ray` 0, `sphere` 1), then the sphere's radius.
     fn trace_fn(
         &self,
         m: &mut Module,
@@ -319,8 +323,17 @@ impl Glue<'_> {
     ) -> Result<Function, String> {
         // The call's import first, as before the world's trace shared its tail.
         self.import(m, &func.0, &func.1)?;
-        let mut b = FnBuilder::new(TRACE, vec![ValTy::F64, ValTy::I32], trace_results());
+        let mut b = FnBuilder::new(
+            TRACE,
+            vec![ValTy::F64, ValTy::I32, ValTy::I32, ValTy::F64],
+            trace_results(),
+        );
         let (within, hits) = (b.param(0), b.param(1));
+        // A ray's radius is 0; a sphere's is its own.
+        let radius = b.set(ValTy::F64, Expr::Op(Operand::F64(0)));
+        let sphere = b.bin32(BinOp::Eq, l(b.param(2)), i32c(1));
+        let r = b.param(3);
+        b.if_(l(sphere), |b| b.assign(radius, Expr::Op(l(r))));
         // The checker keeps `aim` to predicted handlers (P0842); a run that reaches
         // it outside one fails, rather than tracing nothing.
         let (outside_words, outside_len) = Self::text(
@@ -349,7 +362,7 @@ impl Glue<'_> {
             eye.push(l(e));
             to.push(l(t));
         }
-        self.trace_tail(m, &mut b, func, hits, None, eye, to)?;
+        self.trace_tail(m, &mut b, func, hits, Some(radius), None, eye, to)?;
         Ok(b.finish())
     }
 
@@ -378,12 +391,13 @@ impl Glue<'_> {
         let to: Vec<Operand> = (3..6).map(|k| l(b.param(k))).collect();
         let hits = b.param(6);
         let (hi, lo) = self.run_space(m, &mut b);
-        self.trace_tail(m, &mut b, func, hits, Some((hi, lo)), from, to)?;
+        self.trace_tail(m, &mut b, func, hits, None, Some((hi, lo)), from, to)?;
         Ok(b.finish())
     }
 
-    /// What [`TRACE`] and [`WORLD_TRACE`] share: the spec, the call from `from` to
-    /// `to` in `space` (the default world when none), and the nearest hit, returned.
+    /// What [`TRACE`] and [`WORLD_TRACE`] share: the spec (a ray when no `radius`),
+    /// the call from `from` to `to` in `space` (the default world when none), and the
+    /// nearest hit, returned.
     #[allow(clippy::too_many_arguments)]
     fn trace_tail(
         &self,
@@ -391,6 +405,7 @@ impl Glue<'_> {
         b: &mut FnBuilder,
         func: &(String, String),
         hits: patina_ir::Local,
+        radius: Option<patina_ir::Local>,
         space: Option<(patina_ir::Local, patina_ir::Local)>,
         from: Vec<Operand>,
         to: Vec<Operand>,
@@ -402,16 +417,14 @@ impl Glue<'_> {
         let (po, ok, _) = self.types.result_payload(&ret)?;
         let ok = ok.ok_or("entity.trace gives nothing on success")?;
         let (opo, _) = self.types.option_payload(&ok)?;
-        let none: Vec<Operand> = vec![
-            i32c(0),
-            Operand::F64(0),
-            Operand::F64(0),
-            Operand::F64(0),
-            Operand::F64(0),
-            i32c(0),
-            i64c(0),
-            i64c(0),
-        ];
+        let none: Vec<Operand> = trace_results()
+            .iter()
+            .map(|t| match t {
+                ValTy::F64 => Operand::F64(0),
+                ValTy::I64 => i64c(0),
+                _ => i32c(0),
+            })
+            .collect();
         // TraceSpecWire { hits: u8 (0 anything, 1 blocks, 2 entities), radius: f32,
         // max_hits: u8 }; the prelude's `Hits` is blocks, entities, anything.
         let spec = Self::alloc(b, 8, 4);
@@ -421,8 +434,18 @@ impl Glue<'_> {
         let is_entities = b.bin32(BinOp::Eq, l(hits), i32c(1));
         b.if_(l(is_entities), |b| b.assign(wire, Expr::Op(i32c(2))));
         b.store(MemTy::U8, l(spec), 0, l(wire));
-        for k in 1..5 {
-            b.store(MemTy::U8, l(spec), k, i32c(0));
+        // The radius as an `f32`'s four bytes, little-endian as postcard writes it;
+        // the engine holds a sphere's to 8 m, and takes one not above 0 as a ray.
+        match radius {
+            Some(r) => {
+                let bits = b.un(UnOp::F64ToF32Bits, ValTy::F64, l(r));
+                b.store(MemTy::I32, l(spec), 1, l(bits));
+            }
+            None => {
+                for k in 1..5 {
+                    b.store(MemTy::U8, l(spec), k, i32c(0));
+                }
+            }
         }
         b.store(MemTy::U8, l(spec), 5, i32c(1));
         let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
@@ -453,15 +476,27 @@ impl Glue<'_> {
         let px = b.load(MemTy::F64, l(p), 0);
         let py = b.load(MemTy::F64, l(p), 8);
         let pz = b.load(MemTy::F64, l(p), 16);
+        let normal: Vec<Operand> = (0..3)
+            .map(|k| {
+                let bits = b.load(MemTy::I32, l(p), 24 + 4 * k);
+                l(b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits)))
+            })
+            .collect();
         let dbits = b.load(MemTy::I32, l(p), 36);
         let dist = b.un(UnOp::F32BitsToF64, ValTy::I32, l(dbits));
         b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(40)));
+        // The block's cell, three zigzag varints, then its value (unread).
         let block = b.load(MemTy::U8, l(p), 0);
         b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        let cell: Vec<patina_ir::Local> = (0..3)
+            .map(|_| b.set(ValTy::I64, Expr::Op(i64c(0))))
+            .collect();
         b.if_(l(block), |b| {
-            for _ in 0..4 {
-                read_varint(b, p);
+            for c in &cell {
+                let v = crate::brushes::read_zigzag(b, p);
+                b.assign(*c, Expr::Op(l(v)));
             }
+            read_varint(b, p);
         });
         let has_entity = b.load(MemTy::U8, l(p), 0);
         b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
@@ -475,7 +510,7 @@ impl Glue<'_> {
             b.assign(eh, Expr::Op(l(h)));
             b.assign(eid, Expr::Op(l(i)));
         });
-        b.ret(vec![
+        let mut out = vec![
             i32c(1),
             l(px),
             l(py),
@@ -484,7 +519,11 @@ impl Glue<'_> {
             l(has_entity),
             l(eh),
             l(eid),
-        ]);
+        ];
+        out.extend(normal);
+        out.push(l(block));
+        out.extend(cell.iter().map(|c| l(*c)));
+        b.ret(out);
         Ok(())
     }
 

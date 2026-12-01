@@ -415,13 +415,21 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
             Repr::Placed => vec![ValTy::I64],
             // x, y, z.
             Repr::Point => vec![ValTy::F64; 3],
-            // Its point, its distance, and its entity as an `Entity?`.
+            // Its point, its distance, its entity as an `Entity?`, then the way the
+            // surface faces as a `Vec3` and the block's cell as a `BlockPos?` [P5].
             Repr::Hit => vec![
                 ValTy::F64,
                 ValTy::F64,
                 ValTy::F64,
                 ValTy::F64,
                 ValTy::I32,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::I32,
+                ValTy::I64,
                 ValTy::I64,
                 ValTy::I64,
             ],
@@ -8510,6 +8518,13 @@ impl Lw<'_> {
                     Piece::Float,
                     Piece::Int,
                     Piece::Handle,
+                    Piece::Long,
+                    Piece::Float,
+                    Piece::Float,
+                    Piece::Float,
+                    Piece::Int,
+                    Piece::Long,
+                    Piece::Long,
                     Piece::Long,
                 ],
                 // A held value lasts one run: the checker keeps a stack from a wait.

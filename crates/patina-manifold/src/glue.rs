@@ -1628,6 +1628,9 @@ impl<'a> Glue<'a> {
                         Lowering::HitPoint => copy(out, &args[0..3], &results),
                         Lowering::HitDistance => copy(out, &args[3..4], &results),
                         Lowering::HitEntity => copy(out, &args[4..7], &results),
+                        // Then the way the surface faces and the block's cell [P5].
+                        Lowering::HitNormal => copy(out, &args[7..10], &results),
+                        Lowering::HitBlock => copy(out, &args[10..14], &results),
                         // In client code, a sound on this machine only
                         // [items-screens-1].
                         Lowering::PlayCue { .. } if self.in_client.get() => {

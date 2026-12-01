@@ -1242,8 +1242,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   start plus the direction times the distance, worked out here), its `distance`, and
   its `entity` by this machine's handle, which is what `entity` and `me` are in client
   code (`hit.entity == entity`); the engine's durable id for it is not read. A hit has
-  no block or face, as a server's has none (`pointer.block` and `pointer.face` are the
-  pointer's). Overlay nodes are not asked for. Each call asks the engine at once: it
+  no block or normal here: a server's has both since P5, but reading either in client
+  code is P0854 (`pointer.block` and `pointer.face` are the pointer's). Overlay nodes are not asked for. Each call asks the engine at once: it
   sets no limit a frame or a mod, and a ray costs the blocks it walks and the entities
   this machine shows. Server code is refused both (P0859); an engine without
   `client_raycast` builds no mod that casts one.
@@ -1457,6 +1457,17 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   world (a block's cell's in block code, else the default world), at most 512 m, never
   rewound. Code that computes only may call it. In predicted code it goes in
   `server { }`: the engine rewinds a predicted run's trace.
+- `aim.trace(within:, hits:, shape: .sphere(r))` sweeps a sphere of radius `r` along
+  the aim (P5): the engine holds `r` to 8 m, takes one not above zero (or not a number)
+  as a ray, and is sent it as an `f32`. `world.trace` takes no shape: the decision gives
+  it none.
+- A `Hit`'s `normal` (a `Vec3`, the engine's `f32`s) and `block` (the cell, a
+  `BlockPos?`, none for an entity) are the engine's `TraceHitWire`'s; the block's value
+  is not read (`world.block_at(hit.block)` reads it). Predicted code reads both outside
+  `server { }`. Its `region` (an entity's hit volume) isn't bound: the engine gives
+  the region's index in the model's own list, not its key (`mymod:head`), and no host
+  call turns one into the other. Client code's `camera.trace` gives neither a normal nor
+  a block (P0854 to read them).
 - A server `on release(@a, held: time)` is given how long the key was held, as a
   predicted one is (its relay raises it). A press is given nothing (P0502).
 
