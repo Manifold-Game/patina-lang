@@ -277,3 +277,69 @@ fn an_area_compares_only_with_an_area() {
 ";
     assert!(errors(src).contains(&"P0312"), "{:?}", errors(src));
 }
+
+// ---- 3. `contains`, `cells` and `bounds` on an area ------------------------------
+
+const ASKED: &str = "component Plot {
+    var out = 0
+    var a: Area? = none
+    var p: BlockPos? = none
+    var b: Area? = none
+
+    on use(other) {
+        if let z = a {
+            if let x = p {
+                if z.contains(x) { out += 1 }
+                if z.contains(x.above) { out += 10 }
+                if z.contains(x.below) { out += 100 }
+                out += 1000 * z.cells.count
+                let cells = z.cells
+                if let c = cells[0] { if c == x { out += 10000 } }
+                if let c = cells[1] { if c == x.east { out += 100000 } }
+                if let c = cells[2] { if c == x.south { out += 1000000 } }
+                if let c = cells[4] { if c == x.above { out += 10000000 } }
+                for c in z.cells {
+                    if !z.contains(c) { out = -1 }
+                }
+            }
+            b = z.bounds
+        }
+    }
+}
+";
+
+/// `ASKED`'s part: `out`, the area, the place, and the bounds (none).
+fn asked(out: i64, a: ([i64; 3], [i64; 3]), p: [i64; 3]) -> Bytes {
+    some_pos(some_box(Bytes::default().int(out), a.0, a.1), p)
+}
+
+#[test]
+fn an_area_says_what_it_holds_its_cells_and_its_bounds() {
+    assert_eq!(errors(ASKED), Vec::<&str>::new());
+    // Corners mixed: the box from (1, 4, 3) to (2, 5, 4), eight cells.
+    let a = ([2, 5, 3], [1, 4, 4]);
+    let start = asked(0, a, [1, 4, 3]).byte(0);
+    // The cells from the smaller corner, `x` first, then `z`, then `y`; the bounds
+    // the same box, its smaller corner first.
+    let after = some_box(asked(11118011, a, [1, 4, 3]), [1, 4, 3], [2, 5, 4]);
+    assert_eq!(used(ASKED, "Plot", "plot", start.done()), after.done());
+}
+
+#[test]
+fn an_area_of_more_cells_than_a_fill_takes_fails_the_run_that_lists_them() {
+    let backend = backend().expect("an engine");
+    let linked = linked(build(&backend, &[("mod.pta", ASKED)]));
+    let mut h = Scripted::new();
+    let start = asked(0, ([0, 0, 0], [100, 100, 100]), [1, 4, 3]).byte(0);
+    h.parts.insert((4, part("plot")), start.done());
+    let mut run = Run::new(&linked, h);
+    assert!(run.dispatch("Plot", "use", (4, 40), (5, 50)).is_err());
+    let said = run.host().failing.join(" / ");
+    assert!(said.contains("at most 32768 cells"), "{said}");
+    // A box one cell thick of 32,768 cells is listed.
+    let mut h = Scripted::new();
+    let start = asked(0, ([0, 0, 0], [127, 255, 0]), [500, 4, 3]).byte(0);
+    h.parts.insert((4, part("plot")), start.done());
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Plot", "use", (4, 40), (5, 50)).unwrap();
+}

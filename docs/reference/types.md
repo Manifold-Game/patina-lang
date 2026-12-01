@@ -438,7 +438,10 @@ first. Other shapes will come as cases of their own, so a `match` over an area h
 `else` (P0715). An area is made, handed to functions and matched, and a var keeps one
 that may be missing (`var zone: Area? = none`), as it keeps a `BlockPos?`. Two areas
 are `==` when they hold the same cells, so a box written either corner first is the
-same box; two `BlockPos` are `==` axis by axis.
+same box; two `BlockPos` are `==` axis by axis. `area.contains(pos)` says whether it
+holds a place, `area.cells` lists every cell it holds (from its smaller corner, along
+`x`, then `z`, then up `y`; at most 32,768, as a fill takes, or the run fails), and
+`area.bounds` is the smallest box that holds it, its smaller corner first.
 `wait world.fill(area, with: @kind)` fills one
 ([Components and data](components-and-data.md)).
 

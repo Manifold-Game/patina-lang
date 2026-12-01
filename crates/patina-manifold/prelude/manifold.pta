@@ -1321,3 +1321,15 @@ host let Player.gamepad: Gamepad? = "guest:client.gamepad"
 // The device changed: heard once, by a client component, on the frame it differs
 // from the frame before (never on the first), before that frame's `on frame`.
 host event device_changed(to: Device) = "guest:device_changed"
+
+// ---- What an area holds [B6; areas] ----------------------------------------------------
+// (Last, so every binding above keeps its place.) Worked out by the compiled code.
+
+// Whether the area holds a place: `area.contains(pos)`.
+host fn Area.contains(at: BlockPos) -> bool = "guest:shape.contains"
+// Every cell the area holds, from its smaller corner: along `x`, then `z`, then up
+// `y`. At most 32,768, as a fill takes: listing a larger area fails the run.
+host let Area.cells: [BlockPos] = "guest:shape.cells"
+// The smallest box that holds the area, its smaller corner first. A box's bounds
+// hold the same cells.
+host let Area.bounds: Area = "guest:shape.bounds"

@@ -1645,10 +1645,12 @@ the provisional call, with its alternative]:
 - Built (areas, 2026-12-01): a var keeps an `Area?` and a `BlockPos?`, saved and synced,
   and with them any enum whose cases carry plain values or places, as one that may be
   missing, as it keeps a `Vec3?`. `==` on two areas compares the cells they hold (a box
-  written either corner first is the same box), and on two `BlockPos` each axis. Not
-  built: sending one (an event's or another mod's call); functions over an `Area`
-  (`contains`, `cells`, `bounds`);
-  a zone's, selection's or stroke's `area`.
+  written either corner first is the same box), and on two `BlockPos` each axis.
+  `area.contains(pos)`, `area.cells` (from the smaller corner, along `x`, then `z`,
+  then up `y`; at most 32,768, as a fill takes, or the run fails) and `area.bounds`
+  (the smallest box that holds it, its smaller corner first), worked out by the
+  compiled code. Not built: sending one (an event's or another mod's call); a zone's,
+  selection's or stroke's `area`.
 
 Decided by the owner, 2026-11-20 (blocks-1's engine asks E3 and E6), where the language
 meets them; the E6 items are built (the engine's bulk-12, the compiler's blocks-e6, below),

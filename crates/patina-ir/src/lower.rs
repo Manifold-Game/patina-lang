@@ -186,7 +186,16 @@ pub enum Pure {
     /// A direction one metre long: `.up` is `[0, 1, 0]`, `.north` `[0, 0, -1]`
     /// [E5; rung 18].
     Direction([i8; 3]),
+    /// Whether an area holds a place [B6; areas].
+    AreaContains,
+    /// Every cell an area holds, at most [`AREA_CELLS`] [B6; areas].
+    AreaCells,
+    /// The smallest box that holds an area, its smaller corner first [B6; areas].
+    AreaBounds,
 }
+
+/// The most cells an area's `cells` lists: as many as a fill takes [B6; areas].
+pub const AREA_CELLS: i64 = 32_768;
 
 impl Pure {
     /// The member a host target names, when the compiled code works it out.
@@ -211,6 +220,9 @@ impl Pure {
             "guest:vec.south" => Pure::Direction([0, 0, 1]),
             "guest:vec.east" => Pure::Direction([1, 0, 0]),
             "guest:vec.west" => Pure::Direction([-1, 0, 0]),
+            "guest:shape.contains" => Pure::AreaContains,
+            "guest:shape.cells" => Pure::AreaCells,
+            "guest:shape.bounds" => Pure::AreaBounds,
             _ => return None,
         })
     }
@@ -6295,7 +6307,178 @@ impl Lw<'_> {
                     })
                     .collect()
             }
+            Pure::AreaContains => {
+                let at = self.expr(&args[0]);
+                self.area_contains(&r, &at)
+            }
+            Pure::AreaBounds => {
+                let mut out = vec![Operand::I32(0)];
+                let ends: Vec<_> = (0..3)
+                    .map(|k| self.ends(r[1 + k].clone(), r[4 + k].clone()))
+                    .collect();
+                out.extend(ends.iter().map(|e| e.0.clone()));
+                out.extend(ends.iter().map(|e| e.1.clone()));
+                out
+            }
+            Pure::AreaCells => self.area_cells(&r, e.range),
         }
+    }
+
+    /// The smaller and the larger of two whole numbers.
+    fn ends(&mut self, a: Operand, b: Operand) -> (Operand, Operand) {
+        let (lo, hi) = (self.temp(ValTy::I64), self.temp(ValTy::I64));
+        let le = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LeS, ValTy::I64, a.clone(), b.clone()),
+        );
+        self.emit_if(
+            le,
+            vec![
+                Inst::Set(lo, Expr::Op(a.clone())),
+                Inst::Set(hi, Expr::Op(b.clone())),
+            ],
+            vec![Inst::Set(lo, Expr::Op(b)), Inst::Set(hi, Expr::Op(a))],
+        );
+        (Operand::Local(lo), Operand::Local(hi))
+    }
+
+    /// Whether area `r` (its case, then a box's corners) holds place `at`: on each
+    /// axis, between the corners' ends, whichever corner is the smaller [B6; areas].
+    fn area_contains(&mut self, r: &[Operand], at: &[Operand]) -> Vec<Operand> {
+        let le = |me: &mut Self, a: &Operand, b: &Operand| {
+            me.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LeS, ValTy::I64, a.clone(), b.clone()),
+            )
+        };
+        let and = |me: &mut Self, a: Operand, b: Operand| {
+            me.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, a, b))
+        };
+        let mut inside = Operand::I32(1);
+        for k in 0..3 {
+            let (f, t, p) = (&r[1 + k], &r[4 + k], &at[k]);
+            let (fp, pt) = (le(self, f, p), le(self, p, t));
+            let up = and(self, fp, pt);
+            let (tp, pf) = (le(self, t, p), le(self, p, f));
+            let down = and(self, tp, pf);
+            let axis = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, up, down));
+            inside = and(self, inside, axis);
+        }
+        vec![inside]
+    }
+
+    /// Area `r`'s cells as a list in this run's memory, from its smaller corner:
+    /// along `x`, then `z`, then up `y`. One with more than [`AREA_CELLS`] fails the
+    /// run [B6; areas].
+    fn area_cells(&mut self, r: &[Operand], at: TextRange) -> Vec<Operand> {
+        let ends: Vec<_> = (0..3)
+            .map(|k| self.ends(r[1 + k].clone(), r[4 + k].clone()))
+            .collect();
+        // Each axis' width. A span past the cap is refused before the product,
+        // which then can't wrap; the larger end less the smaller, unsigned, is the
+        // span whatever the ends are.
+        let mut big = Operand::I32(0);
+        let mut width = Vec::new();
+        for (lo, hi) in &ends {
+            let span = self.set(
+                ValTy::I64,
+                Expr::Bin(BinOp::Sub, ValTy::I64, hi.clone(), lo.clone()),
+            );
+            let over = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::GeU,
+                    ValTy::I64,
+                    span.clone(),
+                    Operand::I64(AREA_CELLS),
+                ),
+            );
+            big = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, big, over));
+            width.push(self.set(
+                ValTy::I64,
+                Expr::Bin(BinOp::Add, ValTy::I64, span, Operand::I64(1)),
+            ));
+        }
+        let xz = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Mul, ValTy::I64, width[0].clone(), width[2].clone()),
+        );
+        let n = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Mul, ValTy::I64, xz.clone(), width[1].clone()),
+        );
+        let over = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtU, ValTy::I64, Operand::I64(AREA_CELLS), n.clone()),
+        );
+        let big = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, big, over));
+        self.fault_if(
+            big,
+            format!("an area's `cells` lists at most {AREA_CELLS} cells, and this area holds more"),
+            at,
+        );
+        let item = Ty::Host(patina_sema::HostTy {
+            id: 0,
+            repr: Repr::BlockPos,
+        });
+        let stride = list_stride(item) as i32;
+        let n32 = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, n.clone()));
+        let bytes = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Mul, ValTy::I32, n32.clone(), Operand::I32(stride)),
+        );
+        let rows = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![bytes, Operand::I32(8)],
+            results: vec![rows],
+        });
+        let (i, row) = (self.temp(ValTy::I64), self.temp(ValTy::I32));
+        self.emit(Inst::Set(i, Expr::Op(Operand::I64(0))));
+        self.emit(Inst::Set(row, Expr::Op(Operand::Local(rows))));
+        self.out.push(Vec::new());
+        let done = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GeS, ValTy::I64, Operand::Local(i), n),
+        );
+        self.emit(Inst::BrIf(done, 1));
+        let along = |me: &mut Self, v: Operand, w: &Operand, lo: &Operand| {
+            let off = me.set(ValTy::I64, Expr::Bin(BinOp::RemU, ValTy::I64, v, w.clone()));
+            me.set(
+                ValTy::I64,
+                Expr::Bin(BinOp::Add, ValTy::I64, lo.clone(), off),
+            )
+        };
+        let x = along(self, Operand::Local(i), &width[0], &ends[0].0);
+        let rest = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::DivU, ValTy::I64, Operand::Local(i), width[0].clone()),
+        );
+        let z = along(self, rest, &width[2], &ends[2].0);
+        let up = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::DivU, ValTy::I64, Operand::Local(i), xz),
+        );
+        let y = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Add, ValTy::I64, ends[1].0.clone(), up),
+        );
+        self.store_row(item, Operand::Local(row), 0, vec![x, y, z]);
+        self.emit(Inst::Set(
+            row,
+            Expr::Bin(
+                BinOp::Add,
+                ValTy::I32,
+                Operand::Local(row),
+                Operand::I32(stride),
+            ),
+        ));
+        self.emit(Inst::Set(
+            i,
+            Expr::Bin(BinOp::Add, ValTy::I64, Operand::Local(i), Operand::I64(1)),
+        ));
+        self.loop_end();
+        vec![Operand::Local(rows), n32]
     }
 
     fn expr_call_waits(&mut self, e: &TE) -> Vec<Operand> {
