@@ -4125,16 +4125,15 @@ impl Backend {
         }
         // The `pub fn`s of the mod's `extend` blocks on an entity's type: what a
         // dependent calls as a free function, its receiver first, running as this
-        // mod (base's motion shortcuts) [K2c; base-lib-4, Q8].
+        // mod (base's motion shortcuts) [K2c; base-lib-4, Q8]; and on a value that
+        // crosses as its bytes, a struct's or a place's (X4 batch).
         {
             let key = |a: u16| glue.amount_key(&format!("#{a}")).unwrap_or_default();
             for c in input.components.iter() {
                 let patina_sema::items::Holder::Extend(ty) = c.holder else {
                     continue;
                 };
-                let on_entity = matches!(ty, patina_sema::Ty::Entity)
-                    || matches!(ty, patina_sema::Ty::Host(h) if h.repr == patina_sema::Repr::Entity);
-                if !on_entity {
+                if !input.prelude.extend_receiver_crosses(ty) {
                     continue;
                 }
                 for f in &c.fns {
@@ -4144,7 +4143,7 @@ impl Backend {
                     {
                         continue;
                     }
-                    let e = glue.free_fn_entry(f)?;
+                    let e = glue.free_fn_entry(f, ty)?;
                     offer_entries.push((id, e.name.clone()));
                     m.functions.push(e);
                     functions.push(decls::FunctionDecl {

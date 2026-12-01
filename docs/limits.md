@@ -735,9 +735,11 @@ Limits are for each mod, each tick:
   members are the component's.
 - A dependency's `extend` block's `pub fn`s are on its surface and called as the mod's
   own are (`entity.motion.pull(…)`): through the host, as a free function of the
-  dependency, run as it, on a value an entity backs (an `Entity`, a `Player`, `Motions`),
-  which goes first in the call (base-lib-4, K2c; Q8). An `extend` of any other type
-  can't be called from another mod yet (P0215).
+  dependency, run as it, the receiver first in the call. On a value an entity backs (an
+  `Entity`, `Motions`) the receiver is the entity (base-lib-4, K2c; Q8); on a value that
+  crosses as a `pub fn`'s argument does (a struct, a place, a number), its bytes, and it
+  runs on no entity (`span.width(by: 3)`, X4 batch). A player's `extend`, and one of a
+  unique value or of what doesn't cross, can't be called from another mod yet (P0215).
 - Predicted code may call a dependency's function on the presser's own body when the
   dependency's build marks it so on its surface (`// predicted`): its code, closed over
   what it calls, does only what both machines answer and asks the press's reaction for

@@ -2650,7 +2650,8 @@ flags any to change]:
   are (`entity.motion.pull(…)`): through the host, as a free function of the dependency,
   run as it, the receiver first; only on a value an entity backs, and never one that waits
   (P0215) (K2c, `5ee9494`, `d47ce17`). The alternative: the extend compiled into each
-  caller, run as the caller.
+  caller, run as the caller. Built since (X4 batch, 2026-12-01): on a value that crosses
+  as a `pub fn`'s argument does, as its bytes, run on no entity; a player's still isn't.
 - **Predicted code may call a dependency's function on the presser's own body** when the
   dependency's build marks it predictable on its surface (`// predicted`, or `// predicted
   on its first` when only its first parameter is asked of the press), and the declaration

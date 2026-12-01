@@ -633,3 +633,177 @@ fn a_the_callee_reads_and_writes_rows_inside() {
     let (_, reply) = offered(&backend, &callee, "Shelf", "choice", &[]);
     assert_eq!(reply, [0]);
 }
+
+// ---- (d) a dependency's `extend` of a type other than an entity's (P0215) ---------
+
+/// A dependency's `extend` of its struct and of a host value: free functions of the
+/// dependency, the receiver the call's first value.
+const SPANS: &str = "pub struct Span {
+    low: int
+    high: int
+}
+
+extend Span {
+    pub fn width(by: int) -> int {
+        return (self.high - self.low) * by
+    }
+
+    pub fn widened(by: int) -> Span {
+        return Span(low: self.low - by, high: self.high + by)
+    }
+}
+";
+
+const MEASURE: &str = "component Measure {
+    var got = 0
+
+    on use(by: Entity) {
+        let s = Span(low: 2, high: 7)
+        got = s.width(by: 3)
+        let w = s.widened(by: 1)
+        got += w.high
+    }
+}
+";
+
+/// A dependency's `extend` of its own struct is called from another mod as one of
+/// an entity's type is (before, P0215: "it extends a value that isn't an
+/// entity's").
+#[test]
+fn d_a_dependencys_extend_of_a_struct_is_called() {
+    let Some(backend) = backend() else { return };
+    let (_, s) = provider(&backend, SPANS);
+    assert!(
+        s.text.contains(
+            "extend Span {
+    pub fn width(by: int) -> int"
+        ),
+        "{}",
+        s.text
+    );
+    let b = dependent(&backend, MEASURE, vec![s]);
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(b.linked.is_some(), "it links");
+}
+
+/// The caller's bytes: a free call, the struct's fields first, then its arguments;
+/// and it reads the answer.
+#[test]
+fn d_the_caller_sends_the_receiver_first() {
+    let Some(backend) = backend() else { return };
+    use patina_wasm::abi::Types;
+    let (_, s) = provider(&backend, SPANS);
+    let caller = linked(dependent(&backend, MEASURE, vec![s]));
+    let decls = declared(&backend, &caller);
+    let t = Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let calls = format!("manifold:interop/calls@{v}");
+    let target = t.param_of(&calls, "call", "target").unwrap();
+    let free = t.case(&target, "free").unwrap();
+    let (call_po, _, _) = t
+        .result_payload(&t.result_of(&calls, "call").unwrap())
+        .unwrap();
+    let width = patina_manifold::xcalls::function_id(&format!("{DEP}::Span.width"));
+    let widened = patina_manifold::xcalls::function_id(&format!("{DEP}::Span.widened"));
+    let called = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    h.parts
+        .insert((2, part("measure")), default_of(&decls, "measure"));
+    let c = Rc::clone(&called);
+    h.on("manifold:interop/calls#call", move |cx, args| {
+        let f = args[3].i64() as u64;
+        c.borrow_mut()
+            .push((args[0].i32() as u32, f, cx.bytes(args[4], args[5])));
+        // `width`: 15; `widened`: `Span(low: 1, high: 8)`.
+        let reply: Vec<u8> = if f == width { vec![30] } else { vec![2, 16] };
+        let rp = args[args.len() - 1].i32() as u32;
+        let at = cx.alloc(&reply);
+        cx.u8(rp, 0);
+        cx.u32(rp + call_po, at);
+        cx.u32(rp + call_po + 4, reply.len() as u32);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&caller, h);
+    run.dispatch("Measure", "use", (2, 20), (4, 40)).unwrap();
+    assert_eq!(
+        called.borrow().as_slice(),
+        [
+            (free, width, vec![4, 14, 6]),
+            (free, widened, vec![4, 14, 2])
+        ],
+        "free calls, the receiver first"
+    );
+    assert_eq!(
+        run.host().parts[&(2, part("measure"))],
+        Bytes::default().int(15 + 8).done()
+    );
+}
+
+/// The dependency's entry for the call: it reads the receiver, then the
+/// arguments, and answers.
+#[test]
+fn d_the_dependency_offers_its_extend_as_a_free_function() {
+    let Some(backend) = backend() else { return };
+    let (b, _) = provider(&backend, SPANS);
+    let callee = linked(b);
+    let mut run = Run::new(&callee, Scripted::new());
+    let mut answer = |function: &str, bytes: &[u8]| {
+        const AT: u32 = 3 << 20;
+        run.m.mem.ensure(AT + bytes.len() as u32 + 8);
+        run.m.mem.write(AT, bytes).unwrap();
+        let out = run
+            .call(
+                &format!("patina.offer.{function}"),
+                &[
+                    Val::I32(1),
+                    Val::I64(0),
+                    Val::I32(AT as i32),
+                    Val::I32(bytes.len() as i32),
+                ],
+            )
+            .unwrap();
+        run.m
+            .mem
+            .read(out[0].i32() as u32, out[1].i32() as u32)
+            .unwrap()
+            .to_vec()
+    };
+    // `Span(low: 2, high: 7).width(by: 3)` is 15.
+    assert_eq!(answer("Span.width", &[4, 14, 6]), [30]);
+    // `.widened(by: 1)` is `Span(low: 1, high: 8)`.
+    assert_eq!(answer("Span.widened", &[4, 14, 2]), [2, 16]);
+}
+
+/// A player's `extend` isn't called from another mod yet: it would run on its body's
+/// parts, which the call doesn't lend (P0215).
+#[test]
+fn d_a_players_extend_is_still_refused() {
+    let Some(backend) = backend() else { return };
+    let (_, s) = provider(
+        &backend,
+        "extend Player {
+    pub fn cheer() -> int {
+        return 1
+    }
+}
+",
+    );
+    let b = dependent(
+        &backend,
+        "component Fan {
+    var n = 0
+
+    on use(by: Player) {
+        n = by.cheer()
+    }
+}
+",
+        vec![s],
+    );
+    let e = errors(&b);
+    assert!(
+        e.iter()
+            .any(|(c, m)| *c == "P0215" && m.contains("extends a value that can't cross")),
+        "{e:#?}"
+    );
+}

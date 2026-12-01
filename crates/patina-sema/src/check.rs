@@ -9437,10 +9437,14 @@ impl Cx<'_> {
                 "it waits, and a waiting `extend` function isn't called from another mod yet"
                     .to_string(),
             )
-        } else if on_entity || receiver.ty.is_error() {
+        } else if on_entity
+            || receiver.ty.is_error()
+            || self.cx.prelude.extend_receiver_crosses(receiver.ty)
+        {
+            // A value other than an entity's goes as its bytes, first (X4 batch).
             self.cx.prelude.not_callable(f)
         } else {
-            Some("it extends a value that isn't an entity's, and only an entity's crosses as the call's own".to_string())
+            Some("it extends a value that can't cross between mods".to_string())
         };
         if let Some(why) = why {
             self.report(diag(|| {

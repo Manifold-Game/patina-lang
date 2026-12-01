@@ -622,6 +622,21 @@ impl HostPrelude {
             || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::List(_) | Ty::Map(_)) && self.travels(*t))
     }
 
+    /// Whether `ty`, an `extend`'s type, is an entity's: the receiver of a call from
+    /// another mod is then the entity the call is made on [K2c; base-lib-4].
+    pub fn extends_entity(ty: Ty) -> bool {
+        matches!(ty, Ty::Entity) || matches!(ty, Ty::Host(h) if h.repr == Repr::Entity)
+    }
+
+    /// Whether another mod may call the `pub fn`s of an `extend` of `ty`, its
+    /// receiver the call's first value: an entity's type [K2c]; or a value that
+    /// travels as a `pub fn`'s argument does and isn't unique (a struct, a place,
+    /// a number), as its bytes (X4 batch). A player isn't one yet: its `extend`
+    /// would run on its body's parts, which the call doesn't lend.
+    pub fn extend_receiver_crosses(&self, ty: Ty) -> bool {
+        Self::extends_entity(ty) || (ty != Ty::Player && !ty.is_unique() && self.travels(ty))
+    }
+
     /// Why another mod can't call `f`, a `pub fn` of a `pub` component, if it
     /// can't [X4; rung 13].
     pub fn not_callable(&self, f: &crate::items::FnSig) -> Option<String> {

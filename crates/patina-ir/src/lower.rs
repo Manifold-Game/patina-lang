@@ -6551,6 +6551,13 @@ impl Lw<'_> {
             && (self.works(entity) || args.iter().any(|a| self.works(a))))
         .then(|| self.open_nested(true));
         let mut flat_args = self.expr(entity);
+        // The entity it is called on, which the guard compares with the run's own:
+        // none for a dependency's `extend` of a value other than an entity's, whose
+        // receiver goes as its bytes (X4 batch).
+        let on = match flat(entity.ty).first() {
+            Some(ValTy::I64) => flat_args[0].clone(),
+            _ => Operand::I64(0),
+        };
         for a in args {
             flat_args.extend(self.expr(a));
         }
@@ -6564,7 +6571,7 @@ impl Lw<'_> {
         // there or reaches only components this run holds no frame of) needs
         // neither: its guard says which, from the frame table when it reaches
         // further.
-        let mut guard_args = vec![Operand::Local(SELF_HANDLE), flat_args[0].clone()];
+        let mut guard_args = vec![Operand::Local(SELF_HANDLE), on];
         if self.names.framed_guards.contains(qualified) {
             guard_args.insert(0, Operand::Local(CTX));
         }
