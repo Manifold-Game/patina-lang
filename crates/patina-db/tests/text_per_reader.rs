@@ -8,6 +8,8 @@
 //!   for each text its scripts write; words for the log (`print`) are not in it.
 //! - A float and a time are written for the reader; a distance stays P0328; text
 //!   doesn't go into a `string`.
+//! - An action (`{@game:grapple}`) is the engine's `Action` argument: the reader's own
+//!   binding [P1].
 
 mod review_backend_support;
 
@@ -120,4 +122,63 @@ fn floats_and_times_are_written_for_the_reader() {
         )),
         ["P0328"]
     );
+}
+
+/// P1: "`{@game:grapple}` in text shows the player's own binding". The action is an
+/// argument of the engine's `Action` kind, written on the reader's machine, never
+/// its key as words.
+#[test]
+fn an_action_in_text_is_the_readers_binding() {
+    let src = "component Teacher {
+    var told = 0
+
+    on use(player: Player) {
+        player.tell(\"Press {@game:grapple} to swing\")
+        let hook = @game:cast
+        player.tell(\"Then {hook} to throw\")
+        told += 1
+    }
+}
+";
+    assert_eq!(errors(src), Vec::<&str>::new());
+    let cat = catalog(src).expect("a catalog");
+    let lines: Vec<&str> = cat
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .collect();
+    // A value with no name of its own is `v1`; a local's is its name.
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.ends_with(" = Press { $v1 } to swing")),
+        "{cat}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.ends_with(" = Then { $hook } to throw")),
+        "{cat}"
+    );
+    // Each argument's head names the engine's `Action` case, not `Str`.
+    let backend = backend().expect("an engine");
+    let form = backend.text_form(MOD).expect("text for each reader");
+    assert!(form.action.is_some(), "the host has an action type");
+    assert_ne!(form.cases.action, form.cases.string);
+    let l = linked(build(&backend, &[("mod.pta", src)]));
+    let has = |needle: &[u8]| {
+        l.pir
+            .data
+            .iter()
+            .any(|d| d.windows(needle.len()).any(|w| w == needle))
+    };
+    for name in ["v1", "hook"] {
+        assert!(
+            has(&patina_ir::text::arg_head(name, form.cases.action)),
+            "`{name}` is an action's argument"
+        );
+        assert!(
+            !has(&patina_ir::text::arg_head(name, form.cases.string)),
+            "`{name}` is not words"
+        );
+    }
 }
