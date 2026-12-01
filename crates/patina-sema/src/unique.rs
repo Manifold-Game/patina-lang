@@ -15,8 +15,13 @@
 //!   mod's own function), `m.remove(k)`, `split`, `mint`, a struct built of held
 //!   values, and a parameter of a mod's function: it takes what it is given, and
 //!   the body must hand it on (Q7).
-//! - **A look** comes from `m[k]`, a loop's value over a map and a map's `values`:
-//!   its parts can be read, never handed over.
+//! - **A look** comes from `m[k]`, a loop's value over a map and a map's `values`,
+//!   and from an item of a list of unique values (`drops[0]`, `drops.first`): its
+//!   parts can be read, never handed over.
+//! - **A list of unique values** (`let drops = Loot.roll(…)`) is unique as a whole:
+//!   `remove(at:)` takes an item out, held; a `for` over it takes the list, and each
+//!   turn holds its item, to hand on before the turn ends, with no way out of the
+//!   loop while items are still to come (P0726) [B7].
 //! - **`fail` is a way out that holds nothing**: a failed call is undone [A2], so
 //!   what it held goes back. A failure that is handled (`??`, `match`) undoes the
 //!   call together with what its arguments did, one nested run (A2 as amended by
@@ -35,8 +40,8 @@ use crate::check::CheckCx;
 use crate::diag::Diagnostic;
 use crate::items::ComponentSig;
 use crate::thir::{
-    AmountOp, BodyKind, Expr, ExprKind, InterpPart, ListFn, Local, LocalId, MapAll, MapOp, Node,
-    Pat, Place, Stmt, Trigger, WaitKind, walk,
+    AmountOp, BodyKind, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId, MapAll,
+    MapOp, Node, Pat, Place, Stmt, Trigger, WaitKind, walk,
 };
 use crate::ty::Ty;
 
@@ -89,6 +94,7 @@ pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
                 name: None,
                 index: None,
                 of_fn: Some(b.qualified.to_string()),
+                list: None,
             }))
         } else {
             Val::Fresh
@@ -163,6 +169,10 @@ struct Source {
     /// A parameter of a struct's own function (its qualified name), which reads what
     /// it is given and hands nothing on: struct functions change nothing (dec:621-627).
     of_fn: Option<String>,
+    /// An item of a list of unique values, and how it was read (`drops[0]`,
+    /// `drops.first`): `map` is then the list as written and `key` the place to
+    /// take it out at [B7].
+    list: Option<String>,
 }
 
 /// A hand-over: where, and to whom when it can be said ("the buyer").
@@ -233,10 +243,12 @@ struct Pass<'a> {
     returning: bool,
     /// Inside a closure, which computes only.
     closure: u32,
-    /// The loops over a roll's stacks (`for stack in Loot.roll(…)`) open here, by
-    /// their place among [`Self::loops`]: each stack is handed on in its turn, so
-    /// none may stop early or wait [B7; blocks-1b].
-    rolls: Vec<usize>,
+    /// The loops over a roll's stacks (`for stack in Loot.roll(…)`), or over a list
+    /// of unique values a local keeps, open here, by their place among
+    /// [`Self::loops`], and what still has stacks to hand on (`the roll`,
+    /// `` `drops` ``): each stack is handed on in its turn, so none may stop early
+    /// or wait [B7; blocks-1b].
+    rolls: Vec<(usize, String)>,
 }
 
 fn merge(a: Option<Flow>, b: Option<Flow>) -> Option<Flow> {
@@ -565,6 +577,23 @@ impl Pass<'_> {
             return self.say(0, at, d);
         }
         let (m, k, value) = (&s.map, &s.key, &s.value);
+        // An item of a list of unique values: `remove(at:)` takes it out [B7].
+        if let Some(read) = &s.list {
+            let message =
+                format!("`{read}` only gives a look at the {value}, but `{place}` {handed}.");
+            let help = format!(
+                "A look can be read, not handed over. Take the {value} out with `{m}.remove(at: {k})`, in a `var` list."
+            );
+            let mut d = Diagnostic::error("P0720", point, message).help(help);
+            if let Some(index) = s.index {
+                d = d.fix(
+                    format!("Use {m}.remove(at: {k})"),
+                    index,
+                    format!("{m}.remove(at: {k})"),
+                );
+            }
+            return self.say(0, point, d);
+        }
         let message =
             format!("`{m}[{k}]` only gives a look at the {value}, but `{place}` {handed}.");
         let help = format!(
@@ -715,6 +744,9 @@ impl Pass<'_> {
                 let help = match self.local(id).ty {
                     Ty::Amount(_) => {
                         "Give it with a call that takes it, merge it into a var, or `burn(\"…\")` it on purpose."
+                    }
+                    Ty::List(_) => {
+                        "Loop over it and hand each stack on, give it to a function that takes it, or return it."
                     }
                     _ => "Give it with a call that takes it, put it in a map, or return it.",
                 }
@@ -891,13 +923,16 @@ impl Pass<'_> {
     /// P0726: code inside a loop over a roll's stacks that `does` (returns, breaks
     /// out, waits) while stacks are still to come [B7; blocks-1b].
     fn roll_left(&mut self, at: TextRange, does: &str) {
-        if self.rolls.is_empty() || self.flow.is_none() {
+        let Some((_, whose)) = self.rolls.last() else {
+            return;
+        };
+        if self.flow.is_none() {
             return;
         }
         let d = Diagnostic::error(
             "P0726",
             at,
-            format!("this {does} while the roll still has stacks to hand on: each one would vanish"),
+            format!("this {does} while {whose} still has stacks to hand on: each one would vanish"),
         )
         .help("hand each stack on in its turn and let the loop end: put what comes after the loop, or test before rolling");
         self.say(2, at, d);
@@ -980,7 +1015,12 @@ impl Pass<'_> {
             } => {
                 let v = self.value(value);
                 match place {
-                    Place::Local(id) if value.ty.is_unique() => {
+                    // `drops[0] = one`: the list stays, and its item there is said
+                    // to vanish where the value is worked out (`ListSet`).
+                    Place::Local(id)
+                        if value.ty.is_unique()
+                            && !matches!(value.kind, ExprKind::ListSet { .. }) =>
+                    {
                         // What it held is gone with the new value.
                         for k in self.under(*id, &[]) {
                             if let Some(State::Held) = self.get(&k) {
@@ -1084,7 +1124,7 @@ impl Pass<'_> {
                     && self
                         .rolls
                         .last()
-                        .is_some_and(|k| *k + 1 == self.loops.len())
+                        .is_some_and(|(k, _)| *k + 1 == self.loops.len())
                 {
                     self.roll_left(*range, "breaks out");
                 }
@@ -1121,19 +1161,27 @@ impl Pass<'_> {
                 range,
             } => {
                 let v = self.value(list);
-                self.read(&v, None);
-                // A roll's stacks: each is the turn's to hand on [B7; blocks-1b].
-                let rolled = self.rolls_loot(list);
-                let item = match v {
-                    Val::Look(s) => Val::Look(s),
-                    _ if rolled => Val::Fresh,
+                // A roll's stacks, or a list of them a local keeps: the loop takes
+                // the list, and each item is the turn's to hand on [B7; blocks-1b].
+                let spends = list.ty.is_unique() && !matches!(v, Val::Look(_));
+                let whose = match &v {
+                    _ if self.rolls_loot(list) => "the roll".to_string(),
+                    Val::Place(id, path, _) => format!("`{}`", self.place_text(*id, path)),
+                    _ => "its list".to_string(),
+                };
+                let item = match &v {
+                    Val::Look(s) => Val::Look(s.clone()),
+                    _ if spends => Val::Fresh,
                     _ => Val::Plain,
                 };
-                if rolled {
-                    self.rolls.push(self.loops.len());
+                if spends {
+                    self.take(v, Some("a loop".into()), list.range);
+                    self.rolls.push((self.loops.len(), whose));
+                } else {
+                    self.read(&v, None);
                 }
                 self.run_loop(*range, None, &[(*local, item)], body, &[]);
-                if rolled {
+                if spends {
                     self.rolls.pop();
                 }
             }
@@ -1184,6 +1232,7 @@ impl Pass<'_> {
                         name: None,
                         index: None,
                         of_fn: None,
+                        list: None,
                     }))
                 } else {
                     Val::Plain
@@ -1426,7 +1475,8 @@ impl Pass<'_> {
                 Val::Plain
             }
             // `out.add(q)`: the item goes into the list the run keeps.
-            ExprKind::ListAdd { item, .. } => {
+            ExprKind::ListAdd { local, item } => {
+                self.read(&Val::Place(*local, Vec::new(), e.range), None);
                 let v = self.value(item);
                 if item.ty.is_unique() {
                     self.take(v, None, item.range);
@@ -1742,6 +1792,7 @@ impl Pass<'_> {
                             name: Some(name),
                             index: Some(e.range),
                             of_fn: None,
+                            list: None,
                         }))
                     }
                     MapOp::Remove => fresh(e.ty),
@@ -1756,6 +1807,7 @@ impl Pass<'_> {
                     name: None,
                     index: None,
                     of_fn: None,
+                    list: None,
                 })),
                 _ => Val::Plain,
             },
@@ -1767,14 +1819,25 @@ impl Pass<'_> {
             } => {
                 let lv = self.value(list);
                 self.read(&lv, None);
+                // An item of a list of unique values is a look [B7].
+                let look = list.ty.is_unique().then(|| {
+                    let m = self.render(list);
+                    let key = match kind {
+                        ListFn::First => "0".to_string(),
+                        ListFn::Last => format!("{m}.count - 1"),
+                        _ => "i".to_string(),
+                    };
+                    self.list_look(list, format!("{m}.{}", kind.name()), key, None, e.range)
+                });
                 match (param, arg) {
                     (Some(p), Some(a)) => {
                         // A closure computes only: it reads, and hands nothing over.
                         let saved = self.flow.clone();
                         self.closure += 1;
                         self.scopes.push(Vec::new());
-                        let item = match &lv {
-                            Val::Look(s) => Val::Look(s.clone()),
+                        let item = match (&lv, &look) {
+                            (Val::Look(s), _) => Val::Look(s.clone()),
+                            (_, Some(l)) => l.clone(),
                             _ => Val::Plain,
                         };
                         self.bind(*p, item, a.range);
@@ -1790,11 +1853,13 @@ impl Pass<'_> {
                     }
                     _ => {}
                 }
-                match (kind, &lv) {
+                match (kind, &lv, look) {
                     (
                         ListFn::First | ListFn::Last | ListFn::MaxBy | ListFn::MinBy,
                         Val::Look(s),
+                        _,
                     ) => Val::Look(s.clone()),
+                    (ListFn::First | ListFn::Last | ListFn::MaxBy | ListFn::MinBy, _, Some(l)) => l,
                     _ => Val::Plain,
                 }
             }
@@ -1808,15 +1873,39 @@ impl Pass<'_> {
                 self.scopes.pop();
                 Val::Plain
             }
-            ExprKind::Binary(_, a, b)
-            | ExprKind::ListAt { list: a, index: b }
-            | ExprKind::ListItem { list: a, index: b }
-            | ExprKind::ListDraw { list: a, index: b } => {
+            ExprKind::Binary(_, a, b) => {
                 for x in [a, b] {
                     let v = self.value(x);
                     self.read(&v, None);
                 }
                 Val::Plain
+            }
+            // An item of a list of unique values is a look: `remove(at:)` takes it
+            // out [B7].
+            ExprKind::ListAt { list, index }
+            | ExprKind::ListItem { list, index }
+            | ExprKind::ListDraw { list, index } => {
+                for x in [list, index] {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                if !list.ty.is_unique() {
+                    return Val::Plain;
+                }
+                let (m, k) = (self.render(list), self.render(index));
+                match &e.kind {
+                    ExprKind::ListAt { .. } => {
+                        self.list_look(list, format!("{m}[{k}]"), k, Some(e.range), e.range)
+                    }
+                    ExprKind::ListDraw { .. } => self.list_look(
+                        list,
+                        format!("random(from: {m})"),
+                        "i".into(),
+                        None,
+                        e.range,
+                    ),
+                    _ => self.list_look(list, format!("{m}[{k}]"), k, None, e.range),
+                }
             }
             // A map value holds nothing unique: what it is asked reads [lang-core-2].
             ExprKind::MapAt { home, key, or, .. } => {
@@ -1843,22 +1932,69 @@ impl Pass<'_> {
                 Val::Plain
             }
             ExprKind::EmptyMap => Val::Plain,
-            // A list holds no unique value: its changes read what they are given.
+            // `xs[i] = v`. A list of unique values takes `v`, and the item there
+            // would vanish [B7]; another list reads what it is given.
             ExprKind::ListSet {
                 list, index, value, ..
             } => {
-                for x in [list, index, value] {
+                for x in [list, index] {
                     let v = self.value(x);
+                    self.read(&v, None);
+                }
+                let v = self.value(value);
+                if value.ty.is_unique() {
+                    let (m, k) = (self.render(list), self.render(index));
+                    self.take(v, Some(format!("`{m}`")), value.range);
+                    let what = words(&value.ty.name(&self.cx));
+                    self.say(
+                        2,
+                        e.range,
+                        Diagnostic::error(
+                            "P0706",
+                            e.range,
+                            format!("the {what} at `{m}[{k}]` would vanish here: putting another in its place loses it."),
+                        )
+                        .help(format!(
+                            "Take it out first with `{m}.remove(at: {k})` and hand it on, or add the new one with `{m}.add(…)`."
+                        )),
+                    );
+                } else {
                     self.read(&v, None);
                 }
                 Val::Plain
             }
-            ExprKind::ListEdit { index, value, .. } => {
-                for x in [index, value].into_iter().flatten() {
+            // `insert(v, at: i)`, `remove(at: i)`, `add(v)`: a list of unique values
+            // takes `v`, and gives the item taken out, held [B7].
+            ExprKind::ListEdit {
+                edit,
+                place,
+                index,
+                value,
+            } => {
+                if let Some(x) = index {
                     let v = self.value(x);
                     self.read(&v, None);
                 }
-                Val::Plain
+                let name = match place {
+                    Place::Local(id) => {
+                        self.read(&Val::Place(*id, Vec::new(), e.range), None);
+                        Some(format!("`{}`", self.local(*id).name))
+                    }
+                    Place::Var(i) => Some(format!("`{}`", self.b.component.vars[*i].name)),
+                    Place::BlockProp(_) => None,
+                };
+                if let Some(x) = value {
+                    let v = self.value(x);
+                    if x.ty.is_unique() {
+                        self.take(v, name, x.range);
+                    } else {
+                        self.read(&v, None);
+                    }
+                }
+                match edit {
+                    ListEdit::RemoveAt => fresh(e.ty),
+                    ListEdit::Insert | ListEdit::Push => Val::Plain,
+                }
             }
             ExprKind::Unary(_, x)
             | ExprKind::BodyOf(x)
@@ -1963,6 +2099,29 @@ impl Pass<'_> {
             | ExprKind::OldField(_)
             | ExprKind::Error => Val::Plain,
         }
+    }
+
+    /// A look at an item of `list`, a list of unique values [B7]: read as `read`
+    /// (`drops[0]`), taken out with `remove(at: key)`, at `at`; `index` is the read
+    /// a fix replaces.
+    fn list_look(
+        &self,
+        list: &Expr,
+        read: String,
+        key: String,
+        index: Option<TextRange>,
+        at: TextRange,
+    ) -> Val {
+        let item = list.ty.item().unwrap_or(Ty::Error);
+        Val::Look(Rc::new(Source {
+            map: self.render(list),
+            key,
+            value: words(&item.name(&self.cx)),
+            name: Some(at),
+            index,
+            of_fn: None,
+            list: Some(read),
+        }))
     }
 
     /// A call's arguments: a unique one is taken (a mod's function takes what it is

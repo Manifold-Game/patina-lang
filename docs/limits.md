@@ -1597,9 +1597,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - **A block's timer in ticks** (`on every 20t`, `~200t`, `20t..40t`) counts whole
   ticks, at least one: `0.5t` and a sum of seconds and ticks are P0475. Ticks are a
   block timer's only: `wait 20t` and an entity's `on every 20t` are P0902.
-- **`Loot.roll(@table)`** is a `for` loop's list (P0728): each turn hands its stack
-  on (P0706), and the loop can't `break`, `return` or `wait` while stacks are still
-  to come (P0726). A roll gives at most 64 stacks; it needs `item.give`. Two rolls in
+- **`Loot.roll(@table)`** is a `for` loop's list, or a local list of unique stacks
+  (`let drops = …`): each turn of a loop over it hands its stack on (P0706), and the
+  loop can't `break`, `return` or `wait` while stacks are still to come (P0726). A list
+  of stacks isn't kept in a component's `var`, and `filter` and `sort_by` of one are
+  refused (P0906). A roll gives at most 64 stacks; it needs `item.give`. Two rolls in
   one tick at one call's place draw apart, and the roll has no entity, luck or block
   of its own: a table's conditions on those don't hold.
 - **`wait world.fill(area, with: @kind)`** fills an `Area` with a block's type's

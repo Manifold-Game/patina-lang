@@ -1896,44 +1896,7 @@ fn a_rolled_tables_stacks_are_each_handed_on() {
 }
 ",
     );
-    let host = |refuse: bool| {
-        let mut h = bloom_host(0);
-        // `result<list<held>, amount-error>`, its payload at 8 (`not-enough`
-        // carries a u64): two stacks, held as 5 and 6.
-        h.on("manifold:item/amounts#roll-loot", move |cx, args| {
-            let rp = args[4].i32() as u32;
-            if refuse {
-                // `unknown-kind`.
-                cx.u8(rp, 1);
-                cx.u8(rp + 8, 2);
-            } else {
-                let held = cx.alloc(&[5, 0, 0, 0, 6, 0, 0, 0]);
-                cx.u8(rp, 0);
-                cx.u32(rp + 8, held);
-                cx.u32(rp + 12, 2);
-            }
-            Ok(vec![])
-        });
-        h.on("manifold:item/amounts#held-kind", |cx, args| {
-            let rp = args[1].i32() as u32;
-            let kind = cx.alloc(b"m:petal");
-            cx.u8(rp, 0);
-            cx.u32(rp + 8, kind);
-            cx.u32(rp + 12, 7);
-            Ok(vec![])
-        });
-        h.on("manifold:item/amounts#held-value", |cx, args| {
-            let rp = args[1].i32() as u32;
-            cx.u8(rp, 0);
-            cx.u64(rp + 8, 3);
-            Ok(vec![])
-        });
-        h.on("manifold:item/amounts#place", |cx, args| {
-            cx.u8(args[3].i32() as u32, 0);
-            Ok(vec![])
-        });
-        h
-    };
+    let host = rolling_host;
     let run = heard_on(&linked, host(false), bloom_used(0));
     let rolled = asked(&run, "roll-loot");
     assert_eq!(rolled.len(), 1);
@@ -1945,6 +1908,90 @@ fn a_rolled_tables_stacks_are_each_handed_on() {
     assert_eq!(placed, [Val::I32(5), Val::I32(6)], "each stack, in turn");
     let said = heard_failing(&linked, host(true), bloom_used(0));
     assert!(said.contains("no such loot table"), "{said}");
+}
+
+/// A bloom's host whose loot table rolls two stacks, held as 5 and 6 (each 3 of
+/// `m:petal`), or refuses (`unknown-kind`); a stack put on the ground is taken.
+fn rolling_host(refuse: bool) -> Scripted {
+    let mut h = bloom_host(0);
+    // `result<list<held>, amount-error>`, its payload at 8 (`not-enough`
+    // carries a u64): two stacks, held as 5 and 6.
+    h.on("manifold:item/amounts#roll-loot", move |cx, args| {
+        let rp = args[4].i32() as u32;
+        if refuse {
+            // `unknown-kind`.
+            cx.u8(rp, 1);
+            cx.u8(rp + 8, 2);
+        } else {
+            let held = cx.alloc(&[5, 0, 0, 0, 6, 0, 0, 0]);
+            cx.u8(rp, 0);
+            cx.u32(rp + 8, held);
+            cx.u32(rp + 12, 2);
+        }
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#held-kind", |cx, args| {
+        let rp = args[1].i32() as u32;
+        let kind = cx.alloc(b"m:petal");
+        cx.u8(rp, 0);
+        cx.u32(rp + 8, kind);
+        cx.u32(rp + 12, 7);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#held-value", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u64(rp + 8, 3);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#place", |cx, args| {
+        cx.u8(args[3].i32() as u32, 0);
+        Ok(vec![])
+    });
+    h
+}
+
+/// `let drops = Loot.roll(@table)` keeps the roll's stacks in a local list [B7, A6]:
+/// the table is rolled once, at the call's place; an item is read where it is
+/// (`drops[1]`), `remove(at:)` takes one out to hand on, and a loop over what is
+/// left hands on the rest in order. A function given the list hands it on too.
+#[test]
+fn a_kept_roll_hands_on_each_of_its_stacks() {
+    let linked = bloom_mod(
+        "block Bloom {
+    let grow_time = 8min
+
+    fn scatter(drops: [ItemStack]) {
+        for stack in drops {
+            world.drop(stack, at: block.position)
+        }
+    }
+
+    on use(player: Player) {
+        var drops = Loot.roll(@m:bloom_pick)
+        if let second = drops[1] {
+            if second.count == 3 {
+                if let last = drops.remove(at: 1) {
+                    world.drop(last, at: block.position.above)
+                }
+            }
+        }
+        scatter(drops)
+    }
+}
+",
+    );
+    let run = heard_on(&linked, rolling_host(false), bloom_used(0));
+    let rolled = asked(&run, "roll-loot");
+    assert_eq!(rolled.len(), 1, "one roll");
+    let text = |p: Val, n: Val| String::from_utf8(bytes(&run, p, n)).unwrap();
+    assert_eq!(text(rolled[0][0], rolled[0][1]), "m:bloom_pick");
+    let placed: Vec<Val> = asked(&run, "place").into_iter().map(|a| a[0]).collect();
+    assert_eq!(
+        placed,
+        [Val::I32(6), Val::I32(5)],
+        "the one taken out, then the rest"
+    );
 }
 
 /// A block's `needs` keeps a component of the mod on its cell [B3; blocks-1b]: the

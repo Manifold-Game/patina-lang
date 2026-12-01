@@ -219,6 +219,37 @@ A list is kept in a `var`, across a `wait` and handed to a task; a kept list hol
 most 65,536 items. An entity in a kept list that is gone drops out when a run reads the
 list.
 
+A list of item stacks, `[ItemStack]`, is what `Loot.roll(@table)` gives. It is unique as a
+whole (see [unique values](#amounts-and-unique-values)): kept in a local, given to a
+function that takes it or returned, never copied and never left to vanish, and not held
+across a `wait`. `xs[i]`, `first`, `last`, `max_by`, `min_by` and a closure's item give a
+look at a stack, to read; `remove(at: i)`, in a `var` list, takes one out to hand on. A
+`for` over the list spends it: each turn hands its stack on, and the loop can't `break`,
+`return` or `wait` while stacks are still to come (P0726). `filter` and `sort_by` would
+copy the stacks (P0906), and `xs[i] = v` would lose the stack there (P0706). It isn't
+kept in a component's `var`.
+
+```ron mod=kept-roll file=data/loot_tables/chest_loot.ron
+LootTable(
+    id: "game:chest_loot",
+    pools: [Pool(rolls: Const(2), entries: [Item(item: "base:diamond")])],
+)
+```
+
+```patina mod=kept-roll uses=item.give
+component Chest {
+    on use(player: Player) {
+        var drops = Loot.roll(@game:chest_loot)
+        if let first = drops.remove(at: 0) {
+            first.burn("the chest keeps one")
+        }
+        for stack in drops {
+            player.receive(stack)
+        }
+    }
+}
+```
+
 ```patina
 component Queue {
     var waiting: [Player] = []
@@ -449,7 +480,7 @@ dependency's.
 ## Amounts and unique values
 
 Some values can't be copied: an `ItemStack`, a conserved amount (`pub amount Coins`),
-and a struct marked `unique` or holding one. A unique value is handed over (stored,
+a struct marked `unique` or holding one, and a list of stacks. A unique value is handed over (stored,
 given, mailed, destroyed) exactly once, and code that would copy it, drop it or use it
 after handing it over is an error. See [Components and data](components-and-data.md#things-that-cant-be-copied).
 

@@ -451,13 +451,15 @@ impl Ty {
     }
 
     /// Whether a value of this type can't be copied, only handed over, and can't
-    /// vanish [A6, A9]: an amount, an item stack, and a struct or optional holding
-    /// one.
+    /// vanish [A6, A9]: an amount, an item stack, and a struct, an optional or a
+    /// list holding one [B7].
     pub fn is_unique(self) -> bool {
         match self {
             Ty::Amount(_) => true,
             Ty::Host(h) => h.repr == Repr::Stack,
-            Ty::Opt(t) => t.is_unique(),
+            // A list of stacks (`Loot.roll(…)` kept in a local) is in one place at a
+            // time, as each of its items is [A6; B7].
+            Ty::Opt(t) | Ty::List(t) => t.is_unique(),
             Ty::Struct(s) => s.unique || s.fields.iter().any(|(_, t)| t.is_unique()),
             _ => false,
         }

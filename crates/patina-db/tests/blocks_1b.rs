@@ -8,9 +8,10 @@
 //!   `stages * 20t`) follows the setting (8 to 11, `IntervalWire`); one that uses a
 //!   setting another way is worked out when the mod loads, and the build says so
 //!   (P0446). A timer of numbers in seconds is declared as before.
-//! - E2: `Loot.roll(@table)` is a loop's list (P0728), whose turns each hand on a
-//!   stack (P0706), and which can't stop early or wait while stacks are to come
-//!   (P0726). Its run is in `blocks_backend.rs`.
+//! - E2: `Loot.roll(@table)` is a loop's list, whose turns each hand on a stack
+//!   (P0706), and which can't stop early or wait while stacks are to come (P0726);
+//!   or a local list of unique stacks (B7): looked at, taken out, looped over,
+//!   passed on, never copied or left to vanish. Its run is in `blocks_backend.rs`.
 //! - E3b: a block's `needs` keeps a component of the mod on its cell: the build
 //!   writes the engine's declaration (`data/block_components/<part>.ron`), and a
 //!   component that hears events, has settings, raises events, holds a type the
@@ -225,15 +226,6 @@ fn a_roll_is_a_loops_list_whose_turns_each_hand_on_a_stack() {
 ",
     );
     assert_eq!(errors(&ok), Vec::<&str>::new());
-    // Kept in a local, it is no loop's list.
-    let kept = placed(
-        "        let drops = Loot.roll(@game:sprout_pick)
-        for stack in drops {
-            world.drop(stack, at: block.position)
-        }
-",
-    );
-    assert!(errors(&kept).contains(&"P0728"), "{:?}", errors(&kept));
     // A turn that hands nothing on.
     let lost = placed(
         "        for stack in Loot.roll(@game:sprout_pick) {
@@ -270,6 +262,219 @@ fn a_roll_is_a_loops_list_whose_turns_each_hand_on_a_stack() {
 ",
     );
     assert_eq!(errors(&inner), Vec::<&str>::new());
+}
+
+/// `let drops = Loot.roll(@table)` keeps the roll's stacks in a local list of unique
+/// values [B7, A6]: a look at an item (`drops[0]`, `first`) reads it, `remove(at:)`
+/// takes one out to hand on, a loop over the list hands each on in its turn, and
+/// the list itself is passed, returned, never copied and never left to vanish.
+#[test]
+fn a_roll_kept_in_a_local_is_a_list_whose_stacks_are_each_handed_on() {
+    // Kept, then looped over.
+    let kept = placed(
+        "        let drops = Loot.roll(@game:sprout_pick)
+        for stack in drops {
+            world.drop(stack, at: block.position)
+        }
+",
+    );
+    assert_eq!(errors(&kept), Vec::<&str>::new());
+    // Looked at, one taken out, the rest looped over.
+    let looked = placed(
+        "        var drops = Loot.roll(@game:sprout_pick)
+        if drops.count > 1 {
+            print(\"{drops.count} stacks\")
+        }
+        if let top = drops[0] {
+            print(\"{top.count} on top\")
+        }
+        if let first = drops.first {
+            print(\"{first.count} first\")
+        }
+        if drops.any(s => s.count > 3) {
+            print(\"a big one\")
+        }
+        let counts = drops.map(s => s.count)
+        if let one = drops.remove(at: 0) {
+            one.burn(\"the sprout keeps one\")
+        }
+        for stack in drops {
+            world.drop(stack, at: block.position)
+        }
+",
+    );
+    assert_eq!(errors(&looked), Vec::<&str>::new());
+    // A stack taken out and put back.
+    let back = placed(
+        "        var drops = Loot.roll(@game:sprout_pick)
+        if let one = drops.remove(at: 0) {
+            drops.add(one)
+        }
+        if let two = drops.remove(at: 0) {
+            drops.insert(two, at: 0)
+        }
+        for stack in drops {
+            world.drop(stack, at: block.position)
+        }
+",
+    );
+    assert_eq!(errors(&back), Vec::<&str>::new());
+    // Passed on to a function that takes it, and given back by one.
+    let passed = "block Sprout {
+    fn scatter(drops: [ItemStack]) {
+        for stack in drops {
+            world.drop(stack, at: block.position)
+        }
+    }
+
+    fn rolled() -> [ItemStack] {
+        let drops = Loot.roll(@game:sprout_pick)
+        return drops
+    }
+
+    on placed(by: Player?) {
+        scatter(rolled())
+        let more = Loot.roll(@game:sprout_pick)
+        scatter(more)
+    }
+}
+";
+    assert_eq!(errors(passed), Vec::<&str>::new());
+    // Never handed on: the list would vanish, with its stacks.
+    let lost = placed(
+        "        let drops = Loot.roll(@game:sprout_pick)
+        print(\"{drops.count}\")
+",
+    );
+    assert!(errors(&lost).contains(&"P0706"), "{:?}", errors(&lost));
+    let unkept = placed("        Loot.roll(@game:sprout_pick)\n");
+    assert!(errors(&unkept).contains(&"P0706"), "{:?}", errors(&unkept));
+    // A function given the list that doesn't hand it on.
+    let dropped = "block Sprout {
+    fn count_of(drops: [ItemStack]) -> int {
+        return drops.count
+    }
+
+    on placed(by: Player?) {
+        let n = count_of(Loot.roll(@game:sprout_pick))
+    }
+}
+";
+    assert!(errors(dropped).contains(&"P0706"), "{:?}", errors(dropped));
+    // Copied: the list is in one place at a time.
+    let copied = placed(
+        "        let drops = Loot.roll(@game:sprout_pick)
+        let again = drops
+        for stack in drops {
+            world.drop(stack, at: block.position)
+        }
+        for stack in again {
+            world.drop(stack, at: block.position)
+        }
+",
+    );
+    assert!(errors(&copied).contains(&"P0721"), "{:?}", errors(&copied));
+    // Looped over twice: the first loop spent it.
+    let twice = placed(
+        "        let drops = Loot.roll(@game:sprout_pick)
+        for stack in drops {
+            world.drop(stack, at: block.position)
+        }
+        for stack in drops {
+            world.drop(stack, at: block.position)
+        }
+",
+    );
+    assert!(errors(&twice).contains(&"P0721"), "{:?}", errors(&twice));
+    // A look handed over: `remove(at:)` takes one out.
+    for look in ["drops[0]", "drops.first", "drops.last"] {
+        let handed = placed(&format!(
+            "        let drops = Loot.roll(@game:sprout_pick)
+        if let top = {look} {{
+            world.drop(top, at: block.position)
+        }}
+        for stack in drops {{
+            world.drop(stack, at: block.position)
+        }}
+"
+        ));
+        assert!(
+            errors(&handed).contains(&"P0720"),
+            "{look}: {:?}",
+            errors(&handed)
+        );
+    }
+    // Held across a wait, which ends the run.
+    let waited = placed(
+        "        let drops = Loot.roll(@game:sprout_pick)
+        wait 1s
+        for stack in drops {
+            world.drop(stack, at: block.position)
+        }
+",
+    );
+    assert!(errors(&waited).contains(&"P0724"), "{:?}", errors(&waited));
+    // A loop over the kept list stops early or waits: the stacks still to come
+    // would vanish.
+    for exit in ["break", "return", "wait 1s"] {
+        let early = placed(&format!(
+            "        let drops = Loot.roll(@game:sprout_pick)
+        for stack in drops {{
+            world.drop(stack, at: block.position)
+            {exit}
+        }}
+"
+        ));
+        assert!(
+            errors(&early).contains(&"P0726"),
+            "{exit}: {:?}",
+            errors(&early)
+        );
+    }
+    // A turn that hands nothing on.
+    let turn = placed(
+        "        let drops = Loot.roll(@game:sprout_pick)
+        for stack in drops {
+            print(\"{stack.count}\")
+        }
+",
+    );
+    assert!(errors(&turn).contains(&"P0706"), "{:?}", errors(&turn));
+    // A new list of the same stacks would copy them.
+    for copy in [
+        "drops.filter(s => s.count > 1)",
+        "drops.sort_by(s => s.count)",
+    ] {
+        let made = placed(&format!(
+            "        let drops = Loot.roll(@game:sprout_pick)
+        let some = {copy}
+        for stack in drops {{
+            world.drop(stack, at: block.position)
+        }}
+"
+        ));
+        assert!(
+            errors(&made).contains(&"P0906"),
+            "{copy}: {:?}",
+            errors(&made)
+        );
+    }
+    // A stack put where one is: the one there would vanish.
+    let replaced = placed(
+        "        var drops = Loot.roll(@game:sprout_pick)
+        if let one = drops.remove(at: 0) {
+            drops[0] = one
+        }
+        for stack in drops {
+            world.drop(stack, at: block.position)
+        }
+",
+    );
+    assert!(
+        errors(&replaced).contains(&"P0706"),
+        "{:?}",
+        errors(&replaced)
+    );
 }
 
 /// A sprout that needs `Jar`, and the jar `jar` (its members).
