@@ -635,7 +635,8 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   keyword [the representation, `play_particles` and the var's place decided under the
   owner's delegation, 2026-11-21; the alternative, a `client var` in a server component,
   would put a machine's own value in the server's component].
-- **Not built:** item behaviour (O6, the engine's asks E5-E8). HUD values, Local actions
+- **Built since (items-1):** item behaviour (O6), all but base `Cooldown`'s `per: .item`,
+  which is the base library's (re-audit 2026-12-01). HUD values, Local actions
   and `entity.input` are built (client-team, below), and `requests.send` runs end to end.
 
 How screens-text-1 built block screens, text for each reader and countdowns in text
@@ -2262,7 +2263,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   (Built since crossmod-1, the compiler's half: `if mod x { … } else { … }` is checked
   against the dependency's surface, its names exist only inside (P0621); since
   crossmod-unignore it runs, asking the engine whether the mod loaded (`calls.is-loaded`,
-  E2, bulk-16). Not built yet: optional data patches.)
+  E2, bulk-16). Optional data patches are built in the engine as `Patch(optional: true)`,
+  with its test (re-audit 2026-12-01).)
 - Each release publishes its interface (everything `pub` with its types, trait contracts,
   event parameters and public data keys), written by the compiler. The studio grades
   changes against the last release as breaking, compatible or internal, and publishing
