@@ -652,10 +652,12 @@ Limits are for each mod, each tick:
   caller's to keep and `cancel()`, which cancels the call), and it can be an arm of
   `wait first`, whose losing arm is cancelled with the call (lists-seams S4, S5). Not yet:
   one that fails (a function that waits can't fail anyway).
-- A `text` crosses as a `pub fn`'s own argument or result: its message (its key and its
+- A `text` crosses as a `pub fn`'s argument or result: its message (its key and its
   values) as the bytes it is, so a callee that tells it tells the caller's message, read
-  from the caller's catalog (`hill.tell("You hold the hill.")`, rung 18 V). Not yet in a
-  struct, an optional, a list, an event or a trait's function (P0443).
+  from the caller's catalog (`hill.tell("You hold the hill.")`, rung 18 V); and inside a
+  struct, an optional, an enum's case, a list or a map, as a `string` would (X4 batch). A
+  `pub` trait's function takes and gives one too, alone or inside what its call carries.
+  Not yet in an event's values (P0511).
 - A string crosses; so do a team or another placed thing (by its lasting id), a `T?` of
   anything that crosses (base-lib-2, K2g), and, in a call to a `pub fn`, a list or a map
   of what crosses (each side builds its own rows; crossmod-1), and a struct, an enum case

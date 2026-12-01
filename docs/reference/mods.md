@@ -76,7 +76,7 @@ built while it was `pub` can't call it either. Its mod's surface names it in a c
   any mod that depends on it, and `world.all(Trait)` finds things of every loaded mod
   that offers it. Values cross as plain values and quantities, `bool`, `string`, `text`,
   places, `Entity`, a `Team` or another placed thing (by its lasting id), a `T?` of any
-  of these, and `pub` enums and structs of those. A call to a `pub fn` also carries lists
+  of these, and `pub` enums and structs of those, a `text` inside them too. A call to a `pub fn` also carries lists
   and maps of those, each side building its own. Not yet: lists or maps of entities, a
   list in an optional, trait values, and lists in an event or a trait's call.
 - **Waiting.** A dependency's function that waits (its surface marks it `// waits`) is
