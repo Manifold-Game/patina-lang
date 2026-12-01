@@ -198,6 +198,7 @@ under.
 | [P0515](p05.md#p0515-a-buttons-value-is-read) | error | A button's value is read | `patina-sema/check.rs` |
 | [P0516](p05.md#p0516-client-codes-press-is-marked-predicted) | error | Client code's press is marked `predicted` | `patina-sema/items.rs` |
 | [P0517](p05.md#p0517-client-codes-release-names-how-long-it-was-held) | error | Client code's release names how long it was held | `patina-sema/items.rs` |
+| [P0518](p05.md#p0518-a-block-timers-chance-is-written-as-an-if) | warning | A block timer's chance is written as an `if` | `patina-sema/blocks.rs` |
 | [P0601](p06.md#p0601-there-is-no-asset-or-no-component-by-that-name) | error | There is no asset, or no component, by that name | `patina-manifold/screens.rs`, `patina-sema/items.rs` |
 | [P0602](p06.md#p0602-a-screen-names-a-var-the-component-doesnt-have) | error | A screen names a var the component doesn't have | `patina-manifold/screens.rs`, `patina-sema/items.rs` |
 | [P0603](p06.md#p0603-a-screen-shows-a-var-that-isnt-sync) | error | A screen shows a var that isn't `sync` | `patina-manifold/screens.rs` |

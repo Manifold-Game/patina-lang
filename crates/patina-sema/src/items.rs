@@ -6560,6 +6560,10 @@ fn handler_sig(
                     diags.extend(crate::blocks::timer_refused(h, sig, how_often.range()));
                 } else {
                     diags.extend(crate::blocks::timer_fixed(h, sig));
+                    diags.extend(
+                        form.as_ref()
+                            .and_then(|f| crate::blocks::chance_in_if(h, sig, f)),
+                    );
                 }
                 form
             } else {

@@ -146,7 +146,9 @@ the run is about (`block.position`).
   interval that is a setting, or a setting times or over a number (`~grow_time`,
   `stages * 20t`), follows the setting when a data patch or a live edit changes it; one
   that uses a setting any other way is worked out when the mod loads, and the build
-  warns (P0446).
+  warns (P0446). A chance written as an `if` that is the whole handler, or its
+  opening line that leaves it (`if random(in: 0..99) < 5 { … }`), is rolled every time the
+  timer runs: the build warns, and its fix moves the chance into the header (P0518).
 - **`needs` on a block** keeps a component of the mod on the block's cell, read when the
   block's run starts and written back when it changed; the block calls its functions. The
   component keeps plain vars only, hears no events, has no settings and doesn't wait

@@ -1138,3 +1138,329 @@ pub fn needed_by_block(
         })
         .collect()
 }
+
+/// P0518 (a warning): a chance written as an `if` in a block's timer [B4]. It is
+/// rolled in the handler each time the timer runs, where a chance in the header is
+/// drawn for the block's type at once, with nothing run between. Said when the
+/// handler is the `if` alone (`if random(in: 0..99) < 5 { … }`), or opens with one
+/// that leaves it (`if random(in: 0.0..1.0) >= 0.25 { return }`), the draw a number
+/// from a range written in numbers, and what it is compared with a number (or a
+/// setting, under a draw from 0 to 1). The fix moves it into the header: `chance:`
+/// on an exact timer, times the chance a timer has, or a `~` timer's average over
+/// it. A range timer has nowhere to take it, so nothing is said there.
+pub fn chance_in_if(
+    h: ast::Handler<'_>,
+    sig: &ComponentSig,
+    form: &crate::items::BlockTimer,
+) -> Option<Diagnostic> {
+    use crate::items::BlockTimer;
+    // A block's own function named `random` is an ordinary call.
+    if matches!(form, BlockTimer::Range(..)) || sig.fns.iter().any(|f| f.name == "random") {
+        return None;
+    }
+    let stmts: Vec<ast::Stmt<'_>> = h.body()?.stmts().collect();
+    let ast::Stmt::If(first) = *stmts.first()? else {
+        return None;
+    };
+    if first.else_branch().is_some() || first.let_binding().is_some() || first.if_mod().is_some() {
+        return None;
+    }
+    let cond = first.cond()?;
+    let then = first.then_block()?;
+    let start = first.0.token_text("if")?.range.start;
+    // The chance the rest runs with, and the body without the `if`.
+    let (chance, body) = if stmts.len() == 1 {
+        let inner = unwrapped(then.0)?;
+        let at = TextRange::new(start, written(then.0)?.end);
+        (drawn_chance(cond, sig)?, edit(at, inner))
+    } else if let [ast::Stmt::Return(r)] = then.stmts().collect::<Vec<_>>().as_slice()
+        && r.value().is_none()
+    {
+        let next = written(stmts[1].syntax())?.start;
+        (
+            drawn_chance(cond, sig)?.not(),
+            edit(TextRange::new(start, next), ""),
+        )
+    } else {
+        return None;
+    };
+    if !(chance.now() > 0.0 && chance.now() < 1.0) {
+        return None;
+    }
+    let interval = h.interval()?;
+    let every = written(interval.0)?;
+    let every_text = interval.0.text().trim().to_string();
+    let (header, head) = match form {
+        BlockTimer::Exact(_) => {
+            let c = chance.text(false);
+            (
+                format!("{every_text}, chance: {c}"),
+                edit(
+                    TextRange::new(every.end, every.end),
+                    format!(", chance: {c}"),
+                ),
+            )
+        }
+        BlockTimer::Chance { .. } => {
+            let had = h.chance()?;
+            let product = match (literal(had), &chance) {
+                (Some(a), Chance::Number(c)) => short(a * c),
+                _ => format!("{} * {}", operand(had), chance.text(true)),
+            };
+            (
+                format!("{every_text}, chance: {product}"),
+                edit(written(had.0)?, product),
+            )
+        }
+        BlockTimer::Memoryless(_) => {
+            let longer = format!("{} / {}", operand(interval), chance.text(true));
+            (format!("~{longer}"), edit(every, longer))
+        }
+        BlockTimer::Range(..) => return None,
+    };
+    Some(
+        Diagnostic::warning(
+            "P0518",
+            written(cond.0)?,
+            "this chance is rolled in the handler, every time the timer runs: in the timer's header, it is drawn for the block's type at once and nothing runs between",
+        )
+        .help(format!("move it into the header: `on every {header}`"))
+        .fix_edits("Move the chance into the timer's header", vec![head, body]),
+    )
+}
+
+/// A chance [`chance_in_if`] moves: a number, or a setting (`not`: one minus it).
+enum Chance {
+    Number(f64),
+    Setting { name: String, now: f64, not: bool },
+}
+
+impl Chance {
+    fn now(&self) -> f64 {
+        match self {
+            Chance::Number(x) => *x,
+            Chance::Setting { now, not: true, .. } => 1.0 - now,
+            Chance::Setting { now, .. } => *now,
+        }
+    }
+
+    /// The chance of the other rolls.
+    fn not(self) -> Chance {
+        match self {
+            Chance::Number(x) => Chance::Number(1.0 - x),
+            Chance::Setting { name, now, not } => Chance::Setting {
+                name,
+                now,
+                not: !not,
+            },
+        }
+    }
+
+    /// As the header writes it; `beside` when it stands next to `*` or `/`.
+    fn text(&self, beside: bool) -> String {
+        match self {
+            Chance::Number(x) => short(*x),
+            Chance::Setting {
+                name, not: false, ..
+            } => name.clone(),
+            Chance::Setting { name, .. } if beside => format!("(1 - {name})"),
+            Chance::Setting { name, .. } => format!("1 - {name}"),
+        }
+    }
+}
+
+/// The chance that `cond`, a draw compared with a bound (`random(in: 0..99) < 5`,
+/// `0.1 > random(in: 0.0..1.0)`), holds.
+fn drawn_chance(cond: ast::Expr<'_>, sig: &ComponentSig) -> Option<Chance> {
+    let ExprKind::Binary {
+        lhs: Some(a),
+        op,
+        rhs: Some(b),
+    } = cond.kind()
+    else {
+        return None;
+    };
+    // The draw on the left.
+    let (range, bound, op) = match (draw(a), draw(b)) {
+        (Some(r), None) => (r, b, op.text.as_str()),
+        (None, Some(r)) => (
+            r,
+            a,
+            match op.text.as_str() {
+                "<" => ">",
+                "<=" => ">=",
+                ">" => "<",
+                ">=" => "<=",
+                _ => return None,
+            },
+        ),
+        _ => return None,
+    };
+    if !matches!(op, "<" | "<=" | ">" | ">=") {
+        return None;
+    }
+    let (lo, hi, whole) = range;
+    let under = matches!(op, "<" | "<=");
+    // A setting, under a draw from 0 to 1: the setting is the chance.
+    if let ExprKind::Name(t) = bound.kind() {
+        let (_, s) = sig.setting(&t.text)?;
+        if whole || lo != 0.0 || hi != 1.0 || s.ty != crate::ty::Ty::Float {
+            return None;
+        }
+        return Some(Chance::Setting {
+            name: t.text.clone(),
+            now: setting_value(sig, &t.text)?,
+            not: !under,
+        });
+    }
+    let t = literal(bound)?;
+    let p = if whole {
+        let n = hi - lo + 1.0;
+        let less = (t.ceil() - lo).clamp(0.0, n);
+        let at_most = (t.floor() - lo + 1.0).clamp(0.0, n);
+        match op {
+            "<" => less / n,
+            "<=" => at_most / n,
+            ">" => (n - at_most) / n,
+            _ => (n - less) / n,
+        }
+    } else {
+        let f = ((t - lo) / (hi - lo)).clamp(0.0, 1.0);
+        if under { f } else { 1.0 - f }
+    };
+    Some(Chance::Number(p))
+}
+
+/// `random(in: a..b)` (or `a until b`) of numbers written out: its least and
+/// greatest values, and whether it draws whole numbers.
+fn draw(e: ast::Expr<'_>) -> Option<(f64, f64, bool)> {
+    let ExprKind::Call {
+        callee: Some(callee),
+        args,
+    } = e.kind()
+    else {
+        return None;
+    };
+    if !matches!(callee.kind(), ExprKind::Name(t) if t.text == "random") {
+        return None;
+    }
+    let [arg] = args.as_slice() else {
+        return None;
+    };
+    if arg.label().is_none_or(|l| l.text != "in") {
+        return None;
+    }
+    let ExprKind::Binary {
+        lhs: Some(a),
+        op,
+        rhs: Some(b),
+    } = arg.value()?.kind()
+    else {
+        return None;
+    };
+    let whole = is_int(a) && is_int(b);
+    let (lo, mut hi) = (literal(a)?, literal(b)?);
+    match op.text.as_str() {
+        "until" if whole => hi -= 1.0,
+        "until" | ".." => {}
+        _ => return None,
+    }
+    (hi > lo).then_some((lo, hi, whole))
+}
+
+/// A number written out, with a sign or not.
+fn literal(e: ast::Expr<'_>) -> Option<f64> {
+    match e.kind() {
+        ExprKind::Literal(t) if matches!(t.kind, SyntaxKind::Int | SyntaxKind::Float) => {
+            t.text.replace('_', "").parse().ok()
+        }
+        ExprKind::Prefix {
+            op,
+            operand: Some(x),
+        } if op.text == "-" => literal(x).map(|v| -v),
+        ExprKind::Paren(Some(x)) => literal(x),
+        _ => None,
+    }
+}
+
+fn is_int(e: ast::Expr<'_>) -> bool {
+    match e.kind() {
+        ExprKind::Literal(t) => t.kind == SyntaxKind::Int,
+        ExprKind::Prefix {
+            operand: Some(x), ..
+        }
+        | ExprKind::Paren(Some(x)) => is_int(x),
+        _ => false,
+    }
+}
+
+/// A chance as the header writes it: at most six places, trailing zeros dropped.
+fn short(x: f64) -> String {
+    let s = format!("{x:.6}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "0" {
+        format!("{x}")
+    } else {
+        s.to_string()
+    }
+}
+
+/// `e` as it is written, in brackets when it is a sum or a difference, to stand
+/// beside `*` or `/`.
+fn operand(e: ast::Expr<'_>) -> String {
+    let text = e.0.text().trim().to_string();
+    match e.kind() {
+        ExprKind::Binary { op, .. } if !matches!(op.text.as_str(), "*" | "/") => {
+            format!("({text})")
+        }
+        _ => text,
+    }
+}
+
+/// From a node's first token to its last, its trivia left out.
+fn written(n: &patina_syntax::SyntaxNode) -> Option<TextRange> {
+    let tokens = n.descendant_tokens();
+    let mut code = tokens.iter().filter(|t| !t.kind.is_trivia());
+    let first = code.next()?;
+    let last = code.last().unwrap_or(first);
+    Some(TextRange::new(first.range.start, last.range.end))
+}
+
+/// What a block (`{ … }`) holds, as the code it stands in writes it: one level
+/// less deep, from where the `if` stood. `None` for a block not laid out as the
+/// formatter lays one out.
+fn unwrapped(block: &patina_syntax::SyntaxNode) -> Option<String> {
+    let text = block.text();
+    let inner = &text[text.find('{')? + 1..text.rfind('}')?];
+    if !inner.contains('\n') {
+        return Some(inner.trim().to_string());
+    }
+    let lines: Vec<&str> = inner.split('\n').collect();
+    let (first, rest) = lines.split_first()?;
+    let (closing, lines) = rest.split_last()?;
+    if !first.trim().is_empty() || !closing.trim().is_empty() || lines.is_empty() {
+        return None;
+    }
+    // The `}` stands where the `if` did.
+    let outer = closing.len();
+    let depth = |l: &&str| l.len() - l.trim_start().len();
+    let deepest = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(depth)
+        .min()?;
+    let cut = deepest.saturating_sub(outer);
+    let out: Vec<&str> = lines
+        .iter()
+        .map(|l| if l.trim().is_empty() { "" } else { &l[cut..] })
+        .collect();
+    Some(out.join("\n").trim_start().to_string())
+}
+
+fn edit(range: TextRange, insert: impl Into<String>) -> Edit {
+    Edit {
+        range,
+        insert: insert.into(),
+        file: None,
+    }
+}
