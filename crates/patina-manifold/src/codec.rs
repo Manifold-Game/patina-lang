@@ -1698,6 +1698,12 @@ pub fn decode_cells_as(
                 *k += 1;
             }
         }
+        // A block's place: three whole numbers, as ints are [B6; areas].
+        Ty::Host(h) if h.repr == patina_sema::Repr::BlockPos => {
+            for _ in 0..3 {
+                decode_cells_as(b, Ty::Int, p, f, offset, k, traits);
+            }
+        }
         Ty::Opt(t) if t.has_niche() => {
             // `none` is the value it never takes: a tag of 0 leaves it.
             let tag = b.load(MemTy::U8, l(p), 0);
@@ -2031,6 +2037,12 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
                 b.store(MemTy::F64, l(p), 0, l(v));
                 advance(b, p, i32c(8));
                 *k += 1;
+            }
+        }
+        // A block's place: three whole numbers, as ints are [B6; areas].
+        Ty::Host(h) if h.repr == patina_sema::Repr::BlockPos => {
+            for _ in 0..3 {
+                encode_cells(b, Ty::Int, p, f, offset, k);
             }
         }
         Ty::Opt(t) if t.has_niche() => {

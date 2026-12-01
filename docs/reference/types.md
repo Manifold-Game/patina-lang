@@ -213,7 +213,9 @@ must be written: `var queue: [Player] = []`. A list is a value: copying one copi
 Writing or inserting at a place outside the list fails the run at that line. There is
 no `remove(v)` by value, `clear` or `reversed`: `xs = xs.filter(…)` and `xs = []` do the
 first two. A `sort_by` key is a number, a quantity, a moment or a string; a `bool` or
-an enum key is refused. `==` on lists is not built.
+an enum key is refused. Two lists are `==` when they have as many items and each is
+`==` to the other's at its place, so a list compares when its items do (a list of
+`Vec3`s, of `int?`s or of maps doesn't, P0903).
 
 A list is kept in a `var`, across a `wait` and handed to a task; a kept list holds at
 most 65,536 items. An entity in a kept list that is gone drops out when a run reads the
@@ -302,7 +304,9 @@ cases, which may carry values; a **trait** is a set of functions and events that
 structs, components and blocks offer. All three are declared in [Items](items.md).
 
 - A struct is a value: copied when assigned, compared field by field with `==`, saved and
-  synced as part of whatever holds it. A struct can't hold itself.
+  synced as part of whatever holds it. A struct can't hold itself. `==` compares a
+  struct whose every field compares; one with a field `==` doesn't compare (a `Vec3`,
+  an `int?`, a map) is refused, and the error names the field (P0903).
 - An enum case is written `.case` where its type is known, and `Enum.case` where it
   isn't. A case's values are given like a call's arguments: `.too_poor(need: 5)`. Cases
   without values compare with `==`.
@@ -429,14 +433,21 @@ of their coordinates' products, and `v.without(along: w)` is `v` less its part a
 swing round a rope's anchor that doesn't stretch it; all of `v` when `w` is zero). Places
 add and take away, and scale by a number or a quantity. `.up`, `.down`, `.north`, `.south`, `.east` and `.west` are
 places a metre that way from the origin. `BlockPos` is a block's cell, with `above`,
-`below`, `north` and the rest, and `+ offset`.
+`below`, `north` and the rest, and `+ offset`; any code makes one from its numbers,
+`BlockPos(x: 4, y: 64, z: -2)`, each labelled as a struct's fields are.
 
 `Area` is an area of the world: a shape and its parts. So far it is a box,
 `Area.box(a, to: b)` (or `.box(a, to: b)` where an `Area` is wanted), holding the cells
 from the smaller to the larger of each coordinate, both ends in, whichever corner comes
 first. Other shapes will come as cases of their own, so a `match` over an area has
-`else` (P0715). An area is made, handed to functions and matched; a var doesn't keep one
-yet (P0407). `wait world.fill(area, with: @kind)` fills one
+`else` (P0715). An area is made, handed to functions and matched, and a var keeps one
+that may be missing (`var zone: Area? = none`), as it keeps a `BlockPos?`. Two areas
+are `==` when they hold the same cells, so a box written either corner first is the
+same box; two `BlockPos` are `==` axis by axis. `area.contains(pos)` says whether it
+holds a place, `area.cells` lists every cell it holds (from its smaller corner, along
+`x`, then `z`, then up `y`; at most 32,768, as a fill takes, or the run fails), and
+`area.bounds` is the smallest box that holds it, its smaller corner first.
+`wait world.fill(area, with: @kind)` fills one
 ([Components and data](components-and-data.md)).
 
 ## Assets

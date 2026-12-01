@@ -818,6 +818,8 @@ enum Callee<'a> {
     ToInt(&'a SyntaxToken),
     /// `Pull(…)`: a struct.
     Struct(&'a SyntaxToken),
+    /// `BlockPos(x: 4, y: 64, z: -2)`: a block's place from its numbers [B6; areas].
+    Place(&'a SyntaxToken),
     /// `.keep(…)`: a case of the enum the context wants.
     DotCase(&'a SyntaxToken),
     /// A bare name in a struct's or an extended type's function.
@@ -10978,6 +10980,7 @@ impl Cx<'_> {
             Callee::OptMethod(base, name) => self.opt_call(base, name, args, range, how),
             Callee::ToInt(t) => self.to_int(t, args, range),
             Callee::Struct(t) => self.struct_call(t, args, range),
+            Callee::Place(t) => self.place_call(t, args, range),
             Callee::DotCase(n) => self.dot_case_call(n, args, expected, range),
             Callee::HolderOwn(t) => self.holder_own_call(t, args, range, how),
             Callee::OwnFn(t) => self.component_call(self.comp_index, t, Some(args), range, how),
@@ -11063,6 +11066,15 @@ impl Cx<'_> {
                     && self.cx.prelude.strukt(&t.text).is_some() =>
             {
                 Callee::Struct(t)
+            }
+            // `BlockPos(x: 4, y: 64, z: -2)` [B6; areas].
+            AK::Name(t)
+                if self.lookup(&t.text).is_none()
+                    && self.component.func(&t.text).is_none()
+                    && t.text == "BlockPos"
+                    && self.cx.prelude.ty(&t.text) == self.cx.prelude.host_ty("BlockPos") =>
+            {
+                Callee::Place(t)
             }
             // `.keep(velocity)`: a case with values, of the enum the context wants.
             AK::DotCase(Some(n)) => Callee::DotCase(n),
@@ -11294,6 +11306,41 @@ impl Cx<'_> {
             return error_expr(range);
         };
         self.struct_lit(sig, t, args, range)
+    }
+
+    /// `BlockPos(x: 4, y: 64, z: -2)`: a block's place from three whole numbers,
+    /// each labelled as a struct's fields are (a value named as its axis is written
+    /// once, `BlockPos(x, y, z: 0)`), in any code [B6; areas].
+    fn place_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let Some(pos) = self.cx.prelude.host_ty("BlockPos") else {
+            return error_expr(range);
+        };
+        let axes = crate::ty::StructTy {
+            name: "BlockPos".into(),
+            fields: ["x", "y", "z"]
+                .into_iter()
+                .map(|n| (n.to_string(), Ty::Int))
+                .collect(),
+            unique: false,
+        };
+        let sig = crate::prelude::StructSig {
+            name: "BlockPos".into(),
+            ty: Ty::strukt(axes),
+            defaults: vec![None; 3],
+            broken: vec![false; 3],
+            field_ranges: vec![t.range; 3],
+            traits: Vec::new(),
+            public: false,
+            file: String::new(),
+            name_range: t.range,
+            refs: vec![None; 3],
+        };
+        let mut e = self.struct_lit(&sig, t, args, range);
+        // Its three numbers, as the place's flat values are.
+        if !e.ty.is_error() {
+            e.ty = pos;
+        }
+        e
     }
 
     fn opt_call(
@@ -13294,14 +13341,7 @@ impl Cx<'_> {
         let x = self.expr(value, Some(item));
         self.expect(&x, item, "what is looked for");
         if !item.is_error() && !self.equatable(item) {
-            let what = item.name(&self.cx);
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0903",
-                    n.range,
-                    format!("comparing {what}s isn't supported by this compiler yet"),
-                )
-            }));
+            self.uncompared(item, n.range);
             return error_expr(range);
         }
         if x.ty.is_error() || item.is_error() {
@@ -13336,6 +13376,17 @@ impl Cx<'_> {
             // Two placed things or teams: the same by their lasting ids
             // (`party == team`) [M6; rung 13].
             || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
+            // Two block places, axis by axis, and two areas, the same when they hold
+            // the same cells [B6; areas].
+            || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::BlockPos)
+            || t.is_area()
+            // Two lists, item by item at each place, and two structs, field by field,
+            // when their items' or fields' types compare [T3, dec:1001].
+            || match t {
+                Ty::List(item) => self.equatable(*item),
+                Ty::Struct(s) => s.fields.iter().all(|(_, f)| self.equatable(*f)),
+                _ => false,
+            }
             || matches!(
                 t,
                 Ty::Int
@@ -13352,6 +13403,46 @@ impl Cx<'_> {
                     | Ty::Player
                     | Ty::Error
             )
+    }
+
+    /// Why `==` doesn't compare a list or a struct of `t`: the innermost struct
+    /// with a field whose type it doesn't compare, that field, and its type
+    /// (`Spot`'s `at`, a `Vec3`). None when it is a list's items themselves.
+    fn uncompared_field(&self, t: Ty) -> Option<(String, String, Ty)> {
+        match t {
+            Ty::List(item) => self.uncompared_field(*item),
+            Ty::Struct(s) => s
+                .fields
+                .iter()
+                .find(|(_, f)| !self.equatable(*f))
+                .map(|(name, f)| {
+                    self.uncompared_field(*f)
+                        .unwrap_or_else(|| (s.name.clone(), name.clone(), *f))
+                }),
+            _ => None,
+        }
+    }
+
+    /// P0903 at `at` for comparing values of `t`, naming the field that keeps a
+    /// list or struct of them from comparing.
+    fn uncompared(&mut self, t: Ty, at: TextRange) {
+        let what = t.name(&self.cx);
+        let why = self
+            .uncompared_field(t)
+            .map(|(s, field, f)| (s, field, self.a(f)));
+        self.report(diag(|| {
+            let d = Diagnostic::error(
+                "P0903",
+                at,
+                format!("comparing {what}s isn't supported by this compiler yet"),
+            );
+            match why {
+                Some((s, field, f)) => d.help(format!(
+                    "field `{field}` of `{s}` is {f}, which `==` doesn't compare"
+                )),
+                None => d,
+            }
+        }));
     }
 
     /// `a == b`, `a != b`. A value that may be `none` compared with `none` asks only
@@ -13391,14 +13482,7 @@ impl Cx<'_> {
             || (self.equatable(a.ty) && self.equatable(b.ty)))
         {
             let odd = if self.equatable(a.ty) { b.ty } else { a.ty };
-            let what = odd.name(&self.cx);
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0903",
-                    op_range,
-                    format!("comparing {what}s isn't supported by this compiler yet"),
-                )
-            }));
+            self.uncompared(odd, op_range);
         }
         binary_of(op, a, b, Ty::Bool, range)
     }

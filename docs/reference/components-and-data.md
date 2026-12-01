@@ -73,7 +73,8 @@ needs on every machine, and the `sync(owner)` vars on the owner's machine.
 
 A var's starting value is a literal. A var of an entity, player or thing type is kept by
 lasting id and reads `none` once the thing is gone. A var may be optional (`var anchor:
-Vec3? = none`), a list, a map, or a struct of plain values that may be missing.
+Vec3? = none`, `var corner: BlockPos? = none`, `var zone: Area? = none`), a list, a map,
+or a struct of plain values that may be missing.
 
 ## Traits
 

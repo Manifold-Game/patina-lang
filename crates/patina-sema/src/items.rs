@@ -4394,7 +4394,18 @@ fn var_type_ok(ty: Ty) -> bool {
             // An entity that may not be there: kept by its lasting id, and found
             // again each time the component's state is read [T6].
             Ty::Entity => true,
-            Ty::Host(h) => matches!(h.repr, crate::ty::Repr::Point | crate::ty::Repr::Placed),
+            // A block's place too, three whole numbers [B6].
+            Ty::Host(h) => matches!(
+                h.repr,
+                crate::ty::Repr::Point | crate::ty::Repr::Placed | crate::ty::Repr::BlockPos
+            ),
+            // An enum whose cases carry values (an `Area`): its case, then that
+            // case's values, each what a saved record's field may be or a block's
+            // place [B6; areas].
+            Ty::Payload(p) => p
+                .cases
+                .iter()
+                .all(|(_, fs)| fs.iter().all(|(_, f)| case_value_ok(*f))),
             // A `unique struct` isn't kept in a plain var: nothing takes it out of one,
             // so reading it would copy it. A map holds one, and `remove` takes it out
             // [A6; lang-core-4].
@@ -4421,6 +4432,12 @@ fn var_type_ok(ty: Ty) -> bool {
         },
         _ => false,
     }
+}
+
+/// A value a case kept in a var may carry: what a saved record's field may be, or a
+/// block's place [B6; areas].
+fn case_value_ok(ty: Ty) -> bool {
+    record_field_ok(ty) || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::BlockPos)
 }
 
 /// A value a `sync` event may carry to players' machines [C9]: what a saved
@@ -4514,7 +4531,14 @@ pub fn composite_depth(ty: Ty) -> usize {
         Ty::Opt(t) if t.has_niche() && !matches!(*t, Ty::Enum(_)) => composite_depth(*t),
         Ty::Opt(t) => 1 + composite_depth(*t),
         Ty::Player | Ty::Enum(_) => 1,
-        Ty::Host(h) if matches!(h.repr, crate::ty::Repr::Point | crate::ty::Repr::Stack) => 1,
+        Ty::Host(h)
+            if matches!(
+                h.repr,
+                crate::ty::Repr::Point | crate::ty::Repr::Stack | crate::ty::Repr::BlockPos
+            ) =>
+        {
+            1
+        }
         _ => 0,
     }
 }
