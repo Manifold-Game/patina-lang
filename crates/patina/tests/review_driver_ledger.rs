@@ -1,7 +1,7 @@
 //! Review finding R5: the shape ledger (`.patina/shapes.txt`) is the only record of a
 //! mod's persist versions, so the driver does not guess around a ledger it cannot
 //! read: a line that is no row stops the build, and a ledger missing beside a
-//! component that was built is said.
+//! component that carries a release's versions is said.
 //!
 //! D09: the ledger records releases, and only `patina publish` writes it
 //! (`publish_driver.rs`). A build reads it: a part whose shape no release had is a
@@ -11,7 +11,7 @@
 mod review_driver_support;
 
 use patina::disk::Refuse;
-use review_driver_support::{backend, declared, edit, koth_with, open, snapshot};
+use review_driver_support::{backend, declared, edit, koth_with, open, session, snapshot};
 
 const LEDGER: &str = "mod/.patina/shapes.txt";
 const COUNTER: &str = "mod/patina_counter.component.wasm";
@@ -152,6 +152,61 @@ fn r5_a_ledger_missing_beside_a_built_component_is_said() {
     assert!(disk.get(LEDGER).is_none(), "a build writes no ledger");
     // Its parts are drafts of 1.
     assert_eq!(declared(&disk, COUNTER, "counter--public"), (1, true));
+}
+
+/// Play kit finding 6: a mod that was never published has no ledger, and no build
+/// writes one (D09). Its component's parts are all drafts of 1, which a build
+/// without a ledger declares again, so building it a second time (a `patina build`
+/// run twice, a watch's first build) has nothing to warn of. A component with a
+/// draft past 1 had a release before it, and is still said.
+#[test]
+fn r5_a_never_published_mod_builds_again_without_a_warning() {
+    let Some(backend) = backend() else { return };
+    let (disk, mut s) = open(&backend, "patina-counter", &[]);
+    disk.remove(LEDGER);
+    let out = s.build(true, false).unwrap();
+    assert!(out.built && out.notes.is_empty(), "{:?}", out.notes);
+    assert_eq!(declared(&disk, COUNTER, "counter--public"), (1, true));
+    // A second `patina build`: a session of its own, over the component the first
+    // wrote.
+    let mut again = session(&disk, &backend, &[]);
+    let out = again.build(true, false).unwrap();
+    assert!(out.built && out.notes.is_empty(), "{:?}", out.notes);
+    // A save in the same session.
+    edit(
+        &disk,
+        "mod/scripts/counter.pta",
+        "    sync var clicks = 0
+",
+        "    sync var clicks = 0
+    sync var best = 0
+",
+    );
+    let out = again.build(true, false).unwrap();
+    assert!(out.built && out.notes.is_empty(), "{:?}", out.notes);
+    assert!(disk.get(LEDGER).is_none(), "a build writes no ledger");
+
+    // Every part a draft of 2: a release recorded the 1s, so a ledger gone now
+    // would number them 1 again, and that is said.
+    let (disk, mut s) = open(&backend, "patina-counter", &[]);
+    disk.put(
+        LEDGER,
+        "counter 1 old:int
+counter--public 1 old:int
+",
+    );
+    assert!(s.build(true, false).unwrap().built);
+    assert_eq!(declared(&disk, COUNTER, "counter"), (2, true));
+    assert_eq!(declared(&disk, COUNTER, "counter--public"), (2, true));
+    disk.remove(LEDGER);
+    let out = session(&disk, &backend, &[]).build(true, false).unwrap();
+    assert!(out.built);
+    assert_eq!(
+        out.notes,
+        [
+            "patina: warning: mod/.patina/shapes.txt is missing, but mod/patina_counter.component.wasm was built before: persist versions start again at 1, and a game or a saved world that has the earlier build's will refuse this one. Restore the file if you can (it belongs in version control)"
+        ]
+    );
 }
 
 /// D09, the review's sequence (`reload.md` 7): a var's type changes with an upgrade

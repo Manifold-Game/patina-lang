@@ -3039,7 +3039,9 @@ except where marked]:
   recovered from an archive would give only the newest release, and `upgrade` would lose
   its older types. A development build without a ledger numbers its drafts from 1, with
   a warning when a component was built before [decided under the owner's delegation,
-  2026-11-19].
+  2026-11-19]; only when that component carries a release's versions (a released part,
+  or a draft past 1), since a mod never published has no ledger and its drafts of 1 are
+  declared again [narrowed 2026-12-01, play kit finding 6].
 - In `upgrade(old)`, `old.time_left` has the type the var had in the newest earlier
   release that saved it (the shape ledger holds every released shape), and is
   maybe-nothing: it is read only with `if let` (`if let t = old.time_left { … }`) or
