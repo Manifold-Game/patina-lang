@@ -135,3 +135,74 @@ fn a_misnamed_var_is_an_error_in_the_screen() {
     );
     assert_eq!(d[0].code, "P0602");
 }
+
+/// C5: "binding a `sync(owner)` var under a subject other than `me` is a warning
+/// ("only its owner sees this")". A team's member is its owner [Q4], and a path
+/// with no subject reads `me`; any other choice of the subject is P0626, at the
+/// path.
+#[test]
+fn an_owners_var_under_another_subject_is_a_warning() {
+    let bound = |path: &str| {
+        let screen = format!(r#"Label(text: Bind("{path}"))"#);
+        let d = check(
+            "ui.ron",
+            &screen,
+            "patina-counter",
+            &[counter(Audience::Owner)],
+            &|_| None,
+        );
+        let at = d
+            .iter()
+            .map(|d| screen[d.range.start as usize..d.range.end as usize].to_string())
+            .collect::<Vec<_>>();
+        (d, at)
+    };
+    for fine in [
+        "me/patina-counter:counter.clicks",
+        "patina-counter:counter.clicks",
+        "team(base:party)/patina-counter:counter.clicks",
+        "team(base:party)|me/patina-counter:counter.clicks",
+    ] {
+        let (d, _) = bound(fine);
+        assert!(d.is_empty(), "{fine}: {d:#?}");
+    }
+    for (path, subject) in [
+        ("subject/patina-counter:counter.clicks", "subject"),
+        ("world/patina-counter:counter.clicks", "world"),
+        ("realm/patina-counter:counter.clicks", "realm"),
+        ("experience/patina-counter:counter.clicks", "experience"),
+        ("e/patina-counter:counter.clicks", "e"),
+        (
+            "team(base:party)|world/patina-counter:counter.clicks",
+            "world",
+        ),
+    ] {
+        let (d, at) = bound(path);
+        assert_eq!(d.len(), 1, "{path}: {d:#?}");
+        assert_eq!(d[0].code, "P0626");
+        assert_eq!(d[0].severity, patina_sema::Severity::Warning);
+        assert_eq!(at, [path]);
+        assert_eq!(
+            d[0].message,
+            format!(
+                "`Counter.clicks` is `sync(owner)`, so only its owner sees this: under `{subject}`, a player who doesn't own it sees nothing"
+            )
+        );
+        assert_eq!(
+            d[0].help.as_deref(),
+            Some("bind it under `me`, or make it `sync` for everyone who can see its entity")
+        );
+    }
+    // A var for everyone binds under any subject.
+    let screen = r#"Label(text: Bind("world/patina-counter:counter.clicks"))"#;
+    assert!(
+        check(
+            "ui.ron",
+            screen,
+            "patina-counter",
+            &[counter(Audience::Public)],
+            &|_| None
+        )
+        .is_empty()
+    );
+}

@@ -1,6 +1,8 @@
 //! Screens and HUD layers checked against the scripts (decisions, "Networking and
 //! UI"; screens-from-scripts §1.5): a binding that names this mod's component and var
-//! must name a real one, and only `sync` state reaches a screen. A client component's
+//! must name a real one, and only `sync` state reaches a screen. A `sync(owner)` var
+//! bound under a subject other than the reader (`me`, or a team of theirs) is a
+//! warning: only its owner sees it (P0626) [C5]. A client component's
 //! var is each machine's own, kept on the entity there, so this machine's screens and
 //! HUD layers show it too (`Bind("me/game:zoom.level")`) [P6; client-team, E1].
 //!
@@ -67,6 +69,17 @@ pub fn block_subject(text: &str) -> Option<(String, TextRange)> {
         key.to_string(),
         TextRange::new(with[2].start as u32, with[2].end as u32),
     ))
+}
+
+/// The first choice of a bound path's subject that is not the player reading the
+/// screen: not `me`, and not a team of theirs, whose `sync(owner)` state its
+/// members see [Q4]. A path with no subject reads `me`.
+fn not_the_readers(path: &str) -> Option<&str> {
+    let (subject, _) = path.rsplit_once('/')?;
+    subject
+        .split('|')
+        .map(str::trim)
+        .find(|s| *s != "me" && !s.starts_with("team("))
 }
 
 /// Where `sync ` goes in the declaration of the var named at `name` in `script`: the
@@ -180,6 +193,26 @@ pub fn check<'t>(
             continue;
         }
         let Some(var) = var else { continue };
+        // A `sync(owner)` var reaches its owner only: the reader under `me`, or under a
+        // team the reader is a member of [C5, Q4].
+        if let Some((_, v)) = c.var(var)
+            && v.audience == Audience::Owner
+            && c.client.is_none()
+            && let Some(other) = not_the_readers(&component_path)
+        {
+            out.push(
+                Diagnostic::warning(
+                    "P0626",
+                    range,
+                    format!(
+                        "`{}.{var}` is `sync(owner)`, so only its owner sees this: under `{other}`, a player who doesn't own it sees nothing",
+                        c.name
+                    ),
+                )
+                .help("bind it under `me`, or make it `sync` for everyone who can see its entity")
+                .in_file(path),
+            );
+        }
         match c.var(var) {
             None => out.push(
                 Diagnostic::error("P0602", range, format!("`{}` has no var `{var}`", c.name))
