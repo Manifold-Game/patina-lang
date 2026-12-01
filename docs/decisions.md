@@ -1536,7 +1536,9 @@ owner, 2026-11-20, accepting the provisional call]:
     and the reason. Its reason must be fixed text, a literal or a setting (P0467); an
     amount's `mint` takes any `string` reason [corrected to the compiler, 2026-11-20].
   - `Loot.roll(table)` gives stacks from a data loot table, logged under that table. It is
-    a `for` loop's list (`for stack in Loot.roll(@game:chest) { … }`, blocks-1b, below).
+    a `for` loop's list (`for stack in Loot.roll(@game:chest) { … }`, blocks-1b, below),
+    or kept as a local list of unique stacks (`let drops = Loot.roll(…)`; built
+    2026-12-01, below).
   - `player.receive(stack)` follows the experience's delivery rule for script rewards
     (default: inventory, overflow at the feet). `inventory.give(stack) fails .full` and
     `world.drop(stack, at:)` are the explicit forms; `stack.burn(reason)` is a named sink.
@@ -1599,9 +1601,16 @@ owner, 2026-11-20, accepting the provisional call, with its alternative]:
   a number; another use of a setting (`1 / rate`, `grow_time + 30s`) is worked out at load
   and warned (P0446), not refused. A `chance:` naming a setting stays fixed at load. The
   alternatives: any use of a setting refused; a chance followed too.
-- **`Loot.roll(@table)` is a `for` loop's list only** (P0728): each turn holds one stack
-  and hands it on. The decided `let drops = Loot.roll(…)` waits on lists of unique
-  values. A loop over a roll can't `break`, `return` or `wait` (P0726). The roll's site is
+- **`Loot.roll(@table)` is a `for` loop's list** (P0728 until 2026-12-01): each turn holds
+  one stack and hands it on. A loop over a roll can't `break`, `return` or `wait` (P0726).
+  The decided `let drops = Loot.roll(…)` is built (2026-12-01, night-loot), as a list of
+  unique values under A6: the list is unique as a whole (passed, returned, never copied,
+  never left to vanish, not held across a `wait`); `drops[i]`, `first`, `last`, `max_by`,
+  `min_by` and a closure's item are looks; `remove(at: i)` takes one out, held; a `for`
+  over the list takes it, and each turn hands its stack on, with P0726 as for a roll;
+  `filter` and `sort_by` would copy and are P0906; `xs[i] = v` loses the stack there
+  (P0706). P0728 is no longer raised. These details follow A6 where B7 is silent and
+  wait on the owner's review. The roll's site is
   the call's place in the code (`Component@offset`), so a replay rolls the same. The
   alternatives: a list value; what a loop leaves burned; a site written by the script.
 - **`needs` on a block** keeps the component on the block's cell, as the engine's block

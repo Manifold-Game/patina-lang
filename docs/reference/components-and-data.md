@@ -157,9 +157,11 @@ the run is about (`block.position`).
   component keeps plain vars only, hears no events, has no settings and doesn't wait
   (P0456), and its code names no `entity` (P0465). In `on broken` it reads its starting
   values: its record went with the block.
-- **`Loot.roll(@table)`** rolls a loot table (`data/loot_tables/`), as a `for` loop's list
-  only (P0728): each turn holds one stack and hands it on, and the loop can't `break`,
-  `return` or `wait` (P0726). It needs `item.give`.
+- **`Loot.roll(@table)`** rolls a loot table (`data/loot_tables/`) and gives its stacks,
+  a list: a `for` loop's list, where each turn holds one stack and hands it on and the
+  loop can't `break`, `return` or `wait` (P0726), or kept in a local
+  (`let drops = Loot.roll(@game:chest_loot)`), a list of unique stacks (see
+  [Things that can't be copied](#things-that-cant-be-copied)). It needs `item.give`.
 - `on catch_up(missed: int, away: time)` runs once per block when its chunk loads, with
   how many timer runs it missed and how long it was away.
 - `on use(player: Player)` runs for a block whose definition marks it `manifold:usable`.
@@ -451,6 +453,11 @@ A unique value can't vanish either: it must be given, stored, merged, mailed or
 burned, and leaving one unspent is an error at the first line after its last use, with a
 quick fix that inserts the hand-over. A value given away in only one branch "might be
 gone" after it. A unique value the run holds can't be held across a `wait`.
+
+A list of stacks (`let drops = Loot.roll(@game:chest_loot)`) is unique as a whole: it is
+given to a function that takes it, returned, or spent by a `for` over it, each turn
+handing its stack on. Reading an item (`drops[0]`, `drops.first`) gives a look, and
+`drops.remove(at: 0)` takes one out to hand on (see [Lists](types.md#lists)).
 
 `ticket.destroy()` spends a `unique struct`'s value on purpose. One that holds an item
 stack or coins isn't destroyed (P0727): the engine keeps count of those, so burn the

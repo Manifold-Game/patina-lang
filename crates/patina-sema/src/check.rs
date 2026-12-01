@@ -140,7 +140,6 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         quiet: None,
         drag_refused: false,
         ticks_ok: false,
-        loot_at: None,
         fill_at: None,
         start_args: false,
         brush_fix: None,
@@ -586,9 +585,6 @@ struct Cx<'a> {
     /// Checking a block timer's interval, where a count of ticks (`20t`) is the
     /// engine's to time [B4; blocks-1b].
     ticks_ok: bool,
-    /// A `for` loop's list being checked, where `Loot.roll(…)` may stand [B7;
-    /// blocks-1b].
-    loot_at: Option<TextRange>,
     /// A `wait`'s operand being checked, where `world.fill(…)` may stand [B6;
     /// world-fill].
     fill_at: Option<TextRange>,
@@ -952,7 +948,7 @@ pub const PLAY_CUE: &str = "Client.play_sound";
 /// tags-and-cues].
 pub const TAGS_ADD: &str = "guest:tags.add";
 pub const TAGS_REMOVE: &str = "guest:tags.remove";
-/// `Loot.roll(table)`'s target: a loop's list, given the call's place [B7; blocks-1b].
+/// `Loot.roll(table)`'s target: a list of stacks, given the call's place [B7; blocks-1b].
 pub const LOOT_ROLL: &str = "guest:loot.roll";
 /// `world.fill(area, with:)`'s target: only waited [B6; world-fill].
 pub const WORLD_FILL: &str = "guest:world.fill";
@@ -1818,9 +1814,7 @@ impl Cx<'_> {
             Some((l, _)) => {
                 // A list from somewhere else: a query's, or one a local holds.
                 self.map_ok = true;
-                self.loot_at = Some(l.range());
                 let list = self.expr(l, None);
-                self.loot_at = None;
                 // A range other than `a..b` written here: `0 until n`, `3 down_to
                 // 1`, `0..100 step 10`, or one a local holds [T4].
                 if list.ty.range_of().is_some() {
@@ -1875,17 +1869,19 @@ impl Cx<'_> {
                 self.scopes.pop();
                 if let Some(at) = self.waiting_loops.iter().position(|r| *r == name.range) {
                     self.waiting_loops.remove(at);
-                    // A roll's stacks are handed on in their turns, and a wait ends
-                    // the run: those still to come would vanish [B7; blocks-1b].
-                    if matches!(&list.kind, ExprKind::HostCall { binding, .. }
-                        if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
-                            == Some(LOOT_ROLL))
-                    {
+                    // A roll's stacks, or a list of unique values a local keeps, are
+                    // handed on in their turns, and a wait ends the run: those still
+                    // to come would vanish [B7; blocks-1b].
+                    if item.is_unique() {
+                        let rolled = matches!(&list.kind, ExprKind::HostCall { binding, .. }
+                            if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
+                                == Some(LOOT_ROLL));
+                        let whose = if rolled { "the roll" } else { "its list" };
                         self.report(diag(|| {
                             Diagnostic::error(
                                 "P0726",
                                 range,
-                                "this loop waits while the roll still has stacks to hand on: each one would vanish",
+                                format!("this loop waits while {whose} still has stacks to hand on: each one would vanish"),
                             )
                             .help("hand each stack on in its turn and let the loop end: wait after the loop")
                         }));
@@ -5996,8 +5992,8 @@ impl Cx<'_> {
             // `requests.send(AuctionHouse.buy, …)`: its values are the request's
             // [A7, P6; items-screens-1].
             Some(REQUEST_SEND) => self.request_send(receiver, member, n, args, range, how),
-            // `Loot.roll(@game:bloom_pick)`: a loop's list, given the call's place
-            // [B7; blocks-1b].
+            // `Loot.roll(@game:bloom_pick)`: a list of the stacks rolled, given the
+            // call's place [B7; blocks-1b].
             Some(LOOT_ROLL) => self.loot_roll(receiver, member, n, args, range, how),
             // `world.fill(…)` takes ticks: only waited [B6; world-fill]. Waited, it is
             // a host call as any other.
@@ -7715,6 +7711,20 @@ impl Cx<'_> {
         if kind == ListFn::Contains {
             return self.list_contains(list, item, n, call, range);
         }
+        // A new list of the same unique values would copy each of them: a list of
+        // stacks is looked at, taken from and looped over, never copied [A6; B7].
+        if matches!(kind, ListFn::Filter | ListFn::SortBy) && item.is_unique() {
+            let (name, what) = (kind.name(), self.a(item));
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0906",
+                    n.range,
+                    format!("`{name}` makes a new list of the same items, and each is {what}, which can't be copied"),
+                )
+                .help("take the ones you want out with `remove(at:)`, or loop over the list and choose in each turn")
+            }));
+            return error_expr(range);
+        }
         if matches!(kind, ListFn::First | ListFn::Last) {
             return Expr {
                 kind: ExprKind::ListFn {
@@ -8490,10 +8500,11 @@ impl Cx<'_> {
     /// about, this component's own when it is left out. A record is not sent from
     /// client code (P0865). The call carries the request as `Component.name`.
     #[inline(never)]
-    /// `Loot.roll(table)` [B7; blocks-1b]: the stacks a roll gives are handed on
-    /// one by one, so the call is a `for` loop's list (P0728). The call's place in
-    /// the mod's code goes with it, so the engine draws two calls apart and a
-    /// replay draws the same.
+    /// `Loot.roll(table)` [B7; blocks-1b]: the stacks a roll gives, a list of
+    /// unique values, held where the call is: a `for` loop's list, or kept in a
+    /// local and handed on from there (the unique pass follows it, A6). The call's
+    /// place in the mod's code goes with it, so the engine draws two calls apart
+    /// and a replay draws the same.
     fn loot_roll(
         &mut self,
         receiver: Box<Expr>,
@@ -8503,18 +8514,6 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        if self.loot_at.take() != Some(range) {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0728",
-                    range,
-                    "a roll's stacks are handed on one by one: `Loot.roll` is a loop's list",
-                )
-                .help("write `for stack in Loot.roll(@game:bloom_pick) { player.receive(stack) }`")
-            }));
-            self.args_alone(Some(args));
-            return error_expr(range);
-        }
         let Some(f) = self.host_fn_head(member, args) else {
             return error_expr(range);
         };

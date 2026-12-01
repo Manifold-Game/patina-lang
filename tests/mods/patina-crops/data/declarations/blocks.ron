@@ -11,4 +11,5 @@
     "blocks/pinata.ron",
     "blocks/keeper.ron",
     "blocks/mason.ron",
+    "blocks/hoard.ron",
 ]
