@@ -429,7 +429,8 @@ of their coordinates' products, and `v.without(along: w)` is `v` less its part a
 swing round a rope's anchor that doesn't stretch it; all of `v` when `w` is zero). Places
 add and take away, and scale by a number or a quantity. `.up`, `.down`, `.north`, `.south`, `.east` and `.west` are
 places a metre that way from the origin. `BlockPos` is a block's cell, with `above`,
-`below`, `north` and the rest, and `+ offset`.
+`below`, `north` and the rest, and `+ offset`; any code makes one from its numbers,
+`BlockPos(x: 4, y: 64, z: -2)`, each labelled as a struct's fields are.
 
 `Area` is an area of the world: a shape and its parts. So far it is a box,
 `Area.box(a, to: b)` (or `.box(a, to: b)` where an `Area` is wanted), holding the cells

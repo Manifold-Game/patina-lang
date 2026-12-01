@@ -343,3 +343,55 @@ fn an_area_of_more_cells_than_a_fill_takes_fails_the_run_that_lists_them() {
     let mut run = Run::new(&linked, h);
     run.dispatch("Plot", "use", (4, 40), (5, 50)).unwrap();
 }
+
+// ---- 4. a `BlockPos` made from numbers, in an entity's code ------------------------
+
+/// Circuit's board: server code names its cells by their numbers.
+const BOARD: &str = "component Board {
+    var out = 0
+    var corner: BlockPos? = none
+    var zone: Area? = none
+
+    on use(other) {
+        let x = 4
+        let cell = BlockPos(x, y: 64, z: -2)
+        corner = cell
+        zone = Area.box(cell, to: BlockPos(x: 12, z: 6, y: 64))
+        if let z = zone { out = z.cells.count }
+    }
+}
+";
+
+#[test]
+fn an_entitys_code_makes_a_place_from_its_numbers() {
+    assert_eq!(errors(BOARD), Vec::<&str>::new());
+    let start = Bytes::default().int(0).byte(0).byte(0).done();
+    let after = some_box(
+        some_pos(Bytes::default().int(81), [4, 64, -2]),
+        [4, 64, -2],
+        [12, 64, 6],
+    );
+    assert_eq!(used(BOARD, "Board", "board", start), after.done());
+}
+
+#[test]
+fn a_place_from_numbers_names_each_of_its_three() {
+    let with = |made: &str| {
+        format!(
+            "component Board {{\n    var out = 0\n\n    on use(other) {{\n        let cell = {made}\n        out = cell.x\n    }}\n}}\n"
+        )
+    };
+    // Each number says which it is, as a struct's fields do.
+    assert!(errors(&with("BlockPos(1, 2, 3)")).contains(&"P0430"));
+    assert!(errors(&with("BlockPos(x: 1, y: 2)")).contains(&"P0433"));
+    assert!(errors(&with("BlockPos(x: 1, y: 2, w: 3)")).contains(&"P0431"));
+    assert!(!errors(&with("BlockPos(x: 1.5, y: 2, z: 3)")).is_empty());
+}
+
+/// The e2e's plot (`e2e/manifold/tests/areas.rs`), which runs in a real server
+/// through a save and a load, builds.
+#[test]
+fn the_e2e_plot_builds() {
+    let plot = include_str!("../../../tests/mods/patina-areas/scripts/plot.pta");
+    assert_eq!(errors(plot), Vec::<&str>::new());
+}

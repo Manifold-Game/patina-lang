@@ -1649,8 +1649,10 @@ the provisional call, with its alternative]:
   `area.contains(pos)`, `area.cells` (from the smaller corner, along `x`, then `z`,
   then up `y`; at most 32,768, as a fill takes, or the run fails) and `area.bounds`
   (the smallest box that holds it, its smaller corner first), worked out by the
-  compiled code. Not built: sending one (an event's or another mod's call); a zone's,
-  selection's or stroke's `area`.
+  compiled code. Any code makes a `BlockPos` from its numbers, `BlockPos(x: 4, y: 64,
+  z: -2)`, labelled as a struct's fields are (the spelling Circuit's tier 2 proposal A1
+  suggested, still the owner's to confirm). Not built: sending one (an event's or
+  another mod's call); a zone's, selection's or stroke's `area`.
 
 Decided by the owner, 2026-11-20 (blocks-1's engine asks E3 and E6), where the language
 meets them; the E6 items are built (the engine's bulk-12, the compiler's blocks-e6, below),
