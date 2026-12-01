@@ -285,7 +285,8 @@ fn a_request_is_declared_and_its_values_decoded_in_either_form() {
         Bytes::default().int(12).uint(0).int(1).done()
     );
     // Dropped, each: too few values, a byte left over, a case the enum has not,
-    // a bool that is not one, a screen's float where an int is wanted.
+    // a bool that is not one, a screen's float that is no whole number where an int
+    // is wanted (1.5: a whole one is the int it is).
     for (bytes, screen) in [
         (Bytes::default().int(5).done(), false),
         (
@@ -300,7 +301,7 @@ fn a_request_is_declared_and_its_values_decoded_in_either_form() {
                 .uint(2)
                 .byte(0)
                 .byte(0)
-                .byte(0x80)
+                .byte(0xc0)
                 .byte(0x3f)
                 .uint(0)
                 .uint(0)

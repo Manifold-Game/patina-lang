@@ -125,7 +125,10 @@ const GATES: &[(&str, i64, i64)] = &[
     // the orchestrator as a trade (a correctness check worth its bytes).
     // defects-c (2026-11-19): 3,026 / 467, within the gate: the sender the engine
     // refuses to find fails the run in its words (D50), 58 bytes.
-    ("a request handler", 3_264, 513),
+    // A2 (2026-11-30): a screen sends an `int` as a whole `F32` (a number written in its
+    // document, or a script's number it shows), and the decoder takes it: 3,274 / 513
+    // (3,026 before), 248 bytes. Re-gated at measured + 10%.
+    ("a request handler", 3_601, 513),
     // 254
     ("`now()` and moment arithmetic (against an int)", 279, 0),
     // 11 / 51: from perf-opt-1 `carried`, small, is inlined where the probe calls

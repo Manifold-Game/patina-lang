@@ -202,3 +202,56 @@ fn a_string_that_is_not_utf8_is_refused() {
     assert_eq!(answer(&note, &[0], false, true).0, 1);
     assert_eq!(answer(&note, &[], false, true).0, 1);
 }
+
+/// A screen's value: its kind, then its bytes. `F32` (2) is four bytes, little end.
+fn screen_f32(x: f32) -> Vec<u8> {
+    let mut b = vec![2];
+    b.extend(x.to_bits().to_le_bytes());
+    b
+}
+
+/// A screen sends a number written in its document (`Literal(3)`) and a script's
+/// number it shows as an `F32`: an `int` takes one that is whole, as the number it
+/// is [A2: rung 10]. A fraction, an infinity or NaN is no `int`, and the request is
+/// dropped.
+#[test]
+fn a_screen_sends_an_int_as_a_whole_f32() {
+    for (x, n) in [
+        (3.0f32, 3i64),
+        (0.0, 0),
+        (-0.0, 0),
+        (-25.0, -25),
+        (16_777_216.0, 16_777_216),
+        (-9_223_372_036_854_775_808.0, i64::MIN),
+    ] {
+        let mut bytes = vec![1];
+        bytes.extend(screen_f32(x));
+        let (ok, vals) = decode(&[INT], &bytes, true);
+        assert!(ok, "{x}");
+        assert_eq!(vals[0], (n, GIVEN), "{x}");
+    }
+    for x in [
+        2.5f32,
+        -0.5,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        1e30,
+        9_223_372_036_854_775_808.0,
+    ] {
+        let mut bytes = vec![1];
+        bytes.extend(screen_f32(x));
+        assert!(!decode(&[INT], &bytes, true).0, "{x}");
+    }
+    // An optional `int` too: `claim`'s choice.
+    let mut bytes = vec![2, 4];
+    bytes.extend(quest("q"));
+    bytes.extend(screen_f32(2.0));
+    let (ok, vals) = decode(&CLAIM, &bytes, true);
+    assert!(ok);
+    assert_eq!(vals[1], (2, GIVEN | SOME));
+    // Client code still sends its zigzag varint, never a float.
+    let mut bytes = Vec::new();
+    zigzag(-7, &mut bytes);
+    assert_eq!(decode(&[INT], &bytes, false), (true, vec![(-7, GIVEN)]));
+}
