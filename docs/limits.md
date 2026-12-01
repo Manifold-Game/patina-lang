@@ -668,9 +668,10 @@ Limits are for each mod, each tick:
   or a block cell's, whatever either mod's things' width), and a struct's trait value
   alone or in a list, by its struct's name and bytes (lists-seams S1-S3). The callee calls
   a trait value's functions only for its own structs (a struct it doesn't know fails the
-  call in words, as a data value's does). Not yet: a list or a map in an optional or an
-  enum's case, and a list, a map, a thing or a trait value in an event's values or a
-  trait's call.
+  call in words, as a data value's does). A list or a map of what crosses may be
+  missing (`[int]?`, `[Player]?`), and an enum's case may hold one in a struct (a case's
+  own value can't be a list), in a call to a `pub fn` both ways (X4 batch). Not yet: a
+  list, a map, a thing or a trait value in an event's values or a trait's call.
 - A loop whose body only calls a trait's function on each thing of a list (`for t in
   things { t.warm(by) }`), with constant or local arguments and no failure, is one
   `calls.call-each` for other mods' things, the mod's own called directly between them, in

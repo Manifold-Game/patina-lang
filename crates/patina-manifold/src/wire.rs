@@ -664,7 +664,79 @@ pub fn sized(
             *k += 4;
             10
         }
+        // An optional holding rows: its byte, then its value's bytes when it is
+        // there, its rows counted only then (X4 batch).
+        Ty::Opt(t) if !t.has_niche() && holds_rows(*t) => {
+            let tag = vals[*k];
+            *k += 1;
+            let start = *k;
+            let more = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            let mut fixed = 0;
+            b.if_(l(tag), |b| {
+                fixed = counted(b, *t, vals, start, more);
+            });
+            *k = start + flat(*t).len();
+            extra.push(more);
+            1 + fixed
+        }
+        // An enum's case holding rows: its case, then that case's values, its rows
+        // counted only for the case it is (X4 batch).
+        Ty::Payload(pl)
+            if pl
+                .cases
+                .iter()
+                .any(|(_, f)| f.iter().any(|(_, t)| holds_rows(*t))) =>
+        {
+            let case = vals[*k];
+            *k += 1;
+            let more = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            let mut most = 0;
+            for (ci, (_, fields)) in pl.cases.iter().enumerate() {
+                let start = *k;
+                let width: usize = fields.iter().map(|(_, t)| flat(*t).len()).sum();
+                if width > 0 {
+                    let is = b.bin32(BinOp::Eq, l(case), i32c(ci as i32));
+                    b.if_(l(is), |b| {
+                        let mut at = start;
+                        let mut fixed = 0;
+                        for (_, t) in fields {
+                            fixed += counted(b, *t, vals, at, more);
+                            at += flat(*t).len();
+                        }
+                        most = most.max(fixed);
+                    });
+                }
+                *k = start + width;
+            }
+            extra.push(more);
+            5 + most
+        }
         other => room(other, vals, k, extra),
+    }
+}
+
+/// [`sized`] of the value of `ty` at `vals[at..]`, what is known only when it runs
+/// added to `more`; gives the fixed part.
+fn counted(b: &mut FnBuilder, ty: Ty, vals: &[Local], at: usize, more: Local) -> i32 {
+    let (mut k, mut inner) = (at, Vec::new());
+    let fixed = sized(b, ty, vals, &mut k, &mut inner);
+    for x in inner {
+        b.assign(more, Expr::Bin(BinOp::Add, ValTy::I32, l(more), l(x)));
+    }
+    fixed
+}
+
+/// Whether a value of `ty` holds a list or a map, whose bytes are its rows'.
+fn holds_rows(ty: Ty) -> bool {
+    match ty {
+        Ty::List(_) | Ty::Map(_) => true,
+        Ty::Opt(t) => holds_rows(*t),
+        Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_rows(*t)),
+        Ty::Payload(p) => p
+            .cases
+            .iter()
+            .any(|(_, fields)| fields.iter().any(|(_, t)| holds_rows(*t))),
+        _ => false,
     }
 }
 

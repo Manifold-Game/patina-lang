@@ -569,16 +569,16 @@ impl HostPrelude {
             | Ty::Error => true,
             Ty::Text => text,
             Ty::Struct(s) => s.fields.iter().all(|(_, t)| self.crosses_as(*t, text)),
-            Ty::Payload(p) => p.cases.iter().all(|(_, fields)| {
-                fields
-                    .iter()
-                    .all(|(_, t)| self.crosses_as(*t, text) && !holds_rows(*t))
-            }),
+            // A case's values may hold a list or a map, in a struct (X4 batch).
+            Ty::Payload(p) => p
+                .cases
+                .iter()
+                .all(|(_, fields)| fields.iter().all(|(_, t)| self.crosses_as(*t, text))),
             // A placed thing or a team, by its lasting id [K2g; base-lib-2].
             Ty::Host(h) => matches!(h.repr, Repr::Point | Repr::Placed),
             // An optional of what crosses: whether it is there, then its value
-            // [K2g; base-lib-2]. Not of a list or a map, yet.
-            Ty::Opt(t) => self.crosses_as(*t, text) && !holds_rows(*t),
+            // [K2g; base-lib-2], a list or a map too (X4 batch).
+            Ty::Opt(t) => self.crosses_as(*t, text),
             // A list or a map of what crosses, each side building its own rows
             // [crossmod-1]; a list of entities at an entity row's width
             // [lists-seams S1].
@@ -618,6 +618,8 @@ impl HostPrelude {
             || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Stack)
             || matches!(ty, Ty::List(t) if in_rows(*t))
             || matches!(ty, Ty::Map(kv) if in_rows(kv.0) && in_rows(kv.1))
+            // Such a list or map that may be missing (X4 batch).
+            || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::List(_) | Ty::Map(_)) && self.travels(*t))
     }
 
     /// Why another mod can't call `f`, a `pub fn` of a `pub` component, if it
@@ -2232,20 +2234,6 @@ fn field_default(
             );
             None
         }
-    }
-}
-
-/// Whether a value of `ty` holds a list or a map.
-fn holds_rows(ty: Ty) -> bool {
-    match ty {
-        Ty::List(_) | Ty::Map(_) => true,
-        Ty::Opt(t) => holds_rows(*t),
-        Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_rows(*t)),
-        Ty::Payload(p) => p
-            .cases
-            .iter()
-            .any(|(_, fields)| fields.iter().any(|(_, t)| holds_rows(*t))),
-        _ => false,
     }
 }
 

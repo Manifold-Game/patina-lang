@@ -2499,13 +2499,14 @@ asks E1-E6 in the crossmod-1 engine asks]:
   racing in `wait first` goes through the same function, raced as a local waiting call
   is; a race resumes a call paused on another mod's answer whenever it is woken, since
   the answer wakes the task, not the call (lists-seams S5).
-- Not built: a list or a map in an optional, an enum's case, an event's values or a trait's call. Built since (lists-seams): a list or a map of
+- Not built: a list or a map in an event's values or a trait's call. Built since (lists-seams): a list or a map of
   entities or players, a thing and a struct's trait value in a call to a `pub fn`
   (S1-S3), `call-each` for a loop of trait calls on narrow things (S6), and the bulk read
   for a list function whose closure reads one var of the mod's own component (S7: one
   shared entry a component part, `patina.bulk.part.<part>`, by the var's offset and
   width; measured in `specs/s7-measure.md`: at 100 entities `max_by`'s own cost falls
-  from 92 to 50 µs).
+  from 92 to 50 µs). Built since (X4 batch, 2026-12-01): a list or a map in an optional,
+  or in a struct an enum's case holds, in a call to a `pub fn`.
 
 How crossmod-unignore built crossmod-1's engine-backed halves [built 2026-11-21 on the
 engine's bulk-16; each call below decided under the owner's delegation, with its

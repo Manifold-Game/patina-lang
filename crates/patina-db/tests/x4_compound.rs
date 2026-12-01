@@ -399,3 +399,237 @@ pub component Board: Announcer {
     let (_, reply) = offered(&backend, &callee, "Board", "motto", &[]);
     assert_eq!(reply[0] as usize, reply.len() - 1, "{reply:?}");
 }
+
+// ---- (a) a list or a map inside an optional or an enum's case ----------------------
+
+/// A shelf: takes and gives lists and maps inside an optional and an enum's case. A
+/// case's own value can't be a list, and a struct holding one comes from data (P0433):
+/// the case holds a data record's struct, which the code hands on.
+const SHELF: &str = "pub struct Bag {
+    items: [int]
+    tag: int
+}
+
+pub enum Pick {
+    nothing
+    some_of(bag: Bag)
+}
+
+pub component Shelf {
+    var total = 0
+
+    pub fn take(of: [int]?, after: int) {
+        if let all = of {
+            total = all.count * 10 + after
+        } else {
+            total = after
+        }
+    }
+
+    pub fn tally(of: [string: int]?) {
+        if let all = of {
+            total = all.count + 1000
+        }
+    }
+
+    pub fn pick(p: Pick) {
+        match p {
+            .nothing => { total = 0 }
+            .some_of(bag) => { total = bag.items.count * 10 + bag.tag }
+        }
+    }
+
+    pub fn pack(b: Bag?) {
+        if let got = b {
+            total = got.items.count + got.tag
+        }
+    }
+
+    pub fn here(of: [Player]?) {
+        if let all = of {
+            total = all.count
+        }
+    }
+
+    pub fn stock() -> [int]? {
+        return [1, 2, 3]
+    }
+
+    pub fn choice() -> Pick {
+        return .nothing
+    }
+}
+";
+
+const CLERK: &str = "component Clerk {
+    var got = 0
+
+    on use(by: Entity) {
+        if let s: Entity with Shelf = by {
+            s.Shelf.take([7, 8], after: 1)
+            s.Shelf.take(none, after: 2)
+            var counts: [string: int] = [:]
+            counts[\"a\"] = 4
+            s.Shelf.tally(counts)
+            if let st = s.Shelf.stock() {
+                got += st.count
+            }
+            let c = s.Shelf.choice()
+            match c {
+                .some_of(bag) => {
+                    got += bag.items.count * 100 + bag.tag * 1000
+                    s.Shelf.pack(bag)
+                }
+                else => { got += 1 }
+            }
+            s.Shelf.pick(c)
+            s.Shelf.pick(.nothing)
+            s.Shelf.here(none)
+        }
+    }
+}
+";
+
+/// A list or a map in an optional or an enum's case crosses a call to a `pub fn`,
+/// both ways (before, P0215: "can't cross between mods").
+#[test]
+fn a_a_list_or_map_crosses_in_an_optional_or_an_enums_case() {
+    let Some(backend) = backend() else { return };
+    let (_, s) = provider(&backend, SHELF);
+    let b = dependent(&backend, CLERK, vec![s]);
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    assert!(b.linked.is_some(), "it links");
+}
+
+/// The caller's bytes: an optional's byte then the list (its count, its items), an
+/// enum's case then only that case's values; and what it reads back.
+#[test]
+fn a_the_caller_writes_and_reads_rows_inside() {
+    let Some(backend) = backend() else { return };
+    let (_, s) = provider(&backend, SHELF);
+    let caller = linked(dependent(&backend, CLERK, vec![s]));
+    let id = |f: &str| patina_manifold::xcalls::function_id(&format!("{DEP}::Shelf.{f}"));
+    let (stock, choice) = (id("stock"), id("choice"));
+    let decls = declared(&backend, &caller);
+    let calls = calls_made(&backend, &caller, "Clerk", "Shelf", move |f| {
+        if f == stock {
+            // Two items: 1, 2.
+            vec![1, 2, 2, 4]
+        } else if f == choice {
+            // `.some_of(items: [5, 5, 5], tag: 2)`.
+            vec![1, 3, 10, 10, 10, 4]
+        } else {
+            vec![]
+        }
+    });
+    assert_eq!(
+        calls,
+        [
+            (id("take"), vec![1, 2, 14, 16, 2]),
+            (id("take"), vec![0, 4]),
+            (
+                id("tally"),
+                [&[1, 1][..], &Bytes::default().text("a").int(4).done()].concat()
+            ),
+            (stock, vec![]),
+            (choice, vec![]),
+            // The bag the answer held, handed on: in an optional, then in its case.
+            (id("pack"), vec![1, 3, 10, 10, 10, 4]),
+            (id("pick"), vec![1, 3, 10, 10, 10, 4]),
+            (id("pick"), vec![0]),
+            (id("here"), vec![0]),
+        ]
+    );
+    let _ = decls;
+}
+
+/// What the caller made of the answers: `got` is 2 (the stock's count) + 300 + 2000.
+#[test]
+fn a_the_caller_reads_rows_inside_an_answer() {
+    let Some(backend) = backend() else { return };
+    use patina_wasm::abi::Types;
+    let (_, s) = provider(&backend, SHELF);
+    let caller = linked(dependent(&backend, CLERK, vec![s]));
+    let id = |f: &str| patina_manifold::xcalls::function_id(&format!("{DEP}::Shelf.{f}"));
+    let (stock, choice) = (id("stock"), id("choice"));
+    let decls = declared(&backend, &caller);
+    let t = Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let calls = format!("manifold:interop/calls@{v}");
+    let (call_po, _, _) = t
+        .result_payload(&t.result_of(&calls, "call").unwrap())
+        .unwrap();
+    let mut h = Scripted::new();
+    h.parts
+        .insert((2, part("clerk")), default_of(&decls, "clerk"));
+    h.parts.insert(
+        (4, patina_manifold::xcalls::component_type(DEP, "Shelf")),
+        Vec::new(),
+    );
+    h.on("manifold:interop/calls#call", move |cx, args| {
+        let f = args[3].i64() as u64;
+        let reply: Vec<u8> = if f == stock {
+            vec![1, 2, 2, 4]
+        } else if f == choice {
+            vec![1, 3, 10, 10, 10, 4]
+        } else {
+            vec![]
+        };
+        let rp = args[args.len() - 1].i32() as u32;
+        let at = cx.alloc(&reply);
+        cx.u8(rp, 0);
+        cx.u32(rp + call_po, at);
+        cx.u32(rp + call_po + 4, reply.len() as u32);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&caller, h);
+    run.dispatch("Clerk", "use", (2, 20), (4, 40)).unwrap();
+    assert_eq!(
+        run.host().parts[&(2, part("clerk"))],
+        Bytes::default().int(2 + 300 + 2000).done()
+    );
+}
+
+/// The callee's entry reads rows inside an optional and an enum's case, and writes
+/// them in its answer.
+#[test]
+fn a_the_callee_reads_and_writes_rows_inside() {
+    let Some(backend) = backend() else { return };
+    let (b, _) = provider(&backend, SHELF);
+    let callee = linked(b);
+    let total = |n: i64| Bytes::default().int(n).done();
+    let (part, _) = offered(&backend, &callee, "Shelf", "take", &[1, 2, 14, 16, 2]);
+    assert_eq!(part, total(21));
+    let (part, _) = offered(&backend, &callee, "Shelf", "take", &[0, 4]);
+    assert_eq!(part, total(2));
+    let (part, _) = offered(&backend, &callee, "Shelf", "pick", &[1, 3, 0, 0, 0, 6]);
+    assert_eq!(part, total(33));
+    let (part, _) = offered(&backend, &callee, "Shelf", "pick", &[0]);
+    assert_eq!(part, total(0));
+    let counts = [
+        &[1, 2][..],
+        &Bytes::default().text("a").int(1).text("b").int(2).done(),
+    ]
+    .concat();
+    let (part, _) = offered(&backend, &callee, "Shelf", "tally", &counts);
+    assert_eq!(part, total(1002));
+    let (part, _) = offered(&backend, &callee, "Shelf", "tally", &[0]);
+    assert_eq!(part, total(0));
+    let (part, _) = offered(&backend, &callee, "Shelf", "pack", &[1, 2, 2, 4, 10]);
+    assert_eq!(part, total(7));
+    let (part, _) = offered(&backend, &callee, "Shelf", "pack", &[0]);
+    assert_eq!(part, total(0));
+    // An optional list of players: each a player's five varints.
+    let (part, _) = offered(
+        &backend,
+        &callee,
+        "Shelf",
+        "here",
+        &[1, 2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    );
+    assert_eq!(part, total(2));
+    let (_, reply) = offered(&backend, &callee, "Shelf", "stock", &[]);
+    assert_eq!(reply, [1, 3, 2, 4, 6]);
+    let (_, reply) = offered(&backend, &callee, "Shelf", "choice", &[]);
+    assert_eq!(reply, [0]);
+}
