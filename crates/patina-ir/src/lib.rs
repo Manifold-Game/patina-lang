@@ -111,6 +111,8 @@ pub enum UnOp {
     ExtendS,
     /// `-x` of an `f64`.
     FNeg,
+    /// `|x|` of an `f64`.
+    FAbs,
     /// An `f64` rounded down, to an `f64`.
     FFloor,
     /// An `f64` rounded up, to an `f64`.
@@ -608,6 +610,12 @@ pub const ASSET_ID_MARK: i32 = i32::MIN;
 /// `patina.print.<level>(text, len, site)`: a line in the script log, at level 0
 /// (info), 1 (warn) or 2 (error), with the print's site.
 pub const PRINT: &str = "patina.print.";
+/// `patina.client.owners.<c>(ctx)`: client code is about to read a `sync(owner)` var
+/// of the needed component `c` (by index), which only its owner's machine is sent.
+/// The host backend provides it, since it knows what the run's table says of the
+/// part: on a machine that doesn't have the part it ends the run, as reading `me`
+/// before there is one does [P6; the owner's rule, 2026-11-24].
+pub const OWNERS_PART: &str = "patina.client.owners.";
 /// `patina.add.<c>(handle, id)`: the mod's component `c` (by index) added to the
 /// entity with its starting values when the entity has none (the backend makes one
 /// for each component code adds) [rung 13].

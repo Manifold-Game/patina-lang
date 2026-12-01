@@ -1,7 +1,7 @@
 # Host API: what Patina gets from Manifold
 
 Manifold now describes its host surface in one generated file, **`host.json`**
-(`crates/manifold-wasm-abi/wit/host.json` in the engine repository, written by
+(`crates/manifold-wit/wit/host.json` in the engine repository, written by
 `cargo run -p contract-describe` beside `contract.json`, golden-checked, and embedded in
 the SDK, where `cargo mod host-description` prints it). It is the authority for every
 host name a script uses: the built-in kinds and their members, events with their channel,
@@ -222,10 +222,12 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Block.settings` | A block type's settings [B1]. |
 | `Block.type_of` | `world.block_at(p)`, `block_as`, a block event's value [B6]. |
 | `Brain.carried`, `take_carried`, `put_down` | `entity.Carrier.held`, `carrier.take()`, `carrier.drop_here()` [H6]. |
-| `Brain.follow_path`, `path_progress` | `entity.PathFollower.follow(path)`, `.progress` [H6]. |
+| `Brain.follow_path`, `path_progress` | `entity.PathFollower.follow(path)`, `.progress` [H6]; `follow(path, speed: 2.5m/s)`, the speed passed in metres a second (0 when none is given, which the engine reads as "keep its speed") [tier 1]. |
+| `Brain.pause_path` | `entity.PathFollower.pause()`: the follower stops where it stands and keeps its place, which `follow` of the same path goes on from [tier 1]. A mod that pauses isn't built against an engine that publishes no `Brain.pause_path`. A creature's brain's own path is still the brain's: this pauses the follower a script started. |
+| `Brain.path_points` | `path.points`: a `Path`'s corners as places in the world, in order [tier 1]. A mod that asks for them isn't built against an engine that publishes no `Brain.path_points`. |
 | `Brain.raise_event` | `emit` of an event a creature's brain names (`Event([Script("spooked")])`) [H6; creatures-1]. |
 | `Client.add_shake`, `play_fx`, `request`, `stop_cue` | `camera.shake(…)`, `entity.play_particles(@fx, at:)` and `requests.send(Component.request, …)` in client code [P6, A7; items-screens-1]; `cue.stop()` of the `Cue` client code's `play_cue` and `play_particles` give, kept in a client component's var [P6; owner 2026-11-21; tags-and-cues]. |
-| `Client.draw_frame` | A client component's `on frame` drawing [P6]. |
+| `Client.draw_frame` | A client component's `on frame` drawing [P6]: ropes, lines, rings, words, and boxes (`draw.box`, `FrameShape::Box`) [tier 1]; markers (`draw.marker`) as three `FrameShape::Line`s, not the engine's `FrameShape::Marker` [tier 1]. |
 | `Data.entries`, `revision` | `data.all(Chapter)`, and knowing when a kind changed [Q1]. |
 | `Diagnostics.enter`, `leave`, `failing`, `print`, `report` | Every run's frame, its failure, `print`, and a fault in client code [D11]. |
 | `Entity.apply_effect_for` | `entity.apply_effect(effect, for: 3s)`, and base's `Effects.apply(e, for:)`: the `ApplyEffectFor` op the glue writes for an effect given a time (reach-1); its own member since bulk-14 (base-lib-1's ask E9). |
@@ -251,6 +253,12 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Item.active_with`, `state_of` | The run's item found among its holder's active items: an item task's by its lasting identity, a predicted handler's by the call's ordinal; a predicted handler's synced vars read as the player's machine shows them [O6; items-1]. |
 | `Item.call_on` | `item.Trait?.f(…)` in an item's code: a trait's function on the run's own stack, through the one item component of its kind that offers it; nothing when none does [items-1, R12.5]. |
 | `Client.held_items`, `held_state` | `me.Wand` in client code: the local player's first active wand and its synced vars, as their machine shows them [items-1, R12.3]. |
+| `Camera.set_mode`, `set_pose`, `set_fly_speed` | `camera.set_mode(.top_down)`, `camera.move_to(place, yaw:, pitch:, fov:, over:)` and `camera.set_fly_speed(speed)` in client code [tier 1]: angles in radians as the engine takes them, the field of view held to 10..150 degrees, the blend to 10 s, the speed to 1,000. A refusal is a problem in the script log with its line and the engine's reason, and ends the handler. |
+| `Input.push_context`, `pop_context`, `context_active` | `me.input.enter(@game:placing)`, `leave` and `in` in client code: the context's key, an `InputContext` asset of the mod's `data/declarations/contexts.ron` [tier 1]. A refused `enter` is a problem in the script log with its line and the engine's reason, and ends the handler. |
+| `Client.trace` | `camera.trace(toward:, within:, hits:)` and `pointer.entity(within:)` in client code [tier 1]: from the camera's eye or along the pointer's ray, the direction made one long, `within` held to 4,096 blocks, overlays not asked for; the hit's point worked out from the distance, its entity by this machine's handle. |
+| `Input.rumble` | `me.rumble(low:, high:, for:)` in client code: a `rumble`, each motor held to 0..1 and the time to a `u16` of milliseconds [tier 1]. No host plays one yet. |
+| `Input.use_target` | `me.would_use` in client code: a `Use?` of the volume's prompt as the engine gives it (a `string`), the action that uses it (an `Action`, by its key), whether a hold is needed (its ticks above 0) and a hold's progress (`float?`); none with nothing to use. The volume's index is not read [tier 1]. |
+| `Player.teleport`, `body_speeds` | `player.teleport(to:, yaw:, pitch:)` and `player.walk_speed`, `sprint_speed`, `sneak_speed` in server code [tier 1]: `to` is the feet, the eye measured by a first move (and a second when the body's eye isn't a standing one), the look the body's own (`read-entities`) when none is given; four refusals are `TeleportError`'s cases. |
 | `Player.realm` | `player.realm` [O8; rung 13]. |
 | `Player.receive` | `player.receive(stack)`. |
 | `Reaction.server_begin`, `server_end` | `server { }` in predicted code [P2]. |
@@ -286,7 +294,9 @@ Names are `Kind.name`; a bare name takes the kind before it.
 |---|---|
 | `frame_clock` | `dt` and `on frame(dt:)` in client code [P6]. |
 | `local_player` | `me` in client code [P6]. |
-| `camera_view` | `camera` in client code: its `position`, `forward`, `up` and `fov` [P6; reach-1]. |
+| `camera_view` | `camera` in client code: its `position`, `forward`, `up` and `fov` [P6; reach-1], and its `mode` [tier 1]. |
+| `pointer_view` | `pointer` in client code: its `free`, `over_view`, `origin`, `direction`, `block` and `face`, and `on_ground(at:)`, worked out from the ray. Its buttons, wheel, modifiers and the cursor's pixels aren't read [P6; tier 1]. |
+| `input_device` | `me.device` (its `prompt_device`, a `Device`) and `me.gamepad` (its `family`, a `Gamepad?`) in client code, and a client component's `on device_changed(to:)`, heard in the frame system on a frame the device differs from the one before. A number past the cases reads as the first `Device` and as `Gamepad.other`; `ui_mode` and `bindings_generation` are not read [tier 1]. |
 | `action_catalog`, `action_states` | Client code's `on press(@a)` and `on release(@a)`, once per input tick, and `me.input.held(@a)` and `.value(@a)`: an action's view handle found by its key in the catalog, its bits and value in the tick's states [P1, P6; client-team]. |
 
 ## Not reached
@@ -302,7 +312,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Item.offering_on` | left out | Which item component of a stack's kind offers a trait's function: `item.Trait?.f()` calls it and does nothing when none does, so nothing asks first; no stack is kept as a thing. |
 | `Reaction.cooldown_ready`, `start_cooldown` | left out | The `_of` forms, which name the entity. |
 | `Brain.hold_look` | left out | `entity.look_at` turns a creature's head; a task's look is let go when the task ends (dec:1121-1123). A look held past every task is the brain's data, not a script's (creatures-1). |
-| `Brain.pause_path` | left out | A script follows a path through `mover`. A brain's own path is the brain's: a script changes what it wants (a memory, a style), never pauses it (dec:1148-1149; creatures-1). |
 | `Amount.read` | left out | An amount is read where it is kept (a var's `.value`, a held one's); an amount in a block's cell isn't decided. PROVISIONAL, reach-1. |
 | `Block.pause_timer`, `resume_timer` | left out | A block's timers run while its chunk is loaded and are the engine's (B4, dec:962-963, 893-896); no decision pauses one from a script. PROVISIONAL, reach-1. |
 | `Block.sim_clock` | left out | Time away reaches block code as `on catch_up(missed:, away:)` (B5). PROVISIONAL, reach-1. |
@@ -339,7 +348,9 @@ Names are `Kind.name`; a bare name takes the kind before it.
 
 ### Resources
 
-Every resource `host.json` publishes is reached (client-team).
+| Resource | Status | Why |
+|---|---|---|
+| `cursor_target` | waits | The block under the crosshair and the cell in front of its face (published by the engine since `0d694b25df`; `~/Documents/circuit-td/TIER-1.md`'s engine changes ask for it beside the pointer view): not yet reached; no binding has been approved for it. |
 
 ## Checking the corpus against the host
 

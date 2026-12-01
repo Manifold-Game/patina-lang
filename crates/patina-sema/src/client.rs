@@ -10,25 +10,35 @@
 //!   flag, from the host description's sides) is the server's: P0854;
 //! - so are a call to a needed component's function, a function on another entity,
 //!   `emit`, `start`, `wait`, amounts and adding a component: P0854;
+//! - a struct's function, or one added to a type with `extend`, is called from
+//!   client code when it only computes ([`computes`]): the same code then answers
+//!   the server's check and the player's preview. One that does anything else is
+//!   P0854 at the call, with the first thing it does that is not computing;
 //! - a client component's `var` is each machine's own, so it can't be `sync`: P0857;
 //! - a server component can't need a client component: P0858;
 //! - outside client code, drawing and a model's drawn sockets are refused (P0860),
-//!   and so are `me` and `camera` (P0859).
+//!   and so are `me`, `camera` and `pointer` (P0859).
 //!
-//! Reading a need's var is checked where it is resolved (`check.rs`): a server-only
-//! var is P0856, a `sync(owner)` or `sync(viewers)` one P0855. A write to a need's var
-//! is q3's P0850.
+//! Reading a need's var is checked where it is resolved (`check.rs`): a `sync` var and
+//! a `sync(owner)` one are read (the owner's only on its owner's machine: anywhere
+//! else the read ends that entity's run), a server-only var is P0856. A write to a
+//! need's var is q3's P0850.
 
 use patina_syntax::TextRange;
 
+use std::collections::BTreeMap;
+
 use crate::diag::Diagnostic;
-use crate::items::ComponentSig;
-use crate::prelude::HostPrelude;
-use crate::thir::{ExprKind, Node, Stmt, TypedBody};
+use crate::items::{ComponentSig, Holder};
+use crate::prelude::{HostPrelude, MemberKind};
+use crate::thir::{ExprKind, MapOp, Node, Place, Stmt, TypedBody};
 
 /// One body of a component of the mod.
 pub struct BodyIn<'a> {
     pub component: usize,
+    /// The function it is the body of, by its index in its component's; none for
+    /// a handler's or an upgrade's.
+    pub func: Option<usize>,
     pub body: &'a TypedBody,
     pub file: &'a str,
 }
@@ -46,6 +56,7 @@ pub fn check(
     bodies: &[BodyIn<'_>],
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
+    let shared = computes(components, prelude, bodies);
     let is_client = |name: &str| {
         components
             .iter()
@@ -145,6 +156,28 @@ pub fn check(
                     );
                     return false;
                 }
+                // And the pointer [P6; tier 1].
+                if let Node::Expr(e) = node
+                    && let ExprKind::HostCall { binding, .. } = &e.kind
+                    && let Some(m) = prelude.binding(*binding)
+                    && m.target
+                        .as_deref()
+                        .is_some_and(|t| t == "guest:pointer" || t.starts_with("guest:pointer."))
+                {
+                    out.push(
+                        Diagnostic::error(
+                            "P0859",
+                            e.range,
+                            "`pointer`, this machine's pointer, is client code's",
+                        )
+                        .help(
+                            "the server has no pointer: client code sends it what the player \
+                             points at with a request",
+                        )
+                        .in_file(b.file),
+                    );
+                    return false;
+                }
                 if let Node::Expr(e) = node
                     && let ExprKind::HostCall { binding, .. } = &e.kind
                     && let Some(m) = prelude.binding(*binding)
@@ -164,6 +197,22 @@ pub fn check(
                                     "`{}` is client code's: a cue is the machine's that played it",
                                     m.name
                                 ),
+                                // This machine's input [tier 1].
+                                Some(t)
+                                    if t.starts_with("guest:client.input.")
+                                        || matches!(
+                                            t,
+                                            "guest:client.rumble"
+                                                | "guest:client.would_use"
+                                                | "guest:client.device"
+                                                | "guest:client.gamepad"
+                                        ) =>
+                                {
+                                    format!(
+                                        "`{}` is client code's: it is the input of the player's own machine",
+                                        m.name
+                                    )
+                                }
                                 Some(t) if t.starts_with("guest:client.") => format!(
                                     "`{}` is client code's: it plays on players' machines",
                                     m.name
@@ -243,17 +292,17 @@ pub fn check(
                         )),
                         _ => None,
                     },
+                    // A function of anything else: a struct's or an extended type's
+                    // that only computes is the same on every machine, and client
+                    // code calls it; no other.
                     ExprKind::Call {
                         component,
+                        func,
                         qualified,
                         ..
-                    } if usize::from(*component) != b.component => Some((
-                        e.range,
-                        format!(
-                            "`{qualified}` is server code: client code reads the synced vars of \
-                             what it needs, and never runs its functions."
-                        ),
-                    )),
+                    } if usize::from(*component) != b.component => shared
+                        .refusal(usize::from(*component), *func, qualified)
+                        .map(|help| (e.range, help)),
                     ExprKind::RemoteCall { qualified, .. } => Some((
                         e.range,
                         format!("`{qualified}` runs on another entity, on the server."),
@@ -298,4 +347,458 @@ pub fn check(
         });
     }
     out
+}
+
+/// Something a function's code does, as [`computes`] sees it.
+enum Does {
+    /// What stops it only computing, as a clause after the function's name: "reads
+    /// `price`, a component's var".
+    Not(String),
+    /// A call of a function of the mod: whatever that one does.
+    Call(usize, usize),
+}
+
+/// Which of the mod's functions only compute, and of each that does not, the first
+/// thing that says so.
+///
+/// A function only computes when its code reads nothing but its parameters (a
+/// struct's or an extended type's `self` is the first) and what it makes from
+/// them, gives back a value, and does nothing else: no component's var or setting,
+/// no `entity`, no host member that reads the world or changes it (the few that
+/// work a value out of a value are [`host_computes`]), no `random`, `print`,
+/// `emit`, `start`, `wait`, amount or `server { }`; and every function it calls
+/// only computes too. It is a narrower word than a brain's "computes only" (H3,
+/// [`crate::hooks`]), which may read the world and its component's vars and only
+/// changes nothing, and than "predictable" (K3, [`crate::predict`]), which may
+/// change synced vars and ask the press's reaction: what client code may call has
+/// to give the same answer on a machine that has only the values it was handed.
+pub struct Computes<'a> {
+    components: &'a [ComponentSig],
+    /// Each function of the mod whose body was read: `None` when it only
+    /// computes, else its first clause.
+    why: BTreeMap<(usize, usize), Option<String>>,
+}
+
+impl Computes<'_> {
+    /// Why client code may not call function `func` of component `component`, as
+    /// P0854's help; `None` when it may: a struct's or an extended type's, of this
+    /// mod, that only computes.
+    fn refusal(&self, component: usize, func: usize, qualified: &str) -> Option<String> {
+        let c = self.components.get(component)?;
+        let value = matches!(c.holder, Holder::Struct(_) | Holder::Extend(_));
+        // A component's function runs where its component does, with its state:
+        // the server's, however little of it this one reads.
+        const COMPONENT: &str = "a component's function, and runs on the server with its \
+             component: client code reads the synced vars of what it needs. A function \
+             both sides run is a struct's, or one added to a type with `extend`, that \
+             only computes.";
+        match self.why.get(&(component, func)) {
+            Some(None) if value => None,
+            // Another client component's runs with that component's own vars.
+            Some(_) if c.client.is_some() => Some(format!(
+                "`{qualified}` is another client component's function: client code \
+                 calls its own component's functions, and a struct's or an extended \
+                 type's that only computes."
+            )),
+            Some(None) => Some(format!("`{qualified}` is {COMPONENT}")),
+            Some(Some(clause)) if !value => {
+                Some(format!("`{qualified}` {clause}. It is {COMPONENT}"))
+            }
+            Some(Some(clause)) => Some(format!(
+                "`{qualified}` {clause}. Client code calls a function only when it only \
+                 computes: it reads nothing but its parameters and `self`, and changes \
+                 nothing."
+            )),
+            // No body of this mod's: another mod's function.
+            None => Some(format!(
+                "`{qualified}` is another mod's function: its code isn't here to show \
+                 that it only computes, so client code can't call it."
+            )),
+        }
+    }
+}
+
+/// Whether a host member, by its target, works a value out of the value it is
+/// asked of and nothing else: a block position's parts and neighbours, the six
+/// directions, and where and how far a trace's hit was.
+fn host_computes(target: &str) -> bool {
+    matches!(
+        target,
+        "guest:pos.x"
+            | "guest:pos.y"
+            | "guest:pos.z"
+            | "guest:pos.above"
+            | "guest:pos.below"
+            | "guest:pos.north"
+            | "guest:pos.south"
+            | "guest:pos.east"
+            | "guest:pos.west"
+            | "guest:vec.up"
+            | "guest:vec.down"
+            | "guest:vec.north"
+            | "guest:vec.south"
+            | "guest:vec.east"
+            | "guest:vec.west"
+            | "guest:hit.point"
+            | "guest:hit.distance"
+    )
+}
+
+/// A host member as code writes it: `world.spawn`, `Entity.position`.
+fn host_name(prelude: &HostPrelude, m: &crate::prelude::HostMember) -> String {
+    // A member named on its own (`world`, `data`).
+    if prelude.global(&m.name).is_some_and(|g| g.id == m.id) {
+        return m.name.clone();
+    }
+    // One of a value named on its own is written through it: `world.spawn`.
+    if let Some(g) = prelude.globals.iter().find(|g| g.result == m.receiver) {
+        return format!("{}.{}", g.name, m.name);
+    }
+    match m.receiver {
+        crate::ty::Ty::Host(h) => format!("{}.{}", prelude.type_name(h.id), m.name),
+        crate::ty::Ty::Entity => format!("Entity.{}", m.name),
+        crate::ty::Ty::Player => format!("Player.{}", m.name),
+        _ => m.name.clone(),
+    }
+}
+
+/// What a body does that is not computing, and the mod's functions it calls, in
+/// source order.
+fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> Vec<Does> {
+    let comp = &components[b.component];
+    let var = |i: usize| comp.vars.get(i).map_or("?", |v| v.name.as_str());
+    let reads_var = |i: usize| format!("reads `{}`, a component's var", var(i));
+    let changes_var = |i: usize| format!("changes `{}`, a component's var", var(i));
+    let amount = || "makes or moves an amount, which is the server's".to_string();
+    let random = || "asks `random`, which answers from the world's seed".to_string();
+    let mut out: Vec<(u32, u32, Does)> = Vec::new();
+    crate::thir::walk(&b.body.stmts, &mut |node| {
+        let (range, not) = match node {
+            Node::Stmt(s) => {
+                let not = match s {
+                    Stmt::Assign {
+                        place: Place::Var(i),
+                        ..
+                    } => Some(changes_var(*i)),
+                    Stmt::Assign {
+                        place: Place::BlockProp(_),
+                        ..
+                    } => Some("changes its block".to_string()),
+                    Stmt::MapSet { var: i, .. } => Some(changes_var(*i)),
+                    Stmt::ForMap { var: i, .. } => Some(reads_var(*i)),
+                    Stmt::Emit { name, .. } => Some(format!("emits `{name}`")),
+                    Stmt::Server { .. } => {
+                        Some("has a `server { }` block, which only the server runs".to_string())
+                    }
+                    // Whether an entity has components is the world's to say.
+                    Stmt::IfLet { with, .. } if !with.is_empty() => {
+                        Some(format!("asks whether an entity has {}", with.join(", ")))
+                    }
+                    Stmt::Assign {
+                        place: Place::Local(_),
+                        ..
+                    }
+                    | Stmt::Let { .. }
+                    | Stmt::If { .. }
+                    | Stmt::IfLet { .. }
+                    | Stmt::Expr(_)
+                    | Stmt::Return { .. }
+                    | Stmt::Fail { .. }
+                    | Stmt::While { .. }
+                    | Stmt::Break { .. }
+                    | Stmt::Continue { .. }
+                    | Stmt::For { .. }
+                    | Stmt::ForIn { .. }
+                    | Stmt::ForMapAt { .. }
+                    | Stmt::Defer { .. } => None,
+                };
+                (s.range(), not)
+            }
+            Node::Expr(e) => {
+                // Every kind is listed, with no arm for "the rest": a new kind is
+                // not computing until it is said here to be.
+                let not = match &e.kind {
+                    ExprKind::Var(i) => Some(reads_var(*i)),
+                    ExprKind::MapKey {
+                        op: MapOp::Remove,
+                        var: i,
+                        ..
+                    } => Some(changes_var(*i)),
+                    ExprKind::MapKey { var: i, .. } | ExprKind::MapAll { var: i, .. } => {
+                        Some(reads_var(*i))
+                    }
+                    ExprKind::ListEdit {
+                        place: Place::Var(i),
+                        ..
+                    } => Some(changes_var(*i)),
+                    ExprKind::ListEdit {
+                        place: Place::BlockProp(_),
+                        ..
+                    } => Some("changes its block".to_string()),
+                    ExprKind::Setting(i) => Some(format!(
+                        "reads `{}`, a component's setting",
+                        comp.settings.get(*i).map_or("?", |s| s.name.as_str())
+                    )),
+                    ExprKind::SelfEntity => {
+                        Some("uses `entity`, the entity its component is on".to_string())
+                    }
+                    ExprKind::OwnTeam => Some("uses `team`, the team it is on".to_string()),
+                    ExprKind::Need(_) | ExprKind::NeedVar { .. } => {
+                        Some("reads a component it needs".to_string())
+                    }
+                    // A placed thing's entity, and a kept player's body, are found
+                    // in the world.
+                    ExprKind::PlacedEntity(_) | ExprKind::BodyOf(_) => {
+                        Some("looks an entity up in the world".to_string())
+                    }
+                    ExprKind::DataAll { .. } | ExprKind::DataRevision { .. } => {
+                        Some("reads `data`, the mod's data files".to_string())
+                    }
+                    ExprKind::ModLoaded(_) => {
+                        Some("asks the engine whether a mod loaded".to_string())
+                    }
+                    ExprKind::Print { .. } => Some("prints to the script log".to_string()),
+                    ExprKind::AddComponent { component, .. } => Some(format!(
+                        "adds `{}` to an entity",
+                        components
+                            .get(*component as usize)
+                            .map_or("?", |c| c.name.as_str())
+                    )),
+                    ExprKind::HostCall { binding, .. } => match prelude.binding(*binding) {
+                        Some(m) if m.target.as_deref().is_some_and(host_computes) => None,
+                        // A name that holds nothing (`world`, `world.clock`): what
+                        // is asked of it is the read, or the change.
+                        Some(m)
+                            if m.kind == MemberKind::Let
+                                && matches!(
+                                    m.result,
+                                    crate::ty::Ty::Host(h) if h.repr == crate::ty::Repr::Unit
+                                ) =>
+                        {
+                            None
+                        }
+                        Some(m) => {
+                            let name = host_name(prelude, m);
+                            Some(match (m.kind, m.reads) {
+                                (MemberKind::Fn, true) => {
+                                    format!("calls `{name}`, which reads the world")
+                                }
+                                (MemberKind::Let, true) => {
+                                    format!("reads `{name}`, which is the world's to say")
+                                }
+                                (MemberKind::Fn, false) => {
+                                    format!("calls `{name}`, which changes the world")
+                                }
+                                (MemberKind::Let, false) => {
+                                    format!("asks `{name}`, which is the world's to say")
+                                }
+                                (MemberKind::Set, _) => {
+                                    format!("sets `{name}`, which changes the world")
+                                }
+                            })
+                        }
+                        // A member no host has: nothing says it computes.
+                        None => Some("calls the host".to_string()),
+                    },
+                    ExprKind::Call {
+                        component, func, ..
+                    } => {
+                        out.push((
+                            e.range.start,
+                            e.range.end,
+                            Does::Call(usize::from(*component), *func),
+                        ));
+                        None
+                    }
+                    ExprKind::RemoteCall {
+                        component,
+                        func,
+                        qualified,
+                        ..
+                    } => {
+                        let c = components.get(*component as usize);
+                        let getter = c.and_then(|c| c.fns.get(*func)).and_then(|f| f.getter);
+                        Some(match (c, getter) {
+                            (Some(c), Some(crate::items::Got::Var(i))) => format!(
+                                "reads `{}.{}`, a component's var",
+                                c.name,
+                                c.vars.get(i).map_or("?", |v| v.name.as_str())
+                            ),
+                            (Some(c), Some(crate::items::Got::Setting(i))) => format!(
+                                "reads `{}.{}`, a component's setting",
+                                c.name,
+                                c.settings.get(i).map_or("?", |s| s.name.as_str())
+                            ),
+                            _ => format!("calls `{qualified}` on an entity"),
+                        })
+                    }
+                    ExprKind::Start { qualified, .. } => {
+                        Some(format!("starts `{qualified}` as a task"))
+                    }
+                    ExprKind::Wait(_) => Some("waits".to_string()),
+                    ExprKind::BlockProp(_) | ExprKind::BlockOf { .. } => {
+                        Some("reads a block's property".to_string())
+                    }
+                    ExprKind::Random { .. } | ExprKind::RandomIn(_) | ExprKind::ListDraw { .. } => {
+                        Some(random())
+                    }
+                    ExprKind::Mint { .. }
+                    | ExprKind::AmountVar { .. }
+                    | ExprKind::AmountHeld { .. }
+                    | ExprKind::Destroy(_) => Some(amount()),
+                    ExprKind::Query { .. } => {
+                        Some("asks `world.all`, which reads the world".to_string())
+                    }
+                    ExprKind::TraitCall { name, .. } => Some(format!(
+                        "calls `{name}` through a trait, on code it can't see"
+                    )),
+                    ExprKind::ThingEntity(_) | ExprKind::ThingOn(..) => {
+                        Some("asks what an entity offers".to_string())
+                    }
+                    ExprKind::Has { with, .. } => {
+                        Some(format!("asks whether an entity has {}", with.join(", ")))
+                    }
+                    ExprKind::HeldItem(_) => {
+                        Some("reads the item this machine's player holds".to_string())
+                    }
+                    ExprKind::OldField(_) => Some("reads `old`, a saved copy".to_string()),
+                    // Values, and what is worked out of them.
+                    ExprKind::Int(_)
+                    | ExprKind::Float(_)
+                    | ExprKind::Bool(_)
+                    | ExprKind::Str(_)
+                    | ExprKind::Asset(_)
+                    | ExprKind::EnumCase(..)
+                    | ExprKind::Local(_)
+                    | ExprKind::EmptyList
+                    | ExprKind::StrOp { .. }
+                    | ExprKind::ListAdd { .. }
+                    | ExprKind::ListAt { .. }
+                    | ExprKind::ListItem { .. }
+                    | ExprKind::ListSet { .. }
+                    | ExprKind::ListEdit {
+                        place: Place::Local(_),
+                        ..
+                    }
+                    | ExprKind::Binary(..)
+                    | ExprKind::Unary(..)
+                    | ExprKind::None
+                    | ExprKind::OptChain { .. }
+                    | ExprKind::EnumName(_)
+                    | ExprKind::TraitName(_)
+                    | ExprKind::TraitNames(_)
+                    | ExprKind::Interp(_)
+                    | ExprKind::Try(_)
+                    | ExprKind::OrElse { .. }
+                    | ExprKind::OrExit { .. }
+                    | ExprKind::Match { .. }
+                    | ExprKind::If { .. }
+                    | ExprKind::ToInt(..)
+                    | ExprKind::ToFloat(_)
+                    | ExprKind::Some(_)
+                    | ExprKind::OptOr { .. }
+                    | ExprKind::OptExit { .. }
+                    | ExprKind::StructLit { .. }
+                    | ExprKind::Field { .. }
+                    | ExprKind::CaseValue { .. }
+                    | ExprKind::VecOp(..)
+                    | ExprKind::VecWith(..)
+                    | ExprKind::ToTrait { .. }
+                    | ExprKind::Count(_)
+                    | ExprKind::ListFn { .. }
+                    | ExprKind::MapAt { .. }
+                    | ExprKind::MapPut { .. }
+                    | ExprKind::MapAllOf { .. }
+                    | ExprKind::EmptyMap
+                    | ExprKind::MapOf(_)
+                    | ExprKind::CaseIs { .. }
+                    | ExprKind::CaseField { .. }
+                    | ExprKind::RangeOf { .. }
+                    | ExprKind::InRange { .. }
+                    | ExprKind::ListOf(_)
+                    | ExprKind::Error => None,
+                };
+                (e.range, not)
+            }
+        };
+        if let Some(clause) = not {
+            out.push((range.start, range.end, Does::Not(clause)));
+        }
+        true
+    });
+    // In source order: a statement is met before what is inside it, wherever in
+    // it that stands.
+    out.sort_by_key(|(start, end, _)| (*start, *end));
+    out.into_iter().map(|(_, _, d)| d).collect()
+}
+
+/// Which of the mod's functions only compute ([`Computes`]), from their bodies and
+/// closed over the calls between them, as which functions wait is
+/// ([`crate::items::mark_waits`]).
+pub fn computes<'a>(
+    components: &'a [ComponentSig],
+    prelude: &HostPrelude,
+    bodies: &[BodyIn<'_>],
+) -> Computes<'a> {
+    let own: Vec<((usize, usize), Vec<Does>)> = bodies
+        .iter()
+        .filter_map(|b| Some(((b.component, b.func?), b)))
+        .filter(|(_, b)| {
+            components
+                .get(b.component)
+                .is_some_and(|c| c.foreign.is_none())
+        })
+        .map(|(k, b)| (k, does(b, components, prelude)))
+        .collect();
+    let name = |c: usize, f: usize| {
+        components
+            .get(c)
+            .and_then(|c| c.fns.get(f))
+            .map_or("?", |f| f.qualified.as_str())
+    };
+    let known: Vec<(usize, usize)> = own.iter().map(|(k, _)| *k).collect();
+    // The functions with a clause of their own code first; then, round by round,
+    // each that calls one already found: so a clause never runs round a circle of
+    // calls, and two functions that only call each other only compute.
+    let mut why: BTreeMap<(usize, usize), Option<String>> = BTreeMap::new();
+    loop {
+        let mut found: Vec<((usize, usize), String)> = Vec::new();
+        for (k, list) in &own {
+            if why.contains_key(k) {
+                continue;
+            }
+            let first = list.iter().find_map(|d| match d {
+                Does::Not(clause) => Some(clause.clone()),
+                Does::Call(c, f) => match why.get(&(*c, *f)) {
+                    Some(Some(clause)) => Some(format!("calls `{}`, which {clause}", name(*c, *f))),
+                    // A function with no body here: another mod's, whose code
+                    // this one can't see.
+                    _ if !known.contains(&(*c, *f)) => {
+                        Some(format!("calls `{}`, another mod's function", name(*c, *f)))
+                    }
+                    // A component's function is its component's, whatever it does.
+                    _ if components.get(*c).is_some_and(|c| {
+                        !matches!(c.holder, Holder::Struct(_) | Holder::Extend(_))
+                    }) && *c != k.0 =>
+                    {
+                        Some(format!("calls `{}`, a component's function", name(*c, *f)))
+                    }
+                    _ => None,
+                },
+            });
+            if let Some(clause) = first {
+                found.push((*k, clause));
+            }
+        }
+        if found.is_empty() {
+            break;
+        }
+        for (k, clause) in found {
+            why.insert(k, Some(clause));
+        }
+    }
+    for k in known {
+        why.entry(k).or_insert(None);
+    }
+    Computes { components, why }
 }

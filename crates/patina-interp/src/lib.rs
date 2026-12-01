@@ -667,6 +667,7 @@ fn un(op: UnOp, ty: ValTy, a: Val) -> Result<Val, Trap> {
         (UnOp::ExtendU, _, Val::I32(a)) => Val::I64(i64::from(a as u32)),
         (UnOp::ExtendS, _, Val::I32(a)) => Val::I64(i64::from(a)),
         (UnOp::FNeg, _, Val::F64(a)) => Val::F64(-a),
+        (UnOp::FAbs, _, Val::F64(a)) => Val::F64(a.abs()),
         (UnOp::FFloor, _, Val::F64(a)) => Val::F64(a.floor()),
         (UnOp::FCeil, _, Val::F64(a)) => Val::F64(a.ceil()),
         (UnOp::FSqrt, _, Val::F64(a)) => Val::F64(a.sqrt()),

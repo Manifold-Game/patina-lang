@@ -170,7 +170,7 @@ impl HostBundle {
     /// content list.
     pub fn read_manifold_checkout(engine: &Path) -> Result<Self, String> {
         let bundle = HostBundle::read_dir(
-            &engine.join("crates/manifold-wasm-abi/wit"),
+            &engine.join("crates/manifold-wit/wit"),
             &engine.join("crates/manifold-contract/signatures.txt"),
         )?;
         Ok(bundle.with_engine_content(read_engine_content(engine)?))

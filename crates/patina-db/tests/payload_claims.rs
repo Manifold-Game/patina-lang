@@ -111,12 +111,8 @@ fn a_mod_claims_the_payloads_its_imports_carry_and_no_others() {
 fn each_claim_is_the_hash_host_json_publishes() {
     let Some(backend) = backend() else { return };
     let host: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(
-            engine()
-                .unwrap()
-                .join("crates/manifold-wasm-abi/wit/host.json"),
-        )
-        .unwrap(),
+        &std::fs::read_to_string(engine().unwrap().join("crates/manifold-wit/wit/host.json"))
+            .unwrap(),
     )
     .unwrap();
     // Every track payload host.json names has the contract's hash.

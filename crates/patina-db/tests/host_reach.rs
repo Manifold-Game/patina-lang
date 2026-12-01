@@ -395,7 +395,7 @@ fn audit(d: &HostDescription, doc: &str, src: &str) -> (Vec<String>, BTreeMap<St
 }
 
 fn description(engine: &Path) -> HostDescription {
-    let text = std::fs::read_to_string(engine.join("crates/manifold-wasm-abi/wit/host.json"))
+    let text = std::fs::read_to_string(engine.join("crates/manifold-wit/wit/host.json"))
         .expect("the engine's host.json");
     HostDescription::parse(&text).expect("host.json")
 }

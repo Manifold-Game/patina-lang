@@ -394,6 +394,7 @@ impl Emit<'_> {
                     (UnOp::ExtendU, _) => I::I64ExtendI32U,
                     (UnOp::ExtendS, _) => I::I64ExtendI32S,
                     (UnOp::FNeg, _) => I::F64Neg,
+                    (UnOp::FAbs, _) => I::F64Abs,
                     (UnOp::FFloor, _) => I::F64Floor,
                     (UnOp::FCeil, _) => I::F64Ceil,
                     (UnOp::FSqrt, _) => I::F64Sqrt,

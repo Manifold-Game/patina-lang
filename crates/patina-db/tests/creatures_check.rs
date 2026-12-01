@@ -525,7 +525,7 @@ fn fail_is_the_engines_fail_codes() {
     };
     let ours = backend.prelude.enums[usize::from(i)].cases.clone();
     let host: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(engine.join("crates/manifold-wasm-abi/wit/host.json")).unwrap(),
+        &std::fs::read_to_string(engine.join("crates/manifold-wit/wit/host.json")).unwrap(),
     )
     .unwrap();
     let mut rows: Vec<(u64, String)> = host["exports"]["brain_hooks"]["fail_codes"]

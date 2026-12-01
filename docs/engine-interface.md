@@ -6,7 +6,7 @@ engine offers a mod more than it names. This page accounts for the rest, so that
 Patina can't reach is written down and not merely absent.
 
 Every function of every interface under the engine's
-`crates/manifold-wasm-abi/wit/` is in exactly one place:
+`crates/manifold-wit/wit/` is in exactly one place:
 
 - **on the script list**: a `host.json` member names it, and host-api.md says whether
   Patina reaches that member;
@@ -62,10 +62,9 @@ as left out on purpose.
 
 | Interface | Functions | Tier | What an author would want it for |
 |---|---|---|---|
-| `manifold:input/input` | `push-context`, `pop-context`, `set-base-context`, `context-active`, `set-context-cursor`, `cursor-grabbed`, `submit-command`, `play-haptic`, `take-events`, `use-target` | 1 | Input modes, a free or grabbed cursor, commands, rumble, what the player would use. |
-| `manifold:render/camera` | `request-camera-mode`, `request-camera-pose`, `set-spectator-speed`, `set-camera-bindings` | 1 | Choosing the camera's mode, placing or blending it, drags. |
-| `manifold:render/world-overlay` | `apply`, `take-events`, `raycast`, `supports-op` | 1 | Shapes that stay, clicks and hovers on them, a ray from client code. |
-| `manifold:entity/player-body` | `teleport-player`, `body-speeds` | 1 | Putting a player somewhere. |
+| `manifold:input/input` | `set-base-context`, `set-context-cursor`, `cursor-grabbed`, `submit-command`, `take-events` | 1 | A game's base context and a context's cursor set from code, whether the cursor is grabbed, commands, and the input events (a context suspended or resumed, the device changed). |
+| `manifold:render/camera` | `set-camera-bindings` | 1 | Drags of the detached camera (look, orbit, pan, dolly) on the mod's own actions. |
+| `manifold:render/world-overlay` | `apply`, `take-events`, `supports-op` | 1 | Shapes that stay, and clicks and hovers on them. |
 | `manifold:entity/settings` | `submit`, `take-results` | 2 | Changing another entity's settings from code. |
 | `manifold:perms/permissions` | `level`, `has`, `limit`, `actor-has`, `own-level`, `own-has`, `own-limit`, `declared` | 2 | Whether a player may do something, and how much. |
 | `manifold:world/block-read` | `get-block`, `read-region`, `chunk-states`, `registry-snapshot`, `registry-hash`, `tables-snapshot` | 2 | Reading many blocks at once, on either side. |
@@ -112,18 +111,16 @@ as left out on purpose.
 
 Beside its functions the engine serves a mod's client half read-only views of the
 client's state. It registers 23 (`PLATFORM_CLIENT_SPEC_IDS` in the engine's
-`crates/manifold-client-state/src/bridged_specs.rs`). The mod contract publishes five
+`crates/manifold-client-state/src/bridged_specs.rs`). The mod contract publishes eight
 of them (`[resources]` in `PAYLOADS.toml`): the camera view, the frame clock, the local
-player, the action states and the action catalog, which `host.json` lists and
-host-api.md accounts for. The other eighteen are served and not published, so no mod
-outside the engine's own is promised them. Each needs the engine to publish it before
-Patina can bind it. The test holds this table to the engine's list.
+player, the action states, the action catalog, the pointer view, the cursor target view
+and the input device view, which `host.json` lists and host-api.md accounts for. The
+other fifteen are served and not published, so
+no mod outside the engine's own is promised them. Each needs the engine to publish it
+before Patina can bind it. The test holds this table to the engine's list.
 
 | View | Tier | What it is |
 |---|---|---|
-| `manifold:pointer_view` | 1 | The mouse: its buttons, where the cursor is, the ray through it and what that ray hits. |
-| `manifold:cursor_target_view` | 1 | The block under the crosshair or the cursor. |
-| `manifold:input_device_view` | 1 | Which device the player is using. |
 | `manifold:input_ownership_view` | 1 | Which mod's input context holds the keys and the pointer. |
 | `manifold:client_press_edges` | 1 | The presses and releases of this frame. |
 | `manifold:role_handles` | 1 | The actions bound to the engine's input roles. |

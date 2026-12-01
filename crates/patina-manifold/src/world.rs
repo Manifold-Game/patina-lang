@@ -47,10 +47,24 @@ pub const PLAYER_REALM: &str = "patina.host.player.realm";
 /// the engine just named (`entity.ref-of`). A refused read fails the run, and so
 /// does a carrier that is gone ([`crate::glue::Glue::carrier_id_fn`]).
 pub const CARRIER_ID: &str = "patina.host.carrier_id";
-/// `(handle, lasting id, path's lasting id)`.
+/// `(handle, lasting id, path's lasting id)`: at the follower's own speed.
 pub const PATH_FOLLOW: &str = "patina.host.path.follow";
+/// `(handle, lasting id, path's lasting id, whether a speed is given, the speed)`:
+/// a `follow` that names a speed [tier 1].
+pub const PATH_FOLLOW_AT: &str = "patina.host.path.follow.at";
+/// `(handle, lasting id)`: the follower stops where it is [tier 1].
+pub const PATH_PAUSE: &str = "patina.host.path.pause";
 /// `(handle, lasting id) -> progress`.
 pub const PATH_PROGRESS: &str = "patina.host.path.progress";
+/// `(handle, lasting id) -> path's lasting id`: the entity as a path, 0 when it is
+/// none [tier 1].
+pub const ENTITY_PATH: &str = "patina.host.entity.path";
+/// `(path's lasting id) -> (points, how many)`: the path's corners as places in the
+/// world, a list of `Vec3`s [tier 1].
+pub const PATH_POINTS: &str = "patina.host.path.points";
+/// The engine's key of a placed path's component (`manifold_nav::PATH_KEY`): what
+/// `brain.follow-path` asks of the entity it is given.
+pub const PATH_COMPONENT: &str = "manifold-nav:path";
 
 /// [`SPAWN`] for a player: `(key, len, x, y, z, owner: Player?) -> (handle, lasting
 /// id)`, the owner as a `Player?` is everywhere (whether there is one, then the
@@ -377,6 +391,9 @@ pub fn name_of(l: &Lowering) -> &'static str {
         Lowering::WorldPlayers => WORLD_PLAYERS,
         Lowering::PathFollow => PATH_FOLLOW,
         Lowering::PathProgress => PATH_PROGRESS,
+        Lowering::PathPause => PATH_PAUSE,
+        Lowering::EntityPath => ENTITY_PATH,
+        Lowering::PathPoints => PATH_POINTS,
         _ => "patina.host.world.none",
     }
 }
@@ -608,8 +625,11 @@ impl Glue<'_> {
             Lowering::PlayerRealm => self.player_realm_fn(m),
             Lowering::EntityPlayers => self.entity_players_fn(m),
             Lowering::WorldPlayers => self.world_players_fn(m),
-            Lowering::PathFollow => self.path_follow_fn(m),
+            Lowering::PathFollow => self.path_follow_fn(m, false),
             Lowering::PathProgress => self.path_progress_fn(m),
+            Lowering::PathPause => self.path_pause_fn(m),
+            Lowering::EntityPath => self.entity_path_fn(m),
+            Lowering::PathPoints => self.path_points_fn(m),
             Lowering::Spawn => self.spawn_fn(m, false),
             other => Err(format!(
                 "`{}` is not one of the world's functions",
@@ -1776,19 +1796,31 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
-    /// [`PATH_FOLLOW`]: `brain.follow-path` at the follower's own speed (a speed of
-    /// 0 keeps what its prefab set). A path that was never picked fails the run; so
-    /// does the engine's refusal.
-    fn path_follow_fn(&self, m: &mut Module) -> Result<Function, String> {
+    /// [`PATH_FOLLOW`]: `brain.follow-path` at the follower's own speed (0, which
+    /// the engine reads as "keep the speed it has"); with `at`, [`PATH_FOLLOW_AT`]:
+    /// at the speed given, in metres a second, or 0 when none is. A mod has the ones
+    /// it calls, so one that never names a speed is as it was before speeds. A path
+    /// that was never picked fails the run; so does the engine's refusal.
+    pub(crate) fn path_follow_fn(&self, m: &mut Module, at: bool) -> Result<Function, String> {
         let brain = self.brain_iface();
         let (follow, sig) = self.import(m, &brain, "follow-path")?;
         let ret = self.types.result_of(&brain, "follow-path")?;
-        let mut b = FnBuilder::new(
-            PATH_FOLLOW,
-            vec![ValTy::I64, ValTy::I64, ValTy::I64],
-            vec![],
-        );
+        let mut params = vec![ValTy::I64, ValTy::I64, ValTy::I64];
+        if at {
+            params.extend([ValTy::I32, ValTy::F64]);
+        }
+        let name = if at { PATH_FOLLOW_AT } else { PATH_FOLLOW };
+        let mut b = FnBuilder::new(name, params, vec![]);
         let (handle, path) = (b.param(0), b.param(2));
+        let speed = if at {
+            let speed = b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits())));
+            let given = b.param(4);
+            let has = b.param(3);
+            b.if_(l(has), |b| b.assign(speed, Expr::Op(l(given))));
+            l(b.un(UnOp::F64ToF32, ValTy::F64, l(speed)))
+        } else {
+            Operand::F32(0f32.to_bits())
+        };
         Self::refuse_pending(&mut b, m, handle);
         let unset = b.bin64(BinOp::Eq, l(path), i64c(0));
         let why = "the path isn't set: pick its placed thing in the viewport";
@@ -1801,7 +1833,7 @@ impl Glue<'_> {
             );
         });
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
-        let args = vec![l(handle), l(path), Operand::F32(0f32.to_bits()), l(rp)];
+        let args = vec![l(handle), l(path), speed, l(rp)];
         self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: follow,
@@ -1809,6 +1841,43 @@ impl Glue<'_> {
             results: vec![],
         });
         self.refuse_unless_ok(&mut b, m, &ret, rp, "the path was not followed")?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`PATH_PAUSE`]: `brain.pause-path` [tier 1]: the follower stops where it
+    /// stands and keeps its place, which `follow` of the same path goes on from. The
+    /// engine's refusal fails the run.
+    ///
+    /// An engine whose `host.json` has no `Brain.pause_path` gives a mod no way to
+    /// pause a follower: a mod that pauses one isn't built against it.
+    fn path_pause_fn(&self, m: &mut Module) -> Result<Function, String> {
+        if self
+            .bundle
+            .description
+            .member("Brain", "pause_path")
+            .is_err()
+        {
+            return Err(
+                "this engine gives a mod no way to pause a path follower (`Brain.pause_path`): `follower.pause()` isn't built against it"
+                    .into(),
+            );
+        }
+        let brain = self.brain_iface();
+        let (pause, sig) = self.import(m, &brain, "pause-path")?;
+        let ret = self.types.result_of(&brain, "pause-path")?;
+        let mut b = FnBuilder::new(PATH_PAUSE, vec![ValTy::I64, ValTy::I64], vec![]);
+        let handle = b.param(0);
+        Self::refuse_pending(&mut b, m, handle);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(handle), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: pause,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the follower was not paused")?;
         b.ret(vec![]);
         Ok(b.finish())
     }
@@ -1842,6 +1911,141 @@ impl Glue<'_> {
             b.assign(out, Expr::Un(UnOp::F32BitsToF64, ValTy::I32, l(bits)));
         });
         b.ret(vec![l(out)]);
+        Ok(b.finish())
+    }
+
+    /// [`ENTITY_PATH`]: the entity as a path [tier 1]. A path is its entity's
+    /// lasting id ([`PATH_FOLLOW`] hands it to `brain.follow-path`), so this asks
+    /// the engine one thing: whether the entity carries [`PATH_COMPONENT`]. That is
+    /// `entity.offering-on` by the one component type, which reads the one entity
+    /// and searches nothing; its row names the entity's lasting id, which is the
+    /// path. No row (it carries none, or is gone), or a carrier the engine keeps no
+    /// lasting id for (nothing could follow it), is 0, the `none` of `Path?`.
+    ///
+    /// An entity spawned in this run has no handle to ask by: the run fails as it
+    /// does for anything else asked of one ([`PENDING`]).
+    fn entity_path_fn(&self, m: &mut Module) -> Result<Function, String> {
+        if self.bundle.description.features.get("offering_on") != Some(&true) {
+            return Err(
+                "this engine can't ask one entity what it carries (`offering_on`, crossmod-1 E6): `entity.path` isn't built against it"
+                    .into(),
+            );
+        }
+        let iface = self.entity_iface();
+        let (offering_on, sig) = self.import(m, &iface, "offering-on")?;
+        let ret = self.types.result_of(&iface, "offering-on")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let which = self.types.param_of(&iface, "offering-on", "which")?;
+        let by_components = self.types.case(&which, "components")?;
+        let mut b = FnBuilder::new(ENTITY_PATH, vec![ValTy::I64, ValTy::I64], vec![ValTy::I64]);
+        let handle = b.param(0);
+        Self::refuse_pending(&mut b, m, handle);
+        // components(list): the one type id, where it is and how many.
+        let ty = crate::decls::type_id(PATH_COMPONENT).to_le_bytes().to_vec();
+        let types = b.un(UnOp::ExtendU, ValTy::I32, Operand::Data(m.data(ty)));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![
+            l(handle),
+            i32c(by_components as i32),
+            l(types),
+            i64c(1),
+            l(rp),
+        ];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: offering_on,
+            args,
+            results: vec![],
+        });
+        self.refuse_read(&mut b, m, &ret, rp, "asking whether an entity is a path")?;
+        let rows = b.load(MemTy::I32, l(rp), po);
+        let n = b.load(MemTy::I32, l(rp), po + 4);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(n));
+        b.if_(l(none), |b| b.ret(vec![i64c(0)]));
+        // `offer-ref { entity, id, component }`: the id is the path.
+        let id = b.load(MemTy::I64, l(rows), 8);
+        b.ret(vec![l(id)]);
+        Ok(b.finish())
+    }
+
+    /// [`PATH_POINTS`]: where a path goes [tier 1]: `brain.path-points` of the
+    /// path's lasting id, its `dvec3`s copied into a list of `Vec3`s (three floats,
+    /// 24 bytes, as the engine's are). The engine gives them as places in the world
+    /// (each point of the path's data plus where the path's entity is), in order.
+    ///
+    /// A path that was never picked fails the run, as [`PATH_FOLLOW`]'s does; so
+    /// does the engine's refusal (`other("not-a-path")`: no such entity, or one that
+    /// is no path a follower could follow), in the engine's words.
+    ///
+    /// An engine whose `host.json` has no `Brain.path_points` gives a mod no way to
+    /// a path's points: a mod that asks for them isn't built against it.
+    fn path_points_fn(&self, m: &mut Module) -> Result<Function, String> {
+        if self
+            .bundle
+            .description
+            .member("Brain", "path_points")
+            .is_err()
+        {
+            return Err(
+                "this engine gives a mod no way to a path's points (`Brain.path_points`): `path.points` isn't built against it"
+                    .into(),
+            );
+        }
+        let brain = self.brain_iface();
+        let (points, sig) = self.import(m, &brain, "path-points")?;
+        let ret = self.types.result_of(&brain, "path-points")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let point = self
+            .types
+            .list_element(&ok.ok_or("`brain.path-points` gives nothing")?)?;
+        if self.types.size(&point) != 24 {
+            return Err(format!(
+                "the host's `brain.path-points` gives points of {} bytes; this compiler reads three floats, 24 (update the Manifold backend)",
+                self.types.size(&point)
+            ));
+        }
+        let mut b = FnBuilder::new(PATH_POINTS, vec![ValTy::I64], vec![ValTy::I32, ValTy::I32]);
+        let path = b.param(0);
+        let unset = b.bin64(BinOp::Eq, l(path), i64c(0));
+        let why = "the path isn't set: pick its placed thing in the viewport";
+        let d = m.data(why.as_bytes().to_vec());
+        b.if_(l(unset), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(d), i32c(why.len() as i32)],
+                &[],
+            );
+        });
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(path), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: points,
+            args,
+            results: vec![],
+        });
+        self.refuse_read(&mut b, m, &ret, rp, "reading where a path goes")?;
+        let from = b.load(MemTy::I32, l(rp), po);
+        let n = b.load(MemTy::I32, l(rp), po + 4);
+        let bytes = b.bin32(BinOp::Mul, l(n), i32c(24));
+        let out = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(bytes), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        // Float by float: three to a point.
+        let at = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(at), l(bytes));
+            b.emit(Inst::BrIf(l(done), 1));
+            let src = b.bin32(BinOp::Add, l(from), l(at));
+            let dst = b.bin32(BinOp::Add, l(out), l(at));
+            let v = b.load(MemTy::F64, l(src), 0);
+            b.store(MemTy::F64, l(dst), 0, l(v));
+            b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(8)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![l(out), l(n)]);
         Ok(b.finish())
     }
 

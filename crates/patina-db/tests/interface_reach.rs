@@ -3,7 +3,7 @@
 //!
 //! `host_reach.rs` holds Patina to the engine's script list (`host.json`). The list
 //! is not the engine: it names 164 of the functions under
-//! `crates/manifold-wasm-abi/wit/`, and until 2026-11-24 nothing said what became of
+//! `crates/manifold-wit/wit/`, and until 2026-11-24 nothing said what became of
 //! the rest. Here each function of each interface is in exactly one place:
 //!
 //! - **on the script list**: a `host.json` member's `function` names it;
@@ -99,7 +99,7 @@ fn functions_of(text: &str) -> BTreeSet<Func> {
 /// Every function of the engine's mod interface.
 fn published(engine: &Path) -> BTreeSet<Func> {
     let mut files = Vec::new();
-    wit_files(&engine.join("crates/manifold-wasm-abi/wit"), &mut files);
+    wit_files(&engine.join("crates/manifold-wit/wit"), &mut files);
     let mut out = BTreeSet::new();
     for f in files {
         out.extend(functions_of(&std::fs::read_to_string(&f).unwrap()));
@@ -109,7 +109,7 @@ fn published(engine: &Path) -> BTreeSet<Func> {
 
 /// The functions `host.json`'s members name (`manifold:core/tasks#start`).
 fn listed(engine: &Path) -> BTreeSet<Func> {
-    let text = std::fs::read_to_string(engine.join("crates/manifold-wasm-abi/wit/host.json"))
+    let text = std::fs::read_to_string(engine.join("crates/manifold-wit/wit/host.json"))
         .expect("the engine's host.json");
     let d: serde_json::Value = serde_json::from_str(&text).expect("host.json");
     let mut out = BTreeSet::new();
@@ -309,7 +309,7 @@ fn client_views(engine: &Path) -> BTreeSet<String> {
 
 /// The views the mod contract publishes: the keys of `[resources]` in `PAYLOADS.toml`.
 fn published_views(engine: &Path) -> BTreeSet<String> {
-    let text = std::fs::read_to_string(engine.join("crates/manifold-wasm-abi/wit/PAYLOADS.toml"))
+    let text = std::fs::read_to_string(engine.join("crates/manifold-wit/wit/PAYLOADS.toml"))
         .expect("the engine's PAYLOADS.toml");
     let mut inside = false;
     let mut out = BTreeSet::new();

@@ -418,8 +418,7 @@ fn wand(server: &mut Server) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
 fn ledger(presser: &Presser) -> manifold_gameplay::reaction::ReactionLedger {
     presser
         .world()
-        .resource::<manifold_client_state::reactions::ClientReactions>()
-        .ledger
+        .resource::<manifold_client_state::reactions::ReactionLedger>()
         .clone()
 }
 

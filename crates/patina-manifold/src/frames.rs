@@ -740,6 +740,11 @@ impl Glue<'_> {
             let at = lay.record(g);
             if !written {
                 b.store(MemTy::I32, l(ctx), at, i32c(READ_ONLY));
+                // Client code reads the owner's vars only where the part is: a
+                // record that is only read keeps whether it is ([`Self::owners_fn`]).
+                if part.audience == Audience::Owner && self.owner_reads.borrow().contains(&c) {
+                    b.store(MemTy::I32, l(ctx), at + 4, l(has));
+                }
                 continue;
             }
             // A part the entity lacks starts from its declared values.
@@ -771,6 +776,63 @@ impl Glue<'_> {
             }
         }
         b.store(MemTy::I32, l(ctx), ctx_offset(c as u16), l(frame));
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`patina_ir::OWNERS_PART`] for component `c`: client code is about to read a
+    /// `sync(owner)` var of it. The engine sends an `Owner` part to the machine of
+    /// the client controlling the entity and to no other, so on any other machine
+    /// the entity doesn't carry the part, which the run's load of it noted in the
+    /// part's record. Not carried: the run is marked faulted, as `me` marks it
+    /// before there is one, and the calling client code returns
+    /// (`client::client_faults`): nothing is reported, since nothing went wrong.
+    ///
+    /// The record of a part a run only reads says so and keeps whether the entity
+    /// carries it beside that ([`Self::load_fn`]); one the run may write back says
+    /// it directly; one never read counts as not carried.
+    pub(crate) fn owners_fn(
+        &self,
+        frames: &[Frame<'_>],
+        c: usize,
+        faulted: patina_ir::GlobalId,
+    ) -> Result<Function, String> {
+        let lay = Layout::of(frames);
+        let g = frames
+            .get(c)
+            .and_then(|fr| {
+                let k = fr
+                    .parts
+                    .iter()
+                    .position(|p| !p.settings && p.audience == Audience::Owner)?;
+                lay.slots[c][k]
+            })
+            .ok_or_else(|| {
+                format!("client code reads an owner's var of component {c}, which has none")
+            })?;
+        let at = lay.record(g);
+        let mut b = FnBuilder::new(
+            format!("{}{c}", patina_ir::OWNERS_PART),
+            vec![ValTy::I32],
+            vec![],
+        );
+        let ctx = b.param(0);
+        let state = b.load(MemTy::I32, l(ctx), at);
+        let only_read = b.bin32(BinOp::Eq, l(state), i32c(READ_ONLY));
+        b.if_(l(only_read), |b| {
+            b.assign(
+                state,
+                Expr::Load {
+                    ty: MemTy::I32,
+                    addr: l(ctx),
+                    offset: at + 4,
+                },
+            );
+        });
+        let absent = b.bin32(BinOp::Ne, l(state), i32c(1));
+        b.if_(l(absent), |b| {
+            b.emit(Inst::SetGlobal(faulted, i32c(1)));
+        });
         b.ret(vec![]);
         Ok(b.finish())
     }

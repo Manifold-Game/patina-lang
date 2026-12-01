@@ -26,10 +26,7 @@ pub fn backend() -> Option<Arc<Backend>> {
         .unwrap_or_else(|| {
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../engine")
         });
-    if !engine
-        .join("crates/manifold-wasm-abi/wit/host.json")
-        .exists()
-    {
+    if !engine.join("crates/manifold-wit/wit/host.json").exists() {
         return None;
     }
     let bundle = patina_host::HostBundle::read_manifold_checkout(&engine).ok()?;

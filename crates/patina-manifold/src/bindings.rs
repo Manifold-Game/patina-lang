@@ -77,6 +77,56 @@ pub enum ClientMember {
     Request,
     /// `cue.stop()`: `local-cues.stop` [P6; tags-and-cues].
     StopCue,
+    /// `pointer`: this machine's pointer this tick (`manifold:pointer_view`), carried
+    /// as nothing [P6; tier 1].
+    Pointer,
+    /// `pointer.free`: the cursor is free, not grabbed for looking.
+    PointerFree,
+    /// `pointer.over_view`: it is over the game's view, not a menu or a panel.
+    PointerOverView,
+    /// `pointer.origin`: where the ray through it starts.
+    PointerOrigin,
+    /// `pointer.direction`: the ray's unit direction.
+    PointerDirection,
+    /// `pointer.on_ground(at:)`: where the ray crosses the level plane at a height.
+    PointerOnGround,
+    /// `pointer.block`: the block under the ray.
+    PointerBlock,
+    /// `pointer.face`: the way the face the ray met faces.
+    PointerFace,
+    /// `draw.box(at:, size:, …)`: a box's edges, square to the world [tier 1].
+    Box,
+    /// `draw.marker(at:, …)`: three lines through a place, one along each axis
+    /// [tier 1].
+    Marker,
+    /// `me.input.enter(@ctx)`: `input.push-context` [tier 1].
+    InputEnter,
+    /// `me.input.leave(@ctx)`: `input.pop-context` [tier 1].
+    InputLeave,
+    /// `me.input.in(@ctx)`: `input.context-active` [tier 1].
+    InputActive,
+    /// `me.rumble(low:, high:, for:)`: `input.play-haptic` [tier 1].
+    Rumble,
+    /// `camera.mode`: the camera's mode this frame [tier 1].
+    CameraMode,
+    /// `camera.set_mode(…)`: `camera.request-camera-mode` [tier 1].
+    CameraSetMode,
+    /// `camera.move_to(…)`: `camera.request-camera-pose` [tier 1].
+    CameraMoveTo,
+    /// `camera.set_fly_speed(…)`: `camera.set-spectator-speed` [tier 1].
+    CameraFlySpeed,
+    /// `camera.trace(toward:, within:, hits:)`: `world-overlay.raycast` from the eye
+    /// [tier 1].
+    CameraTrace,
+    /// `pointer.entity(within:)`: `world-overlay.raycast` along the pointer's ray,
+    /// its entity [tier 1].
+    PointerEntity,
+    /// `me.would_use`: `input.use-target` [tier 1].
+    WouldUse,
+    /// `me.device`: `manifold:input_device_view`'s prompt device [tier 1].
+    Device,
+    /// `me.gamepad`: its pad's family [tier 1].
+    Gamepad,
 }
 
 impl ClientMember {
@@ -99,6 +149,29 @@ impl ClientMember {
             "guest:client.requests" => Self::Requests,
             "guest:client.request" => Self::Request,
             "guest:client.stop_cue" => Self::StopCue,
+            "guest:pointer" => Self::Pointer,
+            "guest:pointer.free" => Self::PointerFree,
+            "guest:pointer.over_view" => Self::PointerOverView,
+            "guest:pointer.origin" => Self::PointerOrigin,
+            "guest:pointer.direction" => Self::PointerDirection,
+            "guest:pointer.on_ground" => Self::PointerOnGround,
+            "guest:pointer.block" => Self::PointerBlock,
+            "guest:pointer.face" => Self::PointerFace,
+            "guest:draw.box" => Self::Box,
+            "guest:draw.marker" => Self::Marker,
+            "guest:client.input.enter" => Self::InputEnter,
+            "guest:client.input.leave" => Self::InputLeave,
+            "guest:client.input.active" => Self::InputActive,
+            "guest:client.rumble" => Self::Rumble,
+            "guest:camera.mode" => Self::CameraMode,
+            "guest:camera.set_mode" => Self::CameraSetMode,
+            "guest:camera.move_to" => Self::CameraMoveTo,
+            "guest:camera.set_fly_speed" => Self::CameraFlySpeed,
+            "guest:camera.trace" => Self::CameraTrace,
+            "guest:pointer.entity" => Self::PointerEntity,
+            "guest:client.would_use" => Self::WouldUse,
+            "guest:client.device" => Self::Device,
+            "guest:client.gamepad" => Self::Gamepad,
             _ => return None,
         })
     }
@@ -336,6 +409,19 @@ pub enum Lowering {
     PathFollow,
     /// `follower.progress`: the engine's `brain.path-progress`.
     PathProgress,
+    /// `follower.pause()`: the engine's `brain.pause-path` [tier 1].
+    PathPause,
+    /// `player.teleport(to:, yaw:, pitch:)`: `player-body.teleport-player` [tier 1].
+    PlayerTeleport,
+    /// `player.walk_speed`, `sprint_speed`, `sneak_speed` (0, 1, 2):
+    /// `player-body.body-speeds` [tier 1].
+    PlayerSpeeds(u8),
+    /// `thing.path`: the entity as a path, when it carries the engine's
+    /// `manifold-nav:path` (`entity.offering-on` by that one component) [tier 1].
+    EntityPath,
+    /// `path.points`: the path's corners as places in the world, the engine's
+    /// `brain.path-points` [tier 1].
+    PathPoints,
     /// `entity.aim`: the press's aim, which the predicted entry keeps [P5].
     Aim,
     /// `player.entity_within(range)`: `entity.aim-of`'s entity, if it hit one.
@@ -750,6 +836,11 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
                 && read_mode("manifold:item/containers#count")
         }
         "guest:path.progress" => read_mode("manifold:entity/brain#path-progress"),
+        "guest:player.walk_speed" | "guest:player.sprint_speed" | "guest:player.sneak_speed" => {
+            read_mode("manifold:entity/player-body#body-speeds")
+        }
+        "guest:entity.path" => read_mode("manifold:entity/entity#offering-on"),
+        "guest:path.points" => read_mode("manifold:entity/brain#path-points"),
         // Editor code's [E1 to E5; rung 16]: what a stroke covered and the world
         // before it, and what a gizmo reads, are worked out from the call's own
         // input; the stroke's edits, a handle's drag and a label are changes.
@@ -1038,6 +1129,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some(t) if ClientMember::of_target(t).is_some() => true,
             // A screen client code opens or closes on its own machine [P6].
             Some("guest:screen.open" | "guest:screen.close") => true,
+            // A hit's parts: worked out from the hit itself, which in client code is
+            // `camera.trace`'s [tier 1].
+            Some("guest:hit.point" | "guest:hit.distance" | "guest:hit.entity") => true,
             // This machine's own input [P1, D5; client-team].
             Some(
                 "guest:input" | "guest:player.input" | "guest:input.held" | "guest:input.value",
@@ -1231,6 +1325,13 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:vitals") => Lowering::Model,
             Some("guest:path.follow") => Lowering::PathFollow,
             Some("guest:path.progress") => Lowering::PathProgress,
+            Some("guest:path.pause") => Lowering::PathPause,
+            Some("guest:player.teleport") => Lowering::PlayerTeleport,
+            Some("guest:player.walk_speed") => Lowering::PlayerSpeeds(0),
+            Some("guest:player.sprint_speed") => Lowering::PlayerSpeeds(1),
+            Some("guest:player.sneak_speed") => Lowering::PlayerSpeeds(2),
+            Some("guest:entity.path") => Lowering::EntityPath,
+            Some("guest:path.points") => Lowering::PathPoints,
             Some("Player.tell") => {
                 let (iface, func) = member_fn("Player", "tell")?;
                 Lowering::Tell { iface, func }

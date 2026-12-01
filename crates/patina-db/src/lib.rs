@@ -181,6 +181,15 @@ fn held(
                 };
             }
             let m = prelude.member(on.ty, func)?;
+            // The last parameters it does not hold default to `none`.
+            let mut args = args;
+            for p in m.params.iter().skip(args.len()) {
+                args.push(Expr {
+                    kind: ExprKind::None,
+                    ty: p.ty,
+                    range,
+                });
+            }
             Expr {
                 kind: ExprKind::HostCall {
                     binding: m.id,
@@ -1954,8 +1963,12 @@ impl Db {
         {
             let ins: Vec<patina_sema::client::BodyIn<'_>> = bodies
                 .iter()
-                .map(|(ci, _, body, file)| patina_sema::client::BodyIn {
+                .map(|(ci, which, body, file)| patina_sema::client::BodyIn {
                     component: *ci,
+                    func: match which {
+                        BodyRef::Fn(f) => Some(*f),
+                        _ => None,
+                    },
                     body,
                     file,
                 })

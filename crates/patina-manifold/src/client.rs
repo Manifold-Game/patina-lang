@@ -12,7 +12,15 @@
 //!   log, with its line and the entity (`diagnostics.report`, E8), ends that
 //!   entity's run, drops the shapes it added and leaves its vars as they were; the
 //!   other entities draw (answer 11). Its code returns instead of trapping
-//!   ([`ClientState::faulted`]).
+//!   ([`ClientState::faulted`]). So does a function it shares with the server (a
+//!   struct's or an extended type's that only computes), through a copy of it made
+//!   for client code when it can fault ([`client_faults`]).
+//! - **A need's `sync(owner)` var** is on its owner's machine only (the engine sends
+//!   a `--owner` part to the client controlling the entity). A read of one asks the
+//!   run's record of the part (`Glue::owners_fn`): on a machine without it the run
+//!   is marked faulted with nothing reported, as `me` marks it before there is one,
+//!   so that entity's run ends, its shapes are dropped and its vars left as they
+//!   were (the owner's rule, 2026-11-24).
 //! - **Shapes** are encoded as the engine's `FrameShape` (postcard), each kind's
 //!   encoder only when the mod draws that kind, into one buffer a frame takes from
 //!   the call's heap on its first shape. At most [`MOST_SHAPES`] a frame (the
@@ -46,6 +54,16 @@ pub const ROPE: &str = "patina.draw.rope";
 pub const LINE: &str = "patina.draw.line";
 /// `patina.draw.ring(at x y z, normal x y z, radius)`.
 pub const RING: &str = "patina.draw.ring";
+/// `patina.draw.box(at x y z, size x y z, style…)`: a box's edges [tier 1].
+pub const BOX: &str = "patina.draw.box";
+/// A box's bytes but its style: kind, two corners (`[f64; 3]`), the turn
+/// (`[f32; 4]`).
+pub(crate) const BOX_BYTES: i32 = 1 + 24 + 24 + 16;
+/// `patina.draw.marker(at x y z, colour…, size, width…, on_top)`: three lines through
+/// a place, one along each axis [tier 1].
+pub const MARKER: &str = "patina.draw.marker";
+/// A line's bytes but its style: kind, `At(from)`, `At(to)`.
+pub(crate) const LINE_BYTES: i32 = 1 + 25 + 25;
 /// `patina.client.socket(entity, key, len) -> x y z`.
 pub const SOCKET: &str = "patina.client.socket";
 /// `patina.draw.text.<a|s>[:name](words, len, at…, colour…, size, on_top)`: a label
@@ -98,7 +116,93 @@ pub const CAMERA_FORWARD: &str = "patina.client.camera.forward";
 pub const CAMERA_UP: &str = "patina.client.camera.up";
 pub const CAMERA_FOV: &str = "patina.client.camera.fov";
 /// Every camera function, as each member's.
-pub const CAMERA_FNS: [&str; 4] = [CAMERA_POSITION, CAMERA_FORWARD, CAMERA_UP, CAMERA_FOV];
+/// `camera.mode`: the varint after the view's fixed fields, the `CameraMode`'s case
+/// [tier 1].
+pub const CAMERA_MODE: &str = "patina.client.camera.mode";
+pub const CAMERA_FNS: [&str; 5] = [
+    CAMERA_POSITION,
+    CAMERA_FORWARD,
+    CAMERA_UP,
+    CAMERA_FOV,
+    CAMERA_MODE,
+];
+/// `camera.set_mode(mode)`: `camera.request-camera-mode`, `(mode, site, subject)`
+/// [tier 1].
+pub const CAMERA_SET_MODE: &str = "patina.client.camera.set_mode";
+/// `camera.move_to(place, yaw:, pitch:, fov:, over:)`: `camera.request-camera-pose`,
+/// `(x, y, z, yaw, pitch, fov given, fov, over, site, subject)` [tier 1].
+pub const CAMERA_MOVE_TO: &str = "patina.client.camera.move_to";
+/// `camera.set_fly_speed(speed)`: `camera.set-spectator-speed`, `(speed, site,
+/// subject)` [tier 1].
+pub const CAMERA_FLY_SPEED: &str = "patina.client.camera.fly_speed";
+/// Every camera control function.
+pub const CAMERA_CONTROL_FNS: [&str; 3] = [CAMERA_SET_MODE, CAMERA_MOVE_TO, CAMERA_FLY_SPEED];
+/// `camera.trace(toward:, within:, hits:)`: `world-overlay.raycast` from the camera's
+/// eye, `(dx, dy, dz, within, hits) -> Hit?` [tier 1].
+pub const CAMERA_TRACE: &str = "patina.client.camera.trace";
+/// `pointer.entity(within:)`: `world-overlay.raycast` along the pointer's ray,
+/// entities included, `(within) -> Entity?` [tier 1].
+pub const POINTER_ENTITY: &str = "patina.client.pointer.entity";
+/// Every ray function: each reads the camera or the pointer, and ends the run as
+/// they do before there is one.
+pub const RAY_FNS: [&str; 2] = [CAMERA_TRACE, POINTER_ENTITY];
+/// `me.input.enter(@ctx)`: `input.push-context` of the context's key, given its site
+/// and the run's entity after it, `(key, len, site, subject)` [tier 1].
+pub const INPUT_ENTER: &str = "patina.client.input.enter";
+/// `me.input.leave(@ctx)`: `input.pop-context`, `(key, len)` [tier 1].
+pub const INPUT_LEAVE: &str = "patina.client.input.leave";
+/// `me.input.in(@ctx)`: `input.context-active`, `(key, len) -> bool` [tier 1].
+pub const INPUT_ACTIVE: &str = "patina.client.input.active";
+/// Every input context function.
+pub const INPUT_CONTEXT_FNS: [&str; 3] = [INPUT_ENTER, INPUT_LEAVE, INPUT_ACTIVE];
+/// `me.rumble(low:, high:, for:)`: `input.play-haptic` of a rumble, `(low, high,
+/// seconds)` [tier 1].
+pub const RUMBLE: &str = "patina.client.rumble";
+/// `report_refused(what, len, key, len, how, len, words, len, site, subject)`: the
+/// four texts joined, reported with the call's line and entity
+/// (`diagnostics.report`, as a client fault is): the engine's refusal of a client
+/// call [tier 1].
+pub const REPORT_REFUSED: &str = "patina.client.report_refused";
+/// Client calls that report the engine's refusal ([`REPORT_REFUSED`]), mark the run
+/// faulted and return: the calling client code returns after them, as after a
+/// fault ([`client_faults`]).
+pub const REFUSING_FNS: [&str; 4] = [
+    INPUT_ENTER,
+    CAMERA_SET_MODE,
+    CAMERA_MOVE_TO,
+    CAMERA_FLY_SPEED,
+];
+/// `pointer`'s members: this machine's pointer this tick, from
+/// `manifold:pointer_view` [P6; tier 1]. `free` and `over_view` give a bit; `origin`
+/// and `direction` three `f64`s; `on_ground(height)`, `block` and `face` whether
+/// there is one, then its three values.
+pub const POINTER_FREE: &str = "patina.client.pointer.free";
+pub const POINTER_OVER_VIEW: &str = "patina.client.pointer.over_view";
+pub const POINTER_ORIGIN: &str = "patina.client.pointer.origin";
+pub const POINTER_DIRECTION: &str = "patina.client.pointer.direction";
+pub const POINTER_ON_GROUND: &str = "patina.client.pointer.on_ground";
+pub const POINTER_BLOCK: &str = "patina.client.pointer.block";
+pub const POINTER_FACE: &str = "patina.client.pointer.face";
+/// Every pointer function, as each member's.
+pub const POINTER_FNS: [&str; 7] = [
+    POINTER_FREE,
+    POINTER_OVER_VIEW,
+    POINTER_ORIGIN,
+    POINTER_DIRECTION,
+    POINTER_ON_GROUND,
+    POINTER_BLOCK,
+    POINTER_FACE,
+];
+/// Where `PointerView`'s bytes (postcard) hold what the pointer functions read,
+/// which [`Glue::pointer_view`] checks against the engine's description: three
+/// button bytes, the wheel (two `f32`s), the modifiers and the cursor's place (two
+/// `f32`s) come first and aren't read.
+const POINTER_FREE_AT: u32 = 20;
+const POINTER_OVER_VIEW_AT: u32 = 21;
+const POINTER_ORIGIN_AT: u32 = 22;
+const POINTER_DIRECTION_AT: u32 = 34;
+/// Whether there is a block under the ray (an option's one byte), then the block.
+const POINTER_HIT_AT: u32 = 46;
 /// `patina.client.input.held(handle, id, key, len) -> held`: client code's
 /// `input.held(@a)`, this machine's own action states [P1, D5; client-team, E2].
 pub const INPUT_HELD: &str = "patina.client.input.held";
@@ -124,6 +228,21 @@ pub fn camera_fn_name(member: crate::bindings::ClientMember) -> Option<&'static 
         C::CameraForward => CAMERA_FORWARD,
         C::CameraUp => CAMERA_UP,
         C::CameraFov => CAMERA_FOV,
+        C::CameraMode => CAMERA_MODE,
+        _ => return None,
+    })
+}
+/// The pointer function a pointer member calls.
+pub fn pointer_fn_name(member: crate::bindings::ClientMember) -> Option<&'static str> {
+    use crate::bindings::ClientMember as C;
+    Some(match member {
+        C::PointerFree => POINTER_FREE,
+        C::PointerOverView => POINTER_OVER_VIEW,
+        C::PointerOrigin => POINTER_ORIGIN,
+        C::PointerDirection => POINTER_DIRECTION,
+        C::PointerOnGround => POINTER_ON_GROUND,
+        C::PointerBlock => POINTER_BLOCK,
+        C::PointerFace => POINTER_FACE,
         _ => return None,
     })
 }
@@ -132,6 +251,16 @@ pub const MOST_SHAPES: i32 = 2048;
 /// Segments of a rope and of a ring.
 const ROPE_SEGMENTS: i32 = 16;
 const RING_SEGMENTS: i32 = 32;
+/// The most line points one mod draws in a frame (the engine's
+/// `MAX_FRAME_LINE_POINTS`): a shape that would pass it is left out, as one past
+/// [`MOST_SHAPES`] is, never the whole frame [tier 1].
+pub const MOST_POINTS: i32 = 65_536;
+/// The line points each shape costs, as the engine counts them: a line its two ends,
+/// a rope and a ring one more than their segments, a box 24 (two for each edge).
+const LINE_POINTS: i32 = 2;
+const ROPE_POINTS: i32 = ROPE_SEGMENTS + 1;
+const RING_POINTS: i32 = RING_SEGMENTS + 1;
+const BOX_POINTS: i32 = 24;
 
 /// What the frame system and client code share, in globals.
 #[derive(Clone, Copy, Debug)]
@@ -142,6 +271,8 @@ pub struct ClientState {
     /// Bytes of shapes in it, and how many.
     pub len: GlobalId,
     pub count: GlobalId,
+    /// Line points in it, as the engine counts them [tier 1].
+    pub points: GlobalId,
     /// The entity's run faulted: its code returns at once, up to the system.
     pub faulted: GlobalId,
     /// This frame's `dt`, as an `f32`'s bits.
@@ -156,6 +287,7 @@ impl ClientState {
             buf: m.global(0),
             len: m.global(0),
             count: m.global(0),
+            points: m.global(0),
             faulted: m.global(0),
             dt: m.global(0),
             side: m.global(0),
@@ -245,6 +377,9 @@ pub struct Shapes {
     pub ring: u8,
     pub at: u8,
     pub socket: u8,
+    /// `FrameShape::Box`'s, or why this compiler can't draw the engine's box: asked
+    /// only by a mod that draws one [tier 1].
+    pub boxed: Result<u8, String>,
     pub style: Vec<u8>,
     /// `Color::Srgba8` and `DepthMode::Always`: a style a call names [items-screens-1].
     pub srgba: u8,
@@ -364,6 +499,9 @@ impl Glue<'_> {
     /// the field of view's `f32`s, as `f64`s). No camera yet: the run is marked
     /// faulted and gives zeros, and the calling client code returns, as for [`ME`].
     pub(crate) fn camera_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        if name == CAMERA_MODE {
+            return self.camera_mode_fn(m);
+        }
         let st = self.client_state(m);
         let id = self.camera_view()?;
         const READ: &str = "[method]resource-bundle-handle.read-resource";
@@ -407,6 +545,242 @@ impl Glue<'_> {
             out.push(l(v));
         }
         b.ret(out);
+        Ok(b.finish())
+    }
+
+    /// `manifold:pointer_view`'s type id, after checking `PointerView` is, field by
+    /// field, what this compiler reads at fixed offsets up to `hit`, and that a
+    /// `PointerHit` starts with its block (`[i32; 3]`) and its face (`[i8; 3]`)
+    /// [P6; tier 1]. An engine from before the pointer was published has none.
+    pub(crate) fn pointer_view(&self) -> Result<u64, String> {
+        use patina_host::schema::{Prim, Ty as S};
+        let r = self.bundle.description.resources.get("pointer_view").ok_or(
+            "this engine tells client code no pointer (`resources.pointer_view`): `pointer` isn't built against it",
+        )?;
+        let shape = &self
+            .bundle
+            .schemas
+            .payloads
+            .get(&r.payload)
+            .ok_or_else(|| format!("the pointer's payload `{}` has no schema", r.payload))?
+            .shape;
+        let S::Ref(t) = shape else {
+            return Err(format!("the pointer's payload is {shape:?}, not a record"));
+        };
+        let arr = |p: Prim, n: usize| S::Array(Box::new(S::Prim(p)), n);
+        let starts_with = |ty: &str, want: &[(&str, S)]| -> Result<bool, String> {
+            let fields = self.bundle.schemas.fields(ty)?;
+            Ok(fields.len() >= want.len()
+                && fields
+                    .iter()
+                    .zip(want)
+                    .all(|(f, (n, ty))| f.name == *n && f.ty == *ty))
+        };
+        let have = |ty: &str| -> Result<Vec<String>, String> {
+            Ok(self
+                .bundle
+                .schemas
+                .fields(ty)?
+                .iter()
+                .map(|f| format!("{}: {:?}", f.name, f.ty))
+                .collect())
+        };
+        // Its offsets ([`POINTER_FREE_AT`] and the rest) are these fields' widths.
+        let view = [
+            ("buttons_held", S::Prim(Prim::U8)),
+            ("buttons_pressed", S::Prim(Prim::U8)),
+            ("buttons_released", S::Prim(Prim::U8)),
+            ("wheel", arr(Prim::F32, 2)),
+            ("modifiers", S::Prim(Prim::U8)),
+            ("cursor_px", arr(Prim::F32, 2)),
+            ("cursor_free", S::Prim(Prim::Bool)),
+            ("over_viewport", S::Prim(Prim::Bool)),
+            ("ray_origin", arr(Prim::F32, 3)),
+            ("ray_dir", arr(Prim::F32, 3)),
+            ("hit", S::Option(Box::new(S::Ref("PointerHit".into())))),
+        ];
+        if !starts_with(t, &view)? {
+            return Err(format!(
+                "the pointer is {:?}, not the buttons, the cursor, its ray and the block under it this compiler reads",
+                have(t)?
+            ));
+        }
+        let hit = [("pos", arr(Prim::I32, 3)), ("normal", arr(Prim::I8, 3))];
+        if !starts_with("PointerHit", &hit)? {
+            return Err(format!(
+                "the block under the pointer starts with {:?}, not its place and its face, which this compiler reads",
+                have("PointerHit")?
+            ));
+        }
+        Ok(r.type_id)
+    }
+
+    /// A pointer function ([`POINTER_FNS`]): the tick's pointer read once, and the
+    /// member's values from its bytes. `free` and `over_view` are a byte each; the
+    /// ray's start and direction three `f32`s each, given as `f64`s; the block under
+    /// it follows an option's byte, its place three zigzag varints and its face
+    /// three signed bytes. `on_ground(height)` is worked out here from the ray: no
+    /// engine call. No pointer yet: the run is marked faulted and gives zeros, and
+    /// the calling client code returns (`client_faults`), as for [`ME`].
+    pub(crate) fn pointer_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let id = self.pointer_view()?;
+        const READ: &str = "[method]resource-bundle-handle.read-resource";
+        let iface = self.iface("manifold:ecs/resource-bundle");
+        let (read, sig) = self.import(m, &iface, READ)?;
+        let opt = self.types.result_of(&iface, READ)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let r = Self::answer_area(m, self.types.size(&opt).max(4));
+        // An optional place or direction: whether it is there, then its three.
+        let maybe = |of: ValTy| vec![ValTy::I32, of, of, of];
+        let (params, results) = match name {
+            POINTER_FREE | POINTER_OVER_VIEW => (vec![], vec![ValTy::I32]),
+            POINTER_ORIGIN | POINTER_DIRECTION => (vec![], vec![ValTy::F64; 3]),
+            POINTER_ON_GROUND => (vec![ValTy::F64], maybe(ValTy::F64)),
+            POINTER_BLOCK => (vec![], maybe(ValTy::I64)),
+            POINTER_FACE => (vec![], maybe(ValTy::F64)),
+            other => return Err(format!("`{other}` is no pointer function")),
+        };
+        let mut b = FnBuilder::new(name, params, results.clone());
+        let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+        let args = vec![l(bundle), i64c(id as i64), r.clone()];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, r.clone(), 0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(zeros(&results));
+        });
+        let cur = b.load(MemTy::I32, r.clone(), po);
+        // Three `f32`s from `at`, as `f64`s.
+        let three = |b: &mut FnBuilder, at: u32| -> Vec<Operand> {
+            (0..3)
+                .map(|k| {
+                    let bits = b.load(MemTy::I32, l(cur), at + 4 * k);
+                    l(b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits)))
+                })
+                .collect()
+        };
+        // `none` unless there is a block under the ray; then where its bytes start.
+        let hit = |b: &mut FnBuilder| -> patina_ir::Local {
+            let there = b.load(MemTy::U8, l(cur), POINTER_HIT_AT);
+            let nothing = b.un(UnOp::Eqz, ValTy::I32, l(there));
+            b.if_(l(nothing), |b| b.ret(zeros(&results)));
+            b.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Add,
+                    ValTy::I32,
+                    l(cur),
+                    i32c(POINTER_HIT_AT as i32 + 1),
+                ),
+            )
+        };
+        match name {
+            POINTER_FREE | POINTER_OVER_VIEW => {
+                let at = if name == POINTER_FREE {
+                    POINTER_FREE_AT
+                } else {
+                    POINTER_OVER_VIEW_AT
+                };
+                let bit = b.load(MemTy::U8, l(cur), at);
+                b.ret(vec![l(bit)]);
+            }
+            POINTER_ORIGIN => {
+                let v = three(&mut b, POINTER_ORIGIN_AT);
+                b.ret(v);
+            }
+            POINTER_DIRECTION => {
+                let v = three(&mut b, POINTER_DIRECTION_AT);
+                b.ret(v);
+            }
+            // Where the ray meets the level plane at the height: `none` when it
+            // is level (a ray of no direction is), and when the plane is behind
+            // it. The height is given back as it was asked, not as the sum's.
+            POINTER_ON_GROUND => {
+                let height = b.param(0);
+                let o = three(&mut b, POINTER_ORIGIN_AT);
+                let d = three(&mut b, POINTER_DIRECTION_AT);
+                let zero = || Operand::F64(0f64.to_bits());
+                let f = |b: &mut FnBuilder, op: BinOp, x: Operand, y: Operand| {
+                    l(b.set(ValTy::F64, Expr::Bin(op, ValTy::F64, x, y)))
+                };
+                let level = b.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::F64, d[1].clone(), zero()),
+                );
+                b.if_(l(level), |b| b.ret(zeros(&results)));
+                let rise = f(&mut b, BinOp::Sub, l(height), o[1].clone());
+                let along = f(&mut b, BinOp::DivS, rise, d[1].clone());
+                // Not `along < 0`: a sum that is no number is no place either.
+                let ahead = b.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::F64, along.clone(), zero()),
+                );
+                let behind = b.un(UnOp::Eqz, ValTy::I32, l(ahead));
+                b.if_(l(behind), |b| b.ret(zeros(&results)));
+                let dx = f(&mut b, BinOp::Mul, along.clone(), d[0].clone());
+                let x = f(&mut b, BinOp::Add, o[0].clone(), dx);
+                let dz = f(&mut b, BinOp::Mul, along, d[2].clone());
+                let z = f(&mut b, BinOp::Add, o[2].clone(), dz);
+                b.ret(vec![i32c(1), x, l(height), z]);
+            }
+            // Each of the place's three: a varint, then its sign from its low bit.
+            POINTER_BLOCK => {
+                let at = hit(&mut b);
+                let mut out = vec![i32c(1)];
+                for _ in 0..3 {
+                    let v = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                    let shift = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                    b.loop_(|b| {
+                        let byte = b.load(MemTy::U8, l(at), 0);
+                        b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(1)));
+                        let low = b.bin32(BinOp::And, l(byte), i32c(0x7f));
+                        let low = b.un(UnOp::ExtendU, ValTy::I32, l(low));
+                        let part = b.set(
+                            ValTy::I64,
+                            Expr::Bin(BinOp::Shl, ValTy::I64, l(low), l(shift)),
+                        );
+                        b.assign(v, Expr::Bin(BinOp::Or, ValTy::I64, l(v), l(part)));
+                        b.assign(shift, Expr::Bin(BinOp::Add, ValTy::I64, l(shift), i64c(7)));
+                        let more = b.bin32(BinOp::And, l(byte), i32c(0x80));
+                        b.emit(Inst::BrIf(l(more), 0));
+                    });
+                    let half = b.bin64(BinOp::ShrU, l(v), i64c(1));
+                    let odd = b.bin64(BinOp::And, l(v), i64c(1));
+                    let sign = b.bin64(BinOp::Sub, i64c(0), l(odd));
+                    out.push(l(b.bin64(BinOp::Xor, l(half), l(sign))));
+                }
+                b.ret(out);
+            }
+            // Past the place's three varints, the face: three signed bytes.
+            POINTER_FACE => {
+                let at = hit(&mut b);
+                for _ in 0..3 {
+                    b.loop_(|b| {
+                        let byte = b.load(MemTy::U8, l(at), 0);
+                        b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(1)));
+                        let more = b.bin32(BinOp::And, l(byte), i32c(0x80));
+                        b.emit(Inst::BrIf(l(more), 0));
+                    });
+                }
+                let mut out = vec![i32c(1)];
+                for k in 0..3 {
+                    let byte = b.load(MemTy::U8, l(at), k);
+                    let up = b.bin32(BinOp::Shl, l(byte), i32c(24));
+                    let signed = b.bin32(BinOp::ShrS, l(up), i32c(24));
+                    let wide = b.un(UnOp::ExtendS, ValTy::I32, l(signed));
+                    out.push(l(b.un(UnOp::I64ToF64, ValTy::I64, l(wide))));
+                }
+                b.ret(out);
+            }
+            _ => unreachable!("checked above"),
+        }
         Ok(b.finish())
     }
 
@@ -719,6 +1093,7 @@ impl Glue<'_> {
             "Ring",
             &["centre", "normal", "radius", "segments", "style"],
         )?;
+        let boxed = fields("FrameShape", "Box", &["min", "max", "rotation", "style"]);
         let at = fields("FramePoint", "At", &[])?;
         let socket = fields("FramePoint", "Socket", &["entity", "socket", "offset"])?;
         let names: Vec<&str> = s.fields("Style")?.iter().map(|f| f.name.as_str()).collect();
@@ -740,6 +1115,7 @@ impl Glue<'_> {
             ring,
             at,
             socket,
+            boxed,
             style,
             srgba,
             always,
@@ -747,13 +1123,31 @@ impl Glue<'_> {
         })
     }
 
-    /// Where the next shape goes, or 0 when the frame has its most: the buffer is
-    /// taken on the frame's first shape, with room for the most.
-    fn shape_at(&self, b: &mut FnBuilder, st: ClientState, most_bytes: i32) -> patina_ir::Local {
+    /// Where the next `shapes` shapes of `points` line points go, or 0 when they
+    /// would pass the frame's most shapes or most points: the buffer is taken on the
+    /// frame's first shape, with room for the most. When there is room the shapes
+    /// and their points are counted at once: the caller writes them and adds their
+    /// bytes ([`Self::shape_in`]).
+    fn shape_at(
+        &self,
+        b: &mut FnBuilder,
+        st: ClientState,
+        most_bytes: i32,
+        shapes: i32,
+        points: i32,
+    ) -> patina_ir::Local {
         let at = b.set(ValTy::I32, Expr::Op(i32c(0)));
         let count = b.set(ValTy::I32, g(st.count));
-        let room = b.bin32(BinOp::LtS, l(count), i32c(MOST_SHAPES));
+        let count = b.bin32(BinOp::Add, l(count), i32c(shapes));
+        let room = b.bin32(BinOp::LeS, l(count), i32c(MOST_SHAPES));
+        let drawn = b.set(ValTy::I32, g(st.points));
+        let drawn = b.bin32(BinOp::Add, l(drawn), i32c(points));
+        let fits = b.bin32(BinOp::LeS, l(drawn), i32c(MOST_POINTS));
+        let room = b.bin32(BinOp::And, l(room), l(fits));
         b.if_(l(room), |b| {
+            // Counted in here, so each encoder adds only its bytes after.
+            b.emit(Inst::SetGlobal(st.count, l(count)));
+            b.emit(Inst::SetGlobal(st.points, l(drawn)));
             let buf = b.set(ValTy::I32, g(st.buf));
             let none = b.un(UnOp::Eqz, ValTy::I32, l(buf));
             b.if_(l(none), |b| {
@@ -773,28 +1167,61 @@ impl Glue<'_> {
         at
     }
 
-    /// The shape of `size` bytes at the buffer's end is in.
+    /// The `size` bytes of the shapes at the buffer's end are in (they were counted
+    /// by [`Self::shape_at`]).
     fn shape_in(b: &mut FnBuilder, st: ClientState, size: i32) {
         let len = b.set(ValTy::I32, g(st.len));
         let len = b.bin32(BinOp::Add, l(len), i32c(size));
         b.emit(Inst::SetGlobal(st.len, l(len)));
-        let count = b.set(ValTy::I32, g(st.count));
-        let count = b.bin32(BinOp::Add, l(count), i32c(1));
-        b.emit(Inst::SetGlobal(st.count, l(count)));
     }
 
-    /// Whether every one of `vals` is finite.
-    fn finite(b: &mut FnBuilder, vals: &[patina_ir::Local]) -> patina_ir::Local {
-        let all = b.set(ValTy::I32, Expr::Op(i32c(1)));
-        for v in vals {
-            let d = b.set(ValTy::F64, Expr::Bin(BinOp::Sub, ValTy::F64, l(*v), l(*v)));
-            let ok = b.set(
-                ValTy::I32,
-                Expr::Bin(BinOp::Eq, ValTy::F64, l(d), Operand::F64(0f64.to_bits())),
-            );
-            b.assign(all, Expr::Bin(BinOp::And, ValTy::I32, l(all), l(ok)));
+    /// A ring the engine would refuse, and with it the whole frame, mended or left
+    /// out: a negative radius is taken as its length, as a box's size is; a ring
+    /// whose normal has no length (its square under 1e-12, as the engine reads it)
+    /// is left out. The radius, and whether the ring is drawn [tier 1].
+    fn ring_guard(
+        b: &mut FnBuilder,
+        normal: &[patina_ir::Local],
+        radius: patina_ir::Local,
+    ) -> (patina_ir::Local, patina_ir::Local) {
+        let r = b.set(ValTy::F64, Expr::Un(UnOp::FAbs, ValTy::F64, l(radius)));
+        let sq = b.set(
+            ValTy::F64,
+            Expr::Bin(BinOp::Mul, ValTy::F64, l(normal[0]), l(normal[0])),
+        );
+        for n in &normal[1..] {
+            let nn = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(*n), l(*n)));
+            b.assign(sq, Expr::Bin(BinOp::Add, ValTy::F64, l(sq), l(nn)));
         }
-        all
+        let some = b.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::GeS,
+                ValTy::F64,
+                l(sq),
+                Operand::F64(1.0e-12f64.to_bits()),
+            ),
+        );
+        (r, some)
+    }
+
+    /// Whether every one of `vals` is finite, with one compare for them all: `v - v`
+    /// is 0 for a finite value and NaN for any other, and `(0 + v) - v` is the same,
+    /// while NaN stays NaN; so the chain `((v0 - v0) + v1) - v1 …` equals itself only
+    /// when every one is finite. Each step reads the one before off the stack.
+    fn finite(b: &mut FnBuilder, vals: &[patina_ir::Local]) -> patina_ir::Local {
+        let Some((first, rest)) = vals.split_first() else {
+            return b.set(ValTy::I32, Expr::Op(i32c(1)));
+        };
+        let mut acc = b.set(
+            ValTy::F64,
+            Expr::Bin(BinOp::Sub, ValTy::F64, l(*first), l(*first)),
+        );
+        for v in rest {
+            let up = b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(acc), l(*v)));
+            acc = b.set(ValTy::F64, Expr::Bin(BinOp::Sub, ValTy::F64, l(up), l(*v)));
+        }
+        b.set(ValTy::I32, Expr::Bin(BinOp::Eq, ValTy::F64, l(acc), l(acc)))
     }
 
     fn point(b: &mut FnBuilder, at: patina_ir::Local, off: u32, tag: u8, xyz: &[patina_ir::Local]) {
@@ -817,7 +1244,7 @@ impl Glue<'_> {
         let size = 1 + 25 + 25 + 4 + 1 + sh.style.len() as i32;
         let ok = Self::finite(&mut b, &v);
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, most);
+            let at = self.shape_at(b, st, most, 1, ROPE_POINTS);
             b.if_(l(at), |b| {
                 b.store(MemTy::U8, l(at), 0, i32c(i32::from(sh.rope)));
                 Self::point(b, at, 1, sh.at, &v[0..3]);
@@ -840,7 +1267,7 @@ impl Glue<'_> {
         let size = 1 + 25 + 25 + sh.style.len() as i32;
         let ok = Self::finite(&mut b, &v);
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, most);
+            let at = self.shape_at(b, st, most, 1, LINE_POINTS);
             b.if_(l(at), |b| {
                 b.store(MemTy::U8, l(at), 0, i32c(i32::from(sh.line)));
                 Self::point(b, at, 1, sh.at, &v[0..3]);
@@ -858,11 +1285,14 @@ impl Glue<'_> {
     pub(crate) fn ring_fn(&self, m: &mut Module, sh: &Shapes, most: i32) -> Function {
         let st = self.client_state(m);
         let mut b = FnBuilder::new(plain(RING), vec![ValTy::F64; 7], vec![]);
-        let v: Vec<_> = (0..7).map(|i| b.param(i)).collect();
+        let mut v: Vec<_> = (0..7).map(|i| b.param(i)).collect();
         let size = 1 + 25 + 12 + 4 + 1 + sh.style.len() as i32;
+        let (r, drawn) = Self::ring_guard(&mut b, &v[3..6], v[6]);
+        v[6] = r;
         let ok = Self::finite(&mut b, &v);
+        let ok = b.bin32(BinOp::And, l(ok), l(drawn));
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, most);
+            let at = self.shape_at(b, st, most, 1, RING_POINTS);
             b.if_(l(at), |b| {
                 b.store(MemTy::U8, l(at), 0, i32c(i32::from(sh.ring)));
                 Self::point(b, at, 1, sh.at, &v[0..3]);
@@ -873,6 +1303,127 @@ impl Glue<'_> {
                 b.store(MemTy::U8, l(at), 42, i32c(RING_SEGMENTS));
                 Self::const_bytes(b, at, 43, &sh.style);
                 Self::shape_in(b, st, size);
+            });
+        });
+        b.ret(vec![]);
+        b.finish()
+    }
+
+    /// [`BOX`]: kind, the corners `at - size / 2` and `at + size / 2` (each part of
+    /// `size` taken as its length), not turned, the style the call names. A box whose
+    /// corners or style aren't finite is left out [tier 1].
+    pub(crate) fn box_fn(
+        &self,
+        m: &mut Module,
+        sh: &Shapes,
+        most: i32,
+    ) -> Result<Function, String> {
+        let kind = sh.boxed.clone()?;
+        let st = self.client_state(m);
+        let mut params = vec![ValTy::F64; 6];
+        params.extend(style_params());
+        let mut b = FnBuilder::new(BOX, params.clone(), vec![]);
+        let v: Vec<_> = (0..params.len()).map(|i| b.param(i)).collect();
+        let mut lo = Vec::new();
+        let mut hi = Vec::new();
+        for k in 0..3 {
+            let half = b.set(
+                ValTy::F64,
+                Expr::Bin(
+                    BinOp::Mul,
+                    ValTy::F64,
+                    l(v[3 + k]),
+                    Operand::F64(0.5f64.to_bits()),
+                ),
+            );
+            let half = b.set(ValTy::F64, Expr::Un(UnOp::FAbs, ValTy::F64, l(half)));
+            lo.push(b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Sub, ValTy::F64, l(v[k]), l(half)),
+            ));
+            hi.push(b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Add, ValTy::F64, l(v[k]), l(half)),
+            ));
+        }
+        // The colour's alpha and the width are the style's floats.
+        let mut floats = lo.clone();
+        floats.extend(&hi);
+        floats.extend([v[10], v[12]]);
+        let ok = Self::finite(&mut b, &floats);
+        let mut turn = Vec::new();
+        for x in [0f32, 0.0, 0.0, 1.0] {
+            turn.extend(x.to_le_bytes());
+        }
+        b.if_(l(ok), |b| {
+            let at = self.shape_at(b, st, most, 1, BOX_POINTS);
+            b.if_(l(at), |b| {
+                b.store(MemTy::U8, l(at), 0, i32c(i32::from(kind)));
+                for k in 0..3 {
+                    b.store(MemTy::F64, l(at), 1 + 8 * k as u32, l(lo[k]));
+                    b.store(MemTy::F64, l(at), 25 + 8 * k as u32, l(hi[k]));
+                }
+                Self::const_bytes(b, at, 49, &turn);
+                Self::style_from(b, at, BOX_BYTES as u32, sh, &v[6..]);
+                Self::shape_in(b, st, BOX_BYTES + sh.style.len() as i32);
+            });
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`MARKER`]: three lines through `at`, one along each axis, each `size` long in
+    /// all (its sign not read), in the style the call names: three shapes and six
+    /// line points of the frame's, all three or none. A marker whose place, size or
+    /// style isn't finite is left out [tier 1].
+    pub(crate) fn marker_fn(&self, m: &mut Module, sh: &Shapes, most: i32) -> Function {
+        let st = self.client_state(m);
+        // `at`, the colour, `size`, the width and `on_top`, in the prelude's order.
+        let mut params = vec![ValTy::F64; 3];
+        params.extend([ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::F64]);
+        params.push(ValTy::F64);
+        params.extend([ValTy::I32, ValTy::F64, ValTy::I32]);
+        let mut b = FnBuilder::new(MARKER, params.clone(), vec![]);
+        let v: Vec<_> = (0..params.len()).map(|i| b.param(i)).collect();
+        let mut style = v[3..8].to_vec();
+        style.extend(&v[9..12]);
+        let half = b.set(
+            ValTy::F64,
+            Expr::Bin(
+                BinOp::Mul,
+                ValTy::F64,
+                l(v[8]),
+                Operand::F64(0.5f64.to_bits()),
+            ),
+        );
+        let half = b.set(ValTy::F64, Expr::Un(UnOp::FAbs, ValTy::F64, l(half)));
+        let mut ends = Vec::new();
+        for &c in &v[..3] {
+            let lo = b.set(ValTy::F64, Expr::Bin(BinOp::Sub, ValTy::F64, l(c), l(half)));
+            let hi = b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(c), l(half)));
+            ends.push((lo, hi));
+        }
+        // The colour's alpha and the width are the style's floats.
+        let mut floats = v[0..3].to_vec();
+        floats.extend(ends.iter().flat_map(|(lo, hi)| [*lo, *hi]));
+        floats.extend([v[7], v[10]]);
+        let ok = Self::finite(&mut b, &floats);
+        let size = LINE_BYTES + sh.style.len() as i32;
+        b.if_(l(ok), |b| {
+            let at = self.shape_at(b, st, most, 3, 3 * LINE_POINTS);
+            b.if_(l(at), |b| {
+                for (k, (lo, hi)) in ends.iter().enumerate() {
+                    let off = (size * k as i32) as u32;
+                    let mut from = v[0..3].to_vec();
+                    let mut to = v[0..3].to_vec();
+                    from[k] = *lo;
+                    to[k] = *hi;
+                    b.store(MemTy::U8, l(at), off, i32c(i32::from(sh.line)));
+                    Self::point(b, at, off + 1, sh.at, &from);
+                    Self::point(b, at, off + 26, sh.at, &to);
+                    Self::style_from(b, at, off + LINE_BYTES as u32, sh, &style);
+                }
+                Self::shape_in(b, st, 3 * size);
             });
         });
         b.ret(vec![]);
@@ -1016,13 +1567,22 @@ impl Glue<'_> {
         1 + ends + tail + style
     }
 
-    /// Store `bytes` at `base + off`: eight at a time, then one at a time.
+    /// Store `bytes` at `base + off`: eight at a time, the rest as one more eight
+    /// over the end of those (or one at a time when there are fewer than eight).
     fn const_bytes(b: &mut FnBuilder, base: patina_ir::Local, off: u32, bytes: &[u8]) {
         let mut k = 0;
+        let word =
+            |at: usize| i64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes"));
         while k + 8 <= bytes.len() {
-            let v = i64::from_le_bytes(bytes[k..k + 8].try_into().expect("eight bytes"));
-            b.store(MemTy::I64, l(base), off + k as u32, Operand::I64(v));
+            b.store(MemTy::I64, l(base), off + k as u32, Operand::I64(word(k)));
             k += 8;
+        }
+        // The last few bytes as one more eight, over some already written (with
+        // the same values): one store, not one a byte.
+        if k < bytes.len() && bytes.len() >= 8 {
+            let at = bytes.len() - 8;
+            b.store(MemTy::I64, l(base), off + at as u32, Operand::I64(word(at)));
+            return;
         }
         while k < bytes.len() {
             b.store(
@@ -1064,13 +1624,24 @@ impl Glue<'_> {
             RING => 4,
             _ => 0,
         };
+        let tail_at = params.len();
         params.extend(std::iter::repeat_n(ValTy::F64, tail));
         let style_at = params.len();
         if styled {
             params.extend(style_params());
         }
         let mut b = FnBuilder::new(name, params.clone(), vec![]);
-        let vals: Vec<_> = (0..params.len()).map(|i| b.param(i)).collect();
+        let mut vals: Vec<_> = (0..params.len()).map(|i| b.param(i)).collect();
+        // A ring's radius and normal, as the engine takes them.
+        let drawn = match base {
+            RING => {
+                let normal = vals[tail_at..tail_at + 3].to_vec();
+                let (r, ok) = Self::ring_guard(&mut b, &normal, vals[tail_at + 3]);
+                vals[tail_at + 3] = r;
+                Some(ok)
+            }
+            _ => None,
+        };
         let floats: Vec<_> = vals
             .iter()
             .zip(&params)
@@ -1078,48 +1649,63 @@ impl Glue<'_> {
             .map(|(v, _)| *v)
             .collect();
         let ok = Self::finite(&mut b, &floats);
+        if let Some(drawn) = drawn {
+            b.assign(ok, Expr::Bin(BinOp::And, ValTy::I32, l(ok), l(drawn)));
+        }
         let kind = match base {
             ROPE => sh.rope,
             RING => sh.ring,
             _ => sh.line,
         };
+        let pts = match base {
+            ROPE => ROPE_POINTS,
+            RING => RING_POINTS,
+            _ => LINE_POINTS,
+        };
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, most);
+            let at = self.shape_at(b, st, most, 1, pts);
             b.if_(l(at), |b| {
-                let here = b.set(ValTy::I32, Expr::Op(l(at)));
-                let mut off: u32 = 0;
-                b.store(MemTy::U8, l(here), off, i32c(i32::from(kind)));
-                off += 1;
+                // Where the shape is written up to, past each socket's entity.
+                let here = at;
+                let mut off: u32 = 1;
+                // A first end at a socket: the kind and the socket's tag in one store,
+                // whose two bytes after are the entity's and its tail's, written next.
+                let mut tagged = combo.starts_with('s');
+                if tagged {
+                    let two = i32::from(kind) | i32::from(sh.socket) << 8;
+                    b.store(MemTy::I32, l(here), 0, i32c(two));
+                } else {
+                    b.store(MemTy::U8, l(here), 0, i32c(i32::from(kind)));
+                }
                 let mut k = 0;
                 let mut sockets = names.iter();
                 for c in combo.chars() {
                     if c == 's' {
                         let entity = vals[k];
                         k += 1;
-                        b.store(MemTy::U8, l(here), off, i32c(i32::from(sh.socket)));
+                        if !std::mem::take(&mut tagged) {
+                            b.store(MemTy::U8, l(here), off, i32c(i32::from(sh.socket)));
+                        }
                         off += 1;
-                        // The entity, a LEB128 `u64`; the places count from its end.
-                        b.assign(
-                            here,
-                            Expr::Bin(BinOp::Add, ValTy::I32, l(here), i32c(off as i32)),
-                        );
-                        off = 0;
-                        let v = b.set(ValTy::I64, Expr::Op(l(entity)));
+                        // The entity, a LEB128 `u64`, at `here + off`; `here` moves past
+                        // each byte, so what follows counts from its end. Each byte is
+                        // the value's low byte with the top bit set when more follow (a
+                        // byte store keeps only the low eight bits), and the entity's
+                        // own parameter is shifted down as it goes.
                         b.loop_(|b| {
-                            let low = b.set(
-                                ValTy::I64,
-                                Expr::Bin(BinOp::And, ValTy::I64, l(v), Operand::I64(0x7f)),
-                            );
-                            b.assign(v, Expr::Bin(BinOp::ShrU, ValTy::I64, l(v), Operand::I64(7)));
                             let more = b.set(
                                 ValTy::I32,
-                                Expr::Bin(BinOp::Ne, ValTy::I64, l(v), Operand::I64(0)),
+                                Expr::Bin(BinOp::GeU, ValTy::I64, l(entity), Operand::I64(0x80)),
                             );
-                            let low = b.un(UnOp::Wrap, ValTy::I64, l(low));
+                            let low = b.un(UnOp::Wrap, ValTy::I64, l(entity));
                             let flag = b.bin32(BinOp::Shl, l(more), i32c(7));
                             let byte = b.bin32(BinOp::Or, l(low), l(flag));
-                            b.store(MemTy::U8, l(here), 0, l(byte));
+                            b.store(MemTy::U8, l(here), off, l(byte));
                             b.assign(here, Expr::Bin(BinOp::Add, ValTy::I32, l(here), i32c(1)));
+                            b.assign(
+                                entity,
+                                Expr::Bin(BinOp::ShrU, ValTy::I64, l(entity), Operand::I64(7)),
+                            );
                             b.emit(Inst::BrIf(l(more), 0));
                         });
                         let rest = Self::socket_tail(sockets.next().map_or("", String::as_str));
@@ -1155,14 +1741,10 @@ impl Glue<'_> {
                     Self::const_bytes(b, here, off, &sh.style);
                 }
                 off += sh.style.len() as u32;
-                let end = b.bin32(BinOp::Add, l(here), i32c(off as i32));
-                let size = b.bin32(BinOp::Sub, l(end), l(at));
-                let len = b.set(ValTy::I32, g(st.len));
-                let len = b.bin32(BinOp::Add, l(len), l(size));
+                // The buffer's bytes now end at `here + off`, two past its count.
+                let end = b.bin32(BinOp::Add, l(here), i32c(off as i32 - 2));
+                let len = b.bin32(BinOp::Sub, l(end), Operand::Global(st.buf));
                 b.emit(Inst::SetGlobal(st.len, l(len)));
-                let count = b.set(ValTy::I32, g(st.count));
-                let count = b.bin32(BinOp::Add, l(count), i32c(1));
-                b.emit(Inst::SetGlobal(st.count, l(count)));
             });
         });
         b.ret(vec![]);
@@ -1381,7 +1963,7 @@ impl Glue<'_> {
             .collect();
         let ok = Self::finite(&mut b, &floats);
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, most);
+            let at = self.shape_at(b, st, most, 1, 0);
             b.if_(l(at), |b| {
                 let here = b.set(ValTy::I32, Expr::Op(l(at)));
                 b.store(MemTy::U8, l(here), 0, i32c(i32::from(kind)));
@@ -1451,9 +2033,6 @@ impl Glue<'_> {
                 let total = b.set(ValTy::I32, g(st.len));
                 let total = b.bin32(BinOp::Add, l(total), l(size));
                 b.emit(Inst::SetGlobal(st.len, l(total)));
-                let count = b.set(ValTy::I32, g(st.count));
-                let count = b.bin32(BinOp::Add, l(count), i32c(1));
-                b.emit(Inst::SetGlobal(st.count, l(count)));
                 let n = b.bin32(BinOp::Add, Operand::Global(labels), i32c(1));
                 b.emit(Inst::SetGlobal(labels, l(n)));
             });
@@ -1774,6 +2353,7 @@ impl Glue<'_> {
         b.emit(Inst::SetGlobal(st.buf, i32c(0)));
         b.emit(Inst::SetGlobal(st.len, i32c(0)));
         b.emit(Inst::SetGlobal(st.count, i32c(0)));
+        b.emit(Inst::SetGlobal(st.points, i32c(0)));
         let labels = *self.labels.borrow();
         if let Some(n) = labels {
             b.emit(Inst::SetGlobal(n, i32c(0)));
@@ -1781,8 +2361,21 @@ impl Glue<'_> {
         if dt {
             self.read_dt(&mut b, m, l(bundle), st)?;
         }
+        // `on device_changed(to:)`: the device looked at once a frame, its handlers
+        // run only on a frame it changed [tier 1].
+        let device = if runs.iter().any(|r| r.handler.event == DEVICE_CHANGED_EVENT) {
+            let f = self.device_changed_fn(m)?;
+            crate::glue::add_once(m, f);
+            let r = b.call_fn(DEVICE_CHANGED, vec![], &[ValTy::I32, ValTy::I32]);
+            Some((r[0], r[1]))
+        } else {
+            None
+        };
         let list = Self::answer_area(m, 8);
         for run in runs {
+            let heard = (run.handler.event == DEVICE_CHANGED_EVENT)
+                .then_some(device)
+                .flatten();
             let fr = &frames[run.component];
             // What the run reads and may write back: what its body touches.
             let touch = crate::frames::Touch::client(frames, &run.reach, run.access);
@@ -1798,13 +2391,27 @@ impl Glue<'_> {
                 list.clone(),
             ];
             self.checked_read(&query_sig, &args, &b)?;
-            b.emit(Inst::Call {
-                callee: query.clone(),
-                args,
-                results: vec![],
-            });
+            // A change's handlers ask for no entities on a frame it didn't change.
+            if let Some((changed, _)) = heard {
+                b.if_(l(changed), |b| {
+                    b.emit(Inst::Call {
+                        callee: query.clone(),
+                        args,
+                        results: vec![],
+                    });
+                });
+            } else {
+                b.emit(Inst::Call {
+                    callee: query.clone(),
+                    args,
+                    results: vec![],
+                });
+            }
             let at = b.load(MemTy::I32, list.clone(), 0);
             let n = b.load(MemTy::I32, list.clone(), 4);
+            if let Some((changed, _)) = heard {
+                b.assign(n, Expr::Bin(BinOp::Mul, ValTy::I32, l(n), l(changed)));
+            }
             let end = b.bin32(BinOp::Mul, l(n), i32c(8));
             let end = b.bin32(BinOp::Add, l(at), l(end));
             let mut failure: Result<(), String> = Ok(());
@@ -1848,15 +2455,22 @@ impl Glue<'_> {
                     );
                     let len = b.set(ValTy::I32, g(st.len));
                     let count = b.set(ValTy::I32, g(st.count));
+                    let points = b.set(ValTy::I32, g(st.points));
                     let drawn = labels.map(|n| b.set(ValTy::I32, Expr::Op(Operand::Global(n))));
                     b.emit(Inst::SetGlobal(st.faulted, i32c(0)));
                     // On a client an entity is known by this machine's handle: its
                     // lasting id is not sent, so client code's id is the handle too
                     // (`entity == me` compares them).
                     let mut args = vec![l(ctx), l(entity), l(entity)];
+                    // The frame's `dt`, or the device a change is to.
                     if !run.handler.params.is_empty() {
-                        let bits = b.set(ValTy::I32, g(st.dt));
-                        args.push(l(b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits))));
+                        match heard {
+                            Some((_, to)) => args.push(l(to)),
+                            None => {
+                                let bits = b.set(ValTy::I32, g(st.dt));
+                                args.push(l(b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits))));
+                            }
+                        }
                     }
                     b.call_fn(&run.handler.qualified, args, &[]);
                     let faulted = b.set(ValTy::I32, g(st.faulted));
@@ -1867,6 +2481,7 @@ impl Glue<'_> {
                         |b| {
                             b.emit(Inst::SetGlobal(st.len, l(len)));
                             b.emit(Inst::SetGlobal(st.count, l(count)));
+                            b.emit(Inst::SetGlobal(st.points, l(points)));
                             if let (Some(n), Some(d)) = (labels, drawn) {
                                 b.emit(Inst::SetGlobal(n, l(d)));
                             }
@@ -2212,15 +2827,29 @@ impl Glue<'_> {
     }
 }
 
+/// How a shared function's copy for client code is named: `Lane.covers` is
+/// `Lane.covers@client`.
+pub const CLIENT_COPY: &str = "@client";
+
 /// Client code's faults return instead of trapping (answer 11): in each function of
 /// a client component (named `<Component>.…`), a fault (the host's fault call, then
 /// a trap) reports its problem (E8), marks the run faulted and returns; a call to another of client code's functions returns at
 /// once when the callee faulted. Run after the host instructions are lowered.
+///
+/// A function client code shares with the server (a struct's or an extended
+/// type's that only computes, `patina_sema::client::computes`) traps for the
+/// server and must return for a frame. So each one of the mod's source that
+/// client code reaches and that can fault, itself or through what it calls, is
+/// copied for client code ([`CLIENT_COPY`]): the copy's faults return as a client
+/// function's do, client code calls the copy, and the server's is left as it was.
+/// One that cannot fault is called as it is.
 pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) -> bool {
     let is_client = |name: &str| {
         name.split_once('.')
             .is_some_and(|(c, _)| client.iter().any(|x| x == c))
     };
+    let copied = shared_copies(m, &is_client);
+    let is_client = |name: &str| is_client(name) || name.ends_with(CLIENT_COPY);
     let mut names: Vec<String> = m
         .functions
         .iter()
@@ -2229,16 +2858,135 @@ pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) 
         .collect();
     // `me` before this machine's body spawns marks the run faulted.
     names.push(ME.to_string());
+    // So do `camera` and `pointer` before this machine has one, and the device
+    // before its first refresh [tier 1].
+    names.extend(CAMERA_FNS.map(String::from));
+    names.extend(POINTER_FNS.map(String::from));
+    names.extend(DEVICE_FNS.map(String::from));
+    // And a client call the engine refused, which says so [tier 1].
+    names.extend(REFUSING_FNS.map(String::from));
+    // And a ray, which reads the camera or the pointer [tier 1].
+    names.extend(RAY_FNS.map(String::from));
+    // And a read of a `sync(owner)` var on a machine that isn't its owner's.
+    names.extend(
+        m.functions
+            .iter()
+            .filter(|f| f.name.starts_with(patina_ir::OWNERS_PART))
+            .map(|f| f.name.clone()),
+    );
     let mut faults = false;
     for f in &mut m.functions {
         if !is_client(&f.name) {
             continue;
         }
         let results = f.results.clone();
-        let body = std::mem::take(&mut f.body);
+        let mut body = std::mem::take(&mut f.body);
+        if !copied.is_empty() {
+            call_copies(&mut body, &copied);
+        }
         f.body = rewrite_faults(body, st, &results, &names, &mut faults);
     }
     faults
+}
+
+/// Copy, for client code, each function of the mod's source that client code
+/// reaches outside its own components and that can fault ([`client_faults`]).
+/// Gives the names copied; each copy is the function as it stands, named with
+/// [`CLIENT_COPY`], its calls not yet turned to the copies.
+fn shared_copies(m: &mut Module, is_client: &dyn Fn(&str) -> bool) -> Vec<String> {
+    // What a function calls, of the mod's source outside client code. Generated
+    // code (no declaration) is the same for every caller, as it was.
+    let shared = |m: &Module, name: &str| {
+        !is_client(name) && m.function(name).is_some_and(|f| f.decl.is_some())
+    };
+    let called = |m: &Module, body: &[Inst]| {
+        let mut out: Vec<String> = Vec::new();
+        crate::each_inst(body, &mut |i| {
+            if let Inst::Call {
+                callee: Callee::Func(name),
+                ..
+            } = i
+                && shared(m, name)
+                && !out.contains(name)
+            {
+                out.push(name.clone());
+            }
+        });
+        out
+    };
+    // Everything client code reaches, through the calls between them.
+    let mut reached: Vec<String> = Vec::new();
+    let mut next: Vec<String> = m
+        .functions
+        .iter()
+        .filter(|f| is_client(&f.name))
+        .flat_map(|f| called(m, &f.body))
+        .collect();
+    while let Some(name) = next.pop() {
+        if reached.contains(&name) {
+            continue;
+        }
+        if let Some(f) = m.function(&name) {
+            next.extend(called(m, &f.body));
+        }
+        reached.push(name);
+    }
+    if reached.is_empty() {
+        return reached;
+    }
+    // Of those, the ones that can fault: a fault of their own, or a call of one
+    // that can.
+    let faults = |body: &[Inst]| crate::calls(body, crate::glue::FAULT);
+    let mut copied: Vec<String> = Vec::new();
+    loop {
+        let more: Vec<String> = reached
+            .iter()
+            .filter(|name| !copied.contains(name))
+            .filter(|name| {
+                m.function(name).is_some_and(|f| {
+                    faults(&f.body) || called(m, &f.body).iter().any(|c| copied.contains(c))
+                })
+            })
+            .cloned()
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        copied.extend(more);
+    }
+    // In the module's order, so a build is the same build each time.
+    let copies: Vec<Function> = m
+        .functions
+        .iter()
+        .filter(|f| copied.contains(&f.name))
+        .map(|f| {
+            let mut copy = f.clone();
+            copy.name = format!("{}{CLIENT_COPY}", f.name);
+            copy
+        })
+        .collect();
+    m.functions.extend(copies);
+    copied
+}
+
+/// Turn each call of a function in `copied` to its copy for client code.
+fn call_copies(body: &mut [Inst], copied: &[String]) {
+    for i in body {
+        match i {
+            Inst::Call {
+                callee: Callee::Func(name),
+                ..
+            } if copied.contains(name) => name.push_str(CLIENT_COPY),
+            Inst::Block(b) | Inst::Loop(b) => call_copies(b, copied),
+            Inst::If {
+                then, otherwise, ..
+            } => {
+                call_copies(then, copied);
+                call_copies(otherwise, copied);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn rewrite_faults(
@@ -2369,4 +3117,1107 @@ pub(crate) fn leb_u64(b: &mut FnBuilder, here: patina_ir::Local, v: patina_ir::L
         b.assign(here, Expr::Bin(BinOp::Add, ValTy::I32, l(here), i32c(1)));
         b.emit(Inst::BrIf(l(more), 0));
     });
+}
+
+// ---- Input contexts and rumble [tier 1] ------------------------------------------------
+
+/// [`REPORT_REFUSED`].
+pub(crate) fn report_refused_fn() -> Function {
+    let mut params = vec![ValTy::I32; 9];
+    params.push(ValTy::I64);
+    let mut b = FnBuilder::new(REPORT_REFUSED, params, vec![]);
+    let texts: Vec<(patina_ir::Local, patina_ir::Local)> = (0..4)
+        .map(|k| (b.param(2 * k), b.param(2 * k + 1)))
+        .collect();
+    let total = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    for (_, n) in &texts {
+        b.assign(total, Expr::Bin(BinOp::Add, ValTy::I32, l(total), l(*n)));
+    }
+    let buf = b.call_fn(
+        patina_ir::runtime::ALLOC,
+        vec![l(total), i32c(1)],
+        &[ValTy::I32],
+    )[0];
+    let at = b.set(ValTy::I32, Expr::Op(l(buf)));
+    for (p, n) in &texts {
+        b.emit(Inst::Copy {
+            dst: l(at),
+            src: l(*p),
+            len: l(*n),
+        });
+        b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), l(*n)));
+    }
+    let (site, subject) = (b.param(8), b.param(9));
+    b.call_fn(
+        crate::glue::REPORT,
+        vec![l(buf), l(total), l(site), l(subject)],
+        &[],
+    );
+    b.ret(vec![]);
+    b.finish()
+}
+
+/// Hold `v` to `lo..=hi`.
+pub(crate) fn held_f64(b: &mut FnBuilder, v: Operand, lo: f64, hi: f64) -> patina_ir::Local {
+    let x = b.set(ValTy::F64, Expr::Op(v));
+    let low = b.set(
+        ValTy::I32,
+        Expr::Bin(BinOp::LtS, ValTy::F64, l(x), Operand::F64(lo.to_bits())),
+    );
+    b.if_(l(low), |b| {
+        b.assign(x, Expr::Op(Operand::F64(lo.to_bits())))
+    });
+    let high = b.set(
+        ValTy::I32,
+        Expr::Bin(BinOp::GtS, ValTy::F64, l(x), Operand::F64(hi.to_bits())),
+    );
+    b.if_(l(high), |b| {
+        b.assign(x, Expr::Op(Operand::F64(hi.to_bits())))
+    });
+    x
+}
+
+impl Glue<'_> {
+    /// Whether the engine's `host.json` says it has `feature`.
+    pub(crate) fn has_feature(&self, feature: &str) -> bool {
+        self.bundle
+            .description
+            .features
+            .get(feature)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// After a client call whose answer (`ret`, at `rp`) may be a refusal: on one,
+    /// [`REPORT_REFUSED`] says `what`, the `key` when there is one (its address and
+    /// length), `then`, how the engine refused it (`the engine refused it (<case>)`
+    /// and our words for the case, from `words`; the engine's own words after them
+    /// for a case that carries text), with the call's line and entity (`site`,
+    /// `subject`); the run is marked faulted and the function returns, so the
+    /// calling client code does too [tier 1].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn report_unless_ok(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        ret: &wit_parser::Type,
+        rp: patina_ir::Local,
+        (what, key, then): (&str, Option<(Operand, Operand)>, &str),
+        words: &[(&str, &str)],
+        (site, subject): (Operand, Operand),
+    ) -> Result<(), String> {
+        let st = self.client_state(m);
+        let (po, _, err) = self.types.result_payload(ret)?;
+        let err = err.ok_or("a refusal with no error type")?;
+        let cases = self.types.cases(&err)?;
+        let words_at = po + self.types.variant_payload(&err).unwrap_or(4);
+        let (wp, wl) = Self::text(m, what);
+        let (kp, kl) = key.unwrap_or((i32c(0), i32c(0)));
+        let mut said: Vec<(Operand, Operand, bool)> = Vec::new();
+        for (name, carries) in &cases {
+            let ours = words
+                .iter()
+                .find(|(c, _)| c == name)
+                .map(|(_, w)| format!(": {w}"))
+                .unwrap_or_default();
+            let texted = carries.as_ref().is_some_and(|t| self.types.is_string(t));
+            let sep = if texted { ": " } else { "" };
+            let (p, n) = Self::text(
+                m,
+                &format!("{then}the engine refused it ({name}){ours}{sep}"),
+            );
+            said.push((p, n, texted));
+        }
+        let (dp, dn) = Self::text(m, &format!("{then}the engine refused it"));
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            let case = b.load(MemTy::U8, l(rp), po);
+            let hp = b.set(ValTy::I32, Expr::Op(dp));
+            let hn = b.set(ValTy::I32, Expr::Op(dn));
+            let xp = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            let xn = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            for (i, (p, n, texted)) in said.iter().enumerate() {
+                let is = b.bin32(BinOp::Eq, l(case), i32c(i as i32));
+                b.if_(l(is), |b| {
+                    b.assign(hp, Expr::Op(p.clone()));
+                    b.assign(hn, Expr::Op(n.clone()));
+                    if *texted {
+                        let p = b.load(MemTy::I32, l(rp), words_at);
+                        let n = b.load(MemTy::I32, l(rp), words_at + 4);
+                        b.assign(xp, Expr::Op(l(p)));
+                        b.assign(xn, Expr::Op(l(n)));
+                    }
+                });
+            }
+            b.call_fn(
+                REPORT_REFUSED,
+                vec![wp, wl, kp, kl, l(hp), l(hn), l(xp), l(xn), site, subject],
+                &[],
+            );
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(vec![]);
+        });
+        Ok(())
+    }
+
+    /// An input context function ([`INPUT_CONTEXT_FNS`]): `input.push-context`,
+    /// `pop-context` or `context-active` of the context's key. A refused push is
+    /// reported with its line and ends the run ([`Self::report_unless_ok`]): no mod
+    /// declares the context (`unknown-context`), it is another mod's (`not-owner`) or
+    /// a base context (`wrong-band`). An engine without them (`input_contexts`)
+    /// builds no mod that switches one [tier 1].
+    pub(crate) fn input_context_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        if !self.has_feature("input_contexts") {
+            return Err(
+                "this engine gives client code no input contexts (`input_contexts`): `me.input.enter`, `leave` and `in` aren't built against it"
+                    .into(),
+            );
+        }
+        let member = match name {
+            INPUT_ENTER => "push_context",
+            INPUT_LEAVE => "pop_context",
+            INPUT_ACTIVE => "context_active",
+            other => return Err(format!("`{other}` is no input context function")),
+        };
+        let (iface, func) = self.host_fn("Input", member)?;
+        let (call, sig) = self.import(m, &iface, &func)?;
+        match name {
+            INPUT_ENTER => {
+                let ret = self.types.result_of(&iface, &func)?;
+                let mut b = FnBuilder::new(
+                    name,
+                    vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
+                    vec![],
+                );
+                let (key, len) = (b.param(0), b.param(1));
+                let (site, subject) = (b.param(2), b.param(3));
+                let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                let args = vec![l(key), l(len), l(rp)];
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee: call,
+                    args,
+                    results: vec![],
+                });
+                self.report_unless_ok(
+                    &mut b,
+                    m,
+                    &ret,
+                    rp,
+                    (
+                        "the input context `",
+                        Some((l(key), l(len))),
+                        "` wasn't entered: ",
+                    ),
+                    &[
+                        (
+                            "unknown-context",
+                            "no mod declares it (`data/declarations/contexts.ron`)",
+                        ),
+                        (
+                            "not-owner",
+                            "it is another mod's, and a mod enters only its own",
+                        ),
+                        (
+                            "wrong-band",
+                            "it is a base context, which only the game's data sets",
+                        ),
+                        ("wrong-side", "it was asked on the server"),
+                        (
+                            "outside-system",
+                            "it was asked outside one of the mod's client systems",
+                        ),
+                    ],
+                    (l(site), l(subject)),
+                )?;
+                b.ret(vec![]);
+                Ok(b.finish())
+            }
+            INPUT_LEAVE => {
+                let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32], vec![]);
+                let args = vec![l(b.param(0)), l(b.param(1))];
+                self.checked(&sig, &args, &b)?;
+                b.call(call, args, &[]);
+                b.ret(vec![]);
+                Ok(b.finish())
+            }
+            _ => {
+                let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32], vec![ValTy::I32]);
+                let args = vec![l(b.param(0)), l(b.param(1))];
+                self.checked(&sig, &args, &b)?;
+                let on = b.call(call, args, &[ValTy::I32]);
+                b.ret(vec![l(on[0])]);
+                Ok(b.finish())
+            }
+        }
+    }
+
+    /// [`RUMBLE`]: `input.play-haptic` of a `rumble`, the two motors' strengths held
+    /// to 0..1 and the time to what a `u16` of milliseconds carries (0 to 65.535 s);
+    /// none at or under zero. Its answer (false on every host today: no machine
+    /// rumbles yet) is not read. An engine without it (`rumble`) builds no mod that
+    /// rumbles [tier 1].
+    pub(crate) fn rumble_fn(&self, m: &mut Module) -> Result<Function, String> {
+        if !self.has_feature("rumble") {
+            return Err(
+                "this engine gives client code no rumble (`rumble`): `me.rumble(…)` isn't built against it"
+                    .into(),
+            );
+        }
+        let (iface, func) = self.host_fn("Input", "rumble")?;
+        let (play, sig) = self.import(m, &iface, &func)?;
+        let ty = self.types.param_of(&iface, &func, "effect")?;
+        let flat = self.types.flat(&ty)?;
+        if flat != [ValTy::I32, ValTy::F32, ValTy::F32, ValTy::I32] {
+            return Err(format!(
+                "the engine's haptic effect is {flat:?}, which this compiler does not rumble"
+            ));
+        }
+        let case = self.types.case(&ty, "rumble")? as i32;
+        let mut b = FnBuilder::new(RUMBLE, vec![ValTy::F64; 3], vec![]);
+        let none = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LeS, ValTy::F64, l(b.param(2)), Operand::F64(0)),
+        );
+        b.if_(l(none), |b| b.ret(vec![]));
+        let (low, high, secs) = (b.param(0), b.param(1), b.param(2));
+        let lo = held_f64(&mut b, l(low), 0.0, 1.0);
+        let hi = held_f64(&mut b, l(high), 0.0, 1.0);
+        let ms = b.set(
+            ValTy::F64,
+            Expr::Bin(
+                BinOp::Mul,
+                ValTy::F64,
+                l(secs),
+                Operand::F64(1000f64.to_bits()),
+            ),
+        );
+        let ms = held_f64(&mut b, l(ms), 0.0, 65535.0);
+        let lo32 = b.un(UnOp::F64ToF32, ValTy::F64, l(lo));
+        let hi32 = b.un(UnOp::F64ToF32, ValTy::F64, l(hi));
+        let ms64 = b.un(UnOp::F64ToI64, ValTy::F64, l(ms));
+        let ms32 = b.un(UnOp::Wrap, ValTy::I64, l(ms64));
+        let args = vec![i32c(case), l(lo32), l(hi32), l(ms32)];
+        self.checked(&sig, &args, &b)?;
+        b.call(play, args, &[ValTy::I32]);
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+}
+
+// ---- The camera moved [tier 1] --------------------------------------------------------
+
+/// The camera's modes as the prelude's `CameraMode` has them, in its order, each with
+/// the engine's name for it in `CameraModeWire`, and in `camera-mode` when client code
+/// can ask for it.
+const CAMERA_MODES: [(&str, Option<&str>); 5] = [
+    ("FirstPerson", Some("first-person")),
+    ("Spectator", Some("spectator")),
+    ("TopDown", Some("top-down")),
+    ("ThirdPerson", None),
+    ("ThirdPersonFront", None),
+];
+
+/// The most a blend takes, in milliseconds (the engine's).
+pub const MOST_BLEND_MS: f64 = 10_000.0;
+/// A field of view's least and most, in degrees (the engine's).
+pub const FOV_DEGREES: (f64, f64) = (10.0, 150.0);
+/// The spectator's most fly speed, in blocks a second (the engine's).
+pub const MOST_FLY_SPEED: f64 = 1_000.0;
+
+impl Glue<'_> {
+    /// [`CAMERA_MODE`]: the frame's camera read once, its mode the varint after the
+    /// field of view, the aspect (`f32`) and the viewport's two varints, after checking
+    /// the view's fields and `CameraModeWire`'s cases are the ones this compiler reads
+    /// (the prelude's `CameraMode` is their order). No camera yet: as [`Self::camera_fn`].
+    fn camera_mode_fn(&self, m: &mut Module) -> Result<Function, String> {
+        use patina_host::schema::{Prim, Ty as S};
+        let st = self.client_state(m);
+        let id = self.camera_view()?;
+        let r = &self.bundle.description.resources["camera_view"];
+        let shape = &self
+            .bundle
+            .schemas
+            .payloads
+            .get(&r.payload)
+            .ok_or_else(|| format!("the camera's payload `{}` has no schema", r.payload))?
+            .shape;
+        let S::Ref(t) = shape else {
+            return Err(format!("the camera's payload is {shape:?}, not a record"));
+        };
+        let fields = self.bundle.schemas.fields(t)?;
+        let want = [
+            ("aspect", S::Prim(Prim::F32)),
+            ("viewport_px", S::Array(Box::new(S::Prim(Prim::U32)), 2)),
+            ("mode", S::Ref("CameraModeWire".into())),
+        ];
+        let same = fields.len() >= 7
+            && fields[4..7]
+                .iter()
+                .zip(&want)
+                .all(|(f, (n, ty))| f.name == *n && f.ty == *ty);
+        if !same {
+            let have: Vec<String> = fields
+                .iter()
+                .map(|f| format!("{}: {:?}", f.name, f.ty))
+                .collect();
+            return Err(format!(
+                "the camera is {have:?}, not its field of view followed by the aspect, the viewport and the mode this compiler reads"
+            ));
+        }
+        let modes = self.bundle.schemas.variants("CameraModeWire")?;
+        let named: Vec<(String, u32)> = modes.iter().map(|v| (v.name.clone(), v.index)).collect();
+        let ours: Vec<(String, u32)> = CAMERA_MODES
+            .iter()
+            .enumerate()
+            .map(|(i, (n, _))| (n.to_string(), i as u32))
+            .collect();
+        if named != ours {
+            return Err(format!(
+                "the camera's modes are {named:?}, not the five this compiler names (`CameraMode`)"
+            ));
+        }
+        const READ: &str = "[method]resource-bundle-handle.read-resource";
+        let iface = self.iface("manifold:ecs/resource-bundle");
+        let (read, sig) = self.import(m, &iface, READ)?;
+        let opt = self.types.result_of(&iface, READ)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let area = Self::answer_area(m, self.types.size(&opt).max(4));
+        let mut b = FnBuilder::new(CAMERA_MODE, vec![], vec![ValTy::I32]);
+        let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+        let args = vec![l(bundle), i64c(id as i64), area.clone()];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, area.clone(), 0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(vec![i32c(0)]);
+        });
+        // Past the eye, the two directions, the field of view and the aspect.
+        let cur = b.load(MemTy::I32, area, po);
+        let p = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Add, ValTy::I32, l(cur), i32c(24 + 12 + 12 + 4 + 4)),
+        );
+        let _w = crate::codec::read_varint(&mut b, p);
+        let _h = crate::codec::read_varint(&mut b, p);
+        let mode = crate::codec::read_varint32(&mut b, p);
+        b.ret(vec![l(mode)]);
+        Ok(b.finish())
+    }
+
+    /// The engine's camera function for `member` of `Camera`, after checking this
+    /// engine has `camera_control`: one without builds no mod that moves the camera.
+    #[allow(clippy::type_complexity)]
+    fn camera_control(
+        &self,
+        m: &mut Module,
+        member: &str,
+    ) -> Result<
+        (
+            Callee,
+            patina_wasm::abi::CoreSig,
+            wit_parser::Type,
+            String,
+            String,
+        ),
+        String,
+    > {
+        if !self.has_feature("camera_control") {
+            return Err(
+                "this engine gives client code no way to move the camera (`camera_control`): `camera.set_mode`, `move_to` and `set_fly_speed` aren't built against it"
+                    .into(),
+            );
+        }
+        let (iface, func) = self.host_fn("Camera", member)?;
+        let (call, sig) = self.import(m, &iface, &func)?;
+        let ret = self.types.result_of(&iface, &func)?;
+        Ok((call, sig, ret, iface, func))
+    }
+
+    /// How the camera's refusals are said ([`Self::report_unless_ok`]).
+    const CAMERA_WORDS: [(&'static str, &'static str); 5] = [
+        (
+            "not-controller",
+            "another mod's exclusive input context holds the input, and with it the camera",
+        ),
+        (
+            "first-person",
+            "the camera follows the body in first person: ask for `.spectator` or `.top_down` first",
+        ),
+        ("invalid", "a value out of range"),
+        ("wrong-side", "it was asked on the server"),
+        (
+            "outside-system",
+            "it was asked outside one of the mod's client systems",
+        ),
+    ];
+
+    /// A camera control function ([`CAMERA_CONTROL_FNS`]) [tier 1]:
+    ///
+    /// - [`CAMERA_SET_MODE`]`(mode, site, subject)`: `camera.request-camera-mode` of the
+    ///   `CameraMode`'s case by its name; a third-person case, which the engine can't be
+    ///   asked for, is reported as a refusal of ours.
+    /// - [`CAMERA_MOVE_TO`]`(x, y, z, yaw, pitch, fov?, over, site, subject)`:
+    ///   `request-camera-pose` with the angles in radians as the engine takes them (yaw
+    ///   0 looks along -Z, north, and positive turns left; positive pitch looks up), the
+    ///   field of view held to 10..150 degrees, and the blend's seconds held to 0..10
+    ///   as milliseconds.
+    /// - [`CAMERA_FLY_SPEED`]`(speed, site, subject)`: `set-spectator-speed`, the speed
+    ///   in metres (blocks) a second held to at most 1,000; one not above 0 is the
+    ///   engine's to refuse.
+    ///
+    /// Each refusal is reported with its line and ends the run ([`Self::report_unless_ok`]).
+    pub(crate) fn camera_control_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        let member = match name {
+            CAMERA_SET_MODE => "set_mode",
+            CAMERA_MOVE_TO => "set_pose",
+            CAMERA_FLY_SPEED => "set_fly_speed",
+            other => return Err(format!("`{other}` is no camera control function")),
+        };
+        let (call, sig, ret, iface, func) = self.camera_control(m, member)?;
+        let f32_of = |b: &mut FnBuilder, v: Operand| b.un(UnOp::F64ToF32, ValTy::F64, v);
+        match name {
+            CAMERA_SET_MODE => {
+                let ty = self.types.param_of(&iface, &func, "mode")?;
+                let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32, ValTy::I64], vec![]);
+                let (mode, site, subject) = (b.param(0), b.param(1), b.param(2));
+                // The engine's case for each of ours it can be asked for.
+                let wire = b.set(ValTy::I32, Expr::Op(i32c(-1)));
+                for (i, (_, asked)) in CAMERA_MODES.iter().enumerate() {
+                    if let Some(asked) = asked {
+                        let k = self.types.case(&ty, asked)? as i32;
+                        let is = b.bin32(BinOp::Eq, l(mode), i32c(i as i32));
+                        b.if_(l(is), |b| b.assign(wire, Expr::Op(i32c(k))));
+                    }
+                }
+                let st = self.client_state(m);
+                let (what, what_len) = Self::text(m, "the camera's mode wasn't set: ");
+                let (why, why_len) = Self::text(
+                    m,
+                    "a third-person mode is the player's to choose; code asks for `.first_person`, `.spectator` or `.top_down`",
+                );
+                let ours = b.bin32(BinOp::LtS, l(wire), i32c(0));
+                b.if_(l(ours), |b| {
+                    b.call_fn(
+                        REPORT_REFUSED,
+                        vec![
+                            what,
+                            what_len,
+                            i32c(0),
+                            i32c(0),
+                            why,
+                            why_len,
+                            i32c(0),
+                            i32c(0),
+                            l(site),
+                            l(subject),
+                        ],
+                        &[],
+                    );
+                    b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+                    b.ret(vec![]);
+                });
+                let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                let args = vec![l(wire), l(rp)];
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee: call,
+                    args,
+                    results: vec![],
+                });
+                self.report_unless_ok(
+                    &mut b,
+                    m,
+                    &ret,
+                    rp,
+                    ("the camera's mode wasn't set: ", None, ""),
+                    &Self::CAMERA_WORDS,
+                    (l(site), l(subject)),
+                )?;
+                b.ret(vec![]);
+                Ok(b.finish())
+            }
+            CAMERA_MOVE_TO => {
+                let ty = self.types.param_of(&iface, &func, "pose")?;
+                let flat = self.types.flat(&ty)?;
+                let want = [
+                    ValTy::F64,
+                    ValTy::F64,
+                    ValTy::F64,
+                    ValTy::F32,
+                    ValTy::F32,
+                    ValTy::I32,
+                    ValTy::F32,
+                ];
+                if flat != want {
+                    return Err(format!(
+                        "the engine's camera pose is {flat:?}, which this compiler does not place"
+                    ));
+                }
+                let mut params = vec![ValTy::F64; 5];
+                params.extend([ValTy::I32, ValTy::F64, ValTy::F64, ValTy::I32, ValTy::I64]);
+                let mut b = FnBuilder::new(name, params, vec![]);
+                let p: Vec<patina_ir::Local> = (0..10).map(|k| b.param(k)).collect();
+                let yaw = f32_of(&mut b, l(p[3]));
+                let pitch = f32_of(&mut b, l(p[4]));
+                let (lo, hi) = FOV_DEGREES;
+                // None keeps the player's: the engine reads no value then, and 0 is
+                // passed.
+                let fov = b.set(ValTy::F64, Expr::Op(Operand::F64(0)));
+                let given = held_f64(&mut b, l(p[6]), lo.to_radians(), hi.to_radians());
+                b.if_(l(p[5]), |b| b.assign(fov, Expr::Op(l(given))));
+                let fov = f32_of(&mut b, l(fov));
+                let ms = b.set(
+                    ValTy::F64,
+                    Expr::Bin(
+                        BinOp::Mul,
+                        ValTy::F64,
+                        l(p[7]),
+                        Operand::F64(1000f64.to_bits()),
+                    ),
+                );
+                let ms = held_f64(&mut b, l(ms), 0.0, MOST_BLEND_MS);
+                let ms = b.un(UnOp::F64ToI64, ValTy::F64, l(ms));
+                let ms = b.un(UnOp::Wrap, ValTy::I64, l(ms));
+                let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                let args = vec![
+                    l(p[0]),
+                    l(p[1]),
+                    l(p[2]),
+                    l(yaw),
+                    l(pitch),
+                    l(p[5]),
+                    l(fov),
+                    l(ms),
+                    l(rp),
+                ];
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee: call,
+                    args,
+                    results: vec![],
+                });
+                self.report_unless_ok(
+                    &mut b,
+                    m,
+                    &ret,
+                    rp,
+                    ("the camera wasn't moved: ", None, ""),
+                    &Self::CAMERA_WORDS,
+                    (l(p[8]), l(p[9])),
+                )?;
+                b.ret(vec![]);
+                Ok(b.finish())
+            }
+            _ => {
+                let mut b = FnBuilder::new(name, vec![ValTy::F64, ValTy::I32, ValTy::I64], vec![]);
+                let (given, site, subject) = (b.param(0), b.param(1), b.param(2));
+                let speed = b.set(ValTy::F64, Expr::Op(l(given)));
+                let high = b.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::GtS,
+                        ValTy::F64,
+                        l(speed),
+                        Operand::F64(MOST_FLY_SPEED.to_bits()),
+                    ),
+                );
+                b.if_(l(high), |b| {
+                    b.assign(speed, Expr::Op(Operand::F64(MOST_FLY_SPEED.to_bits())))
+                });
+                let s32 = f32_of(&mut b, l(speed));
+                let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                let args = vec![l(s32), l(rp)];
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee: call,
+                    args,
+                    results: vec![],
+                });
+                self.report_unless_ok(
+                    &mut b,
+                    m,
+                    &ret,
+                    rp,
+                    ("the camera's fly speed wasn't set: ", None, ""),
+                    &Self::CAMERA_WORDS,
+                    (l(site), l(subject)),
+                )?;
+                b.ret(vec![]);
+                Ok(b.finish())
+            }
+        }
+    }
+}
+
+// ---- A ray from client code [tier 1] --------------------------------------------------
+
+/// The longest ray, in blocks (the engine's `MAX_RAY_DISTANCE`).
+pub const MOST_RAY: f64 = 4_096.0;
+
+impl Glue<'_> {
+    /// A ray function ([`RAY_FNS`]), after checking this engine has `client_raycast`:
+    /// one without builds no mod that casts a ray from client code. Each is the
+    /// engine's `world-overlay.raycast` (`Client.trace`), its pickable overlay nodes
+    /// not asked for.
+    ///
+    /// - [`CAMERA_TRACE`]`(dx, dy, dz, within, hits) -> Hit?`: from the camera's eye
+    ///   ([`CAMERA_POSITION`]) along the direction made one long, entities included
+    ///   unless `hits` is `.blocks`; with `.entities` a block hit is none. The hit's
+    ///   point is the eye plus the direction times the distance; its entity the
+    ///   engine's session handle, as both of client code's entity values.
+    /// - [`POINTER_ENTITY`]`(within) -> Entity?`: along the pointer's ray
+    ///   ([`POINTER_ORIGIN`], [`POINTER_DIRECTION`]), entities included: the entity
+    ///   when the nearest hit is one.
+    ///
+    /// `within` is held to 0..4,096 blocks, as the engine holds it. No camera or
+    /// pointer yet: the run is marked faulted and gives none, and the calling client
+    /// code returns, as for [`Self::camera_fn`]. The engine's answer is a postcard
+    /// `RayHit`, its variants and fields checked here against the bundle's.
+    pub(crate) fn ray_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        use patina_host::schema::{Payload, Prim, Ty as S};
+        if !self.has_feature("client_raycast") {
+            return Err(
+                "this engine gives client code no ray (`client_raycast`): `camera.trace` and `pointer.entity` aren't built against it"
+                    .into(),
+            );
+        }
+        // The variants this compiler reads, in the engine's order.
+        let p = S::Prim;
+        let arr = |t: Prim| S::Array(Box::new(S::Prim(t)), 3);
+        let want: [(&str, Vec<(&str, S)>); 3] = [
+            (
+                "Block",
+                vec![
+                    ("pos", arr(Prim::I32)),
+                    ("normal", arr(Prim::I8)),
+                    ("value", p(Prim::U32)),
+                    ("distance", p(Prim::F32)),
+                ],
+            ),
+            (
+                "Overlay",
+                vec![
+                    ("node", p(Prim::U32)),
+                    ("normal", arr(Prim::F32)),
+                    ("distance", p(Prim::F32)),
+                ],
+            ),
+            (
+                "Entity",
+                vec![
+                    ("entity", p(Prim::U64)),
+                    ("id", p(Prim::U64)),
+                    ("distance", p(Prim::F32)),
+                ],
+            ),
+        ];
+        let have = self.bundle.schemas.variants("RayHit")?;
+        let same = have.len() == want.len()
+            && have.iter().zip(&want).enumerate().all(|(i, (v, (n, fs)))| {
+                v.index as usize == i
+                    && v.name == *n
+                    && matches!(&v.payload, Payload::Struct(f)
+                        if f.len() == fs.len()
+                            && f.iter().zip(fs).all(|(a, (n, t))| a.name == *n && a.ty == *t))
+            });
+        if !same {
+            return Err(format!(
+                "the engine's ray hit is {have:?}, not the block, overlay and entity this compiler reads"
+            ));
+        }
+        let (iface, func) = self.host_fn("Client", "trace")?;
+        let (cast, sig) = self.import(m, &iface, &func)?;
+        let options = self.types.param_of(&iface, &func, "options")?;
+        if self.types.flat(&options)? != [ValTy::I32, ValTy::I32] {
+            return Err(format!(
+                "the engine's ray options are {options:?}, not the two flags this compiler sets"
+            ));
+        }
+        let opt = self.types.result_of(&iface, &func)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let st = self.client_state(m);
+        let camera = name == CAMERA_TRACE;
+        let (params, results) = if camera {
+            let mut r = vec![ValTy::I32];
+            r.extend([ValTy::F64; 4]);
+            r.extend([ValTy::I32, ValTy::I64, ValTy::I64]);
+            (
+                vec![ValTy::F64, ValTy::F64, ValTy::F64, ValTy::F64, ValTy::I32],
+                r,
+            )
+        } else {
+            (vec![ValTy::F64], vec![ValTy::I32, ValTy::I64, ValTy::I64])
+        };
+        let none: Vec<Operand> = results
+            .iter()
+            .map(|t| match t {
+                ValTy::F64 => Operand::F64(0),
+                ValTy::I64 => i64c(0),
+                _ => i32c(0),
+            })
+            .collect();
+        let mut b = FnBuilder::new(name, params, results);
+        let faulted = |b: &mut FnBuilder| {
+            let f = b.set(ValTy::I32, Expr::Op(Operand::Global(st.faulted)));
+            b.if_(l(f), |b| b.ret(none.clone()));
+        };
+        // Where the ray starts and the way it goes.
+        let (origin, dir, within, hits) = if camera {
+            let o = b.call_fn(CAMERA_POSITION, vec![], &[ValTy::F64; 3]);
+            faulted(&mut b);
+            let d: Vec<patina_ir::Local> = (0..3).map(|k| b.param(k)).collect();
+            (o, d, b.param(3), Some(b.param(4)))
+        } else {
+            let o = b.call_fn(POINTER_ORIGIN, vec![], &[ValTy::F64; 3]);
+            faulted(&mut b);
+            let d = b.call_fn(POINTER_DIRECTION, vec![], &[ValTy::F64; 3]);
+            faulted(&mut b);
+            (o, d, b.param(0), None)
+        };
+        // One long: the engine makes it so, and the point is found along it.
+        let sq = b.set(ValTy::F64, Expr::Op(Operand::F64(0)));
+        for d in &dir {
+            let s = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(*d), l(*d)));
+            b.assign(sq, Expr::Bin(BinOp::Add, ValTy::F64, l(sq), l(s)));
+        }
+        let len = b.un(UnOp::FSqrt, ValTy::F64, l(sq));
+        // Not above 0 (zero, or not a number): no ray.
+        let long = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GtS, ValTy::F64, l(len), Operand::F64(0)),
+        );
+        let short = b.un(UnOp::Eqz, ValTy::I32, l(long));
+        b.if_(l(short), |b| b.ret(none.clone()));
+        let unit: Vec<patina_ir::Local> = dir
+            .iter()
+            .map(|d| {
+                b.set(
+                    ValTy::F64,
+                    Expr::Bin(BinOp::DivS, ValTy::F64, l(*d), l(len)),
+                )
+            })
+            .collect();
+        let max = held_f64(&mut b, l(within), 0.0, MOST_RAY);
+        let max = b.un(UnOp::F64ToF32, ValTy::F64, l(max));
+        // Entities, unless only blocks are asked for (`Hits.blocks` is 0).
+        let entities = match hits {
+            Some(h) => b.bin32(BinOp::Ne, l(h), i32c(0)),
+            None => b.set(ValTy::I32, Expr::Op(i32c(1))),
+        };
+        let rp = Self::alloc(&mut b, self.types.size(&opt).max(16), 8);
+        let mut args: Vec<Operand> = origin.iter().map(|o| l(*o)).collect();
+        for u in &unit {
+            let x = b.un(UnOp::F64ToF32, ValTy::F64, l(*u));
+            args.push(l(x));
+        }
+        args.extend([l(max), i32c(0), l(entities), l(rp)]);
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: cast,
+            args,
+            results: vec![],
+        });
+        let some = b.load(MemTy::U8, l(rp), 0);
+        let absent = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(absent), |b| b.ret(none.clone()));
+        let at = b.load(MemTy::I32, l(rp), po);
+        let cur = b.set(ValTy::I32, Expr::Op(l(at)));
+        let case = crate::codec::read_varint32(&mut b, cur);
+        let dist = b.set(ValTy::F64, Expr::Op(Operand::F64(0)));
+        let hit = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let f32_at = |b: &mut FnBuilder, cur: patina_ir::Local| {
+            let bits = b.load(MemTy::I32, l(cur), 0);
+            b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits))
+        };
+        // A block: its place's three zigzag varints, its face's three bytes, its value.
+        let is_block = b.bin32(BinOp::Eq, l(case), i32c(0));
+        b.if_(l(is_block), |b| {
+            for _ in 0..3 {
+                crate::codec::read_varint(b, cur);
+            }
+            b.assign(cur, Expr::Bin(BinOp::Add, ValTy::I32, l(cur), i32c(3)));
+            crate::codec::read_varint(b, cur);
+            let d = f32_at(b, cur);
+            b.assign(dist, Expr::Op(l(d)));
+        });
+        // An entity: its session handle, its durable id (unread), its distance.
+        let is_entity = b.bin32(BinOp::Eq, l(case), i32c(2));
+        b.if_(l(is_entity), |b| {
+            let h = crate::codec::read_varint(b, cur);
+            b.assign(hit, Expr::Op(l(h)));
+            crate::codec::read_varint(b, cur);
+            let d = f32_at(b, cur);
+            b.assign(dist, Expr::Op(l(d)));
+        });
+        if !camera {
+            let other = b.un(UnOp::Eqz, ValTy::I32, l(is_entity));
+            b.if_(l(other), |b| b.ret(none.clone()));
+            b.ret(vec![i32c(1), l(hit), l(hit)]);
+            return Ok(b.finish());
+        }
+        // No overlay is asked for: one is no hit. Nor, with `.entities`, a block.
+        let either = b.bin32(BinOp::Or, l(is_block), l(is_entity));
+        let neither = b.un(UnOp::Eqz, ValTy::I32, l(either));
+        b.if_(l(neither), |b| b.ret(none.clone()));
+        let only = b.bin32(BinOp::Eq, l(hits.expect("the camera's")), i32c(1));
+        let hidden = b.bin32(BinOp::And, l(only), l(is_block));
+        b.if_(l(hidden), |b| b.ret(none.clone()));
+        let mut out = vec![i32c(1)];
+        for (o, u) in origin.iter().zip(&unit) {
+            let far = b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Mul, ValTy::F64, l(*u), l(dist)),
+            );
+            let x = b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(*o), l(far)));
+            out.push(l(x));
+        }
+        out.extend([l(dist), l(is_entity), l(hit), l(hit)]);
+        b.ret(out);
+        Ok(b.finish())
+    }
+}
+
+// ---- What the player would use [tier 1] ------------------------------------------------
+
+/// `me.would_use`: `input.use-target`, `() -> (some, prompt, its length, action, its
+/// length, needs a hold, a hold under way, its progress)`, a `Use?` [tier 1].
+pub const WOULD_USE: &str = "patina.client.would_use";
+
+impl Glue<'_> {
+    /// [`WOULD_USE`]: `input.use-target`, its answer read from the call's area: the
+    /// prompt and the action as the engine's texts, whether a hold is needed (its
+    /// ticks above 0), and a hold's progress when one is under way. None with nothing
+    /// to use. An engine without it (`use_target`) builds no mod that reads it
+    /// [tier 1].
+    pub(crate) fn would_use_fn(&self, m: &mut Module) -> Result<Function, String> {
+        if !self.has_feature("use_target") {
+            return Err(
+                "this engine tells client code nothing of what the player would use (`use_target`): `me.would_use` isn't built against it"
+                    .into(),
+            );
+        }
+        let (iface, func) = self.host_fn("Input", "use_target")?;
+        let (call, sig) = self.import(m, &iface, &func)?;
+        let opt = self.types.result_of(&iface, &func)?;
+        let (po, view) = self.types.option_payload(&opt)?;
+        let field = |name: &str| -> Result<(u32, wit_parser::Type), String> {
+            let (at, ty) = self.types.field(&view, name)?;
+            Ok((po + at, ty))
+        };
+        let (prompt, pt) = field("prompt")?;
+        let (action, at) = field("action")?;
+        let (ticks, tt) = field("hold-ticks")?;
+        let (hold, ht) = field("hold")?;
+        let (hold_at, _) = self.types.option_payload(&ht)?;
+        if !self.types.is_string(&pt)
+            || !self.types.is_string(&at)
+            || self.types.flat(&tt)? != [ValTy::I32]
+            || self.types.flat(&ht)? != [ValTy::I32, ValTy::F32]
+        {
+            return Err(format!(
+                "the engine's use view is {view:?}, not the prompt, action, hold ticks and hold this compiler reads"
+            ));
+        }
+        // Whether, the prompt, the action, whether a hold is needed, whether one is
+        // under way, and its progress.
+        let mut results = vec![ValTy::I32; 7];
+        results.push(ValTy::F64);
+        let mut b = FnBuilder::new(WOULD_USE, vec![], results);
+        let rp = Self::alloc(&mut b, self.types.size(&opt).max(8), 8);
+        let args = vec![l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        let some = b.load(MemTy::U8, l(rp), 0);
+        let absent = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(absent), |b| {
+            let mut none = vec![i32c(0); 7];
+            none.push(Operand::F64(0));
+            b.ret(none);
+        });
+        let pp = b.load(MemTy::I32, l(rp), prompt);
+        let pn = b.load(MemTy::I32, l(rp), prompt + 4);
+        let ap = b.load(MemTy::I32, l(rp), action);
+        let an = b.load(MemTy::I32, l(rp), action + 4);
+        // `hold-ticks`, a `u16`: the low two bytes of the four read.
+        let t = b.load(MemTy::I32, l(rp), ticks);
+        let t = b.bin32(BinOp::And, l(t), i32c(0xffff));
+        let needs = b.bin32(BinOp::Ne, l(t), i32c(0));
+        let going = b.load(MemTy::U8, l(rp), hold);
+        let bits = b.load(MemTy::I32, l(rp), hold + hold_at);
+        let progress = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
+        b.ret(vec![
+            i32c(1),
+            l(pp),
+            l(pn),
+            l(ap),
+            l(an),
+            l(needs),
+            l(going),
+            l(progress),
+        ]);
+        Ok(b.finish())
+    }
+}
+
+// ---- The player's device [tier 1] ------------------------------------------------------
+
+/// `me.device`: `manifold:input_device_view`'s `prompt_device`, a `Device` [tier 1].
+pub const DEVICE: &str = "patina.client.device";
+/// `me.gamepad`: its `family`, a `Gamepad?` (-1 while no pad is connected).
+pub const GAMEPAD: &str = "patina.client.gamepad";
+/// The device's members: each ends the run, as `camera`'s do, before the view's first
+/// refresh.
+pub const DEVICE_FNS: [&str; 2] = [DEVICE, GAMEPAD];
+/// The frame system's look at the device for `on device_changed(to:)`, once a frame:
+/// `() -> (changed, device)`. Not changed on the first frame it is seen, nor while
+/// there is no view.
+pub const DEVICE_CHANGED: &str = "patina.client.device_changed";
+/// The event a client component hears it by.
+pub const DEVICE_CHANGED_EVENT: &str = "device_changed";
+/// The prelude's `Device` cases (keyboard and mouse, gamepad, touch) and `Gamepad`
+/// cases (the engine's `GamepadFamily`, in its order, `other` its `Generic`): a
+/// number past them, from a newer engine, reads as the first `Device` and as
+/// `Gamepad.other`.
+const DEVICES: i32 = 3;
+const GAMEPADS: i32 = 9;
+
+impl Glue<'_> {
+    /// `manifold:input_device_view`'s type id, after checking `InputDeviceView` starts
+    /// with what this compiler reads at fixed offsets: `prompt_device` and `ui_mode`
+    /// (a byte each), then `family` (`Option<u8>`: a byte that says whether, then the
+    /// family) [tier 1].
+    pub(crate) fn input_device_view(&self) -> Result<u64, String> {
+        use patina_host::schema::{Prim, Ty as S};
+        let r = self.bundle.description.resources.get("input_device").ok_or(
+            "this engine tells client code no device (`resources.input_device`): `me.device`, `me.gamepad` and `on device_changed` aren't built against it",
+        )?;
+        let shape = &self
+            .bundle
+            .schemas
+            .payloads
+            .get(&r.payload)
+            .ok_or_else(|| format!("the device's payload `{}` has no schema", r.payload))?
+            .shape;
+        let S::Ref(t) = shape else {
+            return Err(format!("the device's payload is {shape:?}, not a record"));
+        };
+        let fields = self.bundle.schemas.fields(t)?;
+        let want = [
+            ("prompt_device", S::Prim(Prim::U8)),
+            ("ui_mode", S::Prim(Prim::U8)),
+            ("family", S::Option(Box::new(S::Prim(Prim::U8)))),
+        ];
+        let same = fields.len() >= want.len()
+            && fields
+                .iter()
+                .zip(&want)
+                .all(|(f, (n, ty))| f.name == *n && f.ty == *ty);
+        if !same {
+            let have: Vec<String> = fields
+                .iter()
+                .map(|f| format!("{}: {:?}", f.name, f.ty))
+                .collect();
+            return Err(format!(
+                "the device view is {have:?}, not the prompt device, the menu mode and the pad's family this compiler reads"
+            ));
+        }
+        Ok(r.type_id)
+    }
+
+    /// The frame's device view read: whether there is one, and where its bytes are.
+    fn read_device(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+    ) -> Result<(patina_ir::Local, patina_ir::Local), String> {
+        let id = self.input_device_view()?;
+        const READ: &str = "[method]resource-bundle-handle.read-resource";
+        let iface = self.iface("manifold:ecs/resource-bundle");
+        let (read, sig) = self.import(m, &iface, READ)?;
+        let opt = self.types.result_of(&iface, READ)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let area = Self::answer_area(m, self.types.size(&opt).max(4));
+        let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+        let args = vec![l(bundle), i64c(id as i64), area.clone()];
+        self.checked(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, area.clone(), 0);
+        let cur = b.load(MemTy::I32, area, po);
+        Ok((has, cur))
+    }
+
+    /// The `Device` at `cur`: its first byte, the first case when past the cases.
+    fn device_at(b: &mut FnBuilder, cur: patina_ir::Local) -> patina_ir::Local {
+        let d = b.load(MemTy::U8, l(cur), 0);
+        let past = b.bin32(BinOp::GeU, l(d), i32c(DEVICES));
+        b.if_(l(past), |b| b.assign(d, Expr::Op(i32c(0))));
+        d
+    }
+
+    /// A device function ([`DEVICE_FNS`]): the frame's device view read once. No view
+    /// yet (before the first frame's refresh): the run is marked faulted and gives
+    /// the first case or none, and the calling client code returns, as `camera`'s
+    /// members do [tier 1].
+    pub(crate) fn device_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let mut b = FnBuilder::new(name, vec![], vec![ValTy::I32]);
+        let (has, cur) = self.read_device(&mut b, m)?;
+        let gamepad = name == GAMEPAD;
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(vec![i32c(if gamepad { -1 } else { 0 })]);
+        });
+        if !gamepad {
+            let d = Self::device_at(&mut b, cur);
+            b.ret(vec![l(d)]);
+            return Ok(b.finish());
+        }
+        // `family`: none, or the pad's family after the byte that says so.
+        let some = b.load(MemTy::U8, l(cur), 2);
+        let absent = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(absent), |b| b.ret(vec![i32c(-1)]));
+        let f = b.load(MemTy::U8, l(cur), 3);
+        let past = b.bin32(BinOp::GeU, l(f), i32c(GAMEPADS));
+        b.if_(l(past), |b| b.assign(f, Expr::Op(i32c(GAMEPADS - 1))));
+        b.ret(vec![l(f)]);
+        Ok(b.finish())
+    }
+
+    /// [`DEVICE_CHANGED`]: the device this frame against the one the frame before
+    /// (a global of its own, -1 before the first look): changed only when both were
+    /// seen and differ. No view: unchanged, and nothing kept [tier 1].
+    pub(crate) fn device_changed_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let last = *self
+            .device_seen
+            .borrow_mut()
+            .get_or_insert_with(|| m.global(-1));
+        let mut b = FnBuilder::new(DEVICE_CHANGED, vec![], vec![ValTy::I32, ValTy::I32]);
+        let (has, cur) = self.read_device(&mut b, m)?;
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| b.ret(vec![i32c(0), i32c(0)]));
+        let d = Self::device_at(&mut b, cur);
+        let was = b.set(ValTy::I32, Expr::Op(Operand::Global(last)));
+        b.emit(Inst::SetGlobal(last, l(d)));
+        let differs = b.bin32(BinOp::Ne, l(was), l(d));
+        let seen = b.bin32(BinOp::GeS, l(was), i32c(0));
+        let changed = b.bin32(BinOp::And, l(differs), l(seen));
+        b.ret(vec![l(changed), l(d)]);
+        Ok(b.finish())
+    }
 }

@@ -88,6 +88,15 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
             return;
         }
     }
+    // Input contexts are declared by id (`data/declarations/contexts.ron`), each a
+    // set of the game's actions with a cursor: client code switches one,
+    // `me.input.enter(@game:placing)` [tier 1; owner, 2026-11-24].
+    if path == "data/declarations/contexts.ron" {
+        for t in ron::field_strings(&toks, "id") {
+            assets.add("input_context", t.text().unwrap_or_default());
+        }
+        return;
+    }
     // Input actions are declared by key (`data/declarations/actions.ron`): a script
     // names one `@game:cast` [P1].
     if path.starts_with("data/declarations/") && toks.iter().any(|t| t.ident("scope")) {

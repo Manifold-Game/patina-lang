@@ -122,11 +122,20 @@ pub struct Names {
     /// The frames of the components client code needs, by component: client code
     /// reads their synced vars in the run's frame table [P6; rung 14].
     pub need_layouts: BTreeMap<u16, crate::frame::FrameLayout>,
+    /// Of those components' vars, the ones only the entity's owner's machine has
+    /// (`sync(owner)`), by component and var: a read asks first whether this
+    /// machine has them ([`crate::OWNERS_PART`]).
+    pub need_owners: std::collections::BTreeSet<(u16, usize)>,
     /// Client code's drawing bindings, each with the arguments that are a shape's
     /// ends (places it may anchor at a socket), and the binding of a model's
     /// socket [P6; rung 14].
     pub draw_points: Vec<(patina_host::BindingId, Vec<usize>)>,
     pub socket: Option<patina_host::BindingId>,
+    /// Client code's calls whose refusal by the engine ends the run with the
+    /// engine's reason in the script log, as a fault does: each is handed, after its
+    /// arguments, its site and the run's entity, for the problem's line and subject
+    /// ([`reports_refusal`]) [tier 1].
+    pub sited: Vec<patina_host::BindingId>,
     /// A handle's `drag` and the place of its `sets:` among its arguments: the
     /// setting it ties is passed as its index, not its value [E5; rung 18].
     pub drag: Option<(patina_host::BindingId, usize)>,
@@ -305,6 +314,11 @@ impl Names {
                 .all_members()
                 .find(|m| m.target.as_deref() == Some("guest:socket"))
                 .map(|m| m.id),
+            sited: prelude
+                .all_members()
+                .filter(|m| m.target.as_deref().is_some_and(reports_refusal))
+                .map(|m| m.id)
+                .collect(),
             drag: prelude
                 .all_members()
                 .find(|m| m.target.as_deref() == Some(patina_sema::editor::DRAG))
@@ -332,6 +346,20 @@ impl Names {
                 .filter_map(|n| {
                     let i = components.iter().position(|x| x.name == n.component)?;
                     Some((i as u16, crate::frame::layout(&components[i])))
+                })
+                .collect(),
+            need_owners: components
+                .iter()
+                .filter(|c| c.client.is_some())
+                .flat_map(|c| &c.needs)
+                .filter_map(|n| components.iter().position(|x| x.name == n.component))
+                .flat_map(|i| {
+                    components[i]
+                        .vars
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, v)| v.audience == patina_sema::Audience::Owner)
+                        .map(move |(k, _)| (i as u16, k))
                 })
                 .collect(),
         }
@@ -1028,6 +1056,19 @@ struct Res {
 
 const CTX: Local = Local(0);
 const SELF_HANDLE: Local = Local(1);
+/// Whether a client call's refusal by the engine is reported with its line, so it
+/// is handed its site and the run's entity ([`Names::sited`]): switching an input
+/// context and moving the camera [tier 1].
+pub fn reports_refusal(target: &str) -> bool {
+    matches!(
+        target,
+        "guest:client.input.enter"
+            | "guest:camera.set_mode"
+            | "guest:camera.move_to"
+            | "guest:camera.set_fly_speed"
+    )
+}
+
 const SELF_ID: Local = Local(2);
 
 impl Lw<'_> {
@@ -5275,7 +5316,9 @@ impl Lw<'_> {
 
     /// A needed component's synced var, read by client code [P6; rung 14]: from that
     /// component's frame in the run's table, which the run decodes from the part the
-    /// entity carries, as a call to the needed component's function finds it.
+    /// entity carries, as a call to the needed component's function finds it. A
+    /// `sync(owner)` var is on its owner's machine only: the backend is asked first,
+    /// and ends the run on a machine without it ([`crate::OWNERS_PART`]).
     fn expr_need_var(&mut self, e: &TE) -> Vec<Operand> {
         let TK::NeedVar { component, var } = &e.kind else {
             unreachable!("`expr_need_var` lowers its own kind")
@@ -5284,6 +5327,13 @@ impl Lw<'_> {
             self.emit(Inst::Trap);
             return flat(e.ty).into_iter().map(zero_of).collect();
         };
+        if self.names.need_owners.contains(&(*component, *var)) {
+            self.emit(Inst::Call {
+                callee: Callee::Func(format!("{}{component}", crate::OWNERS_PART)),
+                args: vec![Operand::Local(CTX)],
+                results: vec![],
+            });
+        }
         let frame = self.temp(ValTy::I32);
         self.emit(Inst::Set(
             frame,
@@ -6161,6 +6211,13 @@ impl Lw<'_> {
                 continue;
             }
             flat_args.extend(self.expr(a));
+        }
+        // A client call the engine may refuse says so with its line [tier 1].
+        if self.names.sited.contains(binding) {
+            let pos = self.pos(e.range);
+            self.sites.push(pos);
+            flat_args.push(Operand::I32(self.sites.len() as i32 - 1));
+            flat_args.push(Operand::Local(SELF_ID));
         }
         // A host function that can fail gives its status first [A1].
         let results: Vec<Local> = flat_result(e.ty, fails)
@@ -7280,6 +7337,14 @@ impl Lw<'_> {
         if matches!(op, TB::And | TB::Or) {
             return self.binary_logic(op, a, b);
         }
+        if matches!(op, TB::Eq | TB::Ne) {
+            if let Some(out) = self.binary_none(op, a, b) {
+                return out;
+            }
+            if let Some(out) = self.binary_none(op, b, a) {
+                return out;
+            }
+        }
         // Both operands, left then right. A chain of operators nests one level a
         // term, so this frame keeps only the two values; what is done with them
         // nests no further and has frames of its own (call K).
@@ -7307,6 +7372,29 @@ impl Lw<'_> {
         } else {
             self.binary_values(op, a.ty, b.ty, av, bv, at)
         }
+    }
+
+    /// `x == none` (`none` written as `none` here) of an `x: T?` whose `T` has no
+    /// `==` of its own: whether `x` is there, as `if let` asks it, and `!=` the other
+    /// way. The `none` is a constant and isn't worked out. An `Entity?` or an
+    /// asset's `T?` (which `==` compared before any other optional could be) keeps
+    /// the comparison it had, so mods already built compile to the same bytes.
+    fn binary_none(&mut self, op: TB, none: &TE, x: &TE) -> Option<Vec<Operand>> {
+        let Ty::Opt(inner) = x.ty else {
+            return None;
+        };
+        let compared =
+            matches!(*inner, Ty::Entity) || matches!(*inner, Ty::Host(h) if h.repr == Repr::Asset);
+        if !matches!(none.kind, TK::None) || compared {
+            return None;
+        }
+        let v = self.expr(x);
+        let there = self.is_some(x.ty, &v);
+        Some(if op == TB::Ne {
+            vec![there]
+        } else {
+            vec![self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, there))]
+        })
     }
 
     /// A block's place and an offset, axis by axis [B6]. Coordinates are well

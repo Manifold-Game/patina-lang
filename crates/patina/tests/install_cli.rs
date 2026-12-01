@@ -15,7 +15,7 @@ fn engine() -> Option<PathBuf> {
     let e = std::env::var_os("PATINA_MANIFOLD_ENGINE")
         .map(PathBuf::from)
         .unwrap_or_else(|| root().join("engine"));
-    if e.join("crates/manifold-wasm-abi/wit/host.json").is_file() {
+    if e.join("crates/manifold-wit/wit/host.json").is_file() {
         return Some(e);
     }
     assert!(
@@ -52,8 +52,8 @@ fn install(name: &str, engine: &Path) -> PathBuf {
     std::fs::copy(env!("CARGO_BIN_EXE_patina"), at.join("bin").join(exe)).unwrap();
     let sdk = at.join("sdk/0.2");
     copy_dir(
-        &engine.join("crates/manifold-wasm-abi/wit"),
-        &sdk.join("crates/manifold-wasm-abi/wit"),
+        &engine.join("crates/manifold-wit/wit"),
+        &sdk.join("crates/manifold-wit/wit"),
     );
     std::fs::create_dir_all(sdk.join("crates/manifold-contract")).unwrap();
     std::fs::copy(

@@ -7401,6 +7401,16 @@ impl Cx<'_> {
             return None;
         }
         let (fi, f) = self.component.func(&held.name())?;
+        // The held function leaves out a host function's last parameters that
+        // default to `none` when no call it was made for gives them
+        // ([`crate::items::held_calls`]): a call that gives one is made as it stands.
+        let kept = f.params.len() - 1;
+        if args
+            .get(kept..)
+            .is_some_and(|rest| rest.iter().any(|a| a.kind != ExprKind::None))
+        {
+            return None;
+        }
         let pending = self.cx.prelude.member(Ty::Entity, "pending")?;
         let range = e.range;
         let entity = Expr {
@@ -7409,7 +7419,7 @@ impl Cx<'_> {
             range,
         };
         let mut handed = vec![entity.clone()];
-        handed.extend(args.iter().cloned());
+        handed.extend(args.iter().take(kept).cloned());
         Some(Stmt::If {
             cond: Expr {
                 kind: ExprKind::HostCall {
@@ -10289,15 +10299,16 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Lookup {
         let comp = &self.cx.components[ci as usize];
-        // Client code reads the synced vars of what it needs [P6]: the ones every
-        // machine that sees the entity has. A var only the server has, or only its
-        // owner's machine, is refused (rung 14).
+        // Client code reads the synced vars of what it needs [P6]: a `sync` var, which
+        // every machine that sees the entity has, and a `sync(owner)` one, which only
+        // its owner's machine has: read anywhere else, it ends that entity's run (the
+        // owner's rule, 2026-11-24). A var only the server has is refused (rung 14).
         if call.is_none()
             && self.component.client.is_some()
             && let Some((var, v)) = comp.var(&n.text)
         {
             match v.audience {
-                crate::items::Audience::Public => {
+                crate::items::Audience::Public | crate::items::Audience::Owner => {
                     return Lookup::Done(Box::new(Expr {
                         kind: ExprKind::NeedVar { component: ci, var },
                         ty: v.ty,
@@ -10315,21 +10326,6 @@ impl Cx<'_> {
                             "client code reads what every machine that sees the entity has: make it `sync var {}` in `{}`",
                             n.text, comp.name
                         ))
-                    }));
-                }
-                _ => {
-                    self.report(diag(|| {
-                        Diagnostic::error(
-                            "P0855",
-                            n.range,
-                            format!(
-                                "`{}` reaches only some machines: client code can't read it yet",
-                                n.text
-                            ),
-                        )
-                        .help(
-                            "client code reads `sync` vars, which every machine that sees the entity has; reading one only its owner has waits for `me`",
-                        )
                     }));
                 }
             }
@@ -11083,14 +11079,8 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        // The greater or the lesser of two numbers.
-        if matches!(t.text.as_str(), "max" | "min") {
-            return self.min_max(t, args, range);
-        }
-        // `random(in: 2..4)`: a whole number in a range, drawn from the world's seed
-        // [T4].
-        if t.text == "random" {
-            return self.random_call(t, args, range);
+        if let Some(e) = self.free_call(t, args, range, how) {
+            return e;
         }
         // Not the component's own function: a function of its entity
         // (`play_sound(…)` plays from the entity) [decisions: calls default
@@ -11102,6 +11092,32 @@ impl Cx<'_> {
                 range: t.range,
             });
             return self.member(receiver, t, Some(args), range, how);
+        }
+        self.no_function(t);
+        self.args_alone(Some(args));
+        error_expr(range)
+    }
+
+    /// A call of one of the prelude's free functions by its bare name (`min`,
+    /// `max`, `random`, `now`, `random_offset`, and the refused `after`), in any
+    /// function: a component's, a struct's or an `extend`'s. `None` for any other
+    /// name. None of these is a function of an entity (the prelude has none so
+    /// named), so a component's entity functions can't hide them.
+    fn free_call(
+        &mut self,
+        t: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Option<Expr> {
+        // The greater or the lesser of two numbers.
+        if matches!(t.text.as_str(), "max" | "min") {
+            return Some(self.min_max(t, args, range));
+        }
+        // `random(in: 2..4)`: a whole number in a range, drawn from the world's seed
+        // [T4].
+        if t.text == "random" {
+            return Some(self.random_call(t, args, range));
         }
         // `now()`: the real-world time, the world's own [A8]. `random_offset(within:
         // 2)`: a step to a block near, the world's too [B6].
@@ -11128,14 +11144,12 @@ impl Cx<'_> {
                 ty: w.result,
                 range: t.range,
             });
-            return self.member(receiver, t, Some(args), range, how);
+            return Some(self.member(receiver, t, Some(args), range, how));
         }
         if t.text == "after" {
-            return self.after_call(t, args, range);
+            return Some(self.after_call(t, args, range));
         }
-        self.no_function(t);
-        self.args_alone(Some(args));
-        error_expr(range)
+        None
     }
 
     /// `after(7s, then: say_three)`: a call scheduled for later, the option M2
@@ -11224,6 +11238,13 @@ impl Cx<'_> {
                 range,
                 how,
             );
+        }
+        // Not the holder's, nor a function of its type: one of the prelude's free
+        // functions (`min(a, b)` in `extend Vec3`).
+        if self.cx.prelude.member(me_ty, &t.text).is_none()
+            && let Some(e) = self.free_call(t, args, range, how)
+        {
+            return e;
         }
         self.member(receiver, t, Some(args), range, how)
     }
@@ -13321,7 +13342,9 @@ impl Cx<'_> {
             )
     }
 
-    /// `a == b`, `a != b`.
+    /// `a == b`, `a != b`. A value that may be `none` compared with `none` asks only
+    /// whether it is there, so the type inside needs no `==` of its own
+    /// (`road == none` of a `Path?`).
     fn equality(
         &mut self,
         op: BinOp,
@@ -13351,7 +13374,10 @@ impl Cx<'_> {
                 )
                 .label(op_range, "the comparison")
             }));
-        } else if !self.equatable(a.ty) || !self.equatable(b.ty) {
+        } else if !(is_none_check(&a, &b)
+            || is_none_check(&b, &a)
+            || (self.equatable(a.ty) && self.equatable(b.ty)))
+        {
             let odd = if self.equatable(a.ty) { b.ty } else { a.ty };
             let what = odd.name(&self.cx);
             self.report(diag(|| {
@@ -15394,3 +15420,9 @@ fn label_key(checked: &mut [Expr]) {
 /// Freezable = x`): the entity's local, its type, the hidden local holding the thing on
 /// it that offers the trait, and the trait [X3; trait-remainders].
 type TraitBound = (LocalId, Ty, LocalId, u16);
+
+/// `x == none`'s two sides, `none` written first here: whether a value that may be
+/// `none` is there.
+fn is_none_check(none: &Expr, x: &Expr) -> bool {
+    matches!(none.kind, ExprKind::None) && matches!(x.ty, Ty::Opt(_))
+}

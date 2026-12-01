@@ -483,12 +483,19 @@ host event player_changed_world(player: Player, from: WorldSpace, to: WorldSpace
 
 // The base library's PathFollower, standing in over the engine's own follower
 // (`manifold-nav:path-follower`): an entity that walks a placed path, moved by the
-// engine. Its speed is its prefab's.
+// engine. Its speed is its prefab's until `follow` gives it one.
 host type PathFollower: entity
 host let Entity.PathFollower: PathFollower = "guest:path.follower"
 
-// Walk the path, from where the entity stands on it, when the run succeeds.
-host fn PathFollower.follow(path: Path) = "guest:path.follow"
+// Walk the path when the run succeeds, from the point of the path nearest where the
+// entity stands (measured across the ground): one spawned part-way along starts
+// there, on a later tick than its spawn. At `speed` when given, which it keeps until
+// another is given (held by the engine to its body's sprint speed, and to a twentieth
+// of its walking speed at least); a speed that isn't above 0 changes nothing. Asked
+// again of the same path while it walks, or after `pause`, it goes on from where it
+// is: to slow it part-way, follow again with a new speed. Asked again once it has
+// arrived, it starts from the end, where it stands, and arrives again at once.
+host fn PathFollower.follow(path: Path, speed: speed? = none) = "guest:path.follow"
 
 // How far along its path it is, from 0 to 1; 0 when it has none.
 host let PathFollower.progress: float = "guest:path.progress"
@@ -889,7 +896,8 @@ host fn Entity.apply_effect(effect: Effect, for: time? = none, by: Entity? = non
 
 // ---- The camera [P6; reach-1] -------------------------------------------------------
 // This machine's camera this frame (`manifold:camera_view`): client code's, like `me`.
-// Its aspect, viewport, mode and controller aren't read (PROVISIONAL, reach-1).
+// Its aspect, viewport and controller aren't read (PROVISIONAL, reach-1); its mode is
+// `camera.mode`, at the end (tier 1).
 host type Camera: unit
 host let camera: Camera = "guest:camera"
 // Where the eye is.
@@ -1096,3 +1104,220 @@ host type Cue: handle
 // a player's body [the engine's zone_happenings].
 host event zone_entered(zone: Archetype?) = "Entity.zone_entered"
 host event zone_left(zone: Archetype?) = "Entity.zone_left"
+
+// ---- The pointer [P6; tier 1] --------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// This machine's pointer this tick (`manifold:pointer_view`): client code's, like
+// `camera`. Its buttons, wheel, modifiers and place on the screen aren't read: a
+// click is an action's press (`on press(@a)`).
+host type Pointer: unit
+host let pointer: Pointer = "guest:pointer"
+// Whether the cursor is free: shown and moved, not grabbed for looking around.
+host let Pointer.free: bool = "guest:pointer.free"
+// Whether it is over the game's view, not a menu or a panel.
+host let Pointer.over_view: bool = "guest:pointer.over_view"
+// The ray through the cursor (through the screen's centre while it is grabbed): where
+// it starts, and its direction, one long (zero before there is a camera).
+host let Pointer.origin: Vec3 = "guest:pointer.origin"
+host let Pointer.direction: Vec3 = "guest:pointer.direction"
+// Where the ray crosses the level plane at height `at` (the place's y): `none` when
+// the ray is level, points away from the plane, or has no direction. Worked out from
+// `origin` and `direction`: it sees no blocks.
+host fn Pointer.on_ground(at: distance) -> Vec3? = "guest:pointer.on_ground"
+// The block under the ray, within the engine's 256 blocks, and the way the face the
+// ray met faces (one long, out of the block): `none` when it meets no block.
+host let Pointer.block: BlockPos? = "guest:pointer.block"
+host let Pointer.face: Vec3? = "guest:pointer.face"
+
+// ---- An entity's path [tier 1] --------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The entity as a path, when it carries the engine's path (`manifold-nav:path`): what
+// a follower's `follow` takes, for a path the game made itself (`world.spawn(@game:trace,
+// at: place)`) with no setting pointing at one. `none` for an entity that carries no
+// path, or that is gone. Server code's. It says the entity is a path, not that it can
+// be followed: the engine still refuses a path of fewer than two points. Asked of an
+// entity spawned in this run it fails the run, as anything asked of one does: ask on
+// a later tick. Where the path goes is its `points`, below.
+host let Entity.path: Path? = "guest:entity.path"
+
+// ---- Where a path goes [tier 1] -------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The path's corners as places in the world, in order: each point its data gives,
+// from where the path is, so a path that was moved gives the moved places. What a
+// game that keeps things off its road reads, with no second copy of the corners in its
+// script. Server code's. A path that was never picked fails the run, and so does one
+// the engine says is no path (it is gone, or has fewer than two points). Read each
+// time it is asked: keep the list (`let corners = road.points`) to ask once. Whether
+// the path is closed isn't read, and the points aren't set from code.
+host let Path.points: [Vec3] = "guest:path.points"
+
+// ---- A box in the frame [tier 1] ------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// A box's edges this frame, centred on a place and `size` across along each axis (a
+// part's sign isn't read), its sides square to the world's axes. A box is a shape, as
+// `draw.line` is: drawn in `colour`, `width` screen pixels wide (2 when none; held
+// from 0.5 to 64), hidden behind the world unless it is `on_top`. `at` is a place:
+// `entity.socket(@base:hand_r)` given here is where the socket is drawn this frame.
+host fn Draw.box(at: Vec3, size: Vec3, colour: Colour = .brass, width: float? = none, on_top: bool = false) = "guest:draw.box"
+
+// ---- A marker in the frame [tier 1] ---------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// A small three-way cross at a place this frame: three lines through `at`, one along
+// each of the world's axes, each `size` long in all (its sign isn't read). Drawn as
+// `draw.line` is: in `colour`, `width` screen pixels wide (2 when none; held from 0.5
+// to 64), hidden behind the world unless it is `on_top`. It is three shapes of the
+// frame's 2,048, and six of its 65,536 line points: when the three don't fit, none is
+// drawn. Not the engine's marker, which draws an icon image and takes no colour.
+host fn Draw.marker(at: Vec3, colour: Colour = .brass, size: distance = 0.25m, width: float? = none, on_top: bool = false) = "guest:draw.marker"
+
+// ---- A path follower's pause [tier 1] -------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// Stop where it stands, keeping its place on the path: `follow` of the same path goes
+// on from there, at the speed it had unless given another. Server code's, as
+// `follow` is. A follower that walks nothing stays as it is.
+host fn PathFollower.pause() = "guest:path.pause"
+
+// ---- Input contexts and rumble [tier 1] ----------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// An input context, declared in the mod's data by its `id`
+// (`data/declarations/contexts.ron`): `@game:placing`. It is a set of the game's input
+// actions with a cursor of its own; the data says which, and code only switches it
+// [owner, 2026-11-24].
+host type InputContext: asset(input_context)
+
+// Switch this machine's input to one of the mod's own contexts: its actions and its
+// cursor take hold from the next frame. Client code's, on `me.input` (whichever
+// entity's input it is called on, it is this machine's). When the engine refuses it
+// (no mod declares the context, it is another mod's, or it is a base context) the
+// reason goes to this machine's script log with the line, and the handler ends
+// there, as at a fault.
+host fn Input.enter(context: InputContext) = "guest:client.input.enter"
+// Switch it off again: nothing when it isn't on, or is another mod's.
+host fn Input.leave(context: InputContext) = "guest:client.input.leave"
+// Whether a context, any mod's, is on and not suspended under another, as of the
+// engine's last look at the input this frame: an `enter` shows from the next.
+host fn Input.in(context: InputContext) -> bool = "guest:client.input.active"
+
+// Rumble this machine's gamepad: its low- and high-frequency motors at `low` and
+// `high` (each held to 0..1) for `for` (held to 65.535 s; nothing at or under zero).
+// Client code's. No machine rumbles yet: every host the engine has today answers
+// that it can't, so this does nothing anywhere for now.
+host fn Player.rumble(low: float, high: float, for: time) = "guest:client.rumble"
+
+// ---- The camera moved [tier 1] --------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The camera's mode: following the player's body (`first_person`), a detached camera
+// that flies (`spectator`), a detached camera looking straight down (`top_down`), or
+// behind the body (`third_person`) or in front of it looking back
+// (`third_person_front`), which the player picks.
+enum CameraMode { first_person, spectator, top_down, third_person, third_person_front }
+// The camera's mode this frame.
+host let Camera.mode: CameraMode = "guest:camera.mode"
+
+// Client code moving this machine's camera. The engine takes these only from the mod
+// whose exclusive input context holds the input, or from any mod when none does. Each
+// refusal goes to this machine's script log with the line and the engine's reason,
+// and the handler ends there, as at a fault.
+
+// Ask for a mode: `.spectator` or `.top_down` takes the camera, and `.first_person`
+// gives it back to the player (their mode and field of view as they were). The
+// third-person modes are the player's to pick: asking for one is refused.
+host fn Camera.set_mode(mode: CameraMode) = "guest:camera.set_mode"
+// Move the detached camera: its eye to `place`, turned `yaw` and tilted `pitch`, with
+// a vertical field of view of `fov` (held to 10deg..150deg; the player's own when
+// none), at once or blended over `over` (held to 10 s). Yaw 0deg looks north (along
+// -z), and a positive yaw turns left: 90deg looks west, -90deg east, 180deg south.
+// Pitch 0deg looks level, a positive one up: -90deg looks straight down. Top-down
+// keeps looking straight down and takes only the place. Refused in first person: ask
+// for a detached mode first.
+host fn Camera.move_to(place: Vec3, yaw: angle, pitch: angle, fov: angle? = none, over: time = 0s) = "guest:camera.move_to"
+// The spectator camera's fly speed while this mod holds the camera: above 0, held to
+// 1,000 m/s.
+host fn Camera.set_fly_speed(speed: speed) = "guest:camera.set_fly_speed"
+
+// ---- A ray from client code [tier 1] --------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The nearest thing along a ray from the camera's eye (`camera.position`) the way
+// `toward` points (any length; none for a zero one), within `within` (held to
+// 4,096 m), in this machine's world: the first block, and, unless `hits` is `.blocks`,
+// the entities it shows (by their posed hit boxes where it animates them, a remote
+// player's body box otherwise). The hit is a server trace's `Hit`: its `point`, its
+// `distance` and its `entity`, which is `entity`'s kind of value here (`hit.entity ==
+// entity`). This machine's own body is never hit, and a block always stops the ray:
+// with `.entities`, a block nearer than any entity gives none. Client code's. Each
+// call asks the engine at once (it walks the blocks up to `within` and tests every
+// entity this machine shows; the engine sets no limit a frame), so cast once a frame
+// and keep the hit, not once for each thing drawn.
+host fn Camera.trace(toward: Vec3, within: distance, hits: Hits = .anything) -> Hit? = "guest:camera.trace"
+// The entity under the pointer: the ray through `pointer.origin` along
+// `pointer.direction`, within `within` (held to 4,096 m), as `camera.trace` casts it.
+// None when a block is nearer, or nothing is there. Client code's:
+// `pointer.entity(within: 100m) == entity` is whether the pointer is on this one.
+host fn Pointer.entity(within: distance) -> Entity? = "guest:pointer.entity"
+
+// ---- Moving a player [tier 1] ---------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// Why a player wasn't moved: they are away (not connected), they have no body, the
+// place or the ground under it isn't loaded on the server, or no spot within 8 blocks
+// fits their body. Nothing moved.
+enum TeleportError { away, no_body, unloaded, no_room }
+// Move the player's body so its feet stand at `to` (where `player.position` reads
+// them), looking `yaw` and `pitch`: yaw 0deg looks north (along -z) and a positive yaw
+// turns left, so 90deg looks west, -90deg east and 180deg south; pitch 0deg looks
+// level and a positive one up (held to the view's limit). Without them the player
+// keeps looking the way they were. A body that doesn't fit there stands in the
+// nearest spot within 8 blocks that does, upward first: the place given back is where
+// its feet stand now. The move happens at the call, in this tick, and stops the body;
+// it is not undone if the run fails later, so move a player last. A value that isn't
+// a number fails the run. Server code's; the mod lists `entity.teleport` under
+// `[permissions] uses`.
+host fn Player.teleport(to: Vec3, yaw: angle? = none, pitch: angle? = none) -> Vec3 fails TeleportError needs "entity.teleport" = "guest:player.teleport"
+// The speeds the player's body walks, sprints and sneaks at now, after its movement
+// settings and any slow or haste: none when they have no body or are away.
+host let Player.walk_speed: speed? = "guest:player.walk_speed"
+host let Player.sprint_speed: speed? = "guest:player.sprint_speed"
+host let Player.sneak_speed: speed? = "guest:player.sneak_speed"
+
+// ---- What the player would use [tier 1] ----------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// What the crosshair would use now, as this machine predicts it: one of an entity's
+// usable volumes (its `on use`). `prompt` is the volume's prompt as the game's data
+// gives it (a catalog key or words, as written there), `action` the input action
+// that uses it, `needs_hold` whether it is held rather than pressed, and `hold` a
+// hold's progress from 0 to 1 while one is under way. The server decides the use:
+// this is for showing a prompt.
+struct Use {
+    prompt: string
+    action: Action
+    needs_hold: bool
+    hold: float?
+}
+// Client code's: none with nothing to use.
+host let Player.would_use: Use? = "guest:client.would_use"
+
+// ---- The player's device [tier 1] ----------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The kind of device the player is using, the one prompts show.
+enum Device { keyboard_and_mouse, gamepad, touch }
+// A gamepad's family, for its button pictures: `joycon_pair` is two Joy-Cons held
+// together, `joycon` one held alone, `other` any pad the engine doesn't tell apart.
+enum Gamepad { xbox, playstation, switch_pro, joycon_pair, joycon, gamecube, steam_controller, steam_deck, other }
+// The device this frame. Client code's.
+host let Player.device: Device = "guest:client.device"
+// The gamepad prompts show: none while no pad is connected. Client code's.
+host let Player.gamepad: Gamepad? = "guest:client.gamepad"
+// The device changed: heard once, by a client component, on the frame it differs
+// from the frame before (never on the first), before that frame's `on frame`.
+host event device_changed(to: Device) = "guest:device_changed"

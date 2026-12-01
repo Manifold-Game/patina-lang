@@ -11,6 +11,7 @@ pub mod assets;
 pub mod bindings;
 pub mod block_defs;
 pub mod blocks;
+pub mod body;
 pub mod brain_defs;
 pub mod brushes;
 pub mod calling;
@@ -1711,14 +1712,30 @@ impl Backend {
                     }
                 });
             }
-            if !asked.is_empty() {
+            // A box's encoder is one, whatever its place [tier 1].
+            let boxed = any(&m, client::BOX);
+            // A marker's too: three lines' worth of the buffer [tier 1].
+            let marked = any(&m, client::MARKER);
+            if !asked.is_empty() || boxed || marked {
                 let sh = glue.shapes()?;
+                let box_size = client::BOX_BYTES + sh.style.len() as i32;
+                let line_size = client::LINE_BYTES + sh.style.len() as i32;
                 let most = asked
                     .iter()
                     .filter_map(|n| Glue::encoder_of(n))
                     .map(|(base, combo, names)| Glue::shape_size(&sh, base, &combo, &names))
+                    .chain(boxed.then_some(box_size))
+                    .chain(marked.then_some(line_size))
                     .max()
                     .unwrap_or(0);
+                if boxed {
+                    let f = glue.box_fn(&mut m, &sh, most)?;
+                    m.functions.push(f);
+                }
+                if marked {
+                    let f = glue.marker_fn(&mut m, &sh, most);
+                    m.functions.push(f);
+                }
                 for n in &asked {
                     let Some((base, combo, _)) = Glue::encoder_of(n) else {
                         continue;
@@ -1806,16 +1823,86 @@ impl Backend {
                 let f = glue.me_fn(&mut m)?;
                 m.functions.push(f);
             }
+            // Each component whose `sync(owner)` vars client code reads: whether
+            // this machine has its owner's part (the owner's rule, 2026-11-24).
+            let mut owners: std::collections::BTreeSet<usize> = Default::default();
+            for f in &m.functions {
+                each_inst(&f.body, &mut |i| {
+                    if let patina_ir::Inst::Call {
+                        callee: patina_ir::Callee::Func(n),
+                        ..
+                    } = i
+                        && let Some(c) = n.strip_prefix(patina_ir::OWNERS_PART)
+                        && let Ok(c) = c.parse::<usize>()
+                    {
+                        owners.insert(c);
+                    }
+                });
+            }
+            for c in owners {
+                glue.owner_reads.borrow_mut().insert(c);
+                let st = glue.client_state(&mut m);
+                let f = glue.owners_fn(&frames, c, st.faulted)?;
+                m.functions.push(f);
+            }
             // This machine's own input, as client code reads it [P1, D5; client-team].
             add_input_fns(&mut m, &glue)?;
+            // A ray, before the camera's and the pointer's members it reads [tier 1].
+            for name in client::RAY_FNS {
+                if any(&m, name) {
+                    let f = glue.ray_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
             for name in client::CAMERA_FNS {
                 if any(&m, name) {
                     let f = glue.camera_fn(&mut m, name)?;
                     m.functions.push(f);
                 }
             }
+            for name in client::POINTER_FNS {
+                if any(&m, name) {
+                    let f = glue.pointer_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
+            // Input contexts and rumble [tier 1].
+            for name in client::INPUT_CONTEXT_FNS {
+                if any(&m, name) {
+                    let f = glue.input_context_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
+            // The camera moved [tier 1].
+            for name in client::CAMERA_CONTROL_FNS {
+                if any(&m, name) {
+                    let f = glue.camera_control_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
+            if any(&m, client::RUMBLE) {
+                let f = glue.rumble_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            // What the player would use [tier 1].
+            if any(&m, client::WOULD_USE) {
+                let f = glue.would_use_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            // The player's device [tier 1].
+            for name in client::DEVICE_FNS {
+                if any(&m, name) {
+                    let f = glue.device_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
+            // A client call the engine refused is reported with its line.
+            let refusing = client::REFUSING_FNS.iter().any(|f| m.function(f).is_some());
+            if refusing {
+                m.functions.push(client::report_refused_fn());
+            }
             let st = glue.client_state(&mut m);
-            if client::client_faults(&mut m, st, &client_names) {
+            if client::client_faults(&mut m, st, &client_names) || refusing {
                 let f = glue.report_fn(&mut m)?;
                 m.functions.push(f);
                 client::drop_unused_fault(&mut m);
@@ -4179,7 +4266,7 @@ impl Backend {
         // The loads of some of a component's parts that the entries above asked
         // for.
         // Client code's one frame system [P6; rung 14].
-        let frame_runs: Vec<client::FrameRun<'_>> = input
+        let mut frame_runs: Vec<client::FrameRun<'_>> = input
             .components
             .iter()
             .enumerate()
@@ -4188,7 +4275,7 @@ impl Backend {
                 c.handlers
                     .iter()
                     .enumerate()
-                    .filter(|(_, h)| h.event == "frame")
+                    .filter(|(_, h)| h.event == "frame" || h.event == client::DEVICE_CHANGED_EVENT)
                     .map(move |(hi, h)| (ci, hi, h))
             })
             .map(|(ci, hi, h)| client::FrameRun {
@@ -4254,7 +4341,7 @@ impl Backend {
             read.dedup();
             client_systems.push(SystemDecl {
                 name: client::SYSTEM_SYNCED.into(),
-                // A `sync` event's handler may read `me` and `camera` too: the
+                // A `sync` event's handler may read `me`, `camera` and `pointer` too: the
                 // engine fails a run that reads a resource its system didn't
                 // declare (reach-1).
                 read_set: client_resources(&m, &glue)?,
@@ -4373,7 +4460,11 @@ impl Backend {
                         .into(),
                 );
             }
-            let dt = frame_runs.iter().any(|r| !r.handler.params.is_empty());
+            // A change of device is heard before the frame's `on frame` [tier 1].
+            frame_runs.sort_by_key(|r| r.handler.event != client::DEVICE_CHANGED_EVENT);
+            let dt = frame_runs
+                .iter()
+                .any(|r| r.handler.event == "frame" && !r.handler.params.is_empty());
             let sys = glue.frame_system(&mut m, &frame_runs, &frames, dt)?;
             client_fns.push(sys.name.clone());
             m.functions.push(sys);
@@ -4398,7 +4489,8 @@ impl Backend {
                     if dt {
                         ids.push(glue.frame_clock()?);
                     }
-                    // `me` reads the local player, and `camera` the camera.
+                    // `me` reads the local player, `camera` the camera, and
+                    // `pointer` the pointer.
                     ids.extend(client_resources(&m, &glue)?);
                     ids.sort_unstable();
                     ids
@@ -4779,7 +4871,7 @@ impl Backend {
 }
 
 /// The resources client code reads through what the module has: the local player
-/// for `me`, the camera for `camera` [P6; reach-1].
+/// for `me`, the camera for `camera` [P6; reach-1], the pointer for `pointer`.
 fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<u64>, String> {
     let mut ids = Vec::new();
     if m.function(client::ME).is_some() {
@@ -4797,6 +4889,18 @@ fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<
         }
         ids.push(glue.client_resource("action_catalog")?);
         ids.push(glue.client_resource("action_states")?);
+    }
+    // The pointer for `pointer` [P6; tier 1].
+    if client::POINTER_FNS.iter().any(|f| m.function(f).is_some()) {
+        ids.push(glue.pointer_view()?);
+    }
+    // The device for `me.device`, `me.gamepad` and `on device_changed` [tier 1].
+    if client::DEVICE_FNS
+        .iter()
+        .chain([&client::DEVICE_CHANGED])
+        .any(|f| m.function(f).is_some())
+    {
+        ids.push(glue.input_device_view()?);
     }
     Ok(ids)
 }

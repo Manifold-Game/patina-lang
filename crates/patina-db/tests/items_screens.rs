@@ -637,6 +637,306 @@ fn shaking_playing_and_drawing_words_are_client_codes() {
     }
 }
 
+// ---- `draw.box` [tier 1] -------------------------------------------------------------
+
+/// A box as the engine takes it: kind, the corners, not turned, the style.
+fn boxed(
+    backend: &patina_manifold::Backend,
+    min: [f64; 3],
+    max: [f64; 3],
+    rgba: [u8; 4],
+    width: f32,
+    depth: &str,
+) -> Vec<u8> {
+    let mut out = vec![idx(backend, "FrameShape", "Box")];
+    for x in min.into_iter().chain(max) {
+        out.extend(x.to_le_bytes());
+    }
+    for x in [0f32, 0.0, 0.0, 1.0] {
+        out.extend(x.to_le_bytes());
+    }
+    style(backend, &mut out, rgba, width, depth);
+    out
+}
+
+const BOXES: &str = "client component Boxes {
+    on frame {
+        let hand = entity.socket(@base:hand_r)
+        draw.box(at: hand, size: 2m * .east + 4m * .up + 1m * .south, colour: .green, width: 6.0, on_top: true)
+        draw.box(at: hand, size: 1m * .up)
+        draw.box(at: hand, size: -2m * .up, width: 100.0)
+        draw.box(at: hand, size: 1m * .up, width: 0.1)
+        draw.box(at: hand, size: (1.0 / 0.0) * .up)
+    }
+}
+";
+
+#[test]
+fn client_code_draws_a_box_centred_on_a_place_in_its_style() {
+    let backend = backend().expect("an engine");
+    let linked = linked(build(&backend, &[("boxes.pta", BOXES)]));
+    let decls = declared(&backend, &linked);
+    const BODY: u64 = 4;
+    let mut h = Scripted::new();
+    fresh(&mut h, &decls, BODY, true);
+    let drawn = client_host(&mut h, &backend, vec![BODY]);
+    let mut run = Run::new(&linked, h);
+    frame(&mut run);
+    let [x, y, z] = HAND;
+    let brass = [0xc8, 0x9b, 0x5a, 0xff];
+    // The given values: 2 m east, 4 m up, 1 m south across, green, 6 px, on top.
+    let mut want = vec![4u8];
+    want.extend(boxed(
+        &backend,
+        [x - 1.0, y - 2.0, z - 0.5],
+        [x + 1.0, y + 2.0, z + 0.5],
+        [0x50, 0xc8, 0x50, 0xff],
+        6.0,
+        "Always",
+    ));
+    // The defaults: brass, 2 px, hidden behind the world.
+    let flat = ([x, y - 0.5, z], [x, y + 0.5, z]);
+    want.extend(boxed(&backend, flat.0, flat.1, brass, 2.0, "Occluded"));
+    // A size's sign isn't read, and a width is held to 64 px and to half a pixel.
+    want.extend(boxed(
+        &backend,
+        [x, y - 1.0, z],
+        [x, y + 1.0, z],
+        brass,
+        64.0,
+        "Occluded",
+    ));
+    want.extend(boxed(&backend, flat.0, flat.1, brass, 0.5, "Occluded"));
+    // A box that isn't finite is left out.
+    assert_eq!(*drawn.borrow(), [want]);
+}
+
+#[test]
+fn a_box_is_client_codes() {
+    let backend = backend().expect("an engine");
+    let src = "component Loud {
+    on use(other) {
+        draw.box(at: entity.position, size: 1m * .up)
+    }
+}
+";
+    let b = build(&backend, &[("mod.pta", src)]);
+    let (code, words) = first_error(&b);
+    assert_eq!(code, "P0860", "{words}");
+    assert!(words.contains("draws on players' machines"), "{words}");
+}
+
+// ---- `draw.marker`, a ring's radius, a frame's line points [tier 1] -----------------
+
+/// A line between two places, as the engine takes it, in a style.
+fn line_of(
+    backend: &patina_manifold::Backend,
+    from: [f64; 3],
+    to: [f64; 3],
+    rgba: [u8; 4],
+    width: f32,
+    depth: &str,
+) -> Vec<u8> {
+    let mut out = vec![idx(backend, "FrameShape", "Line")];
+    put_at(backend, &mut out, from);
+    put_at(backend, &mut out, to);
+    style(backend, &mut out, rgba, width, depth);
+    out
+}
+
+/// A marker's three lines: along x, then y, then z, each `half` each way of `at`.
+fn marker_of(
+    backend: &patina_manifold::Backend,
+    at: [f64; 3],
+    half: f64,
+    rgba: [u8; 4],
+    width: f32,
+    depth: &str,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    for k in 0..3 {
+        let (mut from, mut to) = (at, at);
+        from[k] -= half;
+        to[k] += half;
+        out.extend(line_of(backend, from, to, rgba, width, depth));
+    }
+    out
+}
+
+const BRASS: [u8; 4] = [0xc8, 0x9b, 0x5a, 0xff];
+
+/// One frame of `src`'s client component on one entity: what `draw-frame` was given.
+fn drawn_by(src: &str) -> (std::sync::Arc<patina_manifold::Backend>, Vec<Vec<u8>>) {
+    let backend = backend().expect("an engine");
+    let linked = linked(build(&backend, &[("draws.pta", src)]));
+    let decls = declared(&backend, &linked);
+    let mut h = Scripted::new();
+    fresh(&mut h, &decls, 4, true);
+    let drawn = client_host(&mut h, &backend, vec![4]);
+    let mut run = Run::new(&linked, h);
+    frame(&mut run);
+    let out = drawn.borrow().clone();
+    (backend, out)
+}
+
+const MARKERS: &str = "client component Markers {
+    on frame {
+        let hand = entity.socket(@base:hand_r)
+        draw.marker(at: hand, colour: .red, size: 0.5m, width: 4.0, on_top: true)
+        draw.marker(at: hand)
+        draw.marker(at: hand, size: -1m, width: 100.0)
+        draw.marker(at: hand, size: (1.0 / 0.0) * 1m)
+    }
+}
+";
+
+/// A marker is three lines through its place, one along each axis, `size` long in
+/// all (0.25 m when none, its sign not read), in the style the call names.
+#[test]
+fn client_code_draws_a_marker_as_three_lines_in_its_style() {
+    let (backend, drawn) = drawn_by(MARKERS);
+    let mut want = vec![9u8];
+    want.extend(marker_of(
+        &backend,
+        HAND,
+        0.25,
+        [0xe0, 0x40, 0x40, 0xff],
+        4.0,
+        "Always",
+    ));
+    want.extend(marker_of(&backend, HAND, 0.125, BRASS, 2.0, "Occluded"));
+    want.extend(marker_of(&backend, HAND, 0.5, BRASS, 64.0, "Occluded"));
+    // A marker that isn't finite is left out.
+    assert_eq!(drawn, [want]);
+}
+
+#[test]
+fn a_marker_is_client_codes() {
+    let backend = backend().expect("an engine");
+    let src = "component Loud {
+    on use(other) {
+        draw.marker(at: entity.position)
+    }
+}
+";
+    let b = build(&backend, &[("mod.pta", src)]);
+    let (code, words) = first_error(&b);
+    assert_eq!(code, "P0860", "{words}");
+}
+
+/// A ring as the engine takes it from a place: kind, `At(centre)`, the normal and
+/// the radius (`f32`s), 32 segments, the plain style.
+fn ring_of(backend: &patina_manifold::Backend, at: [f64; 3], normal: [f32; 3], r: f32) -> Vec<u8> {
+    let mut out = vec![idx(backend, "FrameShape", "Ring")];
+    put_at(backend, &mut out, at);
+    for x in normal.into_iter().chain([r]) {
+        out.extend(x.to_le_bytes());
+    }
+    out.push(32);
+    style(backend, &mut out, BRASS, 2.0, "Occluded");
+    out
+}
+
+/// The engine refuses a whole frame for a ring of a negative radius or a normal of
+/// no length: a negative radius is drawn as its length, as a box's size is, and a
+/// ring with no normal is left out.
+#[test]
+fn a_rings_negative_radius_is_its_length_and_a_ring_with_no_normal_is_left_out() {
+    let src = "client component Rings {
+    on frame {
+        let hand = entity.socket(@base:hand_r)
+        draw.ring(at: hand, normal: 1.0 * .up, radius: -2m)
+        draw.ring(at: hand, normal: 0.0 * .up, radius: 1m)
+        draw.ring(at: hand, normal: 1.0 * .up, radius: 1m)
+    }
+}
+";
+    let (backend, drawn) = drawn_by(src);
+    let mut want = vec![2u8];
+    want.extend(ring_of(&backend, HAND, [0.0, 1.0, 0.0], 2.0));
+    want.extend(ring_of(&backend, HAND, [0.0, 1.0, 0.0], 1.0));
+    assert_eq!(drawn, [want]);
+}
+
+/// The engine takes 65,536 line points a frame from a mod as well as 2,048 shapes,
+/// and refuses the whole frame past either. A ring is 33 points, a rope 17, a line
+/// 2: a shape that would pass the points is left out, as one past the shapes is, and
+/// a smaller one after it still fits.
+#[test]
+fn a_shape_past_the_frames_line_points_is_left_out_at_the_edge() {
+    let src = "client component Many {
+    on frame {
+        let hand = entity.socket(@base:hand_r)
+        let up = hand + 1m * .up
+        for i in 0..1985 {
+            draw.ring(at: hand, normal: 1.0 * .up, radius: 1m)
+        }
+        draw.ring(at: hand, normal: 1.0 * .up, radius: 1m)
+        draw.rope(from: hand, to: up, sag: 0.1)
+        for i in 0..7 {
+            draw.line(from: hand, to: up)
+        }
+        draw.line(from: hand, to: up)
+        draw.marker(at: hand)
+    }
+}
+";
+    let (backend, drawn) = drawn_by(src);
+    assert_eq!(drawn.len(), 1);
+    let bytes = &drawn[0];
+    // 1,985 rings are 65,505 points; a 1,986th would be 65,538, and is left out.
+    // The rope makes 65,522 and seven lines 65,536, the most: the eighth line and
+    // the marker are left out. 1,993 shapes, its count two bytes.
+    assert_eq!(bytes[..2], [0x80 | (1993 & 0x7f) as u8, (1993 >> 7) as u8]);
+    let ring = ring_of(&backend, HAND, [0.0, 1.0, 0.0], 1.0);
+    let line = line_of(
+        &backend,
+        HAND,
+        [HAND[0], HAND[1] + 1.0, HAND[2]],
+        BRASS,
+        2.0,
+        "Occluded",
+    );
+    let rope = 1 + 25 + 25 + 4 + 1 + (line.len() - 51);
+    assert_eq!(bytes.len(), 2 + 1985 * ring.len() + rope + 7 * line.len());
+    assert_eq!(bytes[2..2 + ring.len()], ring[..]);
+    assert_eq!(bytes[bytes.len() - line.len()..], line[..]);
+}
+
+/// A marker is three shapes: with two left of the frame's 2,048 it is left out
+/// whole, and the lines after it still fit.
+#[test]
+fn a_marker_that_does_not_fit_whole_is_left_out() {
+    let src = "client component Many {
+    on frame {
+        let hand = entity.socket(@base:hand_r)
+        let up = hand + 1m * .up
+        for i in 0..2046 {
+            draw.line(from: hand, to: up)
+        }
+        draw.marker(at: hand)
+        draw.line(from: hand, to: up)
+        draw.line(from: hand, to: up)
+        draw.line(from: hand, to: up)
+    }
+}
+";
+    let (backend, drawn) = drawn_by(src);
+    assert_eq!(drawn.len(), 1);
+    let bytes = &drawn[0];
+    assert_eq!(bytes[..2], [0x80 | (2048 & 0x7f) as u8, (2048 >> 7) as u8]);
+    let line = line_of(
+        &backend,
+        HAND,
+        [HAND[0], HAND[1] + 1.0, HAND[2]],
+        BRASS,
+        2.0,
+        "Occluded",
+    );
+    assert_eq!(bytes.len(), 2 + 2048 * line.len());
+    assert_eq!(bytes[bytes.len() - line.len()..], line[..]);
+}
+
 // ---- I2: `requests.send` from client code (dec:447-450) ------------------------------
 
 /// The requests a client sent: about which entity, to which component, which

@@ -134,6 +134,7 @@ impl Cx<'_> {
                     | crate::UnOp::F64ToI64
                     | crate::UnOp::F64Bits => ValTy::I64,
                     crate::UnOp::FNeg
+                    | crate::UnOp::FAbs
                     | crate::UnOp::FFloor
                     | crate::UnOp::FCeil
                     | crate::UnOp::FSqrt

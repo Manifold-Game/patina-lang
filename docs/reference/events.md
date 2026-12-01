@@ -96,6 +96,7 @@ The host's prelude lists every event with its values. The common ones:
 | `settings_changed` | a component whose settings changed | `(why: SettingsChange)` |
 | `load` | a component that lost a paused call | none |
 | `frame` | a client component, each frame | `(dt: time)` |
+| `device_changed` | a client component, on the frame the player's device changed | `(to: Device)` |
 | `screen_closed` | the components of what the screen is about: the entity's, the team's, the world's; for anything else, the player's body | `(player: Player, screen: Screen)` |
 
 A handler of a block's or a brain's event names as many of its values as it wants, in
@@ -296,12 +297,14 @@ A `client component` runs on every machine that can see its entity, and changes 
 things look there: it draws for the frame in `on frame(dt: time)`, plays local sounds and
 effects, and keeps vars of its own, which are never synced or saved. It reads its
 settings, the synced vars of what it needs, `entity`, `dt`, `me` (the player at this
-machine) and `camera` (this machine's view: its `position`, `forward`, `up` and `fov`),
-and asks the server with a request.
+machine), `camera` (this machine's view: its `position`, `forward`, `up`, `fov` and `mode`) and
+`pointer` (this machine's pointer), and asks the server with a request.
 
-- It draws lines, rings, ropes and words (`draw.text("…", at:)`) in a colour (`.green`,
-  `.rgb(255, 160, 0, alpha: 0.5)`; the rope's brass when none) and a width in screen
-  pixels, on top of the world with `on_top: true`.
+- It draws lines, rings, ropes, boxes (`draw.box(at:, size:)`, a box's edges centred on
+  a place), markers (`draw.marker(at:)`, a small three-way cross at a place) and words
+  (`draw.text("…", at:)`) in a colour (`.green`, `.rgb(255, 160, 0, alpha: 0.5)`; the
+  rope's brass when none) and a width in screen pixels, on top of the world with
+  `on_top: true`.
 - `entity.play_cue(@sound, at:)` plays a sound on this machine only, and
   `entity.play_particles(@fx, at:)` a particle effect; `camera.shake(strength:, for:)`
   shakes this player's camera, scaled by their own setting.
@@ -317,10 +320,124 @@ and asks the server with a request.
   handler, a press handler can't draw: it sets a var `on frame` draws.
 - `me.input.held(@a)` and `me.input.value(@a)` read this machine's own input this tick;
   another player's input reads nothing held.
+- `me.input.enter(@game:placing)` switches this machine's input to one of the mod's
+  input contexts, a set of its actions with a cursor of its own that its
+  `data/declarations/contexts.ron` declares (the key is checked against it, as an
+  action's is). Its actions and cursor take hold from the next frame.
+  `me.input.leave(@game:placing)` switches it off (nothing when it isn't on), and
+  `me.input.in(@game:placing)` is whether it is on and not suspended under another. The
+  data says what a context holds; code only switches it. When the engine refuses an
+  `enter` (no mod declares the context, it is another mod's, or it is a base context),
+  the reason is a problem in this machine's script log with the line, and the handler
+  ends there, as at a fault.
+- `camera.set_mode(.top_down)` asks for a camera mode (`.first_person` gives the camera
+  back, `.spectator` and `.top_down` take it); `camera.move_to(place, yaw: 90deg,
+  pitch: -30deg, fov: 70deg, over: 0.5s)` jumps or blends the detached camera to a pose
+  (yaw 0deg looks north and positive turns left, so 90deg looks west; `fov` and `over`
+  may be left out); `camera.set_fly_speed(20m/s)` sets the spectator camera's speed.
+  The engine takes them from the mod whose exclusive input context holds the input, or
+  from any mod when none does; a refusal is a problem in the script log with the
+  engine's reason, and the handler ends there.
+- `me.rumble(low:, high:, for:)` rumbles this machine's gamepad (each motor 0 to 1): no
+  machine rumbles yet, so it does nothing for now.
+- `me.would_use` is what the crosshair would use now, or `none`: its `prompt` (a
+  `string`, as the game's data wrote it), its `action` (an `Action`), whether it
+  `needs_hold`, and a hold's progress, `hold` (a `float?` from 0 to 1). It drives a
+  prompt on the HUD; the server decides the use.
+
+```patina
+client component Prompt {
+    var words = ""
+    var progress = 0.0
+    on frame {
+        if let use = me.would_use {
+            words = use.prompt
+            progress = use.hold ?? 0.0
+        } else {
+            words = ""
+        }
+    }
+}
+```
+
+- `me.device` is the device prompts show, a `Device` (`.keyboard_and_mouse`, `.gamepad`,
+  `.touch`), and `me.gamepad` the pad's family (`.xbox`, `.playstation`, `.switch_pro`,
+  `.joycon_pair`, `.joycon`, `.gamecube`, `.steam_controller`, `.steam_deck`, `.other`),
+  `none` while no pad is connected: what a HUD needs to show the right button pictures.
+  `on device_changed(to: Device)` is heard once, on the frame the device changes (never
+  on the first frame), before that frame's `on frame`.
 - A HUD layer or a screen on this machine binds its vars as it binds synced ones:
   `Bind("me/game:scope.zooms")`.
-- Each of these in server code is an error: drawing, this machine's effects and stopping
-  a cue P0860, `me` and `camera` P0859.
+- `pointer` is where this machine points this tick. `pointer.free` is whether the cursor
+  is free (not grabbed for looking around) and `pointer.over_view` whether it is over the
+  game's view, not a menu or a panel. `pointer.origin` and `pointer.direction` are the
+  ray through the cursor, or through the screen's centre while the cursor is grabbed: a
+  place and a direction one long. `pointer.block` is the `BlockPos?` of the block under
+  the ray and `pointer.face` the `Vec3?` its face there faces, out of the block; both are
+  `none` when the ray meets no block. `pointer.on_ground(at: 64m)` is the `Vec3?` where
+  the ray crosses the level plane at that height: `none` when the ray is level or points
+  away from the plane.
+- `camera.trace(toward: camera.forward, within: 60m)` is the nearest thing along a ray
+  from the camera's eye, as this machine has the world: a `Hit?` like a server trace's,
+  its `point`, `distance` and `entity` (`hits: .blocks` leaves entities out).
+  `pointer.entity(within: 100m)` is the `Entity?` under the pointer, `none` when a block
+  is nearer: `pointer.entity(within: 100m) == entity` is whether the pointer is on this
+  entity. A hit's entity is the same kind of value as `entity`, and this machine's own
+  body is never hit. Each is one call to the engine: cast once a frame and keep the
+  hit.
+- Of what it needs it reads the `sync` vars, which every machine that sees the entity
+  has, and the `sync(owner)` vars, which only the owner's machine has. On any other
+  machine a read of a `sync(owner)` var ends that entity's frame, or that handler:
+  nothing it drew in that frame is shown, its vars stay as they were, and it is no
+  problem in the script log. Code that should do something on every machine leaves
+  before the read: `if entity != me { return }`. A plain `var` is the server's (P0856).
+- It calls its own functions, and a function that only computes: a struct's function, or
+  one added to a type with `extend`, that reads nothing but its parameters and `self`,
+  gives back a value and does nothing else, and calls only functions like it. Server
+  code calls the same function, so a rule is written once and the server's check and
+  the player's preview can't drift apart. A function that reads a component's var or
+  setting, asks the world anything, or changes anything is refused at the call
+  (P0854), and its help names the first such thing. A needed component's functions
+  are the server's, whatever they do. (This is narrower than the "computes only" of a
+  brain's score, which may read the world.)
+- Each of these in server code is an error: drawing, this machine's effects, stopping
+  a cue, switching an input context, a rumble, `would_use`, `device` and `gamepad` P0860,
+  `me`, `camera` and `pointer` P0859, and `on device_changed` in a server component
+  P0852.
+
+```patina
+component Wallet {
+    sync(owner) var picked = ""
+}
+
+client component Builder {
+    needs wallet: Wallet
+
+    on frame {
+        if entity != me { return }
+        if wallet.picked == "" { return }
+        draw.ring(at: entity.socket(@base:hand_r), normal: .up, radius: 1m)
+    }
+}
+```
+
+```patina
+component Plot {
+    sync var marked = 0
+}
+
+client component PlotCursor {
+    needs plot: Plot
+
+    on frame {
+        if pointer.free && pointer.over_view {
+            if let spot = pointer.on_ground(at: 64m) {
+                draw.ring(at: spot, normal: .up, radius: 0.5m)
+            }
+        }
+    }
+}
+```
 
 ```patina
 component Book {
@@ -337,6 +454,42 @@ client component BookHud {
         let hand = entity.socket(@base:hand_r)
         draw.line(from: hand, to: hand + 1m * .up, colour: .green, width: 3.0)
         draw.text("opened {book.opens}", at: hand, colour: .yellow, on_top: true)
+    }
+}
+```
+
+One test of a spot, asked by the server before it builds and by the player's machine
+to colour the cursor:
+
+```patina
+extend Vec3 {
+    fn on_road() -> bool => self.x > -14m && self.x < 10m && self.z > -9m && self.z < -7m
+}
+
+component Builder {
+    sync var placed = 0
+
+    on request place(player: Player, x: float, z: float) {
+        let spot = x * .east + 64.0 * .up + z * .south
+        if spot.on_road() {
+            player.tell("Not on the road.")
+            return
+        }
+        placed += 1
+    }
+}
+
+client component BuildCursor {
+    needs builder: Builder
+
+    on frame {
+        if let spot = pointer.on_ground(at: 64m) {
+            if spot.on_road() {
+                draw.ring(at: spot, normal: .up, radius: 0.5m, colour: .red)
+            } else {
+                draw.ring(at: spot, normal: .up, radius: 0.5m, colour: .green)
+            }
+        }
     }
 }
 ```

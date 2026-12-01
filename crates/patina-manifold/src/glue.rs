@@ -94,6 +94,11 @@ pub struct Glue<'a> {
     /// The loads of some of a component's parts that entries asked for: the
     /// component, the parts read, the parts written back.
     pub some_loads: std::cell::RefCell<std::collections::BTreeSet<(usize, u32, u32)>>,
+    /// The components whose `sync(owner)` vars client code reads: a load of their
+    /// owner's part that only reads it also notes whether the entity carries it,
+    /// which the read asks (`frames::Glue::owners_fn`). A mod with no such read has
+    /// the loads it always had.
+    pub owner_reads: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     /// The events with values that code emits: the component and the event. Each
     /// gets a function that writes its values out and raises it ([`emit_name`]).
     pub emits: std::cell::RefCell<std::collections::BTreeSet<(String, String)>>,
@@ -112,6 +117,9 @@ pub struct Glue<'a> {
     /// The frame's labels so far, made when client code draws words: the engine
     /// takes at most [`crate::client::MOST_LABELS`] a frame [items-screens-1].
     pub labels: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The device the frame before saw, -1 before the first, made when client code
+    /// hears `on device_changed` [tier 1].
+    pub device_seen: std::cell::RefCell<Option<patina_ir::GlobalId>>,
     /// Whether the function being lowered is client code's: its `play_cue` plays on
     /// this machine only [items-screens-1].
     pub in_client: std::cell::Cell<bool>,
@@ -384,12 +392,14 @@ impl<'a> Glue<'a> {
             pred_global: bundle_global,
             part_states: false,
             some_loads: Default::default(),
+            owner_reads: Default::default(),
             emits: Default::default(),
             synced: Default::default(),
             timers: None,
             draws: Default::default(),
             client: Default::default(),
             labels: Default::default(),
+            device_seen: Default::default(),
             in_client: Default::default(),
             client_components: Default::default(),
             world_screens: Default::default(),
@@ -912,10 +922,32 @@ impl<'a> Glue<'a> {
                 | Lowering::PlayerRealm
                 | Lowering::EntityPlayers
                 | Lowering::WorldPlayers
-                | Lowering::PathFollow
-                | Lowering::PathProgress => {
+                | Lowering::PathProgress
+                | Lowering::PathPause
+                | Lowering::EntityPath
+                | Lowering::PathPoints => {
                     used.fail = true;
                     self.world_fn(m, &self.resolved.lowerings[&binding])?
+                }
+                // One for a `follow` that names a speed, one for a `follow` that
+                // names none: a mod has the ones it calls [tier 1].
+                Lowering::PathFollow => {
+                    used.fail = true;
+                    let called = |m: &Module, name: &str| {
+                        m.functions.iter().any(|f| crate::calls(&f.body, name))
+                    };
+                    let at = called(m, crate::world::PATH_FOLLOW_AT);
+                    for f in &m.functions {
+                        if crate::calls(&f.body, crate::world::PATH_FOLLOW_AT)
+                            || crate::calls(&f.body, crate::world::PATH_FOLLOW)
+                        {
+                        }
+                    }
+                    if at && called(m, crate::world::PATH_FOLLOW) {
+                        let plain = self.path_follow_fn(m, false)?;
+                        add(m, plain);
+                    }
+                    self.path_follow_fn(m, at)?
                 }
                 // Worlds, realms and the experience [O8; experience-worlds].
                 Lowering::Worlds(call) => {
@@ -943,6 +975,12 @@ impl<'a> Glue<'a> {
                 // Whether an entity's handle is still to come: answered in place.
                 Lowering::Pending => continue,
                 Lowering::EntityWithin { func } => self.entity_within_fn(m, func)?,
+                // A player's body moved, and its speeds [tier 1].
+                Lowering::PlayerTeleport => {
+                    used.fail = true;
+                    self.player_teleport_fn(m)?
+                }
+                Lowering::PlayerSpeeds(_) => self.player_speeds_fn(m)?,
                 Lowering::WorldTrace { func } => self.world_trace_fn(m, func)?,
                 Lowering::Trace { func } => {
                     for f in
@@ -1472,10 +1510,28 @@ impl<'a> Glue<'a> {
                         | Lowering::PlayerRealm
                         | Lowering::EntityPlayers
                         | Lowering::WorldPlayers
-                        | Lowering::PathFollow
-                        | Lowering::PathProgress => {
+                        | Lowering::PathProgress
+                        | Lowering::PathPause
+                        | Lowering::EntityPath
+                        | Lowering::PathPoints => {
                             needed.insert(binding);
                             out.push(call(crate::world::name_of(lowering), args, results));
+                        }
+                        // A `follow` with no speed written (the last two values are
+                        // a speed that is not there) is the plain follow, and a mod
+                        // that never names a speed has no code for one [tier 1].
+                        Lowering::PathFollow => {
+                            needed.insert(binding);
+                            let at = matches!(args.get(3), Some(flag) if *flag != Operand::I32(0));
+                            out.push(if at {
+                                call(crate::world::PATH_FOLLOW_AT, args, results)
+                            } else {
+                                call(
+                                    crate::world::PATH_FOLLOW,
+                                    args[..3.min(args.len())].to_vec(),
+                                    results,
+                                )
+                            });
                         }
                         Lowering::Worlds(c) => {
                             needed.insert(binding);
@@ -1492,6 +1548,21 @@ impl<'a> Glue<'a> {
                         }
                         // The press's aim is the predicted run's: nothing to carry.
                         Lowering::Aim => {}
+                        // A player (peer, id, body), then the place and the look
+                        // [tier 1].
+                        Lowering::PlayerTeleport => {
+                            needed.insert(binding);
+                            out.push(call(crate::body::PLAYER_TELEPORT, args, results));
+                        }
+                        // The player's connection, and which speed.
+                        Lowering::PlayerSpeeds(k) => {
+                            needed.insert(binding);
+                            out.push(call(
+                                crate::body::PLAYER_SPEEDS,
+                                vec![args[0].clone(), Operand::I32(i32::from(*k))],
+                                results,
+                            ));
+                        }
                         // A player: peer, durable id, body; then the range.
                         Lowering::EntityWithin { .. } => {
                             needed.insert(binding);
@@ -1607,7 +1678,7 @@ impl<'a> Glue<'a> {
                             use crate::bindings::ClientMember as C;
                             needed.insert(binding);
                             match member {
-                                C::Draw | C::Camera | C::Requests => {}
+                                C::Draw | C::Camera | C::Requests | C::Pointer => {}
                                 // The request, `Component.name`, then its values and
                                 // the entity's handle and id.
                                 C::Request => {
@@ -1629,18 +1700,83 @@ impl<'a> Glue<'a> {
                                     let (name, args) = self.draw_call(m, *member, args)?;
                                     out.push(call(&name, args, results));
                                 }
+                                // A box's place and size, then its style [tier 1].
+                                C::Box => out.push(call(crate::client::BOX, args, results)),
+                                // Three lines, the marker's own encoder [tier 1].
+                                C::Marker => out.push(call(crate::client::MARKER, args, results)),
                                 C::Me => out.push(call(crate::client::ME, args, results)),
                                 // The camera is nothing (above); each of its members
                                 // reads the frame's camera [P6; reach-1].
                                 C::CameraPosition
                                 | C::CameraForward
                                 | C::CameraUp
-                                | C::CameraFov => {
+                                | C::CameraFov
+                                | C::CameraMode => {
                                     let name = crate::client::camera_fn_name(*member)
                                         .expect("a camera member");
                                     out.push(call(name, vec![], results));
                                 }
+                                // So is the pointer, and each of its members reads
+                                // the tick's pointer; `on_ground` is given its height
+                                // [P6; tier 1].
+                                C::PointerFree
+                                | C::PointerOverView
+                                | C::PointerOrigin
+                                | C::PointerDirection
+                                | C::PointerOnGround
+                                | C::PointerBlock
+                                | C::PointerFace => {
+                                    let name = crate::client::pointer_fn_name(*member)
+                                        .expect("a pointer member");
+                                    out.push(call(name, args, results));
+                                }
                                 C::Shake => out.push(call(crate::client::SHAKE, args, results)),
+                                // The context's key, after the input's entity; a push
+                                // is handed its site and the run's entity too
+                                // [tier 1].
+                                C::InputEnter | C::InputLeave | C::InputActive => {
+                                    let (name, n) = match member {
+                                        C::InputEnter => (crate::client::INPUT_ENTER, 4),
+                                        C::InputLeave => (crate::client::INPUT_LEAVE, 2),
+                                        _ => (crate::client::INPUT_ACTIVE, 2),
+                                    };
+                                    let a = args[args.len() - n..].to_vec();
+                                    out.push(call(name, a, results));
+                                }
+                                // A ray: the camera's from its eye, the pointer's
+                                // along its ray; each call's values [tier 1].
+                                C::CameraTrace => {
+                                    out.push(call(crate::client::CAMERA_TRACE, args, results));
+                                }
+                                C::PointerEntity => {
+                                    out.push(call(crate::client::POINTER_ENTITY, args, results));
+                                }
+                                // The camera moved: each call's values, then its site
+                                // and the run's entity [tier 1].
+                                C::CameraSetMode | C::CameraMoveTo | C::CameraFlySpeed => {
+                                    let (name, n) = match member {
+                                        C::CameraSetMode => (crate::client::CAMERA_SET_MODE, 3),
+                                        C::CameraMoveTo => (crate::client::CAMERA_MOVE_TO, 10),
+                                        _ => (crate::client::CAMERA_FLY_SPEED, 3),
+                                    };
+                                    let a = args[args.len() - n..].to_vec();
+                                    out.push(call(name, a, results));
+                                }
+                                // What the player would use: read alone, the player
+                                // not passed [tier 1].
+                                C::WouldUse => {
+                                    out.push(call(crate::client::WOULD_USE, vec![], results));
+                                }
+                                // The player's device, likewise [tier 1].
+                                C::Device => out.push(call(crate::client::DEVICE, vec![], results)),
+                                C::Gamepad => {
+                                    out.push(call(crate::client::GAMEPAD, vec![], results))
+                                }
+                                // The strengths and the time, after the player.
+                                C::Rumble => {
+                                    let a = args[args.len() - 3..].to_vec();
+                                    out.push(call(crate::client::RUMBLE, a, results));
+                                }
                                 C::Particles => {
                                     out.push(call(crate::client::PARTICLES, args, results))
                                 }

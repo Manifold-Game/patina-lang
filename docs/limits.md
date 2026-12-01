@@ -203,6 +203,77 @@ Limits are for each mod, each tick:
   under `[permissions] uses` in the mod's `mod.toml`; without it the run fails at the
   spawn and says so, and the build says so first (P0445).
 
+## Paths (`thing.path`, `path.points`, `follow`, `pause`)
+
+- **A path is a placed thing a setting points at, or an entity that carries one.**
+  `let road: Path` is a path a creator placed. `thing.path` is an `Entity` as a
+  `Path?`: the path, when the entity carries the engine's `manifold-nav:path`; `none`
+  when it carries none or is gone. So a game can make its own path
+  (`world.spawn(@game:trace, at: place)`, a prefab whose data gives the component its
+  points) and hand it to `follower.follow`, with nobody placing one. Server code only:
+  client code is refused it (P0854).
+- **Not in the run that spawned it.** A new entity exists from the next tick
+  ("Spawning"), and `thing.path` needs an answer: asked of an entity spawned in this
+  run, the run fails and says "the entity was spawned in this run and exists from the
+  next tick". Keep the entity (an `Entity` `var`) and ask on a later tick; the `Path`
+  it gives can be kept too (`var road: Path? = none`).
+- `thing.path` says the entity is a path, not that it can be followed. `follow` still
+  fails the run when the engine refuses the path: one of fewer than two points, or one
+  despawned since it was asked.
+- It reads the one entity and searches nothing. An entity that is a path spends one of
+  the 16,384 things a mod may read in a tick; one that is none spends nothing.
+- **Where a path goes is read: `path.points`.** For a `Path` (a setting's, or
+  `thing.path`'s once it is unwrapped), `path.points` is a `[Vec3]`: the path's
+  corners as places in the world, in order. Each is a point of the path's data plus
+  where the path's entity is, so a path that was moved gives the moved places. A game
+  that keeps things off its road reads the corners here, with no second copy of them
+  in its script. Server code only: client code is refused it (P0854).
+  - Every `path.points` asks the engine again and makes a new list (a path has at
+    most 256 points). Keep the list (`let corners = road.points`) when a handler
+    uses it more than once. It spends none of the tick's 16,384 things read.
+  - A path that was never picked fails the run ("the path isn't set: pick its placed
+    thing in the viewport"). So does one the engine says is no path, in its words
+    ("reading where a path goes: the engine refused it (other): not-a-path"): the
+    entity is gone, or its path has fewer than two points (one `follow` would refuse
+    too). `thing.path` says only that the entity carries a path, so a path of one
+    point is a `Path` whose `points` fail the run.
+  - It needs an engine that publishes `Brain.path_points`. Against one that doesn't,
+    a mod that asks for a path's points isn't built ("this engine gives a mod no way
+    to a path's points"), and a mod that asks for none builds as before.
+- **A follower's speed and pause: `follow(path, speed:)`, `pause()`.** Server code
+  only, as `follow` is.
+  - `follower.follow(road, speed: 2.5m/s)` walks at that speed (a `speed`: `m/s`,
+    `cm/s` or `km/h`), and keeps it until another is given; `follow(road)` keeps the
+    speed it has: its prefab's until one is given. The engine holds the speed to the
+    body's sprint speed at most and a twentieth of its walking speed at least, and
+    a speed that isn't above 0 changes nothing (to stop, `pause`).
+  - **Where it starts.** `follow` starts from the point of the path nearest where the
+    follower stands, measured across the ground (heights aren't compared). So a thing
+    spawned part-way along (where another died) starts there: spawn it at the place
+    and `follow` on a later tick (a thing spawned in this run fails the run, as above).
+  - **Changing speed part-way is following again.** `follow` of the path it already
+    walks, at a new speed, goes on from where it is; it doesn't start over. A tower
+    that slows what walks past follows again at a lower speed, and at the old one
+    when it has passed.
+  - `follower.pause()` stops it where it stands and keeps its place; `follow` of the
+    same path goes on from there, at the speed it had unless given another. A
+    follower that walks nothing stays as it is. `follow` of a different path starts
+    from that path's nearest point.
+  - Once it has arrived, `follow` of the same path starts from the end, where it
+    stands, and it arrives again at once: there is no "start over from the
+    beginning" (the engine has none for a script).
+  - Movement is the engine's: a test host shows which calls reach it, with which
+    speed, not the walk itself. `pause` needs an engine that publishes
+    `Brain.pause_path`: against one that doesn't, a mod that pauses isn't built ("this
+    engine gives a mod no way to pause a path follower"), and one that doesn't pause
+    builds as before.
+- **Still not read or set.** Whether a path is closed isn't read: the engine gives
+  the points alone, so a script can't tell a loop from a line. The points aren't set
+  or changed from code, and no path is built from code: they come from the prefab's
+  data or the editor (the engine keeps `manifold-nav:path` itself out of a mod's
+  reach, and `world.spawn` gives a prefab's path as its data wrote it). Waits for the
+  engine.
+
 ## Damage, healing and effects
 
 - `entity.damage(amount, kind:, by:)`, `entity.heal(amount, by:)` and
@@ -1030,27 +1101,72 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   they stood at the last input tick; another player's or entity's input reads nothing
   held. Each read finds the action by its key in the catalog (a reload that adds an
   action renumbers them), so it costs a walk of the session's action keys.
-- It reads its settings, the `sync` vars of what it `needs`, its `entity`, `dt` and
-  `me`. A run loads only the parts its body reads, and writes back its own vars only
-  when its body changes one (criterion 4's C07): an entity walked with an empty
-  `on frame` costs its needs' check and the call. A need's server-only var is refused (P0856), and so is a `sync(owner)` or
-  `sync(viewers)` one (P0855): most machines don't have it, and reading one only its
-  owner has waits for a test like `entity == me`. Server code, other entities' code,
-  `emit`, `start`, `wait`, amounts and adding a component are refused (P0854).
+- It reads its settings, the `sync` and `sync(owner)` vars of what it `needs`, its
+  `entity`, `dt` and `me`. A run loads only the parts its body reads, and writes back
+  its own vars only when its body changes one (criterion 4's C07): an entity walked
+  with an empty `on frame` costs its needs' check and the call. A need's server-only
+  var is refused (P0856). Server code, other entities' code, `emit`, `start`, `wait`,
+  amounts and adding a component are refused (P0854).
+- A need's `sync(owner)` var is read on the machine that has it (the owner's rule,
+  2026-11-24). The engine sends a component's `--owner` part to the client
+  controlling the entity (a team's own entity: to its members) and to no other, so a
+  machine has the part or does not, and the run's load of it notes which. On a
+  machine without it (another player's entity, one no client controls, the player's
+  own before the part has come) the read ends that entity's frame, or that handler,
+  as `me` does before there is one: what the run drew is dropped, its vars stay as
+  they were, nothing is logged, and the other entities run. It is the read that
+  ends the run: code that leaves first (`if entity != me { return }`) runs whole on
+  every machine, and pays nothing for the read it doesn't reach. Each read costs a
+  call that looks at the part's record; the part itself is asked of the entity once
+  a run, with the other parts the body reads, whether the read is reached or not.
+  Only a need's `sync` part is looked for before a run, so a run starts on an
+  entity whose needed component has owner's vars alone whether or not the entity
+  carries it. `sync(viewers)` is refused where it is declared (P0406), so there is
+  no such var to read; P0855, which refused these reads, is no longer given and
+  stays reserved.
+- It calls its own component's functions, and a function that only computes: a
+  struct's, or one added to a type with `extend`, of the mod's own, whose code reads
+  nothing but its parameters and `self`, gives back a value and does nothing else, and
+  calls only functions that do the same. The server calls the same function, so one
+  rule answers the server's check and the player's preview. This is narrower than the
+  "computes only" a brain's score is held to, which may read the world and its
+  component's vars. What is not computing, each P0854 at the call with the first such
+  thing in the function named: a component's var or setting (read through an entity it
+  was handed too), `entity`, any host member but a `BlockPos`'s parts and neighbours,
+  the six directions and a `Hit`'s `point` and `distance`, `world.all`, `data`,
+  `random`, `print`, `emit`, `start`, `wait`, amounts, a block's property, `if mod`,
+  whether an entity has a component, a `Player` turned to its body, a `server { }`
+  block, a call through a trait, and a call of a function that does any of these. A
+  needed component's function is refused whatever it does, and so is another mod's
+  (a surface doesn't say what a function reads).
+- A shared function that can fault (an `int` sum, `%`, a list's item) is in the mod
+  twice: client code calls a copy whose fault ends that entity's frame, as a fault in
+  the frame's own code does, and the server's still fails its run. One that can't
+  fault is one function, called by both.
 - It hears a `sync` event of a component it needs (`on hero.leveled_up(level: int)`)
   on each machine the event reaches, the frame after it arrives, with the entity's
   frames as `on frame` has them. Such a handler can't draw (an event comes once):
   it sets a var that `on frame` draws. Every mod's synced events reach a machine's
   handler system and its key picks its own: a mod with many pays a little for each
   other mod's.
-- It draws `draw.rope`, `draw.line` and `draw.ring`, each in `colour:` (a `Colour`:
-  `.brass`, the rope's and the default, a named one or `.rgb(r, g: …, b: …, alpha:
-  …)`, each part held to 0..255), `width:` screen pixels (2 when none, held to
-  0.5..64) and hidden behind the world unless `on_top: true`; and `draw.text(words,
-  at:, colour:, size:, on_top:)`, one label of `text` (white, `.body` by default).
-  Named colours are fixed sRGB, not the player's theme. No markers or boxes. At most
-  2,048 shapes a frame for a mod, of them 128 labels; the ones past it are left out,
-  and so is a shape with a value that isn't finite and words past 256 bytes. A frame
+- It draws `draw.rope`, `draw.line`, `draw.ring`, `draw.box(at:, size:)` (a box's
+  edges, centred on `at`, `size` across each axis, its sign not read, square to the
+  world's axes) and `draw.marker(at:, size:)` (a small three-way cross: three lines
+  through `at`, one along each axis, each `size` long in all, 0.25 m when none, its
+  sign not read), each in `colour:` (a `Colour`: `.brass`, the rope's and the default,
+  a named one or `.rgb(r, g: …, b: …, alpha: …)`, each part held to 0..255), `width:`
+  screen pixels (2 when none, held to 0.5..64) and hidden behind the world unless
+  `on_top: true`; and `draw.text(words, at:, colour:, size:, on_top:)`, one label of
+  `text` (white, `.body` by default). Named colours are fixed sRGB, not the player's
+  theme. A box isn't turned or filled, though the engine's can be, and its `at` is a
+  place, never a socket the engine follows; so is a marker's. `draw.marker` is
+  Patina's three lines, not the engine's marker, which draws an icon image, not a
+  colour (Patina names no icon). A ring's negative radius is drawn as its length; a
+  ring whose normal has no length is left out. At most 2,048 shapes and 65,536 line
+  points a frame for a mod, of them 128 labels: a line is 2 points, a rope 17, a ring
+  33, a box 24, a marker three lines (3 shapes, 6 points, all three or none), a label
+  none. A shape that would pass either most is left out, never the whole frame, and
+  so is a shape with a value that isn't finite and words past 256 bytes. A frame
   that draws words takes a buffer of about 600 KB the first time.
 - `entity.socket(@base:hand_r)` written as a `draw.` call's end is the socket the
   engine finds when it draws; used as a value it is the pose drawn this frame. A model
@@ -1076,8 +1192,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   listed in `assets.txt`); `camera.shake(strength:, for:, rate:, at:, within:)` shakes
   this player's camera (up to 10deg and 10 s; 15 Hz and 16 m when none), scaled by
   their own setting. At most 32 cues a frame for a mod; a refused cue or shake is
-  silent. A `play_cue` in a plain function client code calls is the server's sound:
-  only a client component's own functions play here. Each is P0860 in server code.
+  silent. A `play_cue` in a function client code shares with the server would be the
+  server's sound, so it is not computing and the call is P0854: only a client
+  component's own functions play here. Each is P0860 in server code.
   `random` checks in client code but is not tested there. In a browser, see below.
 - In a client component, `play_cue` and `play_particles` give the `Cue` they played,
   which `cue.stop()` stops; a refused one is `none` (the engine's id 0). Only a client
@@ -1086,10 +1203,126 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   nothing, which `stop` passes over. Server code's `play_cue` gives nothing (P0303 if
   kept), and stopping a cue there is P0860. A cue's sound ending on its own leaves the
   var as it was: client code can't ask whether a cue still plays.
-- `camera` is this machine's camera this frame: its `position`, `forward`, `up` and
-  `fov`. Its aspect, viewport size, mode and the mod controlling it aren't read
-  (reach-1). Before the camera exists there is none, and reading `camera` ends that
+- `camera` is this machine's camera this frame: its `position`, `forward`, `up`,
+  `fov` and `mode` (a `CameraMode`: `.first_person`, `.spectator`, `.top_down`,
+  `.third_person`, `.third_person_front`; tier 1). Its aspect, viewport size and the mod
+  controlling it aren't read. Before the camera exists there is none, and reading `camera` ends that
   entity's frame, as `me` does.
+- `pointer` is this machine's pointer this client tick (the engine's
+  `manifold:pointer_view`; tier 1). `pointer.free` is whether the cursor is free, not
+  grabbed for looking around, and `pointer.over_view` whether it is over the game's view,
+  not a menu or a panel. `pointer.origin` and `pointer.direction` are the ray through the
+  cursor (through the screen's centre while it is grabbed); the direction is one long,
+  and zero before there is a camera. `pointer.block` is the block under the ray and
+  `pointer.face` the way the face the ray met faces, out of the block: both `none` when
+  the ray meets no block within the engine's 256 blocks, which is further than a player
+  reaches. `pointer.on_ground(at: height)` is where the ray crosses the level plane at
+  that height, `none` when the ray is level, points away from the plane or has no
+  direction; the compiled code works it out from the ray, so it sees no blocks, and its
+  place is as exact as the ray's `f32`s. The pointer's buttons, wheel and modifiers and
+  the cursor's place on the screen aren't read (a click is an action's `on press`), nor
+  the kind of the block under it; the entity under it is `pointer.entity(within:)`,
+  below. Before the pointer exists
+  there is none, and reading `pointer` ends that entity's run there, as `me` does. An
+  engine from before the pointer view was published builds every mod that doesn't read
+  `pointer`; one that does is refused at the build (P0990).
+- `camera.trace(toward:, within:, hits: .anything)` and `pointer.entity(within:)` are
+  the engine's client ray (`world-overlay.raycast`, `Client.trace`; tier 1).
+  `camera.trace` casts from `camera.position` along `toward`, which the compiled code
+  makes one long (a zero one casts nothing and is `none`); `pointer.entity` along
+  `pointer.origin` and `pointer.direction`. `within` is held to 0..4,096 m, the engine's
+  longest ray. The ray meets the first block within it and, unless `hits` is `.blocks`,
+  the entities this machine shows (by their posed hit boxes where it animates them, a
+  remote player's body box otherwise): the nearer wins. A block always stops it: with
+  `.entities`, a block nearer than any entity gives `none`, and `pointer.entity` is
+  `none` when a block is nearer. This machine's own body is never hit: the engine tests
+  remote players' boxes and the entities it animates from the server's state, and the
+  local body is neither. The engine casts from an `f32` place, so far from the world's
+  origin the start is as exact as that. The `Hit` is a server trace's: its `point` (the
+  start plus the direction times the distance, worked out here), its `distance`, and
+  its `entity` by this machine's handle, which is what `entity` and `me` are in client
+  code (`hit.entity == entity`); the engine's durable id for it is not read. A hit has
+  no block or face, as a server's has none (`pointer.block` and `pointer.face` are the
+  pointer's). Overlay nodes are not asked for. Each call asks the engine at once: it
+  sets no limit a frame or a mod, and a ray costs the blocks it walks and the entities
+  this machine shows. Server code is refused both (P0859); an engine without
+  `client_raycast` builds no mod that casts one.
+- `camera.set_mode(m)`, `camera.move_to(place, yaw:, pitch:, fov:, over:)` and
+  `camera.set_fly_speed(speed)` are the engine's `request-camera-mode`,
+  `request-camera-pose` and `set-spectator-speed` (tier 1). The engine takes them only
+  from the mod whose exclusive input context holds the input, or from any mod when none
+  does. `set_mode` asks for `.first_person` (giving the camera back), `.spectator` or
+  `.top_down`; a third-person mode is the player's to pick and is refused by the
+  compiled code before the engine is asked. `move_to`'s `yaw` and `pitch` are required:
+  the camera's own can't be worked out exactly from `camera.forward` without the
+  trigonometry the language doesn't have. Yaw 0deg looks north (-z), positive turns
+  left (90deg is west); pitch positive looks up. They are passed as the engine's `f32`
+  radians, unheld (the engine clamps the pitch). `fov` is held to 10deg..150deg (none
+  keeps the player's), `over` to 0..10 s (0, the default, jumps), and the fly speed to
+  at most 1,000 m/s (a speed not above 0 is the engine's to refuse). Top-down takes
+  only the place. A refusal (`not-controller`; `first-person`, a pose while the camera
+  follows the body; `invalid` with the engine's word for the value) is a problem in
+  this machine's script log with its line and the engine's reason, and that frame or
+  handler ends there as at a fault. The fly speed is a call, not an assignment: the
+  prelude has no host member code assigns to. Drags of the camera
+  (`set-camera-bindings`) aren't reached. P0859 in server code; an engine without
+  `camera_control` builds no mod that moves the camera.
+- `me.input.enter(@ctx)`, `me.input.leave(@ctx)` and `me.input.in(@ctx)` are the
+  engine's `input.push-context`, `pop-context` and `context-active` of the context's key
+  (tier 1). A context is an `InputContext` asset: its key must be an `id` of the mod's
+  (or a dependency's) `data/declarations/contexts.ron`, P0601 otherwise. A context the mod
+  declares is the mod's own to push. What a context is (whether it is exclusive, its
+  cursor) is its data's, and which actions it holds is each action's (its entry in
+  `actions.ron` names its contexts): code can't make one, set its cursor or replace the
+  game's base context. They act on this
+  machine's input whichever entity's `input` they are called on: write `me.input`.
+  `enter` takes hold from the next frame, so `in` right after it is still false. A
+  refused `enter` (`unknown-context`: no mod declares it; `not-owner`: another mod's;
+  `wrong-band`: a base context) is a problem in this machine's script log with its
+  line, the context's key and the engine's name for the reason, and that handler or
+  frame ends there as at a fault: what it drew is dropped and its vars stay as they
+  were. `leave` of a context that isn't on, or is another mod's, does nothing and says
+  nothing. The engine's input events (a context suspended or resumed, the device
+  changed) aren't heard: a change of device is heard from the device view instead
+  (`on device_changed`, below). Each is P0860 in server code, and an engine without them
+  (`input_contexts`) builds no mod that uses them.
+- `me.rumble(low:, high:, for:)` is the engine's `input.play-haptic` of a `rumble`: each
+  motor's strength held to 0..1, the time held to 65.535 s (a `u16` of milliseconds);
+  none at or under zero. No host plays one yet (the engine answers false everywhere),
+  so it does nothing today; the answer isn't read. The triggers' rumble isn't reached.
+  P0860 in server code.
+- `me.would_use` is the engine's `input.use-target` (tier 1), a `Use?`: what the
+  crosshair would use now, as this machine predicts it (one of an entity's usable
+  volumes). `use.prompt` is a `string`, the volume's prompt exactly as the game's data
+  wrote it (a catalog key or words; the engine doesn't say which), so it is shown as
+  written, never translated; `use.action` is the `Action` that uses it, by the key the
+  engine gives (`use.action == @game:use`); `use.needs_hold` is whether its hold ticks
+  are above 0 (a press uses it otherwise): the ticks aren't given as a `time`, since
+  client code can't read the tick rate (`world-time.tick-rate` is the server's); and
+  `use.hold` is a hold's progress from 0 to 1 while one is under way, else none. The
+  volume's index among its entity's volumes isn't read. It is none with nothing to use.
+  The server decides the use; this is for a HUD. Each read is one call to the engine:
+  read it once a frame and keep it. P0860 in server code; an engine without
+  `use_target` builds no mod that reads it.
+- `me.device` is the engine's `manifold:input_device_view` (tier 1): the `Device` prompts
+  show (`.keyboard_and_mouse`, `.gamepad`, `.touch`), and `me.gamepad` the `Gamepad?` of
+  the connected pad (`.xbox`, `.playstation`, `.switch_pro`, `.joycon_pair`, `.joycon`,
+  `.gamecube`, `.steam_controller`, `.steam_deck`, `.other`), none while none is. The
+  view is refreshed once a frame; before its first refresh there is none, and reading
+  either ends that frame or handler, as reading `camera` does. A number past these
+  cases (a newer engine's) reads as `.keyboard_and_mouse` and as `.other`. The view's
+  menu mode (pointer or focus) and its bindings' generation aren't read.
+- `on device_changed(to: Device)` in a client component is heard once on the frame the
+  device differs from the frame before, never on the first frame the view is seen, nor
+  while there is none; a change of pad alone (`me.gamepad`) isn't one. It runs in the
+  frame system, before that frame's `on frame`, on each entity that carries the
+  component, and can't draw (it sets a var `on frame` draws). It doesn't run on a frame
+  after a reload: the device seen before is the module's and starts over. P0852 in a
+  server component.
+- What client code does with what it points at is held by limits that were here before
+  it: a request carries no `BlockPos` and no `Vec3` (P0512), so a click sends a block's
+  `x`, `y` and `z` as ints or a place's as floats (`spot.x / 1m`), and server code can't
+  make a `BlockPos` of three ints yet; a var keeps no `BlockPos?` (P0407).
 
 ## In the browser (rung 15)
 
@@ -1227,6 +1460,44 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - A server `on release(@a, held: time)` is given how long the key was held, as a
   predicted one is (its relay raises it). A press is given nothing (P0502).
 
+## Moving a player (`player.teleport`, tier 1)
+
+- `player.teleport(to:, yaw:, pitch:)` is the engine's `player-body.teleport-player`
+  (`Player.teleport`, feature `player_body`) of the player's connection. `to` is where
+  the feet stand, as `player.position` reads them; the engine takes the eye. It stands
+  the feet its body's eye offset below the eye it is given (the eyes socket of the
+  body's model, or its archetype's eye offset; lower while it crouches), which no host
+  member reads, so the compiled code measures it: the first move asks for the eye
+  1.62 m above `to` (a standing eye), the feet it stood are read back (one
+  `read-entities`), and the landed eye less those feet is the offset. A body whose eye
+  is not 1.62 m straight up is moved a second time, in the same call and tick, with
+  the measured offset, and its feet then stand at `to`. When the engine refuses that
+  second move the body stays where the first stood it, within its eye's difference
+  from 1.62 m of `to`, and that place is given back. The place given back is where
+  the feet stand: a body that doesn't fit at `to` stands in the nearest spot within
+  8 blocks that does, upward first, as the engine finds it.
+- Without `yaw` and `pitch` the body keeps its own look, its row's yaw and pitch
+  (`read-entities`, read before the move). Given, they are the engine's radians: yaw
+  0deg looks north (-z), positive turns left; pitch positive looks up, held by the
+  engine to the view's limit.
+- The engine's `unknown-peer`, `no-body`, `not-loaded` and `no-room` are
+  `TeleportError`'s `away`, `no_body`, `unloaded` and `no_room` (nothing moved);
+  `invalid` (a value that isn't finite) and `not-permitted` (the server denies the
+  node) fail the run in the engine's words. `entity.teleport` under `[permissions]
+  uses` is asked for at the build (P0445): a mod that lists only
+  `entity.teleport.self` is refused it, though the engine would move a player who
+  holds the node.
+- The move happens at the call, in this tick, and the body's velocity is cleared. The
+  engine does not undo it with the run (its effect is `kept`), so a run that fails
+  after a move leaves the player moved: move a player last. It is a change: refused in
+  code that computes only (a brain's score or condition), in client code (P0854) and,
+  in predicted code, outside `server { }`.
+- `player.walk_speed`, `sprint_speed` and `sneak_speed` are the engine's `body-speeds`,
+  the speeds its movement uses this tick (after a slow or a haste), each a `speed?`:
+  `none` for a player who is away or has no body. Each read is one call. They are
+  reads, so code that computes only may use them.
+- An engine without `player_body` builds no mod that moves a player or reads a speed.
+
 ## Tags
 
 - `entity.tags.contains(@t)` reads a gameplay tag and its descendants: in server code
@@ -1346,8 +1617,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `match` over one needs `else` (P0715): shapes come as cases. It is made, handed
   to functions and matched; a var can't keep one yet (P0407), and `==` doesn't
   compare two (P0903). A script has a
-  `BlockPos` only in a block's code or a block event; an entity's code can't name
-  one yet, so it can't fill.
+  `BlockPos` only in a block's code or a block event, or from `pointer.block` in client
+  code; an entity's server code can't name one yet, so it can't fill.
 - **A block's other settings are its kind's**, read when its code runs, so a change
   to them in data reaches the code without building the mod again.
 - **A failed run of a block** is undone alone: each cell of a timer's runs (or of a

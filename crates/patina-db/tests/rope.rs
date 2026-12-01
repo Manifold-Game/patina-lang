@@ -120,8 +120,11 @@ fn a_var_only_the_server_has_is_refused() {
     );
 }
 
+/// A var only its owner's machine has is read (the owner's rule, 2026-11-24; rung 14
+/// refused it, P0855). `owner_vars.rs` runs it on a machine with the part and on one
+/// without.
 #[test]
-fn a_var_only_its_owner_has_is_refused_this_rung() {
+fn a_var_only_its_owner_has_is_read() {
     let Some(backend) = backend() else { return };
     let got = codes(
         &backend,
@@ -129,7 +132,7 @@ fn a_var_only_its_owner_has_is_refused_this_rung() {
             "client component Look {\n    needs hook: Hook\n    on frame {\n        let s = hook.mine\n    }\n}\n",
         ),
     );
-    assert_eq!(got[0], ("P0855".to_string(), "mine".to_string()));
+    assert_eq!(got, []);
 }
 
 #[test]

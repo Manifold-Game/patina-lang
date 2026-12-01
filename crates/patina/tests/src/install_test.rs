@@ -12,7 +12,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn bundle(at: &Path) {
-    let wit = at.join("crates/manifold-wasm-abi/wit");
+    let wit = at.join("crates/manifold-wit/wit");
     std::fs::create_dir_all(&wit).unwrap();
     std::fs::write(wit.join("host.json"), "{}").unwrap();
     std::fs::create_dir_all(at.join("crates/manifold-contract")).unwrap();

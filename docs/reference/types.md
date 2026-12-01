@@ -368,6 +368,20 @@ function's parameter can't name a trait in its `with` (P0210).
   narrows. A call on another entity's component calls its `pub fn`s; reading another
   component's var is not built.
 - A player has no name a script can read yet.
+- `player.teleport(to: spot)` moves the player's body so its feet stand at `spot` and
+  gives back where they stand (a body that doesn't fit stands nearby); `yaw: 180deg`
+  and `pitch: 0deg` turn them (yaw 0deg looks north, positive turns left), and without
+  them they keep looking the way they were. It fails with `TeleportError` (`.away`,
+  `.no_body`, `.unloaded`, `.no_room`), the mod lists `entity.teleport` in its
+  `mod.toml`, and the move is not undone if the run fails after it.
+  `player.walk_speed`, `sprint_speed` and `sneak_speed` are the speeds their body moves
+  at now, `none` when they have no body.
+- In client code, `me.would_use` is a `Use?`, the struct `Use { prompt: string, action:
+  Action, needs_hold: bool, hold: float? }` of what the crosshair would use now;
+  `me.device` is a `Device` (`.keyboard_and_mouse`, `.gamepad`, `.touch`) and
+  `me.gamepad` a `Gamepad?` (`.xbox`, `.playstation`, `.switch_pro`, `.joycon_pair`,
+  `.joycon`, `.gamecube`, `.steam_controller`, `.steam_deck`, `.other`), none while no
+  pad is connected. Server code reads none of them.
 - A reference to an entity is its lasting id: a reference kept in a `var` becomes `none`
   when the thing goes, and a player kept in a var or a map is kept by id while offline.
 - `==` compares entities by their lasting ids, and assets by their keys.

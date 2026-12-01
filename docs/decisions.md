@@ -702,6 +702,139 @@ away, owner to confirm, with its alternative]:
   P0515. The alternatives: a value of plain numbers; a button's value as the engine
   gives it, 1 when held.
 
+How tier 1 bound input contexts [built 2026-11-24 on the engine's `0d694b25df`; the
+owner decided that contexts stay data and code only switches them; each call below
+decided within the rules, owner to confirm, with its alternative]:
+- **A context is an `InputContext` asset**, `@game:placing`, checked at the build
+  against the `id`s of the mod's and its dependencies' `data/declarations/contexts.ron`
+  as an action's key is against `actions.ron` (P0601). The alternative: a plain
+  string, checked only by the engine when it is pushed.
+- **`me.input.enter(@c)`, `leave(@c)` and `in(@c)`** on `Input`, client code only
+  (P0860 in server code). `in` is a member name like any other: the parser reads a
+  word after `.` as a name, as `Ease.in` already is. They act on this machine's input
+  whichever entity's `input` they are called on. The alternatives: `active` for `in`;
+  refusing them on anything but `me`.
+- **A refused `enter` is reported and ends the handler**: the engine's reason, our
+  words for it and the context's key are a problem in this machine's script log with
+  the line (`diagnostics.report`, as a client fault is), and the handler or frame
+  returns there, as at a fault. No client call had a `fails` type, a shake's refusal
+  is silent, and a screen's would fail the whole run; this is the one client fault
+  path, so a switch that didn't happen says why. The alternative: a `fails` type the
+  code handles.
+- **`me.rumble(low:, high:, for:)`** is bound though no host plays one yet: the strengths
+  held to 0..1 and the time to a `u16` of milliseconds, the answer not read. The
+  alternative: leave it unbound until a host rumbles.
+
+How tier 1 bound the camera's controls [built 2026-11-24 on the engine's `0d694b25df`;
+each call below decided within the rules, owner to confirm, with its alternative]:
+- **`camera.mode`** is a `CameraMode` of all five of the engine's view modes, the
+  third-person ones included. **`camera.set_mode(m)`** takes the same type; a
+  third-person mode, which the engine can't be asked for, is refused by the compiled
+  code with words of ours, as an engine refusal is reported. The alternative: two
+  enums, one of the modes code can ask for.
+- **`camera.move_to(place, yaw:, pitch:, fov: angle? = none, over: time = 0s)`**:
+  `yaw` and `pitch` are required, since the camera's own can't be worked out exactly
+  from `camera.forward` without trigonometry the language lacks. Angles pass through
+  as the engine's (yaw 0 looks north, -z, positive turns left; pitch positive up); `fov`
+  is held to 10..150 degrees and `over` to 10 s. The alternatives: a compass yaw
+  (clockwise from north); optional angles once the language has `atan2`.
+- **`camera.set_fly_speed(speed)`**, a call: the prelude has no host member code
+  assigns to. The alternative: `camera.fly_speed = 20m/s`, which needs one.
+- **A refusal** is reported and ends the handler, as a refused `enter` is.
+
+How tier 1 bound a ray from client code [built 2026-11-25 on the engine's `59eb7a6b93`;
+each call below decided within the rules, owner to confirm, with its alternative]:
+- **`camera.trace(toward:, within:, hits: Hits = .anything) -> Hit?`** gives a server
+  trace's `Hit`, so an author learns one ray: its `point` (worked out from the engine's
+  distance along the direction made one long), its `distance`, and its `entity`. The
+  engine's block and face are not given: a server `Hit` carries neither, and
+  `pointer.block`/`pointer.face` are the pointer's. The alternatives: a client hit type
+  of its own with the block and its face; or `Hit.block` and `Hit.face` on both sides,
+  which needs the server's trace read wider too.
+- **`hits:` as on the server, but a block always stops a client ray**: the engine tests
+  blocks on every ray, so `.entities` gives `none` when a block is nearer than any
+  entity, and `.blocks` leaves entities out of the engine's test. The alternative:
+  refuse `.entities` in client code.
+- **`pointer.entity(within:) -> Entity?`**, the one question a component's client code
+  asks of the pointer ("is it on me"), over the same engine call. The alternative:
+  `pointer.trace(within:, hits:) -> Hit?`, of which code reads `entity`.
+- **A hit's entity is this machine's handle twice**, as every entity value of client
+  code is (`entity == me` compares them), so `hit.entity == entity` and the hit is
+  usable wherever client code takes an `Entity`; the engine's durable id is not read.
+  The alternative: the durable id as the value's second half, which would equal no
+  other client entity.
+- **No skip of the local player's own body**: the engine never tests it (only remote
+  players' boxes and the entities it animates from the server's state), so nothing of
+  ours is needed; recorded in limits.md. The alternative: compare each entity hit with
+  `me` and cast again past it, should the engine ever test the local body.
+
+How tier 1 bound moving a player [built 2026-11-25 on the engine's `59eb7a6b93`; each
+call below decided within the rules, owner to confirm, with its alternative]:
+- **`to` is the feet**, where `player.position` reads them, and the place given back
+  is the feet too. The engine takes the eye and its offset is the body's (a model's
+  eyes socket, a crouch), read by no host member, so the compiled code measures it: a
+  first move to `to` plus a standing eye (1.62 m), the feet read back, and a second
+  move with the measured offset when that wasn't it. Exact, at the cost of a second
+  move for a body whose eye isn't 1.62 m straight up. The alternatives: `to` as the
+  eye, as the engine has it (`eye:`); or one move with a fixed 1.62 m, off by the
+  body's difference; or an engine member that gives the offset.
+- **Without `yaw:` and `pitch:` the player keeps looking the way they were**: the
+  body's row (`read-entities`), read before the move. The alternative: north and
+  level, which turns every player moved without a look.
+- **`enum TeleportError { away, no_body, unloaded, no_room }`**: `away` as a player
+  who is away is said elsewhere (`player.online`), `unloaded` as `EditError` says it.
+  `invalid` and `not-permitted` fail the run in the engine's words. The alternatives:
+  the engine's names (`unknown_peer`, `not_loaded`); or `not_permitted` as a case.
+- **The move happens at the call and stays**: the engine's effect is `kept`, so a
+  later failure in the run doesn't undo it (limits.md says to move a player last).
+  The alternative: queue the move to the run's success, which could give back no
+  place and no `TeleportError`.
+- **`needs "entity.teleport"`**: the node that moves any connected player, held at the
+  build (P0445). The alternative: accept `entity.teleport.self` too and leave the
+  refusal to the engine.
+
+How tier 1 bound what the player would use [built 2026-11-25 on the engine's
+`edb445040a`; each call below decided within the rules, owner to confirm, with its
+alternative]:
+- **`me.would_use: Use?`**, a prelude struct `Use { prompt, action, needs_hold, hold }`,
+  so `if let use = me.would_use` reads it whole. The name `Use` agrees with an entity's
+  `on use`, which is the use the server then decides. The alternative: a host type with
+  members, as `Hit` is, which a struct's plain fields don't need.
+- **`use.prompt` is a `string`**, the engine's words as the game's data wrote them: the
+  engine says only "a catalog key or text", so the compiled code can't tell which, and a
+  `text` would claim a translation it can't give. A HUD var of `string` holds it as is.
+  The alternative: `text`, as the engine's `plain` words, showing a catalog key
+  untranslated; or a catalog key looked up, when the engine says it is one.
+- **`use.action` is an `Action`**, the engine's key as an asset value is (`use.action ==
+  @game:use`). The alternative: a `string`, which compares with no action literal.
+- **`use.needs_hold: bool`**, not a `time`: the engine gives the hold in ticks, and
+  client code can't read the tick rate (`world-time.tick-rate` is server code's). The
+  alternative: `hold_time: time` once the client is given the tick rate.
+- **The volume's index isn't read**: nothing in the language names an entity's usable
+  volumes. The alternative: `use.volume: int`.
+
+How tier 1 bound the player's device [built 2026-11-25 on the engine's `edb445040a`; each
+call below decided within the rules, owner to confirm, with its alternative]:
+- **`me.device: Device` and `me.gamepad: Gamepad?`**, the view's `prompt_device` and
+  `family`, the pad's families named plainly (`switch_pro`, `joycon_pair`, `joycon`,
+  `other` for the engine's `NintendoPro`, `NintendoJoyConPair`, `NintendoJoyConSingle`
+  and `Generic`). The alternative: the engine's names.
+- **A number past the cases reads as the first `Device` and as `Gamepad.other`**: the
+  view's fields are bytes, with no case list in the engine's description for the build
+  to check against (as `camera.mode`'s `CameraModeWire` is checked: its read passes the
+  number through, which that check makes safe), so the read holds them. The
+  alternative: end the frame, as an absent view does, which would blank a HUD on a newer
+  engine's new device.
+- **An absent view ends the run** at the first read, as `camera` and `pointer` do.
+- **`on device_changed(to: Device)`** is the compiler's own event, raised in the frame
+  system from the view: the device is looked at once a frame and kept in a global of the
+  module; a frame whose device differs from the last one seen runs every carrier's
+  handler, before that frame's `on frame`. Not on the first frame seen, not while there
+  is no view, not on a change of pad alone, and not across a reload (the global starts
+  over). It can't draw, as a press handler can't. The alternatives: the engine's own
+  input events (`input.take-events`, its device change), which are not on the script
+  list; or no event, an author comparing `me.device` with a var of their own each frame.
+
 ## Time and waiting
 
 - `as: .title` (and `.subtitle`, `.hint`) is the base library's message style of that
