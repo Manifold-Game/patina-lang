@@ -1137,7 +1137,10 @@ call below decided within the rules, owner to confirm, with its alternative]:
   order. A key is a number, a quantity, a moment or a string (by its bytes); a float that
   is not a number goes last; a `bool` or an enum key is refused. There is no descending
   form [decided by the owner, 2026-11-20, accepting the provisional call]. `map(f)` gives a
-  new list of what `f` gives. `==` on lists is not built.
+  new list of what `f` gives. Two lists are `==` when they have as many items and each
+  is `==` to the other's at its place; a list compares when its items do, and two
+  structs when every field does (dec:1001), a field or an item `==` doesn't compare
+  (a map, a `Vec3`, an `int?`) being P0903 still [built 2026-12-01, equality].
 - A `for` over a list may `wait` inside it, and goes on over the list as it was when it
   began; over a list of entities or things it may not, since one gone while it waits
   would move the items after it [decided by the owner, 2026-11-20, accepting the

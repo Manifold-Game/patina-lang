@@ -213,7 +213,9 @@ must be written: `var queue: [Player] = []`. A list is a value: copying one copi
 Writing or inserting at a place outside the list fails the run at that line. There is
 no `remove(v)` by value, `clear` or `reversed`: `xs = xs.filter(…)` and `xs = []` do the
 first two. A `sort_by` key is a number, a quantity, a moment or a string; a `bool` or
-an enum key is refused. `==` on lists is not built.
+an enum key is refused. Two lists are `==` when they have as many items and each is
+`==` to the other's at its place, so a list compares when its items do (a list of
+`Vec3`s, of `int?`s or of maps doesn't, P0903).
 
 A list is kept in a `var`, across a `wait` and handed to a task; a kept list holds at
 most 65,536 items. An entity in a kept list that is gone drops out when a run reads the
@@ -302,7 +304,9 @@ cases, which may carry values; a **trait** is a set of functions and events that
 structs, components and blocks offer. All three are declared in [Items](items.md).
 
 - A struct is a value: copied when assigned, compared field by field with `==`, saved and
-  synced as part of whatever holds it. A struct can't hold itself.
+  synced as part of whatever holds it. A struct can't hold itself. `==` compares a
+  struct whose every field compares; one with a field `==` doesn't compare (a `Vec3`,
+  an `int?`, a map) is refused, and the error names the field (P0903).
 - An enum case is written `.case` where its type is known, and `Enum.case` where it
   isn't. A case's values are given like a call's arguments: `.too_poor(need: 5)`. Cases
   without values compare with `==`.

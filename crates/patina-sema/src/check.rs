@@ -13329,14 +13329,7 @@ impl Cx<'_> {
         let x = self.expr(value, Some(item));
         self.expect(&x, item, "what is looked for");
         if !item.is_error() && !self.equatable(item) {
-            let what = item.name(&self.cx);
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0903",
-                    n.range,
-                    format!("comparing {what}s isn't supported by this compiler yet"),
-                )
-            }));
+            self.uncompared(item, n.range);
             return error_expr(range);
         }
         if x.ty.is_error() || item.is_error() {
@@ -13375,6 +13368,13 @@ impl Cx<'_> {
             // the same cells [B6; areas].
             || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::BlockPos)
             || t.is_area()
+            // Two lists, item by item at each place, and two structs, field by field,
+            // when their items' or fields' types compare [T3, dec:1001].
+            || match t {
+                Ty::List(item) => self.equatable(*item),
+                Ty::Struct(s) => s.fields.iter().all(|(_, f)| self.equatable(*f)),
+                _ => false,
+            }
             || matches!(
                 t,
                 Ty::Int
@@ -13391,6 +13391,46 @@ impl Cx<'_> {
                     | Ty::Player
                     | Ty::Error
             )
+    }
+
+    /// Why `==` doesn't compare a list or a struct of `t`: the innermost struct
+    /// with a field whose type it doesn't compare, that field, and its type
+    /// (`Spot`'s `at`, a `Vec3`). None when it is a list's items themselves.
+    fn uncompared_field(&self, t: Ty) -> Option<(String, String, Ty)> {
+        match t {
+            Ty::List(item) => self.uncompared_field(*item),
+            Ty::Struct(s) => s
+                .fields
+                .iter()
+                .find(|(_, f)| !self.equatable(*f))
+                .map(|(name, f)| {
+                    self.uncompared_field(*f)
+                        .unwrap_or_else(|| (s.name.clone(), name.clone(), *f))
+                }),
+            _ => None,
+        }
+    }
+
+    /// P0903 at `at` for comparing values of `t`, naming the field that keeps a
+    /// list or struct of them from comparing.
+    fn uncompared(&mut self, t: Ty, at: TextRange) {
+        let what = t.name(&self.cx);
+        let why = self
+            .uncompared_field(t)
+            .map(|(s, field, f)| (s, field, self.a(f)));
+        self.report(diag(|| {
+            let d = Diagnostic::error(
+                "P0903",
+                at,
+                format!("comparing {what}s isn't supported by this compiler yet"),
+            );
+            match why {
+                Some((s, field, f)) => d.help(format!(
+                    "field `{field}` of `{s}` is {f}, which `==` doesn't compare"
+                )),
+                None => d,
+            }
+        }));
     }
 
     /// `a == b`, `a != b`. A value that may be `none` compared with `none` asks only
@@ -13430,14 +13470,7 @@ impl Cx<'_> {
             || (self.equatable(a.ty) && self.equatable(b.ty)))
         {
             let odd = if self.equatable(a.ty) { b.ty } else { a.ty };
-            let what = odd.name(&self.cx);
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0903",
-                    op_range,
-                    format!("comparing {what}s isn't supported by this compiler yet"),
-                )
-            }));
+            self.uncompared(odd, op_range);
         }
         binary_of(op, a, b, Ty::Bool, range)
     }

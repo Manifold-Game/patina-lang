@@ -7645,6 +7645,96 @@ impl Lw<'_> {
         vec![same]
     }
 
+    /// Whether two values of `ty` are `==`, as an `i32`: a list's items at each
+    /// place ([`Self::same_lists`]), a struct's every field, a `T?` neither there
+    /// or both there and the same, and anything else as `==` has it [T3,
+    /// dec:1001]. Written in place, as a list's `contains` is: a type nests only
+    /// as deep as it is written.
+    fn same_values(
+        &mut self,
+        ty: Ty,
+        av: Vec<Operand>,
+        bv: Vec<Operand>,
+        at: TextRange,
+    ) -> Operand {
+        match ty {
+            Ty::List(item) => self.same_lists(*item, &av, &bv, at),
+            Ty::Struct(s) => {
+                let mut same = Operand::I32(1);
+                for (k, (_, fty)) in s.fields.iter().enumerate() {
+                    let (start, n) = field_span(ty, k);
+                    let (x, y) = (&av[start..start + n], &bv[start..start + n]);
+                    let field = self.same_values(*fty, x.to_vec(), y.to_vec(), at);
+                    same = if k == 0 {
+                        field
+                    } else {
+                        self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, same, field))
+                    };
+                }
+                same
+            }
+            Ty::Opt(inner) if !inner.has_niche() => {
+                self.binary_maybe_both(TB::Eq, *inner, av, bv, at)[0].clone()
+            }
+            _ => self
+                .binary_values(TB::Eq, ty, ty, av, bv, at)
+                .first()
+                .cloned()
+                .unwrap_or(Operand::I32(1)),
+        }
+    }
+
+    /// Whether two lists of `item`s are `==`: as many items, and each the same as
+    /// the other's at its place. The first that differs ends it.
+    fn same_lists(&mut self, item: Ty, av: &[Operand], bv: &[Operand], at: TextRange) -> Operand {
+        let stride = list_stride(item) as i32;
+        let same = self.temp(ValTy::I32);
+        self.emit(Inst::Set(
+            same,
+            Expr::Bin(BinOp::Eq, ValTy::I32, av[1].clone(), bv[1].clone()),
+        ));
+        let (pa, pb, i) = (
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+        );
+        self.emit(Inst::Set(pa, Expr::Op(av[0].clone())));
+        self.emit(Inst::Set(pb, Expr::Op(bv[0].clone())));
+        self.emit(Inst::Set(i, Expr::Op(Operand::I32(0))));
+        self.out.push(Vec::new());
+        let end = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(i), av[1].clone()),
+        );
+        let differs = self.set(
+            ValTy::I32,
+            Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(same)),
+        );
+        let done = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, end, differs));
+        self.emit(Inst::BrIf(done, 1));
+        let x = self.load_row(item, Operand::Local(pa), 0);
+        let y = self.load_row(item, Operand::Local(pb), 0);
+        let one = self.same_values(item, x, y, at);
+        self.emit(Inst::Set(same, Expr::Op(one)));
+        for p in [pa, pb] {
+            self.emit(Inst::Set(
+                p,
+                Expr::Bin(
+                    BinOp::Add,
+                    ValTy::I32,
+                    Operand::Local(p),
+                    Operand::I32(stride),
+                ),
+            ));
+        }
+        self.emit(Inst::Set(
+            i,
+            Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
+        ));
+        self.loop_end();
+        Operand::Local(same)
+    }
+
     /// Two `T?` that carry whether they are there first: alike when neither is,
     /// or both are and are equal; `!=` is the other way.
     fn binary_maybe_both(
@@ -7753,6 +7843,16 @@ impl Lw<'_> {
         bv: Vec<Operand>,
         at: TextRange,
     ) -> Vec<Operand> {
+        // Two lists or two structs, and so a list's `contains` of either (a struct
+        // of no fields too) [T3, dec:1001].
+        if matches!(op, TB::Eq | TB::Ne) && matches!(aty, Ty::List(_) | Ty::Struct(_)) {
+            let same = self.same_values(aty, av, bv, at);
+            return vec![if op == TB::Ne {
+                self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, same))
+            } else {
+                same
+            }];
+        }
         if av.is_empty() || bv.is_empty() {
             return vec![];
         }
