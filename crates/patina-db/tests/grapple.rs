@@ -424,9 +424,12 @@ fn the_cost_of_a_motion_in_code() {
     // Engine bulk-20 (26,192 and 15,106 before; batch U): the declarations end with
     // `component_catch_ups` (catchup-countdown E-C1), which a mod with none writes as an
     // empty list: one byte, in the core.
+    // P5 (night/traces `acbab745`, 2026-12-01; 26,193 and 15,107 before): `aim.trace`'s hit
+    // decodes its normal and block and is seven values wider, and the call takes the
+    // trace's shape: 253 bytes, all of it core.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (26_193, 15_107),
+        (26_446, 15_360),
         "the grapple"
     );
     let s1 = sizes(&one.core);

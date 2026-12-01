@@ -93,8 +93,7 @@ fn calls_made(
     });
     let mut run = Run::new(caller, h);
     run.dispatch(component, "use", (2, 20), (4, 40)).unwrap();
-    let out = called.borrow().clone();
-    out
+    called.borrow().clone()
 }
 
 /// The callee's side: `function` of the provider's `component` offered to another

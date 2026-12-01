@@ -1422,7 +1422,7 @@ fn written(n: &patina_syntax::SyntaxNode) -> Option<TextRange> {
     let tokens = n.descendant_tokens();
     let mut code = tokens.iter().filter(|t| !t.kind.is_trivia());
     let first = code.next()?;
-    let last = code.last().unwrap_or(first);
+    let last = code.next_back().unwrap_or(first);
     Some(TextRange::new(first.range.start, last.range.end))
 }
 

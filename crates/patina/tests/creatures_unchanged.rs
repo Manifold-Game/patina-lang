@@ -348,10 +348,15 @@ fn mods_without_creatures_are_what_main_builds() {
 /// A2 (2026-11-30): a screen's `int` may come as a whole `F32`, and the request decoder
 /// takes it: the auction, whose requests take ints, 96 bytes more (96 shipped;
 /// 45,958 / 35,657 before). Every other mod is byte for byte as it was.
+///
+/// P5 (night/traces `acbab745`, 2026-12-01): `aim.trace`'s hit decodes its normal and
+/// block and is seven values wider, and the call takes the trace's shape: the grapple,
+/// which traces, 296 bytes more (296 shipped; 25,567 / 19,346 before). Every other mod is
+/// byte for byte as it was. Measured in the night's final run against engine `a925bc5826`.
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (36_601, 27_934)),
     ("patina-belt", (29_341, 21_709)),
-    ("patina-grapple", (25_567, 19_346)),
+    ("patina-grapple", (25_863, 19_642)),
     ("patina-towers", (70_160, 57_114)),
     ("patina-coin", (33_463, 24_932)),
     ("patina-auction", (46_054, 35_753)),
