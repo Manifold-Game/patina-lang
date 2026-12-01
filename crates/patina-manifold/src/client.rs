@@ -3771,7 +3771,8 @@ impl Glue<'_> {
     ///   ([`CAMERA_POSITION`]) along the direction made one long, entities included
     ///   unless `hits` is `.blocks`; with `.entities` a block hit is none. The hit's
     ///   point is the eye plus the direction times the distance; its entity the
-    ///   engine's session handle, as both of client code's entity values.
+    ///   engine's session handle, as both of client code's entity values; its normal
+    ///   zero and its block none, which client code doesn't read [P5].
     /// - [`POINTER_ENTITY`]`(within) -> Entity?`: along the pointer's ray
     ///   ([`POINTER_ORIGIN`], [`POINTER_DIRECTION`]), entities included: the entity
     ///   when the nearest hit is one.
@@ -3845,12 +3846,9 @@ impl Glue<'_> {
         let st = self.client_state(m);
         let camera = name == CAMERA_TRACE;
         let (params, results) = if camera {
-            let mut r = vec![ValTy::I32];
-            r.extend([ValTy::F64; 4]);
-            r.extend([ValTy::I32, ValTy::I64, ValTy::I64]);
             (
                 vec![ValTy::F64, ValTy::F64, ValTy::F64, ValTy::F64, ValTy::I32],
-                r,
+                crate::predicted::trace_results(),
             )
         } else {
             (vec![ValTy::F64], vec![ValTy::I32, ValTy::I64, ValTy::I64])
@@ -3979,6 +3977,9 @@ impl Glue<'_> {
             out.push(l(x));
         }
         out.extend([l(dist), l(is_entity), l(hit), l(hit)]);
+        // No normal and no block: client code's hit is a server hit's point,
+        // distance and entity, and reading the others is the server's (tier 1, P5).
+        out.extend(none[8..].iter().cloned());
         b.ret(out);
         Ok(b.finish())
     }

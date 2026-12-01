@@ -263,6 +263,16 @@ component Dash {
 }
 ```
 
+`entity.aim.trace(within:, hits:, shape:)` is the nearest thing along the press's aim:
+`hits:` is `.blocks`, `.entities` or `.anything`, and `shape:` is `.ray` (when left out)
+or `.sphere(r)`, a sphere of radius `r` swept along the ray, which meets what passes
+within `r` of it (the engine holds `r` to 8 m). A `Hit` has its `point`, its `distance`
+along the ray, the `entity` it hit (tested in predicted code, used in `server { }`), the
+`normal` the surface it hit faces (a `Vec3` one long, out of the block's face or the
+body's box), and the `block` it hit, a `BlockPos?` that is `none` for an entity. Both
+machines read the normal and the block alike. `world.trace(from:, to:, hits:)` gives the
+same `Hit?` along a segment, never rewound.
+
 In a development session the studio compares each predicted run with the server's, and
 when they differ it names the first effect that differs, with its line. Effects are
 counted in the engine's order, not the source's. The synced vars the run changed come
@@ -379,7 +389,8 @@ client component Prompt {
   away from the plane.
 - `camera.trace(toward: camera.forward, within: 60m)` is the nearest thing along a ray
   from the camera's eye, as this machine has the world: a `Hit?` like a server trace's,
-  its `point`, `distance` and `entity` (`hits: .blocks` leaves entities out).
+  its `point`, `distance` and `entity` (`hits: .blocks` leaves entities out). Its
+  `normal` and `block` are the server's: reading either in client code is P0854.
   `pointer.entity(within: 100m)` is the `Entity?` under the pointer, `none` when a block
   is nearer: `pointer.entity(within: 100m) == entity` is whether the pointer is on this
   entity. A hit's entity is the same kind of value as `entity`, and this machine's own

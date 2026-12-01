@@ -428,14 +428,17 @@ pub enum Lowering {
     EntityWithin {
         func: (String, String),
     },
-    /// `aim.trace(within:, hits:)`: `entity.trace` from the press's eye.
+    /// `aim.trace(within:, hits:, shape:)`: `entity.trace` from the press's eye.
     Trace {
         func: (String, String),
     },
-    /// A hit's point, entity and distance.
+    /// A hit's point, entity and distance; the way the surface faces and the block's
+    /// cell [P5].
     HitPoint,
     HitEntity,
     HitDistance,
+    HitNormal,
+    HitBlock,
     /// `play_cue(sound, at:)`: a local cue in predicted code, else a sound event
     /// at the point.
     PlayCue {
@@ -783,6 +786,8 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:hit.point"
         | "guest:hit.entity"
         | "guest:hit.distance"
+        | "guest:hit.normal"
+        | "guest:hit.block"
         | "guest:model"
         | "guest:motion"
         | "guest:part"
@@ -1159,6 +1164,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:hit.point"
                 | "guest:hit.entity"
                 | "guest:hit.distance"
+                // Both machines trace the same blocks [P5].
+                | "guest:hit.normal"
+                | "guest:hit.block"
                 | "guest:model"
                 | "guest:motion"
                 | "guest:part"
@@ -1261,6 +1269,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:hit.point") => Lowering::HitPoint,
             Some("guest:hit.entity") => Lowering::HitEntity,
             Some("guest:hit.distance") => Lowering::HitDistance,
+            Some("guest:hit.normal") => Lowering::HitNormal,
+            Some("guest:hit.block") => Lowering::HitBlock,
             Some("Client.play_sound") => Lowering::PlayCue {
                 local: any_fn("Client", "play_sound")?,
                 emit: member_fn("Entity", "play_sound")?,

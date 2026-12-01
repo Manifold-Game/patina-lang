@@ -430,6 +430,14 @@ fn no_hit() -> Vec<Val> {
     let mut v = vec![Val::I32(0)];
     v.extend([Val::F64(0.0); 4]);
     v.extend([Val::I32(0), Val::I64(0), Val::I64(0)]);
+    v.extend(no_normal_or_block());
+    v
+}
+
+/// A client hit's normal and block: none read, so zero and none (P5).
+fn no_normal_or_block() -> Vec<Val> {
+    let mut v = vec![Val::F64(0.0); 3];
+    v.extend([Val::I32(0), Val::I64(0), Val::I64(0), Val::I64(0)]);
     v
 }
 
@@ -473,6 +481,7 @@ fn each_call_holds_its_distance_and_reads_its_hit() {
             Val::F64(f64::from(d)),
         ]);
         v.extend([Val::I32(0), Val::I64(0), Val::I64(0)]);
+        v.extend(no_normal_or_block());
         v
     };
     let entity = |e: i64, d: f32| {
@@ -484,6 +493,7 @@ fn each_call_holds_its_distance_and_reads_its_hit() {
             Val::F64(f64::from(d)),
         ]);
         v.extend([Val::I32(1), Val::I64(e), Val::I64(e)]);
+        v.extend(no_normal_or_block());
         v
     };
     let down = [0.0, -2.0, 0.0];

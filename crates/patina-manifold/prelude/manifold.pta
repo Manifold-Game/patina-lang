@@ -188,16 +188,18 @@ host type Aim: unit
 // What a trace may hit.
 enum Hits { blocks, entities, anything }
 
-// What a trace hit: where, how far along the ray, and the entity, if it was one.
+// What a trace hit: where, how far along the ray, the entity, if it was one, the way
+// the surface faces and the block, if it was one.
 host type Hit: hit
 
 // The press's aim, as the presser saw it: only a predicted handler has one, and only
 // on its own entity (`entity.aim`).
 host let Entity.aim: Aim = "guest:aim"
 
-// The nearest thing along the aim, within a distance. On the player's machine
-// it is what that machine has; on the server, what the player saw.
-host fn Aim.trace(within: distance, hits: Hits) -> Hit? = "World.trace"
+// The nearest thing along the aim, within a distance: what a ray meets, or with
+// `shape: .sphere(r)` what passes within `r` of it. On the player's machine it is
+// what that machine has; on the server, what the player saw.
+host fn Aim.trace(within: distance, hits: Hits, shape: TraceShape = .ray) -> Hit? = "World.trace"
 
 // Where the trace hit.
 host let Hit.point: Vec3 = "guest:hit.point"
@@ -449,7 +451,8 @@ host let World.space: WorldSpace = "guest:world.space"
 host fn Experience.worlds(kind: WorldKind) -> [WorldSpace] = "World.of_kind"
 
 // The realm the code runs in (the save's own world's in this compiler): a named group
-// of worlds. `realm.report(player, …)` and `on realm.<event>` reach its components.
+// of worlds. Its own components are `realm.Questbook`; `realm.report(player, …)` and
+// `on realm.<event>` reach them too.
 host type Realm: unit
 host let realm: Realm = "guest:realm"
 
@@ -1333,3 +1336,26 @@ host let Area.cells: [BlockPos] = "guest:shape.cells"
 // The smallest box that holds the area, its smaller corner first. A box's bounds
 // hold the same cells.
 host let Area.bounds: Area = "guest:shape.bounds"
+
+// ---- The rest of a trace's hit, and a sphere's trace [P5] --------------------------------
+// (Last, so every binding above keeps its place.)
+
+// A trace's shape: a ray, or a sphere of `radius` swept along it, which meets what
+// passes within `radius` of the ray. The engine holds a radius to 8 m, and takes one
+// not above zero as a ray.
+enum TraceShape { ray, sphere(radius: distance) }
+// The way the surface it hit faces, one long: out of the block's face, or out of the
+// body's box or hit volume the trace entered. Server and predicted code's: client
+// code's `camera.trace` gives none.
+host let Hit.normal: Vec3 = "guest:hit.normal"
+// The block it hit: none when it hit an entity. Server and predicted code's, as
+// `normal` is.
+host let Hit.block: BlockPos? = "guest:hit.block"
+
+// ---- The realm's own components [O8] ---------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The entity a realm's own components are on (`realm.Questbook`): the carrier of the
+// realm this world (the save's own in this compiler) is in. A world in no realm, or a
+// realm with no components of its own, fails the run.
+host let Realm.carrier: Entity = "guest:realm.carrier"

@@ -11,6 +11,8 @@
 //! - The breaker's run opens a crypt and then fails (the crypt has no components until
 //!   the run succeeds, and reading one fails it): the crypt never opens, so the lever's
 //!   crypt is the only one listed.
+//! - `a_counter_reaches_its_realms_own_tally`: a counter's use reads and adds to the
+//!   tally of the realm its world is in (`realm.Tally`), on the default realm's carrier.
 
 mod support;
 
@@ -22,6 +24,8 @@ const PACK: &str = "patina-e2e-worlds";
 const LEVER: &str = "patina-worlds:lever";
 const BREAKER: &str = "patina-worlds:breaker";
 const LEVER_PUBLIC: &str = "patina-worlds:lever--public";
+const COUNTER: &str = "patina-worlds:counter";
+const COUNTER_PUBLIC: &str = "patina-worlds:counter--public";
 
 /// The lever's synced part: what each use saw.
 #[derive(Debug, Default, PartialEq)]
@@ -157,5 +161,40 @@ fn a_lever_opens_a_crypt_sends_its_user_and_closes_it() {
         problems.iter().all(|p| p.contains("isn't open")),
         "only the breaker's failure: {problems:#?}"
     );
+    server.shutdown().unwrap();
+}
+
+/// The counter's synced `seen`: the tally it read, plus its own use.
+fn counted(server: &mut Server, counter: u64) -> i64 {
+    let b = support::part_or_none(server, counter, COUNTER_PUBLIC).unwrap_or_default();
+    if b.is_empty() {
+        return 0;
+    }
+    let mut at = 0;
+    support::int_at(&b, &mut at)
+}
+
+#[test]
+fn a_counter_reaches_its_realms_own_tally() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(MOD);
+    copy_sources(MOD, &dir);
+    let mut session = Session::open(&dir, &[]);
+    session
+        .build()
+        .unwrap_or_else(|e| panic!("the mod compiles: {e:#?}"));
+    player_pack(&tmp.path().join(PACK), PACK, &[], true);
+    let (mut server, mut player, body, at) = serve(tmp.path());
+    let counter = support::spawn(&mut server, COUNTER, at + glam::Vec3::new(2.0, 0.0, 2.0));
+    server.step_with(&mut [&mut player], 4).unwrap();
+
+    // Each use reads the realm's tally, as the uses before it left it, and adds one.
+    for n in 1..=3 {
+        support::use_entity(&mut server, body, counter);
+        step(&mut server, &mut player, 10);
+        assert_eq!(counted(&mut server, counter), n, "use {n}");
+    }
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no run failed: {problems:#?}");
     server.shutdown().unwrap();
 }
