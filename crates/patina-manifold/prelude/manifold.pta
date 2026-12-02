@@ -238,6 +238,7 @@ host fn Entity.make_noise(loudness: int) = "Entity.make_noise"
 // entity's own, so things made together do not all run on the same tick. Either
 // way the interval is what the engine is answered after the code.
 host fn Entity.timer_runs(interval: time) -> bool = "guest:timer.runs"
+host fn Entity.timer_starts() -> bool = "guest:timer.starts"
 
 // ---- Motion [P4] ------------------------------------------------------------------
 

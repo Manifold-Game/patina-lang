@@ -367,6 +367,9 @@ pub enum Lowering {
     /// `entity.timer_runs(interval)`: a timer's interval, read before its code,
     /// and whether the code runs [T5] ([`crate::timers`]).
     TimerRuns,
+    /// `entity.timer_starts()`: whether `on start`'s code runs, on the timer's
+    /// starting row alone [D5] ([`crate::timers`]).
+    TimerStarts,
     /// `marker.position`: where a placed thing a setting points at is [M1].
     PlacedPosition,
     /// `world.spawn(prefab, at:)`: a reserved lasting id and a spawn op [T1].
@@ -853,6 +856,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         "guest:item.name"
         | "guest:inventory.room_for"
         | "guest:timer.runs"
+        | "guest:timer.starts"
         | "guest:block.near"
         | "guest:world.block_at"
         | "guest:world.block_as"
@@ -1306,6 +1310,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:inventory.room_for") => Lowering::ItemRoom,
             Some("guest:inventory.give") => Lowering::ItemGive,
             Some("guest:timer.runs") => Lowering::TimerRuns,
+            Some("guest:timer.starts") => Lowering::TimerStarts,
             Some("guest:placed.position") => Lowering::PlacedPosition,
             Some("guest:spawn") => Lowering::Spawn,
             Some("guest:entity.pending") => Lowering::Pending,

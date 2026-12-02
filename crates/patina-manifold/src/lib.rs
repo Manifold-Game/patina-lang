@@ -3322,6 +3322,7 @@ impl Backend {
                         reach: reach(input.components, ci),
                         decl: run.decl,
                         at: first_pos(&run.body),
+                        starts: c.handlers[hi].every.as_deref() == Some("start"),
                         limited: timers::reaches(
                             &m,
                             &f.qualified,

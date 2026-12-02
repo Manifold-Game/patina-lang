@@ -109,6 +109,14 @@ A timer is the engine's: the engine keeps when each runs next, with the entity.
   runs keeps its time. Rewriting the interval (`1 / fire_rate` to `2 / fire_rate`)
   makes it a new timer, which starts as a new entity's does.
 - A timer survives a save and a restart and runs on at the tick it was due.
+- **`on start`** runs once for each entity, on its component's first tick (after a
+  spawn, an add, or a live edit that adds the component or the handler), and not again
+  when a save restores it. An entity saved before its mod had `on start` runs it once
+  when it loads. It is a timer of the component's that runs code on its first run
+  alone, and it counts against the 4,096 timers as any timer does. A start that fails
+  is undone and tried again a second later; a start that waits runs as a task, as a
+  timer's code does. It is given nothing (P0506). A block has none (P0475), nor a
+  client component.
 - **A component's `on catch_up(missed: int, away: time)`** runs once when its entity
   comes back after being saved away: a restart (with the world's
   `manifold:offline-credit`, the server-off time counts too, up to its cap), its world

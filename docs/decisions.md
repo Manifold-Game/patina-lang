@@ -1395,6 +1395,17 @@ owner, 2026-11-20, accepting the provisional call]:
   [decided under the owner's delegation, 2026-11-15].
 - Per-tick work for hundreds of entities belongs in engine-backed components (PathFollower).
   `on tick` stays available, and the studio shows its cost.
+- `on start { … }` runs once for each entity, on its component's first tick: after a
+  spawn, an add, or a live edit that adds the component or the handler. A copy a save
+  restores has started already and doesn't run it again; one saved before the mod had
+  `on start` runs it once when it loads. It is a timer the compiler builds on the
+  engine's starting row, so it needs no engine change: its code runs on that row
+  alone, and its timer is then answered the longest interval the engine keeps. A start
+  that fails is undone and tried again a second later, as a timer's first run is; one
+  whose component needs something still missing waits and is asked again the next
+  tick. Its code may wait, as a timer's does. It is given nothing (P0506), a block has
+  none (P0475: a block's cells start at its type's values), and neither has a client
+  component [D5; decided under the owner's delegation, 2026-12-02].
 
 ## Blocks
 

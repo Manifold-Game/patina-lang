@@ -6556,6 +6556,54 @@ fn handler_sig(
             request: None,
         });
     }
+    // `on start` [D5]: once, when the component first exists on its entity (a
+    // spawn, an add, a reload that adds it), on the engine's starting row of a
+    // timer of its own. A copy a save restores has started already, and doesn't.
+    if let ([_], None) = (words.as_slice(), h.interval())
+        && event_name == "start"
+        && prelude.event("start").is_none()
+        && sig.events.iter().all(|e| e.name != "start")
+    {
+        if let Some(p) = h.predicted() {
+            diags.push(predicted_on_wrong_event(p.range, &event_name));
+        }
+        if sig.is_block() {
+            diags.push(
+                Diagnostic::error(
+                    "P0475",
+                    range,
+                    "a block has no `on start`: its cells start at its block type's values",
+                )
+                .help("a block's code runs from its timers and the events its type hears"),
+            );
+            return None;
+        }
+        if sig.client.is_some() {
+            diags.push(client_hears(range, "start"));
+            return None;
+        }
+        if let Some(p) = h.params().next() {
+            diags.push(
+                Diagnostic::error("P0506", p.range(), "`on start` is given nothing")
+                    .help("write `on start { … }`: the component's own vars and `entity` are there"),
+            );
+        }
+        return Some(HandlerSig {
+            event: event_name,
+            event_id: BindingId(0),
+            script: None,
+            event_range: range,
+            params: Vec::new(),
+            qualified: format!("{component}.start"),
+            member_index,
+            predicted: None,
+            action: None,
+            source: None,
+            every: Some("start".to_string()),
+            block_timer: None,
+            request: None,
+        });
+    }
     // A timer: `on every 0.5s` [T5]. How often is checked with its code.
     if let ([_], Some(how_often)) = (words.as_slice(), h.interval())
         && event_name == "every"

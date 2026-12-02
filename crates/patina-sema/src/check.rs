@@ -13897,6 +13897,11 @@ impl Cx<'_> {
             return body;
         }
         let Some(written) = h.interval() else {
+            if let [word] = h.event().as_slice()
+                && word.text == "start"
+            {
+                return self.start_run(h, body);
+            }
             return self.tick_run(h, body);
         };
         let range = written.range();
@@ -14006,6 +14011,38 @@ impl Cx<'_> {
                         ty: Ty::Time,
                         range,
                     }],
+                    missing,
+                },
+                ty: Ty::Bool,
+                range,
+            },
+            then: body,
+            otherwise: Vec::new(),
+            range,
+        }]
+    }
+
+    /// `on start`'s run [D5]: its timer's code runs on the engine's starting row
+    /// alone, and the timer then waits longer than any world lasts.
+    fn start_run(&mut self, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<Stmt> {
+        let range = h.event_range();
+        let Some(starts) = self.cx.prelude.member(Ty::Entity, "timer_starts") else {
+            return body;
+        };
+        let missing = starts
+            .target
+            .is_none()
+            .then(|| "this host has no timers".to_string());
+        vec![Stmt::If {
+            cond: Expr {
+                kind: ExprKind::HostCall {
+                    binding: starts.id,
+                    receiver: Box::new(Expr {
+                        kind: ExprKind::SelfEntity,
+                        ty: Ty::Entity,
+                        range,
+                    }),
+                    args: Vec::new(),
                     missing,
                 },
                 ty: Ty::Bool,

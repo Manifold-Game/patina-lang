@@ -136,6 +136,22 @@ component Beacon {
 }
 ```
 
+`on start { … }` runs once for each entity, on its component's first tick: after the
+entity is spawned, after the component is added, or after a live edit adds the
+component or the handler. It doesn't run again when a save restores the entity. A start
+that fails is undone and tried again a second later. It is given nothing; a block has
+none, and neither has a client component.
+
+```patina
+component Turret {
+    sync var armed = false
+
+    on start {
+        armed = true
+    }
+}
+```
+
 A block's timers also take a random form: `on every ~8min` (a chance on every tick
 averaging that interval), `on every 1s, chance: 0.05`, and `on every 6min..10min`, and
 may count in ticks (`on every 20t`) ([Components and data](components-and-data.md#blocks)).

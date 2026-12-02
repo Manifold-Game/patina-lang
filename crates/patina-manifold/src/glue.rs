@@ -910,6 +910,7 @@ impl<'a> Glue<'a> {
                 } => self.world_tell(m, iface, func, styles)?,
                 Lowering::TaskCancel => self.task_cancel(m)?,
                 Lowering::TimerRuns => self.timer_runs_fn()?,
+                Lowering::TimerStarts => self.timer_starts_fn()?,
                 Lowering::PlayerId => crate::world::player_id_fn(),
                 Lowering::PlacedPosition
                 | Lowering::WorldCarrier
@@ -1456,6 +1457,10 @@ impl<'a> Glue<'a> {
                                 args[2.min(args.len())..].to_vec(),
                                 results,
                             ));
+                        }
+                        Lowering::TimerStarts => {
+                            needed.insert(binding);
+                            out.push(call(crate::timers::STARTS, Vec::new(), results));
                         }
                         // An entity spawned in this run has its lasting id and no
                         // handle yet.
