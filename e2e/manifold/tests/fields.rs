@@ -21,9 +21,10 @@
 //! - `fields_and_a_wait_changed_together`: one edit changes the round's fields and
 //!   what `play_round`'s `wait 1s` keeps; the engine drops the paused round
 //!   (`tasks.take-lost`), and the new `on load` restarts the rounds.
-//! - `an_edit_the_engine_refuses`: a first synced var on the test-only `Referee`
-//!   adds a part; the compiler says so at its line, the engine refuses it, and the
-//!   round carries on in the old code.
+//! - `a_first_synced_var_is_added_live`: a first synced var on the test-only
+//!   `Referee` adds a part; the engine's development reload adds it to the running
+//!   world (`reload_adds_components`), the compiler says nothing, and the round
+//!   carries on.
 //! - `field_changes_across_a_save_and_a_restart`: save, quit, rename and change a
 //!   type, load: the saved copy upgrades and the paused round carries on; then a
 //!   second restart whose edit moves a wait loses the round, and `on load`
@@ -48,6 +49,7 @@ const KOTH_PUBLIC: &str = "patina-koth:king_of_the_hill--public";
 const KOTH_SETTINGS: &str = "patina-koth:king_of_the_hill--settings";
 const SCORE_PUBLIC: &str = "base:scoreboard--public";
 const DRILL_PUBLIC: &str = "patina-koth:drill--public";
+const REFEREE_PUBLIC: &str = "patina-koth:referee--public";
 
 // `enum Phase { waiting, countdown, playing, results }`
 const COUNTDOWN: u64 = 1;
@@ -1046,7 +1048,7 @@ fn fields_and_a_wait_changed_together() {
 }
 
 #[test]
-fn an_edit_the_engine_refuses() {
+fn a_first_synced_var_is_added_live() {
     let tmp = tempfile::tempdir().unwrap();
     let Round {
         mut session,
@@ -1055,36 +1057,39 @@ fn an_edit_the_engine_refuses() {
         carrier,
     } = start(tmp.path(), None, |s| s);
     let before = tasks(&mut server);
-    // The referee has no synced var: its first adds a part, an added component.
+    // The referee has no synced var: its first adds a part, which the engine's
+    // development reload adds to the world that carries the referee.
     let referee = session.file("referee.pta");
     let edited = referee.replace(
-        "component Referee {\n",
-        "component Referee {\n    sync var balanced = 0\n",
+        "component Referee {
+",
+        "component Referee {
+    sync var balanced = 0
+",
     );
     let saved = session
         .save("referee.pta", &edited)
         .expect("the edit compiles");
-    eprintln!("the compiler: {:#?}", saved.warnings);
-    assert_eq!(saved.warnings.len(), 1, "{:?}", saved.warnings);
-    let w = &saved.warnings[0];
-    assert!(
-        w.starts_with("scripts/referee.pta:6:14 P0970 this edit needs a restart"),
-        "{w}"
-    );
-    assert!(w.contains("referee--public"), "{w}");
+    assert!(saved.warnings.is_empty(), "{:?}", saved.warnings);
     keep(&mut server);
-    reload::refused_with(&mut server, &mut [&mut ada], MOD_ID);
-    let refused = reload::refusal_words(&ada);
-    assert!(refused.contains("referee--public"), "{refused}");
-    eprintln!("the engine: {refused}");
-    assert!(refused.contains("a component was added"), "{refused}");
-    // The round carries on in the code it had.
+    reload::reloaded_with(&mut server, &mut [&mut ada], MOD_ID);
+    assert!(
+        support::part_or_none(&mut server, carrier, REFEREE_PUBLIC).is_some(),
+        "the world carries the referee's new part"
+    );
+    assert_eq!(support::first_int(&mut server, carrier, REFEREE_PUBLIC), 0);
+    // The round carries on.
     assert_eq!(tasks(&mut server), before);
     let a = score(&mut server, carrier);
     step_until(&mut server, &mut ada, 2 * TPS, "the next point", |s| {
         score(s, carrier) > a
     });
     assert_eq!(phase(&mut server, carrier), PLAYING);
+    assert!(
+        problems(&mut server).is_empty(),
+        "{:?}",
+        problems(&mut server)
+    );
 }
 
 #[test]

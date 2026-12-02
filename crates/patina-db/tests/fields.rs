@@ -20,7 +20,7 @@ fn root() -> PathBuf {
 }
 
 mod review_driver_support;
-use review_driver_support::{assets, backend, base_closure, base_interfaces};
+use review_driver_support::{assets, backend, base_closure, base_interfaces, without};
 
 fn koth() -> String {
     std::fs::read_to_string(root().join("tests/mods/patina-koth/scripts/king_of_the_hill.pta"))
@@ -400,12 +400,26 @@ fn edits_a_running_game_cant_take_live_are_reported() {
         )]
     );
 
-    // A first synced var on the referee adds a part: the engine needs a restart.
-    let mut w = Watch::new(&backend);
-    let b = w.save_referee(&referee().replace(
+    // A first synced var on the referee adds a part: an engine whose development
+    // reload adds components takes it live...
+    let balanced = referee().replace(
         "component Referee {\n",
         "component Referee {\n    sync var balanced = 0\n",
-    ));
+    );
+    if backend
+        .bundle
+        .description
+        .features
+        .get("reload_adds_components")
+        == Some(&true)
+    {
+        let b = Watch::new(&backend).save_referee(&balanced);
+        assert!(b.diagnostics.is_empty(), "{:?}", b.diagnostics);
+    }
+    // ...and an older one needs a restart.
+    let older = without(&["reload_adds_components"]).expect("an engine");
+    let mut w = Watch::new(&older);
+    let b = w.save_referee(&balanced);
     let d = &b.diagnostics[0];
     assert_eq!(b.diagnostics.len(), 1, "{:?}", b.diagnostics);
     assert_eq!(d.code, "P0970");

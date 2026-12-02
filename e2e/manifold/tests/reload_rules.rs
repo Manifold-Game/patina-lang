@@ -339,8 +339,9 @@ fn dropping_the_cooldown_is_refused_for_replication() {
 
 /// R4 and R9c: a script deleted under a live game, then put back. Deleted: the build
 /// warns that its component goes (`P0972`), and the engine takes the component's
-/// parts off the entities that carry them. Put back: the build warns that the
-/// returning part needs a restart (`P0970`), and the engine refuses it.
+/// parts off the entities that carry them. Put back: the engine's development reload
+/// adds it again (`reload_adds_components`), so the build says nothing: the door that
+/// stands and every door spawned after carry it, at its starting values.
 #[test]
 fn a_script_deleted_and_restored_under_a_live_game() {
     const MOD_ID: &str = "patina-door";
@@ -399,22 +400,37 @@ fn a_script_deleted_and_restored_under_a_live_game() {
     let saved = w.session.build().expect("the mod builds with it");
     eprintln!("restored: {:#?}", saved.warnings);
     assert!(
-        saved.warnings.iter().any(|x| x.contains(" P0970 ")),
-        "the build says the returning component needs a restart: {:#?}",
+        saved.warnings.is_empty(),
+        "the engine adds a returning component live: {:#?}",
         saved.warnings
     );
-    reload::refused_with(&mut w.server, &mut [&mut w.ada], MOD_ID);
-    let words = reload::refusal_words(&w.ada);
-    assert!(words.contains("door_log"), "{words}");
-    eprintln!("the engine: {words}");
-    assert!(words.contains("a component was added"), "{words}");
+    reload::reloaded_with(&mut w.server, &mut [&mut w.ada], MOD_ID);
+    // The standing door carries a DoorLog again, as its archetype lists it, from
+    // its starting value; so does a door spawned after the reload.
     assert_eq!(
-        support::part_or_none(&mut w.server, door, LOG_PUBLIC),
-        None,
-        "the door still has no DoorLog"
+        support::first_int(&mut w.server, door, LOG_PUBLIC),
+        0,
+        "the standing door has its DoorLog back, at its starting value"
     );
     w.use_on(door);
-    assert!(open(&mut w), "and still works, in the code the engine kept");
+    assert!(open(&mut w), "and still works");
+    w.step(2);
+    assert_eq!(
+        support::first_int(&mut w.server, door, LOG_PUBLIC),
+        1,
+        "and the DoorLog counts again"
+    );
+    let second = support::spawn(
+        &mut w.server,
+        "patina-door:door",
+        w.at + glam::Vec3::new(-1.5, 0.0, 0.0),
+    );
+    w.step(2);
+    assert_eq!(
+        support::first_int(&mut w.server, second, LOG_PUBLIC),
+        0,
+        "a door spawned after the reload carries one too"
+    );
     w.no_problems();
     w.server.shutdown().unwrap();
 }

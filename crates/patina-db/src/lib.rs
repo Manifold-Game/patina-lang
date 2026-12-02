@@ -2506,6 +2506,7 @@ impl Db {
                     &names,
                     &amount_ranges,
                     &upgraded,
+                    reload::Live::of(&self.backend.bundle.description.features),
                 );
                 let mut warnings = said.diagnostics;
                 warnings.sort_by(|a, b| {

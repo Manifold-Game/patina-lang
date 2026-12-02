@@ -522,11 +522,11 @@ fn a_refused_op_fails_the_run_at_the_call() {
 
 /// R8: a permission dropped from `mod.toml` between two sessions. The second
 /// session's first build has only the folder to go by: it compares the save with the
-/// shape the folder's component carries, and warns that the change needs a restart.
-/// The engine, which watches `mod.toml`, refuses it, and the running code keeps the
-/// permission it was started with.
+/// shape the folder's component carries. The engine, which watches `mod.toml`,
+/// re-approves what a development session's mod `uses` (`reload_reapproves_uses`), so
+/// the build says nothing and the running code loses the permission at once.
 #[test]
-fn a_dropped_permission_needs_a_restart() {
+fn a_dropped_permission_applies_live() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD_ID);
     copy_sources(MOD_ID, &dir);
@@ -569,16 +569,11 @@ fn a_dropped_permission_needs_a_restart() {
     let saved = Session::open(&dir, std::slice::from_ref(&content))
         .build()
         .expect("it compiles");
-    eprintln!("the build: {:#?}", saved.warnings);
-    assert_eq!(
-        saved.warnings,
-        [
-            "scripts/coin.pta:3:11 P0970 this edit needs a restart: the mod's permissions (`[permissions] uses` in mod.toml) changed"
-        ]
-    );
-    reload::refused_with(&mut server, &mut [&mut ada], MOD_ID);
+    assert!(saved.warnings.is_empty(), "{:#?}", saved.warnings);
+    reload::reloaded_with(&mut server, &mut [&mut ada], MOD_ID);
 
-    // The running code still has the permission: a coin touched despawns and pays.
+    // The running code has lost the permission: a coin touched can't despawn itself
+    // (one placed by another), and the run, with its payment, fails.
     let coin = spawn(
         &mut server,
         "patina-coin:coin",
@@ -587,12 +582,13 @@ fn a_dropped_permission_needs_a_restart() {
     server.step_with(&mut [&mut ada], 2).unwrap();
     move_to(&mut server, coin, body);
     server.step_with(&mut [&mut ada], 6).unwrap();
-    assert!(!alive(&mut server, coin), "the coin despawned");
-    assert_eq!(balance(&mut server, body), 1);
+    let said = problems(&mut server);
+    eprintln!("the problems: {said:#?}");
+    assert!(alive(&mut server, coin), "the coin stays");
+    assert_eq!(balance(&mut server, body), 0, "and pays nothing");
     assert!(
-        problems(&mut server).is_empty(),
-        "{:?}",
-        problems(&mut server)
+        said.iter().any(|p| p.contains("entity.others")),
+        "the run is refused for the permission: {said:?}"
     );
     drop(ada);
     server.shutdown().unwrap();

@@ -49,6 +49,16 @@ pub fn backend() -> Option<Arc<Backend>> {
     Some(Arc::new(Backend::new(bundle).expect("the backend")))
 }
 
+/// The engine's backend as an engine without the contract flags `flags` would be
+/// (what an older engine says).
+pub fn without<S: AsRef<str>>(flags: &[S]) -> Option<Arc<Backend>> {
+    let mut bundle = HostBundle::read_manifold_checkout(&engine()?).expect("the host bundle");
+    for f in flags {
+        bundle.description.features.remove(f.as_ref());
+    }
+    Some(Arc::new(Backend::new(bundle).expect("the backend")))
+}
+
 /// The engine's host bundle with `n` made-up `HostEvent` variants after its own,
 /// as an engine that adds kinds of host event would have: a mod's bytes must not
 /// move with them (rung 13, after engine stage 2).
