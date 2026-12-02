@@ -1138,6 +1138,7 @@ pub(crate) fn const_text(
                 Ty::Time => (x, "s"),
                 Ty::Distance => (x, "m"),
                 Ty::Speed => (x, "m/s"),
+                Ty::Acceleration => (x, "m/s/s"),
                 Ty::Angle => (x.to_degrees(), "deg"),
                 Ty::Float => (x, ""),
                 _ => return None,

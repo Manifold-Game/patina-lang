@@ -3755,6 +3755,24 @@ impl Backend {
                     ty: s.ty,
                     step: input.components[ci].fns[fi].qualified.clone(),
                 };
+                // A step that reads the player's input needs an engine that sends
+                // it [P4, revised 2026-12-01]; an older one would hand it zeros.
+                if self
+                    .bundle
+                    .description
+                    .features
+                    .get(motion::STEP_INPUT_FEATURE)
+                    != Some(&true)
+                    && m.functions
+                        .iter()
+                        .any(|f| f.name == kind.step && motion::reads_input(f))
+                {
+                    return Err(format!(
+                        "`{}`'s step reads the player's input (`input.move`, `look`, `rise` or a button), which this engine doesn't send a motion (`{}`): build against an engine that has it",
+                        kind.name,
+                        motion::STEP_INPUT_FEATURE
+                    ));
+                }
                 let f = glue.motion_entry(&mut m, &kind)?;
                 m.functions.push(f);
                 let id = kind.function_id(input.mod_id);

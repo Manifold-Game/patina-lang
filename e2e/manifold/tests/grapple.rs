@@ -438,10 +438,7 @@ fn a_grapple_is_predicted_pulls_and_ends_in_agreement() {
                 elapsed: 3,
                 dt: 0.025,
                 gravity: 9.81,
-                move_axes: [0.0; 3],
-                jump: false,
-                sprint: false,
-                sneak: false,
+                ..Default::default()
             };
             let n = 2000u32;
             let started = Instant::now();

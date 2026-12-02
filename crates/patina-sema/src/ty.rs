@@ -283,6 +283,9 @@ pub enum Ty {
     Distance,
     /// A rate of distance (`18m/s`), in metres per second.
     Speed,
+    /// A rate of speed (`9.8m/s/s`), in metres per second per second [P4, revised
+    /// 2026-12-01].
+    Acceleration,
     /// How often (`2/s`), a second [T5]. One over a rate is a time.
     Rate,
     /// A point in real-world time (`now()`), in milliseconds since 1970 UTC [A8].
@@ -355,6 +358,7 @@ impl Ty {
             "time" => Ty::Time,
             "distance" => Ty::Distance,
             "speed" => Ty::Speed,
+            "acceleration" => Ty::Acceleration,
             "rate" => Ty::Rate,
             "Moment" => Ty::Moment,
             "TimeOfDay" => Ty::TimeOfDay,
@@ -511,7 +515,7 @@ impl Ty {
     pub fn is_quantity(self) -> bool {
         matches!(
             self,
-            Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate
+            Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Acceleration | Ty::Rate
         )
     }
 
@@ -553,7 +557,13 @@ impl Ty {
     pub fn is_floating(self) -> bool {
         matches!(
             self,
-            Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate
+            Ty::Float
+                | Ty::Angle
+                | Ty::Time
+                | Ty::Distance
+                | Ty::Speed
+                | Ty::Acceleration
+                | Ty::Rate
         )
     }
 
@@ -665,6 +675,7 @@ impl fmt::Display for Ty {
             Ty::Time => "time",
             Ty::Distance => "distance",
             Ty::Speed => "speed",
+            Ty::Acceleration => "acceleration",
             Ty::Rate => "rate",
             Ty::Moment => "Moment",
             Ty::TimeOfDay => "TimeOfDay",

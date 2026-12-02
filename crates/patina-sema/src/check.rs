@@ -3219,6 +3219,7 @@ impl Cx<'_> {
                         Ty::Angle => "an angle",
                         Ty::Distance => "a distance",
                         Ty::Speed => "a speed",
+                        Ty::Acceleration => "an acceleration",
                         Ty::Rate => "a rate",
                         _ => "a time",
                     };
@@ -13677,6 +13678,13 @@ impl Cx<'_> {
             }
             (Ty::Distance, Ty::Time, BinOp::FDiv) => Some(Ty::Speed),
             (Ty::Distance, Ty::Speed, BinOp::FDiv) => Some(Ty::Time),
+            // An acceleration: a speed gained over a time, so for a time it is a
+            // speed [P4, revised 2026-12-01].
+            (Ty::Acceleration, Ty::Time, BinOp::Mul) | (Ty::Time, Ty::Acceleration, BinOp::Mul) => {
+                Some(Ty::Speed)
+            }
+            (Ty::Speed, Ty::Time, BinOp::FDiv) => Some(Ty::Acceleration),
+            (Ty::Speed, Ty::Acceleration, BinOp::FDiv) => Some(Ty::Time),
             // How often [T5]: one over a rate is the time between, a number over a
             // time is a rate, and a rate for a time is how many.
             (Ty::Float, Ty::Rate, BinOp::FDiv) => Some(Ty::Time),
@@ -14770,6 +14778,9 @@ impl Cx<'_> {
                     Ty::Speed => {
                         "make it a whole number of metres a second first: `{round(x / 1m/s)}`"
                     }
+                    Ty::Acceleration => {
+                        "make it a whole number of metres a second squared first: `{round(x / 1m/s/s)}`"
+                    }
                     Ty::Rate => "make it a whole number a second first: `{round(x * 1s)}`",
                     Ty::Bool => "choose the words with the value: `if x { … } else { … }`",
                     _ => "show the parts of it that text takes",
@@ -14996,6 +15007,7 @@ fn unit_of(want: Ty) -> &'static str {
         Ty::Angle => "deg",
         Ty::Distance => "m",
         Ty::Speed => "m/s",
+        Ty::Acceleration => "m/s/s",
         Ty::Rate => "/s",
         _ => "s",
     }

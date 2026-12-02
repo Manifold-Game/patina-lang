@@ -399,7 +399,13 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
     match ty {
         // A moment is milliseconds since 1970, UTC [A8].
         Ty::Int | Ty::Moment | Ty::TimeOfDay => vec![ValTy::I64],
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => vec![ValTy::F64],
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Rate => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         // A block read as a type: the cell's value [B6; blocks-1].
         Ty::BlockState(_) => vec![ValTy::I32],
@@ -8822,7 +8828,13 @@ impl Lw<'_> {
                 v
             }
             Ty::Bool | Ty::Enum(_) | Ty::Amount(_) | Ty::BlockState(_) => vec![Piece::Int],
-            Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
+            Ty::Float
+            | Ty::Angle
+            | Ty::Time
+            | Ty::Distance
+            | Ty::Speed
+            | Ty::Acceleration
+            | Ty::Rate => {
                 vec![Piece::Float]
             }
             Ty::Struct(s) => s.fields.iter().flat_map(|(_, t)| Self::shape(*t)).collect(),

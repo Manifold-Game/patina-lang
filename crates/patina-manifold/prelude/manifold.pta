@@ -252,12 +252,21 @@ struct Body {
     on_ground: bool
 }
 
-// What one movement step knows: how long it is, and how many steps the motion has
-// run before it.
+// What one movement step knows: how long it is, how many steps the motion has run
+// before it, the body's gravity, and what its player is doing [P4, revised
+// 2026-12-01]. A body with no player (a creature), or a downed one, has no movement
+// keys and no buttons; its `look` is still where it looks.
 struct StepInput {
     dt: time
     step: int
     gravity: float        // the body's gravity this step, metres a second squared, downward
+    move: Vec3            // where the movement keys point, in the world: flat, length 0 to 1
+    look: Vec3            // the way the body looks, length 1
+    rise: float           // the up and down keys (flying, swimming), -1 to 1
+    jumped: bool          // jump was pressed this step
+    jumping: bool         // jump is held
+    sprinting: bool
+    sneaking: bool
 }
 
 // Why a motion ended.

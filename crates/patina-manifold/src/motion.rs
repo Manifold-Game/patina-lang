@@ -34,6 +34,35 @@ pub const MAKE_NOISE: &str = "patina.host.make_noise";
 /// The engine's reason codes for its own ends; a motion's own is `8 + n`.
 pub const OWN_REASONS: u16 = 8;
 
+/// The engine feature whose step calls carry the player's input [P4, revised].
+pub const STEP_INPUT_FEATURE: &str = "motion_step_input";
+
+/// The bytes of the player's input after `gravity` in a step call.
+const INPUT_BYTES: u32 = 4 + 12 + 12 + 4;
+
+/// `StepInput`'s fields that come from the player's input: the last flat values of
+/// a step's parameters (`move` and `look` three each, `rise`, four buttons).
+pub const INPUT_FLAT: usize = 3 + 3 + 1 + 4;
+
+/// Whether a step reads the player's input: any of its last [`INPUT_FLAT`]
+/// parameters is read anywhere in its body.
+pub fn reads_input(step: &patina_ir::Function) -> bool {
+    let n = step.params.len();
+    let Some(first) = n.checked_sub(INPUT_FLAT) else {
+        return false;
+    };
+    let mut found = false;
+    crate::each_inst(&step.body, &mut |i| {
+        patina_ir::opt::operands(i, &mut |o| {
+            if let Operand::Local(x) = o {
+                let x = x.0 as usize;
+                found |= x >= first && x < n;
+            }
+        });
+    });
+    found
+}
+
 /// A struct offering `Motion`, ready to link.
 pub struct Kind {
     /// The struct's name: `Pull`.
@@ -115,6 +144,31 @@ impl Glue<'_> {
             let v = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
             b.assign(gravity, Expr::Op(l(v)));
         });
+        // The player's input, after `gravity` (engine feature `motion_step_input`,
+        // P4 revised): move_up f32, wish [f32; 3], aim [f32; 3], then jump,
+        // jump_held, sprint and sneak, a byte each. An engine from before it sends
+        // none: no keys, no buttons and no look (the build refuses a step that
+        // reads them against such an engine, [`STEP_INPUT_FEATURE`]).
+        let floats: Vec<_> = (0..7)
+            .map(|_| b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits()))))
+            .collect();
+        let buttons: Vec<_> = (0..4)
+            .map(|_| b.set(ValTy::I32, Expr::Op(i32c(0))))
+            .collect();
+        let after_i = b.bin32(BinOp::Add, l(p), i32c(8 + INPUT_BYTES as i32));
+        let has_i = b.bin32(BinOp::GeU, l(end), l(after_i));
+        b.if_(l(has_i), |b| {
+            // In the struct's order: move (wish), look (aim), rise (move_up).
+            for (slot, at) in [12u32, 16, 20, 24, 28, 32, 8].into_iter().enumerate() {
+                let bits = b.load(MemTy::I32, l(p), at);
+                let v = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
+                b.assign(floats[slot], Expr::Op(l(v)));
+            }
+            for (k, button) in buttons.iter().enumerate() {
+                let v = b.load(MemTy::U8, l(p), 36 + k as u32);
+                b.assign(*button, Expr::Op(l(v)));
+            }
+        });
         // The struct: its fields from the start's bytes, through a scratch frame.
         let cells = patina_ir::frame::cells(k.ty).max(1);
         let scratch = Self::alloc(&mut b, cells * patina_ir::frame::SLOT, 8);
@@ -134,6 +188,8 @@ impl Glue<'_> {
         call_args.push(l(dt));
         call_args.push(l(step));
         call_args.push(l(gravity));
+        call_args.extend(floats.iter().map(|v| l(*v)));
+        call_args.extend(buttons.iter().map(|v| l(*v)));
         // Step: its case, `keep`'s velocity, `end`'s reason.
         let r = b.call_fn(
             &k.step,

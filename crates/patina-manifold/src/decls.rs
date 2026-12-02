@@ -312,9 +312,13 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         // its machine gave it [tags-and-cues].
         Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => Value::unit("I64"),
         Ty::Bool => Value::unit("Bool"),
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
-            Value::unit("F64")
-        }
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Rate => Value::unit("F64"),
         // A list setting: the engine's list of its items' kind, an asset's
         // reference too [T3].
         Ty::List(item) => Value::variant("List", field_kind(*item, prelude, registries)),
@@ -607,9 +611,13 @@ fn record_bytes(
 /// kind ([`field_kind`]): 0, false, the first case, empty text, none, no items.
 fn zero_bytes(ty: Ty, out: &mut Vec<u8>) {
     match ty {
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
-            out.extend_from_slice(&0f64.to_le_bytes())
-        }
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Rate => out.extend_from_slice(&0f64.to_le_bytes()),
         Ty::Host(h) if h.repr == Repr::Point => out.extend_from_slice(&[0; 24]),
         // A block's place: three varints of 0 [B6; areas].
         Ty::Host(h) if h.repr == Repr::BlockPos => out.extend_from_slice(&[0; 3]),

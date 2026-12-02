@@ -1,6 +1,8 @@
 # Proposal: a motion's step sees the player's input (revises P4)
 
-**Status: proposed, for the owner's decision.** Nothing here is built.
+**Status: decided and built (2026-12-01).** The owner accepted the recommendations below
+("Yes, build it"): the proposed names, an `acceleration` unit, and held actions deferred
+with the shape in open question 3. `docs/decisions.md` records it beside P4.
 
 ## What changes
 

@@ -4377,6 +4377,7 @@ fn var_type_ok(ty: Ty) -> bool {
         | Ty::Time
         | Ty::Distance
         | Ty::Speed
+        | Ty::Acceleration
         | Ty::Rate
         | Ty::Moment
         | Ty::TimeOfDay
@@ -4419,6 +4420,7 @@ fn var_type_ok(ty: Ty) -> bool {
             | Ty::Time
             | Ty::Distance
             | Ty::Speed
+            | Ty::Acceleration
             | Ty::Rate
             | Ty::Moment
             | Ty::TimeOfDay
@@ -4555,6 +4557,7 @@ fn record_field_ok(ty: Ty) -> bool {
         | Ty::Time
         | Ty::Distance
         | Ty::Speed
+        | Ty::Acceleration
         | Ty::Rate
         | Ty::Moment
         | Ty::TimeOfDay => true,
@@ -4964,6 +4967,7 @@ pub(crate) fn list_item_written(item: Ty) -> bool {
             | Ty::Time
             | Ty::Distance
             | Ty::Speed
+            | Ty::Acceleration
             | Ty::Rate
     ) || matches!(item, Ty::Host(h) if h.repr == crate::ty::Repr::Asset)
 }
@@ -5767,6 +5771,21 @@ pub fn quantity(text: &str) -> Option<(f64, Ty)> {
         .unwrap_or(text.len());
     let (num, unit) = text.split_at(split);
     let n: f64 = num.replace('_', "").parse().ok()?;
+    // A distance over a time over a time: an acceleration, kept in metres a second
+    // squared (`9.8m/s/s`) [P4, revised 2026-12-01].
+    if let Some((d, rest)) = unit.split_once('/')
+        && let Some((per, per2)) = rest.split_once('/')
+    {
+        let metres = match d {
+            "m" => 1.0,
+            "cm" => 0.01,
+            _ => return None,
+        };
+        return Some((
+            n * metres / (seconds_of(per)? * seconds_of(per2)?),
+            Ty::Acceleration,
+        ));
+    }
     // A distance over a time: a speed, kept in metres a second (`5m/min`).
     if let Some((d, per)) = unit.split_once('/')
         && !matches!(unit, "m/s" | "cm/s" | "km/h")
@@ -7352,6 +7371,7 @@ pub fn item_keepable(ty: Ty) -> bool {
         | Ty::Time
         | Ty::Distance
         | Ty::Speed
+        | Ty::Acceleration
         | Ty::Rate
         | Ty::Moment
         | Ty::TimeOfDay
@@ -7380,6 +7400,7 @@ fn item_number(ty: Ty) -> bool {
             | Ty::Time
             | Ty::Distance
             | Ty::Speed
+            | Ty::Acceleration
             | Ty::Rate
             | Ty::Moment
             | Ty::TimeOfDay

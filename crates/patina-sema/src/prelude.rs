@@ -562,6 +562,7 @@ impl HostPrelude {
             | Ty::Time
             | Ty::Distance
             | Ty::Speed
+            | Ty::Acceleration
             | Ty::Rate
             | Ty::Entity
             | Ty::Enum(_)
@@ -873,9 +874,16 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
                     .filter(|i| pl.cases[*i].1.is_empty())
                     .map(|i| crate::items::Const::Case(i as u16)),
                 // Or a number, as a field's is: `size: distance = 0.25m` [tier 1].
-                (_, Ty::Int | Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed) => {
-                    field_default(d, &pn.text, ty, &p, &mut diags)
-                }
+                (
+                    _,
+                    Ty::Int
+                    | Ty::Float
+                    | Ty::Angle
+                    | Ty::Time
+                    | Ty::Distance
+                    | Ty::Speed
+                    | Ty::Acceleration,
+                ) => field_default(d, &pn.text, ty, &p, &mut diags),
                 _ => None,
             });
             params.push(ParamSig {

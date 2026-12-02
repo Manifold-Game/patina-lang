@@ -125,7 +125,13 @@ pub fn field_type(
         }
         Ty::Int | Ty::Moment | Ty::TimeOfDay | Ty::Opt(_) => "I64".into(),
         Ty::Bool => "Bool".into(),
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => "F64".into(),
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Rate => "F64".into(),
         Ty::Str => "String(max_graphemes: 256)".into(),
         Ty::List(item) => format!(
             "List(of: {}, max: 256)",

@@ -127,7 +127,8 @@ fn the_grapple_links_with_its_motion() {
     assert!(has("patina.predicted.Grapple.entity.motion.ended"));
     // `Pull.step` takes the struct's flat values: toward (three floats) and speed,
     // after the body's seven and the step's three (its length, its number and the
-    // body's gravity, E1; base-lib-4), and gives a `Step`: its case,
+    // body's gravity, E1; base-lib-4) and the player's eleven (move and look three
+    // each, rise, four buttons; P4 revised 2026-12-01), and gives a `Step`: its case,
     // `keep`'s velocity and `end`'s reason.
     let step = pir
         .functions
@@ -138,7 +139,8 @@ fn the_grapple_links_with_its_motion() {
     assert_eq!(
         step.params,
         vec![
-            I32, I64, I64, F64, F64, F64, F64, F64, F64, F64, F64, F64, F64, I32, F64, I64, F64
+            I32, I64, I64, F64, F64, F64, F64, F64, F64, F64, F64, F64, F64, I32, F64, I64, F64,
+            F64, F64, F64, F64, F64, F64, F64, I32, I32, I32, I32
         ]
     );
     assert_eq!(step.results, vec![I32, F64, F64, F64, I32]);
@@ -427,9 +429,12 @@ fn the_cost_of_a_motion_in_code() {
     // P5 (night/traces `acbab745`, 2026-12-01; 26,193 and 15,107 before): `aim.trace`'s hit
     // decodes its normal and block and is seven values wider, and the call takes the
     // trace's shape: 253 bytes, all of it core.
+    // P4 revised (motion-input, 2026-12-01; 26,446 and 15,360 before): the step's entry
+    // decodes the player's input after gravity (32 bytes of the call, eleven values)
+    // and passes it to the step: 256 bytes, all of it core.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (26_446, 15_360),
+        (26_702, 15_616),
         "the grapple"
     );
     let s1 = sizes(&one.core);

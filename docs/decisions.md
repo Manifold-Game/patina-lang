@@ -2121,6 +2121,24 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   that many steps at the session's rate, `.itself` only by its own step. A step's
   `.end(why)` reaches `on entity.motion.ended(why:)` as the same `MotionEnd` case as the
   engine's own ends [decided under the owner's delegation, 2026-11-11].
+- A motion's step sees its player's input [P4, revised]: `StepInput` gains `move` (where
+  the movement keys point in the world, flat, length 0 to 1, turned as walking turns
+  them), `look` (the way the body looks), `rise` (the up and down keys), `jumped` (this
+  step), `jumping`, `sprinting` and `sneaking`. A body with no player, or a downed one,
+  has no keys and no buttons. The engine computes `move` and `look` deterministically
+  and sends them in the step call (engine feature `motion_step_input`); a step that
+  reads them against an engine without it is refused at build. Reading an arbitrary
+  held action is not part of it: its shape is a motion naming up to four actions when
+  it starts (`start(m, until:, reads: [@game:dive])`, `input.held(@game:dive)`), built
+  later. Found playtesting the swinging grapple, which could not be steered [the owner,
+  2026-12-01: "Yes, build it", on `docs/proposals/2026-12-01-motion-input.md`; the
+  names `move`/`look`/`rise` over the engine's `wish`/`aim`/`move_up`].
+- An `acceleration` is a quantity: a speed over a time, written `9.8m/s/s` (any time
+  units: `60m/s/min`) and kept in metres a second squared. A speed over a time is one,
+  an acceleration for a time is a speed, and a speed over an acceleration is a time. A
+  steered motion says how fast its keys push with one. `input.gravity` stays a `float`
+  for now: making it an `acceleration` breaks every step that reads it, so it waits for
+  its own migration [the owner, 2026-12-01, the same proposal's option (a)].
 - `on entity.motion.ended` runs only as a predicted handler in this compiler: the end of
   a motion predicted code started, chained to its press on both machines [decided under the owner's delegation, 2026-11-11].
 - Which body an end's handler sees: an end the step decides at a wall or a ledge sees

@@ -627,7 +627,13 @@ fn fits(value: &str, ty: crate::ty::Ty) -> bool {
     let is_string = v.starts_with('"');
     match ty {
         Ty::Int => is_int,
-        Ty::Float | Ty::Time | Ty::Angle | Ty::Distance | Ty::Speed | Ty::Rate => is_number,
+        Ty::Float
+        | Ty::Time
+        | Ty::Angle
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Rate => is_number,
         Ty::Bool => v == "true" || v == "false",
         Ty::Str | Ty::Text => is_string,
         Ty::Host(_) => is_string || !is_number,
@@ -1038,7 +1044,13 @@ pub fn block_schema_kind(ty: crate::ty::Ty) -> Option<String> {
     use crate::ty::Ty;
     Some(match ty {
         Ty::Int | Ty::Moment | Ty::TimeOfDay => "I64".into(),
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => "F64".into(),
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Rate => "F64".into(),
         Ty::Bool => "Bool".into(),
         Ty::Str => "String".into(),
         // Text is its message's bytes, a key and its arguments [C11; screens-text-1].

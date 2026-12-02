@@ -258,6 +258,12 @@ fn lex_raw(src: &str) -> Result<Vec<Token>, LexError> {
                             && let Some(len2) = match_unit(&chars, j + 1)
                         {
                             j += 1 + len2;
+                            // A speed over a time: an acceleration (`9.8m/s/s`).
+                            if chars.get(j) == Some(&'/')
+                                && let Some(len3) = match_unit(&chars, j + 1)
+                            {
+                                j += 1 + len3;
+                            }
                         }
                     }
                     None => {
