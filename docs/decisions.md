@@ -1407,6 +1407,21 @@ owner, 2026-11-20, accepting the provisional call]:
   none (P0475: a block's cells start at its type's values), and neither has a client
   component [D5; decided under the owner's delegation, 2026-12-02].
 
+## What a request carries
+
+- A request may carry a `Vec3`, a `BlockPos` and an `Entity` [D1; decided under the
+  owner's delegation, 2026-12-02]. A `Vec3` goes as three numbers and must be finite on
+  arrival; a `BlockPos` as three whole numbers inside 32 bits; either that isn't is a
+  broken client, and the request is dropped with the usual warning.
+- An entity goes as the id this connection's server gave the client for it (the
+  engine's `client-ids`, rung 18 E6c), never a handle, and the server finds it again in
+  the sender's view (`resolve-id`). So a client can name only what it was sent, and
+  only while it still sees it. One it no longer sees is a race, not a broken client:
+  the request is let go without a word. Client code holding an entity the server never
+  sent sends nothing. A `with` on the value is checked as the sender's is.
+- None of the three is optional or has a default yet, and a screen sends none: its
+  bindings carry no place or entity.
+
 ## Functions and constants at the top of a file
 
 - A file may declare `fn` and `let` at its top, beside its items. Any of the mod's code

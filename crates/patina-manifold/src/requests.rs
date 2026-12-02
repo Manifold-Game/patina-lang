@@ -71,6 +71,10 @@ pub fn max_bytes(h: &HandlerSig) -> u32 {
             Ty::Int => (10, 6),
             Ty::Float => (8, 5),
             Ty::Bool => (1, 2),
+            // A place or a thing: client code's alone, as three numbers or an id
+            // [D1]. A screen sends none.
+            t if place(t) => (3 * 10, 0),
+            Ty::Entity => (5, 0),
             // A record is sent as its full id.
             Ty::Str | Ty::Struct(_) => (5 + STRING_BYTES, 6 + STRING_BYTES),
             _ => (5, 6),
@@ -133,6 +137,12 @@ pub const FLOAT: u32 = 1;
 pub const BOOL: u32 = 2;
 pub const STR: u32 = 3;
 pub const CASE: u32 = 4;
+/// A part of a `Vec3`: its eight bytes, a finite number [D1].
+pub const POINT: u32 = 5;
+/// A part of a `BlockPos`: zigzag LEB128, inside an `i32` [D1].
+pub const CELL: u32 = 6;
+/// An entity: LEB128, the `u32` id its sender's client knows it by [D1].
+pub const THING: u32 = 7;
 /// The value is an optional [rung 13].
 pub const OPTIONAL: u32 = 0x10;
 /// The value may be left out [rung 13].
@@ -155,20 +165,51 @@ pub fn kinds(r: &RequestDispatch<'_>) -> Vec<u8> {
             Ty::Bool => BOOL,
             // A record: its full id.
             Ty::Str | Ty::Struct(_) => STR,
+            Ty::Entity => THING,
+            Ty::Host(h) if h.repr == patina_sema::Repr::Point => POINT,
+            Ty::Host(h) if h.repr == patina_sema::Repr::BlockPos => CELL,
             _ => CASE | (cases << 8),
         };
         let defaulted = if p.default.is_some() { DEFAULTED } else { 0 };
-        out.extend_from_slice(&(kind | optional | defaulted).to_le_bytes());
+        for _ in 0..slots(inner) {
+            out.extend_from_slice(&(kind | optional | defaulted).to_le_bytes());
+        }
     }
     out
+}
+
+/// A `Vec3` or a `BlockPos` [D1].
+fn place(ty: Ty) -> bool {
+    matches!(ty, Ty::Host(h) if matches!(h.repr, patina_sema::Repr::Point | patina_sema::Repr::BlockPos))
+}
+
+/// How many of [`VALUES`]' slots a request value takes: a place's three numbers
+/// one each [D1], any other value one.
+pub fn slots(ty: Ty) -> usize {
+    if place(ty) { 3 } else { 1 }
+}
+
+/// Whether a mod's requests need [`values_fn`]'s places: one carries a `Vec3`, a
+/// `BlockPos` or an `Entity` [D1]. Every other mod's is as it was before, byte for
+/// byte.
+pub fn places(requests: &[RequestDispatch<'_>]) -> bool {
+    requests.iter().any(|r| {
+        r.handler
+            .params
+            .iter()
+            .skip(1)
+            .any(|p| place(p.ty) || p.ty == Ty::Entity)
+    })
 }
 
 /// [`VALUES`]. `full` when a request of the mod carries an optional, a default or
 /// a record ([`full`]): every other mod's is as it was before rung 13, byte for byte.
 /// `text` when one carries a `string` ([`text`]): each string that fits is checked
 /// for UTF-8 ([`strings::UTF8`]), and the answer may be [`NOT_UTF8`]; every other
-/// mod's is as it was before N08.
-pub fn values_fn(full: bool, text: bool) -> Function {
+/// mod's is as it was before N08. `places` when one carries a place or a thing
+/// ([`places`]): its parts are read ([`POINT`], [`CELL`], [`THING`]), and a screen,
+/// which sends none, never fits one.
+pub fn values_fn(full: bool, text: bool, places: bool) -> Function {
     let mut b = FnBuilder::new(VALUES, vec![ValTy::I32; 6], vec![ValTy::I32]);
     let (at, n, screen, kinds, count, out) = (
         b.param(0),
@@ -239,6 +280,10 @@ pub fn values_fn(full: bool, text: bool) -> Function {
                 let as_float = b.bin32(BinOp::And, l(k_int), l(float));
                 b.assign(int_as_float, Expr::Op(l(as_float)));
                 b.assign(fits, Expr::Bin(BinOp::Or, ValTy::I32, l(fits), l(as_float)));
+                if places {
+                    let sent_none = b.bin32(BinOp::GeU, l(kind), i32c(POINT as i32));
+                    b.if_(l(sent_none), |b| b.assign(fits, Expr::Op(i32c(0))));
+                }
                 and(b, ok, fits);
             });
             let k_int = is(b, INT);
@@ -332,6 +377,9 @@ pub fn values_fn(full: bool, text: bool) -> Function {
                 and(b, ok, case);
                 b.store(MemTy::I32, l(slot), 0, l(v));
             });
+            if places {
+                read_places(b, kind, p, slot, ok);
+            }
         };
         match sent {
             None => read(b),
@@ -408,6 +456,50 @@ pub fn values_fn(full: bool, text: bool) -> Function {
         None => b.ret(vec![l(ok)]),
     }
     b.finish()
+}
+
+/// [`values_fn`]'s reads of a place's parts and a thing's id [D1], from client
+/// code's bytes at `p` into the slot. A screen's never reach here: it fits none.
+fn read_places(b: &mut FnBuilder, kind: Local, p: Local, slot: Local, ok: Local) {
+    let is = |b: &mut FnBuilder, k: u32| b.bin32(BinOp::Eq, l(kind), i32c(k as i32));
+    let k_point = is(b, POINT);
+    b.if_(l(k_point), |b| {
+        // A finite number: NaN and the infinities less themselves are not zero.
+        let v = b.load(MemTy::F64, l(p), 0);
+        let less = b.set(ValTy::F64, Expr::Bin(BinOp::Sub, ValTy::F64, l(v), l(v)));
+        let finite = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Eq, ValTy::F64, l(less), Operand::F64(0f64.to_bits())),
+        );
+        and(b, ok, finite);
+        b.store(MemTy::F64, l(slot), 0, l(v));
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(8)));
+    });
+    let k_cell = is(b, CELL);
+    b.if_(l(k_cell), |b| {
+        let u = read_varint(b, p);
+        let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+        let low = b.bin64(BinOp::And, l(u), i64c(1));
+        let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
+        let v = b.bin64(BinOp::Xor, l(half), l(neg));
+        // Inside an `i32`: the same number back from its low half.
+        let w = b.un(UnOp::Wrap, ValTy::I64, l(v));
+        let back = b.un(UnOp::ExtendS, ValTy::I32, l(w));
+        let fits = b.set(ValTy::I32, Expr::Bin(BinOp::Eq, ValTy::I64, l(back), l(v)));
+        and(b, ok, fits);
+        b.store(MemTy::I64, l(slot), 0, l(v));
+    });
+    let k_thing = is(b, THING);
+    b.if_(l(k_thing), |b| {
+        let u = read_varint(b, p);
+        let high = b.bin64(BinOp::ShrU, l(u), i64c(32));
+        let fits = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Eq, ValTy::I64, l(high), i64c(0)),
+        );
+        and(b, ok, fits);
+        b.store(MemTy::I64, l(slot), 0, l(u));
+    });
 }
 
 /// Whether a mod's requests need [`values_fn`]'s UTF-8 check: one carries a
@@ -542,7 +634,9 @@ impl Glue<'_> {
         // dropped.
         let tys: Vec<Ty> = r.handler.params.iter().skip(1).map(|p| p.ty).collect();
         let table = m.data(kinds(r));
-        let size = 16 * tys.len() as i32;
+        // A slot a value, but a place's three numbers take one each [D1].
+        let count: usize = tys.iter().map(|t| slots(*t)).sum();
+        let size = 16 * count as i32;
         let out = b.call_fn(
             runtime::ALLOC,
             vec![i32c(size.max(8)), i32c(8)],
@@ -555,7 +649,7 @@ impl Glue<'_> {
                 l(n),
                 l(screen),
                 Operand::Data(table),
-                i32c(tys.len() as i32),
+                i32c(count as i32),
                 l(out),
             ],
             &[ValTy::I32],
@@ -604,9 +698,39 @@ impl Glue<'_> {
         let mut outs: Vec<Local> = Vec::new();
         let params: Vec<&patina_sema::items::HandlerParam> =
             r.handler.params.iter().skip(1).collect();
-        for (k, (ty, p)) in tys.iter().zip(params).enumerate() {
+        let mut k = 0usize;
+        for (ty, p) in tys.iter().zip(params) {
             let at = 16 * k as u32;
+            k += slots(*ty);
             match ty {
+                // A place: its three numbers, a slot each [D1].
+                t if place(*t) => {
+                    let mem = match patina_ir::lower::flat(*t)[0] {
+                        ValTy::F64 => MemTy::F64,
+                        _ => MemTy::I64,
+                    };
+                    for c in 0..3 {
+                        outs.push(b.load(mem, l(out), at + 16 * c));
+                    }
+                }
+                // A thing: found again by the id the sender's client knows it by,
+                // in that client's view. One that left it, or is gone, is a race
+                // and not a broken client: the request is let go without a word
+                // [D1].
+                Ty::Entity => {
+                    let id = b.load(MemTy::I64, l(out), at);
+                    let id = b.un(UnOp::Wrap, ValTy::I64, l(id));
+                    let (found, handle, durable) = self.thing_of(m, &mut b, peer, high, low, id)?;
+                    let missing = b.un(UnOp::Eqz, ValTy::I32, l(found));
+                    b.if_(l(missing), |b| b.ret(vec![]));
+                    if !p.with.is_empty() {
+                        let fits = self.has_components(&mut b, frames, &p.with, l(bundle), handle);
+                        let not = b.un(UnOp::Eqz, ValTy::I32, l(fits));
+                        b.if_(l(not), |b| b.ret(vec![]));
+                    }
+                    outs.push(handle);
+                    outs.push(durable);
+                }
                 // A record: found by the id sent, or the request is dropped
                 // [rung 13, spec 1.11].
                 Ty::Struct(s) => {
@@ -706,9 +830,78 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// The entity `player` (`peer`, `high`, `low`)'s client knows by `id`
+    /// (`client-ids.resolve-id`) [D1]: whether there is one, its handle and its
+    /// durable id. None when it left that client's view or is gone, and when the
+    /// host refuses.
+    fn thing_of(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        peer: Local,
+        high: Local,
+        low: Local,
+        id: Local,
+    ) -> Result<(Local, Local, Local), String> {
+        let iface = format!("manifold:entity/client-ids@{}", self.resolved.version);
+        let (resolve, sig) = self.import(m, &iface, "resolve-id")?;
+        let ret = self.types.result_of(&iface, "resolve-id")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (opt_po, _) = self
+            .types
+            .option_payload(&ok.ok_or("resolve-id gives nothing")?)?;
+        let rp = Self::alloc(b, self.types.size(&ret).max(24), 8);
+        let args = vec![l(peer), l(high), l(low), l(id), l(rp)];
+        self.checked_read(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: resolve,
+            args,
+            results: vec![],
+        });
+        // Ok (0), and some (1).
+        let tag = b.load(MemTy::U8, l(rp), 0);
+        let is_ok = b.un(UnOp::Eqz, ValTy::I32, l(tag));
+        let some = b.load(MemTy::U8, l(rp), po);
+        let found = b.bin32(BinOp::And, l(is_ok), l(some));
+        let handle = b.load(MemTy::I64, l(rp), po + opt_po);
+        let durable = b.load(MemTy::I64, l(rp), po + opt_po + 8);
+        Ok((found, handle, durable))
+    }
+
+    /// The id this connection's server knows client entity `handle` by
+    /// (`client-ids.of`) [D1]: whether there is one, and the id. None for an entity
+    /// the server did not send, or one that is gone.
+    fn id_of(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        handle: Local,
+    ) -> Result<(Local, Local), String> {
+        let iface = format!("manifold:entity/client-ids@{}", self.resolved.version);
+        let (of, sig) = self.import(m, &iface, "of")?;
+        let ret = self.types.result_of(&iface, "of")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (opt_po, _) = self.types.option_payload(&ok.ok_or("of gives nothing")?)?;
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(handle), l(rp)];
+        self.checked_read(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: of,
+            args,
+            results: vec![],
+        });
+        let tag = b.load(MemTy::U8, l(rp), 0);
+        let is_ok = b.un(UnOp::Eqz, ValTy::I32, l(tag));
+        let some = b.load(MemTy::U8, l(rp), po);
+        let found = b.bin32(BinOp::And, l(is_ok), l(some));
+        let id = b.load(MemTy::I32, l(rp), po + opt_po);
+        Ok((found, id))
+    }
+
     /// [`SEND`] for request `h` of component `comp`: each value as client code sends
     /// it (an int zigzag LEB128, a float's eight bytes, a bool's byte, a string's
-    /// length and bytes, a case's index; an optional's tag byte first), then
+    /// length and bytes, a case's index; an optional's tag byte first; a place's
+    /// three numbers, and an entity's id as LEB128 [D1]), then
     /// `requests.send` with the component's key and the request's name. A string past
     /// [`STRING_BYTES`] sends nothing (the server would drop it), and a refusal (too
     /// many, too far, not declared) is dropped: requests give nothing back.
@@ -746,6 +939,8 @@ impl Glue<'_> {
             let fixed = 1 + match inner {
                 Ty::Str | Ty::Text => 5,
                 Ty::Float => 8,
+                // A place's three numbers [D1].
+                t if place(t) => 30,
                 _ => 10,
             };
             b.assign(
@@ -760,13 +955,35 @@ impl Glue<'_> {
             }
             k += patina_ir::lower::flat(*t).len();
         }
+        // An entity goes as the id this connection's server knows it by: one the
+        // server did not send (a client-only one), or one that is gone, sends
+        // nothing [D1].
+        let mut ids: Vec<Option<Local>> = Vec::new();
+        let mut k = 0;
+        for t in &tys {
+            ids.push(match t {
+                Ty::Entity => {
+                    let (found, id) = self.id_of(m, &mut b, vals[k])?;
+                    let missing = b.un(UnOp::Eqz, ValTy::I32, l(found));
+                    b.if_(l(missing), |b| b.ret(vec![]));
+                    Some(id)
+                }
+                _ => None,
+            });
+            k += patina_ir::lower::flat(*t).len();
+        }
         let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
         let q = b.set(ValTy::I32, Expr::Op(l(buf)));
         let mut k = 0;
-        for t in &tys {
+        for (t, id) in tys.iter().zip(&ids) {
             let width = patina_ir::lower::flat(*t).len();
             let v = &vals[k..k + width];
             k += width;
+            if let Some(id) = id {
+                let n = b.un(UnOp::ExtendU, ValTy::I32, l(*id));
+                crate::client::leb_u64(&mut b, q, n);
+                continue;
+            }
             match t {
                 Ty::Opt(inner) if inner.has_niche() => {
                     // Its none is its niche: the tag byte, then the value.
@@ -827,6 +1044,16 @@ impl Glue<'_> {
             Ty::Float => {
                 b.store(MemTy::F64, l(q), 0, l(v[0]));
                 b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(8)));
+            }
+            // A place's three numbers, each as a `float` or an `int` is [D1].
+            Ty::Host(h) if place(ty) => {
+                let part = match h.repr {
+                    patina_sema::Repr::Point => Ty::Float,
+                    _ => Ty::Int,
+                };
+                for x in v.iter().take(3) {
+                    Self::send_value(b, q, part, std::slice::from_ref(x));
+                }
             }
             Ty::Bool => {
                 b.store(MemTy::U8, l(q), 0, l(v[0]));

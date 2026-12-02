@@ -7312,6 +7312,18 @@ fn request_plain(ty: Ty) -> bool {
     matches!(ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Enum(_))
 }
 
+/// A place or a thing a request may carry [D1]: a `Vec3` (three finite numbers), a
+/// `BlockPos` (three whole numbers) or an `Entity` (sent as the id its sender's
+/// client knows it by, and found again on arrival in that client's view). Neither
+/// optional nor with a default in this compiler.
+pub fn request_place(ty: Ty) -> bool {
+    match ty {
+        Ty::Entity => true,
+        Ty::Host(h) => matches!(h.repr, crate::ty::Repr::Point | crate::ty::Repr::BlockPos),
+        _ => false,
+    }
+}
+
 /// Where a record a request carries is found [rung 13, spec 1.11]: a kind's root,
 /// whose id is its entry's key, or a record directly in one (a field, or a list
 /// field, of the root), whose full id is `<entry key>/<id>`. The kind, and the
@@ -7468,7 +7480,7 @@ fn request_sig(
                 diags.push(request_sender(&name.text, at));
                 Ty::Error
             }
-            (_, Some(t)) if request_plain(t) => t,
+            (_, Some(t)) if request_plain(t) || request_place(t) => t,
             // One that may be left out or sent as none [rung 13].
             (_, Some(t @ Ty::Opt(inner))) if request_plain(*inner) => t,
             // A data record, sent as its full id and found in its kind's entries
@@ -7479,9 +7491,9 @@ fn request_sig(
                     Diagnostic::error(
                         "P0512",
                         at,
-                        "a request's values are numbers, bools, strings, enum cases, optionals of those, and data records in this compiler",
+                        "a request's values are numbers, bools, strings, enum cases, optionals of those, places, entities and data records in this compiler",
                     )
-                    .help("`int`, `float`, `bool`, `string`, an enum whose cases carry nothing, one of those with `?`, or a record of a kind of data, sent by its id"),
+                    .help("`int`, `float`, `bool`, `string`, an enum whose cases carry nothing, one of those with `?`, a `Vec3`, a `BlockPos`, an `Entity`, or a record of a kind of data, sent by its id"),
                 );
                 Ty::Error
             }
@@ -7506,6 +7518,14 @@ fn request_sig(
                 None
             }
             (Some(_), _) if ty.is_error() => None,
+            (Some(d), _) if request_place(ty) => {
+                diags.push(Diagnostic::error(
+                    "P0512",
+                    d.range(),
+                    "a place or an entity a request carries takes no default: it is always sent",
+                ));
+                None
+            }
             (Some(d), _) => request_default(d, ty, cx, diags),
             (None, _) => None,
         };

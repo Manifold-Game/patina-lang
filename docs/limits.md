@@ -1035,7 +1035,17 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 
 - `on request name(player: Player, …)`: who sent it first, then the values it carries,
   each an `int`, `float`, `bool`, `string` (256 bytes at most) or a case of an enum
-  whose cases carry nothing, or one of those with `?`, or a record of a kind of data.
+  whose cases carry nothing, or one of those with `?`, a `Vec3`, a `BlockPos`, an
+  `Entity`, or a record of a kind of data.
+- A `Vec3` is sent as its three numbers, each finite: one that isn't (NaN, an
+  infinity) drops the request, with the warning below. A `BlockPos` is three whole
+  numbers inside 32 bits. An `Entity` is sent as the id this connection's server knows
+  it by (`client-ids`), and found again in the sender's view on arrival: one the sender
+  no longer sees, or that is gone, lets the request go without a word, as that is a
+  race and not a broken client. Client code holding an entity the server did not send
+  (a client-only one) sends nothing. An `Entity with Health` is let go the same way
+  when the entity lacks `Health`. None of the three may be `?` or have a default, and a
+  screen sends none of them [D1].
 - A record is sent as its id, found in its kind's entries: a root's id is its entry's
   key, a record directly in an entry `<entry key>/<id>` (`game:harvest/first_seeds`).
   A record type found in no kind, deeper than that, or in two places is not carried.
@@ -1335,10 +1345,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   component, and can't draw (it sets a var `on frame` draws). It doesn't run on a frame
   after a reload: the device seen before is the module's and starts over. P0852 in a
   server component.
-- What client code does with what it points at is held by limits that were here before
-  it: a request carries no `BlockPos` and no `Vec3` (P0512), so a click sends a block's
-  `x`, `y` and `z` as ints or a place's as floats (`spot.x / 1m`), and server code makes
-  the `BlockPos` again: `BlockPos(x: x, y: y, z: z)`.
+- What client code points at goes to the server as it is: a request carries a
+  `BlockPos`, a `Vec3` and an `Entity` (D1, under Requests).
 
 ## In the browser (rung 15)
 

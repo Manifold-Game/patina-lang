@@ -187,6 +187,24 @@ go by their names, and `on:` is the entity it is about, the client component's o
 left out. A record of a kind of data isn't sent from client code yet (P0865). A request
 whose values the handler can't read is dropped, and the mod's script log says so.
 
+A request may carry a place or a thing: a `Vec3`, a `BlockPos` and an `Entity`. A
+`Vec3` that isn't three finite numbers is dropped. An entity is found again on the
+server in the sender's view; one the sender no longer sees is let go without a word,
+and so is one that lacks what `with` asks (`target: Entity with Health`). None of them
+may be `?` or have a default, and a screen sends none.
+
+```patina
+component Turret {
+    var row = 0
+    var shots = 0
+
+    on request fire(player: Player, at: BlockPos, target: Entity) {
+        row = at.z
+        shots += 1
+    }
+}
+```
+
 ```patina
 component Shop {
     let price = 5

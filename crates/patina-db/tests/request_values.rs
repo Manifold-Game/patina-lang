@@ -7,7 +7,8 @@
 use patina_interp::{Machine, NoHost, Val};
 use patina_ir::Module;
 use patina_manifold::requests::{
-    BOOL, DEFAULTED, GIVEN, INT, NOT_UTF8, OPTIONAL, SOME, STR, VALUES, values_fn,
+    BOOL, CELL, DEFAULTED, GIVEN, INT, NOT_UTF8, OPTIONAL, POINT, SOME, STR, THING, VALUES,
+    values_fn,
 };
 
 /// Client code's zigzag varint.
@@ -38,7 +39,10 @@ fn answer(kinds: &[u32], bytes: &[u8], screen: bool, text: bool) -> (i32, Vec<(i
         functions: patina_ir::runtime::functions()
             .into_iter()
             .chain(patina_ir::strings::functions())
-            .chain([values_fn(true, text), patina_manifold::codec::varint_read()])
+            .chain([
+                values_fn(true, text, true),
+                patina_manifold::codec::varint_read(),
+            ])
             .collect(),
         globals: vec![0, 0],
         ..Module::default()
@@ -254,4 +258,78 @@ fn a_screen_sends_an_int_as_a_whole_f32() {
     let mut bytes = Vec::new();
     zigzag(-7, &mut bytes);
     assert_eq!(decode(&[INT], &bytes, false), (true, vec![(-7, GIVEN)]));
+}
+
+// ---- D1: places and things ------------------------------------------------------
+
+/// `aim(player, at: Vec3, cell: BlockPos, target: Entity)`: three slots for each
+/// place, one for the thing.
+const AIM: [u32; 7] = [POINT, POINT, POINT, CELL, CELL, CELL, THING];
+
+fn aim_bytes(at: [f64; 3], cell: [i64; 3], id: u64) -> Vec<u8> {
+    let mut b = Vec::new();
+    for x in at {
+        b.extend(x.to_le_bytes());
+    }
+    for c in cell {
+        zigzag(c, &mut b);
+    }
+    let mut u = id;
+    loop {
+        let byte = (u & 0x7f) as u8;
+        u >>= 7;
+        if u == 0 {
+            b.push(byte);
+            break;
+        }
+        b.push(byte | 0x80);
+    }
+    b
+}
+
+#[test]
+fn a_place_and_a_thing_are_their_numbers() {
+    let (ok, vals) = decode(&AIM, &aim_bytes([1.5, -2.0, 64.25], [-3, 70, 9], 41), false);
+    assert!(ok);
+    let floats: Vec<f64> = vals[..3]
+        .iter()
+        .map(|(v, _)| f64::from_bits(*v as u64))
+        .collect();
+    assert_eq!(floats, [1.5, -2.0, 64.25]);
+    let cells: Vec<i64> = vals[3..6].iter().map(|(v, _)| *v).collect();
+    assert_eq!(cells, [-3, 70, 9]);
+    assert_eq!(vals[6].0, 41);
+}
+
+#[test]
+fn a_place_that_is_no_place_is_dropped() {
+    // A number that isn't finite.
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let (ok, _) = decode(&AIM, &aim_bytes([0.0, bad, 0.0], [0, 0, 0], 1), false);
+        assert!(!ok, "{bad}");
+    }
+    // A cell past an `i32`.
+    let (ok, _) = decode(&AIM, &aim_bytes([0.0; 3], [0, 1 << 31, 0], 1), false);
+    assert!(!ok);
+    let (ok, _) = decode(&AIM, &aim_bytes([0.0; 3], [0, -(1 << 31), 0], 1), false);
+    assert!(ok, "the least `i32` is a cell");
+    // An id past a `u32`.
+    let (ok, _) = decode(&AIM, &aim_bytes([0.0; 3], [0; 3], 1 << 32), false);
+    assert!(!ok);
+    // Too few: a place cut short.
+    let mut short = aim_bytes([0.0; 3], [0; 3], 1);
+    short.truncate(20);
+    let (ok, _) = decode(&AIM, &short, false);
+    assert!(!ok);
+}
+
+#[test]
+fn a_screen_sends_no_place_or_thing() {
+    // A screen's list of seven `U32`s (kind 1, value 0) fits none of them.
+    let mut bytes = vec![7];
+    for _ in 0..7 {
+        bytes.extend([1, 0]);
+    }
+    let (ok, _) = decode(&AIM, &bytes, true);
+    assert!(!ok);
 }
