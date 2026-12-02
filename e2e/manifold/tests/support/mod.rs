@@ -426,6 +426,17 @@ impl Session {
         }
     }
 
+    /// Write `text` as `rel`, a path in the mod folder (its `mod.toml`, say),
+    /// without building: the next [`Self::save`] builds with it.
+    pub fn write_raw(&self, rel: &str, text: &str) {
+        std::fs::write(self.dir.join(rel), text).unwrap();
+    }
+
+    /// The text of `rel`, a path in the mod folder.
+    pub fn read_raw(&self, rel: &str) -> String {
+        std::fs::read_to_string(self.dir.join(rel)).unwrap()
+    }
+
     pub fn file(&self, name: &str) -> String {
         std::fs::read_to_string(self.dir.join("scripts").join(name)).unwrap()
     }

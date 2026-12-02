@@ -429,6 +429,546 @@ fn the_pressers_drawing_after_a_reload() {
 }
 
 /// The rope's component with no `on frame` yet: the mod has no frame system.
+/// A live edit that adds a setting to the rope (a client component's settings, a
+/// component the presser's machine holds) reloads the presser's copy too: its code
+/// follows the components the reload message migrated (client-code-follows spec).
+/// Before, the presser's copy refused "needs a restart to apply: its components
+/// changed" and kept drawing the old rope until a restart (play kit rung 14).
+#[test]
+fn an_edit_that_adds_a_setting_reloads_the_pressers_copy() {
+    let mut r = rig();
+    r.hook(5);
+    let rope = r.session.file("grapple_rope.pta");
+    let edited = rope
+        .replace(
+            "let sag = 0.15",
+            "let sag = 0.15
+    let thickness = 5.0",
+        )
+        .replace(
+            "draw.rope(from: entity.socket(@base:hand_r), to: point, sag: sag)",
+            "draw.line(from: entity.socket(@base:hand_r), to: point, width: thickness)",
+        );
+    assert_ne!(edited, rope);
+    r.session
+        .save("grapple_rope.pta", &edited)
+        .expect("the edit compiles");
+    support::reload::staged(&mut r.server);
+    r.step(60);
+    r.hook(5);
+    let reloads = r.presser.code_reloads().to_vec();
+    assert!(
+        reloads.iter().any(|(m, ok)| m == MOD && ok.is_ok()),
+        "the presser's copy reloaded: {reloads:?}"
+    );
+    r.presser.frame(DT);
+    let shapes = r.presser.shapes(MOD);
+    assert!(
+        shapes
+            .iter()
+            .any(|s| matches!(s.shape, FrameShape::Line { .. })),
+        "the presser draws the edit's line: {shapes:?}"
+    );
+}
+
+/// A live edit that adds a var beside the rope's own (a client component's vars are
+/// each machine's own: a client-only part) reloads the presser's copy: its machine
+/// migrates that part itself, with the schema-only plan, since the server holds no
+/// values of it (client-code-follows spec). (A rope's first var adds the part
+/// itself, a new component, which needs a restart on the server too.)
+#[test]
+fn an_edit_that_adds_a_client_var_reloads_the_pressers_copy() {
+    let rope = example_rope()
+        .replace(
+            "let sag = 0.15",
+            "let sag = 0.15
+    var drawn = 0",
+        )
+        .replace(
+            "draw.rope(from: entity.socket(@base:hand_r), to: point, sag: sag)",
+            "drawn += 1
+            draw.rope(from: entity.socket(@base:hand_r), to: point, sag: sag)",
+        );
+    let mut r = rig_with(&rope, &[], &[]);
+    r.hook(5);
+    let edited = rope
+        .replace(
+            "var drawn = 0",
+            "var drawn = 0
+    var shown = 0",
+        )
+        .replace(
+            "drawn += 1
+            draw.rope(from: entity.socket(@base:hand_r), to: point, sag: sag)",
+            "drawn += 1
+            shown += 1
+            draw.line(from: entity.socket(@base:hand_r), to: point)",
+        );
+    assert_ne!(edited, rope);
+    r.session
+        .save("grapple_rope.pta", &edited)
+        .expect("the edit compiles");
+    support::reload::staged(&mut r.server);
+    r.step(60);
+    r.hook(5);
+    let reloads = r.presser.code_reloads().to_vec();
+    assert!(
+        reloads.iter().any(|(m, ok)| m == MOD && ok.is_ok()),
+        "the presser's copy reloaded: {reloads:?}; the server: {:#?}",
+        r.server.warnings()
+    );
+    r.presser.frame(DT);
+    let shapes = r.presser.shapes(MOD);
+    assert!(
+        shapes
+            .iter()
+            .any(|s| matches!(s.shape, FrameShape::Line { .. })),
+        "the presser draws the edit's line: {shapes:?}"
+    );
+}
+
+/// A live edit that gives the rope its first var adds a client-only part, a new
+/// component that never travels: the server leaves it to the clients, and the
+/// presser's machine registers it, adds it to its rope, and reloads (live state
+/// migration, added components). It needed a restart: "a component was added".
+#[test]
+fn an_edit_that_gives_the_rope_its_first_var_reloads_the_pressers_copy() {
+    let mut r = rig();
+    r.hook(5);
+    let rope = r.session.file("grapple_rope.pta");
+    let edited = rope
+        .replace(
+            "let sag = 0.15",
+            "let sag = 0.15
+    var drawn = 0",
+        )
+        .replace(
+            "draw.rope(from: entity.socket(@base:hand_r), to: point, sag: sag)",
+            "drawn += 1
+            draw.line(from: entity.socket(@base:hand_r), to: point)",
+        );
+    assert_ne!(edited, rope);
+    r.session
+        .save("grapple_rope.pta", &edited)
+        .expect("the edit compiles");
+    support::reload::staged(&mut r.server);
+    r.step(60);
+    r.hook(5);
+    let reloads = r.presser.code_reloads().to_vec();
+    assert!(
+        reloads.iter().any(|(m, ok)| m == MOD && ok.is_ok()),
+        "the presser's copy reloaded: {reloads:?}; the server: {:#?}",
+        r.server.warnings()
+    );
+    r.presser.frame(DT);
+    let shapes = r.presser.shapes(MOD);
+    assert!(
+        shapes
+            .iter()
+            .any(|s| matches!(s.shape, FrameShape::Line { .. })),
+        "the presser draws the edit's line: {shapes:?}"
+    );
+}
+
+/// A live edit that gives the grapple its first `sync(owner)` var adds a replicated
+/// part, `grapple--owner`: the server files it under the next wire handle past the
+/// session's highest, joins it to the player's body, and the reload message names
+/// the handle, so the owner's machine decodes the part as it arrives, and both
+/// machines' code reloads (live-added replicated components spec). It needed a
+/// restart: "new replicated components need a restart".
+#[test]
+fn an_edit_that_adds_an_owner_var_reaches_the_owners_machine() {
+    let mut r = rig();
+    r.hook(5);
+    let grapple = r.session.file("grapple.pta");
+    let edited = grapple
+        .replace(
+            "sync var anchor: Vec3? = none",
+            "sync var anchor: Vec3? = none
+    sync(owner) var hooks = 0",
+        )
+        .replace(
+            "        recharge.start_for(entity)
+",
+            "        recharge.start_for(entity)
+        hooks += 1
+",
+        );
+    assert_ne!(edited, grapple);
+    r.session
+        .save("grapple.pta", &edited)
+        .expect("the edit compiles");
+    support::reload::staged(&mut r.server);
+    r.step(60);
+    r.hook(5);
+    r.step(10);
+    let reloads = r.presser.code_reloads().to_vec();
+    assert!(
+        reloads.iter().any(|(m, ok)| m == MOD && ok.is_ok()),
+        "the presser's copy reloaded: {reloads:?}; the server: {:#?}",
+        r.server.warnings()
+    );
+    let watched = r.viewer.code_reloads().to_vec();
+    assert!(
+        watched.iter().any(|(m, ok)| m == MOD && ok.is_ok()),
+        "the observer's copy reloaded: {watched:?}"
+    );
+    assert!(
+        support::presser_part(&r.presser, "patina-grapple:grapple--owner").is_some(),
+        "the owner's machine holds the new part"
+    );
+    // A player who joins after the reload loads the boot-time mods, then the
+    // session's reload messages in order: it files the part under the same
+    // appended handle the server did (spec §5).
+    let key = "patina-grapple:grapple--owner";
+    let on_server = r
+        .server
+        .read_world(move |w| {
+            w.resource::<manifold_server_state::replication::ComponentReplicatorRegistry>()
+                .handle_of(
+                    &manifold_engine::RegistryKey::external("patina-grapple", "grapple--owner")
+                        .unwrap(),
+                )
+                .map(|h| h.0)
+        })
+        .unwrap()
+        .expect("the server filed the part");
+    let mut late = r
+        .server
+        .join_viewer("Latecomer", ViewerOptions { player_model: None })
+        .expect("a player joins after the reload");
+    r.server
+        .step_with_viewers(&mut [&mut r.presser], &mut [&mut r.viewer, &mut late], 60)
+        .unwrap();
+    let late_handle = manifold_client_state::replication_apply::dyn_types(late.world())
+        .into_iter()
+        .find(|(_, ty)| *ty == manifold_engine::type_id_hash(key))
+        .map(|(h, _)| h.0);
+    assert_eq!(
+        late_handle,
+        Some(on_server),
+        "the joiner's handle is the server's"
+    );
+    // A body spawned after the reload carries the new part too: the templates
+    // gained it (gap 1), not only the entities resident at the reload.
+    let mut second = r
+        .server
+        .join_presser(
+            "Second",
+            PresserOptions {
+                latency_ticks: 2,
+                predict_movement: false,
+            },
+        )
+        .expect("a second player joins after the reload");
+    r.server
+        .step_with_viewers(
+            &mut [&mut r.presser, &mut second],
+            &mut [&mut r.viewer, &mut late],
+            60,
+        )
+        .unwrap();
+    assert!(
+        support::presser_part(&second, key).is_some(),
+        "a body spawned after the reload holds the part"
+    );
+}
+
+/// The live reload audit (2026-12-02): each kind of edit a creator makes, applied
+/// live on a fresh session, and what the server and each client did with it. Not a
+/// gate: run with `--ignored --nocapture` and read the `AUDIT|` lines.
+#[test]
+#[ignore]
+fn reload_audit() {
+    // (case, file, edits: (from, to); an empty `from` writes `to` as a new file)
+    type Edit = (&'static str, &'static str);
+    let cases: Vec<(&str, &str, Vec<Edit>)> = vec![
+        (
+            "handler body changed",
+            "grapple.pta",
+            vec![("make_noise(loudness: 24)", "make_noise(loudness: 30)")],
+        ),
+        (
+            "setting default changed",
+            "grapple.pta",
+            vec![("let range = 30m", "let range = 35m")],
+        ),
+        (
+            "new handler",
+            "grapple.pta",
+            vec![(
+                "    predicted on entity.motion.ended {",
+                "    predicted on press(@patina-grapple:spot) {\n        anchor = none\n    }\n\n    predicted on entity.motion.ended {",
+            )],
+        ),
+        (
+            "new setting",
+            "grapple.pta",
+            vec![("let speed = 18m/s", "let speed = 18m/s\n    let bonus = 2m")],
+        ),
+        (
+            "new server var",
+            "grapple.pta",
+            vec![
+                (
+                    "    sync var anchor",
+                    "    var pulls = 0\n    sync var anchor",
+                ),
+                (
+                    "        recharge.start_for(entity)\n",
+                    "        recharge.start_for(entity)\n        server { pulls += 1 }\n",
+                ),
+            ],
+        ),
+        (
+            "new sync var",
+            "grapple.pta",
+            vec![
+                (
+                    "    sync var anchor",
+                    "    sync var hooks_seen = 0\n    sync var anchor",
+                ),
+                (
+                    "        recharge.start_for(entity)\n",
+                    "        recharge.start_for(entity)\n        hooks_seen += 1\n",
+                ),
+            ],
+        ),
+        (
+            "first sync(owner) var",
+            "grapple.pta",
+            vec![
+                (
+                    "    sync var anchor",
+                    "    sync(owner) var hooks = 0\n    sync var anchor",
+                ),
+                (
+                    "        recharge.start_for(entity)\n",
+                    "        recharge.start_for(entity)\n        hooks += 1\n",
+                ),
+            ],
+        ),
+        (
+            "var type changed",
+            "spotter.pta",
+            vec![
+                ("sync var spotted = 0\n", "sync var spotted = 0.0\n"),
+                ("spotted += 1\n", "spotted += 1.0\n"),
+            ],
+        ),
+        (
+            "var removed",
+            "spotter.pta",
+            vec![
+                ("    sync var last_distance = 0m\n", ""),
+                ("        last_distance = hit.distance\n", ""),
+            ],
+        ),
+        (
+            "new event + emit",
+            "grapple.pta",
+            vec![
+                (
+                    "    sync var anchor",
+                    "    event pulled(at: Vec3)\n    sync var anchor",
+                ),
+                (
+                    "        anchor = hit.point\n",
+                    "        anchor = hit.point\n        server { emit pulled(at: hit.point) }\n",
+                ),
+            ],
+        ),
+        (
+            "new sync event + emit",
+            "grapple.pta",
+            vec![
+                (
+                    "    sync var anchor",
+                    "    sync event pulled(at: Vec3)\n    sync var anchor",
+                ),
+                (
+                    "        anchor = hit.point\n",
+                    "        anchor = hit.point\n        server { emit pulled(at: hit.point) }\n",
+                ),
+            ],
+        ),
+        (
+            "new pub event",
+            "grapple.pta",
+            vec![
+                (
+                    "    sync var anchor",
+                    "    pub event pulled(at: Vec3)\n    sync var anchor",
+                ),
+                (
+                    "        anchor = hit.point\n",
+                    "        anchor = hit.point\n        server { emit pulled(at: hit.point) }\n",
+                ),
+            ],
+        ),
+        (
+            "new timer",
+            "grapple.pta",
+            vec![(
+                "    predicted on entity.motion.ended {",
+                "    on every 2s {\n        let tick = 1\n    }\n\n    predicted on entity.motion.ended {",
+            )],
+        ),
+        (
+            "new pub fn",
+            "grapple.pta",
+            vec![(
+                "    predicted on entity.motion.ended {",
+                "    pub fn reach() -> distance {\n        return range\n    }\n\n    predicted on entity.motion.ended {",
+            )],
+        ),
+        (
+            "new needs",
+            "grapple.pta",
+            vec![(
+                "    needs recharge: Cooldown",
+                "    needs recharge: Cooldown\n    needs spot: Spotter",
+            )],
+        ),
+        (
+            "rope's first client var",
+            "grapple_rope.pta",
+            vec![
+                ("let sag = 0.15", "let sag = 0.15\n    var drawn = 0"),
+                (
+                    "            draw.rope(",
+                    "            drawn += 1\n            draw.rope(",
+                ),
+            ],
+        ),
+        (
+            "new component (new file)",
+            "tally.pta",
+            vec![("", "component Tally {\n    var n = 0\n}\n")],
+        ),
+        (
+            "new client component (new file)",
+            "glow.pta",
+            vec![(
+                "",
+                "client component Glow {\n    needs grapple: Grapple\n    on frame {\n        let shown = 1\n    }\n}\n",
+            )],
+        ),
+        (
+            "new motion struct (new file)",
+            "hover.pta",
+            vec![(
+                "",
+                "struct Hover: Motion {\n    up: speed\n\n    fn step(body: Body, input: StepInput) -> Step {\n        return .keep(body.velocity)\n    }\n}\n",
+            )],
+        ),
+        (
+            "new enum (new file)",
+            "modes.pta",
+            vec![("", "enum Mode { calm, angry }\n")],
+        ),
+        (
+            "sync var made sync(owner)",
+            "spotter.pta",
+            vec![("sync var spotted = 0", "sync(owner) var spotted = 0")],
+        ),
+        (
+            "setting starts being read by predicted code",
+            "spotter.pta",
+            vec![("within: 20m", "within: reach")],
+        ),
+        (
+            "permission added to mod.toml",
+            "grapple.pta",
+            vec![("make_noise(loudness: 24)", "make_noise(loudness: 25)")],
+        ),
+    ];
+    // A case's starting point, where it is not the rope rig's: the spotter with a
+    // setting only the server reads, for the setting that becomes replicated.
+    let spotter_with_setting = "component Spotter {\n    sync var spotted = 0\n    sync var last_distance = 0m\n    let reach = 20m\n\n    predicted on press(@patina-grapple:spot) {\n        let hit = entity.aim.trace(within: 20m, hits: .entities) ?? return\n        spotted += 1\n        last_distance = hit.distance\n    }\n\n    on every 5s {\n        let r = reach\n    }\n}\n";
+    for (case, file, edits) in cases {
+        let Rig {
+            mut session,
+            mut server,
+            mut presser,
+            mut viewer,
+            _tmp,
+        } = if case == "setting starts being read by predicted code" {
+            rig_with(
+                &example_rope(),
+                &[("spotter.pta", spotter_with_setting)],
+                &[],
+            )
+        } else {
+            rig()
+        };
+        if case == "permission added to mod.toml" {
+            let toml = session.read_raw("mod.toml");
+            session.write_raw(
+                "mod.toml",
+                &format!("{toml}\n[permissions]\nuses = [\"message.send\"]\n"),
+            );
+        }
+        let new_file = edits.iter().any(|(from, _)| from.is_empty());
+        let mut src = if new_file {
+            String::new()
+        } else {
+            session.file(file)
+        };
+        let mut missing = None;
+        for (from, to) in &edits {
+            if from.is_empty() {
+                src = to.to_string();
+            } else if src.contains(from) {
+                src = src.replacen(from, to, 1);
+            } else {
+                missing = Some(*from);
+            }
+        }
+        if let Some(from) = missing {
+            println!("AUDIT|{case}|edit anchor missing: {from:?}|||");
+            continue;
+        }
+        if let Err(errors) = session.save(file, &src) {
+            println!(
+                "AUDIT|{case}|does not compile: {}|||",
+                errors.join(" / ").replace('\n', " ")
+            );
+            continue;
+        }
+        let (answer, _) = support::reload::answer(&mut server, MOD, |s| {
+            s.step_with_viewers(&mut [&mut presser], &mut [&mut viewer], 1)
+                .unwrap();
+        });
+        server
+            .step_with_viewers(&mut [&mut presser], &mut [&mut viewer], 30)
+            .unwrap();
+        let why: Vec<String> = server
+            .warnings()
+            .iter()
+            .map(|w| w.message.clone())
+            .filter(|m| {
+                m.contains("needs a restart") || m.contains("code watch") || m.contains("did not")
+            })
+            .collect();
+        let client = |reloads: &[(String, Result<(), String>)]| {
+            reloads.iter().rev().find(|(m, _)| m == MOD).map_or(
+                "no reload".to_string(),
+                |(_, r)| match r {
+                    Ok(()) => "reloaded".to_string(),
+                    Err(e) => format!("refused: {e}"),
+                },
+            )
+        };
+        println!(
+            "AUDIT|{case}|{answer:?}|{}|presser: {}|viewer: {}",
+            why.join(" / "),
+            client(presser.code_reloads()),
+            client(viewer.code_reloads())
+        );
+    }
+}
+
 fn rope_without_frame() -> String {
     let rope = example_rope();
     let at = rope.find("    on frame").expect("the rope's `on frame`");
