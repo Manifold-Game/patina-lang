@@ -1762,6 +1762,21 @@ impl Backend {
                 let f = glue.drawn_fn(&mut m)?;
                 m.functions.push(f);
             }
+            // Client code's reads of another entity's components, and of its
+            // world's, realm's and experience's [D3].
+            if any(&m, client::CARRIER) {
+                let f = glue.carrier_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            for c in 0..frames.len() {
+                for kind in ["sync", "owner", "settings"] {
+                    let name = patina_ir::remote_part_name(c as u16, kind);
+                    if any(&m, &name) {
+                        let f = glue.remote_part_fn(&mut m, c, kind, &frames)?;
+                        m.functions.push(f);
+                    }
+                }
+            }
             // Each request client code sends [A7; items-screens-1].
             let sent: std::collections::BTreeSet<String> = m
                 .functions
@@ -3729,9 +3744,9 @@ impl Backend {
                 }
             }
         }
-        // Client code reads a needed component's settings [D2]: that component's
-        // settings part goes to every machine that sees the entity. A body with no
-        // summary may read any of them.
+        // Client code reads the settings of a component it needs [D2], or of one on
+        // another entity [D3]: that component's settings part goes to every machine
+        // that sees the entity. A body with no summary may read any of its needs'.
         for (ci, c) in input.components.iter().enumerate() {
             if c.client.is_none() {
                 continue;
@@ -3742,13 +3757,15 @@ impl Backend {
                 .take_while(|((k, _), _)| *k == ci)
                 .map(|(_, a)| a)
                 .collect();
-            for n in &c.needs {
-                let Some(ni) = input.components.iter().position(|x| x.name == n.component) else {
+            for (ni, other) in input.components.iter().enumerate() {
+                if other.client.is_some() || other.settings.is_empty() {
                     continue;
-                };
-                let read = bodies.is_empty() || bodies.iter().any(|a| a.reads_settings(ni as u16));
-                let s = decls::snake(&input.components[ni].name);
-                if read && !input.components[ni].settings.is_empty() && !replicated.contains(&s) {
+                }
+                let needed = c.needs.iter().any(|n| n.component == other.name);
+                let read = (bodies.is_empty() && needed)
+                    || bodies.iter().any(|a| a.reads_settings(ni as u16));
+                let s = decls::snake(&other.name);
+                if read && !replicated.contains(&s) {
                     replicated.push(s);
                 }
             }

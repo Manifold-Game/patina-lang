@@ -119,8 +119,10 @@ pub struct Names {
     /// record's trait field may hold, and the trait's functions' names [Q2].
     pub trait_offers: Vec<Vec<(String, Ty)>>,
     pub trait_fns: Vec<Vec<String>>,
-    /// The frames of the components client code needs, by component: client code
-    /// reads their synced vars in the run's frame table [P6; rung 14].
+    /// The frames of the components client code reads, by component: those it needs
+    /// in the run's frame table [P6; rung 14], and any other on another entity, in
+    /// the frame its part is read into [D3]. Every component's, in a mod with
+    /// client code.
     pub need_layouts: BTreeMap<u16, crate::frame::FrameLayout>,
     /// Of those components' vars, the ones only the entity's owner's machine has
     /// (`sync(owner)`), by component and var: a read asks first whether this
@@ -351,20 +353,18 @@ impl Names {
                 .all_members()
                 .map(|m| (m.id, m.name.clone()))
                 .collect(),
-            need_layouts: components
-                .iter()
-                .filter(|c| c.client.is_some())
-                .flat_map(|c| &c.needs)
-                .filter_map(|n| {
-                    let i = components.iter().position(|x| x.name == n.component)?;
-                    Some((i as u16, crate::frame::layout(&components[i])))
-                })
-                .collect(),
-            need_owners: components
-                .iter()
-                .filter(|c| c.client.is_some())
-                .flat_map(|c| &c.needs)
-                .filter_map(|n| components.iter().position(|x| x.name == n.component))
+            need_layouts: if components.iter().any(|c| c.client.is_some()) {
+                components
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.is_component() && c.client.is_none())
+                    .map(|(i, c)| (i as u16, crate::frame::layout(c)))
+                    .collect()
+            } else {
+                BTreeMap::new()
+            },
+            need_owners: (0..components.len())
+                .filter(|_| components.iter().any(|c| c.client.is_some()))
                 .flat_map(|i| {
                     components[i]
                         .vars
@@ -2964,6 +2964,7 @@ impl Lw<'_> {
             // not built yet (the build refuses them before lowering), so this never
             // runs.
             TK::NeedVar { .. } | TK::NeedSetting { .. } => self.expr_need_var(e),
+            TK::RemoteRead { .. } => self.expr_remote_read(e),
             TK::Unary(..) => self.expr_unary(e),
             TK::Binary(op, a, b) => self.binary(*op, a, b, e.range),
             TK::BodyOf(..) => self.expr_body_of(e),
@@ -5385,6 +5386,47 @@ impl Lw<'_> {
         ));
         let own = std::mem::replace(&mut self.frame, frame);
         if matches!(e.kind, TK::NeedSetting { .. }) {
+            self.asset_setting(slot);
+        }
+        let v = self.load_slot(slot);
+        self.frame = own;
+        v
+    }
+
+    /// `other.Part.reach` in client code [D3]: the part holding the member, read
+    /// from the entity as this machine holds it into a fresh frame of the
+    /// component ([`crate::REMOTE_PART`]), and the member's slot of that frame.
+    #[inline(never)]
+    fn expr_remote_read(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::RemoteRead {
+            entity,
+            component,
+            member,
+            setting,
+        } = &e.kind
+        else {
+            unreachable!("`expr_remote_read` lowers its own kind")
+        };
+        let on = self.expr(entity);
+        let Some(layout) = self.names.need_layouts.get(component).cloned() else {
+            self.emit(Inst::Trap);
+            return flat(e.ty).into_iter().map(zero_of).collect();
+        };
+        let (slot, part) = if *setting {
+            (layout.setting(*member), "settings")
+        } else if self.names.need_owners.contains(&(*component, *member)) {
+            (layout.var(*member), "owner")
+        } else {
+            (layout.var(*member), "sync")
+        };
+        let frame = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::remote_part_name(*component, part)),
+            args: vec![on[0].clone()],
+            results: vec![frame],
+        });
+        let own = std::mem::replace(&mut self.frame, frame);
+        if *setting {
             self.asset_setting(slot);
         }
         let v = self.load_slot(slot);

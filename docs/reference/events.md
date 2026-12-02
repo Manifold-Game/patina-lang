@@ -349,6 +349,13 @@ request.
   is, not where the server last put it. An entity this machine doesn't draw (out of
   view, or with no model) has no place here: reading it ends that entity's frame, as
   reading `me` does before this machine has a body, and the other entities still run.
+- It reads the synced vars and settings of its world's, realm's and experience's
+  components (`world.Board.wave`, `realm.Questbook.chapter`, `experience.Ledger.season`),
+  and of a component on an entity it holds (`tower.Part.reach`), as this machine has
+  them. One this machine doesn't have (the entity is out of view or lacks the
+  component, the world's state hasn't come yet, or a `sync(owner)` var is another
+  player's) ends that entity's frame the same way. A var only the server has is
+  P0856, and client code calls no other entity's function (P0854).
 
 - It draws lines, rings, ropes, boxes (`draw.box(at:, size:)`, a box's edges centred on
   a place), markers (`draw.marker(at:)`, a small three-way cross at a place) and words

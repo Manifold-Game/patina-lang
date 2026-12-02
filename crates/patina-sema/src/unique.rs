@@ -2006,6 +2006,7 @@ impl Pass<'_> {
             ExprKind::Unary(_, x)
             | ExprKind::BodyOf(x)
             | ExprKind::PlacedEntity(x)
+            | ExprKind::RemoteRead { entity: x, .. }
             | ExprKind::EnumName(x)
             | ExprKind::TraitName(x)
             | ExprKind::TraitNames(x)

@@ -549,6 +549,9 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                     ExprKind::Need(_) | ExprKind::NeedVar { .. } | ExprKind::NeedSetting { .. } => {
                         Some("reads a component it needs".to_string())
                     }
+                    ExprKind::RemoteRead { .. } => {
+                        Some("reads another entity's component".to_string())
+                    }
                     // A placed thing's entity, and a kept player's body, are found
                     // in the world.
                     ExprKind::PlacedEntity(_) | ExprKind::BodyOf(_) => {

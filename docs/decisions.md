@@ -1433,6 +1433,17 @@ owner, 2026-11-20, accepting the provisional call]:
   reading one ends that entity's run for the frame, quietly, as `me` before a body and
   a `sync(owner)` var on another machine do. A model-less entity's place waits for the
   engine to offer a client read of its interpolated transform.
+- Client code reads the synced vars and settings of its world's, realm's and
+  experience's components (`world.Board.playing`) and of a component on an entity it
+  holds (`tower.Part.reach`) [D3; decided under the owner's delegation, 2026-12-02].
+  The read is of what this machine holds, through the engine's client
+  `component-reads`; its carriers are told apart by the engine's
+  `manifold:scope-carrier` marker, which the engine now lets guests read (a one-line
+  engine change, on its own branch). A part the machine doesn't hold ends the entity's
+  run quietly, the rule `me` and `sync(owner)` already follow, so `tower.Part.reach`
+  needs no `?`. The read is plain, not an optional view as `me.Wand` is: the entity is
+  one the code holds, and its absence is the race of a frame, not a case to handle.
+  Another mod's component waits (P0909): a part's key there is the other mod's.
 - Client code reads the settings of what it needs, as it reads its own: settings are
   the data's, the same on every machine. Their part goes to clients only when some
   client code of the mod reads them, so a mod that doesn't pays nothing [D2; decided

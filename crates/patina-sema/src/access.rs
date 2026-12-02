@@ -214,6 +214,16 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
                 ExprKind::NeedSetting { component, .. } => {
                     a.settings.insert(*component);
                 }
+                // Another entity's, read through the engine as this machine holds
+                // it, not through the run's frames: only its settings are noted,
+                // so their part goes to clients [D3].
+                ExprKind::RemoteRead {
+                    component,
+                    setting: true,
+                    ..
+                } => {
+                    a.settings.insert(*component);
+                }
                 ExprKind::Call {
                     component,
                     func,

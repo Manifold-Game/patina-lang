@@ -134,6 +134,15 @@ pub enum ExprKind {
         component: u16,
         setting: usize,
     },
+    /// A synced var (or, with `setting`, a setting) of component `component` on
+    /// another entity, read by client code as this machine holds it: `tower.Part.reach`,
+    /// `world.Board.playing` [D3]. `member` is the var's or the setting's index.
+    RemoteRead {
+        entity: Box<Expr>,
+        component: u16,
+        member: usize,
+        setting: bool,
+    },
     /// A player's body: a `Player` where an `Entity` is wanted.
     BodyOf(Box<Expr>),
     /// A placed thing or a team where an `Entity` is wanted: the entity its lasting
@@ -824,6 +833,7 @@ impl Clone for ExprKind {
             | K::Unary(..)
             | K::BodyOf(_)
             | K::PlacedEntity(_)
+            | K::RemoteRead { .. }
             | K::EnumName(_)
             | K::TraitName(_)
             | K::TraitNames(_)
@@ -900,6 +910,17 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::BodyOf(x) => K::BodyOf(x.clone()),
         K::PlacedEntity(x) => K::PlacedEntity(x.clone()),
         K::EnumName(x) => K::EnumName(x.clone()),
+        K::RemoteRead {
+            entity,
+            component,
+            member,
+            setting,
+        } => K::RemoteRead {
+            entity: entity.clone(),
+            component: *component,
+            member: *member,
+            setting: *setting,
+        },
         K::TraitName(x) => K::TraitName(x.clone()),
         K::TraitNames(x) => K::TraitNames(x.clone()),
         K::Try(x) => K::Try(x.clone()),
@@ -1856,6 +1877,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         ExprKind::Unary(_, a)
         | ExprKind::BodyOf(a)
         | ExprKind::PlacedEntity(a)
+        | ExprKind::RemoteRead { entity: a, .. }
         | ExprKind::EnumName(a)
         | ExprKind::TraitName(a)
         | ExprKind::TraitNames(a)
@@ -2435,7 +2457,10 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
             map_expr(value, f);
             map_expr(then, f);
         }
-        ExprKind::EnumName(x) | ExprKind::TraitName(x) | ExprKind::TraitNames(x) => map_expr(x, f),
+        ExprKind::EnumName(x)
+        | ExprKind::TraitName(x)
+        | ExprKind::TraitNames(x)
+        | ExprKind::RemoteRead { entity: x, .. } => map_expr(x, f),
         ExprKind::Interp(parts) => {
             for p in parts {
                 if let InterpPart::Value(x) = p {

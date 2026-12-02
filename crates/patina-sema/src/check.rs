@@ -10039,6 +10039,12 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
+        // Client code reads a synced var or a setting of a component on another
+        // entity, or on its world's, realm's or experience's carrier, as this
+        // machine holds it [D3].
+        if call.is_none() && self.component.client.is_some() {
+            return self.remote_read(receiver, ci, n, range);
+        }
         // A var of the component, read: a call of the function made to read it
         // ([`crate::items::remote_reads`]) [C3].
         if call.is_none() {
@@ -10350,6 +10356,75 @@ impl Cx<'_> {
         self.whole_numbers = None;
         self.args_carry(&target, &checked);
         self.call_of(target, checked, how, range)
+    }
+
+    /// `other.Part.reach` in client code [D3]: a `sync` or `sync(owner)` var, or a
+    /// setting, of component `ci` on the entity `receiver`. A var only the server
+    /// has is refused (P0856); a name that is neither is P0854: client code calls
+    /// no other entity's function.
+    #[inline(never)]
+    fn remote_read(
+        &mut self,
+        receiver: Box<Expr>,
+        ci: u16,
+        n: &SyntaxToken,
+        range: TextRange,
+    ) -> Expr {
+        let comp = &self.cx.components[ci as usize];
+        if comp.foreign.is_some() {
+            let c = comp.name.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0909",
+                    n.range,
+                    format!("client code reading another mod's `{c}` isn't built in this compiler yet"),
+                )
+                .help("read your own mod's components, or ask the other mod for a synced copy on one of yours")
+            }));
+            return error_expr(range);
+        }
+        let (member, ty, setting) = if let Some((i, v)) = comp.var(&n.text) {
+            if v.audience == crate::items::Audience::Server {
+                let c = comp.name.clone();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0856",
+                        n.range,
+                        format!("`{}` is the server's: client code can't read it", n.text),
+                    )
+                    .help(format!(
+                        "client code reads what every machine that sees the entity has: make it `sync var {}` in `{c}`",
+                        n.text
+                    ))
+                }));
+                return error_expr(range);
+            }
+            (i, v.ty, false)
+        } else if let Some((i, s)) = comp.setting(&n.text) {
+            (i, s.ty, true)
+        } else {
+            let c = comp.name.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0854",
+                    n.range,
+                    format!(
+                        "client code reads `{c}`'s synced vars and settings on another entity, and calls none of its functions"
+                    ),
+                )
+            }));
+            return error_expr(range);
+        };
+        Expr {
+            kind: ExprKind::RemoteRead {
+                entity: receiver,
+                component: ci,
+                member,
+                setting,
+            },
+            ty,
+            range,
+        }
     }
 
     /// The function `n` of component `ci` a call names, or why there is none.

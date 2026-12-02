@@ -1148,6 +1148,15 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:world.random_offset") => false,
             // Where an entity is drawn this frame [D2].
             Some("guest:position") => true,
+            // This machine's world, realm and experience, and their carriers [D3].
+            Some(
+                "guest:world"
+                | "guest:realm"
+                | "guest:experience"
+                | "guest:world.carrier"
+                | "guest:realm.carrier"
+                | "guest:experience.carrier",
+            ) => true,
             Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => true,
             Some(t) if t.starts_with("guest:") => false,
             Some(t) => match t.split_once('.') {

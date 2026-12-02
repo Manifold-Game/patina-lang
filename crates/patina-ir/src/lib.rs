@@ -616,6 +616,18 @@ pub const PRINT: &str = "patina.print.";
 /// part: on a machine that doesn't have the part it ends the run, as reading `me`
 /// before there is one does [P6; the owner's rule, 2026-11-24].
 pub const OWNERS_PART: &str = "patina.client.owners.";
+/// `patina.client.remote.<c>.<part>(handle) -> frame`: component `c`'s part on another
+/// entity as this machine holds it, decoded into a fresh frame of `c`, for client
+/// code's `other.Part.reach` [D3]. `<part>` is `sync`, `owner` or `settings`. The
+/// host backend provides it; when the machine doesn't hold the part (the entity is
+/// out of view or lacks the component, or the part is its owner's) it ends the run
+/// quietly, as reading `me` before there is one does.
+pub const REMOTE_PART: &str = "patina.client.remote.";
+
+/// [`REMOTE_PART`]'s name for component `c`'s part `part`.
+pub fn remote_part_name(c: u16, part: &str) -> String {
+    format!("{REMOTE_PART}{c}.{part}")
+}
 /// `patina.add.<c>(handle, id)`: the mod's component `c` (by index) added to the
 /// entity with its starting values when the entity has none (the backend makes one
 /// for each component code adds) [rung 13].

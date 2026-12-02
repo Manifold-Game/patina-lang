@@ -1137,6 +1137,17 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   code of the mod reads one of its settings, and stays the server's otherwise (D2).
   Server code still reads another component's settings only through its functions
   (P0213).
+- It reads the `sync` and `sync(owner)` vars and the settings of a component of the
+  mod's own on another entity (`tower.Part.reach`), and on its world's, realm's and
+  experience's carriers (`world.Board.wave`) (D3). Each read asks the engine for the
+  part as this machine holds it (`component-reads`) and decodes it into a fresh frame:
+  a read costs a call and a decode, every time, with nothing kept between reads. A
+  carrier is found by the engine's `manifold:scope-carrier` marker, a walk of the
+  carriers this machine holds (three) each time `world`, `realm` or `experience` is
+  read. A part this machine doesn't hold ends the entity's run quietly, as `me` does
+  before a body. Not yet: another mod's component (P0909), another world's carrier
+  (`crypt.Waves`), and writing to any of them (client code asks with a request). The
+  component's settings part goes to clients when any client code reads its settings.
 - `entity.position` (of its own entity or one it holds) is where the entity is drawn
   this frame: its model's root, as the engine's `model-pose.frame-of` answers it on a
   client (D2). An entity with no model, or out of view, has no drawn place: the read

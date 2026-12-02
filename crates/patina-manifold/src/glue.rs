@@ -1430,6 +1430,29 @@ impl<'a> Glue<'a> {
                             out.push(call(name, args, results));
                         }
                         Lowering::Unit => {}
+                        // In client code: this machine's carriers [D3].
+                        Lowering::WorldCarrier if self.in_client.get() => {
+                            out.push(call(
+                                crate::client::CARRIER,
+                                vec![Operand::I32(crate::client::SCOPE_WORLD)],
+                                results,
+                            ));
+                        }
+                        Lowering::Worlds(
+                            c @ (crate::worlds::WorldsCall::RealmCarrier
+                            | crate::worlds::WorldsCall::ExperienceCarrier),
+                        ) if self.in_client.get() => {
+                            let scope = if *c == crate::worlds::WorldsCall::RealmCarrier {
+                                crate::client::SCOPE_REALM
+                            } else {
+                                crate::client::SCOPE_EXPERIENCE
+                            };
+                            out.push(call(
+                                crate::client::CARRIER,
+                                vec![Operand::I32(scope)],
+                                results,
+                            ));
+                        }
                         // In client code: where it is drawn this frame [D2].
                         Lowering::Position if self.in_client.get() => {
                             out.push(call(crate::client::DRAWN, vec![args[0].clone()], results));

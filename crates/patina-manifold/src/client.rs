@@ -68,6 +68,14 @@ pub(crate) const LINE_BYTES: i32 = 1 + 25 + 25;
 pub const SOCKET: &str = "patina.client.socket";
 /// `entity.position` in client code [D2]: where the entity is drawn this frame.
 pub const DRAWN: &str = "patina.client.drawn";
+/// `world.carrier`, `realm.carrier` and `experience.carrier` in client code [D3]: the
+/// carrier of this machine's world, realm or experience.
+pub const CARRIER: &str = "patina.client.carrier";
+/// The engine's marker on a carrier, and the case of its scope its bytes begin with.
+const SCOPE_CARRIER: &str = "manifold:scope-carrier";
+pub const SCOPE_WORLD: i32 = 0;
+pub const SCOPE_REALM: i32 = 1;
+pub const SCOPE_EXPERIENCE: i32 = 2;
 /// `patina.draw.text.<a|s>[:name](words, len, at…, colour…, size, on_top)`: a label
 /// [items-screens-1].
 pub const TEXT: &str = "patina.draw.text";
@@ -2305,6 +2313,148 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// `component-reads.read(entity, key)` into `rp`: whether it answered bytes, and
+    /// where they are.
+    fn read_component(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        entity: Operand,
+        key: &str,
+    ) -> Result<(patina_ir::Local, patina_ir::Local, patina_ir::Local), String> {
+        let iface = format!("manifold:ecs/component-reads@{}", self.resolved.version);
+        let (read, sig) = self.import(m, &iface, "read")?;
+        let ret = self.types.result_of(&iface, "read")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (opt_po, _) = self
+            .types
+            .option_payload(&ok.ok_or("`component-reads.read` answers nothing")?)?;
+        let (k, kn) = Self::text(m, key);
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let args = vec![entity, k, kn, l(rp)];
+        self.checked_read(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let fine = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+        let some = b.load(MemTy::U8, l(rp), po);
+        let has = b.bin32(BinOp::And, l(fine), l(some));
+        let p = b.load(MemTy::I32, l(rp), po + opt_po);
+        let n = b.load(MemTy::I32, l(rp), po + opt_po + 4);
+        Ok((has, p, n))
+    }
+
+    /// [`CARRIER`]`(scope) -> handle id`: the carrier this machine holds of its world
+    /// ([`SCOPE_WORLD`]), realm or experience, found by the engine's marker, whose
+    /// bytes begin with the scope's case [D3]. The engine sends a player only its own
+    /// world's, realm's and experience's. On an entity the handle is its id too. None
+    /// yet (the carrier hasn't come): the run ends quietly, as `me` before a body.
+    pub(crate) fn carrier_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let iface = format!("manifold:ecs/component-reads@{}", self.resolved.version);
+        let (ents, sig) = self.import(m, &iface, "entities")?;
+        let ret = self.types.result_of(&iface, "entities")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let mut b = FnBuilder::new(CARRIER, vec![ValTy::I32], vec![ValTy::I64, ValTy::I64]);
+        let scope = b.param(0);
+        let (k, kn) = Self::text(m, SCOPE_CARRIER);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![k, kn, l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: ents,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let fine = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+        let mut failure = Ok(());
+        b.if_(l(fine), |b| {
+            let at = b.load(MemTy::I32, l(rp), po);
+            let n = b.load(MemTy::I32, l(rp), po + 4);
+            let size = b.bin32(BinOp::Mul, l(n), i32c(8));
+            let end = b.bin32(BinOp::Add, l(at), l(size));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeU, l(at), l(end));
+                b.emit(Inst::BrIf(l(done), 1));
+                let h = b.load(MemTy::I64, l(at), 0);
+                b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(8)));
+                match self.read_component(m, b, l(h), SCOPE_CARRIER) {
+                    Ok((has, p, n)) => {
+                        let some = b.bin32(BinOp::Ne, l(n), i32c(0));
+                        let read = b.bin32(BinOp::And, l(has), l(some));
+                        b.if_(l(read), |b| {
+                            let case = b.load(MemTy::U8, l(p), 0);
+                            let it = b.bin32(BinOp::Eq, l(case), l(scope));
+                            b.if_(l(it), |b| b.ret(vec![l(h), l(h)]));
+                        });
+                    }
+                    Err(e) => failure = Err(e),
+                }
+                b.emit(Inst::Br(0));
+            });
+        });
+        failure?;
+        b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+        b.ret(vec![i64c(0), i64c(0)]);
+        Ok(b.finish())
+    }
+
+    /// [`patina_ir::REMOTE_PART`]`<c>.<kind>(handle) -> frame`: component `c`'s part
+    /// `kind` (`sync`, `owner` or `settings`) on another entity, as this machine
+    /// holds it, decoded into a fresh frame of `c` [D3]. Not held (out of view,
+    /// without the component, another player's owner's part): the run ends
+    /// quietly, as `me` before a body.
+    pub(crate) fn remote_part_fn(
+        &self,
+        m: &mut Module,
+        c: usize,
+        kind: &str,
+        frames: &[Frame<'_>],
+    ) -> Result<Function, String> {
+        use patina_sema::Audience;
+        let st = self.client_state(m);
+        let fr = frames
+            .get(c)
+            .ok_or("client code reads a component with no frame")?;
+        let part = fr
+            .parts
+            .iter()
+            .find(|p| match kind {
+                "settings" => p.settings,
+                "owner" => !p.settings && p.audience == Audience::Owner,
+                _ => !p.settings && p.audience == Audience::Public,
+            })
+            .ok_or_else(|| format!("`{}` has no {kind} part", fr.component.name))?;
+        let mut b = FnBuilder::new(
+            patina_ir::remote_part_name(c as u16, kind),
+            vec![ValTy::I64],
+            vec![ValTy::I32],
+        );
+        let handle = l(b.param(0));
+        let (has, p, n) = self.read_component(m, &mut b, handle, &part.key(self.key_ns))?;
+        let absent = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(absent), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(vec![i32c(0)]);
+        });
+        let frame = Self::alloc(&mut b, fr.layout.size.max(patina_ir::frame::SLOT), 8);
+        b.emit(Inst::Zero {
+            dst: l(frame),
+            len: i32c(fr.layout.size.max(patina_ir::frame::SLOT) as i32),
+        });
+        b.call_fn(
+            &crate::glue::decode_name(self.key_ns, part),
+            vec![l(p), l(n), l(frame)],
+            &[],
+        );
+        b.ret(vec![l(frame)]);
+        Ok(b.finish())
+    }
+
     /// [`SOCKET`]`(entity, key, len) -> x y z`: where the socket named by the key's
     /// name is in the pose drawn this frame; else the root's place; else the origin.
     pub(crate) fn socket_fn(&self, m: &mut Module) -> Result<Function, String> {
@@ -2905,8 +3055,16 @@ pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) 
         .collect();
     // `me` before this machine's body spawns marks the run faulted.
     names.push(ME.to_string());
-    // So does the place of an entity this machine doesn't draw [D2].
+    // So does the place of an entity this machine doesn't draw [D2], and a
+    // carrier or another entity's part this machine doesn't hold [D3].
     names.push(DRAWN.to_string());
+    names.push(CARRIER.to_string());
+    names.extend(
+        m.functions
+            .iter()
+            .filter(|f| f.name.starts_with(patina_ir::REMOTE_PART))
+            .map(|f| f.name.clone()),
+    );
     // So do `camera` and `pointer` before this machine has one, and the device
     // before its first refresh [tier 1].
     names.extend(CAMERA_FNS.map(String::from));
