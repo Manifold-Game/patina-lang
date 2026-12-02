@@ -340,9 +340,15 @@ a line above it.
 A `client component` runs on every machine that can see its entity, and changes only how
 things look there: it draws for the frame in `on frame(dt: time)`, plays local sounds and
 effects, and keeps vars of its own, which are never synced or saved. It reads its
-settings, the synced vars of what it needs, `entity`, `dt`, `me` (the player at this
-machine), `camera` (this machine's view: its `position`, `forward`, `up`, `fov` and `mode`) and
-`pointer` (this machine's pointer), and asks the server with a request.
+settings, the synced vars and the settings of what it needs, `entity`, `dt`, `me` (the
+player at this machine), `camera` (this machine's view: its `position`, `forward`, `up`,
+`fov` and `mode`) and `pointer` (this machine's pointer), and asks the server with a
+request.
+
+- `entity.position` is where the entity is drawn this frame, as smooth as the picture
+  is, not where the server last put it. An entity this machine doesn't draw (out of
+  view, or with no model) has no place here: reading it ends that entity's frame, as
+  reading `me` does before this machine has a body, and the other entities still run.
 
 - It draws lines, rings, ropes, boxes (`draw.box(at:, size:)`, a box's edges centred on
   a place), markers (`draw.marker(at:)`, a small three-way cross at a place) and words

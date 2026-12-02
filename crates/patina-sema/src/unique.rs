@@ -2103,6 +2103,7 @@ impl Pass<'_> {
             | ExprKind::EmptyList
             | ExprKind::Need(_)
             | ExprKind::NeedVar { .. }
+            | ExprKind::NeedSetting { .. }
             | ExprKind::OldField(_)
             | ExprKind::Error => Val::Plain,
         }

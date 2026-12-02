@@ -1127,12 +1127,21 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   they stood at the last input tick; another player's or entity's input reads nothing
   held. Each read finds the action by its key in the catalog (a reload that adds an
   action renumbers them), so it costs a walk of the session's action keys.
-- It reads its settings, the `sync` and `sync(owner)` vars of what it `needs`, its
-  `entity`, `dt` and `me`. A run loads only the parts its body reads, and writes back
-  its own vars only when its body changes one (criterion 4's C07): an entity walked
-  with an empty `on frame` costs its needs' check and the call. A need's server-only
-  var is refused (P0856). Server code, other entities' code, `emit`, `start`, `wait`,
-  amounts and adding a component are refused (P0854).
+- It reads its settings, the `sync` and `sync(owner)` vars and the settings of what it
+  `needs`, its `entity`, `dt` and `me`. A run loads only the parts its body reads, and
+  writes back its own vars only when its body changes one (criterion 4's C07): an
+  entity walked with an empty `on frame` costs its needs' check and the call. A need's
+  server-only var is refused (P0856). Server code, other entities' code, `emit`,
+  `start`, `wait`, amounts and adding a component are refused (P0854).
+- A need's settings part goes to every machine that sees the entity when any client
+  code of the mod reads one of its settings, and stays the server's otherwise (D2).
+  Server code still reads another component's settings only through its functions
+  (P0213).
+- `entity.position` (of its own entity or one it holds) is where the entity is drawn
+  this frame: its model's root, as the engine's `model-pose.frame-of` answers it on a
+  client (D2). An entity with no model, or out of view, has no drawn place: the read
+  ends that entity's run quietly, as `me` does before a body. Not yet: the place of a
+  model-less entity, which needs a client read of the engine's interpolated transform.
 - A need's `sync(owner)` var is read on the machine that has it (the owner's rule,
   2026-11-24). The engine sends a component's `--owner` part to the client
   controlling the entity (a team's own entity: to its members) and to no other, so a

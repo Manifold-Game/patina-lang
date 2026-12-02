@@ -1430,6 +1430,10 @@ impl<'a> Glue<'a> {
                             out.push(call(name, args, results));
                         }
                         Lowering::Unit => {}
+                        // In client code: where it is drawn this frame [D2].
+                        Lowering::Position if self.in_client.get() => {
+                            out.push(call(crate::client::DRAWN, vec![args[0].clone()], results));
+                        }
                         // An entity is its handle and its lasting id.
                         Lowering::Position => {
                             needed.insert(binding);

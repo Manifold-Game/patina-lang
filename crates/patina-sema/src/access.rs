@@ -211,6 +211,9 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
                 ExprKind::NeedVar { component, var } => {
                     a.reads.insert((*component, *var));
                 }
+                ExprKind::NeedSetting { component, .. } => {
+                    a.settings.insert(*component);
+                }
                 ExprKind::Call {
                     component,
                     func,

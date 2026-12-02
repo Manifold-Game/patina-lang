@@ -2963,7 +2963,7 @@ impl Lw<'_> {
             // Client code's read of a needed component's var: client components are
             // not built yet (the build refuses them before lowering), so this never
             // runs.
-            TK::NeedVar { .. } => self.expr_need_var(e),
+            TK::NeedVar { .. } | TK::NeedSetting { .. } => self.expr_need_var(e),
             TK::Unary(..) => self.expr_unary(e),
             TK::Binary(op, a, b) => self.binary(*op, a, b, e.range),
             TK::BodyOf(..) => self.expr_body_of(e),
@@ -5346,14 +5346,28 @@ impl Lw<'_> {
     /// `sync(owner)` var is on its owner's machine only: the backend is asked first,
     /// and ends the run on a machine without it ([`crate::OWNERS_PART`]).
     fn expr_need_var(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::NeedVar { component, var } = &e.kind else {
-            unreachable!("`expr_need_var` lowers its own kind")
+        let (component, slot) = match &e.kind {
+            TK::NeedVar { component, var } => (
+                component,
+                self.names.need_layouts.get(component).map(|l| l.var(*var)),
+            ),
+            // A setting [D2]: in the same frame, after the vars.
+            TK::NeedSetting { component, setting } => (
+                component,
+                self.names
+                    .need_layouts
+                    .get(component)
+                    .map(|l| l.setting(*setting)),
+            ),
+            _ => unreachable!("`expr_need_var` lowers its own kinds"),
         };
-        let Some(slot) = self.names.need_layouts.get(component).map(|l| l.var(*var)) else {
+        let Some(slot) = slot else {
             self.emit(Inst::Trap);
             return flat(e.ty).into_iter().map(zero_of).collect();
         };
-        if self.names.need_owners.contains(&(*component, *var)) {
+        if let TK::NeedVar { var, .. } = &e.kind
+            && self.names.need_owners.contains(&(*component, *var))
+        {
             self.emit(Inst::Call {
                 callee: Callee::Func(format!("{}{component}", crate::OWNERS_PART)),
                 args: vec![Operand::Local(CTX)],
@@ -5370,6 +5384,9 @@ impl Lw<'_> {
             },
         ));
         let own = std::mem::replace(&mut self.frame, frame);
+        if matches!(e.kind, TK::NeedSetting { .. }) {
+            self.asset_setting(slot);
+        }
         let v = self.load_slot(slot);
         self.frame = own;
         v

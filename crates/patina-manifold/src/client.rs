@@ -66,6 +66,8 @@ pub const MARKER: &str = "patina.draw.marker";
 pub(crate) const LINE_BYTES: i32 = 1 + 25 + 25;
 /// `patina.client.socket(entity, key, len) -> x y z`.
 pub const SOCKET: &str = "patina.client.socket";
+/// `entity.position` in client code [D2]: where the entity is drawn this frame.
+pub const DRAWN: &str = "patina.client.drawn";
 /// `patina.draw.text.<a|s>[:name](words, len, at…, colour…, size, on_top)`: a label
 /// [items-screens-1].
 pub const TEXT: &str = "patina.draw.text";
@@ -2258,6 +2260,51 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`DRAWN`]`(entity) -> x y z`: where `entity` is drawn this frame, its model's
+    /// root as `model-pose.frame-of` answers it on a client [D2]. An entity this
+    /// machine doesn't draw (out of view, or with no model) has no place here: the
+    /// read marks the run faulted, as `me` before a body does, and the run ends
+    /// quietly for that entity this frame.
+    pub(crate) fn drawn_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let (iface, frame_of) = self.host_fn("Entity", "frame_of")?;
+        let (call, sig) = self.import(m, &iface, &frame_of)?;
+        let ret = self.types.result_of(&iface, &frame_of)?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let ok = ok.ok_or("`model-pose.frame-of` answers nothing")?;
+        let (pose_at, _) = self.types.option_payload(&ok)?;
+        let kind = self.types.param_of(&iface, &frame_of, "kind")?;
+        let root = self.types.case(&kind, "root")? as i32;
+        let mut b = FnBuilder::new(
+            DRAWN,
+            vec![ValTy::I64],
+            vec![ValTy::F64, ValTy::F64, ValTy::F64],
+        );
+        let out = Operand::Data(m.data(vec![0u8; self.types.size(&ret).max(8) as usize]));
+        let args = vec![l(b.param(0)), i32c(root), i32c(0), i32c(0), out.clone()];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, out.clone(), 0);
+        let some = b.load(MemTy::U8, out.clone(), po);
+        let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+        let found = b.bin32(BinOp::And, l(ok), l(some));
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(found));
+        b.if_(l(none), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            let zero = Operand::F64(0f64.to_bits());
+            b.ret(vec![zero.clone(), zero.clone(), zero]);
+        });
+        let place: Vec<_> = (0..3)
+            .map(|k| b.load(MemTy::F64, out.clone(), po + pose_at + 8 * k as u32))
+            .collect();
+        b.ret(place.into_iter().map(l).collect());
+        Ok(b.finish())
+    }
+
     /// [`SOCKET`]`(entity, key, len) -> x y z`: where the socket named by the key's
     /// name is in the pose drawn this frame; else the root's place; else the origin.
     pub(crate) fn socket_fn(&self, m: &mut Module) -> Result<Function, String> {
@@ -2858,6 +2905,8 @@ pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) 
         .collect();
     // `me` before this machine's body spawns marks the run faulted.
     names.push(ME.to_string());
+    // So does the place of an entity this machine doesn't draw [D2].
+    names.push(DRAWN.to_string());
     // So do `camera` and `pointer` before this machine has one, and the device
     // before its first refresh [tier 1].
     names.extend(CAMERA_FNS.map(String::from));

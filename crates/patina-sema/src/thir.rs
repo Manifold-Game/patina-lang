@@ -128,6 +128,12 @@ pub enum ExprKind {
         component: u16,
         var: usize,
     },
+    /// A needed component's setting, read by client code [D2]: its settings part
+    /// goes to every machine that sees the entity.
+    NeedSetting {
+        component: u16,
+        setting: usize,
+    },
     /// A player's body: a `Player` where an `Entity` is wanted.
     BodyOf(Box<Expr>),
     /// A placed thing or a team where an `Entity` is wanted: the entity its lasting
@@ -801,6 +807,10 @@ impl Clone for ExprKind {
             K::NeedVar { component, var } => K::NeedVar {
                 component: *component,
                 var: *var,
+            },
+            K::NeedSetting { component, setting } => K::NeedSetting {
+                component: *component,
+                setting: *setting,
             },
             K::DataAll { kind } => K::DataAll { kind: *kind },
             K::DataRevision { kind } => K::DataRevision { kind: *kind },
@@ -2060,6 +2070,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::EmptyList
         | ExprKind::Need(_)
         | ExprKind::NeedVar { .. }
+        | ExprKind::NeedSetting { .. }
         | ExprKind::None
         | ExprKind::OldField(_)
         | ExprKind::MapAll { .. }

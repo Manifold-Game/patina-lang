@@ -10393,6 +10393,21 @@ impl Cx<'_> {
             }
             return Lookup::Done(Box::new(error_expr(range)));
         }
+        // And its settings [D2]: what data says the component is, the same on every
+        // machine, so its settings part goes wherever the entity is seen.
+        if call.is_none()
+            && self.component.client.is_some()
+            && let Some((setting, s)) = comp.setting(&n.text)
+        {
+            return Lookup::Done(Box::new(Expr {
+                kind: ExprKind::NeedSetting {
+                    component: ci,
+                    setting,
+                },
+                ty: s.ty,
+                range,
+            }));
+        }
         // C3 lets any code read it; only a client component's reads are built.
         if call.is_none() && comp.var(&n.text).is_some() {
             self.report(diag(|| {

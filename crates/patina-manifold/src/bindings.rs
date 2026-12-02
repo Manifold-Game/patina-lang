@@ -1146,6 +1146,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 "guest:input" | "guest:player.input" | "guest:input.held" | "guest:input.value",
             ) => true,
             Some("guest:world.random_offset") => false,
+            // Where an entity is drawn this frame [D2].
+            Some("guest:position") => true,
             Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => true,
             Some(t) if t.starts_with("guest:") => false,
             Some(t) => match t.split_once('.') {

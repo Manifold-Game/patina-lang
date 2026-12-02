@@ -1758,6 +1758,10 @@ impl Backend {
                 let f = glue.socket_fn(&mut m)?;
                 m.functions.push(f);
             }
+            if any(&m, client::DRAWN) {
+                let f = glue.drawn_fn(&mut m)?;
+                m.functions.push(f);
+            }
             // Each request client code sends [A7; items-screens-1].
             let sent: std::collections::BTreeSet<String> = m
                 .functions
@@ -3721,6 +3725,30 @@ impl Backend {
             {
                 let s = decls::snake(&c.name);
                 if !replicated.contains(&s) {
+                    replicated.push(s);
+                }
+            }
+        }
+        // Client code reads a needed component's settings [D2]: that component's
+        // settings part goes to every machine that sees the entity. A body with no
+        // summary may read any of them.
+        for (ci, c) in input.components.iter().enumerate() {
+            if c.client.is_none() {
+                continue;
+            }
+            let bodies: Vec<_> = input
+                .access
+                .range((ci, BodyRef::Handler(0))..)
+                .take_while(|((k, _), _)| *k == ci)
+                .map(|(_, a)| a)
+                .collect();
+            for n in &c.needs {
+                let Some(ni) = input.components.iter().position(|x| x.name == n.component) else {
+                    continue;
+                };
+                let read = bodies.is_empty() || bodies.iter().any(|a| a.reads_settings(ni as u16));
+                let s = decls::snake(&input.components[ni].name);
+                if read && !input.components[ni].settings.is_empty() && !replicated.contains(&s) {
                     replicated.push(s);
                 }
             }

@@ -546,7 +546,7 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                         Some("uses `entity`, the entity its component is on".to_string())
                     }
                     ExprKind::OwnTeam => Some("uses `team`, the team it is on".to_string()),
-                    ExprKind::Need(_) | ExprKind::NeedVar { .. } => {
+                    ExprKind::Need(_) | ExprKind::NeedVar { .. } | ExprKind::NeedSetting { .. } => {
                         Some("reads a component it needs".to_string())
                     }
                     // A placed thing's entity, and a kept player's body, are found

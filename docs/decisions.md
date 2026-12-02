@@ -1422,6 +1422,23 @@ owner, 2026-11-20, accepting the provisional call]:
 - None of the three is optional or has a default yet, and a screen sends none: its
   bindings carry no place or entity.
 
+## What client code reads
+
+- `entity.position` in client code is where the entity is drawn this frame, read from
+  the model's root the engine posed for the frame, so code that draws beside an entity
+  meets it exactly and moves as smoothly as the picture [D2; decided under the owner's
+  delegation, 2026-12-02]. The server's place, a tick behind and unsmoothed, is not
+  offered to client code: there would be two `position`s.
+- An entity the machine doesn't draw (out of view, or with no model) has no place:
+  reading one ends that entity's run for the frame, quietly, as `me` before a body and
+  a `sync(owner)` var on another machine do. A model-less entity's place waits for the
+  engine to offer a client read of its interpolated transform.
+- Client code reads the settings of what it needs, as it reads its own: settings are
+  the data's, the same on every machine. Their part goes to clients only when some
+  client code of the mod reads them, so a mod that doesn't pays nothing [D2; decided
+  under the owner's delegation, 2026-12-02]. Server code still reads another
+  component's settings only through its functions (P0213), as it reads its vars.
+
 ## Functions and constants at the top of a file
 
 - A file may declare `fn` and `let` at its top, beside its items. Any of the mod's code

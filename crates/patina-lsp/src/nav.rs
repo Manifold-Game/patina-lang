@@ -514,6 +514,16 @@ fn expr_sig(
                 None => (None, None),
             }
         }
+        ExprKind::NeedSetting { component, setting } => {
+            let c = &a.components[*component as usize];
+            match c.settings.get(*setting) {
+                Some(s) => (
+                    Some(format!("{}.{}", c.name, setting_sig(s, &cx))),
+                    setting_doc(c, s),
+                ),
+                None => (None, None),
+            }
+        }
         ExprKind::AmountVar { var, .. }
         | ExprKind::MapKey { var, .. }
         | ExprKind::MapAll { var, .. } => match comp.vars.get(*var) {
@@ -1694,6 +1704,14 @@ fn elsewhere_expr(a: &Analysis, e: &patina_sema::thir::Expr) -> Option<Place> {
                 Decl::Member(c.name.clone(), v.name.clone()),
             ))
         }
+        ExprKind::NeedSetting { component, setting } => {
+            let c = a.components.get(*component as usize)?;
+            let s = c.settings.get(*setting)?;
+            Some(Place::Dep(
+                c.foreign.clone()?,
+                Decl::Member(c.name.clone(), s.name.clone()),
+            ))
+        }
         ExprKind::StructLit { .. } => {
             let Ty::Struct(s) = e.ty else { return None };
             elsewhere(a, &s.name, Decl::Type(s.name.clone()))
@@ -1872,6 +1890,10 @@ fn expr_def(
         ExprKind::NeedVar { component, var } => {
             let c = a.components.get(*component as usize)?;
             member(c, c.vars.get(*var)?.name_range)
+        }
+        ExprKind::NeedSetting { component, setting } => {
+            let c = a.components.get(*component as usize)?;
+            member(c, c.settings.get(*setting)?.name_range)
         }
         ExprKind::Call {
             component, func, ..
