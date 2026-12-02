@@ -57,7 +57,8 @@ path         = word { ( '/' | '.' ) word } ;
 ```ebnf
 file         = { item } ;
 item         = component | block | brush | gizmo | struct | enum | trait | extend
-             | data_kind | amount ;
+             | data_kind | amount | function | constant ;
+constant     = 'let' name [ ':' type ] '=' expr NL ;               (* D4 *)
 
 component    = 'pub'? 'client'? 'component' Name traits? '{' { member } '}' ;
 block        = 'pub'? 'block' Name traits? '{' { member } '}' ;
@@ -251,8 +252,6 @@ postfix      = … | '.' Name '?' ;                                   (* C2: a c
 
 - **Number literals:** hexadecimal, exponents and character literals.
 - **Strings:** multi-line literals.
-- **Constants:** whether files can declare top-level constants, or settings cover it.
-- **Functions outside a component** shared between a mod's components.
 - **Generics:** only the host's types are generic, and a parameter whose type is a trait
   takes any struct offering it; whether creators write generic functions or structs.
 - **Tests:** a way to write tests in Patina (`test "…" { }`).

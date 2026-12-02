@@ -1407,6 +1407,28 @@ owner, 2026-11-20, accepting the provisional call]:
   none (P0475: a block's cells start at its type's values), and neither has a client
   component [D5; decided under the owner's delegation, 2026-12-02].
 
+## Functions and constants at the top of a file
+
+- A file may declare `fn` and `let` at its top, beside its items. Any of the mod's code
+  calls such a function and reads such a constant by its bare name, from any file: a
+  component's, a struct's, an `extend`'s, a block's, an item's, editor code and another
+  top-level function. Shared helpers no longer have to live in `extend Vec3` [D4; decided
+  under the owner's delegation, 2026-12-02].
+- The closest name wins: a local, then the component's (or struct's) own member, then
+  the top of the files, then a function of the entity (`play_sound`). A top-level
+  function may not take the name of one of the language's own (`min`, `max`, `random`,
+  `now`, `print`, `round`, …): that is P0420 where it is declared, as is a name two
+  files declare at their tops, or one file twice.
+- A top-level function only computes: it has no `self` and no `entity`, and it can't
+  wait (P0815). Client code may call one that only computes, as it calls a struct's.
+- A top-level constant is a value written out, worked out when the mod is built: a
+  number with its unit, a word, a yes or no, an asset or an enum case. A list, a slider
+  range or a placed thing is a component's setting (P0419). Its name is lowercase, as
+  every value's is [C8]. It is not a setting: no data file changes it.
+- Neither is offered to other mods yet: `pub` (or `internal`) on one is P0419. A mod
+  shares helpers through a `pub` component's functions until a design says how a top-level
+  function crosses mods.
+
 ## Blocks
 
 - `block Name { }` declares behaviour for a type of block. One script serves every block
@@ -3343,5 +3365,6 @@ distance, a speed, a rate or a bool in text, and a time of day for each reader; 
 trait function that `fails`; a mod's type named like an engine enum whose cases carry
 values; a typed loop binding; qualifying a clashing name; a narrower
 type on a mod's own event; another entity's waiting function, and another mod's
-started or raced; times in ticks outside a block timer. Functions and constants outside a component are open
-questions (grammar.md), not decisions.
+started or raced; times in ticks outside a block timer. Functions and constants outside a component,
+open here until 2026-12-02, are decided and built (D4, under "Functions and constants at the
+top of a file").

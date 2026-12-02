@@ -385,7 +385,10 @@ impl Computes<'_> {
     /// mod, that only computes.
     fn refusal(&self, component: usize, func: usize, qualified: &str) -> Option<String> {
         let c = self.components.get(component)?;
-        let value = matches!(c.holder, Holder::Struct(_) | Holder::Extend(_));
+        let value = matches!(
+            c.holder,
+            Holder::Struct(_) | Holder::Extend(_) | Holder::Free
+        );
         // A component's function runs where its component does, with its state:
         // the server's, however little of it this one reads.
         const COMPONENT: &str = "a component's function, and runs on the server with its \
@@ -778,7 +781,10 @@ pub fn computes<'a>(
                     }
                     // A component's function is its component's, whatever it does.
                     _ if components.get(*c).is_some_and(|c| {
-                        !matches!(c.holder, Holder::Struct(_) | Holder::Extend(_))
+                        !matches!(
+                            c.holder,
+                            Holder::Struct(_) | Holder::Extend(_) | Holder::Free
+                        )
                     }) && *c != k.0 =>
                     {
                         Some(format!("calls `{}`, a component's function", name(*c, *f)))

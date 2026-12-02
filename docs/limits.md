@@ -17,9 +17,9 @@ reports say why, and `docs/slice-17-report.md` is the latest.
 Syntax and features [decisions.md](decisions.md) settles that this compiler does not take.
 Each is an error today, with the code it gives.
 
-- **Declarations:** `import` (renaming a dependency's name), type aliases
-  (`type Critter = Entity with Health`), and functions or constants outside a component.
-  None of them parses (P0101).
+- **Declarations:** `import` (renaming a dependency's name) and type aliases
+  (`type Critter = Entity with Health`). Neither parses (P0101).
+- **A `pub` function or constant at the top of a file** (P0419): one is its own mod's.
 - **`if mod name { … }`** runs its block when the optional dependency loaded, as the engine
   says for the load (its names exist only inside, P0621). It stands where a statement
   does; a whole handler or component kept only when a mod is there isn't built.

@@ -743,7 +743,10 @@ pub fn check(
         // A component's or a block type's function that offers a trait's function
         // the trait doesn't mark `acts` computes only as well: what a score may call
         // through the trait counts on it [H3, C16; trait-remainders].
-        let is_struct = matches!(c.holder, crate::items::Holder::Struct(_));
+        let is_struct = matches!(
+            c.holder,
+            crate::items::Holder::Struct(_) | crate::items::Holder::Free
+        );
         for (fi, f) in c.fns.iter().enumerate() {
             if f.acts || f.default_of.is_some() {
                 continue;

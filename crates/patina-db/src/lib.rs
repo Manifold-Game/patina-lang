@@ -1610,6 +1610,8 @@ impl Db {
                     .filter(|e| named(e.path().last().copied()))
                     .flat_map(|e| e.members())
                     .collect(),
+                // The functions at the top of the file [D4].
+                patina_sema::Holder::Free => sf.top_fns().map(ast::Member::Fn).collect(),
             };
             // Each body with the file its code is in: the component's own, but for
             // a trait's default, whose code is where the trait is declared.

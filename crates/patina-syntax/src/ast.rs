@@ -162,6 +162,14 @@ impl<'a> SourceFile<'a> {
     pub fn extends(self) -> impl Iterator<Item = ExtendItem<'a>> {
         self.0.nodes().filter_map(ExtendItem::cast)
     }
+    /// The functions written at the top of the file [D4], in order.
+    pub fn top_fns(self) -> impl Iterator<Item = FnMember<'a>> {
+        self.0.nodes().filter_map(FnMember::cast)
+    }
+    /// The constants written at the top of the file (`let`) [D4], in order.
+    pub fn top_lets(self) -> impl Iterator<Item = SettingMember<'a>> {
+        self.0.nodes().filter_map(SettingMember::cast)
+    }
 }
 
 /// The trait names after a type's name: `: Motion, Freezable` [X3].

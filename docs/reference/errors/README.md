@@ -106,6 +106,8 @@ under.
 | [P0416](p04.md#p0416-a-function-is-named-like-an-event-its-component-handles) | error | A function is named like an event its component handles | `patina-sema/items.rs` |
 | [P0417](p04.md#p0417-a-pub-declaration-names-a-type-that-isnt-pub) | error | A `pub` declaration names a type that isn't `pub` | `patina-sema/prelude.rs` |
 | [P0418](p04.md#p0418-a-list-setting-holds-what-cant-be-written-out) | error | A list setting holds what can't be written out | `patina-sema/items.rs` |
+| [P0419](p04.md#p0419-a-function-or-constant-at-the-top-of-a-file-is-one-that-isnt-built-there) | error | A function or constant at the top of a file is one that isn't built there | `patina-sema/items.rs` |
+| [P0420](p04.md#p0420-a-name-at-the-top-of-a-file-is-taken) | error | A name at the top of a file is taken | `patina-sema/items.rs` |
 | [P0421](p04.md#p0421-a-component-or-struct-offers-a-trait-that-doesnt-exist) | error | A component or struct offers a trait that doesn't exist | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0422](p04.md#p0422-a-structs-function-has-no-body) | error | A struct's function has no body | `patina-sema/items.rs` |
 | [P0423](p04.md#p0423-a-struct-passed-for-a-trait-doesnt-offer-it) | error | A struct passed for a trait doesn't offer it | `patina-sema/check.rs` |

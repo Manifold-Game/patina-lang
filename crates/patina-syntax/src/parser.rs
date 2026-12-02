@@ -442,7 +442,19 @@ impl<'t> Parser<'t> {
                 self.members_block()
             }
             "fn" => self.function(false),
-            _ => self.err("an item (component, block, item, brush, gizmo, trait, struct, enum, amount, data, extend, fn)"),
+            // A constant at the top of a file [D4].
+            "let" => {
+                self.bump();
+                self.feature("item.let");
+                self.word()?;
+                if self.eat(":") {
+                    self.ty()?;
+                }
+                self.expect("=")?;
+                self.expr()?;
+                self.end_of_statement()
+            }
+            _ => self.err("an item (component, block, item, brush, gizmo, trait, struct, enum, amount, data, extend, fn, let)"),
         }
     }
 

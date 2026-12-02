@@ -820,6 +820,8 @@ enum Callee<'a> {
     DotCase(&'a SyntaxToken),
     /// A bare name in a struct's or an extended type's function.
     HolderOwn(&'a SyntaxToken),
+    /// A function at the top of a file of the mod, by its holder [D4].
+    TopFn(usize, &'a SyntaxToken),
     /// A bare name in a component: one of its functions.
     OwnFn(&'a SyntaxToken),
     /// Any other bare name in a component.
@@ -5641,6 +5643,11 @@ impl Cx<'_> {
                 range,
             };
         }
+        // A constant written at the top of a file [D4]: its value, in place. A
+        // component's own member of the name is closer, and found above.
+        if let Some(c) = self.top_const(&t.text) {
+            return const_expr(&c.init, c.ty, range);
+        }
         // `block` is the block a block's code runs for [B1]: anywhere else it is a
         // name like any other.
         if t.text == "block" && !self.component.is_block() {
@@ -5732,11 +5739,18 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0441",
                     t.range,
-                    format!(
-                        "`{}` computes only, so it has no `{}`",
-                        self.holder_name(),
-                        t.text
-                    ),
+                    if self.component.is_free() {
+                        format!(
+                            "a function at the top of a file computes only, so it has no `{}`",
+                            t.text
+                        )
+                    } else {
+                        format!(
+                            "`{}` computes only, so it has no `{}`",
+                            self.holder_name(),
+                            t.text
+                        )
+                    },
                 )
                 .help("pass what it needs as a parameter")
             }));
@@ -9344,6 +9358,23 @@ impl Cx<'_> {
         self.cx.components.iter().position(|c| c.holder == holder)
     }
 
+    /// The file holder with the top-level function `name` [D4], if one has it.
+    fn top_fn(&self, name: &str) -> Option<usize> {
+        self.cx
+            .components
+            .iter()
+            .position(|c| c.is_free() && c.func(name).is_some())
+    }
+
+    /// The top-level constant `name` [D4], if a file of the mod has one.
+    fn top_const(&self, name: &str) -> Option<crate::items::SettingSig> {
+        self.cx
+            .components
+            .iter()
+            .filter(|c| c.is_free())
+            .find_map(|c| c.constant(name).cloned())
+    }
+
     /// The holder of `holder`'s function `name`, if it has one.
     fn holder_of(&self, holder: Holder, name: &str) -> Option<usize> {
         self.cx
@@ -9405,6 +9436,10 @@ impl Cx<'_> {
     ) -> Expr {
         if self.cx.components[ci].foreign.is_some() {
             return self.foreign_extend_call(ci, target, receiver, checked, n, range);
+        }
+        // A function at the top of a file has no `self` [D4].
+        if self.cx.components[ci].is_free() {
+            return self.call_of(target, checked, how, range);
         }
         put_first(&mut checked, receiver);
         self.call_of(target, checked, how, range)
@@ -9502,6 +9537,10 @@ impl Cx<'_> {
         if !f.public && ci != self.comp_index as usize && !comp.file.is_empty() {
             // Within a mod, a struct's functions are its own and its users' alike.
         }
+        // A struct's or extended type's function takes its value first, as `self`,
+        // which a call gives before its arguments; one at the top of a file takes
+        // none [D4].
+        let me = usize::from(!comp.is_free());
         Lookup::Found(Box::new(CallTarget {
             component: ci as u16,
             func: fi,
@@ -9513,11 +9552,16 @@ impl Cx<'_> {
             params: f
                 .params
                 .iter()
-                .skip(1)
+                .skip(me)
                 .map(|p| (p.label().to_string(), p.ty))
                 .collect(),
-            withs: f.params.iter().skip(1).map(|p| p.with.clone()).collect(),
-            defaults: f.params.iter().skip(1).map(|p| p.default.clone()).collect(),
+            withs: f.params.iter().skip(me).map(|p| p.with.clone()).collect(),
+            defaults: f
+                .params
+                .iter()
+                .skip(me)
+                .map(|p| p.default.clone())
+                .collect(),
             rest: f.rest,
         }))
     }
@@ -10987,6 +11031,10 @@ impl Cx<'_> {
             Callee::Place(t) => self.place_call(t, args, range),
             Callee::DotCase(n) => self.dot_case_call(n, args, expected, range),
             Callee::HolderOwn(t) => self.holder_own_call(t, args, range, how),
+            Callee::TopFn(ci, t) => {
+                let none = Box::new(error_expr(t.range));
+                self.holder_call(ci, none, t, Some(args), range, how)
+            }
             Callee::OwnFn(t) => self.component_call(self.comp_index, t, Some(args), range, how),
             Callee::Own(t) => self.own_call(t, args, range, how),
             Callee::Print(level, t) => self.print_call(level, t, args, range),
@@ -11088,6 +11136,15 @@ impl Cx<'_> {
                     && self.component.func("print").is_none() =>
             {
                 Callee::Print(0, t)
+            }
+            // A function at the top of a file [D4]: after the holder's own, which
+            // is closer.
+            AK::Name(t)
+                if self.component.func(&t.text).is_none()
+                    && self.lookup(&t.text).is_none()
+                    && let Some(ci) = self.top_fn(&t.text) =>
+            {
+                Callee::TopFn(ci, t)
             }
             // A struct's or extended type's own function, or one of the type's.
             AK::Name(t) if !self.component.runs() && !self.component.is_editor() => {
@@ -11273,6 +11330,12 @@ impl Cx<'_> {
             && let Some(e) = self.free_call(t, args, range, how)
         {
             return e;
+        }
+        // A function at the top of a file has no value to call one on [D4].
+        if self.component.is_free() {
+            self.no_function(t);
+            self.args_alone(Some(args));
+            return error_expr(range);
         }
         self.member(receiver, t, Some(args), range, how)
     }
@@ -13806,13 +13869,18 @@ impl Cx<'_> {
             }));
             return;
         }
-        if let Holder::Struct(_) | Holder::Extend(_) = self.component.holder {
+        if let Holder::Struct(_) | Holder::Extend(_) | Holder::Free = self.component.holder {
             // A paused call belongs to a component on an entity; a struct's or an
-            // extended type's function has none to belong to.
+            // extended type's function has none to belong to, nor one at the top of
+            // a file [D4].
             let (why, help) = match self.component.holder {
                 Holder::Struct(_) => (
                     "a struct's function only computes: it can't wait",
                     "wait in a component's function, and call the struct's from there",
+                ),
+                Holder::Free => (
+                    "a function at the top of a file only computes: it can't wait",
+                    "wait in a component's function, and call this one from there",
                 ),
                 _ => (
                     "a function added with `extend` can't wait in this compiler yet",

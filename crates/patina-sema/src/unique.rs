@@ -83,8 +83,10 @@ pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
     // A parameter of a unique type takes what it is given (Q7). A struct's own
     // function reads its parameters, `self` among them: it changes nothing, so it
     // hands nothing on (dec:621-627) [unique into generics].
-    let own =
-        matches!(b.component.holder, crate::items::Holder::Struct(_)) && b.kind == BodyKind::Fn;
+    let own = matches!(
+        b.component.holder,
+        crate::items::Holder::Struct(_) | crate::items::Holder::Free
+    ) && b.kind == BodyKind::Fn;
     for id in b.params {
         let v = if own {
             Val::Look(Rc::new(Source {
@@ -1433,7 +1435,12 @@ impl Pass<'_> {
                     .cx
                     .components
                     .get(usize::from(*component))
-                    .is_some_and(|c| matches!(c.holder, crate::items::Holder::Struct(_)));
+                    .is_some_and(|c| {
+                        matches!(
+                            c.holder,
+                            crate::items::Holder::Struct(_) | crate::items::Holder::Free
+                        )
+                    });
                 if reads {
                     for a in args {
                         let v = self.value(a);

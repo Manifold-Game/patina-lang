@@ -291,6 +291,7 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         internal_fns,
         gizmo_for,
         glue_for,
+        consts,
     } = c;
     // An item's merge rules and `Carried` [items-1]: said only for an item.
     if let Some(item) = item {
@@ -349,6 +350,12 @@ fn component(c: &ComponentSig, s: &mut Sides) {
     s.place(&(name_range, client));
     vars.iter().for_each(|v| var(v, s));
     settings.iter().for_each(|x| setting(x, s));
+    // A file's top-level constants [D4]: said only when there are some, so every
+    // other shape is what it was.
+    if !consts.is_empty() {
+        s.what(&consts.len());
+        consts.iter().for_each(|x| setting(x, s));
+    }
     needs.iter().for_each(|n| need(n, s));
     events.iter().for_each(|e| event(e, s));
     fns.iter().for_each(|f| function(f, s));

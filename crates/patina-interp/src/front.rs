@@ -297,6 +297,8 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
                 .filter(|e| named(e.path().last().copied()))
                 .flat_map(|e| e.members())
                 .collect(),
+            // The functions at the top of the file [D4].
+            patina_sema::Holder::Free => sf.top_fns().map(ast::Member::Fn).collect(),
         };
         let mut todo: Vec<(BodySyntax<'_>, bool)> = Vec::new();
         for (hi, h) in comp.handlers.iter().enumerate() {

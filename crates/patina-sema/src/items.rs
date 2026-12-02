@@ -791,6 +791,10 @@ pub enum Holder {
     /// stack at a time, which its code names `item`, held by `holder`. Its vars are
     /// per stack, kept in the mod's item components.
     Item,
+    /// The functions and constants written at the top of one file [D4]: any of the
+    /// mod's code calls and reads them by their bare names. Its functions take no
+    /// `self` and run on no entity; its constants are its `consts`.
+    Free,
 }
 
 /// What a stack merged from two holds of an item var [items-1, R2].
@@ -836,9 +840,12 @@ impl Holder {
     /// The type of `self` in the holder's functions, if they have one.
     pub fn self_ty(self) -> Option<Ty> {
         match self {
-            Holder::Component | Holder::Block | Holder::Brush | Holder::Gizmo | Holder::Item => {
-                None
-            }
+            Holder::Component
+            | Holder::Block
+            | Holder::Brush
+            | Holder::Gizmo
+            | Holder::Item
+            | Holder::Free => None,
             Holder::Struct(t) | Holder::Extend(t) => Some(t),
         }
     }
@@ -910,6 +917,9 @@ pub struct ComponentSig {
     /// it adds functions to, and offers the traits for [X3; crossmod-1 G]. Its
     /// holder is `Extend(Remote(c))` once [`glue_targets`] finds the component.
     pub glue_for: Option<Glue>,
+    /// The constants written at the top of the file (`let`), for a [`Holder::Free`]
+    /// [D4]. Each is its value, which code reads in place. Empty for anything else.
+    pub consts: Vec<SettingSig>,
 }
 
 /// What a glue mod's `extend` names [X3; crossmod-1 G].
@@ -944,6 +954,14 @@ impl ComponentSig {
     /// A gizmo for a component [E5].
     pub fn is_gizmo(&self) -> bool {
         self.holder == Holder::Gizmo
+    }
+    /// A file's top-level functions and constants [D4].
+    pub fn is_free(&self) -> bool {
+        self.holder == Holder::Free
+    }
+    /// The top-level constant `name` [D4].
+    pub fn constant(&self, name: &str) -> Option<&SettingSig> {
+        self.consts.iter().find(|s| s.name == name)
     }
     /// Editor code: a brush or a gizmo [E1]. It runs in the editor only.
     pub fn is_editor(&self) -> bool {
@@ -984,6 +1002,7 @@ impl ComponentSig {
             .or_else(|| self.need(name).map(|(_, n)| n.name_range))
             .or_else(|| self.func(name).map(|(_, f)| f.name_range))
             .or_else(|| self.event(name).map(|(_, e)| e.name_range))
+            .or_else(|| self.constant(name).map(|s| s.name_range))
     }
 }
 
@@ -1013,6 +1032,10 @@ impl FileItems {
             }
             for s in &c.settings {
                 put(&s.name);
+                put(&format!("{:?}{:?}", s.ty, s.init));
+            }
+            for s in &c.consts {
+                put(&format!("const {}", s.name));
                 put(&format!("{:?}{:?}", s.ty, s.init));
             }
             for n in &c.needs {
@@ -2245,6 +2268,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             internal_fns: Vec::new(),
             gizmo_for: comp.gizmo_for.clone(),
             glue_for: None,
+            consts: Vec::new(),
         };
         // An item's `Carried` is no trait: where it is active [O6; items-1]. The
         // traits an item offers are offered on its stacks [items-1, R12.5]. It
@@ -2944,6 +2968,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             internal_fns: Vec::new(),
             gizmo_for: None,
             glue_for: None,
+            consts: Vec::new(),
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
         let mut named: Vec<(String, TextRange)> = members
@@ -3011,9 +3036,212 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         sig.glue_for = glue;
         out.components.push(sig);
     }
+    if let Some(free) = top_level(file, sf, cx, &mut out.diagnostics) {
+        out.components.push(free);
+    }
     // Error nodes at the item level were reported by the parser.
     let _ = SyntaxKind::Error;
     out
+}
+
+/// A top-level function or constant [D4] whose name another file of the mod
+/// declares at its top too: any code reads them by their bare names, so each is
+/// the mod's one. Said where the later file declares it.
+fn top_level_clashes(components: &[ComponentSig]) -> Vec<(String, Diagnostic)> {
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    let mut out = Vec::new();
+    for c in components.iter().filter(|c| c.is_free()) {
+        let names = c
+            .fns
+            .iter()
+            .map(|f| (f.name.as_str(), f.name_range))
+            .chain(c.consts.iter().map(|s| (s.name.as_str(), s.name_range)));
+        for (name, at) in names {
+            match seen.iter().find(|(n, file)| *n == name && *file != c.file) {
+                Some((_, file)) => out.push((
+                    c.file.clone(),
+                    Diagnostic::error(
+                        "P0420",
+                        at,
+                        format!("`{name}` is declared at the top of `{file}` already"),
+                    )
+                    .help("the mod's code names it alone, so it is declared once: rename one"),
+                )),
+                None => seen.push((name, &c.file)),
+            }
+        }
+    }
+    out
+}
+
+/// The prelude's free functions, called by their bare names in any code: a
+/// top-level function may not take one's name [D4].
+pub const FREE_NAMES: &[&str] = &[
+    "max",
+    "min",
+    "random",
+    "now",
+    "random_offset",
+    "after",
+    "print",
+    "round",
+    "floor",
+    "ceil",
+];
+
+/// The functions and constants written at the top of file `file`, as one holder
+/// [D4], or `None` when it has neither. A function takes no `self` and runs on no
+/// entity; a constant is a value written out, as a setting's default is.
+fn top_level(
+    file: &str,
+    sf: ast::SourceFile<'_>,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<ComponentSig> {
+    let fns: Vec<ast::FnMember<'_>> = sf.top_fns().collect();
+    let lets: Vec<ast::SettingMember<'_>> = sf.top_lets().collect();
+    let first = fns
+        .first()
+        .and_then(|f| f.name())
+        .or_else(|| lets.first().and_then(|l| l.name()))?;
+    let mut sig = ComponentSig {
+        // A name no type or value can have, as a gizmo's.
+        name: format!("top of {file}"),
+        name_range: first.range,
+        file: file.to_string(),
+        vars: Vec::new(),
+        settings: Vec::new(),
+        needs: Vec::new(),
+        events: Vec::new(),
+        fns: Vec::new(),
+        handlers: Vec::new(),
+        upgrade: None,
+        holder: Holder::Free,
+        client: None,
+        offers: Vec::new(),
+        unknown_offers: false,
+        block: None,
+        item: None,
+        brains: Vec::new(),
+        hooks: Vec::new(),
+        brain_events: Vec::new(),
+        public: false,
+        foreign: None,
+        internal_fns: Vec::new(),
+        gizmo_for: None,
+        glue_for: None,
+        consts: Vec::new(),
+    };
+    let reserved = |name: &SyntaxToken, diags: &mut Vec<Diagnostic>| {
+        if FREE_NAMES.contains(&name.text.as_str()) {
+            diags.push(
+                Diagnostic::error(
+                    "P0420",
+                    name.range,
+                    format!("`{}` is the language's own function", name.text),
+                )
+                .help("give it a name of its own"),
+            );
+            return true;
+        }
+        false
+    };
+    for l in &lets {
+        let Some(name) = l.name() else { continue };
+        if reserved(name, diags) {
+            continue;
+        }
+        let Some(s) = setting_sig(*l, cx, diags) else {
+            continue;
+        };
+        if s.named.is_some()
+            || s.range.is_some()
+            || matches!(
+                s.init,
+                Const::Part(_) | Const::None | Const::Empty | Const::List(_)
+            )
+        {
+            diags.push(
+                Diagnostic::error(
+                    "P0419",
+                    s.name_range,
+                    format!(
+                        "`{}` is a constant: a number, a time, a word, a yes or no, an asset or a case, written out",
+                        s.name
+                    ),
+                )
+                .help("a list, a slider or a placed thing is a component's setting: write the `let` inside it"),
+            );
+            continue;
+        }
+        if let Some(prev) = sig.consts.iter().find(|c| c.name == s.name) {
+            diags.push(
+                Diagnostic::error(
+                    "P0420",
+                    s.name_range,
+                    format!("`{}` is declared twice at the top of this file", s.name),
+                )
+                .label(prev.name_range, "declared here first"),
+            );
+            continue;
+        }
+        sig.consts.push(s);
+    }
+    // A parameter may share a top-level function's name: it is a value, called
+    // by no one.
+    let named: Vec<(String, TextRange)> = Vec::new();
+    for (member_index, f) in fns.iter().enumerate() {
+        let Some(name) = f.name() else { continue };
+        if reserved(name, diags) {
+            continue;
+        }
+        if f.body().is_none() && f.arrow_value().is_none() {
+            diags.push(Diagnostic::error(
+                "P0422",
+                name.range,
+                format!("`{}` needs a body here: write it with `{{ … }}`", name.text),
+            ));
+            continue;
+        }
+        let Some(mut fs) = fn_sig(&sig, &named, *f, member_index, cx, diags) else {
+            continue;
+        };
+        if fs.public || fs.internal {
+            diags.push(
+                Diagnostic::error(
+                    "P0419",
+                    fs.name_range,
+                    format!(
+                        "`{}` is written at the top of a file: it is its own mod's, and isn't offered to others yet",
+                        fs.name
+                    ),
+                )
+                .help("leave out `pub`; another mod calls a `pub` component's functions"),
+            );
+        }
+        // It only computes: the checker refuses a wait in it.
+        fs.waits = false;
+        fs.waits_itself = false;
+        if let Some(prev) = sig
+            .fns
+            .iter()
+            .map(|x| (&x.name, x.name_range))
+            .chain(sig.consts.iter().map(|c| (&c.name, c.name_range)))
+            .find(|(n, _)| **n == fs.name)
+        {
+            diags.push(
+                Diagnostic::error(
+                    "P0420",
+                    fs.name_range,
+                    format!("`{}` is declared twice at the top of this file", fs.name),
+                )
+                .label(prev.1, "declared here first"),
+            );
+            continue;
+        }
+        sig.fns.push(fs);
+    }
+    Some(sig)
 }
 
 /// Each glue mod's `extend dep.Component: Trait { … }` [X3; crossmod-1 G]: the
@@ -3117,6 +3345,7 @@ pub fn check_mod(
             ));
         }
     }
+    out.extend(top_level_clashes(components));
     out.extend(key_collisions(prelude, components, amounts));
     out.extend(carried_fields(prelude));
     out.extend(needs_and_events(prelude, components));
@@ -6584,8 +6813,9 @@ fn handler_sig(
         }
         if let Some(p) = h.params().next() {
             diags.push(
-                Diagnostic::error("P0506", p.range(), "`on start` is given nothing")
-                    .help("write `on start { … }`: the component's own vars and `entity` are there"),
+                Diagnostic::error("P0506", p.range(), "`on start` is given nothing").help(
+                    "write `on start { … }`: the component's own vars and `entity` are there",
+                ),
             );
         }
         return Some(HandlerSig {

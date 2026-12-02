@@ -789,6 +789,15 @@ impl Parser {
                 self.enum_item();
             } else if self.at("host") {
                 self.host_item();
+            } else if self.at("fn")
+                || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
+            {
+                // A function at the top of a file, which any of the mod's code may
+                // call by its name [D4].
+                self.fn_member();
+            } else if self.at("let") {
+                // A constant at the top of a file [D4], written as a setting is.
+                self.setting();
             } else if self.at_data_item() {
                 // `pub data Chapter in "quests/"` [Q2]. `data` is no keyword: in code it
                 // is the mod's data (`data.all(Chapter)`).

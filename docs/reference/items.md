@@ -1,7 +1,9 @@
 # Items
 
-A script is a list of **items**: declarations at the top level of a file. Each item's
-name is Capitalized, and the mod's items make one namespace across its files.
+A script is a list of **items**: declarations at the top level of a file. Each type's
+name is Capitalized, and the mod's items make one namespace across its files. A file may
+also declare functions and constants at its top, named in lowercase
+([below](#functions-and-constants-at-the-top-of-a-file)).
 
 | Item | Declares |
 |---|---|
@@ -15,13 +17,13 @@ name is Capitalized, and the mod's items make one namespace across its files.
 | `data Name in "folder/"` | a kind of data file |
 | `extend Type { … }` | functions added to a type |
 | `brush Name { … }`, `gizmo for Name { … }` | editor code ([Editor code](editor.md)) |
+| `fn name(…) { … }`, `let name = value` | a function or a constant any of the mod's code names |
 
 `pub` before an item puts it on the mod's public surface, for mods that depend on it
 ([Mods and dependencies](mods.md)).
 
-**Not built yet:** `import`, type aliases (`type Critter = Entity with Health`),
-`item Name { … }` (an item kind's behaviour),
-and functions and constants outside a component. They are decided and parse in no file
+**Not built yet:** `import`, type aliases (`type Critter = Entity with Health`) and
+`item Name { … }` (an item kind's behaviour). They are decided and parse in no file
 today. (`if mod name { … }` is built: [Mods and dependencies](mods.md).)
 
 ## Components and blocks
@@ -330,3 +332,30 @@ component Board {
     }
 }
 ```
+
+## Functions and constants at the top of a file
+
+A file may declare `fn` and `let` at its top. Any of the mod's code, in any of its files,
+calls the function and reads the constant by its bare name.
+
+```patina
+let base_cost = 40
+
+fn cost(level: int) -> int => base_cost + level * 10
+
+component Tower {
+    var spent = 0
+
+    on use(by: Player) {
+        spent += cost(2)
+    }
+}
+```
+
+- A function there only computes: it has no `self` and no `entity`, and it can't wait.
+- A constant is a value written out: a number (with its unit), a word, a yes or no, an
+  asset or an enum case. A value a creator changes is a component's setting.
+- The closest name wins: a component's own function or setting before the top of a file.
+- A name is declared once in the mod, and not as one of the language's own functions
+  (`min`, `max`, `random`, `print`, …).
+- Neither is offered to other mods: `pub` is refused.
