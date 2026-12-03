@@ -2413,6 +2413,7 @@ impl Db {
             persist: &persist,
             drafts: declared_drafts,
             uses: &self.uses,
+            manifest: self.manifest.as_deref(),
             amounts: &amounts,
             amount_owners: &amount_owners,
             foreign: &foreign,

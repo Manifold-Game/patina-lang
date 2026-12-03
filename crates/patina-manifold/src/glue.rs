@@ -1081,6 +1081,10 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.area_scan_fn(m, *find)?
                 }
+                Lowering::Perm(p) => {
+                    used.fail = true;
+                    self.perm_fn(m, *p)?
+                }
                 Lowering::IsEmpty => {
                     used.fail = true;
                     self.is_empty_fn(m)?
@@ -1867,6 +1871,15 @@ impl<'a> Glue<'a> {
                         Lowering::BlockNear => {
                             needed.insert(binding);
                             out.push(call(crate::blocks::NEAR, args, results));
+                        }
+                        // The player's five values, then the node's or the limit's
+                        // name; client code asks for its own player [TIER-2 A2].
+                        Lowering::Perm(p) if self.in_client.get() => {
+                            out.push(call(p.client_glue(), args, results));
+                        }
+                        Lowering::Perm(p) => {
+                            needed.insert(binding);
+                            out.push(call(p.glue(), args, results));
                         }
                         // The kind's key, the area's flat values, then (a find)
                         // how many at most: `world` carries none [TIER-2 A1].

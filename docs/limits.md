@@ -1521,6 +1521,22 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - A server `on release(@a, held: time)` is given how long the key was held, as a
   predicted one is (its relay raises it). A press is given nothing (P0502).
 
+## What a player may do (`player.may`, `is_admin`, `limit`, TIER-2 A2)
+
+- **Asked by the player's connection.** A player who isn't connected holds no node, is
+  no admin and has no limit (none). Any other refusal of the engine fails the run.
+- **The mod's own nodes and limits are declared in `mod.toml`** (`[[permissions.declare]]`
+  with `name` and `default = "player"` or `"admin"`; `[[limits]]` with `name`, `default =
+  { player = …, admin = … }` and `max`, each on a line of its own) and go in the mod's
+  declarations, where the engine reads them. Their names start with the mod's id
+  (`circuit.start`), a limit's end in `.max`; the engine refuses others when it loads
+  the mod. A node or limit written as text in the call that the mod neither declares
+  nor lists under `uses` is P0442.
+- **A local host holds every node and each limit's ceiling**, whatever its level.
+- **Client code asks of `me` alone** (`me.may("x")`), from what the server last sent
+  this machine: for greying a button, while the server checks again. Asked of another
+  player, the run faults.
+
 ## Moving a player (`player.teleport`, tier 1)
 
 - `player.teleport(to:, yaw:, pitch:)` is the engine's `player-body.teleport-player`

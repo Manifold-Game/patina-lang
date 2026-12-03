@@ -272,6 +272,8 @@ pub enum Lowering {
     ItemKindKey,
     ItemSlot,
     BlockNear,
+    /// What a player may do: `player.may`, `is_admin`, `limit` [TIER-2 A2].
+    Perm(crate::perms::PermCall),
     /// The world's blocks, through this tick's edits [B6].
     BlockAt,
     /// `world.count(kind, in:)` (`false`) and `world.find(kind, in:, at_most:)`
@@ -867,6 +869,9 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:world.block_as"
         | "guest:world.is_empty" => true,
         "guest:world.can_edit" => read_mode("manifold:world/world-edit#may-edit"),
+        "guest:player.may" => read_mode("manifold:perms/permissions#has"),
+        "guest:player.is_admin" => read_mode("manifold:perms/permissions#level"),
+        "guest:player.limit" => read_mode("manifold:perms/permissions#limit"),
         "guest:world.trace" => read_mode("manifold:entity/entity#trace"),
         "guest:screen.is_open" => read_mode("manifold:ui/screens#is-open"),
         t => CREATURE_CALLS
@@ -1153,6 +1158,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:world.random_offset") => false,
             // Where an entity is drawn this frame [D2].
             Some("guest:position") => true,
+            // What this machine's player may do, as the server last said [TIER-2 A2].
+            Some("guest:player.may" | "guest:player.is_admin" | "guest:player.limit") => true,
             // This machine's world, realm and experience, and their carriers [D3].
             Some(
                 "guest:world"
@@ -1382,6 +1389,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             },
             Some("guest:block.near") => Lowering::BlockNear,
             Some("guest:world.block_at") => Lowering::BlockAt,
+            Some(t) if crate::perms::PermCall::of_target(t).is_some() => {
+                Lowering::Perm(crate::perms::PermCall::of_target(t).expect("a call"))
+            }
             Some("guest:world.count") => Lowering::AreaScan(false),
             Some("guest:world.find") => Lowering::AreaScan(true),
             Some("guest:world.is_empty") => Lowering::IsEmpty,

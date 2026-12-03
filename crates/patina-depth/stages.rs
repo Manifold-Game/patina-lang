@@ -67,6 +67,7 @@ fn link(backend: &Backend, c: &Compiled) -> usize {
         persist: &persist,
         drafts: &[],
         uses: &[],
+        manifest: None,
         amounts: &[],
         amount_owners: &[],
         foreign: &[],

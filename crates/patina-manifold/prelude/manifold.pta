@@ -1385,3 +1385,18 @@ host fn World.count(kind: Block, in: Area) -> int = "guest:world.count"
 // the order `area.cells` lists them, through this tick's edits:
 // `world.find(@circuit:pad, in: area, at_most: 64)`. Read as `count` reads.
 host fn World.find(kind: Block, in: Area, at_most: int) -> [BlockPos] = "guest:world.find"
+
+// ---- What a player may do [TIER-2 A2] ----------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// Whether the player holds a permission node: one the mod declares in mod.toml
+// (`[[permissions.declare]]`) or lists under `[permissions] uses`, which the build
+// checks of a node written as text. A player who isn't connected holds none. Client
+// code asks it of `me` alone, from what the server last sent this machine: for greying
+// a button, while the server checks again.
+host fn Player.may(node: string) -> bool = "guest:player.may"
+// Whether the player is one of the server's admins. Client code's, of `me`, as `may`.
+host let Player.is_admin: bool = "guest:player.is_admin"
+// The player's value of a limit (`[[limits]]` in mod.toml): none for a limit the game
+// doesn't declare, or a player who isn't connected. Client code's, of `me`, as `may`.
+host fn Player.limit(name: string) -> int? = "guest:player.limit"

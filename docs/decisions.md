@@ -501,6 +501,17 @@ confirm, with its alternative]:
   id [base-lib-4 on the engine's E14, batch P; replaces "isn't built", whose alternative
   was `on team_created(team:)` heard on the world's carrier].
 
+- **What a player may do** (TIER-2 A2): `player.may("node")`, `player.is_admin` and
+  `player.limit("name")` are the engine's `permissions` calls by the player's
+  connection; client code's same calls answer for `me` alone, from the set the server
+  last sent, and fault for another player rather than answer for the wrong one. A
+  player not connected holds nothing, rather than failing the run: a game asks about
+  players who may have just left. The mod's own nodes and limits are declared in
+  `mod.toml` as the engine's own mods declare them, and the build bakes them into the
+  component's declarations, where the engine reads them; a node or limit written as
+  text that the mod neither declares nor lists is P0442, since asking would always
+  answer no [decided under the owner's delegation, 2026-12-02].
+
 ## Networking and UI
 
 - State stays on the server unless it is marked `sync` (everyone who can see the entity),

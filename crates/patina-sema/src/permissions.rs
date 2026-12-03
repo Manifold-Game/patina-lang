@@ -39,10 +39,23 @@ pub struct Asked<'a> {
 pub fn check(prelude: &HostPrelude, bodies: &[BodyIn<'_>], asked: &Asked<'_>) -> Vec<Diagnostic> {
     // (file, node) → the first place, and what needs it there.
     let mut first: Vec<(&str, String, TextRange, String)> = Vec::new();
+    // (a limit, its name, where, the file) for each node or limit named by its text.
+    let mut named: Vec<(bool, String, TextRange, &str)> = Vec::new();
     for b in bodies {
         let mut found: Vec<(String, TextRange, String)> = Vec::new();
         walk(&b.body.stmts, &mut |n| {
             match n {
+                // A node or a limit a script names by its text (`player.may("x")`,
+                // `player.limit("x")`): one the mod declares or lists [TIER-2 A2].
+                Node::Expr(e)
+                    if let ExprKind::HostCall { binding, args, .. } = &e.kind
+                        && let Some(m) = prelude.binding(*binding)
+                        && let Some(t @ ("guest:player.may" | "guest:player.limit")) =
+                            m.target.as_deref()
+                        && let Some(ExprKind::Str(name)) = args.first().map(|a| &a.kind) =>
+                {
+                    named.push((t == "guest:player.limit", name.clone(), e.range, b.file));
+                }
                 Node::Expr(e) => {
                     if let ExprKind::HostCall { binding, args, .. } = &e.kind
                         && let Some(m) = prelude.binding(*binding)
@@ -92,6 +105,43 @@ pub fn check(prelude: &HostPrelude, bodies: &[BodyIn<'_>], asked: &Asked<'_>) ->
         }
     }
     first.sort_by(|a, b| (a.0, a.2.start).cmp(&(b.0, b.2.start)));
+    let declared_nodes = asked.manifest.map(|t| declared(t, "permissions.declare"));
+    let declared_limits = asked.manifest.map(|t| declared(t, "limits"));
+    let mut unnamed = Vec::new();
+    for (limit, name, range, file) in named {
+        let known = if limit {
+            declared_limits.as_ref().is_none_or(|d| d.contains(&name)) || asked.uses.contains(&name)
+        } else {
+            declared_nodes.as_ref().is_none_or(|d| d.contains(&name)) || asked.uses.contains(&name)
+        };
+        if known {
+            continue;
+        }
+        let (what, how) = if limit {
+            (
+                "limit",
+                format!(
+                    "declare it in mod.toml: `[[limits]]` with `name = \"{name}\"` and its `default`"
+                ),
+            )
+        } else {
+            (
+                "permission",
+                format!(
+                    "declare it in mod.toml: `[[permissions.declare]]` with `name = \"{name}\"` and its `default`, or list a platform node under `[permissions] uses`"
+                ),
+            )
+        };
+        unnamed.push(
+            Diagnostic::error(
+                "P0442",
+                range,
+                format!("the {what} `{name}` is not one the mod declares or uses"),
+            )
+            .help(how)
+            .in_file(file),
+        );
+    }
     first
         .into_iter()
         .map(|(file, node, range, what)| {
@@ -113,7 +163,30 @@ pub fn check(prelude: &HostPrelude, bodies: &[BodyIn<'_>], asked: &Asked<'_>) ->
             }
             d.in_file(file)
         })
+        .chain(unnamed)
         .collect()
+}
+
+/// The `name`s of a mod.toml's `[[table]]` entries, in order: the nodes it declares
+/// (`permissions.declare`) or its limits (`limits`) [TIER-2 A2].
+pub fn declared(manifest: &str, table: &str) -> Vec<String> {
+    let header = format!("[[{table}]]");
+    let mut inside = false;
+    let mut out = Vec::new();
+    for line in manifest.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            inside = line.replace(' ', "") == header;
+            continue;
+        }
+        if inside
+            && let Some(rest) = line.strip_prefix("name")
+            && let Some(value) = rest.trim_start().strip_prefix('=')
+        {
+            out.push(value.trim().trim_matches('"').to_string());
+        }
+    }
+    out
 }
 
 /// A host function's name with its receiver's type: `ItemStack.mint`, `World.spawn`.

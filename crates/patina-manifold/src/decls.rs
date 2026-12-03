@@ -952,6 +952,8 @@ pub struct DeclInput<'a> {
     pub drafts: &'a [String],
     /// `[permissions] uses`.
     pub uses: &'a [String],
+    /// The nodes and limits the mod's `mod.toml` declares [TIER-2 A2].
+    pub declared: &'a crate::package::Declared,
     /// The mod's amount types, by index.
     pub amounts: &'a [String],
     /// The amount types of `amounts` that are a dependency's, by index, each with
@@ -1840,10 +1842,35 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         ("client", Value::list([manifest(client_systems)])),
         (
             "permissions",
-            Value::record([(
-                "uses",
-                Value::list(input.uses.iter().map(|u| Value::str(u.clone()))),
-            )]),
+            Value::record([
+                (
+                    "uses",
+                    Value::list(input.uses.iter().map(|u| Value::str(u.clone()))),
+                ),
+                (
+                    "declare",
+                    Value::list(input.declared.nodes.iter().map(|(name, admin)| {
+                        Value::record([
+                            ("name", Value::str(name.clone())),
+                            (
+                                "default",
+                                Value::unit(if *admin { "Admin" } else { "Player" }),
+                            ),
+                        ])
+                    })),
+                ),
+                (
+                    "limits",
+                    Value::list(input.declared.limits.iter().map(|l| {
+                        Value::record([
+                            ("name", Value::str(l.name.clone())),
+                            ("default_player", Value::Int(l.player)),
+                            ("default_admin", Value::Int(l.admin)),
+                            ("max", Value::Int(l.max)),
+                        ])
+                    })),
+                ),
+            ]),
         ),
         (
             "runtime",

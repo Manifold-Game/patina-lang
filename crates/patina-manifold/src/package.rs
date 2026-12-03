@@ -663,3 +663,96 @@ pub fn uses_of_mod_toml(text: &str) -> Vec<String> {
 #[cfg(test)]
 #[path = "../tests/src/package_uses_test.rs"]
 mod uses_tests;
+
+/// What a `mod.toml` declares of its own permissions [TIER-2 A2].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Declared {
+    /// `[[permissions.declare]]`: each node, and whether only admins hold it
+    /// without configuration (`default = "admin"`).
+    pub nodes: Vec<(String, bool)>,
+    /// `[[limits]]`.
+    pub limits: Vec<LimitOf>,
+}
+
+/// One `[[limits]]` entry: its defaults for a player and an admin, and its ceiling.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LimitOf {
+    pub name: String,
+    pub player: i64,
+    pub admin: i64,
+    pub max: i64,
+}
+
+/// A whole number as TOML writes one (`1_048_576`, `-3`); none for anything else.
+fn toml_int(text: &str) -> Option<i64> {
+    text.trim().replace('_', "").parse().ok()
+}
+
+/// `[[permissions.declare]]` and `[[limits]]` from a `mod.toml`'s text, in order:
+/// `name`, `default = "player" | "admin"`, and a limit's `default = { player = …,
+/// admin = … }` and `max`, each on a line of its own, as the engine's docs write
+/// them. The engine checks them again when it loads the mod.
+pub fn declared_of_mod_toml(text: &str) -> Declared {
+    #[derive(PartialEq)]
+    enum In {
+        Other,
+        Node,
+        Limit,
+    }
+    let mut at = In::Other;
+    let mut out = Declared::default();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            at = match line.replace(' ', "").as_str() {
+                "[[permissions.declare]]" => {
+                    out.nodes.push((String::new(), false));
+                    In::Node
+                }
+                "[[limits]]" => {
+                    out.limits.push(LimitOf::default());
+                    In::Limit
+                }
+                _ => In::Other,
+            };
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        let text_value = value.trim_matches('"').to_string();
+        match at {
+            In::Node => {
+                let node = out.nodes.last_mut().expect("an entry");
+                match key {
+                    "name" => node.0 = text_value,
+                    "default" => node.1 = text_value == "admin",
+                    _ => {}
+                }
+            }
+            In::Limit => {
+                let limit = out.limits.last_mut().expect("an entry");
+                match key {
+                    "name" => limit.name = text_value,
+                    "max" => limit.max = toml_int(value).unwrap_or(0),
+                    "default" => {
+                        for part in value.trim_matches(['{', '}']).split(',') {
+                            if let Some((k, v)) = part.split_once('=') {
+                                let v = toml_int(v).unwrap_or(0);
+                                match k.trim() {
+                                    "player" => limit.player = v,
+                                    "admin" => limit.admin = v,
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            In::Other => {}
+        }
+    }
+    out
+}

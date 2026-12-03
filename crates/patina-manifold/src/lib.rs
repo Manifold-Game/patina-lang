@@ -33,6 +33,7 @@ pub mod items;
 pub mod motion;
 pub mod offers;
 pub mod package;
+pub mod perms;
 pub mod predicted;
 pub mod requests;
 pub mod ron;
@@ -181,6 +182,10 @@ pub struct LinkInput<'a> {
     /// The platform nodes the mod's own operations use (`mod.toml`'s `[permissions]
     /// uses`): the host scopes a mod's `mod-self` operations by these.
     pub uses: &'a [String],
+    /// The mod's `mod.toml` as written: the nodes and limits it declares
+    /// (`[[permissions.declare]]`, `[[limits]]`) go in its declarations, where the
+    /// engine reads them [TIER-2 A2]. None declares nothing.
+    pub manifest: Option<&'a str>,
     /// The mod's amount types (`pub amount Coins`), by index.
     pub amounts: &'a [String],
     /// The amount types of `amounts` that are a dependency's, by index, each with
@@ -1767,6 +1772,13 @@ impl Backend {
             if any(&m, client::DRAWN) {
                 let f = glue.drawn_fn(&mut m)?;
                 m.functions.push(f);
+            }
+            // What this machine's player may do [TIER-2 A2].
+            for p in perms::PermCall::ALL {
+                if any(&m, p.client_glue()) {
+                    let f = glue.own_perm_fn(&mut m, p)?;
+                    m.functions.push(f);
+                }
             }
             // Client code's reads of another entity's components, and of its
             // world's, realm's and experience's [D3].
@@ -4743,6 +4755,10 @@ impl Backend {
                 persist: input.persist,
                 drafts: input.drafts,
                 uses: input.uses,
+                declared: &input
+                    .manifest
+                    .map(package::declared_of_mod_toml)
+                    .unwrap_or_default(),
                 amounts: input.amounts,
                 amount_owners: input.amount_owners,
                 asset_registries: &self.resolved.asset_registries,
