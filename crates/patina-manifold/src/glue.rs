@@ -1874,6 +1874,25 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::blocks::NEAR, args, results));
                         }
+                        // `analytics` is nothing; an event, the checker's string
+                        // (name and keys), then its values: the glue made for that
+                        // string [TIER-2 A4].
+                        Lowering::Analytics(false) => {}
+                        Lowering::Analytics(true) => {
+                            let Some(Operand::Data(d)) = args.first() else {
+                                return Err("`analytics.emit` carries no event".into());
+                            };
+                            let desc = m
+                                .data
+                                .get(d.0 as usize)
+                                .and_then(|b| String::from_utf8(b.clone()).ok())
+                                .ok_or("`analytics.emit`'s event is not text")?;
+                            out.push(call(
+                                &format!("{}{desc}", crate::analytics::EMIT),
+                                args[2..].to_vec(),
+                                results,
+                            ));
+                        }
                         // The player's five values, then the node's or the limit's
                         // name; client code asks for its own player [TIER-2 A2].
                         Lowering::Perm(p) if self.in_client.get() => {

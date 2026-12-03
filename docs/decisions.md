@@ -857,6 +857,14 @@ call below decided within the rules, owner to confirm, with its alternative]:
   as code, which Patina doesn't make, and are left out [decided under the owner's
   delegation, 2026-12-02].
 
+- **An analytics event's fields are its call's labels** (TIER-2 A4):
+  `analytics.emit("wave.end", wave: 3, won: true)`, not a map or a record. The name and
+  keys are checked at build, as the engine's rules have them; the name gets 64 of the
+  engine's 96 characters, so a mod id of up to 31 still fits. A unit's number is sent
+  as a decimal in its base unit; an enum is not a field (its case's name, as a string,
+  is). An event is best effort: a refusal is dropped, not a fault, since analytics must
+  never break a game [decided under the owner's delegation, 2026-12-02].
+
 ## Time and waiting
 
 - `as: .title` (and `.subtitle`, `.hint`) is the base library's message style of that

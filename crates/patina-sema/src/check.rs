@@ -954,6 +954,15 @@ pub const TAGS_REMOVE: &str = "guest:tags.remove";
 pub const LOOT_ROLL: &str = "guest:loot.roll";
 /// `world.fill(area, with:)`'s target: only waited [B6; world-fill].
 pub const WORLD_FILL: &str = "guest:world.fill";
+/// `analytics.emit("name", key: value, …)`'s target: its fields are the call's own
+/// labelled arguments [TIER-2 A4].
+pub const ANALYTICS_EMIT: &str = "guest:analytics.emit";
+/// The most characters of an event's name a script writes: the engine's 96, less the
+/// mod's id that it puts in front [TIER-2 A4].
+pub const ANALYTICS_NAME_CHARS: usize = 64;
+/// The most fields an event carries, and characters of a field's key (the engine's).
+pub const ANALYTICS_FIELDS: usize = 32;
+pub const ANALYTICS_KEY_CHARS: usize = 40;
 
 /// The targets of `open_screen` in the prelude start so [C5; items-screens-1].
 pub const SCREEN_OPEN: &str = "guest:screen.open";
@@ -962,13 +971,34 @@ pub const SCREEN_OPEN: &str = "guest:screen.open";
 /// `requests.send`, `Loot.roll`, `world.fill` and `open_screen`.
 fn is_host_form(member: &crate::prelude::HostMember) -> bool {
     member.target.as_deref().is_some_and(|t| {
-        t == REQUEST_SEND || t == LOOT_ROLL || t == WORLD_FILL || t.starts_with(SCREEN_OPEN)
+        t == REQUEST_SEND
+            || t == LOOT_ROLL
+            || t == WORLD_FILL
+            || t == ANALYTICS_EMIT
+            || t.starts_with(SCREEN_OPEN)
     })
 }
 
 /// What a screen is about, as the call that opens it passes it after its arguments:
 /// the place of its document's subject in this list [C5; items-screens-1].
 pub const SCREEN_SUBJECTS: &[&str] = &["me", "world", "realm", "experience", "entity", "team"];
+
+/// An analytics field's tag for a value of type `t` that is one number: `i` for a
+/// whole one (an int, a moment, a time of day), `f` for a decimal (a float, or a unit's
+/// number in its base unit) [TIER-2 A4].
+fn patina_ir_flat(t: Ty) -> Option<char> {
+    match t {
+        Ty::Int | Ty::Moment | Ty::TimeOfDay => Some('i'),
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Rate => Some('f'),
+        _ => None,
+    }
+}
 
 /// What is said of one call by what it is written in (see [`Cx::expr`]).
 #[derive(Clone, Copy, Default)]
@@ -6020,6 +6050,9 @@ impl Cx<'_> {
             // `Loot.roll(@game:bloom_pick)`: a list of the stacks rolled, given the
             // call's place [B7; blocks-1b].
             Some(LOOT_ROLL) => self.loot_roll(receiver, member, n, args, range, how),
+            // `analytics.emit("wave.end", wave: 3)`: each labelled value a field
+            // [TIER-2 A4].
+            Some(ANALYTICS_EMIT) => self.analytics_emit(receiver, member, n, args, range, how),
             // `world.fill(…)` takes ticks: only waited [B6; world-fill]. Waited, it is
             // a host call as any other.
             Some(WORLD_FILL) => {
@@ -8555,6 +8588,148 @@ impl Cx<'_> {
             kind: ExprKind::Str(format!("{}@{}", self.component.name, range.start)),
             ty: Ty::Str,
             range,
+        });
+        self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// `analytics.emit("wave.end", wave: 3, won: true)` [TIER-2 A4]: the event's name
+    /// written out (P0886), then its fields, each labelled with its key (P0887) and a
+    /// bool, an int, a number (a unit's in its base unit) or a string (P0888). The call
+    /// carries one string saying all of that (`wave.end,i:wave,b:won`), then the
+    /// values.
+    #[inline(never)]
+    fn analytics_emit(
+        &mut self,
+        receiver: Box<Expr>,
+        member: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let first = args.first().filter(|a| a.label().is_none());
+        let name = first.and_then(|a| a.value()).map(|v| {
+            let at = v.range();
+            (self.expr(v, Some(Ty::Str)), at)
+        });
+        let rest = if first.is_some() { &args[1..] } else { args };
+        let good_name = |s: &str| {
+            !s.is_empty()
+                && s.chars().count() <= ANALYTICS_NAME_CHARS
+                && s.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-')
+                })
+        };
+        let named = match &name {
+            Some((Expr { kind: ExprKind::Str(s), .. }, _)) if good_name(s) => Some(s.clone()),
+            _ => None,
+        };
+        let mut ok = true;
+        if named.is_none() {
+            let at = name.as_ref().map_or(range, |(_, at)| *at);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0886",
+                    at,
+                    format!(
+                        "an event's name is written out first, of lowercase letters, digits and `_ . -` ({ANALYTICS_NAME_CHARS} at most): `analytics.emit(\"wave.end\", …)`"
+                    ),
+                )
+            }));
+            ok = false;
+        }
+        if rest.len() > ANALYTICS_FIELDS {
+            let at = rest[ANALYTICS_FIELDS].value().map_or(range, |v| v.range());
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0887",
+                    at,
+                    format!("an event carries {ANALYTICS_FIELDS} fields at most"),
+                )
+            }));
+            ok = false;
+        }
+        let mut desc = named.unwrap_or_default();
+        let mut values = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        for a in rest {
+            let Some(v) = a.value() else { continue };
+            let at = v.range();
+            let e = self.expr(v, None);
+            let key = a.label().map(|t| t.text.clone());
+            let good_key = key.as_deref().is_some_and(|k| {
+                !k.is_empty()
+                    && k.chars().count() <= ANALYTICS_KEY_CHARS
+                    && k.chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            });
+            match &key {
+                Some(k) if good_key && !seen.contains(k) => seen.push(k.clone()),
+                Some(k) if good_key => {
+                    let k = k.clone();
+                    self.report(diag(|| {
+                        Diagnostic::error("P0887", at, format!("the event has `{k}` twice"))
+                    }));
+                    ok = false;
+                    continue;
+                }
+                _ => {
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0887",
+                            at,
+                            format!(
+                                "each field of an event is labelled with its key, of lowercase letters, digits and `_` ({ANALYTICS_KEY_CHARS} at most): `analytics.emit(\"wave.end\", wave: 3)`"
+                            ),
+                        )
+                    }));
+                    ok = false;
+                    continue;
+                }
+            }
+            let tag = match e.ty {
+                Ty::Bool => 'b',
+                Ty::Str => 's',
+                Ty::Error => {
+                    ok = false;
+                    continue;
+                }
+                t => match patina_ir_flat(t) {
+                    Some(c) => c,
+                    None => {
+                        let shown = t.to_string();
+                        self.report(diag(|| {
+                            Diagnostic::error(
+                                "P0888",
+                                at,
+                                format!("an event's field is a bool, an int, a number or a string, not a `{shown}`"),
+                            )
+                            .help("send what the team will count: a record's id, a case's name as a string, a count")
+                        }));
+                        ok = false;
+                        continue;
+                    }
+                },
+            };
+            desc.push(',');
+            desc.push(tag);
+            desc.push(':');
+            desc.push_str(key.as_deref().unwrap_or_default());
+            values.push(e);
+        }
+        if !ok {
+            return error_expr(range);
+        }
+        let mut checked = vec![Expr {
+            kind: ExprKind::Str(desc),
+            ty: Ty::Str,
+            range,
+        }];
+        checked.extend(values);
+        let f = Box::new(HostFn {
+            member,
+            params: Vec::new(),
+            defaults: Vec::new(),
         });
         self.host_fn_end(receiver, f, checked, n, range, how)
     }

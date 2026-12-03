@@ -1412,3 +1412,17 @@ enum NoticeLevel { info, warn, error }
 // `tell`. Not for routine results: the engine keeps a few of a mod's at once and drops
 // the rest. Asked of another player, the run faults.
 host fn Player.notify(message: text, level: NoticeLevel = .info) = "guest:client.notify"
+
+// ---- Analytics events [TIER-2 A4] ----------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The experience's analytics: events its team exports beside the engine's own.
+host type Analytics: unit
+host let analytics: Analytics = "guest:analytics"
+// Record an event: its name written out (lowercase letters, digits and `_ . -`; the
+// engine puts the mod's id in front), then up to 32 fields, each labelled with its key
+// and a bool, an int, a number or a string: `analytics.emit("wave.end", wave: 3,
+// won: true)`. The build checks the name and the keys. From server or client code
+// (the engine sends a client's to its server, as the player's). Best effort: over 100
+// a second a side, events are dropped.
+host fn Analytics.emit(name: string) = "guest:analytics.emit"

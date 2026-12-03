@@ -34,6 +34,7 @@ pub mod motion;
 pub mod offers;
 pub mod package;
 pub mod perms;
+pub mod analytics;
 pub mod predicted;
 pub mod requests;
 pub mod ron;
@@ -1681,6 +1682,29 @@ impl Backend {
                 let f = glue.screen_fn(&mut m, name)?;
                 m.functions.push(f);
             }
+        }
+        // Each shape of analytics event the mod emits, server or client [TIER-2 A4].
+        let emitted: std::collections::BTreeSet<String> = m
+            .functions
+            .iter()
+            .flat_map(|f| {
+                let mut out = Vec::new();
+                each_inst(&f.body, &mut |i| {
+                    if let patina_ir::Inst::Call {
+                        callee: patina_ir::Callee::Func(n),
+                        ..
+                    } = i
+                        && let Some(desc) = n.strip_prefix(analytics::EMIT)
+                    {
+                        out.push(desc.to_string());
+                    }
+                });
+                out
+            })
+            .collect();
+        for desc in emitted {
+            let f = glue.emit_fn(&mut m, &desc)?;
+            m.functions.push(f);
         }
         // The text runtime the mod's text calls: a mod with no text made of values
         // carries none [C11; screens-text-1]. One may call another (`plain` writes a

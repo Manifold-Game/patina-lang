@@ -1372,6 +1372,15 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   this machine's screen: client code's, of `me` (another player faults the run). The
   engine keeps a few of a mod's at once and drops the rest, and says notices are not for
   routine results: the server tells a player with `tell`. There is no `success` level.
+- **An analytics event** (`analytics.emit("wave.end", wave: 3)`, TIER-2 A4) is
+  recorded by the engine as `<mod id>:<name>`, from server or client code (a client's
+  goes to its server, as its player's). The name is written out (P0886, 64 characters
+  at most of lowercase letters, digits and `_ . -`); each field is labelled with its
+  key (P0887: lowercase letters, digits and `_`, 40 at most, 32 fields at most) and is
+  a `bool`, an `int`, a number or a `string` (P0888); a unit's number goes in its base
+  unit. Best effort: an event the engine refuses (a string over 256 characters, a
+  number that isn't finite) or one past 100 a second a side is dropped, and the run
+  goes on.
 
 ## In the browser (rung 15)
 

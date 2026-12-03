@@ -126,6 +126,7 @@ under.
 | [P0437](p04.md#p0437-a-struct-is-passed-where-a-thing-found-in-the-world-is-wanted) | error | A struct is passed where a thing found in the world is wanted | `patina-sema/check.rs` |
 | [P0438](p04.md#p0438-a-trait-value-is-asked-for-what-its-trait-doesnt-promise) | error | A trait value is asked for what its trait doesn't promise | `patina-sema/check.rs` |
 | [P0441](p04.md#p0441-code-that-computes-only-reads-entity) | error | Code that computes only reads `entity` | `patina-sema/check.rs` |
+| [P0442](p04.md#p0442-a-permission-or-limit-the-mod-neither-declares-nor-uses) | error | A permission or limit the mod neither declares nor uses | `patina-sema/permissions.rs` |
 | [P0443](p04.md#p0443-a-pub-traits-function-takes-or-gives-what-cant-cross-between-mods) | error | A `pub` trait's function takes or gives what can't cross between mods | `patina-sema/prelude.rs` |
 | [P0444](p04.md#p0444-acts-on-a-function-that-offers-no-acting-trait-function) | error | `acts` on a function that offers no acting trait function | `patina-sema/items.rs` |
 | [P0445](p04.md#p0445-a-call-needs-a-permission-the-mods-modtoml-doesnt-ask-for) | error | A call needs a permission the mod's `mod.toml` doesn't ask for | `patina-sema/permissions.rs` |
@@ -302,7 +303,7 @@ under.
 | [P0851](p08.md#p0851-a-motions-values-are-too-large-for-the-engine) | error | A motion's values are too large for the engine | `patina-sema/items.rs` |
 | [P0852](p08.md#p0852-on-frame-in-a-server-component) | error | `on frame` in a server component | `patina-sema/items.rs` |
 | [P0853](p08.md#p0853-client-code-hears-an-event-it-cant) | error | Client code hears an event it can't | `patina-sema/items.rs` |
-| [P0854](p08.md#p0854-client-code-does-what-only-the-server-does) | error | Client code does what only the server does | `patina-sema/client.rs` |
+| [P0854](p08.md#p0854-client-code-does-what-only-the-server-does) | error | Client code does what only the server does | `patina-sema/check.rs`, `patina-sema/client.rs` |
 | [P0856](p08.md#p0856-client-code-reads-a-var-only-the-server-has) | error | Client code reads a var only the server has | `patina-sema/check.rs` |
 | [P0857](p08.md#p0857-a-client-components-var-is-sync) | error | A client component's var is `sync` | `patina-sema/client.rs` |
 | [P0858](p08.md#p0858-a-server-component-needs-a-client-component) | error | A server component needs a client component | `patina-sema/client.rs` |
@@ -331,6 +332,9 @@ under.
 | [P0883](p08.md#p0883-an-items-held-state-read-outside-client-code) | error | An item's held state read outside client code | `patina-sema/check.rs` |
 | [P0884](p08.md#p0884-client-code-reads-an-items-plain-var) | error | Client code reads an item's plain var | `patina-sema/check.rs` |
 | [P0885](p08.md#p0885-on-catch_up-waits) | error | `on catch_up` waits | `patina-sema/check.rs` |
+| [P0886](p08.md#p0886-an-events-name-isnt-written-out) | error | an event's name isn't written out | `patina-sema/check.rs` |
+| [P0887](p08.md#p0887-an-events-field-has-no-key-or-has-it-twice) | error | an event's field has no key, or has it twice | `patina-sema/check.rs` |
+| [P0888](p08.md#p0888-an-events-field-isnt-a-scalar) | error | an event's field isn't a scalar | `patina-sema/check.rs` |
 | [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs` |
 | [P0903](p09.md#p0903-values-of-this-kind-cant-be-compared-or-matched) | error | Values of this kind can't be compared or matched | `patina-sema/check.rs` |
 | [P0904](p09.md#p0904-only-a-function-named-by-its-name-can-be-called) | error | Only a function named by its name can be called | `patina-sema/check.rs` |

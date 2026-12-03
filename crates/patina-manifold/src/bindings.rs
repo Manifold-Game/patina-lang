@@ -277,6 +277,9 @@ pub enum Lowering {
     BlockNear,
     /// What a player may do: `player.may`, `is_admin`, `limit` [TIER-2 A2].
     Perm(crate::perms::PermCall),
+    /// `analytics` (`false`: nothing) and `analytics.emit` (`true`: its call's own
+    /// glue, by the checker's string) [TIER-2 A4].
+    Analytics(bool),
     /// The world's blocks, through this tick's edits [B6].
     BlockAt,
     /// `world.count(kind, in:)` (`false`) and `world.find(kind, in:, at_most:)`
@@ -1163,6 +1166,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:position") => true,
             // What this machine's player may do, as the server last said [TIER-2 A2].
             Some("guest:player.may" | "guest:player.is_admin" | "guest:player.limit") => true,
+            // Analytics events: the engine sends a client's to its server [TIER-2 A4].
+            Some("guest:analytics" | "guest:analytics.emit") => true,
             // This machine's world, realm and experience, and their carriers [D3].
             Some(
                 "guest:world"
@@ -1395,6 +1400,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some(t) if crate::perms::PermCall::of_target(t).is_some() => {
                 Lowering::Perm(crate::perms::PermCall::of_target(t).expect("a call"))
             }
+            Some("guest:analytics") => Lowering::Analytics(false),
+            Some("guest:analytics.emit") => Lowering::Analytics(true),
             Some("guest:world.count") => Lowering::AreaScan(false),
             Some("guest:world.find") => Lowering::AreaScan(true),
             Some("guest:world.is_empty") => Lowering::IsEmpty,
