@@ -127,6 +127,8 @@ pub enum ClientMember {
     Device,
     /// `me.gamepad`: its pad's family [tier 1].
     Gamepad,
+    /// `me.notify(text, level:)`: `client-ui.notify-bytes` [TIER-2 A3].
+    Notify,
 }
 
 impl ClientMember {
@@ -172,6 +174,7 @@ impl ClientMember {
             "guest:client.would_use" => Self::WouldUse,
             "guest:client.device" => Self::Device,
             "guest:client.gamepad" => Self::Gamepad,
+            "guest:client.notify" => Self::Notify,
             _ => return None,
         })
     }

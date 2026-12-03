@@ -213,6 +213,11 @@ pub fn check(
                                         m.name
                                     )
                                 }
+                                // A notice is on the player's own screen [TIER-2 A3].
+                                Some("guest:client.notify") => format!(
+                                    "`{}` is client code's: a notice is on the player's own screen; the server tells a player with `tell`",
+                                    m.name
+                                ),
                                 Some(t) if t.starts_with("guest:client.") => format!(
                                     "`{}` is client code's: it plays on players' machines",
                                     m.name

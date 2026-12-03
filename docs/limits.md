@@ -1368,6 +1368,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - What client code points at goes to the server as it is: a request carries a
   `BlockPos`, a `Vec3` and an `Entity` (D1, under Requests).
 
+- **A notice** (`me.notify(text, level: .warn)`, TIER-2 A3) goes in the status bar of
+  this machine's screen: client code's, of `me` (another player faults the run). The
+  engine keeps a few of a mod's at once and drops the rest, and says notices are not for
+  routine results: the server tells a player with `tell`. There is no `success` level.
+
 ## In the browser (rung 15)
 
 - A mod reaches browser players as a published `.mod`: `patina publish <mod folder>`

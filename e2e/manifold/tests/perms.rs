@@ -4,7 +4,8 @@
 //! declaring a node every player holds, one only admins hold, and a limit.
 //!
 //! The player joins as a player; the test then makes it an admin through the engine's
-//! own permission table, and both sides see the change.
+//! own permission table, and both sides see the change. Client code also puts up a
+//! notice (TIER-2 A3), once, and its frame goes on past it.
 
 mod support;
 
@@ -73,9 +74,15 @@ client component Sight {
     var start = 0
     var admin = 0
     var towers = 0
+    var noticed = 0
 
     on frame {
         if entity == me {
+            // A3: a notice on this machine's screen, once.
+            if noticed == 0 {
+                me.notify("Permissions read", level: .warn)
+                noticed = 1
+            }
             open = 0
             if me.may("patina-perms.open") { open = 1 }
             start = 0
@@ -111,14 +118,17 @@ fn gate(server: &mut Server) -> Vec<i64> {
     support::ints(&support::part(server, carrier, "patina-perms:gate--public"))
 }
 
-/// What client code says of `me`: open, start, admin, towers.
+/// What client code says of `me`: open, start, admin, towers; then whether it put
+/// up its notice and went on past it.
 fn sight(viewer: &Viewer) -> Vec<i64> {
     let me = viewer.local_player().expect("the viewer's body");
-    support::ints(
+    let all = support::ints(
         &viewer
             .component(me.entity, "patina-perms:sight--client")
             .expect("the sight on this machine"),
-    )
+    );
+    assert_eq!(all[4], 1, "the notice was put up and the frame went on: {all:?}");
+    all[..4].to_vec()
 }
 
 #[test]

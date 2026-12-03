@@ -1818,6 +1818,8 @@ impl<'a> Glue<'a> {
                                 C::Gamepad => {
                                     out.push(call(crate::client::GAMEPAD, vec![], results))
                                 }
+                                // The player, its text and the level [TIER-2 A3].
+                                C::Notify => out.push(call(crate::client::NOTIFY, args, results)),
                                 // The strengths and the time, after the player.
                                 C::Rumble => {
                                     let a = args[args.len() - 3..].to_vec();

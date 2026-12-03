@@ -850,6 +850,13 @@ call below decided within the rules, owner to confirm, with its alternative]:
   input events (`input.take-events`, its device change), which are not on the script
   list; or no event, an author comparing `me.device` with a var of their own each frame.
 
+- **A notice is client code's** (TIER-2 A3): `me.notify(text, level:)`, over the
+  engine's `client-ui.notify-bytes` (a `text` is the engine's message already, so a
+  notice is translated as a `tell` is). Server code keeps `tell(as: .hint)`; a notice is
+  for what only the player's machine knows. The interface's other calls open UIs written
+  as code, which Patina doesn't make, and are left out [decided under the owner's
+  delegation, 2026-12-02].
+
 ## Time and waiting
 
 - `as: .title` (and `.subtitle`, `.hint`) is the base library's message style of that

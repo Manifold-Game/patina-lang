@@ -1400,3 +1400,15 @@ host let Player.is_admin: bool = "guest:player.is_admin"
 // The player's value of a limit (`[[limits]]` in mod.toml): none for a limit the game
 // doesn't declare, or a player who isn't connected. Client code's, of `me`, as `may`.
 host fn Player.limit(name: string) -> int? = "guest:player.limit"
+
+// ---- A notice on the player's screen [TIER-2 A3] -------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// How a notice is shown. There is no "success": a result is the game's to show.
+enum NoticeLevel { info, warn, error }
+// A notice in the status bar of this machine's screen, from client code, of `me`:
+// `me.notify("Not enough charge")`, `me.notify(t, level: .warn)`. For what only this
+// machine knows (a click refused before any request); the server tells a player with
+// `tell`. Not for routine results: the engine keeps a few of a mod's at once and drops
+// the rest. Asked of another player, the run faults.
+host fn Player.notify(message: text, level: NoticeLevel = .info) = "guest:client.notify"

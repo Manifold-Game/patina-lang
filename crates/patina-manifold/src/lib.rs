@@ -1917,6 +1917,10 @@ impl Backend {
                     m.functions.push(f);
                 }
             }
+            if any(&m, client::NOTIFY) {
+                let f = glue.notify_fn(&mut m)?;
+                m.functions.push(f);
+            }
             if any(&m, client::RUMBLE) {
                 let f = glue.rumble_fn(&mut m)?;
                 m.functions.push(f);

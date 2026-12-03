@@ -168,6 +168,9 @@ pub const INPUT_CONTEXT_FNS: [&str; 3] = [INPUT_ENTER, INPUT_LEAVE, INPUT_ACTIVE
 /// `me.rumble(low:, high:, for:)`: `input.play-haptic` of a rumble, `(low, high,
 /// seconds)` [tier 1].
 pub const RUMBLE: &str = "patina.client.rumble";
+/// `(player's five, text, len, level)`: a notice on this machine's screen
+/// [TIER-2 A3].
+pub const NOTIFY: &str = "patina.client.notify";
 /// `report_refused(what, len, key, len, how, len, words, len, site, subject)`: the
 /// four texts joined, reported with the call's line and entity
 /// (`diagnostics.report`, as a client fault is): the engine's refusal of a client
@@ -3607,6 +3610,47 @@ impl Glue<'_> {
         let args = vec![i32c(case), l(lo32), l(hi32), l(ms32)];
         self.checked(&sig, &args, &b)?;
         b.call(play, args, &[ValTy::I32]);
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+}
+
+impl Glue<'_> {
+    /// [`NOTIFY`]: `client-ui.notify-bytes` of the text's message (a `text` is the
+    /// engine's message already) at the level the prelude's `NoticeLevel` names,
+    /// for this machine's player alone: asked of another, the run faults. Its
+    /// answer (false when the mod's share of notices is full) is not read
+    /// [TIER-2 A3].
+    pub(crate) fn notify_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let iface = self.iface("manifold:ui/client-ui");
+        let (notify, sig) = self.import(m, &iface, "notify-bytes")?;
+        let level = self.types.param_of(&iface, "notify-bytes", "level")?;
+        let cases: Vec<i32> = ["info", "warn", "error"]
+            .iter()
+            .map(|c| self.types.case(&level, c).map(|k| k as i32))
+            .collect::<Result<_, _>>()?;
+        let mut params = vec![ValTy::I64; 5];
+        params.extend([ValTy::I32, ValTy::I32, ValTy::I32]);
+        let mut b = FnBuilder::new(NOTIFY, params, vec![]);
+        let me = b.call_fn(ME, vec![], &[ValTy::I64; 5]);
+        let hi = b.bin64(BinOp::Ne, l(b.param(1)), l(me[1]));
+        let lo = b.bin64(BinOp::Ne, l(b.param(2)), l(me[2]));
+        let other = b.bin32(BinOp::Or, l(hi), l(lo));
+        b.if_(l(other), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(vec![]);
+        });
+        // The prelude's order, as the engine numbers it.
+        let which = b.param(7);
+        let engine = b.set(ValTy::I32, Expr::Op(i32c(cases[0])));
+        for (k, c) in cases.iter().enumerate() {
+            let is = b.bin32(BinOp::Eq, l(which), i32c(k as i32));
+            b.if_(l(is), |b| b.assign(engine, Expr::Op(i32c(*c))));
+        }
+        let args = vec![l(engine), l(b.param(5)), l(b.param(6))];
+        self.checked(&sig, &args, &b)?;
+        b.call(notify, args, &[ValTy::I32]);
         b.ret(vec![]);
         Ok(b.finish())
     }
