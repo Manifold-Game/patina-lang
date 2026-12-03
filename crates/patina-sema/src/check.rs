@@ -1000,6 +1000,18 @@ fn patina_ir_flat(t: Ty) -> Option<char> {
     }
 }
 
+/// A time of day by its name, in seconds from midnight: `.midnight`, `.dawn`
+/// (06:00), `.noon` and `.dusk` (18:00), as the engine's sky has them [TIER-2 A5].
+pub fn time_of_day_named(name: &str) -> Option<i64> {
+    Some(match name {
+        "midnight" => 0,
+        "dawn" => 6 * 3600,
+        "noon" => 12 * 3600,
+        "dusk" => 18 * 3600,
+        _ => return None,
+    })
+}
+
 /// What is said of one call by what it is written in (see [`Cx::expr`]).
 #[derive(Clone, Copy, Default)]
 struct How {
@@ -4062,6 +4074,12 @@ impl Cx<'_> {
         match expected.map(|t| t.inner().unwrap_or(t)) {
             Some(Ty::Enum(id)) => self.enum_case(id, n, range),
             Some(ty @ Ty::Payload(_)) => self.case_value(ty, n, None, range),
+            // `.noon`: a time of day by its name, where one is wanted [TIER-2 A5].
+            Some(Ty::TimeOfDay) if time_of_day_named(&n.text).is_some() => Expr {
+                kind: ExprKind::Int(time_of_day_named(&n.text).unwrap_or_default()),
+                ty: Ty::TimeOfDay,
+                range,
+            },
             // `.up`: a direction, one metre long, where a place is wanted or nothing
             // says which enum (`pivot + 1.2m * .up`) [E5; grammar, open].
             want if DIRECTIONS.contains(&n.text.as_str())

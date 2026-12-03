@@ -857,6 +857,14 @@ call below decided within the rules, owner to confirm, with its alternative]:
   as code, which Patina doesn't make, and are left out [decided under the owner's
   delegation, 2026-12-02].
 
+- **The day** (TIER-2 A5): `world.clock.day` counts from 0, as the engine's `/time`
+  does, not from 1; a game that shows "Day 1" adds one. `day_length` is the planet's
+  declared length, not divided by the time scale (a scale is an admin's tool). A time
+  of day has four names (`.midnight`, `.dawn`, `.noon`, `.dusk`), the sky's quarter
+  points; `set` takes any time of day, and keeps the day. The engine gained
+  `world-time.day-of` for this, and `sun-of`'s day fraction now reads the world clock
+  that `set-time-of-day` writes [decided under the owner's delegation, 2026-12-02].
+
 - **An analytics event's fields are its call's labels** (TIER-2 A4):
   `analytics.emit("wave.end", wave: 3, won: true)`, not a map or a record. The name and
   keys are checked at build, as the engine's rules have them; the name gets 64 of the

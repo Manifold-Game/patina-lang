@@ -277,6 +277,10 @@ pub enum Lowering {
     BlockNear,
     /// What a player may do: `player.may`, `is_admin`, `limit` [TIER-2 A2].
     Perm(crate::perms::PermCall),
+    /// The world's day: `world.clock.day`, `day_length` and `set` [TIER-2 A5].
+    ClockDay,
+    ClockDayLength,
+    ClockSet,
     /// `analytics` (`false`: nothing) and `analytics.emit` (`true`: its call's own
     /// glue, by the checker's string) [TIER-2 A4].
     Analytics(bool),
@@ -875,6 +879,9 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:world.block_as"
         | "guest:world.is_empty" => true,
         "guest:world.can_edit" => read_mode("manifold:world/world-edit#may-edit"),
+        "guest:clock.day" | "guest:clock.day_length" => {
+            read_mode("manifold:world/world-time#day-of")
+        }
         "guest:player.may" => read_mode("manifold:perms/permissions#has"),
         "guest:player.is_admin" => read_mode("manifold:perms/permissions#level"),
         "guest:player.limit" => read_mode("manifold:perms/permissions#limit"),
@@ -1400,6 +1407,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some(t) if crate::perms::PermCall::of_target(t).is_some() => {
                 Lowering::Perm(crate::perms::PermCall::of_target(t).expect("a call"))
             }
+            Some("guest:clock.day") => Lowering::ClockDay,
+            Some("guest:clock.day_length") => Lowering::ClockDayLength,
+            Some("guest:clock.set") => Lowering::ClockSet,
             Some("guest:analytics") => Lowering::Analytics(false),
             Some("guest:analytics.emit") => Lowering::Analytics(true),
             Some("guest:world.count") => Lowering::AreaScan(false),

@@ -1108,6 +1108,12 @@ impl<'a> Glue<'a> {
                 }
                 Lowering::IsNight => self.is_night_fn(m)?,
                 Lowering::ClockNow => self.clock_now_fn(m)?,
+                Lowering::ClockDay => self.day_fn(m, false)?,
+                Lowering::ClockDayLength => self.day_fn(m, true)?,
+                Lowering::ClockSet => {
+                    used.fail = true;
+                    self.clock_set_fn(m)?
+                }
                 _ => continue,
             };
             add(m, f);
@@ -1873,6 +1879,17 @@ impl<'a> Glue<'a> {
                         Lowering::BlockNear => {
                             needed.insert(binding);
                             out.push(call(crate::blocks::NEAR, args, results));
+                        }
+                        // The world's day: no receiver (the clock is nothing); `set`
+                        // takes the time of day [TIER-2 A5].
+                        Lowering::ClockDay | Lowering::ClockDayLength | Lowering::ClockSet => {
+                            needed.insert(binding);
+                            let name = match lowering {
+                                Lowering::ClockDay => crate::day::CLOCK_DAY,
+                                Lowering::ClockDayLength => crate::day::CLOCK_DAY_LENGTH,
+                                _ => crate::day::CLOCK_SET,
+                            };
+                            out.push(call(name, args, results));
                         }
                         // `analytics` is nothing; an event, the checker's string
                         // (name and keys), then its values: the glue made for that

@@ -35,6 +35,7 @@ pub mod offers;
 pub mod package;
 pub mod perms;
 pub mod analytics;
+pub mod day;
 pub mod predicted;
 pub mod requests;
 pub mod ron;

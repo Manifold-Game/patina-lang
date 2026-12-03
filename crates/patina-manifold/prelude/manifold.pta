@@ -1426,3 +1426,18 @@ host let analytics: Analytics = "guest:analytics"
 // (the engine sends a client's to its server, as the player's). Best effort: over 100
 // a second a side, events are dropped.
 host fn Analytics.emit(name: string) = "guest:analytics.emit"
+
+// ---- The world's day [TIER-2 A5] -----------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// Which day it is, counted from the world's first, which is day 0 (as the engine's
+// `/time` counts them). 0 in a world with no day.
+host let Clock.day: int = "guest:clock.day"
+// How long a day lasts, at the normal time scale: the world's planet's day. 0s in a
+// world with no day.
+host let Clock.day_length: time = "guest:clock.day_length"
+// Set the time of day, keeping the day: `world.clock.set(.noon)`, `set(20:00)`. A
+// time of day may be named: `.midnight`, `.dawn` (06:00), `.noon` and `.dusk`
+// (18:00). It lands after the tick's scripts, and a failed run's is dropped. Needs
+// `world.set-time` in mod.toml.
+host fn Clock.set(to: TimeOfDay) needs "world.set-time" = "guest:clock.set"

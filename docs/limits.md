@@ -1470,7 +1470,14 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   components on the world. They come for the world's own space, not a world a realm
   opened, at most one a clock update, and none while the clock is frozen or in a polar
   day or night. A component on any other entity doesn't hear them.
-- The world's day length is not something code can read.
+- **The day** (TIER-2 A5, server code): `world.clock.day` is which day it is, the
+  world's first being day 0 (as the engine's `/time` counts); `world.clock.day_length`
+  is how long one lasts at the normal time scale (the planet's day). Both are 0 in a
+  world with no day. `world.clock.set(.noon)` (or `set(20:30)`) sets the time of day
+  and keeps the day; it needs `world.set-time` in mod.toml (P0445), lands after the
+  tick's scripts (the next run reads it), and a failed run's is dropped. A time of day
+  may be named where one is wanted: `.midnight`, `.dawn` (06:00), `.noon`, `.dusk`
+  (18:00). There is no going to a later day: the clock's day moves on as it runs.
 - A player kept in a map is their id. Comparing two never looks them up; telling
   them, or reaching their components or their bag, finds them first. One who is away
   is still who they are: `online` is false, and their bag and purse can't be reached.
