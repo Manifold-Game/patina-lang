@@ -829,8 +829,9 @@ host event settings_changed(why: SettingsChange) = "Entity.settings_changed"
 
 // Whether a place may be edited now, without editing it: the rights and the
 // protections an edit there would meet, as this run's edits act (the player who
-// caused the run, else the mod), or as `by:`. A place not loaded can't be [B6].
-host fn World.can_edit(at: BlockPos, by: Player? = none) -> bool = "guest:world.can_edit"
+// caused the run, else the mod), or as `by:`, which needs `build.act-as-player`: the
+// mod asks as that player. A place not loaded can't be [B6].
+host fn World.can_edit(at: BlockPos, by: Player? = none) -> bool needs "build.act-as-player" when by = "guest:world.can_edit"
 // Break the block at a place, leaving air, its items dropping there unless
 // `drops: false`. Checked at the call and drafted, as `set_block` is [B6].
 host fn World.break_block(at: BlockPos, drops: bool = true) fails EditError = "guest:world.break_block"
@@ -1479,3 +1480,18 @@ host fn World.replace(of: Block, with: Block, in: Area, undo: bool = false) -> i
 // nothing to undo (an edit reverted already, or not made with `undo: true`). It gives
 // how many cells it changed back.
 host fn Edit.revert() -> int fails FillError = "guest:edit.revert"
+
+// ---- Protected areas [TIER-2 A7] -----------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// Keep an area of the run's world from being edited by anyone who doesn't hold a
+// permission node: `world.protect(track, unless: "circuit.build", reason: "The track
+// is the minions'")`. A player without the node is refused, shown the reason, and so
+// is another mod's edit; the mod's own edits pass. The node is one the mod declares
+// in mod.toml or lists under `[permissions] uses` (P0442). Protecting an area already
+// protected gives it this node and reason. The engine doesn't save protections: they
+// last while the server runs, so protect again when the world starts. Server code.
+host fn World.protect(area: Area, unless: string, reason: text) = "guest:world.protect"
+// Stop protecting an area: the protection made for exactly this area. Nothing if
+// there is none.
+host fn World.unprotect(area: Area) = "guest:world.unprotect"

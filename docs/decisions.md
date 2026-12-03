@@ -857,6 +857,17 @@ call below decided within the rules, owner to confirm, with its alternative]:
   as code, which Patina doesn't make, and are left out [decided under the owner's
   delegation, 2026-12-02].
 
+- **Protected areas** (TIER-2 A7): `world.protect` and `unprotect` read the mod's
+  whole set from the engine and set it again, since the engine replaces a mod's set
+  whole; a protection is keyed by its area (the same shape and values replace, a
+  different one adds), not by a handle the script keeps. Spheres and columns go to the
+  engine as boxes (runs along `z`, merged up `y`). Protections are not saved, as the
+  engine's own contract has them (a protecting mod keeps its claims): a script protects
+  again when its world starts. The engine gained `protections-of`, and the bytes pair
+  `protections-of-bytes`/`set-protections-bytes` so a reason is a `text` [decided under
+  the owner's delegation, 2026-12-02]. Whether protections should outlive a restart
+  without the script doing it is the owner's call.
+
 - **Area shapes and edits** (TIER-2 A6): `Area` gains `sphere(centre, radius:)` and
   `column(base, radius:, height:)` as cases, so a kept area is still one value and
   saves by case; the shapes are integer cells (`dx² + dy² + dz² <= r²`), not
@@ -1699,7 +1710,9 @@ How blocks-1 built these [built 2026-11-20; each call below decided by the owner
   back. `world.set_block(block.position, …)` is an ordinary edit.
 - **`world.can_edit(at, by: Player? = none)` gives a `bool`**, asking as the run's edits act
   (the player who caused it, else the mod), or as `by:`. Any refusal is `false`, an
-  unloaded place included.
+  unloaded place included. Asking `by:` a player is the mod acting as that player, so it
+  needs `build.act-as-player`, and the build asks for it there (P0445): found when A7's
+  test read `false` everywhere. [decided under the owner's delegation, 2026-12-02]
 - **`world.break_block(at, drops: bool = true) fails EditError`** gives nothing back: what
   was there is `world.block_at` before it.
 - **`world.drop(stack, at: BlockPos)`** puts the stack on the ground at the place's middle,

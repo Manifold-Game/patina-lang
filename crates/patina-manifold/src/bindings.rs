@@ -281,6 +281,8 @@ pub enum Lowering {
     ClockDay,
     ClockDayLength,
     ClockSet,
+    /// `world.protect` (`false`) and `world.unprotect` (`true`) [TIER-2 A7].
+    Protect(bool),
     /// `analytics` (`false`: nothing) and `analytics.emit` (`true`: its call's own
     /// glue, by the checker's string) [TIER-2 A4].
     Analytics(bool),
@@ -1410,6 +1412,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:clock.day") => Lowering::ClockDay,
             Some("guest:clock.day_length") => Lowering::ClockDayLength,
             Some("guest:clock.set") => Lowering::ClockSet,
+            Some("guest:world.protect") => Lowering::Protect(false),
+            Some("guest:world.unprotect") => Lowering::Protect(true),
             Some("guest:analytics") => Lowering::Analytics(false),
             Some("guest:analytics.emit") => Lowering::Analytics(true),
             Some("guest:world.count") => Lowering::AreaScan(false),

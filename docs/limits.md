@@ -1558,6 +1558,27 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   this machine: for greying a button, while the server checks again. Asked of another
   player, the run faults.
 
+## Protected areas (`world.protect`, `world.unprotect`, TIER-2 A7)
+
+- **`world.protect(area, unless: "node", reason: "…")`** keeps an area of the run's
+  world from edits by any actor that holds neither the node nor
+  `world.protected-bypass`: a player's own edit is refused and shown the reason, and
+  so is another mod's edit made for a player or for itself. The mod's own edits made
+  as itself pass; one it makes for the player who caused the run is that player's.
+  The node is the mod's own or one it lists (P0442). Server code; a refusal fails the
+  run (a node no mod or program declares, more than the engine's 4,096 boxes for the
+  mod).
+- **An area is boxes to the engine**: a box is one; a sphere or a column is its
+  cells as runs along `z`, merged up `y` (a column is one box for each `x`), its
+  bounds at most 32,768 cells, as a fill's.
+- **One protection for each area**: protecting an area already protected (the same
+  shape and values) gives it the new node and reason; `world.unprotect(area)` lets
+  go of the protection made for exactly that area, and is nothing for any other.
+  Two areas that overlap are two protections.
+- **Not saved**: the engine keeps protections while the server runs (its own rule:
+  a protecting mod keeps its claims). A mod that wants them after a restart protects
+  again when its world starts.
+
 ## Moving a player (`player.teleport`, tier 1)
 
 - `player.teleport(to:, yaw:, pitch:)` is the engine's `player-body.teleport-player`
@@ -1629,7 +1650,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   the protections they pass are checked. In any other run it acts as the mod. So do
   `world.break_block` and `world.can_edit` without `by:`. The build doesn't ask for
   either node, since who caused a run is known only when it runs: a run that lacks one
-  fails at the call, in the engine's words.
+  fails at the call, in the engine's words. `world.can_edit(at, by: player)` always
+  asks as that player, so there the build asks for `build.act-as-player` (P0445):
+  without it every answer is `false`.
 - **A screen about a block** (`subject: Block(with: …)` in its document) opens for one
   player from that block's own code, `player.open_screen(@game:oven, on: block)`;
   anywhere else it is P0869.

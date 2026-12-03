@@ -41,6 +41,7 @@ as left out on purpose.
 | `manifold:perms/permissions` | `has`, `level`, `limit`, `own-has`, `own-level`, `own-limit` | `player.may`, `player.is_admin` and `player.limit`, from the server and of `me` from client code (TIER-2 A2). |
 | `manifold:ui/client-ui` | `notify-bytes` | `me.notify` (TIER-2 A3). |
 | `manifold:core/analytics` | `emit` | `analytics.emit` (TIER-2 A4). |
+| `manifold:world/protections` | `protections-of-bytes`, `set-protections-bytes` | `world.protect` and `world.unprotect`: the mod's set read, changed by one area and set again (TIER-2 A7). |
 | `manifold:ecs/plugin-block-calls` | `call-on-block` | A trait a block type offers. |
 | `manifold:ecs/plugin-item-calls` | `call-on-item` | A trait an item offers. |
 | `manifold:interop/calls` | `call`, `offers`, `call-waiting`, `wait-in`, `finish-waiting`, `call-struct` | Calls between mods, the ones that wait, and a dependent's struct. |
@@ -58,6 +59,7 @@ as left out on purpose.
 | `manifold:ui/plugin-draw` | `plugin-manifest`, `build`, `handle-interaction` | The export of a client plugin, another kind of mod. |
 | `manifold:ui/plugin-ui` | `ui-manifest`, `build-ui-state`, `handle-ui-event` | The export of a UI backend written as code. A Patina mod's screens are data. |
 | `manifold:ui/client-ui` | `notify`, `open`, `close`, `mark-dirty`, `is-open` | The plain-string notice (`me.notify` sends the engine's text, which is translated), and UIs the client owns written as code. A Patina mod's screens are data. |
+| `manifold:world/protections` | `set-protections`, `protections-of` | The plain-string reasons: `world.protect` sends the engine's text, which is translated. |
 | `manifold:ui/ui` | `read-entity-component`, `read-resource`, `write-entity-component`, `write-resource` | What that UI backend reads and writes. |
 | `manifold:entity/gameplay` | `stat-id`, `damage-type-id`, `effect-id` | Id lookups: a script names a stat, damage type or effect by its key, and the compiler resolves it. |
 | `manifold:world/plugin-content-reload` | `content-reload` | A development session's block content reload, followed by the mods that own block content in code. |
@@ -74,7 +76,6 @@ as left out on purpose.
 | `manifold:world/block-read` | `get-block`, `read-region`, `chunk-states`, `registry-snapshot`, `registry-hash`, `tables-snapshot` | 2 | Reading many blocks at once, on either side. |
 | `manifold:world/block-transaction` | `submit`, `take-results`, `cancel`, `supports-op`, `hold-chunks`, `release-chunks`, `set-detail-focus` | 2 | Many block edits as one that lands whole or not at all. |
 | `manifold:world/props-view` | `kinds`, `kind`, `get`, `query-box`, `raycast` | 2 | Reading the props placed in the world. |
-| `manifold:world/protections` | `set-protections` | 2 | Areas only some players may edit. |
 | `manifold:world/plugin-edit-policy` | `decide` | 2 | Deciding or refusing each block edit a player asks for. |
 | `manifold:world/plugin-review` | `review-transaction` | 2 | Refusing another mod's or player's bulk edit. |
 | `manifold:world/block-world` | `take-results` | 2 | What the edit policy's own proposals came to. |

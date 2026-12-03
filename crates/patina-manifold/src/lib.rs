@@ -37,6 +37,7 @@ pub mod perms;
 pub mod analytics;
 pub mod day;
 pub mod predicted;
+pub mod protect;
 pub mod requests;
 pub mod ron;
 pub mod screens;

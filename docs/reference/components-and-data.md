@@ -187,7 +187,8 @@ the run is about (`block.position`).
   can `fail EditError` (`.unloaded`, `.protected(reason)`, `.busy`); `break_block` gives
   nothing back, so read `world.block_at` first to know what was there.
   `world.can_edit(pos, by: Player? = none)` asks without editing: `false` for any
-  refusal, a place not loaded included. `world.drop(stack, at: pos)` puts items on the
+  refusal, a place not loaded included. Asking `by:` a player needs
+  `build.act-as-player` in `mod.toml`'s `uses`. `world.drop(stack, at: pos)` puts items on the
   ground at the place's middle; ground that can't take them fails the run, which is
   undone. A run's edits are drafts that every later run this tick sees,
   and apply together when it succeeds.

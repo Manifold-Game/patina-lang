@@ -46,13 +46,16 @@ pub fn check(prelude: &HostPrelude, bodies: &[BodyIn<'_>], asked: &Asked<'_>) ->
         walk(&b.body.stmts, &mut |n| {
             match n {
                 // A node or a limit a script names by its text (`player.may("x")`,
-                // `player.limit("x")`): one the mod declares or lists [TIER-2 A2].
+                // `player.limit("x")`, `world.protect(area, unless: "x")`): one the
+                // mod declares or lists [TIER-2 A2, A7].
                 Node::Expr(e)
                     if let ExprKind::HostCall { binding, args, .. } = &e.kind
                         && let Some(m) = prelude.binding(*binding)
-                        && let Some(t @ ("guest:player.may" | "guest:player.limit")) =
-                            m.target.as_deref()
-                        && let Some(ExprKind::Str(name)) = args.first().map(|a| &a.kind) =>
+                        && let Some(
+                            t @ ("guest:player.may" | "guest:player.limit" | "guest:world.protect"),
+                        ) = m.target.as_deref()
+                        && let at = usize::from(t == "guest:world.protect")
+                        && let Some(ExprKind::Str(name)) = args.get(at).map(|a| &a.kind) =>
                 {
                     named.push((t == "guest:player.limit", name.clone(), e.range, b.file));
                 }
@@ -109,6 +112,22 @@ pub fn check(prelude: &HostPrelude, bodies: &[BodyIn<'_>], asked: &Asked<'_>) ->
     let declared_limits = asked.manifest.map(|t| declared(t, "limits"));
     let mut unnamed = Vec::new();
     for (limit, name, range, file) in named {
+        // The engine's form for a limit's name: no mod.toml can declare another.
+        if limit && (name.split('.').count() < 3 || !name.ends_with(".max")) {
+            unnamed.push(
+                Diagnostic::error(
+                    "P0442",
+                    range,
+                    format!("`{name}` is not a limit's name: a limit is named `<namespace>.<thing>.max`"),
+                )
+                .help(format!(
+                    "name it as the engine names limits, `{}.max`, here and in mod.toml",
+                    name.trim_end_matches(".max")
+                ))
+                .in_file(file),
+            );
+            continue;
+        }
         let known = if limit {
             declared_limits.as_ref().is_none_or(|d| d.contains(&name)) || asked.uses.contains(&name)
         } else {

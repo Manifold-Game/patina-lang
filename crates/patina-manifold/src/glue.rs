@@ -1114,6 +1114,10 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.clock_set_fn(m)?
                 }
+                Lowering::Protect(un) => {
+                    used.fail = true;
+                    self.protect_fn(m, *un)?
+                }
                 _ => continue,
             };
             add(m, f);
@@ -1888,6 +1892,17 @@ impl<'a> Glue<'a> {
                                 Lowering::ClockDay => crate::day::CLOCK_DAY,
                                 Lowering::ClockDayLength => crate::day::CLOCK_DAY_LENGTH,
                                 _ => crate::day::CLOCK_SET,
+                            };
+                            out.push(call(name, args, results));
+                        }
+                        // An area protected or not: its values, then the node and
+                        // the reason [TIER-2 A7].
+                        Lowering::Protect(un) => {
+                            needed.insert(binding);
+                            let name = if *un {
+                                crate::protect::UNPROTECT
+                            } else {
+                                crate::protect::PROTECT
                             };
                             out.push(call(name, args, results));
                         }

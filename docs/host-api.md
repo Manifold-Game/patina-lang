@@ -271,9 +271,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.offering_on` | `entity.Trait?`: the entity's offering component for a `pub` trait, as a thing, or none [C2, X3; crossmod-1 T, the engine's E6]. |
 | `Mods.loaded` | `if mod name { … }`: whether an optional dependency loaded, as the engine says for the load [X5; crossmod-1 O, the engine's E2]. |
 | `Entity.raise_trait` | `emit` of an event a trait other mods can name promises, by a component offering the trait: the trait's event too, keyed `<trait key>.<event>` (feature `trait_events`) [X3; crossmod-1 E1]. |
-| `World.fill` | `wait world.fill(area, with: @kind)`: the area's cells filled over ticks, the task paused on the job until `World.fill_done`, given the count changed (an `Edit` with `undo: true`) or failing `FillError` [B6; world-fill; TIER-2 A6]. |
-| `World.replace` | `wait world.replace(@a, with: @b, in: area)`: as a fill, each cell holding a block of the first type given the second [TIER-2 A6]. |
-| `Edit.revert` | `wait edit.revert()`: an edit made with `undo: true` undone over ticks, the count changed back, or `conflict` [TIER-2 A6]. |
+| `World.fill`, `edit_area`, `revert` | `wait world.fill(area, with: @kind)`: the area's cells filled over ticks, the task paused on the job until `World.fill_done`, given the count changed or failing `FillError` [B6; world-fill]. Where the engine has `edit_area`, every fill goes through it: a sphere's or a column's cells as a mask of its bounds, `undo: true` (given an `Edit`), and `wait world.replace(@a, with: @b, in: area)`, each cell holding a block of the first type given the second. `wait edit.revert()` is `revert`: the edit undone over ticks, the count changed back [TIER-2 A6]. |
 | `World.component_at`, `set_component` | A block's `needs`: the component's record on the cell, read when a run starts and written back when it changed [B3; blocks-1b]. |
 | `World.now`, `tick`, `tick_rate`, `sun`, `random` | `now()`, `wait`, `on every`, `world.clock`, `random` [A8, T5]. |
 | `World.day`, `set_time_of_day` | `world.clock.day`, `world.clock.day_length` and `world.clock.set(.noon)` (needs `world.set-time`) [TIER-2 A5]. |
