@@ -1073,11 +1073,22 @@ host event Item.load(slot: Slot) = "guest:item.load"
 
 // ---- Areas and fills [B6; world-fill] -------------------------------------------------
 
-// An area of the world: a shape and its parts. Only boxes so far; other shapes come
-// as cases of their own, so a `match` over an area has `else`. A box holds the cells
-// from the smaller to the larger of each coordinate, both ends in, whichever corner
-// is written first: `Area.box(a, to: b)`.
-enum Area { box(from: BlockPos, to: BlockPos) }
+// An area of the world: a shape and its parts. More shapes may come as cases of
+// their own, so a `match` over an area has `else`.
+// - A box holds the cells from the smaller to the larger of each coordinate, both
+//   ends in, whichever corner is written first: `Area.box(a, to: b)`.
+// - A sphere holds the cells whose offset from its centre cell is no longer than its
+//   radius (`dx² + dy² + dz² <= r²`): `Area.sphere(centre, radius: 4)`. Radius 0 is
+//   the centre alone.
+// - A column stands on its base cell: the cells `height` high from the base up, no
+//   further from its axis than its radius (`dx² + dz² <= r²`):
+//   `Area.column(base, radius: 2, height: 5)`. Radius 0 is one cell wide.
+// A negative radius is taken as 0, a height under 1 as 1 [TIER-2 A6].
+enum Area {
+    box(from: BlockPos, to: BlockPos),
+    sphere(centre: BlockPos, radius: int),
+    column(base: BlockPos, radius: int, height: int),
+}
 
 // Why a fill failed: the engine refused it, saying why (a protection, a place not
 // loaded, too many cells, too many fills at once), or another edit changed its cells
@@ -1086,8 +1097,10 @@ enum FillError { refused(reason: string), conflict }
 
 // Fill an area with a block, over ticks: written `wait world.fill(area, with: @kind)`,
 // it gives how many cells changed once the fill is done. It acts as `set_block` does:
-// the player who caused the run, else the mod [B6].
-host fn World.fill(area: Area, with: Block) -> int fails FillError = "guest:world.fill"
+// the player who caused the run, else the mod [B6]. Any shape: a sphere or a column
+// fills the cells it holds. With `undo: true` it gives the `Edit`, which can be
+// reverted [TIER-2 A6].
+host fn World.fill(area: Area, with: Block, undo: bool = false) -> int fails FillError = "guest:world.fill"
 
 // ---- A screen about a block [C5; screens-text-1] -----------------------------------------
 // (After every binding before it, so each keeps its place.)
@@ -1441,3 +1454,28 @@ host let Clock.day_length: time = "guest:clock.day_length"
 // (18:00). It lands after the tick's scripts, and a failed run's is dropped. Needs
 // `world.set-time` in mod.toml.
 host fn Clock.set(to: TimeOfDay) needs "world.set-time" = "guest:clock.set"
+
+// ---- Area edits [TIER-2 A6] ----------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// An edit of an area that can be undone: what `wait world.fill(…, undo: true)` and
+// `wait world.replace(…, undo: true)` give. `changed` is how many cells it changed;
+// `id` is the engine's for it, which `revert` takes. Kept in a var, it lasts as long
+// as the world: the engine keeps what it undoes until it is reverted.
+struct Edit {
+    changed: int
+    id: int
+}
+
+// Replace one kind of block with another in an area, over ticks: written
+// `wait world.replace(@base:grass, with: @base:dirt, in: area)`, every cell holding a
+// block of the first kind gets the second (its default value); the rest keep theirs.
+// It gives how many cells changed, and acts as `world.fill` does.
+host fn World.replace(of: Block, with: Block, in: Area, undo: bool = false) -> int fails FillError = "guest:world.replace"
+
+// Undo an edit, over ticks: written `wait edit.revert()`, every cell it changed gets
+// back what it held before, as one edit. It fails `conflict`, writing nothing, when
+// another edit has changed one of those cells since, and `refused` when there is
+// nothing to undo (an edit reverted already, or not made with `undo: true`). It gives
+// how many cells it changed back.
+host fn Edit.revert() -> int fails FillError = "guest:edit.revert"

@@ -3,7 +3,7 @@
 //! (`review_driver_support/engine.rs`).
 //!
 //! - `Area.box(a, to: b)` is a value: made, handed to a function, matched by its
-//!   shape; a `match` over one needs `else` (P0715), since shapes come later.
+//!   shape; a `match` over one needs `else` (P0715), since more shapes may come.
 //! - `world.fill` is only waited (P0824). The wait gives the count changed and
 //!   fails `FillError`, which is handled where it stands: `??` or `match` (P0703).
 //! - A mod that fills links onto `world-edit.fill` and pauses through
@@ -73,7 +73,7 @@ fn an_area_is_a_value() {
         ))
     );
     assert_eq!(errors(&src), Vec::<&str>::new());
-    // Shapes come later: a match over one needs `else`.
+    // More shapes may come: a match over one needs `else`.
     let src = "component Plot {
     sync var w = 0
 
@@ -154,19 +154,30 @@ fn a_fill_links_onto_the_engines_fill_and_pauses_on_its_end() {
         .iter()
         .map(|i| format!("{}#{}", i.module, i.name))
         .collect();
-    for want in ["#fill", "#pause-on", "#asset-id", "#default-value"] {
+    for want in ["#pause-on", "#asset-id", "#default-value"] {
         assert!(
             imports.iter().any(|i| i.ends_with(want)),
             "{want} in {imports:#?}"
         );
     }
+    // The engine's fill, or its edit of areas where it has one [TIER-2 A6].
+    assert!(
+        imports
+            .iter()
+            .any(|i| i.ends_with("#fill") || i.ends_with("#edit-area")),
+        "a fill in {imports:#?}"
+    );
     // A mod that doesn't fill imports no fill.
     let plain = mason(
         "    fn rest() {\n        wait 1s\n    }\n\n    on use(player: Player) {\n        start rest()\n    }\n",
     );
     let rests = linked(built(&plain));
     assert!(
-        !rests.pir.imports.iter().any(|i| i.name == "fill"),
+        !rests
+            .pir
+            .imports
+            .iter()
+            .any(|i| i.name == "fill" || i.name == "edit-area"),
         "no fill without one"
     );
 }

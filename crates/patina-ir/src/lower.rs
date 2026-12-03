@@ -97,6 +97,9 @@ pub struct Names {
     /// The host's members the compiled code works out itself: a block's place's
     /// parts and steps, `random_offset`, and what is carried as nothing [B6].
     pub pure: Vec<(patina_host::BindingId, Pure)>,
+    /// The edits of the world a script waits for, each with the glue that starts
+    /// it: [`FILL`], [`REPLACE`] or [`REVERT`] [B6; world-fill; TIER-2 A6].
+    pub edits: Vec<(patina_host::BindingId, &'static str)>,
     /// A var of the mod can keep a player: one read from it is their id until
     /// their body is needed [A5]. A mod with none has no code for it.
     pub keeps_players: bool,
@@ -202,6 +205,15 @@ pub enum Pure {
 
 /// The most cells an area's `cells` lists: as many as a fill takes [B6; areas].
 pub const AREA_CELLS: i64 = 32_768;
+/// `Area`'s cases after `box` (0), in the prelude's order [TIER-2 A6].
+pub const AREA_SPHERE: i32 = 1;
+pub const AREA_COLUMN: i32 = 2;
+/// Where each case's values start in an `Area`'s flat values: a box's corners, a
+/// sphere's centre then radius, a column's base then radius and height.
+pub const AREA_AT: [usize; 3] = [1, 7, 11];
+/// The most a sphere's or a column's radius, or a column's height, is taken as: past
+/// any world, and small enough that a square of an offset within one can't wrap.
+pub const AREA_REACH: i64 = 1 << 30;
 
 impl Pure {
     /// The member a host target names, when the compiled code works it out.
@@ -279,6 +291,18 @@ impl Names {
             pure: prelude
                 .all_members()
                 .filter_map(|m| Some((m.id, Pure::of_target(m.target.as_deref()?)?)))
+                .collect(),
+            edits: prelude
+                .all_members()
+                .filter_map(|m| {
+                    let glue = match m.target.as_deref()? {
+                        patina_sema::check::WORLD_FILL => FILL,
+                        patina_sema::check::WORLD_REPLACE => REPLACE,
+                        patina_sema::check::EDIT_REVERT => REVERT,
+                        _ => return None,
+                    };
+                    Some((m.id, glue))
+                })
                 .collect(),
             props: components
                 .iter()
@@ -685,6 +709,13 @@ pub const FILL: &str = "patina.world.fill";
 /// `patina.world.fill_done(ptr, len) -> (status, changed, words, len)`: a
 /// `FillDone` read [world-fill].
 pub const FILL_DONE: &str = "patina.world.fill_done";
+/// `patina.world.replace(of_key, of_len, to_key, to_len, area…, undo) -> (status, job,
+/// words, len)`: as [`FILL`], each cell holding a block of the first type given the
+/// second's value [TIER-2 A6].
+pub const REPLACE: &str = "patina.world.replace";
+/// `patina.edit.revert(changed, id) -> (status, job, words, len)`: an `Edit` undone,
+/// as [`FILL`] [TIER-2 A6].
+pub const REVERT: &str = "patina.edit.revert";
 /// The engine's event a fill's end wakes its task with.
 pub const FILL_EVENT: &str = "World.fill_done";
 
@@ -6392,11 +6423,11 @@ impl Lw<'_> {
             }
             Pure::AreaBounds => {
                 let mut out = vec![Operand::I32(0)];
-                let ends: Vec<_> = (0..3)
-                    .map(|k| self.ends(r[1 + k].clone(), r[4 + k].clone()))
-                    .collect();
+                let ends = self.area_ends(&r);
                 out.extend(ends.iter().map(|e| e.0.clone()));
                 out.extend(ends.iter().map(|e| e.1.clone()));
+                // The other shapes' values, unused by a box.
+                out.extend((out.len()..r.len()).map(|_| Operand::I64(0)));
                 out
             }
             Pure::AreaCells => self.area_cells(&r, e.range),
@@ -6442,9 +6473,94 @@ impl Lw<'_> {
         (Operand::Local(lo), Operand::Local(hi))
     }
 
-    /// Whether area `r` (its case, then a box's corners) holds place `at`: on each
-    /// axis, between the corners' ends, whichever corner is the smaller [B6; areas].
+    /// `a` when `cond` holds, else `b`: a whole number.
+    fn pick(&mut self, cond: Operand, a: Operand, b: Operand) -> Operand {
+        let t = self.temp(ValTy::I64);
+        self.emit_if(cond, vec![Inst::Set(t, Expr::Op(a))], vec![Inst::Set(t, Expr::Op(b))]);
+        Operand::Local(t)
+    }
+
+    /// `a` when `cond` holds, else `b`: a truth.
+    fn pick32(&mut self, cond: Operand, a: Operand, b: Operand) -> Operand {
+        let t = self.temp(ValTy::I32);
+        self.emit_if(cond, vec![Inst::Set(t, Expr::Op(a))], vec![Inst::Set(t, Expr::Op(b))]);
+        Operand::Local(t)
+    }
+
+    /// `v` held from `lo` to `hi`.
+    fn clamp64(&mut self, v: Operand, lo: i64, hi: i64) -> Operand {
+        let under = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I64, v.clone(), Operand::I64(lo)),
+        );
+        let v = self.pick(under, Operand::I64(lo), v);
+        let over = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GtS, ValTy::I64, v.clone(), Operand::I64(hi)),
+        );
+        self.pick(over, Operand::I64(hi), v)
+    }
+
+    /// Whether area `r` is shape `case` ([`AREA_SPHERE`], [`AREA_COLUMN`]; 0 a box).
+    fn area_is(&mut self, r: &[Operand], case: i32) -> Operand {
+        self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Eq, ValTy::I32, r[0].clone(), Operand::I32(case)),
+        )
+    }
+
+    /// A sphere's or a column's radius, and a column's height, as the shapes take
+    /// them: a radius from 0 to [`AREA_REACH`], a height from 1 [TIER-2 A6].
+    fn area_sizes(&mut self, r: &[Operand]) -> (Operand, Operand, Operand) {
+        let sphere = self.clamp64(r[AREA_AT[1] + 3].clone(), 0, AREA_REACH);
+        let column = self.clamp64(r[AREA_AT[2] + 3].clone(), 0, AREA_REACH);
+        let height = self.clamp64(r[AREA_AT[2] + 4].clone(), 1, AREA_REACH);
+        (sphere, column, height)
+    }
+
+    /// Area `r`'s bounds: on each axis, the smaller end and the larger, whatever its
+    /// shape [B6; areas; TIER-2 A6].
+    fn area_ends(&mut self, r: &[Operand]) -> Vec<(Operand, Operand)> {
+        let (is_sphere, is_column) = (self.area_is(r, AREA_SPHERE), self.area_is(r, AREA_COLUMN));
+        let (radius, around, height) = self.area_sizes(r);
+        let add = |me: &mut Self, a: Operand, b: Operand| {
+            me.set(ValTy::I64, Expr::Bin(BinOp::Add, ValTy::I64, a, b))
+        };
+        let sub = |me: &mut Self, a: Operand, b: Operand| {
+            me.set(ValTy::I64, Expr::Bin(BinOp::Sub, ValTy::I64, a, b))
+        };
+        (0..3)
+            .map(|k| {
+                let (blo, bhi) = self.ends(r[1 + k].clone(), r[4 + k].clone());
+                let c = r[AREA_AT[1] + k].clone();
+                let (slo, shi) = (sub(self, c.clone(), radius.clone()), add(self, c, radius.clone()));
+                let base = r[AREA_AT[2] + k].clone();
+                let (clo, chi) = if k == 1 {
+                    let top = add(self, base.clone(), height.clone());
+                    (base, sub(self, top, Operand::I64(1)))
+                } else {
+                    (sub(self, base.clone(), around.clone()), add(self, base, around.clone()))
+                };
+                let lo = self.pick(is_column.clone(), clo, blo);
+                let lo = self.pick(is_sphere.clone(), slo, lo);
+                let hi = self.pick(is_column.clone(), chi, bhi);
+                let hi = self.pick(is_sphere.clone(), shi, hi);
+                (lo, hi)
+            })
+            .collect()
+    }
+
+    /// Whether area `r` (its case, then each shape's values) holds place `at`: within
+    /// its bounds and, for a sphere, no further from its centre than its radius
+    /// (`dx² + dy² + dz² <= r²`), for a column, from its axis (`dx² + dz² <= r²`)
+    /// [B6; areas; TIER-2 A6].
     fn area_contains(&mut self, r: &[Operand], at: &[Operand]) -> Vec<Operand> {
+        let ends = self.area_ends(r);
+        self.area_holds(r, &ends, at)
+    }
+
+    /// [`Self::area_contains`] with the bounds worked out already.
+    fn area_holds(&mut self, r: &[Operand], ends: &[(Operand, Operand)], at: &[Operand]) -> Vec<Operand> {
         let le = |me: &mut Self, a: &Operand, b: &Operand| {
             me.set(
                 ValTy::I32,
@@ -6456,24 +6572,62 @@ impl Lw<'_> {
         };
         let mut inside = Operand::I32(1);
         for k in 0..3 {
-            let (f, t, p) = (&r[1 + k], &r[4 + k], &at[k]);
-            let (fp, pt) = (le(self, f, p), le(self, p, t));
-            let up = and(self, fp, pt);
-            let (tp, pf) = (le(self, t, p), le(self, p, f));
-            let down = and(self, tp, pf);
-            let axis = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, up, down));
+            let (lo, hi) = (&ends[k].0, &ends[k].1);
+            let (a, b) = (le(self, lo, &at[k]), le(self, &at[k], hi));
+            let axis = and(self, a, b);
             inside = and(self, inside, axis);
         }
-        vec![inside]
+        let shape = self.area_shape(r);
+        let held = self.shape_holds(r, &shape, at);
+        vec![and(self, inside, held)]
+    }
+
+    /// What testing a cell against area `r`'s shape needs, worked out once: whether
+    /// it is a sphere or a column, and the square of each radius as it is taken.
+    fn area_shape(&mut self, r: &[Operand]) -> [Operand; 4] {
+        let (radius, around, _) = self.area_sizes(r);
+        let sq = |me: &mut Self, v: Operand| {
+            me.set(ValTy::I64, Expr::Bin(BinOp::Mul, ValTy::I64, v.clone(), v))
+        };
+        let (r2, a2) = (sq(self, radius), sq(self, around));
+        let (is_sphere, is_column) = (self.area_is(r, AREA_SPHERE), self.area_is(r, AREA_COLUMN));
+        [is_sphere, is_column, r2, a2]
+    }
+
+    /// Whether area `r` of `shape` ([`Self::area_shape`]) holds `at`, a cell within
+    /// its bounds: a box each one, a sphere those no further from its centre than its
+    /// radius (`dx² + dy² + dz² <= r²`), a column those no further from its axis
+    /// (`dx² + dz² <= r²`). Within the bounds every offset is at most
+    /// [`AREA_REACH`], so the squares can't wrap.
+    fn shape_holds(&mut self, r: &[Operand], shape: &[Operand; 4], at: &[Operand]) -> Operand {
+        let [is_sphere, is_column, r2, a2] = shape.clone();
+        let held = self.temp(ValTy::I32);
+        self.emit(Inst::Set(held, Expr::Op(Operand::I32(1))));
+        let test = |me: &mut Self, centre: usize, axes: &[usize], r2: Operand, is: Operand| {
+            me.out.push(Vec::new());
+            let mut sum = Operand::I64(0);
+            for &k in axes {
+                let d = me.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Sub, ValTy::I64, at[k].clone(), r[centre + k].clone()),
+                );
+                let d2 = me.set(ValTy::I64, Expr::Bin(BinOp::Mul, ValTy::I64, d.clone(), d));
+                sum = me.set(ValTy::I64, Expr::Bin(BinOp::Add, ValTy::I64, sum, d2));
+            }
+            me.emit(Inst::Set(held, Expr::Bin(BinOp::LeS, ValTy::I64, sum, r2)));
+            let body = me.out.pop().expect("the shape's test");
+            me.emit_if(is, body, Vec::new());
+        };
+        test(self, AREA_AT[1], &[0, 1, 2], r2, is_sphere);
+        test(self, AREA_AT[2], &[0, 2], a2, is_column);
+        Operand::Local(held)
     }
 
     /// Area `r`'s cells as a list in this run's memory, from its smaller corner:
     /// along `x`, then `z`, then up `y`. One with more than [`AREA_CELLS`] fails the
     /// run [B6; areas].
     fn area_cells(&mut self, r: &[Operand], at: TextRange) -> Vec<Operand> {
-        let ends: Vec<_> = (0..3)
-            .map(|k| self.ends(r[1 + k].clone(), r[4 + k].clone()))
-            .collect();
+        let ends = self.area_ends(r);
         // Each axis' width. A span past the cap is refused before the product,
         // which then can't wrap; the larger end less the smaller, unsigned, is the
         // span whatever the ends are.
@@ -6533,52 +6687,81 @@ impl Lw<'_> {
             args: vec![bytes, Operand::I32(8)],
             results: vec![rows],
         });
-        let (i, row) = (self.temp(ValTy::I64), self.temp(ValTy::I32));
-        self.emit(Inst::Set(i, Expr::Op(Operand::I64(0))));
-        self.emit(Inst::Set(row, Expr::Op(Operand::Local(rows))));
-        self.out.push(Vec::new());
-        let done = self.set(
-            ValTy::I32,
-            Expr::Bin(BinOp::GeS, ValTy::I64, Operand::Local(i), n),
-        );
-        self.emit(Inst::BrIf(done, 1));
-        let along = |me: &mut Self, v: Operand, w: &Operand, lo: &Operand| {
-            let off = me.set(ValTy::I64, Expr::Bin(BinOp::RemU, ValTy::I64, v, w.clone()));
-            me.set(
-                ValTy::I64,
-                Expr::Bin(BinOp::Add, ValTy::I64, lo.clone(), off),
-            )
-        };
-        let x = along(self, Operand::Local(i), &width[0], &ends[0].0);
-        let rest = self.set(
-            ValTy::I64,
-            Expr::Bin(BinOp::DivU, ValTy::I64, Operand::Local(i), width[0].clone()),
-        );
-        let z = along(self, rest, &width[2], &ends[2].0);
-        let up = self.set(
-            ValTy::I64,
-            Expr::Bin(BinOp::DivU, ValTy::I64, Operand::Local(i), xz),
-        );
-        let y = self.set(
-            ValTy::I64,
-            Expr::Bin(BinOp::Add, ValTy::I64, ends[1].0.clone(), up),
-        );
-        self.store_row(item, Operand::Local(row), 0, vec![x, y, z]);
-        self.emit(Inst::Set(
-            row,
-            Expr::Bin(
-                BinOp::Add,
-                ValTy::I32,
-                Operand::Local(row),
-                Operand::I32(stride),
-            ),
-        ));
-        self.emit(Inst::Set(
-            i,
-            Expr::Bin(BinOp::Add, ValTy::I64, Operand::Local(i), Operand::I64(1)),
-        ));
-        self.loop_end();
-        vec![Operand::Local(rows), n32]
+        let count = self.temp(ValTy::I32);
+        self.emit(Inst::Set(count, Expr::Op(Operand::I32(0))));
+        // A box holds each cell of its bounds; a sphere or a column, those it
+        // tests in. One loop each, so a box's cells cost no test.
+        let shape = self.area_shape(r);
+        let boxy = self.area_is(r, 0);
+        let lists: Vec<Vec<Inst>> = [false, true]
+            .into_iter()
+            .map(|tested| {
+                self.out.push(Vec::new());
+                let (i, row) = (self.temp(ValTy::I64), self.temp(ValTy::I32));
+                self.emit(Inst::Set(i, Expr::Op(Operand::I64(0))));
+                self.emit(Inst::Set(row, Expr::Op(Operand::Local(rows))));
+                self.out.push(Vec::new());
+                let done = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I64, Operand::Local(i), n.clone()),
+                );
+                self.emit(Inst::BrIf(done, 1));
+                let along = |me: &mut Self, v: Operand, w: &Operand, lo: &Operand| {
+                    let off = me.set(ValTy::I64, Expr::Bin(BinOp::RemU, ValTy::I64, v, w.clone()));
+                    me.set(
+                        ValTy::I64,
+                        Expr::Bin(BinOp::Add, ValTy::I64, lo.clone(), off),
+                    )
+                };
+                let x = along(self, Operand::Local(i), &width[0], &ends[0].0);
+                let rest = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::DivU, ValTy::I64, Operand::Local(i), width[0].clone()),
+                );
+                let z = along(self, rest, &width[2], &ends[2].0);
+                let up = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::DivU, ValTy::I64, Operand::Local(i), xz.clone()),
+                );
+                let y = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Add, ValTy::I64, ends[1].0.clone(), up),
+                );
+                let held = tested
+                    .then(|| self.shape_holds(r, &shape, &[x.clone(), y.clone(), z.clone()]));
+                self.out.push(Vec::new());
+                self.store_row(item, Operand::Local(row), 0, vec![x, y, z]);
+                self.emit(Inst::Set(
+                    row,
+                    Expr::Bin(
+                        BinOp::Add,
+                        ValTy::I32,
+                        Operand::Local(row),
+                        Operand::I32(stride),
+                    ),
+                ));
+                self.emit(Inst::Set(
+                    count,
+                    Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(count), Operand::I32(1)),
+                ));
+                let store = self.out.pop().expect("the cell's store");
+                match held {
+                    Some(held) => self.emit_if(held, store, Vec::new()),
+                    None => self.emit_all(store),
+                }
+                self.emit(Inst::Set(
+                    i,
+                    Expr::Bin(BinOp::Add, ValTy::I64, Operand::Local(i), Operand::I64(1)),
+                ));
+                self.loop_end();
+                self.out.pop().expect("the loop's list")
+            })
+            .collect();
+        let mut lists = lists.into_iter();
+        let (plain, tested) = (lists.next().unwrap(), lists.next().unwrap());
+        self.emit_if(boxy, plain, tested);
+        let _ = n32;
+        vec![Operand::Local(rows), Operand::Local(count)]
     }
 
     fn expr_call_waits(&mut self, e: &TE) -> Vec<Operand> {
@@ -7723,11 +7906,14 @@ impl Lw<'_> {
             me.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, x, y))
         };
         let mut same = if ty.is_area() {
-            // The case, then a box's corners: `from`'s axes, then `to`'s.
-            let mut same = self.set(
+            // The case, then that shape's values: a box's corners (`from`'s axes,
+            // then `to`'s, either way round), a sphere's centre and radius, a
+            // column's base, radius and height, each size as the shape takes it.
+            let case = self.set(
                 ValTy::I32,
                 Expr::Bin(BinOp::Eq, ValTy::I32, av[0].clone(), bv[0].clone()),
             );
+            let mut boxed = Operand::I32(1);
             for k in 0..3 {
                 let (af, at, bf, bt) = (&av[1 + k], &av[4 + k], &bv[1 + k], &bv[4 + k]);
                 let (ff, tt) = (eq(self, af, bf), eq(self, at, bt));
@@ -7735,9 +7921,27 @@ impl Lw<'_> {
                 let kept = and(self, ff, tt);
                 let turned = and(self, ft, tf);
                 let axis = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, kept, turned));
-                same = and(self, same, axis);
+                boxed = and(self, boxed, axis);
             }
-            same
+            let (asr, acr, ach) = self.area_sizes(&av);
+            let (bsr, bcr, bch) = self.area_sizes(&bv);
+            let mut sphere = eq(self, &asr, &bsr);
+            let mut column = eq(self, &acr, &bcr);
+            let tall = eq(self, &ach, &bch);
+            column = and(self, column, tall);
+            for k in 0..3 {
+                let s = AREA_AT[1] + k;
+                let c = AREA_AT[2] + k;
+                let ps = eq(self, &av[s], &bv[s]);
+                sphere = and(self, sphere, ps);
+                let pc = eq(self, &av[c], &bv[c]);
+                column = and(self, column, pc);
+            }
+            let (is_sphere, is_column) =
+                (self.area_is(&av, AREA_SPHERE), self.area_is(&av, AREA_COLUMN));
+            let shaped = self.pick32(is_column, column, boxed);
+            let shaped = self.pick32(is_sphere, sphere, shaped);
+            and(self, case, shaped)
         } else {
             let mut same = eq(self, &av[0], &bv[0]);
             for k in 1..3 {
@@ -10081,6 +10285,8 @@ impl Lw<'_> {
             .as_ref()
             .and_then(|r| r.hidden.get(&Hidden::FillJob(e.range.start)).copied());
         let fails = self.fill_fails(e);
+        // What it gives: the count, or an `Edit` (the count, then its job) [TIER-2 A6].
+        let gives = flat(e.ty).len();
         let mut tys = vec![ValTy::I32];
         tys.extend(flat(e.ty));
         tys.extend(fail_flat(fails));
@@ -10107,24 +10313,42 @@ impl Lw<'_> {
             args: vec![key.clone(), Operand::Local(job)],
             results: vec![taken, ptr, len],
         });
-        self.emit_if(
-            Operand::Local(taken),
-            vec![
-                Inst::Call {
-                    callee: Callee::Func(FILL_DONE.into()),
-                    args: vec![Operand::Local(ptr), Operand::Local(len)],
-                    results: outs.clone(),
-                },
-                Inst::Set(done, Expr::Op(Operand::I32(1))),
-            ],
-            vec![],
-        );
+        // The count, then, for an `Edit`, its job; then the failure's values.
+        let mut done_outs = vec![outs[0], outs[1]];
+        done_outs.extend(outs[1 + gives..].iter().copied());
+        let mut on_done = vec![Inst::Call {
+            callee: Callee::Func(FILL_DONE.into()),
+            args: vec![Operand::Local(ptr), Operand::Local(len)],
+            results: done_outs,
+        }];
+        if gives == 2 {
+            on_done.push(Inst::Set(outs[2], Expr::Op(Operand::Local(job))));
+        }
+        on_done.push(Inst::Set(done, Expr::Op(Operand::I32(1))));
+        self.emit_if(Operand::Local(taken), on_done, vec![]);
         let resumed = self.out.pop().expect("the resume");
-        // -- starting: the fill asked for --
+        // -- starting: the edit asked for --
         self.out.push(Vec::new());
         self.plain += 1;
         let mut args = Vec::new();
-        if let TK::HostCall { args: given, .. } = &call.kind {
+        let mut glue = FILL;
+        if let TK::HostCall {
+            binding,
+            receiver,
+            args: given,
+            ..
+        } = &call.kind
+        {
+            glue = self
+                .names
+                .edits
+                .iter()
+                .find(|(b, _)| b == binding)
+                .map_or(FILL, |(_, g)| *g);
+            // A revert's edit is its receiver [TIER-2 A6].
+            if glue == REVERT {
+                args.extend(self.expr(receiver));
+            }
             for a in given {
                 args.extend(self.expr(a));
             }
@@ -10132,9 +10356,9 @@ impl Lw<'_> {
         self.plain -= 1;
         let asked = self.temp(ValTy::I64);
         let mut results = vec![outs[0], asked];
-        results.extend(outs[2..].iter().copied());
+        results.extend(outs[1 + gives..].iter().copied());
         self.emit(Inst::Call {
-            callee: Callee::Func(FILL.into()),
+            callee: Callee::Func(glue.into()),
             args,
             results,
         });

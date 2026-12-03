@@ -954,6 +954,16 @@ pub const TAGS_REMOVE: &str = "guest:tags.remove";
 pub const LOOT_ROLL: &str = "guest:loot.roll";
 /// `world.fill(area, with:)`'s target: only waited [B6; world-fill].
 pub const WORLD_FILL: &str = "guest:world.fill";
+/// `world.replace(@a, with: @b, in: area)` and `edit.revert()`: edits waited as a
+/// fill is [TIER-2 A6].
+pub const WORLD_REPLACE: &str = "guest:world.replace";
+pub const EDIT_REVERT: &str = "guest:edit.revert";
+
+/// Whether `target` is an edit of the world a script waits for: a fill, a replace or
+/// a revert [B6; world-fill; TIER-2 A6].
+pub fn is_world_edit(target: &str) -> bool {
+    matches!(target, WORLD_FILL | WORLD_REPLACE | EDIT_REVERT)
+}
 /// `analytics.emit("name", key: value, …)`'s target: its fields are the call's own
 /// labelled arguments [TIER-2 A4].
 pub const ANALYTICS_EMIT: &str = "guest:analytics.emit";
@@ -973,7 +983,7 @@ fn is_host_form(member: &crate::prelude::HostMember) -> bool {
     member.target.as_deref().is_some_and(|t| {
         t == REQUEST_SEND
             || t == LOOT_ROLL
-            || t == WORLD_FILL
+            || is_world_edit(t)
             || t == ANALYTICS_EMIT
             || t.starts_with(SCREEN_OPEN)
     })
@@ -6073,9 +6083,9 @@ impl Cx<'_> {
             Some(ANALYTICS_EMIT) => self.analytics_emit(receiver, member, n, args, range, how),
             // `world.fill(…)` takes ticks: only waited [B6; world-fill]. Waited, it is
             // a host call as any other.
-            Some(WORLD_FILL) => {
+            Some(t) if is_world_edit(t) => {
                 if self.fill_at.take() != Some(range) {
-                    return self.fill_not_waited(args, range);
+                    return self.fill_not_waited(&member.name, args, range);
                 }
                 let Some(f) = self.host_fn_head(member, args) else {
                     return error_expr(range);
@@ -6089,19 +6099,54 @@ impl Cx<'_> {
         }
     }
 
+    /// Whether a fill's or a replace's `undo:` is `true`, written so at the call: it
+    /// says what the wait gives, so a value worked out at run time is P0889 [TIER-2
+    /// A6]. The last argument, as the prelude has it.
+    #[inline(never)]
+    fn undoes(&mut self, call: &Expr) -> bool {
+        let ExprKind::HostCall { binding, args, .. } = &call.kind else {
+            return false;
+        };
+        let undo_last = self
+            .cx
+            .prelude
+            .binding(*binding)
+            .is_some_and(|m| m.target.as_deref() != Some(EDIT_REVERT));
+        let Some(undo) = args.last().filter(|_| undo_last) else {
+            return false;
+        };
+        match undo.kind {
+            ExprKind::Bool(b) => b,
+            _ if undo.ty.is_error() => false,
+            _ => {
+                let at = undo.range;
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0889",
+                        at,
+                        "`undo:` says what the edit gives, so it is written `true` or `false` at the call",
+                    )
+                    .help("write `undo: true` to get the `Edit` back, to revert it")
+                }));
+                false
+            }
+        }
+    }
+
     /// `world.fill(…)` called without `wait` (P0824), its arguments checked alone. Out
     /// of line: [`Self::host_member`] is a level of every nested host call, and the
     /// diagnostic held there took nested calls on a value past the 1 MiB stack
     /// (call K; batch K).
     #[inline(never)]
-    fn fill_not_waited(&mut self, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+    fn fill_not_waited(&mut self, name: &str, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let name = name.to_string();
         self.report(diag(|| {
             Diagnostic::error(
                 "P0824",
                 range,
-                "a fill takes ticks: it is waited for, and gives how many cells changed",
+                format!("`{name}` edits the world over ticks: it is waited for, and gives how many cells changed"),
             )
-            .help("write `wait world.fill(area, with: @base:stone) ?? 0`")
+            .help(format!("write `wait {name}(…) ?? 0`, as `wait world.fill(area, with: @base:stone) ?? 0`"))
         }));
         self.args_alone(Some(args));
         error_expr(range)
@@ -8330,6 +8375,11 @@ impl Cx<'_> {
                 .or_else(|| self.holder_of(Holder::Extend(receiver.ty), &n.text))
             {
                 return MemberOf::HolderFn(ci);
+            }
+            // The prelude's own, on a struct it declares (`edit.revert()`) [TIER-2
+            // A6].
+            if let Some(member) = self.host_member_of(receiver.ty, &n.text) {
+                return MemberOf::Host(member);
             }
             self.no_struct_member(receiver.ty, &s, n);
             return MemberOf::Unknown;
@@ -14495,7 +14545,8 @@ impl Cx<'_> {
                 callee: Some(callee),
                 ..
             } = e.kind()
-            && matches!(callee.kind(), AK::Field { name: Some(n), .. } if n.text == "fill")
+            && matches!(callee.kind(), AK::Field { name: Some(n), .. }
+                if matches!(n.text.as_str(), "fill" | "replace" | "revert"))
         {
             return self.fill_wait(e, w, range, handled);
         }
@@ -14820,9 +14871,15 @@ impl Cx<'_> {
         let call = self.expr(e, None);
         self.handling = false;
         self.fill_at = None;
-        let fills = matches!(&call.kind, ExprKind::HostCall { binding, .. }
-            if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
-                == Some(WORLD_FILL));
+        let target = match &call.kind {
+            ExprKind::HostCall { binding, .. } => self
+                .cx
+                .prelude
+                .binding(*binding)
+                .and_then(|m| m.target.clone()),
+            _ => None,
+        };
+        let fills = target.as_deref().is_some_and(is_world_edit);
         if !fills {
             // Some other `fill`: a time is wanted, as for any `wait`.
             if !call.ty.is_error() {
@@ -14838,16 +14895,27 @@ impl Cx<'_> {
             }
             return error_expr(range);
         }
+        // `undo: true`: the edit, to revert; written at the call [TIER-2 A6].
+        let ty = if self.undoes(&call) {
+            self.cx.prelude.ty("Edit").unwrap_or(Ty::Int)
+        } else {
+            Ty::Int
+        };
+        let name = match target.as_deref() {
+            Some(WORLD_REPLACE) => "world.replace",
+            Some(EDIT_REVERT) => "revert",
+            _ => "world.fill",
+        };
         let out = Expr {
             kind: ExprKind::Wait(Box::new(Wait {
                 kind: WaitKind::Fill(Box::new(call)),
                 site: Self::site_text(w.syntax()),
             })),
-            ty: Ty::Int,
+            ty,
             range,
         };
         if !handled {
-            self.unhandled(&out, "world.fill");
+            self.unhandled(&out, name);
         }
         out
     }

@@ -40,6 +40,7 @@ pub mod predicted;
 pub mod requests;
 pub mod ron;
 pub mod screens;
+pub mod shapes;
 pub mod start;
 pub mod tasks;
 pub mod timers;
@@ -1610,10 +1611,13 @@ impl Backend {
             .map(patina_ir::lower::flat)
             .unwrap_or_default();
         // Code that waits for a fill [B6; world-fill]: on an engine that fills.
-        glue.fills = m
-            .functions
-            .iter()
-            .any(|f| calls(&f.body, patina_ir::lower::FILL));
+        let edits = |name: &str| m.functions.iter().any(|f| calls(&f.body, name));
+        let (fills, replaces, reverts) = (
+            edits(patina_ir::lower::FILL),
+            edits(patina_ir::lower::REPLACE),
+            edits(patina_ir::lower::REVERT),
+        );
+        glue.fills = fills || replaces || reverts;
         if glue.fills {
             if self.bundle.description.features.get("world_fill") != Some(&true) {
                 return Err(
@@ -1626,8 +1630,18 @@ impl Backend {
                 .ty("Area")
                 .map(patina_ir::lower::flat)
                 .ok_or("the prelude has no `Area`")?;
-            let f = glue.fill_fn(&mut m, &area)?;
-            m.functions.push(f);
+            if fills {
+                let f = glue.fill_fn(&mut m, &area)?;
+                m.functions.push(f);
+            }
+            if replaces {
+                let f = glue.replace_fn(&mut m, &area)?;
+                m.functions.push(f);
+            }
+            if reverts {
+                let f = glue.revert_fn(&mut m)?;
+                m.functions.push(f);
+            }
             m.functions.push(glue.fill_done_fn());
         }
         let own = format!("{}:", input.key_ns);

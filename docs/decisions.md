@@ -857,6 +857,22 @@ call below decided within the rules, owner to confirm, with its alternative]:
   as code, which Patina doesn't make, and are left out [decided under the owner's
   delegation, 2026-12-02].
 
+- **Area shapes and edits** (TIER-2 A6): `Area` gains `sphere(centre, radius:)` and
+  `column(base, radius:, height:)` as cases, so a kept area is still one value and
+  saves by case; the shapes are integer cells (`dx² + dy² + dz² <= r²`), not
+  distances, so every machine agrees on a cell. The 32,768-cell cap counts a shape's
+  bounds, the work a read or an edit does, not the cells it holds. `undo:` is a
+  literal because it decides the wait's type (`int` or `Edit`); an `Edit` is a plain
+  struct with the engine's job id in it, since the engine refuses a revert of another
+  mod's job. A revert is one engine transaction that fails whole on a changed cell
+  (`conflict`), never a partial undo. `world.replace` takes `undo:` too, as the same
+  engine call does. The engine gained `world-edit.edit-area` (a mask of a box's cells,
+  a replace, an undo record kept in the mod's world storage) and `revert`; on an engine
+  without them a plain box fill still links onto `fill`. `world.place(@blueprint)` is
+  left out: blueprints are the editor's data, and the engine has no blueprint asset
+  it can place; that needs the owner's call [decided under the owner's delegation,
+  2026-12-02].
+
 - **The day** (TIER-2 A5): `world.clock.day` counts from 0, as the engine's `/time`
   does, not from 1; a game that shows "Day 1" adds one. `day_length` is the planet's
   declared length, not divided by the time scale (a scale is an admin's tool). A time

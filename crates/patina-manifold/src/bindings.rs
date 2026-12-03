@@ -1433,7 +1433,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:stack.burn") => Lowering::StackBurn,
             Some("guest:loot.roll") => Lowering::LootRoll,
             // Only waited (`wait world.fill(…)`): the wait's site calls it [world-fill].
-            Some("guest:world.fill") => Lowering::Lowered,
+            Some("guest:world.fill" | "guest:world.replace" | "guest:edit.revert") => {
+                Lowering::Lowered
+            }
             Some("guest:model") => Lowering::Model,
             Some("guest:part") => Lowering::Part,
             Some("Inventory.count") => Lowering::InventoryHas {

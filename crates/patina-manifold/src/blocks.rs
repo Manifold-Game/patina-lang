@@ -1181,9 +1181,6 @@ impl Glue<'_> {
     /// an area is read whole or not at all [TIER-2 A1].
     pub fn area_scan_fn(&self, m: &mut Module, find: bool) -> Result<Function, String> {
         let area = self.area.clone();
-        if area.len() < 7 {
-            return Err("`Area` is not a box of two corners".into());
-        }
         let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
         let (asset_id, id_sig) = self.import(m, &entity_if, "asset-id")?;
         let id_ret = self.types.result_of(&entity_if, "asset-id")?;
@@ -1205,7 +1202,6 @@ impl Glue<'_> {
             m,
             &format!("the game has no block of the type `{name}` names"),
         );
-        let (shape, shape_len) = Self::text(m, "this engine reads only boxes");
         let (big, big_len) = Self::text(
             m,
             &format!(
@@ -1224,32 +1220,16 @@ impl Glue<'_> {
             vec![ValTy::I64]
         };
         let mut b = FnBuilder::new(if find { AREA_FIND } else { AREA_COUNT }, params, results);
-        let (key, key_len, case) = (b.param(0), b.param(1), b.param(2));
-        // Only boxes so far: a shape of another case is the engine's to read.
-        let other = b.bin32(BinOp::Ne, l(case), i32c(0));
-        b.if_(l(other), |b| {
-            b.call_fn(FAIL_HERE, vec![shape.clone(), shape_len.clone()], &[]);
-        });
-        // Each axis' smaller end and its width; a span past the cap is refused
-        // before the product, which then can't wrap.
+        let (key, key_len) = (b.param(0), b.param(1));
+        let shape: Vec<Local> = (0..area.len()).map(|k| b.param(2 + k)).collect();
+        // The area's bounds and each axis' width; a span past the cap is refused
+        // before the product, which then can't wrap. A sphere or a column is read
+        // over its bounds, each cell it holds.
+        let bounds = crate::shapes::ends(&mut b, &shape)?;
         let mut lo = Vec::new();
         let mut width = Vec::new();
         let too_big = b.set(ValTy::I32, Expr::Op(i32c(0)));
-        for k in 0..3 {
-            let (f, t) = (b.param(3 + k), b.param(6 + k));
-            let le = b.bin64(BinOp::LeS, l(f), l(t));
-            let (a, z) = (b.local(ValTy::I64), b.local(ValTy::I64));
-            b.if_else(
-                l(le),
-                |b| {
-                    b.assign(a, Expr::Op(l(f)));
-                    b.assign(z, Expr::Op(l(t)));
-                },
-                |b| {
-                    b.assign(a, Expr::Op(l(t)));
-                    b.assign(z, Expr::Op(l(f)));
-                },
-            );
+        for (a, z) in bounds {
             let span = b.bin64(BinOp::Sub, l(z), l(a));
             let over = b.bin64(BinOp::GeU, l(span), i64c(patina_ir::lower::AREA_CELLS));
             b.assign(
@@ -1294,7 +1274,7 @@ impl Glue<'_> {
         // A find's list, room for as many as it may give.
         let (rows, cap) = (b.local(ValTy::I32), b.local(ValTy::I64));
         if find {
-            let at_most = b.param(9);
+            let at_most = b.param(2 + area.len());
             let neg = b.bin64(BinOp::LtS, l(at_most), i64c(0));
             b.assign(cap, Expr::Op(l(at_most)));
             b.if_(l(neg), |b| b.assign(cap, Expr::Op(i64c(0))));
@@ -1339,73 +1319,77 @@ impl Glue<'_> {
             let z = along(b, rest, width[2], lo[2]);
             let up = b.bin64(BinOp::DivU, l(i), l(xz));
             let y = b.bin64(BinOp::Add, l(lo[1]), l(up));
-            let mut args = vec![l(hi), l(lo_space)];
-            for v in [x, y, z] {
-                args.push(l(b.un(UnOp::Wrap, ValTy::I64, l(v))));
-            }
-            args.push(l(rp));
-            if let Err(e) = self.checked_read(&at_sig, &args, b) {
-                said = Err(e);
-                return;
-            }
-            b.emit(Inst::Call {
-                callee: block_at.clone(),
-                args,
-                results: vec![],
-            });
-            if let Err(e) =
-                self.refuse_saying(b, m, &at_ret, rp, "the area was not read", &[], &AREA_WORDS)
-            {
-                said = Err(e);
-                return;
-            }
-            let value = b.load(MemTy::I32, l(rp), at_po);
-            let same = b.bin32(BinOp::Eq, l(value), l(last));
-            let known = b.bin32(BinOp::And, l(same), l(seen));
-            let fresh = b.un(UnOp::Eqz, ValTy::I32, l(known));
-            let mut inner: Result<(), String> = Ok(());
-            b.if_(l(fresh), |b| {
-                let args = vec![l(value), l(tp)];
-                if let Err(e) = self.checked_read(&ty_sig, &args, b) {
-                    inner = Err(e);
+            // Only the cells the shape holds are read.
+            let held = crate::shapes::holds(b, &shape, [x, y, z]);
+            b.if_(l(held), |b| {
+                let mut args = vec![l(hi), l(lo_space)];
+                for v in [x, y, z] {
+                    args.push(l(b.un(UnOp::Wrap, ValTy::I64, l(v))));
+                }
+                args.push(l(rp));
+                if let Err(e) = self.checked_read(&at_sig, &args, b) {
+                    said = Err(e);
                     return;
                 }
                 b.emit(Inst::Call {
-                    callee: type_of.clone(),
+                    callee: block_at.clone(),
                     args,
                     results: vec![],
                 });
-                if let Err(e) = self.refuse_saying(
-                    b,
-                    m,
-                    &ty_ret,
-                    tp,
-                    "the area was not read",
-                    &[],
-                    &[("unknown-value", "a cell holds no block the game knows")],
-                ) {
-                    inner = Err(e);
+                if let Err(e) =
+                    self.refuse_saying(b, m, &at_ret, rp, "the area was not read", &[], &AREA_WORDS)
+                {
+                    said = Err(e);
                     return;
                 }
-                let ty = b.load(MemTy::I32, l(tp), ty_po);
-                b.assign(hit, Expr::Bin(BinOp::Eq, ValTy::I32, l(ty), l(want)));
-                b.assign(last, Expr::Op(l(value)));
-                b.assign(seen, Expr::Op(i32c(1)));
-            });
-            if let Err(e) = inner {
-                said = Err(e);
-                return;
-            }
-            b.if_(l(hit), |b| {
-                if find {
-                    let k = b.un(UnOp::Wrap, ValTy::I64, l(found));
-                    let off = b.bin32(BinOp::Mul, l(k), i32c(24));
-                    let row = b.bin32(BinOp::Add, l(rows), l(off));
-                    b.store(MemTy::I64, l(row), 0, l(x));
-                    b.store(MemTy::I64, l(row), 8, l(y));
-                    b.store(MemTy::I64, l(row), 16, l(z));
+                let value = b.load(MemTy::I32, l(rp), at_po);
+                let same = b.bin32(BinOp::Eq, l(value), l(last));
+                let known = b.bin32(BinOp::And, l(same), l(seen));
+                let fresh = b.un(UnOp::Eqz, ValTy::I32, l(known));
+                let mut inner: Result<(), String> = Ok(());
+                b.if_(l(fresh), |b| {
+                    let args = vec![l(value), l(tp)];
+                    if let Err(e) = self.checked_read(&ty_sig, &args, b) {
+                        inner = Err(e);
+                        return;
+                    }
+                    b.emit(Inst::Call {
+                        callee: type_of.clone(),
+                        args,
+                        results: vec![],
+                    });
+                    if let Err(e) = self.refuse_saying(
+                        b,
+                        m,
+                        &ty_ret,
+                        tp,
+                        "the area was not read",
+                        &[],
+                        &[("unknown-value", "a cell holds no block the game knows")],
+                    ) {
+                        inner = Err(e);
+                        return;
+                    }
+                    let ty = b.load(MemTy::I32, l(tp), ty_po);
+                    b.assign(hit, Expr::Bin(BinOp::Eq, ValTy::I32, l(ty), l(want)));
+                    b.assign(last, Expr::Op(l(value)));
+                    b.assign(seen, Expr::Op(i32c(1)));
+                });
+                if let Err(e) = inner {
+                    said = Err(e);
+                    return;
                 }
-                b.assign(found, Expr::Bin(BinOp::Add, ValTy::I64, l(found), i64c(1)));
+                b.if_(l(hit), |b| {
+                    if find {
+                        let k = b.un(UnOp::Wrap, ValTy::I64, l(found));
+                        let off = b.bin32(BinOp::Mul, l(k), i32c(24));
+                        let row = b.bin32(BinOp::Add, l(rows), l(off));
+                        b.store(MemTy::I64, l(row), 0, l(x));
+                        b.store(MemTy::I64, l(row), 8, l(y));
+                        b.store(MemTy::I64, l(row), 16, l(z));
+                    }
+                    b.assign(found, Expr::Bin(BinOp::Add, ValTy::I64, l(found), i64c(1)));
+                });
             });
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I64, l(i), i64c(1)));
             b.emit(Inst::Br(0));

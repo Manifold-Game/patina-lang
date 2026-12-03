@@ -1713,8 +1713,29 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   too-large`, `not-permitted: build.edit`); a refusal at the call doesn't pause.
   At most 32,768 cells, every chunk loaded, and 64 of a mod's fills at once. It
   needs `world_fill` and `task_event_waits` from the engine.
-- **An `Area` is a box only**, `Area.box(a, to: b)`, either corner first. A
-  `match` over one needs `else` (P0715): shapes come as cases. It is made, handed
+- **Area edits** (TIER-2 A6, server code). A fill takes any shape: a sphere's or a
+  column's cells are a mask of its bounds, and the 32,768 cells are its bounds'
+  (a sphere of radius 15 fits, 16 doesn't; refused in words, at the call).
+  `wait world.replace(@a, with: @b, in: area)` gives every cell holding a block of
+  `@a`'s type `@b`'s default value, the rest kept, matched as the edit applies.
+  `undo: true` on either makes the wait give an `Edit` (`changed`, and the engine's
+  `id`), written `true` or `false` at the call (P0889); a var keeps one (`var kept:
+  Edit? = none`). `wait edit.revert()` gives the cells back as one edit over ticks and
+  how many it changed; it fails `conflict`, writing nothing, when another edit has
+  changed one of them since, and `refused` (`other: no-record`) for an edit with
+  nothing to undo (reverted already, made without `undo`, or another mod's). The
+  engine keeps what an edit undoes in the mod's world storage, charged to its quota,
+  until it is reverted; there is no letting one go yet. These need the engine's
+  `world-edit.edit-area` and `revert`; on an engine without them, a box filled
+  without undo still works, and anything else is refused in words. Placing a
+  blueprint (`world.place`) is not built: the engine has no blueprint it can read.
+- **An `Area` is a box, a sphere or a column**: `Area.box(a, to: b)`, either corner
+  first; `Area.sphere(centre, radius: r)`, the cells no further from the centre cell
+  than `r` (`dx² + dy² + dz² <= r²`); `Area.column(base, radius: r, height: h)`, the
+  cells from the base up `h` high no further from its axis than `r`. A negative
+  radius is 0 and a height under 1 is 1. `contains`, `cells`, `bounds`, `==` and the
+  reads (`world.count`, `world.find`) take every shape; two of different shapes are
+  never `==`. A `match` over one needs `else` (P0715): more shapes may come. It is made, handed
   to functions and matched, and a var keeps one that may be missing (`var zone:
   Area? = none`), saved and synced, as it keeps a `BlockPos?`; a plain `Area` or
   `BlockPos` var is refused, as a plain `Vec3` one is (P0407). An event or a call to

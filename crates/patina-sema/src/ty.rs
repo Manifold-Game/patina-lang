@@ -567,14 +567,16 @@ impl Ty {
         )
     }
 
-    /// Whether this is the prelude's `Area` (`enum Area { box(from: BlockPos, to:
-    /// BlockPos) }`): an enum named so whose every case's values are block places.
-    /// A struct of the same shape is the same type, so the shape says it [B6; areas].
+    /// Whether this is the prelude's `Area` (`enum Area { box(from, to),
+    /// sphere(centre, radius), column(base, radius, height) }`): an enum named so
+    /// whose every case's values are block places or whole numbers. A struct of the
+    /// same shape is the same type, so the shape says it [B6; areas; TIER-2 A6].
     pub fn is_area(self) -> bool {
         matches!(self, Ty::Payload(p) if p.name == "Area"
         && p.cases.iter().all(|(_, fs)| {
-            fs.iter()
-                .all(|(_, t)| matches!(t, Ty::Host(h) if h.repr == Repr::BlockPos))
+            fs.iter().all(|(_, t)| {
+                matches!(t, Ty::Int) || matches!(t, Ty::Host(h) if h.repr == Repr::BlockPos)
+            })
         }))
     }
 
