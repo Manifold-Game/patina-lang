@@ -444,6 +444,8 @@ fn host_computes(target: &str) -> bool {
             | "guest:vec.west"
             | "guest:hit.point"
             | "guest:hit.distance"
+            | "guest:vec.block"
+            | "guest:pos.centre"
     )
 }
 

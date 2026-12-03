@@ -194,6 +194,10 @@ pub enum Pure {
     AreaCells,
     /// The smallest box that holds an area, its smaller corner first [B6; areas].
     AreaBounds,
+    /// The block a place is in: each number rounded down [TIER-2 A1].
+    VecBlock,
+    /// The place at a block's centre [TIER-2 A1].
+    PosCentre,
 }
 
 /// The most cells an area's `cells` lists: as many as a fill takes [B6; areas].
@@ -225,6 +229,8 @@ impl Pure {
             "guest:shape.contains" => Pure::AreaContains,
             "guest:shape.cells" => Pure::AreaCells,
             "guest:shape.bounds" => Pure::AreaBounds,
+            "guest:vec.block" => Pure::VecBlock,
+            "guest:pos.centre" => Pure::PosCentre,
             _ => return None,
         })
     }
@@ -6394,6 +6400,27 @@ impl Lw<'_> {
                 out
             }
             Pure::AreaCells => self.area_cells(&r, e.range),
+            // Rounded down, then held as a whole number (saturating: a place past
+            // the world's reach is no block anyone reads).
+            Pure::VecBlock => (0..3)
+                .map(|k| {
+                    let down =
+                        self.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, r[k].clone()));
+                    self.set(ValTy::I64, Expr::Un(UnOp::F64ToI64, ValTy::F64, down))
+                })
+                .collect(),
+            Pure::PosCentre => (0..3)
+                .map(|k| {
+                    let at = self.set(
+                        ValTy::F64,
+                        Expr::Un(UnOp::I64ToF64, ValTy::I64, r[k].clone()),
+                    );
+                    self.set(
+                        ValTy::F64,
+                        Expr::Bin(BinOp::Add, ValTy::F64, at, Operand::F64(0.5f64.to_bits())),
+                    )
+                })
+                .collect(),
         }
     }
 

@@ -1369,3 +1369,19 @@ host let Hit.block: BlockPos? = "guest:hit.block"
 // realm this world (the save's own in this compiler) is in. A world in no realm, or a
 // realm with no components of its own, fails the run.
 host let Realm.carrier: Entity = "guest:realm.carrier"
+
+// ---- Places and blocks, and what an area holds [TIER-2 A1] -----------------------------
+// (Last, so every binding above keeps its place.)
+
+// The block a place is in: each of its numbers rounded down, `spot.block`.
+host let Vec3.block: BlockPos = "guest:vec.block"
+// The place at a block's centre, `cell.centre`.
+host let BlockPos.centre: Vec3 = "guest:pos.centre"
+// How many cells of an area hold a block of that type, through this tick's edits:
+// `world.count(@circuit:pad, in: area)`. An area is read whole or not at all: one of
+// more than 32,768 cells, or with a part not loaded, fails the run.
+host fn World.count(kind: Block, in: Area) -> int = "guest:world.count"
+// The cells of an area that hold a block of that type, at most `at_most` of them, in
+// the order `area.cells` lists them, through this tick's edits:
+// `world.find(@circuit:pad, in: area, at_most: 64)`. Read as `count` reads.
+host fn World.find(kind: Block, in: Area, at_most: int) -> [BlockPos] = "guest:world.find"

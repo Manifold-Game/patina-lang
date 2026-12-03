@@ -911,6 +911,18 @@ pub const IS_EMPTY: &str = "patina.world.is_empty";
 /// `(x, y, z, key, len) -> (found, value)`: the cell's value when it holds a
 /// block of the type `key` [B6; blocks-1].
 pub const BLOCK_AS: &str = "patina.world.block_as";
+/// `(key, len, area…) -> i64`: how many of an area's cells hold a block of the
+/// type `key`, through this tick's drafts [TIER-2 A1].
+pub const AREA_COUNT: &str = "patina.world.count";
+/// `(key, len, area…, at_most) -> (rows, n)`: those cells, at most `at_most`, as
+/// a list of places in the run's memory [TIER-2 A1].
+pub const AREA_FIND: &str = "patina.world.find";
+
+/// How an area's read refuses a cell, after "the area was not read".
+const AREA_WORDS: [(&str, &str); 2] = [
+    ("unloaded", "part of it is not loaded"),
+    ("unknown-space", "its world is not open"),
+];
 
 /// The function that reads property `name` of a block read as type `key`:
 /// `(value) -> value`, a whole number an `i64`, a bool an `i32` [B6; blocks-1].
@@ -1157,6 +1169,254 @@ impl Glue<'_> {
         let id = b.load(MemTy::I32, l(ip), id_po + some_po);
         let same = b.bin32(BinOp::Eq, l(ty), l(id));
         b.ret(vec![l(same), l(value)]);
+        Ok(b.finish())
+    }
+
+    /// [`AREA_COUNT`] and, with `find`, [`AREA_FIND`]: an area's cells, from its
+    /// smaller corner along `x`, then `z`, then up `y` (as `area.cells` lists them),
+    /// each read with `world-edit.block-at` through this tick's drafts, its type
+    /// (`block-values.type-of`) asked only when the value differs from the cell
+    /// before. An area of more than [`patina_ir::lower::AREA_CELLS`] cells, a cell
+    /// not read (not loaded, no open world) and a type the game lacks fail the run:
+    /// an area is read whole or not at all [TIER-2 A1].
+    pub fn area_scan_fn(&self, m: &mut Module, find: bool) -> Result<Function, String> {
+        let area = self.area.clone();
+        if area.len() < 7 {
+            return Err("`Area` is not a box of two corners".into());
+        }
+        let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+        let (asset_id, id_sig) = self.import(m, &entity_if, "asset-id")?;
+        let id_ret = self.types.result_of(&entity_if, "asset-id")?;
+        let (id_po, id_ok, _) = self.types.result_payload(&id_ret)?;
+        let (some_po, _) = self
+            .types
+            .option_payload(&id_ok.ok_or("`entity.asset-id` gives nothing")?)?;
+        let edit = self.edit_if();
+        let (block_at, at_sig) = self.import(m, &edit, "block-at")?;
+        let at_ret = self.types.result_of(&edit, "block-at")?;
+        let (at_po, _, _) = self.types.result_payload(&at_ret)?;
+        let values = self.values_if();
+        let (type_of, ty_sig) = self.import(m, &values, "type-of")?;
+        let ty_ret = self.types.result_of(&values, "type-of")?;
+        let (ty_po, _, _) = self.types.result_payload(&ty_ret)?;
+        let name = if find { "find" } else { "count" };
+        let (reg, reg_len) = Self::text(m, BLOCK_REGISTRY);
+        let (lacks, lacks_len) = Self::text(
+            m,
+            &format!("the game has no block of the type `{name}` names"),
+        );
+        let (shape, shape_len) = Self::text(m, "this engine reads only boxes");
+        let (big, big_len) = Self::text(
+            m,
+            &format!(
+                "an area is read {} cells at most, and this one holds more",
+                patina_ir::lower::AREA_CELLS
+            ),
+        );
+        let mut params = vec![ValTy::I32, ValTy::I32];
+        params.extend(area.iter().copied());
+        if find {
+            params.push(ValTy::I64);
+        }
+        let results = if find {
+            vec![ValTy::I32, ValTy::I32]
+        } else {
+            vec![ValTy::I64]
+        };
+        let mut b = FnBuilder::new(if find { AREA_FIND } else { AREA_COUNT }, params, results);
+        let (key, key_len, case) = (b.param(0), b.param(1), b.param(2));
+        // Only boxes so far: a shape of another case is the engine's to read.
+        let other = b.bin32(BinOp::Ne, l(case), i32c(0));
+        b.if_(l(other), |b| {
+            b.call_fn(FAIL_HERE, vec![shape.clone(), shape_len.clone()], &[]);
+        });
+        // Each axis' smaller end and its width; a span past the cap is refused
+        // before the product, which then can't wrap.
+        let mut lo = Vec::new();
+        let mut width = Vec::new();
+        let too_big = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        for k in 0..3 {
+            let (f, t) = (b.param(3 + k), b.param(6 + k));
+            let le = b.bin64(BinOp::LeS, l(f), l(t));
+            let (a, z) = (b.local(ValTy::I64), b.local(ValTy::I64));
+            b.if_else(
+                l(le),
+                |b| {
+                    b.assign(a, Expr::Op(l(f)));
+                    b.assign(z, Expr::Op(l(t)));
+                },
+                |b| {
+                    b.assign(a, Expr::Op(l(t)));
+                    b.assign(z, Expr::Op(l(f)));
+                },
+            );
+            let span = b.bin64(BinOp::Sub, l(z), l(a));
+            let over = b.bin64(BinOp::GeU, l(span), i64c(patina_ir::lower::AREA_CELLS));
+            b.assign(
+                too_big,
+                Expr::Bin(BinOp::Or, ValTy::I32, l(too_big), l(over)),
+            );
+            lo.push(a);
+            width.push(b.bin64(BinOp::Add, l(span), i64c(1)));
+        }
+        let xz = b.bin64(BinOp::Mul, l(width[0]), l(width[2]));
+        let n = b.bin64(BinOp::Mul, l(xz), l(width[1]));
+        let over = b.bin64(BinOp::LtU, i64c(patina_ir::lower::AREA_CELLS), l(n));
+        b.assign(
+            too_big,
+            Expr::Bin(BinOp::Or, ValTy::I32, l(too_big), l(over)),
+        );
+        b.if_(l(too_big), |b| {
+            b.call_fn(FAIL_HERE, vec![big.clone(), big_len.clone()], &[]);
+        });
+        // The kind's type, once.
+        let ip = Self::alloc(&mut b, self.types.size(&id_ret).max(16), 8);
+        let args = vec![reg, reg_len, l(key), l(key_len), l(ip)];
+        self.checked_read(&id_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: asset_id,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(
+            &mut b,
+            m,
+            &id_ret,
+            ip,
+            &format!("the type `{name}` names was not looked up"),
+        )?;
+        let some = b.load(MemTy::U8, l(ip), id_po);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(none), |b| {
+            b.call_fn(FAIL_HERE, vec![lacks.clone(), lacks_len.clone()], &[]);
+        });
+        let want = b.load(MemTy::I32, l(ip), id_po + some_po);
+        // A find's list, room for as many as it may give.
+        let (rows, cap) = (b.local(ValTy::I32), b.local(ValTy::I64));
+        if find {
+            let at_most = b.param(9);
+            let neg = b.bin64(BinOp::LtS, l(at_most), i64c(0));
+            b.assign(cap, Expr::Op(l(at_most)));
+            b.if_(l(neg), |b| b.assign(cap, Expr::Op(i64c(0))));
+            let less = b.bin64(BinOp::LtS, l(n), l(cap));
+            b.if_(l(less), |b| b.assign(cap, Expr::Op(l(n))));
+            let cap32 = b.un(UnOp::Wrap, ValTy::I64, l(cap));
+            let bytes = b.bin32(BinOp::Mul, l(cap32), i32c(24));
+            let at = b.call_fn(
+                patina_ir::runtime::ALLOC,
+                vec![l(bytes), i32c(8)],
+                &[ValTy::I32],
+            )[0];
+            b.assign(rows, Expr::Op(l(at)));
+        }
+        let (hi, lo_space) = self.run_space(m, &mut b);
+        let rp = Self::alloc(&mut b, self.types.size(&at_ret).max(16), 8);
+        let tp = Self::alloc(&mut b, self.types.size(&ty_ret).max(16), 8);
+        let (i, found) = (
+            b.set(ValTy::I64, Expr::Op(i64c(0))),
+            b.set(ValTy::I64, Expr::Op(i64c(0))),
+        );
+        // The value read last and whether its type matched; none read yet.
+        let (seen, last, hit) = (
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+        );
+        let mut said: Result<(), String> = Ok(());
+        b.loop_(|b| {
+            let done = b.bin64(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            if find {
+                let full = b.bin64(BinOp::GeS, l(found), l(cap));
+                b.emit(Inst::BrIf(l(full), 1));
+            }
+            let along = |b: &mut FnBuilder, v: Local, w: Local, lo: Local| {
+                let off = b.bin64(BinOp::RemU, l(v), l(w));
+                b.bin64(BinOp::Add, l(lo), l(off))
+            };
+            let x = along(b, i, width[0], lo[0]);
+            let rest = b.bin64(BinOp::DivU, l(i), l(width[0]));
+            let z = along(b, rest, width[2], lo[2]);
+            let up = b.bin64(BinOp::DivU, l(i), l(xz));
+            let y = b.bin64(BinOp::Add, l(lo[1]), l(up));
+            let mut args = vec![l(hi), l(lo_space)];
+            for v in [x, y, z] {
+                args.push(l(b.un(UnOp::Wrap, ValTy::I64, l(v))));
+            }
+            args.push(l(rp));
+            if let Err(e) = self.checked_read(&at_sig, &args, b) {
+                said = Err(e);
+                return;
+            }
+            b.emit(Inst::Call {
+                callee: block_at.clone(),
+                args,
+                results: vec![],
+            });
+            if let Err(e) =
+                self.refuse_saying(b, m, &at_ret, rp, "the area was not read", &[], &AREA_WORDS)
+            {
+                said = Err(e);
+                return;
+            }
+            let value = b.load(MemTy::I32, l(rp), at_po);
+            let same = b.bin32(BinOp::Eq, l(value), l(last));
+            let known = b.bin32(BinOp::And, l(same), l(seen));
+            let fresh = b.un(UnOp::Eqz, ValTy::I32, l(known));
+            let mut inner: Result<(), String> = Ok(());
+            b.if_(l(fresh), |b| {
+                let args = vec![l(value), l(tp)];
+                if let Err(e) = self.checked_read(&ty_sig, &args, b) {
+                    inner = Err(e);
+                    return;
+                }
+                b.emit(Inst::Call {
+                    callee: type_of.clone(),
+                    args,
+                    results: vec![],
+                });
+                if let Err(e) = self.refuse_saying(
+                    b,
+                    m,
+                    &ty_ret,
+                    tp,
+                    "the area was not read",
+                    &[],
+                    &[("unknown-value", "a cell holds no block the game knows")],
+                ) {
+                    inner = Err(e);
+                    return;
+                }
+                let ty = b.load(MemTy::I32, l(tp), ty_po);
+                b.assign(hit, Expr::Bin(BinOp::Eq, ValTy::I32, l(ty), l(want)));
+                b.assign(last, Expr::Op(l(value)));
+                b.assign(seen, Expr::Op(i32c(1)));
+            });
+            if let Err(e) = inner {
+                said = Err(e);
+                return;
+            }
+            b.if_(l(hit), |b| {
+                if find {
+                    let k = b.un(UnOp::Wrap, ValTy::I64, l(found));
+                    let off = b.bin32(BinOp::Mul, l(k), i32c(24));
+                    let row = b.bin32(BinOp::Add, l(rows), l(off));
+                    b.store(MemTy::I64, l(row), 0, l(x));
+                    b.store(MemTy::I64, l(row), 8, l(y));
+                    b.store(MemTy::I64, l(row), 16, l(z));
+                }
+                b.assign(found, Expr::Bin(BinOp::Add, ValTy::I64, l(found), i64c(1)));
+            });
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I64, l(i), i64c(1)));
+            b.emit(Inst::Br(0));
+        });
+        said?;
+        if find {
+            let n32 = b.un(UnOp::Wrap, ValTy::I64, l(found));
+            b.ret(vec![l(rows), l(n32)]);
+        } else {
+            b.ret(vec![l(found)]);
+        }
         Ok(b.finish())
     }
 

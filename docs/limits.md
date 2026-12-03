@@ -1701,6 +1701,14 @@ listing a larger area fails the run. Any code makes a `BlockPos` from its number
   the blocks that offer the trait as well as entities, nearest first, in any region
   a search may take (up to 256 m). A block of a type no loaded mod offers the trait
   on is not found. A search everywhere finds entities only.
+- **What an area holds** (`world.count(@kind, in: area)`, `world.find(@kind, in: area,
+  at_most: n)`) is read cell by cell through this tick's edits, as `world.block_at`
+  reads, so a run counts its own edits. An area is read whole or not at all: more
+  than 32,768 cells, a cell not loaded, or a type the game lacks fails the run. A
+  find gives the cells in the order `area.cells` lists them, at most `at_most`. Server
+  code's: the engine reads blocks for a world's own runs. `place.block` is the cell a
+  place is in (each number rounded down, so feet standing on a floor at `y = 16` are
+  in the cell at 16), and `cell.centre` the place at a cell's middle [TIER-2 A1].
 - **`block.near`** looks from 1 to 16 blocks away; a cell not loaded is not near.
 - **`world.is_empty(p)`** is false for a place not loaded; `world.block_at(p)` is none.
 - **Under a large garden** (measured, `docs/slice-11-report.md` section 7): 99,200

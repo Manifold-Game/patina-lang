@@ -1596,6 +1596,12 @@ impl Backend {
                     .into(),
             );
         }
+        // An area's flat values, for the glue that reads one [TIER-2 A1].
+        glue.area = input
+            .prelude
+            .ty("Area")
+            .map(patina_ir::lower::flat)
+            .unwrap_or_default();
         // Code that waits for a fill [B6; world-fill]: on an engine that fills.
         glue.fills = m
             .functions

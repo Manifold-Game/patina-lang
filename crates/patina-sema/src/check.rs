@@ -5949,6 +5949,16 @@ impl Cx<'_> {
             MemberOf::ListFn(kind) => self.list_fn(receiver, kind, n, call, range),
             MemberOf::WorldComponent(ci) => self.world_component(receiver, ci, range),
             MemberOf::Nearby => self.nearby(receiver, n, call.unwrap_or(&[]), range),
+            // `world.count(@kind, in: area)`: the host's, a type of block in an
+            // area; any other count is of things [TIER-2 A1].
+            MemberOf::WorldCount
+                if call.is_some_and(|args| {
+                    args.iter()
+                        .any(|a| a.label().is_some_and(|l| l.text == "in"))
+                }) && let Some(member) = self.host_member_of(receiver.ty, &n.text) =>
+            {
+                self.host_member(receiver, member, n, call, range, how)
+            }
             MemberOf::WorldCount => self.world_count(n, call, range),
             MemberOf::Unknown => {
                 self.args_alone(call);
@@ -8272,6 +8282,14 @@ impl Cx<'_> {
             }
             self.no_struct_member(receiver.ty, &s, n);
             return MemberOf::Unknown;
+        }
+        // The block a place is in: the host's, as `pos.centre` is [TIER-2 A1].
+        if self.is_vec(receiver.ty)
+            && !called
+            && n.text == "block"
+            && let Some(member) = self.host_member_of(receiver.ty, &n.text)
+        {
+            return MemberOf::Host(member);
         }
         // A place's coordinates, length and direction.
         if self.is_vec(receiver.ty) && !called {

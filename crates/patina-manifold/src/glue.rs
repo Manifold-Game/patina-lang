@@ -81,6 +81,8 @@ pub struct Glue<'a> {
     /// Code of the mod waits for a fill (`wait world.fill`): a woken `FillDone` is
     /// kept by its job [world-fill]. A mod with none has the code it always had.
     pub fills: bool,
+    /// The prelude's `Area`'s flat values: what an area's read takes [TIER-2 A1].
+    pub area: Vec<ValTy>,
     /// The mod's components its data lists for a realm's scope, by their snake
     /// names: they hear `player_joined` on the player's realm's carrier [O8].
     pub realm_listed: BTreeSet<String>,
@@ -388,6 +390,7 @@ impl<'a> Glue<'a> {
             call_waits: false,
             serves_waits: false,
             fills: false,
+            area: Vec::new(),
             realm_listed: BTreeSet::new(),
             pred_global: bundle_global,
             part_states: false,
@@ -1073,6 +1076,10 @@ impl<'a> Glue<'a> {
                 Lowering::BlockAt => {
                     used.fail = true;
                     self.block_at_fn(m)?
+                }
+                Lowering::AreaScan(find) => {
+                    used.fail = true;
+                    self.area_scan_fn(m, *find)?
                 }
                 Lowering::IsEmpty => {
                     used.fail = true;
@@ -1860,6 +1867,17 @@ impl<'a> Glue<'a> {
                         Lowering::BlockNear => {
                             needed.insert(binding);
                             out.push(call(crate::blocks::NEAR, args, results));
+                        }
+                        // The kind's key, the area's flat values, then (a find)
+                        // how many at most: `world` carries none [TIER-2 A1].
+                        Lowering::AreaScan(find) => {
+                            needed.insert(binding);
+                            let name = if *find {
+                                crate::blocks::AREA_FIND
+                            } else {
+                                crate::blocks::AREA_COUNT
+                            };
+                            out.push(call(name, args, results));
                         }
                         // The player's five values, then the stack's four.
                         Lowering::PlayerReceive => {

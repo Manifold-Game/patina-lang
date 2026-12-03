@@ -274,6 +274,9 @@ pub enum Lowering {
     BlockNear,
     /// The world's blocks, through this tick's edits [B6].
     BlockAt,
+    /// `world.count(kind, in:)` (`false`) and `world.find(kind, in:, at_most:)`
+    /// (`true`): an area's cells read through this tick's edits [TIER-2 A1].
+    AreaScan(bool),
     IsEmpty,
     SetBlock,
     /// Whether a place may be edited now, and a block broken [B6; blocks-1].
@@ -859,6 +862,8 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:timer.starts"
         | "guest:block.near"
         | "guest:world.block_at"
+        | "guest:world.count"
+        | "guest:world.find"
         | "guest:world.block_as"
         | "guest:world.is_empty" => true,
         "guest:world.can_edit" => read_mode("manifold:world/world-edit#may-edit"),
@@ -1377,6 +1382,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             },
             Some("guest:block.near") => Lowering::BlockNear,
             Some("guest:world.block_at") => Lowering::BlockAt,
+            Some("guest:world.count") => Lowering::AreaScan(false),
+            Some("guest:world.find") => Lowering::AreaScan(true),
             Some("guest:world.is_empty") => Lowering::IsEmpty,
             Some("guest:world.set_block") => Lowering::SetBlock,
             Some("guest:world.can_edit") => Lowering::CanEdit,

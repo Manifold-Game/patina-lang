@@ -1787,6 +1787,19 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   alternative: a test mod of its own, a second rig.
 - Not built: a hover or completion inside a block definition.
 
+- **Asking about an area** (TIER-2 A1): `world.count(@kind, in: area)` and
+  `world.find(@kind, in: area, at_most: n)` read an area's cells one by one through the
+  engine's `world-edit.block-at`, so they see this tick's edits as `world.block_at`
+  does, and ask a value's type only when it differs from the cell before. They don't
+  use the engine's region read (`block-read.read-region`): it reads the world as the
+  last tick left it, and a count that missed the run's own edits would disagree with
+  `block_at` in the same run. An area is read whole or not at all (more than 32,768
+  cells, a cell not loaded or a type the game lacks fails the run), as a fill is
+  checked; a count that left out what isn't loaded would be wrong without saying so.
+  `world.count` with an `in:` is the block count; without one it counts things, as
+  before. `place.block` rounds each number down and `cell.centre` adds half a block on
+  each axis [decided under the owner's delegation, 2026-12-02].
+
 ## Creatures
 
 - A creature's brain stays data: the engine's brain files declare senses, memories,
