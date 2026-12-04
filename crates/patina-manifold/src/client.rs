@@ -140,7 +140,8 @@ pub const CAMERA_FNS: [&str; 5] = [
 /// [tier 1].
 pub const CAMERA_SET_MODE: &str = "patina.client.camera.set_mode";
 /// `camera.move_to(place, yaw:, pitch:, fov:, over:)`: `camera.request-camera-pose`,
-/// `(x, y, z, yaw, pitch, fov given, fov, over, site, subject)` [tier 1].
+/// `(x, y, z, yaw given, yaw, pitch given, pitch, fov given, fov, over, site,
+/// subject)` [tier 1]; an angle not given is the camera's own, from [`CAMERA_FORWARD`].
 pub const CAMERA_MOVE_TO: &str = "patina.client.camera.move_to";
 /// `camera.set_fly_speed(speed)`: `camera.set-spectator-speed`, `(speed, site,
 /// subject)` [tier 1].
@@ -3368,6 +3369,90 @@ pub(crate) fn report_refused_fn() -> Function {
 }
 
 /// Hold `v` to `lo..=hi`.
+/// `atan2(y, x)` in radians, worked out by the compiled code to the last bit of an
+/// `f64` or so: Cephes' `atan` over the smaller of the two over the larger (above 0.66
+/// reduced by `pi/4`), then put in its quarter. 0 when both are 0. Client code only:
+/// a camera's angles, nothing in the tick [tier 1; compiler-fixes].
+pub(crate) fn atan2_f64(b: &mut FnBuilder, y: Operand, x: Operand) -> patina_ir::Local {
+    const P: [f64; 5] = [
+        -0.875_060_860_003_190_4,
+        -16.157_537_187_333_652,
+        -75.008_557_923_147_05,
+        -122.886_668_449_013_61,
+        -64.850_219_049_420_25,
+    ];
+    const Q: [f64; 5] = [
+        24.858_464_901_423_062,
+        165.027_009_831_698_85,
+        432.881_060_491_290_27,
+        485.390_399_635_913_7,
+        194.550_657_148_261_4,
+    ];
+    let f = |v: f64| Operand::F64(v.to_bits());
+    let bin = |b: &mut FnBuilder, op: BinOp, a: Operand, c: Operand| {
+        b.set(ValTy::F64, Expr::Bin(op, ValTy::F64, a, c))
+    };
+    let cmp = |b: &mut FnBuilder, op: BinOp, a: Operand, c: Operand| {
+        b.set(ValTy::I32, Expr::Bin(op, ValTy::F64, a, c))
+    };
+    let ax = b.un(UnOp::FAbs, ValTy::F64, x.clone());
+    let ay = b.un(UnOp::FAbs, ValTy::F64, y.clone());
+    let steep = cmp(b, BinOp::GtS, l(ay), l(ax));
+    let hi = b.set(ValTy::F64, Expr::Op(l(ax)));
+    let lo = b.set(ValTy::F64, Expr::Op(l(ay)));
+    b.if_(l(steep), |b| {
+        b.assign(hi, Expr::Op(l(ay)));
+        b.assign(lo, Expr::Op(l(ax)));
+    });
+    let r = b.set(ValTy::F64, Expr::Op(f(0.0)));
+    let some = cmp(b, BinOp::GtS, l(hi), f(0.0));
+    b.if_(l(some), |b| {
+        let a = bin(b, BinOp::DivS, l(lo), l(hi));
+        let base = b.set(ValTy::F64, Expr::Op(f(0.0)));
+        let big = cmp(b, BinOp::GtS, l(a), f(0.66));
+        b.if_(l(big), |b| {
+            b.assign(base, Expr::Op(f(std::f64::consts::FRAC_PI_4)));
+            let num = bin(b, BinOp::Sub, l(a), f(1.0));
+            let den = bin(b, BinOp::Add, l(a), f(1.0));
+            b.assign(a, Expr::Bin(BinOp::DivS, ValTy::F64, l(num), l(den)));
+        });
+        let z = bin(b, BinOp::Mul, l(a), l(a));
+        let p = b.set(ValTy::F64, Expr::Op(f(P[0])));
+        for c in &P[1..] {
+            let t = bin(b, BinOp::Mul, l(p), l(z));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::F64, l(t), f(*c)));
+        }
+        let q = bin(b, BinOp::Add, l(z), f(Q[0]));
+        for c in &Q[1..] {
+            let t = bin(b, BinOp::Mul, l(q), l(z));
+            b.assign(q, Expr::Bin(BinOp::Add, ValTy::F64, l(t), f(*c)));
+        }
+        let zp = bin(b, BinOp::Mul, l(z), l(p));
+        let ratio = bin(b, BinOp::DivS, l(zp), l(q));
+        let ar = bin(b, BinOp::Mul, l(a), l(ratio));
+        let s = bin(b, BinOp::Add, l(ar), l(a));
+        b.assign(r, Expr::Bin(BinOp::Add, ValTy::F64, l(base), l(s)));
+    });
+    b.if_(l(steep), |b| {
+        b.assign(
+            r,
+            Expr::Bin(BinOp::Sub, ValTy::F64, f(std::f64::consts::FRAC_PI_2), l(r)),
+        )
+    });
+    let left = cmp(b, BinOp::LtS, x, f(0.0));
+    b.if_(l(left), |b| {
+        b.assign(
+            r,
+            Expr::Bin(BinOp::Sub, ValTy::F64, f(std::f64::consts::PI), l(r)),
+        )
+    });
+    let down = cmp(b, BinOp::LtS, y, f(0.0));
+    b.if_(l(down), |b| {
+        b.assign(r, Expr::Bin(BinOp::Sub, ValTy::F64, f(0.0), l(r)))
+    });
+    r
+}
+
 pub(crate) fn held_f64(b: &mut FnBuilder, v: Operand, lo: f64, hi: f64) -> patina_ir::Local {
     let x = b.set(ValTy::F64, Expr::Op(v));
     let low = b.set(
@@ -3814,11 +3899,13 @@ impl Glue<'_> {
     /// - [`CAMERA_SET_MODE`]`(mode, site, subject)`: `camera.request-camera-mode` of the
     ///   `CameraMode`'s case by its name; a third-person case, which the engine can't be
     ///   asked for, is reported as a refusal of ours.
-    /// - [`CAMERA_MOVE_TO`]`(x, y, z, yaw, pitch, fov?, over, site, subject)`:
+    /// - [`CAMERA_MOVE_TO`]`(x, y, z, yaw?, pitch?, fov?, over, site, subject)`:
     ///   `request-camera-pose` with the angles in radians as the engine takes them (yaw
     ///   0 looks along -Z, north, and positive turns left; positive pitch looks up), the
     ///   field of view held to 10..150 degrees, and the blend's seconds held to 0..10
-    ///   as milliseconds.
+    ///   as milliseconds. An angle not given is the camera's own, worked out from the
+    ///   frame's [`CAMERA_FORWARD`] ([`atan2_f64`]); with no camera the run ends there,
+    ///   as a read of `camera` does.
     /// - [`CAMERA_FLY_SPEED`]`(speed, site, subject)`: `set-spectator-speed`, the speed
     ///   in metres (blocks) a second held to at most 1,000; one not above 0 is the
     ///   engine's to refuse.
@@ -3911,25 +3998,65 @@ impl Glue<'_> {
                         "the engine's camera pose is {flat:?}, which this compiler does not place"
                     ));
                 }
-                let mut params = vec![ValTy::F64; 5];
-                params.extend([ValTy::I32, ValTy::F64, ValTy::F64, ValTy::I32, ValTy::I64]);
+                let mut params = vec![ValTy::F64; 3];
+                params.extend([
+                    ValTy::I32,
+                    ValTy::F64,
+                    ValTy::I32,
+                    ValTy::F64,
+                    ValTy::I32,
+                    ValTy::F64,
+                    ValTy::F64,
+                    ValTy::I32,
+                    ValTy::I64,
+                ]);
                 let mut b = FnBuilder::new(name, params, vec![]);
-                let p: Vec<patina_ir::Local> = (0..10).map(|k| b.param(k)).collect();
-                let yaw = f32_of(&mut b, l(p[3]));
-                let pitch = f32_of(&mut b, l(p[4]));
+                let p: Vec<patina_ir::Local> = (0..12).map(|k| b.param(k)).collect();
+                // An angle not given keeps the camera's own: worked out from where it
+                // looks (yaw 0 along -Z, turning left: forward is (-sin yaw, _, -cos yaw)
+                // on the level).
+                let yaw = b.set(ValTy::F64, Expr::Op(l(p[4])));
+                let pitch = b.set(ValTy::F64, Expr::Op(l(p[6])));
+                let both = b.bin32(BinOp::And, l(p[3]), l(p[5]));
+                let missing = b.un(UnOp::Eqz, ValTy::I32, l(both));
+                let st = self.client_state(m);
+                b.if_(l(missing), |b| {
+                    let f = b.call_fn(CAMERA_FORWARD, vec![], &[ValTy::F64; 3]);
+                    b.if_(Operand::Global(st.faulted), |b| b.ret(vec![]));
+                    let (fx, fy, fz) = (f[0], f[1], f[2]);
+                    let no_yaw = b.un(UnOp::Eqz, ValTy::I32, l(p[3]));
+                    b.if_(l(no_yaw), |b| {
+                        let west = b.un(UnOp::FNeg, ValTy::F64, l(fx));
+                        let north = b.un(UnOp::FNeg, ValTy::F64, l(fz));
+                        let a = atan2_f64(b, l(west), l(north));
+                        b.assign(yaw, Expr::Op(l(a)));
+                    });
+                    let no_pitch = b.un(UnOp::Eqz, ValTy::I32, l(p[5]));
+                    b.if_(l(no_pitch), |b| {
+                        let xx = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(fx), l(fx)));
+                        let zz = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(fz), l(fz)));
+                        let sum =
+                            b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(xx), l(zz)));
+                        let level = b.un(UnOp::FSqrt, ValTy::F64, l(sum));
+                        let a = atan2_f64(b, l(fy), l(level));
+                        b.assign(pitch, Expr::Op(l(a)));
+                    });
+                });
+                let yaw = f32_of(&mut b, l(yaw));
+                let pitch = f32_of(&mut b, l(pitch));
                 let (lo, hi) = FOV_DEGREES;
                 // None keeps the player's: the engine reads no value then, and 0 is
                 // passed.
                 let fov = b.set(ValTy::F64, Expr::Op(Operand::F64(0)));
-                let given = held_f64(&mut b, l(p[6]), lo.to_radians(), hi.to_radians());
-                b.if_(l(p[5]), |b| b.assign(fov, Expr::Op(l(given))));
+                let given = held_f64(&mut b, l(p[8]), lo.to_radians(), hi.to_radians());
+                b.if_(l(p[7]), |b| b.assign(fov, Expr::Op(l(given))));
                 let fov = f32_of(&mut b, l(fov));
                 let ms = b.set(
                     ValTy::F64,
                     Expr::Bin(
                         BinOp::Mul,
                         ValTy::F64,
-                        l(p[7]),
+                        l(p[9]),
                         Operand::F64(1000f64.to_bits()),
                     ),
                 );
@@ -3943,7 +4070,7 @@ impl Glue<'_> {
                     l(p[2]),
                     l(yaw),
                     l(pitch),
-                    l(p[5]),
+                    l(p[7]),
                     l(fov),
                     l(ms),
                     l(rp),
@@ -3961,7 +4088,7 @@ impl Glue<'_> {
                     rp,
                     ("the camera wasn't moved: ", None, ""),
                     &Self::CAMERA_WORDS,
-                    (l(p[8]), l(p[9])),
+                    (l(p[10]), l(p[11])),
                 )?;
                 b.ret(vec![]);
                 Ok(b.finish())
