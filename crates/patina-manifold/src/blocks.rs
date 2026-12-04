@@ -2260,14 +2260,14 @@ impl Glue<'_> {
         let (ctx, started) = if needs.is_empty() {
             (ctx, Vec::new())
         } else {
-            self.held_read(m, b, needs, component, frames, ctx)?
+            self.held_read(m, b, needs, component, frames, ctx, was.is_some())?
         };
         let subject = cell_subject(b, cell);
         let mut args = vec![ctx, i64c(0), l(subject)];
         args.extend(values);
         b.call_fn(function, args, &[]);
         // A broken block's cell holds what replaced it, and its records went with
-        // it: nothing is written back.
+        // it (its run read them as the engine kept them): nothing is written back.
         if was.is_none() {
             for (h, (fr, sp, sl)) in needs.iter().zip(started) {
                 if h.record {
@@ -2289,7 +2289,12 @@ impl Glue<'_> {
     /// cell's record (`world-edit.component-at`, through this tick's drafts), else
     /// the part's starting values. Gives the table and, for each, its frame and the
     /// bytes it started from [B3; blocks-1b].
-    #[allow(clippy::type_complexity)]
+    ///
+    /// In the `on broken` of the block that stood there (`broken`), the record is
+    /// the one the block held when it broke, which the engine keeps for that run
+    /// (`world-edit.broken-component-at`) [B3]. An engine that keeps none
+    /// (no `features.broken_records`) gives the cell's, as before.
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn held_read(
         &self,
         m: &mut Module,
@@ -2298,14 +2303,21 @@ impl Glue<'_> {
         component: usize,
         frames: &[crate::glue::Frame<'_>],
         ctx: Operand,
+        broken: bool,
     ) -> Result<(Operand, Vec<(Local, Local, Local)>), String> {
         let edit = self.edit_if();
-        let (at, sig) = self.import(m, &edit, "component-at")?;
-        let ret = self.types.result_of(&edit, "component-at")?;
+        let kept = broken && self.bundle.description.features.get("broken_records") == Some(&true);
+        let read = if kept {
+            "broken-component-at"
+        } else {
+            "component-at"
+        };
+        let (at, sig) = self.import(m, &edit, read)?;
+        let ret = self.types.result_of(&edit, read)?;
         let (po, ok, _) = self.types.result_payload(&ret)?;
         let (opt_po, _) = self
             .types
-            .option_payload(&ok.ok_or("`world-edit.component-at` gives nothing")?)?;
+            .option_payload(&ok.ok_or(format!("`world-edit.{read}` gives nothing"))?)?;
         let top = needs
             .iter()
             .map(|h| h.index)

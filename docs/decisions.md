@@ -1887,7 +1887,8 @@ owner, 2026-11-20, accepting the provisional call, with its alternative]:
 - **`needs` on a block** keeps the component on the block's cell, as the engine's block
   component its part's key names (`game:jar--public`): the record is read when the
   block's run starts and written when it ends, if it changed, as the mod. `on broken`
-  reads its starting values: the record went with the block. A needed component hears no
+  reads it as it was when the block broke, from the record the engine keeps for that run
+  (broken-record, 2026-12-04, below; before it, the starting values). A needed component hears no
   events, has no settings, raises no event, doesn't wait, names no `entity` (P0465), keeps
   vars of one audience and the engine's kinds, and its block offers no trait and doesn't
   wait (P0456). The alternatives: a record read and written at each use; the last values
@@ -2055,10 +2056,37 @@ How block-cells built E3's items held in a block component [built 2026-12-04, Pa
   `take-from-block`, `put-into-block`, the feature `block_cells`), and a build whose
   block keeps items or coins against an engine without `block_cells` fails in words
   [decided under the owner's delegation, 2026-12-04].
-- **Not built: a held map's entries in `on broken`.** The map's rows are the record's,
-  which went with the block, so the map reads empty there and its entries drop; its coins
-  vars are reached. Reaching them is the owner's call: the engine keeping the block's
-  record for its `on broken` too, or a call that lists what a broken block held.
+- **A held map's entries in `on broken`** were left unbuilt here: the map's rows are the
+  record's, which went with the block, so the map read empty there and its entries
+  dropped. broken-record (below) reaches them.
+
+How broken-record reached a held map's entries in `on broken` [built 2026-12-04, Patina
+`lang/broken-record` on the engine's `blocks/broken-record`]:
+- **The engine keeps a broken block's record until its `on broken` has run**, the same
+  way it keeps the coins, so the code reads and takes a held map's items there, and what
+  is left drops after the run. No new language surface: reading a held map in `on
+  broken` just works [the owner's decision, 2026-12-04].
+- **Every record removed with a block a `broken` handler hears is kept**, by its cell and
+  key, from the commit that removes it to the next block-event step after the one that
+  raised its `broken` event: exactly the walk that runs its `on broken`. A record removed
+  by an explicit `remove-component`, or with a block nobody hears break, is not kept; a
+  second break at the same cell before that step keeps the later one's. The kept records
+  are not saved: a restart between the break and its step raises no `broken` event
+  either. The alternatives: keeping only records of the mod whose block broke; keeping
+  them in the item save state with the broken cells [decided under the owner's
+  delegation, 2026-12-04].
+- **A run reads one with `world-edit.broken-component-at(space, pos, key)`**, beside
+  `component-at`, under the feature `broken_records`. The compiler reads a needed
+  component with it in the `on broken` of the block that stood there, and with
+  `component-at` everywhere else; against an engine without `broken_records` it reads
+  the cell's, as before. Additive contract, no protocol bump; the script port's
+  `component_at` takes a `broken` flag rather than a new field. The alternatives: a
+  `component-at` that falls back to a broken block's record (another run reading the
+  cell would see it too); refusing to build against an older engine [decided under the
+  owner's delegation, 2026-12-04].
+- **What `on broken` changes in the record is still not kept**: the block is gone, so
+  nothing is written back. Only what it takes from the block's item cells moves
+  [decided under the owner's delegation, 2026-12-04].
 
 How blocks-e6 built per-state looks, light and loot [built 2026-11-20 on the engine's E6,
 in bulk-12; each call below decided under the owner's delegation, with its alternative]:

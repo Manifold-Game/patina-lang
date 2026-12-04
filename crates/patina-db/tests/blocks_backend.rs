@@ -2381,6 +2381,16 @@ block Bloom {
             cx.u8(rp + 4, 0);
             Ok(vec![])
         });
+        // The record the broken block kept: none.
+        h.on(
+            "manifold:world/world-edit#broken-component-at",
+            |cx, args| {
+                let rp = args[7].i32() as u32;
+                cx.u8(rp, 0);
+                cx.u8(rp + 4, 0);
+                Ok(vec![])
+            },
+        );
         h.on("manifold:world/world-edit#set-component", |cx, args| {
             cx.u8(args[13].i32() as u32, 0);
             Ok(vec![])
@@ -2459,4 +2469,122 @@ block Bloom {
     assert_eq!([a[10], a[11]], [Val::I32(1), Val::I64(1)], "some(1)");
     assert_eq!(asked(&run, "burn").len(), 1);
     assert!(asked(&run, "set-component").is_empty());
+}
+
+/// B3, the owner's decision (2026-12-04): the `on broken` of a block reads what it
+/// needs as it was when the block broke, from the record the engine keeps for that
+/// run (`world-edit.broken-component-at`), not the cell's, which went with it. A
+/// var read there (`count`, 4) is the one the block kept.
+#[test]
+fn on_broken_reads_the_record_the_block_kept_when_it_broke() {
+    let linked = bloom_mod(
+        "pub amount Coins
+
+component Jar {
+    var count = 0
+    var coins: Coins = Coins.zero
+
+    pub fn fill(n: int) {
+        coins.merge(Coins.mint(n, reason: \"test\"))
+        count += 1
+    }
+
+    pub fn spend_count() {
+        let part = coins.split(count) ?? return
+        part.burn(reason: \"spent\")
+    }
+}
+
+block Bloom {
+    let grow_time = 8min
+    needs jar: Jar
+
+    on use(player: Player) {
+        jar.fill(block.stage)
+    }
+
+    on broken(by: Player?) {
+        jar.spend_count()
+    }
+}
+",
+    );
+    let mut h = bloom_host_with_player();
+    h.on("manifold:world/world-edit#block-at", |cx, args| {
+        let rp = args[5].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 1000);
+        Ok(vec![])
+    });
+    h.on("manifold:world/world-edit#component-at", |cx, args| {
+        let rp = args[7].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 4, 0);
+        Ok(vec![])
+    });
+    // The record the block kept: `count` 4 (zigzag 8).
+    h.on(
+        "manifold:world/world-edit#broken-component-at",
+        |cx, args| {
+            let rp = args[7].i32() as u32;
+            let at = cx.alloc(&[8u8]);
+            cx.u8(rp, 0);
+            cx.u8(rp + 4, 1);
+            cx.u32(rp + 8, at);
+            cx.u32(rp + 12, 1);
+            Ok(vec![])
+        },
+    );
+    h.on("manifold:item/amounts#take-from-block", |cx, args| {
+        let rp = args[12].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 8, 42);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#burn", |cx, args| {
+        cx.u8(args[3].i32() as u32, 0);
+        Ok(vec![])
+    });
+    let broken = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1003),
+        varint(1),
+        varint(0),
+        vec![0],
+    ]
+    .concat();
+    let run = heard_on(&linked, h, broken);
+    let read = asked(&run, "broken-component-at");
+    assert_eq!(read.len(), 1, "{:?}", run.host.log);
+    let a = &read[0];
+    assert_eq!(
+        a[0..5],
+        [
+            Val::I64(0x1111),
+            Val::I64(0x2222),
+            Val::I32(5),
+            Val::I32(64),
+            Val::I32(-3)
+        ],
+        "the cell it stood at"
+    );
+    assert_eq!(String::from_utf8(bytes(&run, a[5], a[6])).unwrap(), "m:jar");
+    assert!(
+        asked(&run, "component-at").is_empty(),
+        "not the cell's record: {:?}",
+        run.host.log
+    );
+    let take = asked(&run, "take-from-block");
+    assert_eq!(take.len(), 1, "{:?}", run.host.log);
+    assert_eq!(take[0][9], Val::I32(1), "what the broken block held");
+    assert_eq!(
+        [take[0][10], take[0][11]],
+        [Val::I32(1), Val::I64(4)],
+        "the count it kept"
+    );
+    assert!(
+        asked(&run, "set-component").is_empty(),
+        "nothing written back"
+    );
 }
