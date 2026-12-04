@@ -817,7 +817,7 @@ impl Glue<'_> {
                     let next = b.call_fn(codec::VARINT_WRITE, vec![l(p), l(t)], &[ValTy::I32])[0];
                     b.assign(p, Expr::Op(l(next)));
                 });
-            }            }
+            }
             // `RemoveEffect { target, effect }`.
             Gameplay::RemoveEffect => {
                 varint(&mut b, i64c(i64::from(g.op)));
