@@ -502,6 +502,17 @@ pub enum Lowering {
         func: (String, String),
         tick_rate: (String, String),
     },
+    /// An item's own cooldown, read and started on the body it is active on
+    /// (`entity.item_cooldown_ready(key, item:)`, `start_item_cooldown`): the
+    /// host keeps its time on the item, which follows it to its next holder
+    /// [O6].
+    EntityItemCooldownReady {
+        func: (String, String),
+    },
+    EntityStartItemCooldown {
+        func: (String, String),
+        tick_rate: (String, String),
+    },
     /// The item's reaction cooldown on its holder (`item.cooldown_ready`,
     /// `item.start_cooldown`): the holder's, by a key for the item alone
     /// [items-1, R5].
@@ -1391,6 +1402,13 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             },
             Some("Reaction.start_cooldown_of") => Lowering::StartCooldown {
                 func: any_fn("Reaction", "start_cooldown_of")?,
+                tick_rate: split_function("manifold:world/world-time#tick-rate", &version)?,
+            },
+            Some("Reaction.item_cooldown_ready_of") => Lowering::EntityItemCooldownReady {
+                func: any_fn("Reaction", "item_cooldown_ready_of")?,
+            },
+            Some("Reaction.start_item_cooldown_of") => Lowering::EntityStartItemCooldown {
+                func: any_fn("Reaction", "start_item_cooldown_of")?,
                 tick_rate: split_function("manifold:world/world-time#tick-rate", &version)?,
             },
             Some("guest:motion") => Lowering::Model,

@@ -1067,6 +1067,18 @@ impl<'a> Glue<'a> {
                     }
                     continue;
                 }
+                Lowering::EntityItemCooldownReady { func } => {
+                    for f in self.item_cooldown_fns(m, Some(func), None)? {
+                        add(m, f);
+                    }
+                    continue;
+                }
+                Lowering::EntityStartItemCooldown { func, tick_rate } => {
+                    for f in self.item_cooldown_fns(m, None, Some((func, tick_rate)))? {
+                        add(m, f);
+                    }
+                    continue;
+                }
                 Lowering::StartMotion {
                     start,
                     released,
@@ -1795,6 +1807,14 @@ impl<'a> Glue<'a> {
                         Lowering::StartCooldown { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::predicted::START_COOLDOWN, args, results));
+                        }
+                        Lowering::EntityItemCooldownReady { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::predicted::ITEM_COOLDOWN_READY, args, results));
+                        }
+                        Lowering::EntityStartItemCooldown { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::predicted::START_ITEM_COOLDOWN, args, results));
                         }
                         Lowering::StartMotion { .. } => {
                             needed.insert(binding);

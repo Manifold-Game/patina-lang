@@ -556,6 +556,26 @@ fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
             },
         );
     }
+    // An item's own cooldown [O6]: on which body, by which key, for which item
+    // (`key@item`), and a start's ticks.
+    for call in ["item-cooldown-ready-of", "start-item-cooldown-of"] {
+        let seen = Rc::clone(&cooldowns);
+        h.on(
+            &format!("manifold:entity/predicted#{call}"),
+            move |cx, args| {
+                let mut said = format!("{}@{}", cx.text(args[2], args[3]), args[1].i64());
+                if call == "start-item-cooldown-of" {
+                    said.push_str(&format!(" for {}", args[4].i32()));
+                }
+                seen.borrow_mut()
+                    .push((call.to_string(), args[0].i64(), said));
+                Ok(match call {
+                    "item-cooldown-ready-of" => vec![Val::I32(1)],
+                    _ => vec![],
+                })
+            },
+        );
+    }
     let mut run = Run::new(&linked, h);
     let bytes = item_press(server, 4, 0);
     let input = 3u32 << 20;
@@ -703,6 +723,46 @@ fn an_items_cooldown_is_its_holders_keyed_by_the_item() {
                 ("start-cooldown-of".to_string(), 4, "zap#5".to_string()),
             ],
             "on the {} ",
+            if server {
+                "server"
+            } else {
+                "presser's machine"
+            }
+        );
+    }
+}
+
+/// O6 (the owner's decision, 2026-12-04): an item's own cooldown, read and started
+/// on the body the item is active on (`holder.item_cooldown_ready(key, item:
+/// item.id)`), by the item's id, on both machines alike: the engine keeps its time
+/// on the item and gives it to whichever body the item is active on.
+#[test]
+fn an_items_own_cooldown_is_read_and_started_on_its_body_by_its_id() {
+    const WAND: &str = "item Torch: Carried {
+    sync var charges = 3
+    predicted on press(@game:cast) {
+        if holder.item_cooldown_ready(\"zap\", item: item.id) {
+            holder.start_item_cooldown(\"zap\", item: item.id, for: 2s)
+        }
+    }
+}
+";
+    for server in [false, true] {
+        let Some((_, writes, cooldowns)) = press_torch_with(server, WAND) else {
+            return;
+        };
+        assert!(writes.borrow().is_empty(), "{:?}", writes.borrow());
+        assert_eq!(
+            *cooldowns.borrow(),
+            vec![
+                ("item-cooldown-ready-of".to_string(), 4, "zap@5".to_string()),
+                (
+                    "start-item-cooldown-of".to_string(),
+                    4,
+                    "zap@5 for 80".to_string()
+                ),
+            ],
+            "on the {}",
             if server {
                 "server"
             } else {

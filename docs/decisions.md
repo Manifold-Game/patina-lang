@@ -649,10 +649,9 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   keyword [the representation, `play_particles` and the var's place decided under the
   owner's delegation, 2026-11-21; the alternative, a `client var` in a server component,
   would put a machine's own value in the server's component].
-- **Built since (items-1):** item behaviour (O6), all but base `Cooldown`'s `per: .item`
-  (re-audit 2026-12-01); `item.id` (`ItemId`) since item-id (2026-12-04). The owner
-  decided `per: .item`'s time is the item's, following it to its next holder
-  (2026-12-04, in Items below); it waits on the engine. HUD values, Local actions
+- **Built since (items-1):** item behaviour (O6); `item.id` (`ItemId`) since item-id
+  and base `Cooldown`'s `per: .item`, the item's own time, since cooldown-per-item (both
+  2026-12-04, in Items below). HUD values, Local actions
   and `entity.input` are built (client-team, below), and `requests.send` runs end to end.
 
 How screens-text-1 built block screens, text for each reader and countdowns in text
@@ -3708,13 +3707,47 @@ except where marked]:
   item's: each item of a kind keeps its own, and the time follows the item to whoever
   holds it, so a used wand handed from A to B is still cooling down for B [the owner's
   decision, 2026-12-04 (O6), replacing base-lib-5's options and items-1 R5's reading of
-  `per: .item` as the user's time for that item]. Not built: the time has to be kept on
-  the item, not on a body (a `<group>#<id>` key on the holder is the per-user time the
-  owner did not choose), and the engine has no place on a stack for it, no clock that
-  the server and every holder's machine read alike for it (a reaction cooldown counts
-  in each player's own input ticks), and no call that reads or starts one on an item a
-  holder has. What item-id found the engine needs, for the owner to scope, is in
-  patina-1.0.md under base's `Cooldown`. Items' declaration form waits with it.
+  `per: .item` as the user's time for that item]. Three parts of it, each [the owner's
+  decision, 2026-12-04]:
+  - The time keeps running wherever the item is: in a chest, on the ground, in another
+    player's hands. The item keeps its ready-again tick in server ticks, and it runs
+    down regardless of where the item is.
+  - A merged stack keeps the longer remaining time, so a merge can't clear a cooldown;
+    a split gives both halves the same ready-again tick.
+  - An item opts in with `per: .item` on its Cooldown. A per-player cooldown, the
+    default, stays exactly as it was.
+
+  The presser's machine still predicts the press: while the item is active on a body,
+  the engine hands the stack's time to that body's reaction cooldowns. Built by
+  cooldown-per-item (engine `items/cooldown-per-item`, base-logic 0.4.0, Patina
+  `lang/cooldown-per-item`), each part below [decided under the owner's delegation,
+  2026-12-04]:
+  - The engine keeps the times in an item component of its own, `manifold:cooldowns`
+    (each key in full, `<mod>:<group>`, and its ready-again server tick; at most 32 keys
+    a stack). It is state: no part of the item's identity, its held stamp or its merge
+    key, so starting a cooldown changes no `item.id` and stacks that differ only in it
+    still merge. It is saved with the stack and never sent; the server alone reads it.
+    The alternative, an engine-wide table by the stack's lasting uid, a fungible stack
+    lacks.
+  - The holder's machine predicts from the holder's reaction cooldowns, under the key
+    `<mod>:<group>#<item.id>` (the form `item.cooldown_ready` already uses). A start
+    writes both: the body's at once (predicted) and the stack's on the server. When an
+    item becomes active on a body, the server gives that body the time the stack has
+    left, counted from the body's next input tick. The alternative, sending the stack's
+    tick to each machine, would need the server's clock on every machine.
+  - Base's `Cooldown` names the item: `ready_for(user, item: item.id)` and
+    `start_for(user, for: 2s, item: item.id)` (`item:` an `ItemId?`). A call with
+    `per: .item` that names no item counts as `.player`; `item:` with `.player` or
+    `.everyone` changes nothing. The engine calls are `Entity.item_cooldown_ready(key,
+    item:)` and `Entity.start_item_cooldown(key, item:, for:)` in the prelude.
+    base-logic's interface grew, so it is 0.4.0.
+  - Limits, kept (limits.md): stacks of one kind and data share one `item.id`, so they
+    share the body's key while held together, and a start is kept on the first of them;
+    stacks that differ in their times merge when one is moved onto the other (keeping
+    the longer), while a give, a quick move or a drop on the ground puts them side by
+    side (those merge only equal stacks); a crash rolls the time back to the last
+    save, as every stack's state; a holder who presses in the tick an item reaches them,
+    before the server's time arrives, is corrected once.
 - **An item's id.** Item code gets `item.id`, an `ItemId` it passes to other code [the
   owner's decision, 2026-12-04 (O6), choosing base-lib-5's first option over items
   needing a component and over keying `.item` by the main hand]. Built by item-id
