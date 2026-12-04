@@ -162,8 +162,9 @@ impl Glue<'_> {
 
     /// [`EXPERIENCE_CARRIER`] (`world` false) or [`SPACE_CARRIER`]: `scope-carrier` of
     /// the experience, or of the world given, and the carrier's lasting id. One the
-    /// engine names none of fails the run; or, `quiet` ([`OPEN_CARRIER`]), is (0, 0):
-    /// a world that isn't open reads `none` [O8; reach].
+    /// engine names none of fails the run; or, `quiet` ([`OPEN_CARRIER`], an
+    /// `Entity?`: whether there is one, then the carrier), is `none`: a world that
+    /// isn't open has no components [O8; reach].
     fn scope_carrier_fn(
         &self,
         m: &mut Module,
@@ -182,7 +183,11 @@ impl Glue<'_> {
             (true, false) => (SPACE_CARRIER, vec![ValTy::I64]),
             (false, _) => (EXPERIENCE_CARRIER, vec![]),
         };
-        let mut b = FnBuilder::new(name, params, vec![ValTy::I64, ValTy::I64]);
+        let results = match quiet {
+            true => vec![ValTy::I32, ValTy::I64, ValTy::I64],
+            false => vec![ValTy::I64, ValTy::I64],
+        };
+        let mut b = FnBuilder::new(name, params, results);
         let values = match world {
             true => {
                 let case = self.types.case(&scope, "world")?;
@@ -210,7 +215,7 @@ impl Glue<'_> {
         let d = m.data(why.as_bytes().to_vec());
         b.if_(l(none), |b| {
             if quiet {
-                b.ret(vec![i64c(0), i64c(0)]);
+                b.ret(vec![i32c(0), i64c(0), i64c(0)]);
             } else {
                 b.call_fn(
                     crate::glue_ext::FAIL_HERE,
@@ -221,7 +226,10 @@ impl Glue<'_> {
         });
         let handle = b.load(MemTy::I64, l(cr), po);
         let id = b.call_fn(crate::world::CARRIER_ID, vec![l(handle)], &[ValTy::I64])[0];
-        b.ret(vec![l(handle), l(id)]);
+        match quiet {
+            true => b.ret(vec![i32c(1), l(handle), l(id)]),
+            false => b.ret(vec![l(handle), l(id)]),
+        }
         Ok(b.finish())
     }
 
