@@ -1106,7 +1106,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   on what the screen was about: the entity or the team's entity (found by its lasting
   id), the world's carrier for a screen the mod knows is about the world, else the
   player's body (a screen about them, the realm or the experience: those two are
-  heard there too, PROVISIONAL). A handler runs whichever mod opened the screen.
+  heard there too, PROVISIONAL). A handler runs whichever mod opened the screen. A
+  block's screen is heard by the block (below).
 
 ## Client code (rung 14)
 
@@ -1659,9 +1660,12 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   - Its `with:` names a component the mod's blocks need, by the engine's key
     (`game:heat--public` for one of `sync` vars), and its `subject/…` bindings that
     component's synced vars (P0601, P0602, P0603). `sync(viewers)` stays P0406.
-  - The block's record of it must be there when it opens: an earlier run of the block
-    wrote the component (asked of the engine, screens-text-1 E2).
-  - The block doesn't hear its screen close (asked, E3).
+  - It opens on the record the run writes: the first `on use` of a block that wrote
+    nothing yet may fill its component and open the screen in the same run.
+  - The block hears its screen close: `on screen_closed(player: Player, screen: Screen)`
+    in the block, run on the block the screen was on, as its type is at the close. It
+    runs as the mod (`By::Nobody`), not the player, and needs an engine with
+    `block_screen_closed`.
 - **`world.can_edit(p)`** is `false` for any refusal, a place not loaded included;
   it says nothing of why. **`world.break_block`** gives nothing back: read
   `world.block_at` before it to know what was there.

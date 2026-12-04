@@ -2,4 +2,5 @@
 [
     "blocks/jar.ron",
     "blocks/kettle.ron",
+    "blocks/crock.ron",
 ]

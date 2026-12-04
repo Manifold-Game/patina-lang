@@ -247,7 +247,9 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   (`ui/screens.wit` `screen-subject.block`, `screens_port.rs:42`): the compiler's half.
   screens-text-1 `272d8e0` (batch M): from the block's own code, the document's
   `Block(with:)` checked against the mod's block components, its `sync` component shown;
-  the close doesn't reach the block yet (engine ask E3).
+  the close doesn't reach the block yet (engine ask E3). block-items (lang/block-items,
+  2026-12-04, engine `blocks/items-screens-fixes`): the screen opens in the run that first
+  writes the record (E2), and the block hears its close, `on screen_closed` (E3).
 - [x] A live countdown on a screen: a `Moment` var the screen shows as time left, redrawn
   from the client's clock (decided by screens-text-1; the engine's ask E4, then the
   screen check's half). In text, a `time` is a span for the reader (built).

@@ -662,9 +662,14 @@ alternative; the engine asks E1-E7 in the screens-text-1 engine asks]:
   makes the document differ from what the engine reads.
 - **A block's screen binds its `sync` component; `sync(viewers)` waits for blocks and
   entities together** (P0406). The alternative: `sync(viewers)` for blocks alone now.
-- **No `on screen_closed` on a block** until the engine addresses the close to it (E3).
-  The alternative: the glue routing the broadcast by cell, which needs the space the
-  record lacks.
+- **`on screen_closed` on a block is a block event**, built on the engine's E3 (a block
+  screen's close is queued to the cell, whole space, by the engine's block events) [decided
+  under the owner's delegation, 2026-12-04]: it runs on the cell's type at the close, not
+  the one that opened it (a cell changed since hears it as what it is now); it runs as
+  the mod (`By::Nobody`), since a close may be the server's or the player leaving, and
+  the player is a value; a build for an engine without `block_screen_closed` refuses it
+  naming the feature. The alternative: the glue routing the broadcast `ScreenClosed` by
+  cell, which needs the space the broadcast truncates.
 - **A `text` value is the engine's `LocalizedText`**, a key and its arguments, at run
   time. The alternative: a string translated where it leaves (a `tell`), which loses
   the words kept in a var, an event or a screen.
@@ -690,9 +695,9 @@ alternative; the engine asks E1-E7 in the screens-text-1 engine asks]:
 - **A countdown's data is a `Moment` var, and its look is the screen's** (a live one asked,
   E4); in text it is a span fixed when sent. The alternative: a `Countdown` type, which
   duplicates `Moment` and still needs the client to redraw.
-- Not built: a live countdown on a screen (E4); a block's screen opened in the run that
-  first writes its record (E2); a block's screen's close (E3); data text keyed; a time of
-  day for each reader.
+- Not built: a live countdown on a screen (E4); data text keyed; a time of day for each
+  reader. Built 2026-12-04 (lang/block-items, on the engine's E2 and E3): a block's screen
+  opened in the run that first writes its record; a block's screen's close.
 
 How client-team built input and HUD values [built 2026-11-21 on the engine's
 items-screens-1 E1 to E4; each call below decided within the rules while the owner was

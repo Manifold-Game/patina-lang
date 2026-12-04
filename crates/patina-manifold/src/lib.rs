@@ -2912,9 +2912,11 @@ impl Backend {
                 placed: None,
                 broken: None,
                 neighbour: None,
+                screen_closed: None,
             };
             // The kinds of block event the type is heard for (`BlockEventDecl`):
-            // 1 placed, 2 broken, 4 neighbour changed, 8 used.
+            // 1 placed, 2 broken, 4 neighbour changed, 8 used, 16 a screen about
+            // the cell closed.
             let mut kinds = 0u8;
             for (hi, h) in c.handlers.iter().enumerate() {
                 let label = labels
@@ -2974,6 +2976,17 @@ impl Backend {
                 } else if h.event == "neighbour_changed" {
                     r.neighbour = Some((h, label));
                     kinds |= 4;
+                } else if h.event == "screen_closed" {
+                    // Its screen's close, addressed to its cell [C5; screens-text-1 E3].
+                    if self.bundle.description.features.get("block_screen_closed") != Some(&true)
+                    {
+                        return Err(format!(
+                            "this engine doesn't tell a block its screen closed (`block_screen_closed`, screens-text-1 E3): `{}` isn't built against it",
+                            h.qualified
+                        ));
+                    }
+                    r.screen_closed = Some((h, label));
+                    kinds |= 16;
                 } else if h.event == "catch_up" {
                     r.catch_up = Some((h, label));
                     block_catch_ups.push(key.clone());
@@ -3004,6 +3017,16 @@ impl Backend {
                     system_fns.push(f.name.clone());
                 }
                 glue::add_once(&mut m, f);
+            }
+            // A block's screen's close finds its player again by their lasting id
+            // [C5; screens-text-1 E3].
+            if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN).is_none()
+                && m.functions
+                    .iter()
+                    .any(|f| calls(&f.body, patina_ir::lower::task_rt::PLAYER_AGAIN))
+            {
+                let f = glue.player_again_fn(&mut m)?;
+                m.functions.push(f);
             }
             systems.push(SystemDecl {
                 name: blocks::SYSTEM_BLOCKS.into(),

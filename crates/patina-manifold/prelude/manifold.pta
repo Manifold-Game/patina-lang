@@ -1495,3 +1495,11 @@ host fn World.protect(area: Area, unless: string, reason: text) = "guest:world.p
 // Stop protecting an area: the protection made for exactly this area. Nothing if
 // there is none.
 host fn World.unprotect(area: Area) = "guest:world.unprotect"
+
+// ---- A block's screen closing [C5; screens-text-1 E3, lang/block-items] ----------------
+// (Last, so every binding above keeps its place.)
+
+// A screen about one of the block's cells (one it opened `on: block`) closed for a
+// player, for any reason: heard by the type the cell holds then, with the block as it
+// is. Its edits act as the mod, as a component's `on screen_closed` does.
+host event Block.screen_closed(player: Player, screen: Screen) = "Block.screen_closed"
