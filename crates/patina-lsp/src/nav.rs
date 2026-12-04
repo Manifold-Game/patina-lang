@@ -338,6 +338,7 @@ fn is_decl(a: &Analysis, rel: &str, tok: &SyntaxToken) -> bool {
         .any(|e| named(e.name()) || e.cases().any(|c| named(c.name())))
         || sf.amounts().any(|x| named(x.name()))
         || sf.data_kinds().any(|x| named(x.name()))
+        || sf.type_aliases().any(|x| named(x.name()))
         || sf.structs().any(|x| x.fields().any(|f| named(f.name())))
         || sf.traits().any(|t| t.fns().any(|f| named(f.name())))
 }
@@ -1384,6 +1385,16 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             .then(|| member_doc(a, &c.file, c.name_range))
             .flatten();
         return Some((item_sig(c), doc));
+    }
+    // A type alias, as it is declared [F12].
+    if let Some(t) = a.prelude.alias(name) {
+        let doc = t
+            .origin
+            .is_none()
+            .then(|| member_doc(a, &t.file, t.name_range))
+            .flatten();
+        let public = if t.public { "pub " } else { "" };
+        return Some((format!("{public}type {} = {}", t.name, t.written), doc));
     }
     if let Some(s) = a.prelude.structs.iter().find(|s| s.name == name) {
         let fields: Vec<String> = s

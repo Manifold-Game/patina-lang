@@ -1878,6 +1878,8 @@ impl Cx<'_> {
         let mut items = Vec::new();
         match f.list().map(|l| (l, l.kind())) {
             Some((_, AK::Binary { lhs, op, rhs })) if op.text == ".." => {
+                // A range counts whole numbers [T4].
+                self.loop_filter(f, Ty::Int);
                 return self.for_range(name, lhs, rhs, f, range);
             }
             Some((_, AK::List(xs))) => {
@@ -1900,6 +1902,7 @@ impl Cx<'_> {
                 // A range other than `a..b` written here: `0 until n`, `3 down_to
                 // 1`, `0..100 step 10`, or one a local holds [T4].
                 if list.ty.range_of().is_some() {
+                    self.loop_filter(f, Ty::Int);
                     return self.for_over_range(name, list, f, range);
                 }
                 let Some(item) = list.ty.item() else {
@@ -1925,6 +1928,7 @@ impl Cx<'_> {
                         }));
                     }
                     // The body is checked all the same, with the name of no type.
+                    self.loop_filter(f, Ty::Error);
                     self.scopes.push(Vec::new());
                     self.declare(&name.text, Ty::Error, false, name.range, None);
                     if let Some(b) = f.body() {
@@ -1937,16 +1941,25 @@ impl Cx<'_> {
                 self.local_name(name);
                 let local = self.declare(&name.text, item, false, name.range, None);
                 // What a query for a component found has that component, however
-                // the list came here.
-                let carried = self.carried(&list);
+                // the list came here; and what the loop's filter says each item it
+                // runs for has [M8].
+                let mut carried = self.carried(&list);
+                let filter = self.loop_filter(f, item);
+                for c in &filter {
+                    if !carried.contains(c) {
+                        carried.push(c.clone());
+                    }
+                }
                 if !carried.is_empty() {
-                    self.withs.push((local, carried, name.range.end));
+                    let at = f.filter().map_or(name.range.end, |t| t.range().end);
+                    self.withs.push((local, carried, at));
                 }
                 // An entity or a thing gone while the loop waits drops out of the
                 // list it kept, which would move the items after it.
                 let drops = matches!(item, Ty::Entity | Ty::Thing(_));
                 self.list_loops.push((name.range, false, drops));
                 let body = self.loop_body(f.body());
+                let body = filtered(local, item, filter, body, name.range);
                 self.list_loops.pop();
                 self.scopes.pop();
                 if let Some(at) = self.waiting_loops.iter().position(|r| *r == name.range) {
@@ -1988,7 +2001,13 @@ impl Cx<'_> {
         self.scopes.push(Vec::new());
         self.local_name(name);
         let local = self.declare(&name.text, ty, false, name.range, None);
+        let filter = self.loop_filter(f, ty);
+        if !filter.is_empty() {
+            let at = f.filter().map_or(name.range.end, |t| t.range().end);
+            self.withs.push((local, filter.clone(), at));
+        }
         let body = self.loop_body(f.body());
+        let body = filtered(local, ty, filter, body, name.range);
         self.scopes.pop();
         Some(Stmt::For {
             local,
@@ -1996,6 +2015,73 @@ impl Cx<'_> {
             body,
             range,
         })
+    }
+
+    /// `for foe: Entity with Effects in entities` [M8]: the type after the loop's
+    /// name is its items' type, and the components it names are what an item must
+    /// carry for the loop to run for it (the mod's, a dependency's, or a part of the
+    /// engine's such as `Brain`; an alias spelled out). Those components; none
+    /// without a filter, or when it is wrong (reported, P0906).
+    fn loop_filter(&mut self, f: ast::ForStmt<'_>, item: Ty) -> Vec<String> {
+        let Some(t) = f.filter() else {
+            return Vec::new();
+        };
+        if let Some(declared) = self.type_ref(t)
+            && !declared.is_error()
+            && !item.is_error()
+            && declared != item
+        {
+            let (h, w) = (self.a(item), self.a(declared));
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0906",
+                    t.range(),
+                    format!("this loop's items are {h}, so its filter can't be {w}"),
+                )
+                .help("a loop's filter writes its items' type, then what an item must carry to be looped over: `for foe: Entity with Effects in …`")
+            }));
+            return Vec::new();
+        }
+        let with = self.cx.prelude.with_of(t);
+        if with.is_empty() || item.is_error() {
+            return Vec::new();
+        }
+        if !matches!(item, Ty::Entity | Ty::Player) {
+            let h = self.a(item);
+            let at = t.range();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0906",
+                    at,
+                    format!("only an entity carries components, and this loop's items are {h}"),
+                )
+                .help("take the `with` out")
+            }));
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (w, at) in with {
+            if self.component_named(&w).is_some() || crate::items::host_part(self.cx.prelude, &w) {
+                out.push(w);
+            } else if self.cx.prelude.with_from_alias(t, &w) {
+                // Said at the alias.
+            } else if self.with_trait(&w).is_some() {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0906",
+                        at,
+                        format!("`{w}` is a trait: a loop's filter names components"),
+                    )
+                    .help(format!(
+                        "ask each item for it in the loop: `if let it: Entity with {w} = foe`"
+                    ))
+                }));
+            } else {
+                let d = self.no_component(&w, at);
+                self.diags.push(d);
+            }
+        }
+        out
     }
 
     /// `for x in xs` whose body waits [lang-core-2]: the list worked out once into a
@@ -2623,8 +2709,8 @@ impl Cx<'_> {
                     )
                 }));
             }
-            if let Some(w) = t.with().first() {
-                let at = w.range;
+            if let Some((_, at)) = self.cx.prelude.with_of(t).first() {
+                let at = *at;
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0910",
@@ -2682,7 +2768,9 @@ impl Cx<'_> {
     ) -> (LocalId, Vec<String>, Vec<TraitBound>) {
         // `if let p: Player with CoinPurse = to`: a player or an entity that is
         // always there, narrowed by the components it must have [F2].
-        let narrows = i.let_type().is_some_and(|t| !t.with().is_empty());
+        let narrows = i
+            .let_type()
+            .is_some_and(|t| !self.cx.prelude.with_of(t).is_empty());
         let inner = match value.ty {
             Ty::Opt(t) => *t,
             Ty::Error => Ty::Error,
@@ -2724,20 +2812,28 @@ impl Cx<'_> {
                     )
                 }));
             }
-            for w in t.with() {
-                match self.component_named(&w.text) {
+            for (w, at) in self.cx.prelude.with_of(t) {
+                match self.component_named(&w) {
                     Some(_) => {
-                        with_names.push(w.text.clone());
-                        with.push(w.text.clone());
+                        with_names.push(w.clone());
+                        with.push(w);
+                    }
+                    // A part of the engine's an entity may have (`Brain`): tested as
+                    // a component is, and reached as one [F12].
+                    None if crate::items::host_part(self.cx.prelude, &w) => {
+                        with_names.push(w.clone());
+                        with.push(w);
                     }
                     // A `pub` trait (the mod's or a dependency's): the thing on the
                     // entity that offers it, asked as `x.Freezable?` is [X3;
                     // trait-remainders].
-                    None if self.with_trait(&w.text).is_some() => {
-                        traits.push(w.text.clone());
+                    None if self.with_trait(&w).is_some() => {
+                        traits.push(w);
                     }
+                    // An alias's wrong component is said at the alias.
+                    None if self.cx.prelude.with_from_alias(t, &w) => {}
                     None => {
-                        let d = self.no_component(&w.text, w.range);
+                        let d = self.no_component(&w, at);
                         self.diags.push(d);
                     }
                 }
@@ -4674,16 +4770,21 @@ impl Cx<'_> {
             {
                 self.name_arm(w, guarded, arms)
             }
-            // A type alone, or a name and its type: what the value is [F2].
+            // A type alone, or a name and its type: what the value is [F2]. An
+            // alias is the type it names [F12].
             ast::PatternKind::Word(w) if w.kind == SyntaxKind::Ident => {
-                self.type_arm(pattern.range(), None, &w.text, &[], guarded, arms, taken)
+                let (written, with) = match self.cx.prelude.alias(&w.text) {
+                    Some(a) => (a.base.clone(), a.with.clone()),
+                    None => (w.text.clone(), Vec::new()),
+                };
+                self.type_arm(pattern.range(), None, &written, &with, guarded, arms, taken)
             }
             ast::PatternKind::Type(t) => {
-                let (written, with) = Self::type_written(t);
+                let (written, with) = self.type_written(t);
                 self.type_arm(pattern.range(), None, &written, &with, guarded, arms, taken)
             }
             ast::PatternKind::Typed(n, t) => {
-                let (written, with) = t.map(Self::type_written).unwrap_or_default();
+                let (written, with) = t.map(|t| self.type_written(t)).unwrap_or_default();
                 self.type_arm(
                     pattern.range(),
                     Some(n),
@@ -4722,11 +4823,13 @@ impl Cx<'_> {
         Some(Pat::None)
     }
 
-    /// A type as a pattern writes it: its name and the components it must carry.
-    fn type_written(t: ast::TypeRef<'_>) -> (String, Vec<String>) {
+    /// A type as a pattern writes it: its name and the components it must carry,
+    /// an alias spelled out [F12].
+    fn type_written(&self, t: ast::TypeRef<'_>) -> (String, Vec<String>) {
+        let prelude = self.cx.prelude;
         (
-            t.name().map(|n| n.text.clone()).unwrap_or_default(),
-            t.with().iter().map(|w| w.text.clone()).collect(),
+            prelude.written_name(t).unwrap_or_default(),
+            prelude.with_of(t).into_iter().map(|(w, _)| w).collect(),
         )
     }
 
@@ -5271,7 +5374,12 @@ impl Cx<'_> {
     fn known_components(&mut self, with: &[String], at: TextRange) -> bool {
         let mut ok = true;
         for w in with {
-            if self.component_named(w).is_none() {
+            // A part of the engine's an entity may have (`Brain`) is tested as a
+            // component is [F12].
+            if self.component_named(w).is_none()
+                && !crate::items::host_part(self.cx.prelude, w)
+                && !self.alias_says(w)
+            {
                 ok = false;
                 let w = w.clone();
                 self.report(diag(|| {
@@ -7388,6 +7496,16 @@ impl Cx<'_> {
             .position(|tr| tr.name == name)
             .filter(|_| prelude.is_foreign(name) || prelude.publics.contains(name))
             .map(|t| t as u16)
+    }
+
+    /// Whether one of the mod's type aliases names `name` among its components: a
+    /// wrong one is said at the alias, not where the alias is used [F12].
+    fn alias_says(&self, name: &str) -> bool {
+        self.cx
+            .prelude
+            .aliases
+            .iter()
+            .any(|a| a.origin.is_none() && a.own_with.iter().any(|(w, _)| w == name))
     }
 
     fn component_named(&self, name: &str) -> Option<usize> {
@@ -15919,6 +16037,38 @@ pub fn held_view(c: &crate::items::ComponentSig) -> Ty {
 /// Component `ci` on the entity `receiver`: `player.CoinPurse` [C2].
 /// The statement a trait a `with` names wraps its code in: `if let <hidden> =
 /// <entity>.<Trait>? { body } else { otherwise }` [X3; trait-remainders].
+/// A loop's body over `local`, run only for an item that carries each of `with`
+/// [M8]: the body itself when there is nothing to test.
+fn filtered(
+    local: LocalId,
+    ty: Ty,
+    with: Vec<String>,
+    body: Vec<Stmt>,
+    range: TextRange,
+) -> Vec<Stmt> {
+    if with.is_empty() {
+        return body;
+    }
+    let value = Expr {
+        kind: ExprKind::Local(local),
+        ty,
+        range,
+    };
+    vec![Stmt::If {
+        cond: Expr {
+            kind: ExprKind::Has {
+                value: Box::new(value),
+                with,
+            },
+            ty: Ty::Bool,
+            range,
+        },
+        then: body,
+        otherwise: Vec::new(),
+        range,
+    }]
+}
+
 fn with_trait_stmt(
     entity: LocalId,
     ty: Ty,

@@ -1474,3 +1474,32 @@ component Party {
     assert!(h.contains("Player.input"), "{h}");
     assert_eq!(c.stop(), 0);
 }
+
+/// A type alias hovers as it is declared, at its declaration and where it is used
+/// [F12].
+#[test]
+fn a_type_alias_hovers_as_declared() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("aliases");
+    let m = example_mod(&dir, "01-door");
+    write(
+        &m,
+        "scripts/critters.pta",
+        "pub type Critter = Entity with Stats\n\ncomponent Stats {\n    pub var health = 100\n}\n\ncomponent Trainer {\n    on use(user: Player) {\n        if let foe: Critter = user.entity_within(8m) {\n            user.tell(\"{foe.Stats.health}\")\n        }\n    }\n}\n",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let critters = c.open(&m.join("scripts/critters.pta"));
+    c.drain();
+    let d = c.diagnostics(&critters);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+    for (needle, at) in [("Critter =", 1), ("Critter = user", 1)] {
+        let pos = c.pos(&critters, needle, 0, at);
+        let h = md(&c.hover(&critters, pos));
+        assert!(
+            h.contains("pub type Critter = Entity with Stats"),
+            "{needle}: {h}"
+        );
+    }
+    assert_eq!(c.stop(), 0);
+}

@@ -441,6 +441,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         component_keys: _,
         screens: _,
         key_namespaces: _,
+        aliases: _,
         text_per_reader,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
@@ -482,6 +483,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         component_keys,
         screens,
         key_namespaces,
+        aliases,
         text_per_reader: _,
     } = prelude;
     // Whose the mod is, what it depends on, and whose each type is: a body's check
@@ -558,6 +560,25 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         s.what(&(name, cases, public));
     }
     structs.iter().for_each(|x| strukt(x, s));
+    // Type aliases, spelled out: a file's code reads them as their types [F12].
+    for a in aliases {
+        let patina_sema::prelude::AliasSig {
+            name,
+            ty,
+            base,
+            with,
+            own_with,
+            public,
+            file,
+            name_range,
+            origin,
+            written,
+        } = a;
+        let own: Vec<&String> = own_with.iter().map(|(w, _)| w).collect();
+        s.what(&(name, ty, base, with, own, public, file, origin, written));
+        let ranges: Vec<&patina_syntax::TextRange> = own_with.iter().map(|(_, r)| r).collect();
+        s.place(&(name_range, ranges));
+    }
     traits.iter().for_each(|t| trait_sig(t, s));
 }
 
