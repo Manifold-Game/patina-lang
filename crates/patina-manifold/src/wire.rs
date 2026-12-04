@@ -55,6 +55,7 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate => {
             *k += 1;
             8
@@ -168,6 +169,7 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate => {
             b.store(MemTy::F64, l(p), 0, l(vals[*k]));
             advance(b, p, 8);
@@ -347,6 +349,7 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate => {
             let v = b.load(MemTy::F64, l(p), 0);
             b.assign(outs[*k], Expr::Op(l(v)));

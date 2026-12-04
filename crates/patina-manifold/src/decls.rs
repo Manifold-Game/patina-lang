@@ -318,6 +318,7 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate => Value::unit("F64"),
         // A list setting: the engine's list of its items' kind, an asset's
         // reference too [T3].
@@ -617,6 +618,7 @@ fn zero_bytes(ty: Ty, out: &mut Vec<u8>) {
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate => out.extend_from_slice(&0f64.to_le_bytes()),
         Ty::Host(h) if h.repr == Repr::Point => out.extend_from_slice(&[0; 24]),
         // A block's place: three varints of 0 [B6; areas].

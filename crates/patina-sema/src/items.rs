@@ -4682,6 +4682,7 @@ fn var_type_ok(ty: Ty) -> bool {
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate
         | Ty::Moment
         | Ty::TimeOfDay
@@ -4725,6 +4726,7 @@ fn var_type_ok(ty: Ty) -> bool {
             | Ty::Distance
             | Ty::Speed
             | Ty::Acceleration
+            | Ty::Spin
             | Ty::Rate
             | Ty::Moment
             | Ty::TimeOfDay
@@ -4869,6 +4871,7 @@ fn record_field_ok(ty: Ty) -> bool {
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate
         | Ty::Moment
         | Ty::TimeOfDay => true,
@@ -5279,6 +5282,7 @@ pub(crate) fn list_item_written(item: Ty) -> bool {
             | Ty::Distance
             | Ty::Speed
             | Ty::Acceleration
+            | Ty::Spin
             | Ty::Rate
     ) || matches!(item, Ty::Host(h) if h.repr == crate::ty::Repr::Asset)
 }
@@ -6097,6 +6101,13 @@ pub fn quantity(text: &str) -> Option<(f64, Ty)> {
             Ty::Acceleration,
         ));
     }
+    // An angle over a time: a spin, kept in radians a second (`180deg/s`,
+    // `0.5turn/s`) [D10].
+    if let Some((a, per)) = unit.split_once('/')
+        && let Some(angle) = radians(n, a)
+    {
+        return Some((angle / seconds_of(per)?, Ty::Spin));
+    }
     // A distance over a time: a speed, kept in metres a second (`5m/min`).
     if let Some((d, per)) = unit.split_once('/')
         && !matches!(unit, "m/s" | "cm/s" | "km/h")
@@ -6108,10 +6119,10 @@ pub fn quantity(text: &str) -> Option<(f64, Ty)> {
         };
         return Some((n * metres / seconds_of(per)?, Ty::Speed));
     }
+    if let Some(angle) = radians(n, unit) {
+        return Some((angle, Ty::Angle));
+    }
     Some(match unit {
-        "deg" => (n * std::f64::consts::PI / 180.0, Ty::Angle),
-        "rad" => (n, Ty::Angle),
-        "turn" => (n * std::f64::consts::TAU, Ty::Angle),
         "ms" => (n / 1000.0, Ty::Time),
         "s" => (n, Ty::Time),
         "min" => (n * 60.0, Ty::Time),
@@ -6123,6 +6134,16 @@ pub fn quantity(text: &str) -> Option<(f64, Ty)> {
         "m/s" => (n, Ty::Speed),
         "cm/s" => (n / 100.0, Ty::Speed),
         "km/h" => (n / 3.6, Ty::Speed),
+        _ => return None,
+    })
+}
+
+/// `n` of an angle unit (`deg`, `rad`, `turn`) in radians.
+fn radians(n: f64, unit: &str) -> Option<f64> {
+    Some(match unit {
+        "deg" => n * std::f64::consts::PI / 180.0,
+        "rad" => n,
+        "turn" => n * std::f64::consts::TAU,
         _ => return None,
     })
 }
@@ -7752,6 +7773,7 @@ pub fn item_keepable(ty: Ty) -> bool {
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate
         | Ty::Moment
         | Ty::TimeOfDay
@@ -7781,6 +7803,7 @@ fn item_number(ty: Ty) -> bool {
             | Ty::Distance
             | Ty::Speed
             | Ty::Acceleration
+            | Ty::Spin
             | Ty::Rate
             | Ty::Moment
             | Ty::TimeOfDay

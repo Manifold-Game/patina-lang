@@ -131,6 +131,7 @@ pub fn field_type(
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate => "F64".into(),
         Ty::Str => "String(max_graphemes: 256)".into(),
         Ty::List(item) => format!(

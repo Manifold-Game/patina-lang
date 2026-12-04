@@ -87,6 +87,7 @@ the kind's base unit.
 | `distance` | `m`, `cm` | metres |
 | `speed` | a distance unit over a time unit: `18m/s`, `5m/min` | metres a second |
 | `acceleration` | a speed over a time unit: `9.8m/s/s`, `60m/s/min` | metres a second, a second |
+| spin | an angle unit over a time unit: `180deg/s`, `0.5turn/s` | radians a second |
 | `rate` | a bare number over a time unit: `2/s`, `30/min`, `1/d` | times a second |
 
 The unit is glued: `8min`, never `8 min`. `2 / s` divides by something named `s`, and

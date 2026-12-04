@@ -443,6 +443,7 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         // A block read as a type: the cell's value [B6; blocks-1].
@@ -9171,6 +9172,7 @@ impl Lw<'_> {
             | Ty::Distance
             | Ty::Speed
             | Ty::Acceleration
+            | Ty::Spin
             | Ty::Rate => {
                 vec![Piece::Float]
             }

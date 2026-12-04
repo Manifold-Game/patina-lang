@@ -1010,6 +1010,7 @@ fn patina_ir_flat(t: Ty) -> Option<char> {
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate => Some('f'),
         _ => None,
     }
@@ -3302,6 +3303,7 @@ impl Cx<'_> {
                         Ty::Distance => "a distance",
                         Ty::Speed => "a speed",
                         Ty::Acceleration => "an acceleration",
+                        Ty::Spin => "a spin",
                         Ty::Rate => "a rate",
                         _ => "a time",
                     };
@@ -14425,6 +14427,12 @@ impl Cx<'_> {
             }
             (Ty::Speed, Ty::Time, BinOp::FDiv) => Some(Ty::Acceleration),
             (Ty::Speed, Ty::Acceleration, BinOp::FDiv) => Some(Ty::Time),
+            // A spin: an angle over a time, so for a time it is an angle [D10].
+            (Ty::Spin, Ty::Time, BinOp::Mul) | (Ty::Time, Ty::Spin, BinOp::Mul) => {
+                Some(Ty::Angle)
+            }
+            (Ty::Angle, Ty::Time, BinOp::FDiv) => Some(Ty::Spin),
+            (Ty::Angle, Ty::Spin, BinOp::FDiv) => Some(Ty::Time),
             // How often [T5]: one over a rate is the time between, a number over a
             // time is a rate, and a rate for a time is how many.
             (Ty::Float, Ty::Rate, BinOp::FDiv) => Some(Ty::Time),
@@ -15599,6 +15607,9 @@ impl Cx<'_> {
                     Ty::Acceleration => {
                         "make it a whole number of metres a second squared first: `{round(x / 1m/s/s)}`"
                     }
+                    Ty::Spin => {
+                        "make it a whole number of degrees a second first: `{round(x / 1deg/s)}`"
+                    }
                     Ty::Rate => "make it a whole number a second first: `{round(x * 1s)}`",
                     _ => "show the parts of it that text takes",
                 };
@@ -15825,6 +15836,7 @@ fn unit_of(want: Ty) -> &'static str {
         Ty::Distance => "m",
         Ty::Speed => "m/s",
         Ty::Acceleration => "m/s/s",
+        Ty::Spin => "deg/s",
         Ty::Rate => "/s",
         _ => "s",
     }

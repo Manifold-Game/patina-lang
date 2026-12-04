@@ -633,6 +633,7 @@ fn fits(value: &str, ty: crate::ty::Ty) -> bool {
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate => is_number,
         Ty::Bool => v == "true" || v == "false",
         Ty::Str | Ty::Text => is_string,
@@ -1063,6 +1064,7 @@ pub fn block_schema_kind(ty: crate::ty::Ty) -> Option<String> {
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate => "F64".into(),
         Ty::Bool => "Bool".into(),
         Ty::Str => "String".into(),

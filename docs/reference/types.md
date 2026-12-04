@@ -57,6 +57,10 @@ carry through arithmetic:
 - a quantity over the same kind is a plain `float` (`30s / 10s` is `3.0`);
 - a distance over a time is a `speed`, and a speed for a time is a `distance`;
 - a speed over a time is an `acceleration`, and an acceleration for a time is a `speed`;
+- an angle over a time is a spin (`180deg/s`), a spin for a time is an `angle`, and an
+  angle over a spin is a `time`. A spin has no type name to write yet: a value gives
+  it, as `let spin = 180deg/s` does, and text shows it once it is a plain number
+  (`{round(s / 1deg/s)}`);
 - a number over a time is a `rate` (`2/s`), a number over a rate is a `time`, and a rate
   times a time is a plain number;
 - adding or comparing two quantities needs the same kind, and a plain number is not a
