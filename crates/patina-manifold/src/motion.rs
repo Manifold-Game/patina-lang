@@ -16,8 +16,10 @@
 //!   `End(case)`, which the engine reports as its own reason `8 + case`; an `on
 //!   entity.motion.ended(why:)` reads either back as the same `MotionEnd` case.
 //! - **Starting** (`entity.motion.start(m, until:)`): `motion.start` with the kind
-//!   and the bytes; `until: .released(@a)` is `motion.start-until-released` with the
-//!   action's key, `.after(t)` a step limit of `t` at the session's rate.
+//!   (the struct's mod's, whichever mod starts it: a game starts base-player's
+//!   `base-player:dash` itself, K1c) and the bytes; `until: .released(@a)` is
+//!   `motion.start-until-released` with the action's key, `.after(t)` a step limit
+//!   of `t` at the session's rate.
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::{BinOp, Expr, Function, Inst, MemTy, Module, Operand, UnOp, ValTy};
@@ -219,9 +221,10 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
-    /// `motion.start(handle, id, name, len, bytes, len, until, action, len, secs)`:
-    /// start the kind `<mod>:<name>` with the struct's bytes, ended as `until` says
-    /// (module docs). A start the host refuses fails the run.
+    /// `motion.start(handle, id, key, len, bytes, len, until, action, len, secs)`:
+    /// start the kind `key` (`<mod>:<struct_in_snake>`, the struct's mod's) with the
+    /// struct's bytes, ended as `until` says (module docs). A start the host refuses
+    /// fails the run.
     pub fn motion_start_fn(
         &self,
         m: &mut Module,
@@ -232,9 +235,6 @@ impl Glue<'_> {
         let (start_c, start_sig) = self.import(m, &start.0, &start.1)?;
         let (rel_c, rel_sig) = self.import(m, &released.0, &released.1)?;
         let (rate_c, _) = self.import(m, &rate.0, &rate.1)?;
-        let prefix = format!("{}:", self.mod_id);
-        let d = m.data(prefix.as_bytes().to_vec());
-        let pn = prefix.len() as i32;
         let mut b = FnBuilder::new(
             MOTION_START,
             vec![
@@ -255,23 +255,9 @@ impl Glue<'_> {
         let (name, name_len) = (b.param(2), b.param(3));
         let (bytes, bytes_len) = (b.param(4), b.param(5));
         let (until, action, action_len, secs) = (b.param(6), b.param(7), b.param(8), b.param(9));
-        let total = b.bin32(BinOp::Add, l(name_len), i32c(pn));
-        let key = b.call_fn(
-            patina_ir::runtime::ALLOC,
-            vec![l(total), i32c(1)],
-            &[ValTy::I32],
-        )[0];
-        b.emit(Inst::Copy {
-            dst: l(key),
-            src: Operand::Data(d),
-            len: i32c(pn),
-        });
-        let rest = b.bin32(BinOp::Add, l(key), i32c(pn));
-        b.emit(Inst::Copy {
-            dst: l(rest),
-            src: l(name),
-            len: l(name_len),
-        });
+        // The kind's whole key, the struct's mod's (`base-player:dash`): the
+        // checker names it so, whichever mod starts it (K1c).
+        let (key, total) = (name, name_len);
         // `.after(t)`: the steps in `t` at the session's rate, at least one.
         let steps = b.set(ValTy::I32, Expr::Op(i32c(0)));
         let after = b.bin32(BinOp::Eq, l(until), i32c(2));

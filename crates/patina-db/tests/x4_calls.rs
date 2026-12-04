@@ -1295,3 +1295,91 @@ fn a_dependencys_extend_function_runs_as_its_mod() {
         "a free call, its receiver first"
     );
 }
+
+/// K1c: a game starts a dependency's motion itself (`entity.motion.start(Pull(…))`),
+/// not only through its shortcut. The dependency's surface says its struct offers the
+/// host's `Motion`, so the call checks; the kind started is the struct's mod's
+/// (`motions:pull`), on the server and in predicted code alike, while the game's own
+/// motion stays the game's (`game:hop`) [the owner's decisions, 2026-12-04].
+#[test]
+fn a_game_starts_a_dependencys_motion_itself() {
+    use patina_interp::scripted::Scripted;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/pull.pta",
+        "pub struct Pull: Motion {\n    toward: Vec3\n    speed: speed\n\n    fn step(body: Body, input: StepInput) -> Step {\n        return .keep((toward - body.position).normal * speed)\n    }\n}\n"
+            .to_string(),
+    );
+    let b = db.build("motions", &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let surface = db.interface("motions");
+    assert!(
+        surface
+            .text
+            .contains("pub struct Pull: Motion {\n    toward: Vec3\n    speed: speed\n}"),
+        "{}",
+        surface.text
+    );
+    let hook = |body: &str| {
+        let mut db = Db::new(Arc::clone(&backend));
+        db.set_assets(assets());
+        db.set_file(
+            "scripts/hook.pta",
+            format!(
+                "struct Hop: Motion {{\n    climb: speed\n\n    fn step(body: Body, input: StepInput) -> Step {{\n        let up: Vec3 = .up\n        return .keep(up * climb)\n    }}\n}}\n\ncomponent Hook {{\n    let speed = 18m/s\n{body}}}\n"
+            ),
+        );
+        db.set_interfaces(vec![surface.clone()]);
+        db.build(MOD, &Default::default())
+    };
+    // Predicted, on the presser's own body: the effect both machines record is the
+    // dependency's kind, and the game's own struct is still the game's.
+    let b = hook(
+        "    predicted on press(@game:grapple) {\n        let hit = entity.aim.trace(within: 30m, hits: .blocks) ?? return\n        entity.motion.start(Pull(toward: hit.point, speed: speed), until: .released(@game:grapple))\n    }\n\n    predicted on press(@game:cast) {\n        entity.motion.start(Hop(climb: 4m/s), until: .after(0.5s))\n    }\n",
+    );
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let linked = b.linked.expect("the hook links");
+    let kinds: Vec<&str> = linked
+        .pir
+        .effects
+        .iter()
+        .filter(|e| e.kind == 3)
+        .map(|e| e.key.as_str())
+        .collect();
+    assert!(kinds.contains(&"motions:pull"), "{kinds:?}");
+    assert!(kinds.contains(&"game:hop"), "{kinds:?}");
+    assert!(!kinds.contains(&"game:pull"), "{kinds:?}");
+    // On the server: the host is asked to start `motions:pull`, with the struct's
+    // bytes as the dependency's step reads them (three floats, then the speed).
+    let b = hook(
+        "    on use(user: Entity) {\n        entity.motion.start(Pull(toward: .up, speed: speed))\n        entity.motion.start(Hop(climb: 2m/s))\n    }\n",
+    );
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let linked = b.linked.expect("the hook links");
+    let decls = declared(&backend, &linked);
+    let started = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    h.server = true;
+    fresh(&mut h, &decls, 2, false);
+    let s = Rc::clone(&started);
+    h.on("manifold:entity/motion#start", move |cx, args| {
+        let kind = String::from_utf8(cx.bytes(args[1], args[2])).unwrap();
+        let bytes = cx.bytes(args[3], args[4]);
+        s.borrow_mut().push((kind, bytes.len()));
+        ok(cx, args)
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Hook", "use", (2, 20), (4, 40)).unwrap();
+    assert_eq!(
+        started.borrow().as_slice(),
+        [
+            ("motions:pull".to_string(), 32),
+            ("game:hop".to_string(), 8)
+        ],
+        "the dependency's kind, then the game's own"
+    );
+}

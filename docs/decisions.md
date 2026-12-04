@@ -2192,7 +2192,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   `step`, applies collisions and ground, reports `on entity.motion.ended(why:)`, and
   replays steps when the owner's machine corrects itself. One motion at a time:
   `entity.motion.start(m)`, `stop()`. The base library ships `Pull`, `Tether`, `Dash`,
-  `Leap` and `Launch` with shortcuts (`entity.motion.pull(…)`), and they serve other mods,
+  `Leap`, `Launch` and `Glide` (2026-12-04) with shortcuts (`entity.motion.pull(…)`), and
+  they serve other mods,
   running as the base library; creators write their own the same way. Movement settings
   (`entity.movement.gravity`) are a second lever [P4, revised: first decided as fixed
   engine motions].
@@ -2412,6 +2413,30 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   steered motion says how fast its keys push with one. `input.gravity` stays a `float`
   for now: making it an `acceleration` breaks every step that reads it, so it waits for
   its own migration [the owner, 2026-12-01, the same proposal's option (a)].
+- The base library's motions are final, and `Glide` is one of them [the owner's
+  decision, 2026-12-04]: `Leap(toward:, lasting:)` and `Launch(velocity:)` (base-player)
+  keep the shapes base-lib-4 gave them, no longer provisional. `Tether` does not respond
+  to the movement keys: a rope the player steers is a game's own motion. base-player
+  gains `Glide`, a slow, steered descent (the motion-input proposal's question 4).
+- `Glide`'s shape [decided under the owner's delegation, 2026-12-04]: `Glide(sink:
+  speed, speed: speed, steer: acceleration)`, started by `entity.motion.glide(sink:
+  2m/s, speed: 8m/s, steer: 16m/s/s, until: .itself)` (each value the default). Each
+  step the body falls on its gravity (`input.gravity`) but never sinks faster than
+  `sink`; its flat velocity is held to `speed`, then turned toward the keys'
+  (`input.move * speed`) by at most `steer` a second, and kept when no key is held. It
+  ends `arrived` when the body lands; started on the ground, at its next step. The
+  alternatives: flying along `look` (a wing steered by where the player looks), or a
+  fixed glide ratio; the keys steer as walking does, which is what `input.move` is for.
+- A game starts a dependency's motion itself (K1c) [decided under the owner's
+  delegation, 2026-12-04]: `entity.motion.start(Dash(along: away, speed: 10m/s),
+  until: .after(1s))` from a game's code, server or predicted. A dependency's surface
+  lists the traits its `pub` structs offer but its private ones, the host's `Motion`
+  among them (`pub struct Dash: Motion { … }`), so P0423 no longer refuses the struct;
+  and the kind started is the struct's mod's (`base-player:dash`), not the caller's:
+  the checker names the struct `<its mod>:<struct_in_snake>` and the host is handed
+  that whole key, on the server and on the player's machine alike, as the predicted
+  effect both machines record. The dependency's step runs it; the game sends the
+  struct's bytes as the dependency reads them (its fields, from its surface).
 - `on entity.motion.ended` runs only as a predicted handler in this compiler: the end of
   a motion predicted code started, chained to its press on both machines [decided under the owner's delegation, 2026-11-11].
 - Which body an end's handler sees: an end the step decides at a wall or a ledge sees
@@ -2991,7 +3016,8 @@ flags any to change]:
   alternative: keyed by the mod's id.
 - **A struct, an enum case or a `T?` holding assets and players crosses between mods** as
   an event carries them (`until: .released(@game:grapple)`). `Leap` and `Launch` arc on the
-  body's gravity, which a step reads (the engine's E1); their shapes stay PROVISIONAL.
+  body's gravity, which a step reads (the engine's E1); their shapes are final [the owner's
+  decision, 2026-12-04].
 - **Base `86bd28b`** (base-lib-4, on bulk-17): `Zone` (base-logic), `Sides` (base-teams),
   `Pull`, `Tether`, `Dash`, `Leap` and `Launch` (base-player), `Happenings` and the
   questbook running a game's chapter (base-quests), `base:flee` (base-creatures).

@@ -11538,8 +11538,17 @@ impl Cx<'_> {
             return out.push(error_expr(e.range));
         }
         let range = e.range;
+        // The host keys a struct it is given by the mod that declares it: a motion
+        // kind is `<mod>:<struct_in_snake>`, so a game starting a dependency's
+        // struct starts the dependency's kind (`base-player:dash`), not one of its
+        // own (K1c; the owner's decisions, 2026-12-04). A call to the mod's own
+        // function names the struct as the mod declares it, below [X3].
+        // (Checked with no mod, as the IR's own tests are, it is the bare name.)
         let name = match e.ty {
-            Ty::Struct(s) => crate::predict::snake(&s.name),
+            Ty::Struct(s) => match self.cx.prelude.mod_of(&s.name) {
+                "" => crate::predict::snake(&s.name),
+                m => format!("{m}:{}", crate::predict::snake(&s.name)),
+            },
             _ => String::new(),
         };
         out.push(Expr {
