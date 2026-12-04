@@ -302,7 +302,8 @@ Limits are for each mod, each tick:
   its modifiers and effects (a resource stat's current value), a `float?`: `none` when
   the entity has no such stat or is gone. A key the game has no stat of fails the run.
   Server code only (predicted code reads one inside `server { }`); it reads one entity
-  at a time, each read a host call (reach).
+  at a time, each read a host call (reach). The stats a script names are its mod's and
+  its dependencies' `data/stats/` entries, as effects are their `data/effects/`.
 - An entity's own hits, heals and death are heard through the `Vitals` host part
   (`needs vitals: Vitals`, then `on vitals.damaged(amount, by, left)`, `healed`, and
   `died(by)`, `by` an `Entity?`), which base's `Health` re-raises as

@@ -68,6 +68,25 @@ fn server_code_ends_an_effect_and_reads_a_stat() {
     assert_eq!(codes, Vec::<&str>::new());
 }
 
+/// A mod's own stats (`data/stats/`) are what `entity.stat(@…)` names, one asset
+/// each, a file's list of them included.
+#[test]
+fn a_mods_own_stats_are_named_from_its_data() {
+    let mut a = patina_sema::Assets::default();
+    patina_manifold::assets::add_data_file(
+        &mut a,
+        "data/stats/health.ron",
+        "[
+    Stat(id: \"game:max_health\", base: 20.0, min: 1.0, max: 1000.0),
+    Stat(id: \"game:health\", kind: Resource(max: \"game:max_health\",
+         on_max_change: KeepFraction), base: 20.0, min: 0.0, max: 1000.0),
+]
+",
+    );
+    assert!(a.has("game:max_health", "stat"));
+    assert!(a.has("game:health", "stat"));
+}
+
 // ---- The crosshair: client code's, never the server's ---------------------------------
 
 const AIM: &str = "component Hook {
