@@ -41,7 +41,7 @@ fn one_hit(
     distance: f32,
     block: Option<([i32; 3], u32)>,
     entity: Option<(u64, u64)>,
-    region: Option<u16>,
+    region: Option<&str>,
 ) -> Vec<u8> {
     let mut hit = vec![1u8];
     for c in point {
@@ -69,11 +69,13 @@ fn one_hit(
             varint(id, &mut hit);
         }
     }
+    // The region's key, as the engine names it since the owner's decision 6.
     match region {
         None => hit.push(0),
         Some(r) => {
             hit.push(1);
-            varint(u64::from(r), &mut hit);
+            varint(r.len() as u64, &mut hit);
+            hit.extend_from_slice(r.as_bytes());
         }
     }
     hit
@@ -170,7 +172,7 @@ fn an_entity_hit_has_no_block() {
         4.0,
         None,
         Some((9, 900)),
-        Some(3),
+        Some("game:head"),
     ));
     assert_eq!(
         part,
@@ -244,6 +246,160 @@ client component Sight {{
             "{read}: {d:?}"
         );
     }
+}
+
+// ---- `Hit.region` [P5; the owner's decision 6, 2026-12-04] ----------------------------
+
+const REGIONS: &str = "component Aimer {
+    var heads = 0
+    var others = 0
+    var none_seen = 0
+
+    on use(other) {
+        let from = entity.position
+        if let h = world.trace(from: from, to: from + 10m * .north) {
+            if let r = h.region {
+                if r == @game:head { heads += 1 } else { others += 1 }
+            } else {
+                none_seen += 1
+            }
+        }
+    }
+}
+";
+
+/// The test catalog, and the hit regions a skeleton profile of the mod declares.
+fn regions() -> patina_sema::Assets {
+    let mut a = assets();
+    patina_manifold::assets::add_hit_regions(
+        &mut a,
+        "(roles: [], regions: [(\"head\", \"game:head\"), (\"hips\", \"game:torso\")])",
+    );
+    a
+}
+
+/// `Aimer` used once, the host's trace answering `hit`: its part after.
+fn aimed(hit: Vec<u8>) -> Vec<u8> {
+    let backend = backend().expect("an engine");
+    let linked = linked(build_with(&backend, &[("mod.pta", REGIONS)], regions()));
+    let mut h = Scripted::new();
+    h.server = true;
+    h.parts.insert(
+        (4, part("aimer")),
+        Bytes::default().int(0).int(0).int(0).done(),
+    );
+    h.on("manifold:entity/entity#read-entities", |cx, args| {
+        let rp = args[3].i32() as u32;
+        cx.list_at(rp, 0, 4, &rows(&[(4, 40, [1.0, 70.0, 2.0])]));
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#trace", move |cx, args| {
+        let rp = args[10].i32() as u32;
+        cx.u8(rp, 0);
+        cx.list_at(rp + 4, 1, 4, &hit);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Aimer", "use", (4, 40), (5, 50)).unwrap();
+    run.host().parts[&(4, part("aimer"))].clone()
+}
+
+/// A hit names the region of the rig it landed on by its key: `@game:head` is the
+/// head, another key another region, and a block (or a body with no hit volumes)
+/// has none.
+#[test]
+fn a_hit_names_its_region_by_key() {
+    let head = one_hit(
+        [1.0, 70.0, -2.0],
+        [0.0, 0.0, 1.0],
+        4.0,
+        None,
+        Some((9, 900)),
+        Some("game:head"),
+    );
+    assert_eq!(aimed(head), Bytes::default().int(1).int(0).int(0).done());
+    let torso = one_hit(
+        [1.0, 69.0, -2.0],
+        [0.0, 0.0, 1.0],
+        4.0,
+        None,
+        Some((9, 900)),
+        Some("game:torso"),
+    );
+    assert_eq!(aimed(torso), Bytes::default().int(0).int(1).int(0).done());
+    let block = one_hit(
+        [1.0, 70.0, -8.0],
+        [0.0, 0.0, 1.0],
+        10.0,
+        Some(([1, 70, -9], 7)),
+        None,
+        None,
+    );
+    assert_eq!(aimed(block), Bytes::default().int(0).int(0).int(1).done());
+}
+
+/// Predicted code reads a hit's region outside `server { }`, as its normal: both
+/// machines name it alike. A key that is no hit region is refused, and client code's
+/// `camera.trace` has none to read (P0854).
+#[test]
+fn predicted_code_reads_a_region_and_client_code_is_refused() {
+    let backend = backend().expect("an engine");
+    let b = build_with(
+        &backend,
+        &[(
+            "mod.pta",
+            "component Hook {
+    sync var heads = 0
+
+    predicted on press(@game:grapple) {
+        let hit = entity.aim.trace(within: 20m, hits: .entities) ?? return
+        if hit.region == @game:head { heads += 1 }
+    }
+}
+",
+        )],
+        regions(),
+    );
+    assert!(
+        !b.diagnostics.iter().any(|d| d.is_error()),
+        "{:?}",
+        b.diagnostics
+    );
+    let b = build_with(
+        &backend,
+        &[(
+            "mod.pta",
+            "component Hook {
+    sync var heads = 0
+
+    on use(other) {
+        if let hit = world.trace(from: entity.position, to: entity.position + 5m * .down) {
+            if hit.region == @game:knee { heads += 1 }
+        }
+    }
+}
+",
+        )],
+        regions(),
+    );
+    assert_eq!(first_error(&b).0, "P0601", "{:?}", b.diagnostics);
+    let src = "component Hook {
+    sync var at: Vec3? = none
+}
+
+client component Sight {
+    needs hook: Hook
+
+    on frame {
+        if let hit = camera.trace(toward: camera.forward, within: 60m) {
+            let seen = hit.region
+            draw.line(from: hit.point, to: camera.position)
+        }
+    }
+}
+";
+    let b = build_with(&backend, &[("mod.pta", src)], regions());
+    assert_eq!(first_error(&b).0, "P0854", "{:?}", b.diagnostics);
 }
 
 // ---- `shape: .sphere(r)` -------------------------------------------------------------

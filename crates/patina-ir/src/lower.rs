@@ -472,7 +472,9 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
             // x, y, z.
             Repr::Point => vec![ValTy::F64; 3],
             // Its point, its distance, its entity as an `Entity?`, then the way the
-            // surface faces as a `Vec3` and the block's cell as a `BlockPos?` [P5].
+            // surface faces as a `Vec3`, the block's cell as a `BlockPos?` and the
+            // region of the rig it hit as a `HitRegion?` (whether there is one, then
+            // its key) [P5; the owner's decision 6, 2026-12-04].
             Repr::Hit => vec![
                 ValTy::F64,
                 ValTy::F64,
@@ -488,6 +490,9 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
                 ValTy::I64,
                 ValTy::I64,
                 ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
             ],
             // The engine's held value, the kind's key, and how many [A6].
             Repr::Stack => vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
@@ -9212,6 +9217,9 @@ impl Lw<'_> {
                     Piece::Long,
                     Piece::Long,
                     Piece::Long,
+                    // Its region: whether there is one, then its key.
+                    Piece::Int,
+                    Piece::Str,
                 ],
                 // A held value lasts one run: the checker keeps a stack from a wait.
                 Repr::Stack => vec![],

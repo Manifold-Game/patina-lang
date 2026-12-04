@@ -1572,3 +1572,19 @@ host let ThisItem.id: ItemId = "guest:item.id"
 // size, or one that is gone. In the zone's world: `world.protect(zone.area ?? return,
 // …)` from code running there. Server code [B6; the owner's decision, 2026-12-04].
 host let Entity.area: Area? = "Entity.area"
+
+// ---- A hit's region [P5; hits-spawns: the owner's decision 6, 2026-12-04] -------------
+// (Last, so every binding above keeps its place.)
+
+// A region of a rig's hit volumes, by its key: a skeleton profile's region (base's
+// humanoid profile has `@base:head`, `@base:torso`, `@base:arm_l`, …) or one a model's
+// `body_regions` names (`@mymod:tail`). Every model of a profile names a region alike.
+host type HitRegion: asset(hit_region)
+// The region of the rig the trace hit: `none` for a block, or a body with no hit
+// volumes. Server and predicted code's, as `normal` is: both machines name it alike.
+host let Hit.region: HitRegion? = "guest:hit.region"
+// An exact hit landed on this entity, heard straight after its damage: the region of
+// its rig it struck, who dealt it (the hit's owner: a turret's owner, an arrow's
+// shooter; none for the world) and whether it killed. Area damage strikes no region,
+// so it raises none.
+host event Vitals.hit(region: HitRegion, by: Entity?, killed: bool) = "Entity.hit_region"

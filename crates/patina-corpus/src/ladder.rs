@@ -608,6 +608,18 @@ pub fn add_base(assets: &mut Assets, base: &Path) {
                     .to_string_lossy()
                     .replace('\\', "/");
                 patina_manifold::assets::add_model_sockets(assets, &rel, &text);
+                patina_manifold::assets::add_hit_regions(assets, &text);
+            }
+        }
+        // Its skeleton profiles' hit regions (`base:head`) [P5].
+        let mut profiles = Vec::new();
+        files_ending(&pack.join("assets"), ".ron", &mut profiles);
+        for p in profiles {
+            let rel = p.to_string_lossy().replace('\\', "/");
+            if rel.contains("/skeleton_profiles/")
+                && let Ok(text) = std::fs::read_to_string(&p)
+            {
+                patina_manifold::assets::add_hit_regions(assets, &text);
             }
         }
         let Ok(list) = std::fs::read_to_string(pack.join("data/declarations/blocks.ron")) else {

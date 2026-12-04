@@ -268,6 +268,10 @@ pub enum Vital {
     Damaged,
     /// `EntityEvent::HealApplied`: the amount, its healer, the resource left.
     Healed,
+    /// `EntityEvent::HitRegion`: where an exact hit landed, the region of the rig
+    /// by its key, its attacker and whether it killed [P5; the owner's decision 6,
+    /// 2026-12-04].
+    Hit,
 }
 
 impl Vital {
@@ -277,6 +281,7 @@ impl Vital {
             Vital::Died => "Died",
             Vital::Damaged => "DamageApplied",
             Vital::Healed => "HealApplied",
+            Vital::Hit => "HitRegion",
         }
     }
 
@@ -285,6 +290,7 @@ impl Vital {
             Vital::Died => "died",
             Vital::Damaged => "damaged",
             Vital::Healed => "healed",
+            Vital::Hit => "hit",
         }
     }
 }
@@ -1602,23 +1608,28 @@ impl<'a> Glue<'a> {
                         // A spawn with no owner written (the last six values are
                         // an owner that is not there) is the plain spawn, and a
                         // mod that never names an owner has no code for one.
-                        // With `with:`, after the owner: the component, the mask
-                        // of the vars given, and their values [TIER-2 D6; reach].
-                        Lowering::Spawn
-                            if matches!(
-                                (args.get(11), args.get(12)),
-                                (Some(Operand::I64(_)), Some(Operand::I64(_)))
-                            ) =>
-                        {
+                        // With `with:`, after the owner: how many components, each
+                        // one's index and the mask of its vars given, then their
+                        // values [TIER-2 D6; reach; the owner's decision 7].
+                        Lowering::Spawn if matches!(args.get(11), Some(Operand::I64(_))) => {
                             needed.insert(binding);
-                            let (Some(Operand::I64(ci)), Some(Operand::I64(mask))) =
-                                (args.get(11), args.get(12))
-                            else {
+                            let Some(Operand::I64(n)) = args.get(11) else {
                                 unreachable!("matched above")
                             };
-                            let name = crate::world::spawn_with_name(*ci, *mask);
+                            let n = usize::try_from(*n).unwrap_or(0);
+                            let groups: Vec<(i64, i64)> = (0..n)
+                                .filter_map(|k| {
+                                    match (args.get(12 + 2 * k), args.get(13 + 2 * k)) {
+                                        (Some(Operand::I64(ci)), Some(Operand::I64(mask))) => {
+                                            Some((*ci, *mask))
+                                        }
+                                        _ => None,
+                                    }
+                                })
+                                .collect();
+                            let name = crate::world::spawn_with_name(&groups);
                             let mut with = args[..11].to_vec();
-                            with.extend_from_slice(&args[13..]);
+                            with.extend_from_slice(&args[(12 + 2 * n).min(args.len())..]);
                             out.push(call(&name, with, results));
                         }
                         Lowering::Spawn => {
@@ -1767,6 +1778,7 @@ impl<'a> Glue<'a> {
                         // Then the way the surface faces and the block's cell [P5].
                         Lowering::HitNormal => copy(out, &args[7..10], &results),
                         Lowering::HitBlock => copy(out, &args[10..14], &results),
+                        Lowering::HitRegion => copy(out, &args[14..17], &results),
                         // In client code, a sound on this machine only
                         // [items-screens-1].
                         Lowering::PlayCue { .. } if self.in_client.get() => {
@@ -3537,9 +3549,23 @@ impl<'a> Glue<'a> {
         let mut other = None;
         let mut amount = None;
         let mut left = None;
+        // A hit's region (its key's text and length) and whether it killed.
+        let mut region = None;
+        let mut killed = None;
         for f in fields {
             match (f.name.as_str(), &f.ty) {
                 ("entity" | "target", STy::Ref(r)) => subject = Some(read_ref(b, r, skips)?),
+                ("region", STy::Prim(Prim::String)) if vital == Vital::Hit => {
+                    let len = read_varint32(b, p);
+                    let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)));
+                    region = Some((at, len));
+                }
+                ("killed", STy::Prim(Prim::Bool)) if vital == Vital::Hit => {
+                    let k = b.load(MemTy::U8, l(p), 0);
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                    killed = Some(k);
+                }
                 ("killer" | "attacker" | "healer", STy::Option(inner)) => {
                     let STy::Ref(r) = inner.as_ref() else {
                         return Err(format!("`{}` is not an entity reference", f.name));
@@ -3572,6 +3598,34 @@ impl<'a> Glue<'a> {
         let Some(other) = other else {
             return Err(format!("a `{}` event lacks who did it", vital.word()));
         };
+        if vital == Vital::Hit {
+            let (Some(region), Some(killed)) = (region, killed) else {
+                return Err("a hit's region event lacks its region or whether it killed".into());
+            };
+            for d in dispatches
+                .iter()
+                .filter(|d| d.event == DispatchEvent::Vital(vital))
+            {
+                b.call_fn(
+                    &dispatch_name(&frames[d.component], &d.event),
+                    vec![
+                        l(handle),
+                        l(subject.0),
+                        l(subject.1),
+                        i64c(0),
+                        i64c(0),
+                        l(region.0),
+                        l(region.1),
+                        l(other.0),
+                        l(other.1),
+                        l(other.2),
+                        l(killed),
+                    ],
+                    &[],
+                );
+            }
+            return Ok(());
+        }
         let zero = |b: &mut FnBuilder| b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits())));
         let amount = match amount {
             Some(a) => a,
@@ -4754,7 +4808,14 @@ impl<'a> Glue<'a> {
                 | DispatchEvent::ZoneEntered
                 | DispatchEvent::ZoneLeft
         );
-        let mut b = if matches!(d.event, DispatchEvent::Vital(_)) {
+        let mut b = if d.event == DispatchEvent::Vital(Vital::Hit) {
+            // No other entity: the region (its key), who did it (an `Entity?`) and
+            // whether it killed [P5; the owner's decision 6, 2026-12-04].
+            let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
+            params.extend([ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I64]);
+            params.push(ValTy::I32);
+            FnBuilder::new(name, params, vec![])
+        } else if matches!(d.event, DispatchEvent::Vital(_)) {
             // No other entity: the amount, who did it (an `Entity?`) and what is left
             // [base-lib-2].
             let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
@@ -4924,6 +4985,12 @@ impl<'a> Glue<'a> {
                     .take(3 * h.params.len().min(1))
                     .map(|i| l(b.param(i)))
                     .collect(),
+                // A hit: the region, who did it and whether it killed, as many as
+                // the handler names [the owner's decision 6].
+                DispatchEvent::Vital(Vital::Hit) => {
+                    let flat = [0, 2, 5, 6][h.params.len().min(3)];
+                    (5..11).take(flat).map(|i| l(b.param(i))).collect()
+                }
                 // Damage and healing: the amount, who did it and what is left, as
                 // many as the handler names [base-lib-2].
                 DispatchEvent::Vital(_) => {

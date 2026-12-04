@@ -29,7 +29,12 @@ stat base:stat/speed
 ",
         read("examples/assets.txt")
     ));
-    patina_manifold::assets::add_engine(&mut known, &engine().map(|e| patina_host::read_engine_content(&e).unwrap()).unwrap_or_default());
+    patina_manifold::assets::add_engine(
+        &mut known,
+        &engine()
+            .map(|e| patina_host::read_engine_content(&e).unwrap())
+            .unwrap_or_default(),
+    );
     patina_manifold::assets::finish(&mut known);
     let b = build_with(&backend, files, known);
     for d in b.diagnostics.iter().filter(|d| d.is_error()) {
@@ -64,7 +69,9 @@ const SERVER: &str = "component Curse {
 
 #[test]
 fn server_code_ends_an_effect_and_reads_a_stat() {
-    let Some(codes) = refused(&[("curse.pta", SERVER)]) else { return };
+    let Some(codes) = refused(&[("curse.pta", SERVER)]) else {
+        return;
+    };
     assert_eq!(codes, Vec::<&str>::new());
 }
 
@@ -115,7 +122,9 @@ fn the_server_has_no_crosshair() {
     }
 }
 ";
-    let Some(codes) = refused(&[("aim.pta", src)]) else { return };
+    let Some(codes) = refused(&[("aim.pta", src)]) else {
+        return;
+    };
     assert_eq!(codes, ["P0859"]);
 }
 
@@ -249,7 +258,9 @@ component Gate {
 
 #[test]
 fn another_worlds_component_is_called_only_while_it_is_open() {
-    let Some(codes) = refused(&[("gate.pta", WAVES)]) else { return };
+    let Some(codes) = refused(&[("gate.pta", WAVES)]) else {
+        return;
+    };
     assert_eq!(codes, Vec::<&str>::new());
 }
 
@@ -265,7 +276,9 @@ component Gate {
     }
 }
 ";
-    let Some(codes) = refused(&[("gate.pta", src)]) else { return };
+    let Some(codes) = refused(&[("gate.pta", src)]) else {
+        return;
+    };
     assert_eq!(codes, ["P0327"]);
 }
 
@@ -291,7 +304,9 @@ fn a_spawn_gives_its_things_first_values() {
         "let b = world.spawn(@game:brute, at: entity.position, with: Bug(hits: 3))\n        b.despawn()",
     ] {
         let nest = format!("component Nest {{\n    on every 5s {{\n        {body}\n    }}\n}}\n");
-        let Some(codes) = refused(&[("bug.pta", BUG), ("nest.pta", &nest)]) else { return };
+        let Some(codes) = refused(&[("bug.pta", BUG), ("nest.pta", &nest)]) else {
+            return;
+        };
         assert_eq!(codes, Vec::<&str>::new(), "`{body}`");
     }
 }
@@ -312,12 +327,81 @@ fn with_names_this_mods_component_and_its_vars() {
         let nest = format!(
             "component Nest {{\n    on every 5s {{\n        world.spawn(@game:goblin, at: entity.position, {body})\n    }}\n}}\n"
         );
-        let Some(codes) = refused(&[("bug.pta", BUG), ("nest.pta", &nest)]) else { return };
+        let Some(codes) = refused(&[("bug.pta", BUG), ("nest.pta", &nest)]) else {
+            return;
+        };
         assert_eq!(codes, [want], "`{body}`");
     }
     // A value of the wrong type is the var's type error.
     let nest = "component Nest {\n    on every 5s {\n        world.spawn(@game:goblin, at: entity.position, with: Bug(speed: \"fast\"))\n    }\n}\n";
-    let Some(codes) = refused(&[("bug.pta", BUG), ("nest.pta", nest)]) else { return };
+    let Some(codes) = refused(&[("bug.pta", BUG), ("nest.pta", nest)]) else {
+        return;
+    };
     assert_eq!(codes.len(), 1, "{codes:?}");
     assert_ne!(codes, ["P0333"]);
+}
+
+// ---- The owner's decision 7: a spawn with several components' first values ------------
+
+const GLOW: &str = "component Glow {
+    var level = 1
+    sync var lit = false
+}
+";
+
+#[test]
+fn a_spawn_gives_several_components_first_values() {
+    for body in [
+        "world.spawn(@game:goblin, at: entity.position, with: [Bug(speed: 2.0), Glow(level: 3)])",
+        "world.spawn(@game:goblin, at: entity.position, with: [Glow(lit: true, level: 2), Bug()])",
+        "world.spawn(@game:goblin, at: entity.position, with: [Bug(hits: 4)])",
+        "let b = world.spawn(@game:brute, at: entity.position, with: [Bug(lane: .right), Glow()])
+        b.despawn()",
+        // The single form stays, beside the list's.
+        "world.spawn(@game:goblin, at: entity.position, with: Glow(level: 5))
+        world.spawn(@game:goblin, at: entity.position, with: [Glow(level: 5), Bug(speed: 0.5)])",
+    ] {
+        let nest = format!(
+            "component Nest {{
+    on every 5s {{
+        {body}
+    }}
+}}
+"
+        );
+        let Some(codes) = refused(&[("bug.pta", BUG), ("glow.pta", GLOW), ("nest.pta", &nest)])
+        else {
+            return;
+        };
+        assert_eq!(codes, Vec::<&str>::new(), "`{body}`");
+    }
+}
+
+#[test]
+fn a_list_of_components_names_each_once() {
+    for (body, want) in [
+        // No component at all.
+        ("with: []", "P0332"),
+        // An item that is no component's values.
+        ("with: [Bug(speed: 1.0), 2.0]", "P0332"),
+        ("with: [Bug(), Nowhere(speed: 1.0)]", "P0332"),
+        // A component twice, and an item's own mistakes.
+        ("with: [Bug(speed: 1.0), Glow(), Bug(hits: 2)]", "P0333"),
+        ("with: [Glow(level: 1, level: 2), Bug()]", "P0333"),
+        ("with: [Glow(dim: 1)]", "P0333"),
+    ] {
+        let nest = format!(
+            "component Nest {{
+    on every 5s {{
+        world.spawn(@game:goblin, at: entity.position, {body})
+    }}
+}}
+"
+        );
+        let Some(codes) = refused(&[("bug.pta", BUG), ("glow.pta", GLOW), ("nest.pta", &nest)])
+        else {
+            return;
+        };
+        assert_eq!(codes, [want], "`{body}`");
+    }
 }

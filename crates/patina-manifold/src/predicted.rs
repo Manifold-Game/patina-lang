@@ -53,6 +53,9 @@ pub(crate) fn trace_results() -> Vec<ValTy> {
     results.extend([ValTy::I32, ValTy::I64, ValTy::I64]);
     results.extend([ValTy::F64; 3]);
     results.extend([ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64]);
+    // The region it hit, a `HitRegion?`: whether there is one, its key's text and
+    // length [P5; the owner's decision 6, 2026-12-04].
+    results.extend([ValTy::I32, ValTy::I32, ValTy::I32]);
     results
 }
 pub const PLAY_CUE: &str = "patina.host.play_cue";
@@ -472,7 +475,8 @@ impl Glue<'_> {
         let empty = b.un(UnOp::Eqz, ValTy::I32, l(count));
         b.if_(l(empty), |b| b.ret(none.clone()));
         // TraceHitWire: point [f64; 3], normal [f32; 3], distance f32, block
-        // Option<([i32; 3], u32)>, entity Option<(u64, u64)>, region Option<u16>.
+        // Option<([i32; 3], u32)>, entity Option<(u64, u64)>, region Option<String>
+        // (the region's key, the owner's decision 6).
         let px = b.load(MemTy::F64, l(p), 0);
         let py = b.load(MemTy::F64, l(p), 8);
         let pz = b.load(MemTy::F64, l(p), 16);
@@ -510,6 +514,19 @@ impl Glue<'_> {
             b.assign(eh, Expr::Op(l(h)));
             b.assign(eid, Expr::Op(l(i)));
         });
+        // The region's key: a tag, then its length and bytes, read in place.
+        let has_region = b.load(MemTy::U8, l(p), 0);
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        let (region_at, region_len) = (
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+        );
+        b.if_(l(has_region), |b| {
+            let len = read_varint32(b, p);
+            b.assign(region_at, Expr::Op(l(p)));
+            b.assign(region_len, Expr::Op(l(len)));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)));
+        });
         let mut out = vec![
             i32c(1),
             l(px),
@@ -523,6 +540,7 @@ impl Glue<'_> {
         out.extend(normal);
         out.push(l(block));
         out.extend(cell.iter().map(|c| l(*c)));
+        out.extend([l(has_region), l(region_at), l(region_len)]);
         b.ret(out);
         Ok(())
     }

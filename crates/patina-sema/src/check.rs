@@ -7670,9 +7670,11 @@ impl Cx<'_> {
 
     /// `world.spawn(kind, at: place, with: Bug(speed: 2.0))`: the spawn, and the new
     /// thing's `Bug` from its first tick, each var as `with:` gives it or as `Bug`
-    /// declares it [TIER-2 D6; reach]. The call's arguments are the spawn's, then the
-    /// component's index, a mask of the vars given (bit `i` for var `i`) and their
-    /// values in the vars' order. Without `with:` it is the spawn as before.
+    /// declares it [TIER-2 D6; reach]; `with: [Bug(…), Glow(…)]` gives several
+    /// [the owner's decision 7, 2026-12-04]. The call's arguments are the spawn's,
+    /// then how many components, each one's index and a mask of its vars given (bit
+    /// `i` for var `i`), then their values, component by component, in the vars'
+    /// order. Without `with:` it is the spawn as before.
     #[inline(never)]
     fn spawn_form(
         &mut self,
@@ -7708,21 +7710,80 @@ impl Cx<'_> {
         self.host_fn_end(receiver, f, checked, n, range, how)
     }
 
-    /// `with: Bug(speed: 2.0)`: the component's index, the mask of the vars given and
-    /// their values; `None` when it is a mistake (reported).
+    /// `with: Bug(speed: 2.0)`, or several components at once, `with: [Bug(speed:
+    /// 2.0), Glow(level: 3)]`: how many components, each one's index and the mask of
+    /// its vars given, then the given vars' values, component by component in the
+    /// list's order [TIER-2 D6; the owner's decision 7, 2026-12-04]; `None` when it
+    /// is a mistake (reported).
     fn spawn_start(&mut self, arg: ast::Arg<'_>, range: TextRange) -> Option<Vec<Expr>> {
         let at = arg.value().map_or(range, |v| v.range());
-        let shape = |this: &mut Self| {
-            this.report(diag(|| {
+        let v = arg.value()?;
+        let (elements, listed) = match v.kind() {
+            AK::List(items) => (items, true),
+            _ => (vec![v], false),
+        };
+        if elements.is_empty() {
+            self.report(diag(|| {
                 Diagnostic::error(
                     "P0332",
                     at,
-                    "`with:` gives a component of this mod and the first values of its vars: `with: Bug(speed: 2.0)`",
+                    "`with:` gives at least one component: `with: [Bug(speed: 2.0), Glow()]`",
                 )
+                .help("leave `with:` out for a thing with only its prefab's data")
+            }));
+            return None;
+        }
+        let mut groups: Vec<(usize, u64, Vec<Expr>)> = Vec::new();
+        let mut ok = true;
+        for element in elements {
+            let Some((ci, mask, values)) = self.spawn_one(element, listed) else {
+                ok = false;
+                continue;
+            };
+            if groups.iter().any(|(c, ..)| *c == ci) {
+                let name = self.cx.components[ci].name.clone();
+                let at = element.range();
+                self.report(diag(|| {
+                    Diagnostic::error("P0333", at, format!("`with:` gives `{name}` twice"))
+                        .help("give each component once, with all the vars it starts with")
+                }));
+                ok = false;
+                continue;
+            }
+            groups.push((ci, mask, values));
+        }
+        if !ok {
+            return None;
+        }
+        let int = |n: i64| Expr {
+            kind: ExprKind::Int(n),
+            ty: Ty::Int,
+            range: at,
+        };
+        let mut out = vec![int(groups.len() as i64)];
+        for (ci, mask, _) in &groups {
+            out.push(int(*ci as i64));
+            out.push(int(*mask as i64));
+        }
+        out.extend(groups.into_iter().flat_map(|(.., values)| values));
+        Some(out)
+    }
+
+    /// One component of `with:`, `Bug(speed: 2.0)`: its index, the mask of the vars
+    /// given and their values in the vars' order; `None` when it is a mistake
+    /// (reported). `listed` says it is an item of `with:`'s list.
+    fn spawn_one(&mut self, v: ast::Expr<'_>, listed: bool) -> Option<(usize, u64, Vec<Expr>)> {
+        let at = v.range();
+        let shape = |this: &mut Self| {
+            this.report(diag(|| {
+                let what = match listed {
+                    true => "each of `with:`'s items is a component of this mod and the first values of its vars: `with: [Bug(speed: 2.0), Glow()]`",
+                    false => "`with:` gives a component of this mod and the first values of its vars: `with: Bug(speed: 2.0)`",
+                };
+                Diagnostic::error("P0332", at, what)
                 .help("a var `with:` doesn't name starts as the component declares it; its settings are the prefab's data")
             }));
         };
-        let v = arg.value()?;
         let AK::Call {
             callee: Some(callee),
             args: given,
@@ -7794,14 +7855,7 @@ impl Cx<'_> {
         }
         values.sort_by_key(|(i, _)| *i);
         let mask = values.iter().fold(0u64, |m, (i, _)| m | (1u64 << i));
-        let int = |n: i64| Expr {
-            kind: ExprKind::Int(n),
-            ty: Ty::Int,
-            range: at,
-        };
-        let mut out = vec![int(ci as i64), int(mask as i64)];
-        out.extend(values.into_iter().map(|(_, e)| e));
-        Some(out)
+        Some((ci, mask, values.into_iter().map(|(_, e)| e).collect()))
     }
 
     /// `crypt.Waves?.f()` as a statement: when the world is open and its carrier

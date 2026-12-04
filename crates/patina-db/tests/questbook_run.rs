@@ -2634,6 +2634,101 @@ fn the_pipelines_events_are_heard_through_vitals() {
     );
 }
 
+/// The owner's decision 6 (2026-12-04): where an exact hit landed is heard through
+/// `Vitals` as `on vitals.hit(region, by, killed)`, the region of the rig by its key
+/// (the engine's `HitRegion` record, straight after the hit's `DamageApplied`). A
+/// handler names as many of the three as it wants.
+#[test]
+fn a_hit_is_heard_through_vitals_by_its_regions_key() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut known = assets();
+    patina_manifold::assets::add_hit_regions(
+        &mut known,
+        "(regions: [(\"head\", \"game:head\"), (\"hips\", \"game:torso\")])",
+    );
+    db.set_assets(known);
+    db.set_file(
+        "scripts/hp.pta",
+        "component Hp {
+    needs vitals: Vitals
+    pub event head()
+    pub event body()
+    pub event by_who(who: Entity)
+    pub event finished()
+    on vitals.hit(region: HitRegion, by: Entity?, killed: bool) {
+        if region == @game:head { emit head() } else { emit body() }
+        if let who = by { emit by_who(who) }
+        if killed { emit finished() }
+    }
+}
+
+component Plain {
+    needs vitals: Vitals
+    pub event struck()
+    on vitals.hit() { emit struck() }
+}
+"
+        .to_string(),
+    );
+    let linked = linked(db.build(MOD, &Default::default()));
+    let s = &backend.bundle.schemas;
+    let entity = s.variant("HostEvent", "Entity").unwrap().index as u64;
+    let batch = |event: Vec<u8>| {
+        let mut out = Bytes::default()
+            .uint(1)
+            .uint(1)
+            .uint(entity)
+            .uint(event.len() as u64);
+        out.0.extend_from_slice(&event);
+        out.done()
+    };
+    let hit = s.variant("EntityEvent", "HitRegion").unwrap().index as u64;
+    let record = |region: &str, by: bool, killed: bool| {
+        let mut event = Bytes::default()
+            .uint(hit)
+            .uint(ANNE.body)
+            .uint(ANNE.body_id);
+        event = match by {
+            true => event.byte(1).uint(CARRIER.0).uint(CARRIER.1),
+            false => event.byte(0),
+        };
+        event.text(region).byte(u8::from(killed)).done()
+    };
+    // The carrier's shot struck Anne's head, and killed her.
+    let raised = entity_system_of(
+        &backend,
+        &linked,
+        &[(ANNE.body, "hp"), (ANNE.body, "plain")],
+        batch(record("game:head", true, true)),
+    );
+    let mut got = raised.borrow().clone();
+    got.sort();
+    let mut want = vec![
+        (ANNE.body_id, "hp.head".to_string(), Vec::new()),
+        (
+            ANNE.body_id,
+            "hp.by_who".to_string(),
+            Bytes::default().uint(CARRIER.0).uint(CARRIER.1).done(),
+        ),
+        (ANNE.body_id, "hp.finished".to_string(), Vec::new()),
+        (ANNE.body_id, "plain.struck".to_string(), Vec::new()),
+    ];
+    want.sort();
+    assert_eq!(got, want);
+    // The world's doing struck her torso, and she lived.
+    let raised = entity_system_of(
+        &backend,
+        &linked,
+        &[(ANNE.body, "hp")],
+        batch(record("game:torso", false, false)),
+    );
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [(ANNE.body_id, "hp.body".to_string(), Vec::new())]
+    );
+}
+
 /// What a body crafted, placed and broke (base-lib-4, the engine's E16): a component
 /// on the body hears each and says it again.
 const TALLY: &str = "component Tally {

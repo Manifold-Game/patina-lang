@@ -402,6 +402,45 @@ pub fn add_model_sockets(assets: &mut Assets, path: &str, text: &str) {
     }
 }
 
+/// Add the hit regions a file names [P5; the owner's decision 6, 2026-12-04]: a
+/// skeleton profile's `regions:` (`("head", "base:head")`, each role's region) and a
+/// model's `body_regions:` (`"tail": "mymod:tail"`, a bone's or a role's), each a
+/// region's key with its namespace, as `Hit.region` and a hit heard on `Vitals`
+/// name them (`@base:head`). A name without a namespace is the profile's region of
+/// that name, which the profile already lists.
+pub fn add_hit_regions(assets: &mut Assets, text: &str) {
+    let toks = ron::tokens(text);
+    for (i, t) in toks.iter().enumerate() {
+        if !(t.ident("regions") || t.ident("body_regions"))
+            || !toks.get(i + 1).is_some_and(|c| c.punct(':'))
+        {
+            continue;
+        }
+        // The list or map that follows: the first bracket after the colon (a
+        // model's `Map({ … })` opens with its parenthesis).
+        let Some((at, open)) = toks
+            .iter()
+            .enumerate()
+            .skip(i + 2)
+            .take(2)
+            .find(|(_, b)| b.punct('[') || b.punct('{') || b.punct('('))
+        else {
+            continue;
+        };
+        for w in toks[at + 1..].iter() {
+            if w.depth <= open.depth {
+                break;
+            }
+            if let Some(key) = w.text().filter(|k| {
+                k.split_once(':')
+                    .is_some_and(|(ns, name)| !ns.is_empty() && !name.is_empty())
+            }) {
+                assets.add("hit_region", key.to_string());
+            }
+        }
+    }
+}
+
 /// Add a mod's `assets.txt`.
 pub fn add_listed(assets: &mut Assets, text: &str) {
     assets.extend(&Assets::parse(text));

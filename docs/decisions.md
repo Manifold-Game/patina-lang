@@ -934,10 +934,50 @@ call below decided within the rules, owner to confirm, with its alternative]:
   next tick, and can't be asked anything in the run that spawned it. One component a
   spawn; several (a list of components of different types, or a block of assignments
   after the call) is a form the language has no type or statement for, and would be the
-  owner's call. The engine gained `EntityOp::SpawnWith` (index 21): spawn-as with a list
+  owner's call (the owner chose the list, 2026-12-04: the entry below). The engine gained `EntityOp::SpawnWith` (index 21): spawn-as with a list
   of starting values, each a component key and its whole bytes, laid over the
   template as its instance patch, and checked as the mod's own novel components
   [decided under the owner's delegation, 2026-12-04].
+
+- **A spawn with several components' first values** [TIER-2 D6; the owner's decision,
+  2026-12-04]: `world.spawn(kind, at: place, with: [Bug(speed: 2.0),
+  Glow(level: 3)])`. Each item of the list is one of the mod's own server components,
+  written as the single form writes it; the single form `with: Bug(…)` stays. This
+  replaces "one component a spawn" in the entry above.
+  - How it is checked and built [decided under the owner's delegation, 2026-12-04]: an
+    empty list is P0332 (leave `with:` out instead), an item that isn't a component's
+    values is P0332, a component given twice is P0333 (give it once with all its vars),
+    and each item's vars follow the single form's rules. The components start in the
+    list's order, each as the single form starts it. The engine needed nothing new:
+    `EntityOp::SpawnWith` already carries a list of starting values, one a component's
+    part, at most 64; a list whose components have more than 64 parts between them is
+    refused when the mod is built. The call's arguments carry how many components,
+    each one's index and mask, then their values, so a list of one is the single form's
+    code; no byte gate moved.
+
+- **A hit's region is a key** [P5; the owner's decision, 2026-12-04]: `Hit.region` is a
+  `HitRegion?`, an asset key of the rig's hit region (`@base:head`), not an index into
+  one model's region table; and where an exact hit landed is heard through `Vitals` as
+  `on vitals.hit(region: HitRegion, by: Entity?, killed: bool)`, the engine's
+  `hit_region` event, straight after the hit's `damaged`.
+  - What it is built on [decided under the owner's delegation, 2026-12-04]: the engine's
+    trace answer (`TraceHitWire.region`, and gameplay's `reaction::Hit.region` on both
+    machines) carries the region's key where it carried the index; the `trace-hits`
+    payload changed in place (contract track 0.2 is unreleased), so a mod built before
+    reads a trace's answer wrong and is rebuilt. A `HitRegion` is an asset of kind
+    `hit_region`: the namespaced values of a skeleton profile's `regions:` and of a
+    model's `body_regions:` (the driver reads both from a mod's `assets/` and its
+    dependencies'), so `@base:head` names base-humanoid's head, and a model's content
+    region (`@mymod:tail`) its own. It is server and predicted code's, as `normal` and
+    `block` are (both machines name it alike); client code's `camera.trace` has none
+    (P0854). The event is heard through `Vitals` with `died`, `damaged` and `healed`,
+    never as a plain `on hit` (T7), and a handler names as many of its three values as
+    it wants, in order. A `Hit` kept across a `wait` before this has another shape
+    (its region was added), so a frame kept by an older build is not resumed as one.
+  - Not built: base-vitals' `Health` does not re-raise the hit (`on health.hit`); a
+    game hears it on `Vitals` itself. And no Patina call deals an exact hit (one with a
+    region): `entity.damage` is area damage, so a script's own damage raises no hit
+    region; weapons and abilities that trace do. Either is a new form, and the owner's.
 
 - **Area shapes and edits** (TIER-2 A6): `Area` gains `sphere(centre, radius:)` and
   `column(base, radius:, height:)` as cases, so a kept area is still one value and
@@ -2360,7 +2400,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
 - `entity.aim` is the eye position and view direction from the press's input frame, so
   both machines cast the same ray: `entity.aim.trace(within:, hits:, shape:)` with
   `hits:` `.blocks`, `.entities` or `.anything` and `shape:` `.ray` or `.sphere(r)`. A
-  `Hit` has `point`, `normal`, `distance`, `block`, `entity` and `region`. The server
+  `Hit` has `point`, `normal`, `distance`, `block`, `entity` and `region` (a key, the
+  owner's decision of 2026-12-04 below D6's spawn). The server
   rewinds entities to where the player saw them, and its answer wins. `world.trace(from:,
   to:)` is for rays not from a player and is never rewound. The client only sends its
   aim [P5].
