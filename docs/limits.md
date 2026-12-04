@@ -116,18 +116,20 @@ A timer is the engine's: the engine keeps when each runs next, with the entity.
   alone, and it counts against the 4,096 timers as any timer does. A start that fails
   is undone and tried again a second later; a start that waits runs as a task, as a
   timer's code does. It is given nothing (P0506). A block has none (P0475), nor a
-  client component.
+  client component. A world component's start (and its timers' first runs) waits until
+  the ground around where the world's players arrive is loaded; the engine loads it for
+  the start. Ground beyond that is not waited for.
 - **A component's `on catch_up(missed: int, away: time)`** runs once when its entity
   comes back after being saved away: a restart (with the world's
   `manifold:offline-credit`, the server-off time counts too, up to its cap), its world
-  or space opened again, or an entity unloaded and loaded again. `away` is the play time
+  or space opened again, an entity unloaded and loaded again, a player's body when they
+  join again, or an entity waking from dormancy (a creature the AI put down).
+  Asleep, `away` is the time asleep. `away` is the play time
   (and credited server-off time) since its save; `missed` the runs of the component's
   one timer in it (P0459 with none or several), which the timer itself does not run
   again. It runs before the entity's timers, as the only run on it that tick, and it
   can't wait (P0885). An entity saved before this compiler has no stamp and hears
-  none. Not built: a player's body (a component on a player hears no catch-up when they
-  rejoin), and a creature waking from dormancy (H7, which waits on the engine's
-  dormancy hook). It needs `component_catch_ups` from the engine.
+  none. It needs `component_catch_ups` from the engine.
 - A problem that repeats is shown once, with a count: a hundred towers that fail the
   same way are one line, and it does not say which.
 - A mod may declare 4,096 timers, and its timers that are due on one tick run 4,096
