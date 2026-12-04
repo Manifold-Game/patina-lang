@@ -1,18 +1,19 @@
-//! Protected areas [TIER-2 A7]: `world.protect(area, unless: "node", reason: "…")`
-//! and `world.unprotect(area)` over the engine's `manifold:world/protections`.
+//! Protected areas [TIER-2 A7]: `world.protect(area, unless: "node", reason: "…",
+//! until_restart: false)` and `world.unprotect(area)` over the engine's
+//! `manifold:world/protections`.
 //!
 //! The engine keeps one set of protections for each mod and replaces it whole
 //! (`set-protections-bytes`); the glue reads the set (`protections-of-bytes`),
 //! edits it and sets it again, in one run. A protection is one area of the run's
 //! world: its boxes (a box itself; a sphere's or a column's cells as runs along
 //! `z`, merged up `y` where they line up), the node a player needs to edit inside
-//! them, and the reason shown to one refused (the text's message, as the engine's
-//! bytes). Protecting an area already protected replaces its node and reason;
+//! them, the reason shown to one refused (the text's message, as the engine's
+//! bytes), and whether it lasts only until the server restarts. Protecting an area already protected replaces its node and reason;
 //! unprotecting one that isn't is nothing. A refusal (an undeclared node, too many
 //! boxes) fails the run.
 //!
-//! The engine doesn't save protections: they last while the server runs, and a
-//! mod sets them again when it starts.
+//! The engine saves a protection with the world and restores it when the world
+//! loads, unless it was set to last only until the server restarts.
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::AREA_CELLS;
@@ -21,7 +22,7 @@ use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp
 use crate::glue::Glue;
 use crate::glue_ext::FAIL_HERE;
 
-/// `world.protect(area…, node, len, reason, len)`.
+/// `world.protect(area…, node, len, reason, len, until_restart)`.
 pub const PROTECT: &str = "patina.world.protect";
 /// `world.unprotect(area…)`.
 pub const UNPROTECT: &str = "patina.world.unprotect";
@@ -45,6 +46,7 @@ impl Glue<'_> {
         let (boxes_at, _) = self.types.field(&entry, "boxes")?;
         let (node_at, _) = self.types.field(&entry, "node")?;
         let (reason_at, _) = self.types.field(&entry, "reason")?;
+        let (until_at, _) = self.types.field(&entry, "until-restart")?;
         let world_case = self.types.case(&volume, "world")?;
         let space_at = volume_at + self.types.variant_payload(&volume)?;
         let (set, set_sig) = self.import(m, &iface, "set-protections-bytes")?;
@@ -59,7 +61,7 @@ impl Glue<'_> {
         );
         let mut params = area.clone();
         if !unprotect {
-            params.extend([ValTy::I32; 4]);
+            params.extend([ValTy::I32; 5]);
         }
         let name = if unprotect { UNPROTECT } else { PROTECT };
         let mut b = FnBuilder::new(name, params, vec![]);
@@ -124,6 +126,8 @@ impl Glue<'_> {
             b.store(MemTy::I32, l(at), node_at + 4, l(b.param(base + 1)));
             b.store(MemTy::I32, l(at), reason_at, l(b.param(base + 2)));
             b.store(MemTy::I32, l(at), reason_at + 4, l(b.param(base + 3)));
+            let until = b.bin32(BinOp::Ne, l(b.param(base + 4)), i32c(0));
+            b.store(MemTy::U8, l(at), until_at, l(until));
             b.assign(kept, Expr::Bin(BinOp::Add, ValTy::I32, l(kept), i32c(1)));
         }
         let rp = Self::alloc(&mut b, self.types.size(&set_ret).max(16), 8);

@@ -1489,9 +1489,10 @@ host fn Edit.revert() -> int fails FillError = "guest:edit.revert"
 // is the minions'")`. A player without the node is refused, shown the reason, and so
 // is another mod's edit; the mod's own edits pass. The node is one the mod declares
 // in mod.toml or lists under `[permissions] uses` (P0442). Protecting an area already
-// protected gives it this node and reason. The engine doesn't save protections: they
-// last while the server runs, so protect again when the world starts. Server code.
-host fn World.protect(area: Area, unless: string, reason: text) = "guest:world.protect"
+// protected gives it this node and reason. A protection is saved with the world and
+// back when it loads; `until_restart: true` keeps one only while the server runs, for
+// one tied to something a restart ends. Server code.
+host fn World.protect(area: Area, unless: string, reason: text, until_restart: bool = false) = "guest:world.protect"
 // Stop protecting an area: the protection made for exactly this area. Nothing if
 // there is none.
 host fn World.unprotect(area: Area) = "guest:world.unprotect"

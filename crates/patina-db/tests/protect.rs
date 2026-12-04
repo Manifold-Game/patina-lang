@@ -42,6 +42,10 @@ fn an_area_is_protected_by_a_node_the_mod_knows() {
             "world.protect(Area.box(here, to: here.above), unless: \"circuit.build\", reason: \"Kept\")",
             USES,
         ),
+        (
+            "world.protect(Area.box(here, to: here), unless: \"game.build\", reason: \"Sealed\", until_restart: true)",
+            DECLARES,
+        ),
         ("world.unprotect(Area.column(here, radius: 1, height: 3))", NEITHER),
     ] {
         let Some(o) = build(body, manifest) else { return };

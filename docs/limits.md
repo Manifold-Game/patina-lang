@@ -1560,7 +1560,7 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 
 ## Protected areas (`world.protect`, `world.unprotect`, TIER-2 A7)
 
-- **`world.protect(area, unless: "node", reason: "…")`** keeps an area of the run's
+- **`world.protect(area, unless: "node", reason: "…", until_restart: false)`** keeps an area of the run's
   world from edits by any actor that holds neither the node nor
   `world.protected-bypass`: a player's own edit is refused and shown the reason, and
   so is another mod's edit made for a player or for itself. The mod's own edits made
@@ -1575,9 +1575,13 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   shape and values) gives it the new node and reason; `world.unprotect(area)` lets
   go of the protection made for exactly that area, and is nothing for any other.
   Two areas that overlap are two protections.
-- **Not saved**: the engine keeps protections while the server runs (its own rule:
-  a protecting mod keeps its claims). A mod that wants them after a restart protects
-  again when its world starts.
+- **Saved with the world**: the engine writes a protection into the world's save and
+  restores it when the world loads, so a mod needn't protect again at start.
+  `until_restart: true` keeps one only while the server runs, for one tied to something
+  a restart ends. A paused call is saved too, so a round that seals its board and waits
+  carries on after a restart still sealed, and its own `unprotect` lets go: such a seal
+  wants the default. Protecting the same area again sets this too. A saved protection of a mod no longer loaded is kept, unenforced, for when it
+  comes back.
 
 ## Moving a player (`player.teleport`, tier 1)
 

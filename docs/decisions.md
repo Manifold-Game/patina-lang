@@ -861,12 +861,17 @@ call below decided within the rules, owner to confirm, with its alternative]:
   whole set from the engine and set it again, since the engine replaces a mod's set
   whole; a protection is keyed by its area (the same shape and values replace, a
   different one adds), not by a handle the script keeps. Spheres and columns go to the
-  engine as boxes (runs along `z`, merged up `y`). Protections are not saved, as the
-  engine's own contract has them (a protecting mod keeps its claims): a script protects
-  again when its world starts. The engine gained `protections-of`, and the bytes pair
-  `protections-of-bytes`/`set-protections-bytes` so a reason is a `text` [decided under
-  the owner's delegation, 2026-12-02]. Whether protections should outlive a restart
-  without the script doing it is the owner's call.
+  engine as boxes (runs along `z`, merged up `y`). The engine gained `protections-of`,
+  and the bytes pair `protections-of-bytes`/`set-protections-bytes` so a reason is a
+  `text` [decided under the owner's delegation, 2026-12-02].
+- **Protections outlive a restart** (TIER-2 A7): the engine saves them with the world
+  and restores them when it loads; `world.protect(…, until_restart: true)` keeps one only
+  while the server runs, for one tied to something a restart ends. Saved is the default,
+  and suits a round's seal: its paused call is saved too, carries on after a restart and
+  lets go of the seal itself. They are kept by the engine, not by Patina:
+  Patina has no saved place of a mod's own short of a world component, and every mod,
+  in any language, gets it [owner, 2026-12-04]. The alternative: the compiler adding a
+  hidden world component to keep them and protect again when a world opens.
 
 - **Area shapes and edits** (TIER-2 A6): `Area` gains `sphere(centre, radius:)` and
   `column(base, radius:, height:)` as cases, so a kept area is still one value and

@@ -5,6 +5,9 @@
 //! One mod, written here, declaring the node (admins hold it); the test makes the
 //! joining player a player. The area is a sphere, so the glue's boxes are its cells:
 //! a cell of its bounds outside it stays editable.
+//!
+//! Then a restart: a protection is saved with the world and back after it, and one
+//! set `until_restart: true` is not.
 
 mod support;
 
@@ -163,5 +166,111 @@ fn an_area_is_protected_from_players_without_the_node_and_let_go() {
     assert_eq!(corner, 1, "a corner of its bounds, outside the sphere, not: {seen}");
     assert_eq!(far, 1, "nor a cell away from it: {seen}");
     assert_eq!(after, 1, "editable once let go: {seen}");
+    server.shutdown().unwrap();
+}
+
+/// Protects twice on its first second: a box kept across restarts, and a sphere for
+/// this run only.
+const SAVING: &str = r#"component Guard {
+    sync var runs = 0
+    on every 1s {
+        runs += 1
+        if runs != 1 { return }
+        let here = entity.position.block
+        world.protect(Area.box(here.above, to: here.above.above), unless: "patina-prot.build", reason: "Kept across restarts")
+        world.protect(Area.sphere(here.above, radius: 3), unless: "patina-prot.build", reason: "Only this run", until_restart: true)
+    }
+}
+"#;
+
+/// Protects nothing: what is protected after the restart came from the save.
+const IDLE: &str = r#"component Guard {
+    sync var runs = 0
+}
+"#;
+
+/// Serve the mod built under `tmp`, its world saved under it too, and join a
+/// player.
+fn serve(tmp: &std::path::Path) -> (manifold_mod_test::Server, manifold_mod_test::Client) {
+    let booted = ModTest::at(tmp.join(MOD))
+        .with_dev_mod(tmp.join(PACK))
+        .boot()
+        .expect("the mods boot");
+    let mut server = booted
+        .serve_with(
+            ServeOptions::default()
+                .development()
+                .saves_in(tmp.join("saves"))
+                .fill_block(format!("{PACK}:floor")),
+        )
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    for _ in 0..400 {
+        if ada.player_id().is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    server.step_with(&mut [&mut ada], 60 * 3).unwrap();
+    (server, ada)
+}
+
+/// The mod's protections as the engine holds them: each one's reason (its words, or
+/// its message's key) and whether it lasts only until the restart.
+fn held(server: &mut manifold_mod_test::Server) -> Vec<(String, bool)> {
+    use manifold_server_state::protections::Protections;
+    server
+        .with_world(|world| {
+            world
+                .resource::<Protections>()
+                .of(MOD)
+                .iter()
+                .map(|p| {
+                    let told = p.reason.as_plain().unwrap_or(&p.reason.key);
+                    (told.to_string(), p.until_restart)
+                })
+                .collect()
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_protection_is_saved_unless_it_lasts_until_the_restart() {
+    support::home();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(MOD);
+    write(&dir, "mod.toml", MANIFEST);
+    write(&dir, "scripts/guard.pta", SAVING);
+    let mut session = Session::open(&dir, &[]);
+    session
+        .build()
+        .unwrap_or_else(|e| panic!("the mod compiles: {e:#?}"));
+    player_pack(&tmp.path().join(PACK), PACK, PARTS, true);
+
+    let (mut server, ada) = serve(tmp.path());
+    let problems = support::problems(&mut server);
+    assert!(problems.is_empty(), "{problems:#?}");
+    let got = held(&mut server);
+    let seen = format!("{got:?}");
+    let [(kept, false), (only, true)] = &got[..] else {
+        panic!("a saved one, then one until the restart: {seen}");
+    };
+    assert!(support::is_text(kept, "Kept across restarts"), "{seen}");
+    assert!(support::is_text(only, "Only this run"), "{seen}");
+    drop(ada);
+    server.shutdown().unwrap();
+
+    // Started again with a script that protects nothing.
+    write(&dir, "scripts/guard.pta", IDLE);
+    session
+        .build()
+        .unwrap_or_else(|e| panic!("the idle mod compiles: {e:#?}"));
+    let (mut server, _ada) = serve(tmp.path());
+    let got = held(&mut server);
+    let seen = format!("{got:?}");
+    let [(kept, false)] = &got[..] else {
+        panic!("the saved one back, the other gone: {seen}");
+    };
+    assert!(support::is_text(kept, "Kept across restarts"), "{seen}");
     server.shutdown().unwrap();
 }
