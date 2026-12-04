@@ -11,7 +11,8 @@ its id. It builds into one component the engine loads.
 
 A mod's scripts make one namespace: what one file declares, every other file uses by its
 bare name. Inside a mod, `pub` matters only for what other mods see; a component's vars are
-changed only by its own code, through its functions.
+changed only by its own code, through its functions, except a `pub var`, which any
+component of the mod changes (`purse.coins += 5`, `p.Purse.coins = 0`).
 
 ## Dependencies
 
@@ -21,9 +22,13 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
 
 - A dependency's `pub` names are visible bare. The mod's own names win, so adding a
   dependency never changes code that worked.
-- A name two dependencies share is in scope from neither, and using it is an error.
-  Naming which one (`beltworks.Conveyor`, or renaming with `import`) is decided and not
-  built yet.
+- A name two dependencies share is in scope from neither, and using it bare is an error
+  where it is used (P0609). Say which by its mod (`needs belt: beltworks.Conveyor`,
+  `world.all(minecarts.Conveyor)`), or rename one for a file.
+- `import beltworks.Conveyor` at the top of a file names a dependency's `pub` component
+  or type bare in that file, and `import beltworks.Conveyor as Belt` names it `Belt`
+  there instead. An import names only a dependency's `pub` name, never takes one of the
+  mod's own names, and holds only in its own file; the mod's own names need none.
 - A script names its own mod's assets and its dependencies'. An asset that only a mod it
   doesn't list declares is an error where it is named.
 - A `match` on another mod's enum always needs `else`, so adding a case to a `pub enum` is
@@ -36,8 +41,8 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
 
 ## What crosses between mods
 
-Across mods only `pub` things exist: components, functions, events, traits, enums,
-structs, amounts and `pub var`s. A public signature must be public all the way down: a
+Across mods only `pub` things exist: components, blocks, functions, events, traits,
+enums, structs, amounts, `pub let` settings and `pub var`s. A public signature must be public all the way down: a
 `pub fn` can't take a type that isn't `pub`.
 
 An `internal fn` stays its own mod's: every component of the mod calls it, and so does
@@ -66,7 +71,9 @@ built while it was `pub` can't call it either. Its mod's surface names it in a c
 - **Vars.** A `pub var` of a `pub` component is read by other mods (`v.Vault.visits`, or
   `vault.visits` through `needs`), through a function its mod makes for it, so its
   layout stays the mod's own; an amount reads as how much it holds. Other mods never
-  write it.
+  write it (P0213).
+- **Settings.** A `pub let` of a `pub` component is read by other mods as a `pub var`
+  is (`belt.speed`); a plain `let` is its own mod's (P0231).
 - **Events.** A `pub event` reaches handlers in mods that depend on its raiser, and so do
   the events of the `pub` traits a dependency's component offers (`on belt.thawed`, through
   `needs`). A trait's event is heard from whatever offers the trait, in any mod:
@@ -243,7 +250,8 @@ pub component Bank {
 }
 ```
 
-**Not built yet:** `import`, to rename a dependency's name; running an `if mod` block,
+**Not built yet:** naming a type (an enum, a struct or a trait) two dependencies share,
+by its mod or an `import`; running an `if mod` block,
 which waits for the engine;
 aliases for renamed data keys, which the engine's data registry keeps; hearing a trait's
 events from a mod this one doesn't depend on, which waits for the engine. Still open: naming other mods an `internal fn` admits besides its own (after 1.0; the

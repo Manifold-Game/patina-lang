@@ -51,16 +51,17 @@ not listed here is still open.
   [decided by the owner, 2026-11-11]. <!-- proof: test crates/patina-syntax/tests/src/lex_test.rs::newlines_end_statements_unless_the_line_continues; test crates/patina-syntax/tests/review_slips.rs::sy11_an_optional_chain_may_start_a_line; test crates/patina-db/tests/review_sema_text.rs::sy6_a_case_on_a_line_of_its_own_says_it_was_read_with_the_line_above -->
 - The compiler reads a mod's data files as RON: a comment or the inside of a string is
   never data [decided under the owner's delegation, 2026-11-13]. <!-- proof: test crates/patina-db/tests/review_backend_assets.rs::bk5_data_is_read_as_ron_not_searched_as_text; test crates/patina-db/tests/review_backend_screens.rs::bk10_screen_bindings_are_read_as_ron -->
-- Imports use `import`. Rust's `use` would clash with the engine's `use` event. (Not built
-  yet: `import` doesn't parse, P0101.) <!-- proof: not-built import does not parse in the compiler's tree parser (P0101); no-code why `use` is not the word -->
+- Imports use `import`. Rust's `use` would clash with the engine's `use` event. <!-- proof: test crates/patina-syntax/tests/surface_syntax.rs::an_import_names_a_mod_and_one_of_its_names; test crates/patina-db/tests/surface.rs::an_import_names_a_dependencys_component_in_its_file; test crates/patina-db/tests/surface.rs::an_import_holds_in_its_own_file; test crates/patina-db/tests/surface.rs::what_an_import_cannot_name; no-code why `use` is not the word -->
 - A mod is one namespace across its files. Its dependencies' `pub` names are visible bare
   too (`mod.toml` already lists them); the mod's own names win, so adding a dependency
   never changes existing code. A clash between two dependencies is an error where used,
   fixed by qualifying (`beltworks.Conveyor`) or renaming (`import beltworks.Conveyor as
   Belt`). A mod you don't depend on is unknown to the compiler. Engine built-ins are
   always visible; mod names are reserved; hover shows each name's mod and version [X1].
-  (Qualifying is built: `beltworks.Conveyor` names a dependency's type, freeze. Not built
-  yet: renaming, `import … as`, P0101.) <!-- proof: test crates/patina-db/tests/freeze.rs::own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/freeze.rs::a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; error P0609; error P0608; ladder examples/scripts/11-questbook; not-built renaming a clashing name with import as (P0101); untested mod names reserved and hover showing a name's mod and version -->
+  (Built: qualifying a dependency's component or type, `import` and `import … as`, and
+  the error where a component two dependencies share is used bare: in a `needs`, a
+  `with`, a query and a member. Not built yet: naming a type, an enum, a struct or a
+  trait, that two dependencies share, by its mod or an `import`.) <!-- proof: test crates/patina-db/tests/freeze.rs::own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/surface.rs::a_component_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/surface.rs::the_mods_own_component_wins_over_a_dependencys; test crates/patina-db/tests/surface.rs::an_import_names_a_dependencys_component_in_its_file; test crates/patina-db/tests/freeze.rs::a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; error P0609; error P0608; ladder examples/scripts/11-questbook; not-built naming a type two dependencies share by its mod or an import (P0609); untested mod names reserved and hover showing a name's mod and version -->
 - A script names its own mod's assets and its dependencies'. An asset that only a mod
   it does not list under `[deps]` declares is an error where it is named, by which
   mod's data declared it, never by the key's namespace. What `assets.txt` lists by hand
@@ -112,10 +113,10 @@ not listed here is still open.
   component, refused with P0229; on a `pub` trait it is built (crossmod); a `with` filter or `if let x: T with C` reaches a component a value may
   not carry.) <!-- proof: ladder examples/scripts/02-coin/coin.pta; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; test crates/patina-db/tests/review_sema_rules.rs::s12_a_copy_of_a_parameter_keeps_what_its_with_says; error P0212; test crates/patina-db/tests/crossmod.rs::t_a_dependencys_trait_is_asked_of_one_entity; not-built `.Name?` on a component such as player.CoinPurse? (refused P0229 now) -->
 - `var`s can be read anywhere, but only their own component changes them, through
-  `pub fn`. `pub var` opts out [C3]. (Another entity's var is read since tower-defense,
-  and another mod reads a `pub var` since base-lib-2, below. Not built yet: reading a
-  needed component's var, P0909, and `pub var`'s opt-out inside its mod: another
-  component there still can't change it.) <!-- proof: test crates/patina-db/tests/tower_defense.rs::another_entitys_var_is_read; error P0213; test crates/patina-db/tests/x4_calls.rs::a_dependencys_pub_var_is_read_through_its_function; not-built reading a needed component's var (P0909) and pub var's opt-out inside its mod -->
+  `pub fn`. `pub var` opts out [C3]: any component of its mod changes it, through a
+  function the compiler makes for it, so the var's layout stays its component's own.
+  (Another entity's var is read since tower-defense, a needed component's since the
+  surface batch, and another mod reads a `pub var` since base-lib-2, below.) <!-- proof: test crates/patina-db/tests/tower_defense.rs::another_entitys_var_is_read; error P0213; test crates/patina-db/tests/x4_calls.rs::a_dependencys_pub_var_is_read_through_its_function; test crates/patina-db/tests/surface.rs::a_needed_components_vars_and_settings_are_read; test crates/patina-db/tests/review_sema_rules.rs::s12_reading_a_needed_component_s_var_builds; test crates/patina-db/tests/surface.rs::a_pub_var_is_changed_anywhere_in_its_own_mod -->
 - A component goes on the thing whose state it holds. Player data goes on the player
   archetype (Studio › Experience › Player components) [C1]. Logic that belongs to a whole
   world is a world component, reached as `world.KingOfTheHill` [M1]. <!-- proof: test e2e/manifold/tests/koth.rs::the_round_end_to_end; ladder examples/scripts/04-tower-defense/enemy.pta; ladder examples/scripts/02-coin/coin_purse.pta; untested the studio's Player components page -->
@@ -1676,12 +1677,12 @@ owner, 2026-11-20, accepting the provisional call]:
   run quietly, the rule `me` and `sync(owner)` already follow, so `tower.Part.reach`
   needs no `?`. The read is plain, not an optional view as `me.Wand` is: the entity is
   one the code holds, and its absence is the race of a frame, not a case to handle.
-  Another mod's component waits (P0909): a part's key there is the other mod's. <!-- proof: test crates/patina-db/tests/client_remote_reads.rs::client_code_reads_its_worlds_component_and_another_entitys; test crates/patina-db/tests/client_remote_reads.rs::no_carrier_yet_ends_the_frame_quietly; test e2e/manifold/tests/d_rules.rs::the_language_rules_d1_to_d5_on_the_engine; untested client code reading another mod's component refused with P0909 -->
+  Another mod's component waits (P0909): a part's key there is the other mod's. <!-- proof: test crates/patina-db/tests/client_remote_reads.rs::client_code_reads_its_worlds_component_and_another_entitys; test crates/patina-db/tests/client_remote_reads.rs::no_carrier_yet_ends_the_frame_quietly; test e2e/manifold/tests/d_rules.rs::the_language_rules_d1_to_d5_on_the_engine; error P0909 -->
 - Client code reads the settings of what it needs, as it reads its own: settings are
   the data's, the same on every machine. Their part goes to clients only when some
   client code of the mod reads them, so a mod that doesn't pays nothing [D2; decided
-  under the owner's delegation, 2026-12-02]. Server code still reads another
-  component's settings only through its functions (P0213), as it reads its vars. <!-- proof: test crates/patina-db/tests/client_reads.rs::client_code_reads_the_drawn_place_and_a_needs_settings; test crates/patina-db/tests/client_reads.rs::server_code_still_reads_another_components_settings_through_its_functions; error P0213 -->
+  under the owner's delegation, 2026-12-02]. Server code reads another component's
+  settings as it reads its vars: a needed component's directly (`turret.reach`) [C3]. <!-- proof: test crates/patina-db/tests/client_reads.rs::client_code_reads_the_drawn_place_and_a_needs_settings; test crates/patina-db/tests/client_reads.rs::server_code_reads_a_needed_components_settings_as_its_vars -->
 
 ## Functions and constants at the top of a file
 
@@ -2774,7 +2775,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   signatures (each marked when it computes only) and its `pub amount` kinds are on its
   published surface. `with C` and `p.C.f(…)` call them through the engine's mod calls, and
   held amounts move across the call, with a use after the move a compile error
-  [decided under the owner's delegation, 2026-11-17]. <!-- proof: test crates/patina-db/tests/freeze.rs::a_mods_surface_is_what_it_declares_pub; test crates/patina-db/tests/freeze.rs::a_pub_signature_is_pub_all_the_way_down_and_crosses; error P0417; test crates/patina-db/tests/x4_calls.rs::a_dependencys_pub_var_is_read_through_its_function; test crates/patina-db/tests/x4_calls.rs::the_surface_carries_the_amount_and_the_purse; test crates/patina-db/tests/x4_calls.rs::what_is_handed_over_is_gone; untested another mod's write to a pub var refused and the studio listing a mod's public surface -->
+  [decided under the owner's delegation, 2026-11-17]. A `pub let` is read as a `pub var`
+  is, and a `pub block` is on the surface with the traits it offers. <!-- proof: test crates/patina-db/tests/freeze.rs::a_mods_surface_is_what_it_declares_pub; test crates/patina-db/tests/blocks_check.rs::a_pub_block_is_on_the_surface; test crates/patina-syntax/tests/surface_syntax.rs::a_block_may_be_pub; test crates/patina-db/tests/freeze.rs::a_pub_signature_is_pub_all_the_way_down_and_crosses; error P0417; test crates/patina-db/tests/x4_calls.rs::a_dependencys_pub_var_is_read_through_its_function; test crates/patina-db/tests/x4_calls.rs::the_surface_carries_the_amount_and_the_purse; test crates/patina-db/tests/x4_calls.rs::what_is_handed_over_is_gone; test crates/patina-db/tests/surface.rs::another_mods_pub_var_is_changed_only_by_its_own_mod; test crates/patina-db/tests/surface.rs::another_mod_reads_pub_lets_and_vars_only; test crates/patina-syntax/tests/surface_syntax.rs::a_setting_may_be_pub; error P0231; untested the studio listing a mod's public surface -->
 - A call to another mod's `pub fn` runs as that mod: everything it does is that mod's
   doing, under its permissions. Unique values (amounts, stacks) pass across such calls
   freely. The call runs inside the caller's run and spends its fuel; a failure it reports
@@ -3667,12 +3669,13 @@ except where marked]:
   old names newest first. No saved state holds a trait value (a var can't, P0407; data
   is read by today's names), so a struct's name is saved only as text a script kept
   (`"{x}"` in a `string`). `x.names` is a trait value's struct names, today's first, for
-  code that compares such text. An old name can't be a struct's name now (P0976) or be
-  given twice, in one struct or two (P0977). The alternative, a decoder that reads a
+  code that compares such text. An old name can't be the name of one of the mod's own
+  structs now (P0976), a dependency's may be, or be given twice, in one struct or two
+  (P0977). The alternative, a decoder that reads a
   value saved under an old name as the renamed struct, has nothing to read until a var
   may hold a trait value: it is the shape to build then. A rename changes no persist
   version: a part's shape names no struct [Q7; decided under the owner's delegation,
-  2026-11-21, versioning-1]. <!-- proof: test crates/patina-db/tests/versioning.rs::names_lists_a_structs_names_todays_first; test crates/patina-db/tests/versioning.rs::an_old_struct_name_is_no_struct_now_and_is_given_once; test crates/patina-db/tests/questbook_run.rs::a_task_struct_renamed_with_was_keeps_every_count; error P0976; error P0977; untested a struct rename changing no persist version -->
+  2026-11-21, versioning-1]. <!-- proof: test crates/patina-db/tests/versioning.rs::names_lists_a_structs_names_todays_first; test crates/patina-db/tests/versioning.rs::an_old_struct_name_is_no_struct_now_and_is_given_once; test crates/patina-db/tests/surface.rs::a_was_name_may_be_a_dependencys_struct; test crates/patina-db/tests/questbook_run.rs::a_task_struct_renamed_with_was_keeps_every_count; error P0976; error P0977; untested a struct rename changing no persist version -->
 - Old names are not aliases in data files: the engine checks data against today's
   names and cases. An old case or struct name in data is an error (P0611, P0614) that
   names it now, with a fix. The alternative, the engine's data stage reading old names,

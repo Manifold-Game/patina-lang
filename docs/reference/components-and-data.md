@@ -27,7 +27,9 @@ run undoes it. Nothing is ever created by reaching it.
 ## Settings
 
 A setting (`let`) is tuned for each placed thing in the inspector, and code reads it but
-never changes it. Its type picks the inspector's control:
+never changes it. Other components of the mod read it too (`turret.reach`); other mods
+read only a `pub let` ([Mods and dependencies](mods.md#what-crosses-between-mods)). Its
+type picks the inspector's control:
 
 | Setting | Control |
 |---|---|
@@ -120,7 +122,8 @@ component Thermometer {
 
 `block Name { … }` is behaviour for one type of block. One script serves every block of
 the type and costs nothing until something happens to one. Inside, `block` is the block
-the run is about (`block.position`).
+the run is about (`block.position`). `pub block` puts it on the mod's surface with the
+traits it offers, for mods that depend on it.
 
 - **State** is the block's **properties**, declared in its definition (the `.block.ron`
   file), where its models, collision and light switch on them. Code reads and changes a

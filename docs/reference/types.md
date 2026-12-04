@@ -406,8 +406,8 @@ function's parameter can't name a trait in its `with` (P0210).
 - `thing.Health` is the `Health` component on another entity. The thing's type must say
   it carries one: a handler's parameter filters by it (`on use(by: Player with Health)`
   runs only for players who carry one), and `if let x: Player with Health = thing`
-  narrows. A call on another entity's component calls its `pub fn`s; reading another
-  component's var is not built.
+  narrows. A call on another entity's component calls its `pub fn`s, and its vars and
+  settings are read (`thing.Health.current`).
 - A player has no name a script can read yet.
 - `player.teleport(to: spot)` moves the player's body so its feet stand at `spot` and
   gives back where they stand (a body that doesn't fit stands nearby); `yaw: 180deg`

@@ -20,9 +20,11 @@ also declare functions and constants at its top, named in lowercase
 | `fn name(…) { … }`, `let name = value` | a function or a constant any of the mod's code names |
 
 `pub` before an item puts it on the mod's public surface, for mods that depend on it
-([Mods and dependencies](mods.md)).
+([Mods and dependencies](mods.md)). `import beltworks.Conveyor`, or `import
+beltworks.Conveyor as Belt`, at a file's top names a dependency's `pub` component or type
+in that file ([Mods and dependencies](mods.md#dependencies)).
 
-**Not built yet:** `import`, type aliases (`type Critter = Entity with Health`) and
+**Not built yet:** type aliases (`type Critter = Entity with Health`) and
 `item Name { … }` (an item kind's behaviour). They are decided and parse in no file
 today. (`if mod name { … }` is built: [Mods and dependencies](mods.md).)
 
@@ -68,7 +70,9 @@ owning player only, and `sync(viewers)` to players with a screen open on it. A v
 starting value is a literal: a number, a quantity, a bool, text, an enum case, `none`,
 `[]` or `[:]`.
 
-A var is read anywhere in its mod, and changed only by its own component's code.
+A var is read anywhere in its mod, and changed only by its own component's code. A
+`pub var` is changed by any component of the mod (`purse.coins += 5`), and only read by
+other mods.
 
 `var load = 0.0 was items_on_belt` renames a var while keeping its saved values
 ([saved state](components-and-data.md#saved-state-across-versions)).
@@ -76,8 +80,9 @@ A var is read anywhere in its mod, and changed only by its own component's code.
 ### Needs
 
 `needs hinge: Hinge` declares that the component works with a sibling component on the
-same entity, reached by the name given. The studio adds the needed component when this
-one is added.
+same entity, reached by the name given: its `pub fn`s are called (`hinge.toggle()`) and
+its vars and settings read (`hinge.open`). The studio adds the needed component when
+this one is added.
 
 ```patina
 component Hinge {
