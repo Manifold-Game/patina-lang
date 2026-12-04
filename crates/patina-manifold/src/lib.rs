@@ -1705,8 +1705,9 @@ impl Backend {
             let f = glue.here_set_fn(&mut m);
             m.functions.push(f);
         }
-        // `world.spawn(…, with: Bug(…))`: a spawn for each component and set of vars
-        // a call gives [TIER-2 D6; reach].
+        // `world.spawn(…, with: Bug(…))` or `with: [Bug(…), Glow(…)]`: a spawn for
+        // each list of components and sets of vars a call gives [TIER-2 D6; reach;
+        // the owner's decision 7, 2026-12-04].
         let mut spawns_with: std::collections::BTreeSet<String> = Default::default();
         for f in &m.functions {
             each_inst(&f.body, &mut |i| {
@@ -1721,13 +1722,17 @@ impl Backend {
             });
         }
         for n in &spawns_with {
-            let Some((ci, mask)) = world::spawn_with_of(n) else {
+            let Some(groups) = world::spawn_with_of(n) else {
                 continue;
             };
-            let fr = frames
-                .get(ci)
-                .ok_or("`with:` names a component with no frame (a compiler bug)")?;
-            let f = glue.spawn_with_fn(&mut m, fr, ci, mask)?;
+            let mut with = Vec::with_capacity(groups.len());
+            for (ci, mask) in groups {
+                let fr = frames
+                    .get(ci)
+                    .ok_or("`with:` names a component with no frame (a compiler bug)")?;
+                with.push((fr, ci, mask));
+            }
+            let f = glue.spawn_with_fn(&mut m, &with)?;
             m.functions.push(f);
         }
         // The screen calls the mod makes [C5, P6; items-screens-1].
@@ -4934,7 +4939,10 @@ impl Backend {
         glue.exports(&mut m, declarations.clone(), &names, &client_names)?;
         // The world a run's entity is in, asked in one place for all that read it
         // [O8; reach].
-        if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SPACE)) {
+        if m.functions
+            .iter()
+            .any(|f| calls(&f.body, blocks::HERE_SPACE))
+        {
             // No code keeps an entity (only blocks' and client code's runs read the
             // world): every run's is its cell's or the default one, asked of no one.
             let f = match m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
@@ -5106,7 +5114,10 @@ fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<
         ids.push(glue.pointer_view()?);
     }
     // The cursor target for `crosshair` [reach].
-    if client::CROSSHAIR_FNS.iter().any(|f| m.function(f).is_some()) {
+    if client::CROSSHAIR_FNS
+        .iter()
+        .any(|f| m.function(f).is_some())
+    {
         ids.push(glue.cursor_target_view()?);
     }
     // The device for `me.device`, `me.gamepad` and `on device_changed` [tier 1].

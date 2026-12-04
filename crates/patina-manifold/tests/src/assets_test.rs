@@ -135,3 +135,45 @@ fn the_engine_s_blocks_are_read_from_its_content_list() {
         ]
     );
 }
+
+/// A skeleton profile's `regions:` and a model's `body_regions:` name hit regions by
+/// their keys: each value with its namespace, once, and nothing else of the file (a
+/// role's name, an alias's `mixamorig:Hips`, a socket) [P5; the owner's decision 6].
+#[test]
+fn profiles_and_models_name_hit_regions() {
+    let mut assets = patina_sema::Assets::default();
+    super::add_hit_regions(
+        &mut assets,
+        "(
+  roles: [(name: \"hips\", aliases: [(family: Mixamo, names: [\"mixamorig:Hips\"])])],
+  regions: [
+    (\"hips\", \"base:torso\"),
+    (\"head\", \"base:head\"),
+    (\"neck\", \"base:head\"),
+  ],
+)",
+    );
+    super::add_hit_regions(
+        &mut assets,
+        "(
+  body_regions: Map({
+    \"head\": \"base:head\",
+    \"tail\": \"mymod:tail\",
+    \"leg\": \"legs\",
+  }),
+  sockets: { \"eyes\": (node: \"base:eyes\") },
+)",
+    );
+    let got: Vec<(String, String)> = assets
+        .iter()
+        .map(|(k, kind)| (k.to_string(), kind.to_string()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("base:head".to_string(), "hit_region".to_string()),
+            ("base:torso".to_string(), "hit_region".to_string()),
+            ("mymod:tail".to_string(), "hit_region".to_string()),
+        ]
+    );
+}

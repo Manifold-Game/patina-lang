@@ -434,10 +434,12 @@ fn no_hit() -> Vec<Val> {
     v
 }
 
-/// A client hit's normal and block: none read, so zero and none (P5).
+/// A client hit's normal, block and region: none read, so zero and none (P5; the
+/// region since the owner's decision 6).
 fn no_normal_or_block() -> Vec<Val> {
     let mut v = vec![Val::F64(0.0); 3];
     v.extend([Val::I32(0), Val::I64(0), Val::I64(0), Val::I64(0)]);
+    v.extend([Val::I32(0), Val::I32(0), Val::I32(0)]);
     v
 }
 

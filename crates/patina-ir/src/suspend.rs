@@ -262,10 +262,17 @@ pub fn type_text(names: &Names, ty: Ty) -> String {
                 .collect::<Vec<_>>()
                 .join(",")
         ),
+        // A hit carries the region of the rig it hit (the owner's decision 6,
+        // 2026-12-04): a frame kept before it had one is not one of these.
+        Ty::Host(h) if h.repr == patina_sema::Repr::Hit => format!(
+            "{} as {:?} by id, with its region",
+            named(&names.host_types, h.id, "host"),
+            h.repr
+        ),
         Ty::Host(h)
             if matches!(
                 h.repr,
-                patina_sema::Repr::Entity | patina_sema::Repr::EntityName | patina_sema::Repr::Hit
+                patina_sema::Repr::Entity | patina_sema::Repr::EntityName
             ) =>
         {
             format!(

@@ -817,6 +817,32 @@ impl Session {
             };
             let mut file = patina_sema::Assets::default();
             patina_manifold::assets::add_model_sockets(&mut file, &rel(dir, &p), &text);
+            // And the hit regions its `body_regions` names (`mymod:tail`) [P5].
+            patina_manifold::assets::add_hit_regions(&mut file, &text);
+            for (key, kind) in file.iter() {
+                let entry = (key.to_string(), kind.to_string());
+                match &stranger {
+                    Some(id) => {
+                        theirs.entry(entry).or_insert_with(|| id.clone());
+                    }
+                    None => {
+                        known.insert(entry);
+                    }
+                }
+            }
+            assets.extend(&file);
+        }
+        // Its skeleton profiles' hit regions (`base:head`): what `Hit.region` and a
+        // hit heard on `Vitals` are [P5; the owner's decision 6, 2026-12-04].
+        for p in reads.walk(&dir.join("assets"), ".ron") {
+            if !rel(dir, &p).contains("/skeleton_profiles/") {
+                continue;
+            }
+            let Ok(Text::Utf8(text)) = reads.text(&p) else {
+                continue;
+            };
+            let mut file = patina_sema::Assets::default();
+            patina_manifold::assets::add_hit_regions(&mut file, &text);
             for (key, kind) in file.iter() {
                 let entry = (key.to_string(), kind.to_string());
                 match &stranger {

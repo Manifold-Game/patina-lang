@@ -74,19 +74,33 @@ type PartStart = (Vec<u8>, Option<(Local, Local)>);
 /// id)`, the owner as a `Player?` is everywhere (whether there is one, then the
 /// player's five values).
 pub const SPAWN_OWNED: &str = "patina.host.spawn.owned";
-/// `world.spawn(…, with: Bug(…))`: one per component and set of vars given,
-/// `patina.host.spawn_with.<component>.<mask>` [TIER-2 D6; reach].
+/// `world.spawn(…, with: Bug(…))`, or `with: [Bug(…), Glow(…)]`: one per list of
+/// components and sets of vars given, `patina.host.spawn_with.<component>.<mask>`,
+/// a further `.<component>.<mask>` for each further component [TIER-2 D6; reach;
+/// the owner's decision 7, 2026-12-04].
 pub const SPAWN_WITH: &str = "patina.host.spawn_with.";
 
-/// The spawn-with function for component `ci` given the vars of `mask`.
-pub fn spawn_with_name(ci: i64, mask: i64) -> String {
-    format!("{SPAWN_WITH}{ci}.{mask}")
+/// The spawn-with function for components `groups`, each its index and the mask
+/// of its vars given, in the list's order.
+pub fn spawn_with_name(groups: &[(i64, i64)]) -> String {
+    let parts: Vec<String> = groups
+        .iter()
+        .map(|(ci, mask)| format!("{ci}.{mask}"))
+        .collect();
+    format!("{SPAWN_WITH}{}", parts.join("."))
 }
 
-/// The component and mask a spawn-with function's name says.
-pub fn spawn_with_of(name: &str) -> Option<(usize, u64)> {
-    let (c, mask) = name.strip_prefix(SPAWN_WITH)?.split_once('.')?;
-    Some((c.parse().ok()?, mask.parse::<i64>().ok()? as u64))
+/// The components and masks a spawn-with function's name says, in order.
+pub fn spawn_with_of(name: &str) -> Option<Vec<(usize, u64)>> {
+    let rest = name.strip_prefix(SPAWN_WITH)?;
+    let words: Vec<&str> = rest.split('.').collect();
+    if words.is_empty() || !words.len().is_multiple_of(2) {
+        return None;
+    }
+    words
+        .chunks(2)
+        .map(|pair| Some((pair[0].parse().ok()?, pair[1].parse::<i64>().ok()? as u64)))
+        .collect()
 }
 
 /// What is said of anything asked of an entity that a run has just spawned, other
@@ -2082,24 +2096,23 @@ impl Glue<'_> {
         self.spawn_body(m, owned, None)
     }
 
-    /// The spawn of `world.spawn(…, with: C(…))` for frame `fr` (component `ci`),
-    /// given the vars of `mask`: the owned spawn's values, then each given var's
-    /// [TIER-2 D6; reach].
+    /// The spawn of `world.spawn(…, with: [C(…), …])` for `with`'s components, each
+    /// its frame, its index and the mask of its vars given: the owned spawn's
+    /// values, then each given var's, component by component [TIER-2 D6; reach;
+    /// the owner's decision 7, 2026-12-04].
     pub(crate) fn spawn_with_fn(
         &self,
         m: &mut Module,
-        fr: &crate::glue::Frame<'_>,
-        ci: usize,
-        mask: u64,
+        with: &[(&crate::glue::Frame<'_>, usize, u64)],
     ) -> Result<Function, String> {
-        self.spawn_body(m, true, Some((fr, ci, mask)))
+        self.spawn_body(m, true, Some(with))
     }
 
     fn spawn_body(
         &self,
         m: &mut Module,
         owned: bool,
-        with: Option<(&crate::glue::Frame<'_>, usize, u64)>,
+        with: Option<&[(&crate::glue::Frame<'_>, usize, u64)]>,
     ) -> Result<Function, String> {
         let entity = self.entity_iface();
         let (reserve, reserve_sig) = self.import(m, &entity, "reserve-ids")?;
@@ -2132,20 +2145,29 @@ impl Glue<'_> {
             }
             false => None,
         };
-        // The given vars' values, each var's flat values in turn.
-        let given: Vec<usize> = match with {
-            Some((fr, _, mask)) => (0..fr.component.vars.len().min(64))
-                .filter(|i| mask & (1u64 << i) != 0)
-                .collect(),
-            None => Vec::new(),
-        };
-        if let Some((fr, _, _)) = with {
-            for &i in &given {
+        // The given vars' values, each var's flat values in turn, component by
+        // component.
+        let components: &[(&crate::glue::Frame<'_>, usize, u64)] = with.unwrap_or(&[]);
+        let given: Vec<Vec<usize>> = components
+            .iter()
+            .map(|(fr, _, mask)| {
+                (0..fr.component.vars.len().min(64))
+                    .filter(|i| mask & (1u64 << i) != 0)
+                    .collect()
+            })
+            .collect();
+        for ((fr, _, _), given) in components.iter().zip(&given) {
+            for &i in given {
                 params.extend(patina_ir::lower::flat(fr.layout.var(i).ty));
             }
         }
         let name = match with {
-            Some((_, ci, mask)) => spawn_with_name(ci as i64, mask as i64),
+            Some(with) => spawn_with_name(
+                &with
+                    .iter()
+                    .map(|(_, ci, mask)| (*ci as i64, *mask as i64))
+                    .collect::<Vec<_>>(),
+            ),
             None if owned => SPAWN_OWNED.to_string(),
             None => SPAWN.to_string(),
         };
@@ -2187,12 +2209,13 @@ impl Glue<'_> {
         self.refuse_unless_ok(&mut b, m, &reserve_ret, rr, "the entity was not spawned")?;
         let ids = b.load(MemTy::I32, l(rr), reserve_po);
         let id = b.load(MemTy::I64, l(ids), 0);
-        // With `with:`, the component's parts as the thing starts: a frame at the
+        // With `with:`, each component's parts as the thing starts: a frame at the
         // declared values, the given vars over them, each part encoded as a run
         // writes it back. Its settings are the prefab's data.
         let mut starts: Vec<PartStart> = Vec::new();
         let extra = b.set(ValTy::I32, Expr::Op(i32c(0)));
-        if let Some((fr, _, _)) = with {
+        let mut k = 11;
+        for ((fr, _, _), given) in components.iter().zip(&given) {
             let frame = b.call_fn(
                 crate::frames::NEW,
                 vec![i32c(fr.layout.size.max(8) as i32)],
@@ -2210,8 +2233,7 @@ impl Glue<'_> {
                     text.as_ref(),
                 )?;
             }
-            let mut k = 11;
-            for &i in &given {
+            for &i in given {
                 let slot = fr.layout.var(i);
                 let flats = patina_ir::lower::flat(slot.ty);
                 let vals: Vec<Local> = (k..k + flats.len()).map(|j| b.param(j)).collect();
@@ -2242,7 +2264,10 @@ impl Glue<'_> {
                 let key = part.key(self.key_ns).into_bytes();
                 // Its key and two lengths of five bytes at most.
                 let fixed = key.len() as i32 + 10;
-                b.assign(extra, Expr::Bin(BinOp::Add, ValTy::I32, l(extra), i32c(fixed)));
+                b.assign(
+                    extra,
+                    Expr::Bin(BinOp::Add, ValTy::I32, l(extra), i32c(fixed)),
+                );
                 let enc = if part.vars.is_empty() {
                     None
                 } else {
@@ -2259,6 +2284,13 @@ impl Glue<'_> {
                 };
                 starts.push((key, enc));
             }
+        }
+        // The engine takes at most 64 starting values a spawn, one a part.
+        if starts.len() > 64 {
+            return Err(format!(
+                "`with:` starts {} parts of components, and a spawn takes at most 64: give fewer components and set the rest on a later tick",
+                starts.len()
+            ));
         }
         // `[u32 len] SpawnAs { stable, spawn: SpawnArchetype { space, position, yaw,
         // archetype, variant, owner } }`, as postcard: the space's sixteen bytes

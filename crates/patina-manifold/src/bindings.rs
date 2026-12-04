@@ -476,6 +476,9 @@ pub enum Lowering {
     HitDistance,
     HitNormal,
     HitBlock,
+    /// `Hit.region`: the region of the rig it hit, a `HitRegion?` [P5; the owner's
+    /// decision 6, 2026-12-04].
+    HitRegion,
     /// `play_cue(sound, at:)`: a local cue in predicted code, else a sound event
     /// at the point.
     PlayCue {
@@ -825,6 +828,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:hit.distance"
         | "guest:hit.normal"
         | "guest:hit.block"
+        | "guest:hit.region"
         | "guest:model"
         | "guest:motion"
         | "guest:part"
@@ -1037,7 +1041,7 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
             want(record, &fields)?;
             fields.push(("ticks", u32_.clone()));
             want("ApplyEffectFor", &fields)?;
-        }        // A struct variant: its fields are the variant's own, not a record's.
+        } // A struct variant: its fields are the variant's own, not a record's.
         Gameplay::RemoveEffect => {
             let v = s.variant("EntityOp", record)?;
             let want_fields = [("target", target_ty.clone()), ("effect", u32_.clone())];
@@ -1260,6 +1264,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 // Both machines trace the same blocks [P5].
                 | "guest:hit.normal"
                 | "guest:hit.block"
+                // Both machines name the region by its key [the owner's decision 6].
+                | "guest:hit.region"
                 | "guest:model"
                 | "guest:motion"
                 | "guest:part"
@@ -1364,6 +1370,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:hit.distance") => Lowering::HitDistance,
             Some("guest:hit.normal") => Lowering::HitNormal,
             Some("guest:hit.block") => Lowering::HitBlock,
+            Some("guest:hit.region") => Lowering::HitRegion,
             Some("Client.play_sound") => Lowering::PlayCue {
                 local: any_fn("Client", "play_sound")?,
                 emit: member_fn("Entity", "play_sound")?,
@@ -1546,9 +1553,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "Entity.heal"
                 | "Entity.apply_effect"
                 | "Entity.remove_effect"),
-            ) => {
-                Lowering::Gameplay(gameplay_op(bundle, t, &version)?)
-            }
+            ) => Lowering::Gameplay(gameplay_op(bundle, t, &version)?),
             Some("guest:part.turn") => {
                 let ease_enum = prelude
                     .enums
@@ -1634,6 +1639,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         (crate::glue::Vital::Died, "Entity.died"),
         (crate::glue::Vital::Damaged, "Entity.damaged"),
         (crate::glue::Vital::Healed, "Entity.healed"),
+        // Where an exact hit landed, by the region's key [the owner's decision 6].
+        (crate::glue::Vital::Hit, "Entity.hit_region"),
     ] {
         let Some(g) = prelude
             .events

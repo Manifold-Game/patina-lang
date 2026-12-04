@@ -432,9 +432,12 @@ fn the_cost_of_a_motion_in_code() {
     // P4 revised (motion-input, 2026-12-01; 26,446 and 15,360 before): the step's entry
     // decodes the player's input after gravity (32 bytes of the call, eleven values)
     // and passes it to the step: 256 bytes, all of it core.
+    // hits-spawns (the owner's decision 6, 2026-12-04; 26,702 and 15,616 before): the
+    // trace's hit carries the region of the rig it hit, by its key: its tag and text
+    // read from the answer, three values wider, 92 bytes, all of it core.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (26_702, 15_616),
+        (26_794, 15_708),
         "the grapple"
     );
     let s1 = sizes(&one.core);
