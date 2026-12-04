@@ -1241,7 +1241,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   read-only look; `remove` takes it out so it can be handed over. <!-- proof: test crates/patina-db/tests/auction_unique.rs::each_rule; test crates/patina-db/tests/auction_unique.rs::a1_a2_a3_word_for_word; error P0720 -->
 - A value given away in only one branch counts as "might be gone" afterwards. The editor
   greys out spent values. <!-- proof: test crates/patina-db/tests/auction_unique.rs::each_rule; error P0722; untested the editor greying out spent values -->
-- Stacks `split` and `merge` and keep their counts. A failure (A2) undoes handovers. <!-- proof: test e2e/manifold/tests/auction.rs::each_failed_purchase_says_why_and_changes_nothing; test e2e/manifold/tests/coin.rs::a_refused_op_fails_the_run_at_the_call; untested item stacks' split and merge (the prelude's ItemStack has neither) -->
+- Stacks `split` and `merge` and keep their counts. A failure (A2) undoes handovers. <!-- proof: test e2e/manifold/tests/auction.rs::each_failed_purchase_says_why_and_changes_nothing; test e2e/manifold/tests/coin.rs::a_refused_op_fails_the_run_at_the_call; test crates/patina-db/tests/stack_split.rs::a_stack_splits_and_merges_as_an_amount_does; test crates/patina-db/tests/stack_split.rs::a_split_and_a_merge_keep_the_counts; test crates/patina-db/tests/stack_split.rs::a_merged_stack_is_handed_over; ladder conformance/A6/trade.pta -->
 - The engine provides conserved amounts, not a currency. A conserved amount is unique, keeps
   its total through `split` and `merge`, and only appears through `mint` and disappears
   through `burn`, each with a reason. Item stacks use the same mechanism. The base library

@@ -517,7 +517,11 @@ amount). A run's amount and item moves are drafted and apply together when it su
 Items: `ItemStack.mint(kind, count:, reason:)` makes a stack under a fixed reason,
 `player.receive(stack)` puts it in the player's bag (the rest at their feet, or kept for
 them if the ground refuses), `inventory.give(stack)` fails `BagFull` when it doesn't fit,
-and `stack.burn(reason)` ends one.
+and `stack.burn(reason)` ends one. A stack splits and merges as an amount does, and keeps
+its count: `stack.split(n)` gives a new stack of `n` of its kind and leaves the stack `n`
+fewer (asking for all it holds, or more, fails the run), and `stack.merge(other)` hands
+`other` over into it, which must be the same kind of item (a stack kept in a `var` is
+taken out first).
 
 ```patina
 pub amount Coins
