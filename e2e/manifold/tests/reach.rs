@@ -40,7 +40,7 @@ wasm = \"patina_reach.component.wasm\"
 data_format = 1
 {deps}
 [permissions]
-uses = [\"world.manage\", \"gameplay.effect\", \"entity.others\"]
+uses = [\"world.manage\", \"gameplay.effect\", \"entity.others\", \"entity.spawn\"]
 
 [runtime]
 memory = \"scratch\"
