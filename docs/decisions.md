@@ -900,6 +900,29 @@ call below decided within the rules, owner to confirm, with its alternative]:
   is). An event is best effort: a refusal is dropped, not a fault, since analytics must
   never break a game [decided under the owner's delegation, 2026-12-02].
 
+- **A screen compares numbers** (TIER-2 D7, engine): a screen's conditions gain `Ne`,
+  `Lt`, `Le`, `Gt` and `Ge` beside `Eq`, each written as `Eq` is, a binding on the left
+  and a literal or a binding on the right (`Ge(left: "me/game:wallet.charge", right:
+  Bind("o.cost"))`), rather than the proposal's `Ge(Bind(…), Literal(50))` with a
+  binding or a literal on either side, so the six read alike. The orderings compare
+  numbers only (a script's numbers reach a screen as `F32`); any other pair is false,
+  not ordered as text. A side with no value makes any comparison false, `Ne` included,
+  so a value not yet received never shows a "differs" row [decided under the owner's
+  delegation, 2026-12-04].
+
+- **A screen repeats a row over a synced list of structs** (TIER-2 D8): no new
+  mechanism. The engine's `ForEach` already stamps a row per element of a list a
+  component syncs, and a struct already reaches it as a record of its fields by name, so
+  a `sync var offers: [Offer]` is bound as `ForEach(binding: "me/game:wallet.offers",
+  item_var: "o", …)`, each row reading `o.name` and asking with `Bind("o.kind")`. The
+  compiler is unchanged; a test pins the part's declared shape, and an e2e draws the rows
+  on a player's machine and presses one. Data records read into such a list are the same
+  case. A var still starts at a literal, so a list of offers is filled in `on start`
+  (Circuit's wallet, from a top-level `catalogue()`). The engine gained a headless read
+  of what a screen shows (`screen_parts`: labels, buttons with whether they may be
+  pressed and the request a press sends, rows stamped) and a press, for tests
+  [decided under the owner's delegation, 2026-12-04].
+
 ## Time and waiting
 
 - `as: .title` (and `.subtitle`, `.hint`) is the base library's message style of that

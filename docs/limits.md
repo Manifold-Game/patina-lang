@@ -1093,6 +1093,17 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   the countdown off by as much. Anything else is refused (P0605). A bound `Moment` by
   itself still shows its date and time. In text a `time` is a span written for each
   reader, fixed when it is sent: `player.tell("Full again in {left}")`.
+- **Rows over a list** (TIER-2 D8): a `sync var` list of structs (`sync(owner) var
+  offers: [Offer] = []`) is a screen's `ForEach` source, a row per item, each row
+  reading the struct's fields by their names (`o.name`, `o.cost`) and a button asking
+  with the row's own value (`args: [Bind("o.kind")]`). The list is sent whole when it
+  changes; a var starts at `[]`, so fill it in `on start` or later. A number reaches the
+  screen as a float.
+- **A screen's conditions compare numbers** (TIER-2 D7, the engine's): `Lt`, `Le`, `Gt`
+  and `Ge` beside `Eq` and `Ne`, a binding on the left and a literal or a binding on
+  the right: `enabled_when: Some(Ge(left: "me/game:wallet.charge", right:
+  Bind("o.cost")))`. Only two numbers are ordered; anything else, or a side with no
+  value, is false.
 - `player.open_screen(@s, on:)` opens when the run succeeds, not if it fails; the
   engine checks it at the call (the screen, the player connected, the permission it
   `requires`, the subject) and a refusal fails the run in its words. At most 8 open
