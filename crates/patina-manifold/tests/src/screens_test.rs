@@ -14,6 +14,7 @@ fn counter(audience: Audience) -> ComponentSig {
             init: Const::Int(0),
             was: vec![],
             public: false,
+            held: None,
         }],
         settings: vec![],
         needs: vec![],

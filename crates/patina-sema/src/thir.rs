@@ -420,6 +420,10 @@ pub enum ExprKind {
     /// index in the prelude's traits), or none, as the engine answers
     /// (`entity.offering-on`) [C2, X3; crossmod-1 T, the engine's E6].
     ThingOn(Box<Expr>, u16),
+    /// `player.CoinPurse?`: the entity (a player's body) when it carries the
+    /// component named `.1` (the mod's or a dependency's), else none: a
+    /// `Remote?` [C2].
+    ComponentOn(Box<Expr>, String),
     /// How many a list holds: `things.count`.
     Count(Box<Expr>),
     /// `random(from: list)`: the list's item at `index` (a place drawn from 0 to
@@ -845,6 +849,7 @@ impl Clone for ExprKind {
             | K::VecWith(..)
             | K::ThingEntity(_)
             | K::ThingOn(..)
+            | K::ComponentOn(..)
             | K::Count(_)
             | K::ListDraw { .. }
             | K::AddComponent { .. }
@@ -931,6 +936,7 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::VecWith(op, a, b) => K::VecWith(*op, a.clone(), b.clone()),
         K::ThingEntity(x) => K::ThingEntity(x.clone()),
         K::ThingOn(x, t) => K::ThingOn(x.clone(), *t),
+        K::ComponentOn(x, c) => K::ComponentOn(x.clone(), c.clone()),
         K::Count(x) => K::Count(x.clone()),
         K::ListDraw { list, index } => K::ListDraw {
             list: list.clone(),
@@ -1886,6 +1892,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::ToFloat(a)
         | ExprKind::ThingEntity(a)
         | ExprKind::ThingOn(a, _)
+        | ExprKind::ComponentOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::Some(a)
         | ExprKind::MapKey { key: a, .. } => ex(a),
@@ -2347,6 +2354,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         | ExprKind::PlacedEntity(a)
         | ExprKind::ThingEntity(a)
         | ExprKind::ThingOn(a, _)
+        | ExprKind::ComponentOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::MapKey { key: a, .. } => map_expr(a, f),
         ExprKind::ListFn { list, arg, .. } => {

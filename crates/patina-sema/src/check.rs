@@ -2547,7 +2547,12 @@ impl Cx<'_> {
                 self.old_ok = self.is_old_field(v);
                 // A call that can fail is this statement's to speak of.
                 self.handling = true;
-                let x = self.expr(v, None);
+                // `if let purse = player.CoinPurse`: the component, when the entity
+                // carries one [C2]; a trait's thing likewise [X3].
+                let x = match self.asked_shape(v).filter(|_| i.let_type().is_none()) {
+                    Some((src, n)) => self.asked_or_member(src, n, v.range()),
+                    None => self.expr(v, None),
+                };
                 self.handling = false;
                 self.old_ok = false;
                 x
@@ -3001,7 +3006,7 @@ impl Cx<'_> {
                     return Some((Place::Local(id), ty, t.text.clone()));
                 }
                 if let Some((i, v)) = self.component.var(&t.text) {
-                    return Some((Place::Var(i), v.ty, t.text.clone()));
+                    return Some((Place::Var(i), self.var_ty(v), t.text.clone()));
                 }
                 if let Some((_, s)) = self.component.setting(&t.text) {
                     self.report(diag(|| {
@@ -3475,7 +3480,7 @@ impl Cx<'_> {
                 let items: Vec<ast::Expr<'_>> = items.into_iter().collect();
                 self.list_literal(&items, expected, range)
             }
-            AK::OptField { name, .. } => self.opt_field(name, range),
+            AK::OptField { base, name } => self.opt_field(base, name, range),
             AK::Closure { .. } => {
                 // A closure is not a value in this compiler: the list functions read
                 // theirs where it is written, before it gets here.
@@ -3774,7 +3779,8 @@ impl Cx<'_> {
 
     /// `entity.Freezable?`: the thing on the entity that offers the trait, or none,
     /// as the engine answers (`entity.offering-on`) [C2, X3; crossmod-1 T, the
-    /// engine's E6]. A trait any mod may offer; on an entity value.
+    /// engine's E6]. A trait any mod may offer; on an entity value. `player.CoinPurse?`:
+    /// the component on the entity, or none when it carries none [C2].
     fn asked(
         &mut self,
         base: Option<ast::Expr<'_>>,
@@ -3788,7 +3794,26 @@ impl Cx<'_> {
         if on.ty.is_error() {
             return error_expr(range);
         }
+        self.asked_on(on, name, range)
+    }
+
+    /// `on.Name?` of a value already checked: the thing on it that offers trait
+    /// `Name`, or its component `Name` (the mod's or a dependency's), or none.
+    #[inline(never)]
+    fn asked_on(&mut self, on: Expr, name: &SyntaxToken, range: TextRange) -> Expr {
         let prelude = self.cx.prelude;
+        if matches!(on.ty, Ty::Entity | Ty::Player)
+            && let Some(ci) = self.component_named(&name.text)
+        {
+            return Expr {
+                kind: ExprKind::ComponentOn(
+                    Box::new(body_of(on, Ty::Entity)),
+                    self.cx.components[ci].name.clone(),
+                ),
+                ty: Ty::opt(Ty::Remote(ci as u16)),
+                range,
+            };
+        }
         let t = prelude.traits.iter().position(|tr| tr.name == name.text);
         let what = match (on.ty, t) {
             (Ty::Entity | Ty::Player, Some(t))
@@ -3805,18 +3830,19 @@ impl Cx<'_> {
                 name.text, name.text
             ),
             (Ty::Entity | Ty::Player, None) => format!(
-                "`{}?` asks an entity for its thing of a trait, and `{}` is no trait",
+                "`{}?` asks an entity for a component or the thing of a trait on it, and `{}` is neither",
                 name.text, name.text
             ),
             (ty, _) => format!(
-                "`{}?` asks an entity, and this is a {}",
+                "`{}?` asks an entity, and this is {}",
                 name.text,
-                ty.name(&self.cx)
+                self.a(ty)
             ),
         };
         self.report(diag(|| {
-            Diagnostic::error("P0229", name.range, what)
-                .help("`x.Trait?` is the thing on entity `x` that offers a `pub` trait, or none")
+            Diagnostic::error("P0229", name.range, what).help(
+                "`x.Name?` is the component `Name` on entity `x`, or the thing on it that offers a `pub` trait, or none",
+            )
         }));
         error_expr(range)
     }
@@ -3863,11 +3889,40 @@ impl Cx<'_> {
         }
         let receiver = self.receiver(b);
         let said = self.diags.len();
-        let out = self.member(receiver, n, None, range, How::default());
+        let out = self.chained(b, receiver, n, None, range, How::default());
         if out.ty.is_error() && self.diags.len() == said + 1 {
             self.continued_case(node, n, said);
         }
         out
+    }
+
+    /// `receiver.n` (called with `call`), `b` the receiver as written. After a
+    /// `?.` the chain goes on: in `foes.first?.Health.current` the `.current` is
+    /// read only when there is a first foe, and the whole is `none` when there is
+    /// not [F11]. A chain in parentheses ends there, and a member the chain gives
+    /// that may be `none` itself is read as any optional is (`a?.b?.c`).
+    #[inline(never)]
+    fn chained(
+        &mut self,
+        b: ast::Expr<'_>,
+        receiver: Box<Expr>,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let open = !matches!(b.kind(), AK::Paren(_))
+            && matches!(receiver.ty, Ty::Opt(_))
+            && matches!(&receiver.kind, ExprKind::OptChain { then, .. }
+                if !matches!(then.ty, Ty::Opt(_) | Ty::Unit | Ty::Error));
+        if !open {
+            return self.member(receiver, n, call, range, how);
+        }
+        let ExprKind::OptChain { value, local, then } = receiver.kind else {
+            unreachable!("told apart above")
+        };
+        let then = self.member(then, n, call, range, how);
+        chain_of(*value, local, then, range)
     }
 
     /// `clicks = 0`, and `.playing` on the next line: a line that starts with `.`
@@ -4366,17 +4421,18 @@ impl Cx<'_> {
         }
     }
 
-    fn opt_field(&mut self, name: Option<&SyntaxToken>, range: TextRange) -> Expr {
-        if let Some(n) = name {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0908",
-                    n.range,
-                    "this compiler takes `?.` only to call a function that gives nothing",
-                )
-            }));
-        }
-        error_expr(range)
+    /// `x?.players`: a member read through a value that might be `none`, giving
+    /// `none` when it is [F11].
+    fn opt_field(
+        &mut self,
+        base: Option<ast::Expr<'_>>,
+        name: Option<&SyntaxToken>,
+        range: TextRange,
+    ) -> Expr {
+        let (Some(base), Some(name)) = (base, name) else {
+            return error_expr(range);
+        };
+        self.opt_member(base, name, None, range, How::default())
     }
 
     /// What a call fails with, when it can: a function's error, or `AmountError`
@@ -5665,7 +5721,7 @@ impl Cx<'_> {
         if let Some((i, v)) = self.component.var(&t.text) {
             return Expr {
                 kind: ExprKind::Var(i),
-                ty: v.ty,
+                ty: self.var_ty(v),
                 range,
             };
         }
@@ -7390,6 +7446,19 @@ impl Cx<'_> {
             .map(|t| t as u16)
     }
 
+    /// What code reads a var of the component as: its type, or for one that keeps
+    /// a component (`var hill: Zone?`) that component on the entity it keeps,
+    /// carried as the entity is [M1].
+    fn var_ty(&self, v: &crate::items::VarSig) -> Ty {
+        match &v.held {
+            None => v.ty,
+            Some((name, _)) => match self.component_named(name) {
+                Some(ci) => Ty::opt(Ty::Remote(ci as u16)),
+                None => Ty::Error,
+            },
+        }
+    }
+
     fn component_named(&self, name: &str) -> Option<usize> {
         self.cx
             .components
@@ -7871,6 +7940,11 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Stmt {
         let world = self.expr(source, None);
+        // `player.CoinPurse?.add(1)`: called when the entity carries one [C2].
+        if matches!(world.ty, Ty::Entity | Ty::Player) {
+            let inner = world.ty;
+            return self.carried_call_stmt(world, inner, component, ci, f, args, range);
+        }
         let open = self.cx.prelude.member(world.ty, "open_carrier").cloned();
         let Some(open) = open else {
             if !world.ty.is_error() {
@@ -7926,15 +8000,6 @@ impl Cx<'_> {
         };
         let then = self.member(Box::new(receiver), f, Some(args), range, how);
         self.scopes.pop();
-        if then.ty != Ty::Unit && !then.ty.is_error() {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0908",
-                    f.range,
-                    "this compiler takes `?.` only to call a function that gives nothing",
-                )
-            }));
-        }
         Stmt::IfLet {
             local,
             value,
@@ -7973,6 +8038,24 @@ impl Cx<'_> {
                 Ty::Error
             }
         };
+        self.carried_call_stmt(value, inner, component, ci, f, args, range)
+    }
+
+    /// `value`'s component `ci` called when `value` (of `inner` when it is there) is
+    /// there and carries one: the `if let … with` it means, as a statement; what the
+    /// call gives is not kept [C2].
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn carried_call_stmt(
+        &mut self,
+        value: Expr,
+        inner: Ty,
+        component: &SyntaxToken,
+        ci: u16,
+        f: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Stmt {
         self.scopes.push(Vec::new());
         let local = self.declare("?", inner, false, value.range, None);
         self.withs
@@ -7998,15 +8081,6 @@ impl Cx<'_> {
             self.member(Box::new(receiver), f, Some(args), range, how)
         };
         self.scopes.pop();
-        if then.ty != Ty::Unit && !then.ty.is_error() {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0908",
-                    f.range,
-                    "this compiler takes `?.` only to call a function that gives nothing",
-                )
-            }));
-        }
         Stmt::IfLet {
             local,
             value,
@@ -11697,7 +11771,7 @@ impl Cx<'_> {
                     self.cell_edit_set(base, name, args, range);
                 }
                 let receiver = self.receiver(base);
-                self.member(receiver, name, Some(args), range, how)
+                self.chained(base, receiver, name, Some(args), range, how)
             }
             Callee::OptMethod(base, name) => self.opt_call(base, name, args, range, how),
             Callee::ToInt(t) => self.to_int(t, args, range),
@@ -12098,10 +12172,31 @@ impl Cx<'_> {
         if self.on_item_trait(base) {
             return self.item_trait_call(base, name, args, range, how);
         }
-        let value = self.expr(base, None);
+        self.opt_member(base, name, Some(args), range, how)
+    }
+
+    /// `base?.name` read, or called with `call`: the member of the value when it is
+    /// there, else `none`; a call that gives nothing does nothing [F1, F11]. An
+    /// optional chain gives an optional: `x?.players` is a `[Player]?`, and a member
+    /// that is itself optional is not wrapped again (`x?.target` of an `Entity?`
+    /// is an `Entity?`). `entity.Freezable?.freeze()` and `player.CoinPurse?.add(1)`
+    /// ask the entity first ([`Self::asked_base`]) [C2, X3].
+    #[inline(never)]
+    fn opt_member(
+        &mut self,
+        base: ast::Expr<'_>,
+        name: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let value = self.asked_base(base);
         let inner = match value.ty {
             Ty::Opt(t) => *t,
-            Ty::Error => return error_expr(range),
+            Ty::Error => {
+                self.args_alone(call);
+                return error_expr(range);
+            }
             other => {
                 let what = self.a(other);
                 self.report(diag(|| {
@@ -12118,36 +12213,61 @@ impl Cx<'_> {
                         ".",
                     )
                 }));
+                self.args_alone(call);
                 return error_expr(range);
             }
         };
         self.scopes.push(Vec::new());
-        let local = self.declare("?", inner, false, value.range, None);
+        // What the value is known to carry (a query's first) the name carries too.
+        let init = matches!(inner, Ty::Entity | Ty::Player).then(|| value.clone());
+        let local = self.declare("?", inner, false, value.range, init);
         let receiver = Box::new(Expr {
             kind: ExprKind::Local(local),
             ty: inner,
             range: value.range,
         });
-        let then = self.member(receiver, name, Some(args), range, how);
+        let then = self.member(receiver, name, call, range, how);
         self.scopes.pop();
-        if then.ty != Ty::Unit && !then.ty.is_error() {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0908",
-                    name.range,
-                    "this compiler takes `?.` only to call a function that gives nothing",
-                )
-            }));
+        chain_of(value, local, then, range)
+    }
+
+    /// The value before a `?.`: `x.Name` asks the entity `x` for its component or
+    /// the thing on it that offers trait `Name`, as `x.Name?` does, so
+    /// `player.CoinPurse?.add(1)` is called only when the player carries one [C2,
+    /// X3]. Anything else is checked as it is.
+    #[inline(never)]
+    fn asked_base(&mut self, base: ast::Expr<'_>) -> Expr {
+        match self.asked_shape(base) {
+            Some((src, n)) => self.asked_or_member(src, n, base.range()),
+            None => self.expr(base, None),
         }
-        Expr {
-            kind: ExprKind::OptChain {
-                value: Box::new(value),
-                local,
-                then: Box::new(then),
-            },
-            ty: Ty::Unit,
-            range,
+    }
+
+    /// `x.Name` whose `Name` is a component (the mod's or a dependency's) or a trait
+    /// an entity may be asked for: `x` and the name.
+    fn asked_shape<'a>(&self, e: ast::Expr<'a>) -> Option<(ast::Expr<'a>, &'a SyntaxToken)> {
+        let AK::Field {
+            base: Some(src),
+            name: Some(n),
+        } = e.kind()
+        else {
+            return None;
+        };
+        let named = self.component_named(&n.text).is_some()
+            || self.cx.prelude.traits.iter().any(|t| t.name == n.text);
+        named.then_some((src, n))
+    }
+
+    /// `x.Name` where an entity may lack `Name`: on an entity or a player, what
+    /// `x.Name?` gives; on anything else (`world.Waves`), the member as `.` reads
+    /// it.
+    #[inline(never)]
+    fn asked_or_member(&mut self, src: ast::Expr<'_>, n: &SyntaxToken, range: TextRange) -> Expr {
+        let on = self.receiver(src);
+        if matches!(on.ty, Ty::Entity | Ty::Player) {
+            return self.asked_on(*on, n, range);
         }
+        self.member(on, n, None, range, How::default())
     }
 
     /// `item.Glowing?.glow(…)`: a function trait `t` promises, called on the item
@@ -12558,7 +12678,7 @@ impl Cx<'_> {
         if let AK::Name(t) = base.kind() {
             let ty = match self.lookup(&t.text) {
                 Some(id) => Some(self.locals[id.0 as usize].ty),
-                None => self.component.var(&t.text).map(|(_, v)| v.ty),
+                None => self.component.var(&t.text).map(|(_, v)| self.var_ty(v)),
             };
             if ty.is_some_and(|t| t.item().is_some()) {
                 return self.list_set(base, args, op, value, range);
@@ -14223,6 +14343,8 @@ impl Cx<'_> {
             }));
         } else if !(is_none_check(&a, &b)
             || is_none_check(&b, &a)
+            || is_bare_case(&a, &b)
+            || is_bare_case(&b, &a)
             || (self.equatable(a.ty) && self.equatable(b.ty)))
         {
             let odd = if self.equatable(a.ty) { b.ty } else { a.ty };
@@ -15947,6 +16069,27 @@ fn with_trait_stmt(
     }
 }
 
+/// `value?.…` once its member is checked: `then` (which reads `local`) when the
+/// value is there. It gives nothing for a call that gives nothing, else an optional
+/// of what `then` gives, not wrapped again when that is optional itself [F1, F11].
+fn chain_of(value: Expr, local: LocalId, then: Expr, range: TextRange) -> Expr {
+    let ty = match then.ty {
+        Ty::Error => return error_expr(range),
+        Ty::Unit => Ty::Unit,
+        t @ Ty::Opt(_) => t,
+        t => Ty::opt(t),
+    };
+    Expr {
+        kind: ExprKind::OptChain {
+            value: Box::new(value),
+            local,
+            then: Box::new(then),
+        },
+        ty,
+        range,
+    }
+}
+
 fn remote_of(receiver: Box<Expr>, ci: u16, range: TextRange) -> Expr {
     Expr {
         kind: body_of(*receiver, Ty::Entity).kind,
@@ -16387,4 +16530,21 @@ type TraitBound = (LocalId, Ty, LocalId, u16);
 /// `none` is there.
 fn is_none_check(none: &Expr, x: &Expr) -> bool {
     matches!(none.kind, ExprKind::None) && matches!(x.ty, Ty::Opt(_))
+}
+
+/// `reason == .gone`: a case that carries no values, written out, compared with a
+/// value of its enum whose other cases may carry some. The two are the same when
+/// the value is that case, so only the case is compared [A3].
+fn is_bare_case(case: &Expr, x: &Expr) -> bool {
+    let ExprKind::CaseValue { case: c, args } = &case.kind else {
+        return false;
+    };
+    let Ty::Payload(p) = case.ty else {
+        return false;
+    };
+    args.is_empty()
+        && x.ty == case.ty
+        && p.cases
+            .get(*c as usize)
+            .is_some_and(|(_, fields)| fields.is_empty())
 }

@@ -334,6 +334,11 @@ pub struct VarSig {
     /// `pub var`: other mods read it, through the function its mod makes for it
     /// [C3, X4; K2b].
     pub public: bool,
+    /// `var hill: Zone? = none`: the component (the mod's or a dependency's) on the
+    /// entity it keeps, and where its name is written [M1]. Kept as an `Entity?` is
+    /// (`ty`), by the entity's lasting id, `none` once it is gone; code reads it as
+    /// the component on that entity.
+    pub held: Option<(String, TextRange)>,
 }
 
 /// `upgrade(old) { … }`: how a saved copy of the component from an older release
@@ -1919,6 +1924,7 @@ pub fn waiting_timers(components: &mut [ComponentSig]) {
                     init: Const::None,
                     was: Vec::new(),
                     public: false,
+                    held: None,
                 },
             ));
         }
@@ -2416,6 +2422,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 init: Const::Int(0),
                                 was: Vec::new(),
                                 public: false,
+                                held: None,
                             }))
                         }
                     }
@@ -3620,6 +3627,39 @@ fn needs_and_events(
             .find(|c| c.is_component() && c.foreign.is_none() && c.name == name)
     };
     for c in components {
+        // What a var keeps (`var hill: Zone?`) is a component, the mod's or a
+        // dependency's [M1].
+        for v in &c.vars {
+            let Some((name, range)) = &v.held else {
+                continue;
+            };
+            if components
+                .iter()
+                .any(|x| x.is_component() && x.name == *name)
+            {
+                if !matches!(v.ty, Ty::Opt(_)) {
+                    out.push((
+                        c.file.clone(),
+                        Diagnostic::error(
+                            "P0407",
+                            *range,
+                            format!("a component var keeps a `{name}` as `{name}?`: it is `none` until code sets it, and again once its entity is gone"),
+                        )
+                        .help(format!("write `var {}: {name}? = none`", v.name)),
+                    ));
+                }
+                continue;
+            }
+            let known = components
+                .iter()
+                .filter(|c| c.is_component())
+                .map(|c| c.name.as_str());
+            let mut d = Diagnostic::error("P0201", *range, format!("there is no type `{name}`"));
+            if let Some(close) = closest(name, known) {
+                d = d.help(format!("did you mean `{close}`?"));
+            }
+            out.push((c.file.clone(), d));
+        }
         // What a setting's thing must carry is a component of the mod; so is the
         // type of a setting that points at a placed thing, unless it is one of the
         // engine's (`Marker`).
@@ -3631,7 +3671,11 @@ fn needs_and_events(
                     .map(|c| c.name.as_str())
             };
             for (name, range) in &s.with {
-                if real(name).is_some() {
+                // `Prefab with Zone`: the mod's component or a dependency's [M1].
+                if components
+                    .iter()
+                    .any(|x| x.is_component() && x.name == *name)
+                {
                     continue;
                 }
                 let mut d =
@@ -4448,9 +4492,29 @@ fn var_sig(
             }
         },
     };
+    // `var hill: Zone? = none`: a name no type has may be a component, the mod's or
+    // a dependency's, on an entity the var keeps; whether there is one is checked
+    // with the whole mod in view ([`needs_and_events`]) [M1].
+    // It starts as `none`: a var written with another starting value names no type.
+    // One written without `?` is kept as the entity, and refused there.
+    let starts_none = v
+        .init()
+        .is_none_or(|e| matches!(e.kind(), ExprKind::Name(t) if t.text == "none"));
+    let held = v
+        .ty()
+        .filter(|_| starts_none)
+        .and_then(|t| held_component(cx, t));
     let declared = v.ty().and_then(|t| {
         // A list has no name of its own: the whole of it is where it is written.
         let at = t.name().map_or(t.range(), |n| n.range);
+        if held.is_some() {
+            let kept = if t.optional() {
+                Ty::opt(Ty::Entity)
+            } else {
+                Ty::Entity
+            };
+            return Some((kept, at));
+        }
         match cx.type_ref(t, diags) {
             // The engine keeps composites at most 8 deep [lang-core-2].
             Some(ty) if var_type_ok(ty) && composite_depth(ty) > 8 => {
@@ -4572,6 +4636,7 @@ fn var_sig(
             init: Const::Int(0),
             was: v.was().iter().map(|t| t.text.clone()).collect(),
             public: v.is_pub(),
+            held: None,
         });
     }
     let init = v
@@ -4642,7 +4707,24 @@ fn var_sig(
         init,
         was: v.was().iter().map(|t| t.text.clone()).collect(),
         public: v.is_pub(),
+        held,
     })
+}
+
+/// The component a var's written type names (`Zone?`): a single capitalised name
+/// that is no type, no amount and no list, map or range, and its place [M1].
+fn held_component(cx: &ItemCx<'_>, t: ast::TypeRef<'_>) -> Option<(String, TextRange)> {
+    if t.is_map() || t.is_list() || t.range_type().is_some() || t.qualifier().is_some() {
+        return None;
+    }
+    let n = t.name()?;
+    let capital = n
+        .text
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_uppercase());
+    (capital && cx.ty(&n.text).is_none() && cx.prelude.clash(&n.text).is_none())
+        .then(|| (n.text.clone(), n.range))
 }
 
 /// The types a component var may have in this compiler.
