@@ -895,7 +895,11 @@ call below decided within the rules, owner to confirm, with its alternative]:
   world is always open. `crypt.open_carrier` (an `Entity?`) is bound for it. Client
   code's `world` stays the default world: the player's machine has no `space-of`
   answer; so does predicted code's outside `server { }`, on both machines, so the two
-  agree [decided under the owner's delegation, 2026-12-04].
+  agree. It costs a mod whose code keeps an entity about 600 bytes once (the
+  `world-spaces` import and one lookup, `patina.host.here.space`) and a call per world
+  read; block code is in its cell's world and keeps none, and a mod with only blocks'
+  and client code asks no one. The byte gates it crossed are re-set at measured plus a
+  tenth [decided under the owner's delegation, 2026-12-04].
 
 - **A spawn's first values** (TIER-2 D6): `world.spawn(kind, at: place, with:
   Bug(speed: 2.0))`. What follows `with:` is the component's name and its vars by
