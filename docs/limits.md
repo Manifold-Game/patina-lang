@@ -596,9 +596,20 @@ Limits are for each mod, each tick:
   a reaction cooldown on the holder's body, keyed `<group>#<the item's identity in this
   session>`: two stacks of one kind and the same data share one, two Unique items never
   do, and they count toward the mod's cooldowns on that body. They aren't saved. A task
-  whose item is gone reads its cooldowns as ready and starts none. A time kept on the
-  item, following it to its next holder (the owner's per-item cooldown, 2026-12-04),
-  isn't built: it waits on the engine.
+  whose item is gone reads its cooldowns as ready and starts none.
+- **A cooldown per item (base's `Cooldown`, `per: .item`, O6):** the time is the
+  item's, kept on its stack by the engine in server ticks (`manifold:cooldowns`, at most
+  32 keys a stack; a start past that is refused, a problem naming the key). It runs down
+  wherever the item is and follows it to its next holder; a stack moved onto another
+  keeps the longer time, a split gives both halves the same. A give, a quick move or a
+  drop on the ground merges only stacks whose times are equal: others go side by side.
+  The holder's machine predicts it from the holder's body, under
+  `<mod>:<group>#<item.id>`: stacks of one kind and data, sharing an `item.id`, share
+  that key while held together, and a start is kept on the first of them. When an item
+  reaches a holder, the server gives their body the time left, from their next input
+  tick: a press in that same tick is corrected once. A crash rolls the time back to the
+  last save, as all of a stack's state. A call that names no `item:` counts as
+  `.player`.
 - **`item.id` (`ItemId`, O6):** that identity as a value: the same as the item moves
   between slots and players, and on the server and the holder's machine. `==`, a map's
   key and a `pub fn`'s argument to another mod; no number, no text (P0301). It lasts the

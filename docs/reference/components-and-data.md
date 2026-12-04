@@ -400,6 +400,15 @@ item Lantern: Carried {
   another mod's `pub fn` (`holder.Tracker.saw(item: item.id)`); it is no number. It
   lasts the session (a reload may change it), so a server component's var keeps neither
   one nor a map by them (P0407); a `client component`'s var may.
+- A cooldown kept on the item itself, which follows it to its next holder, is base's
+  `Cooldown` with `per: .item`, given the item's id:
+  `holder.Cooldown.ready_for(holder, item: item.id)` and
+  `holder.Cooldown.start_for(holder, for: 2s, item: item.id)`. The engine keeps the
+  time on the stack: it runs down wherever the item is (a chest, the ground, another
+  player's hands), a merged stack keeps the longer time, and a split gives both halves
+  the same. The holder's machine still sees it at once. Underneath are the body's
+  `holder.item_cooldown_ready("zap", item: id)` and
+  `holder.start_item_cooldown("zap", item: id, for: 2s)`.
 
 ```patina
 item Candle: Carried {
