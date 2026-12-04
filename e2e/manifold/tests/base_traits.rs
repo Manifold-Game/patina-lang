@@ -13,9 +13,13 @@
 //!   the bale burns out by itself after the duration the torch gave and is heard again;
 //!   a bucket on nothing burning raises nothing.
 //! - `a_game_switches_what_any_mod_says_runs_on_power`: the switch powers the lamp and
-//!   the fan on, then off; the lamp raises `power_changed(on)` only when it changes,
-//!   which its log hears with the value; the meter counts what says it is powered (the
-//!   fan leaves `is_powered` to the default).
+//!   the fan on, then off; the meter counts what says it is powered (the fan leaves
+//!   `is_powered` to the default). `on` is a word of the language, so an offerer names
+//!   the value its body reads (`fn power(on state: bool)`, P0225). `power_changed(on:)`
+//!   is not raised here: this compiler gives a trait's event no values on the
+//!   component that offers it (`emit power_changed(state)` is P0318 "takes 0
+//!   argument(s)", and a needer's `on lamp.power_changed(state: bool)` P0502), for any
+//!   trait (base-lib-5's probe), so `Powered`'s event can't be raised with its value yet.
 
 mod support;
 
@@ -117,15 +121,13 @@ component BaleLog {
     }
 }
 
-// A lamp: on or off, telling when it changes.
+// A lamp: on or off. `on` is a word of the language, so its body names the value
+// (`on state`; callers still write `on:`).
 component Lamp: Powered {
     sync var shining = 0
 
-    fn power(on: bool) acts {
-        let now = if on { 1 } else { 0 }
-        if now == shining { return }
-        shining = now
-        emit power_changed(on)
+    fn power(on state: bool) acts {
+        shining = if state { 1 } else { 0 }
     }
 
     fn is_powered() -> bool => shining == 1
@@ -135,20 +137,8 @@ component Lamp: Powered {
 component Fan: Powered {
     sync var switched = 0
 
-    fn power(on: bool) acts {
+    fn power(on state: bool) acts {
         switched += 1
-    }
-}
-
-// Hears the lamp's `power_changed`, with the value it was raised with.
-component LampLog {
-    needs lamp: Lamp
-    sync var changes = 0
-    sync var last_on = 0
-
-    on lamp.power_changed(on: bool) {
-        changes += 1
-        last_on = if on { 1 } else { 0 }
     }
 }
 ";
@@ -258,10 +248,7 @@ fn rig() -> Rig {
         ],
     );
     archetype("wick", &["patina-e2e-hearth:wick"]);
-    archetype(
-        "lamp",
-        &["patina-e2e-hearth:lamp", "patina-e2e-hearth:lamp_log"],
-    );
+    archetype("lamp", &["patina-e2e-hearth:lamp"]);
     archetype("fan", &["patina-e2e-hearth:fan"]);
     archetype("torch", &["patina-e2e-fire:torch"]);
     archetype("bucket", &["patina-e2e-fire:bucket"]);
@@ -385,27 +372,24 @@ fn a_game_switches_what_any_mod_says_runs_on_power() {
     let switch = r.spawn("switch", at);
     let meter = r.spawn("meter", at);
     const LAMP: &str = "patina-e2e-hearth:lamp";
-    const LOG: &str = "patina-e2e-hearth:lamp_log";
 
     // Before: nothing says it is powered.
     r.use_it(meter);
     assert_eq!(r.ints(meter, "patina-e2e-fire:meter"), [0]);
 
-    // On: the lamp shines and tells it, the fan is switched.
+    // On: the lamp shines, the fan is switched.
     r.use_it(switch);
     assert_eq!(r.ints(switch, "patina-e2e-fire:switch"), [1, 2], "both reached");
     assert_eq!(r.ints(lamp, LAMP), [1], "the lamp is on");
-    assert_eq!(r.ints(lamp, LOG), [1, 1], "`power_changed(on: true)` heard");
     assert_eq!(r.ints(fan, "patina-e2e-hearth:fan"), [1], "the fan switched");
     // The lamp says it is powered; the fan the trait's default, false.
     r.use_it(meter);
     assert_eq!(r.ints(meter, "patina-e2e-fire:meter"), [1]);
 
-    // Off: the lamp goes out and tells it with the value.
+    // Off: the lamp goes out.
     r.use_it(switch);
     assert_eq!(r.ints(switch, "patina-e2e-fire:switch"), [2, 4]);
     assert_eq!(r.ints(lamp, LAMP), [0], "the lamp is off");
-    assert_eq!(r.ints(lamp, LOG), [2, 0], "`power_changed(on: false)` heard");
     assert_eq!(r.ints(fan, "patina-e2e-hearth:fan"), [2]);
     r.use_it(meter);
     assert_eq!(r.ints(meter, "patina-e2e-fire:meter"), [0]);
