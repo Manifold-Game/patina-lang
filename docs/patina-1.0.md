@@ -68,7 +68,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 |---|---|---|---|---|
 | 1 | Every decision built or cut | open | 357 decided entries; 14 of the 91 sketchbook IDs (15%) have a part not built (re-audited 2026-12-01, 16; catch-ups built B5 and H7, 2026-12-04; 37 before); no entry still open (the four decide-or-cut items decided by the owner, 2026-11-21, base's trait functions 2026-11-22); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 156 of 185 members reached (84%), 26 left out, 3 waiting; 49 of 62 events reached (79%), 12 left out, 1 waiting (catch-ups, 2026-12-04: `lod_changed` left out, a creature's wake heard as `Entity.catch_up`); 7 of 8 resources read, 1 waiting (recounted 2026-11-25 after tier 1 bound `me.would_use` and the input device view; recounted 2026-11-24 after the engine's `0d694b25df` put input contexts, the camera, a client ray, a player's teleport and two views on the list, and tier 1 bound input contexts, rumble, the camera's controls, the client ray and moving a player; batch V, item 657: the engine's `zone_entered` and `zone_left`; items-1: item state, `Item.call_on`, `Client.held_items`, `equipped`/`unequipped`, on bulk-19; tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: the cursor target view, crossmod's `call_each`, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, a hit's region |
-| 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); no example folder builds on a stand-in (03 and 11 build on base's code since ladder-on-base 2; 04, 05, 08, 09, 10 and 12 since ladder-on-base) | `Burnable` and `Powered`'s functions decided; the motions |
+| 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call), `Burnable` and `Powered` (final at 0.3.0, the owner's item 683; base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K; `Burnable`, `Powered`, `Launch` and `Leap` since base-lib-5); no example folder builds on a stand-in (03 and 11 build on base's code since ladder-on-base 2; 04, 05, 08, 09, 10 and 12 since ladder-on-base) | `per: .item` (O6: base's `Cooldown` has no way to name an item, the owner's call); `Leap` and `Launch`'s shapes (PROVISIONAL, the owner's); a game starting base's motion itself (K1c) and a trait's event values (`Powered.power_changed(on:)`), both the compiler's |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L); a block's screen opened `on: block`, hovered as `open_screen` (batch M) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
@@ -759,7 +759,17 @@ functions, run as it) and K3 (predictable marks on a surface), then `Zone` (base
 happenings stream (a new base-quests pack) and the motions `Pull`, `Tether` and `Dash`
 (base-player, now a code pack), each with an e2e: `base_zone` passes; `base_happenings` and
 `base_motions` boot but their effect doesn't arrive, unexplained, and are ignored with what is
-known (base-lib-4's report). Since ladder-on-base 2 no example folder of the ladder builds on a stand-in
+known (base-lib-4's report). base-lib-5 (base `patina/base-lib-5`: `63f7052`, and the code
+packs rebuilt with this compiler in `a43dd44`; compiler `lang/base-lib`, its e2e from
+`72415ba2`, both local) used `Burnable`, `Powered`, `Launch` and `Leap` from games end to end
+(`base_traits`, `base_motions`, both passing now) and found what the rest waits on: O6's
+`per: .item` an owner's call, K1c and a trait's event values the compiler's. Verified on the
+laptop against the engine `f4631880a3` (`combined/patina-tonight`): the base release
+(`cargo test -p patina --test base_release -- --ignored`), then `base_traits`,
+`base_motions`, `base_logic`, `base_coins`, `base_effects`, `base_happenings`, `base_mail`,
+`base_packs`, `base_questbook`, `base_sides`, `base_teams`, `base_vitals`, `base_zone`,
+`freeze` and `grapple` on the rebuilt packs: 34 passed, 1 ignored (freeze's, as before).
+Since ladder-on-base 2 no example folder of the ladder builds on a stand-in
 ([ladder.md](ladder.md)): 03 builds on base-teams and base-logic, 11 on base-quests,
 base-teams and base-items.
 
@@ -774,6 +784,12 @@ base-teams and base-items.
   The ladder's 08, 09 and 12 and the test mods `patina-frost`, `patina-nova` and
   `patina-grapple` build on it; the stand-ins are gone (the compiler's one-mod tests keep a
   fixture, `crates/patina-db/tests/fixtures/cooldown.pta`). Waiting on O6: `per: .item`.
+  base-lib-5 found it is not base work alone: the decided key is the item's identity on
+  the holder's body (`<group>#<shared>`, as `item.cooldown_ready` builds it), but base's
+  `Cooldown` is a component, and component code has no value naming an item (the decided
+  opaque `ItemId` isn't built), while an item keeps no `needs` (items-1). The owner's
+  call: build `ItemId` (`item.id`, crossing as a `pub fn`'s argument; recommended), let
+  items `needs` a component kept on the holder, or key `.item` by the main hand.
 - [x] `Effects` (dec:381-387). base-lib-3: in base-vitals (`p.Effects.apply(effect, for:
   3s)`, on the player archetype), used by a game in `base_effects`. ladder-on-base: the
   ladder's 12 and its test mod `patina-frost` build on base-vitals' (the stand-in
@@ -826,7 +842,15 @@ base-teams and base-items.
   with base-player's, from predicted code on both machines (the grapple e2e: E8 end to
   end); the stand-in `pull.pta` is gone (the compiler's one-mod tests keep a fixture,
   `crates/patina-db/tests/fixtures/pull.pta`). Waiting on K1c: a game starting base's struct
-  itself.
+  itself. base-lib-5: a game launches and leaps a player through base-player's shortcuts
+  (`base_motions`: thrown up and east it rises, lands on the floor and the motion ends; a
+  leap to a point 4 m off lands on it), beside the dash; `Tether` is used by no game end to
+  end (still, with no input, it holds a body where it is). K1c is the compiler's:
+  `user.motion.start(Dash(…))` in a game is P0423 ("a Dash doesn't offer it": base-player's
+  surface doesn't say its structs offer `Motion`), and a predicted start is keyed by the
+  caller's mod (`predict.rs`, `"{mod_id}:{struct}"`), not the struct's. Whether `Tether`
+  steers and whether base gains a `Glide` (the motion-input proposal's Q4) is base-player's
+  call, not taken.
 - [x] `Health`, `Button` and mail. ladder-on-base: the ladder's 04 and its test mod
   `patina-towers` build on base-vitals' `Health` (over the engine's damage pipeline: an enemy
   carries its stats and damage receiver) and base-logic's `Button`, the sketch writing `let
@@ -907,6 +931,16 @@ base-teams and base-items.
   `Powered` stays `power(on: bool) acts`, `is_powered()`, `power_changed(on)`, a power
   level a trait of its own. Every offerer (the nova's puddle, the belt's conveyor and crate,
   beltworks' conveyor block, example 09, the e2e) has its `thaw`; dependents are on `^0.3`.
+  base-lib-5: games use both end to end (`base_traits`): two mods on base-logic that
+  know nothing of each other, one offering (a bale and a wick that burn, a lamp and a fan
+  on power), the other lighting, putting out and switching them through the traits; the
+  bale's `extinguished` is heard, put out by hand and burned out by its own `wait`, and
+  the wick's and fan's defaults answer. `on` is a word of Patina, so an offerer writes
+  `fn power(on state: bool)` (P0225's fix; base-logic's `powered.pta` says so). Not yet:
+  `power_changed(on:)` with its value. This compiler gives a trait's event no values on
+  the component offering it, for any trait (`emit power_changed(state)` is P0318 "takes 0
+  argument(s)", a needer's handler P0502), so no offerer can raise it with its value: a
+  compiler fix (`Freezable.thawed` and `Burnable.extinguished` carry none).
 - [x] `Hinge` and `Zone` (dec:123). base-lib-2 (`97b5d0d`): `Hinge`, with its gizmo, in
   base-logic, used by a game in `base_logic` on E7 (batch I). base-lib-4: `Zone` in
   base-logic (`holds(player)`), which a game reaches through a setting typed by it (`let

@@ -3552,6 +3552,10 @@ Decided by the owner, 2026-11-22 (item 683), the one item left:
   `power(on: bool) acts`, `is_powered() -> bool => false`, `event power_changed(on: bool)`;
   a power level would be a trait of its own. A breaking release: base-logic 0.3.0, its
   dependents on `^0.3` (perf-opt-1, batch W).
+  Found using them from a game (base-lib-5, 2026-12-04): `on` is a word of the language,
+  so an offerer writes `fn power(on state: bool)` (P0225); and this compiler gives a
+  trait's event no values on the component offering it, so `power_changed(on:)` can't be
+  raised with its value yet (a compiler fix, not a change of shape).
 
 Where this record and the compiler disagreed, found writing the language reference
 (reference-1, 2026-11-20, against `a66a36c`; rechecked at batch G): the stale lines here
