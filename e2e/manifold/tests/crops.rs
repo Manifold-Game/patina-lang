@@ -688,6 +688,7 @@ fn a_spread_into_a_claim_is_left_alone() {
                     key: "patina-e2e-crops.claim".into(),
                     args: Vec::new(),
                 },
+                until_restart: false,
             };
             if !world.contains_resource::<Protections>() {
                 world.insert_resource(Protections::default());
@@ -1435,6 +1436,7 @@ fn a_refused_fill_fails_its_wait() {
                     key: "patina-e2e-crops.claim".into(),
                     args: Vec::new(),
                 },
+                until_restart: false,
             };
             if !world.contains_resource::<Protections>() {
                 world.insert_resource(Protections::default());
