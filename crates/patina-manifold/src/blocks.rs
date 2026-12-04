@@ -32,6 +32,9 @@ use crate::glue_ext::{CallWords, FAIL_HERE, Gives};
 /// properties: a block whose properties aren't its type's defaults needs it, and the
 /// engine refuses the write without it. The build says so first (P0445, FL C09).
 pub const BUILD_STATE: &str = "build.state";
+/// `(handle)`: the entity `world` and `realm` are of in this run, kept for
+/// [`Glue::run_space`] [O8; reach].
+pub const HERE_SET: &str = "patina.host.here.set";
 
 pub const CELL_SPACE_HIGH: u32 = 0;
 pub const CELL_SPACE_LOW: u32 = 8;
@@ -117,10 +120,30 @@ impl Glue<'_> {
         *self.cell.borrow_mut().get_or_insert_with(|| m.global(0))
     }
 
-    /// The global that holds the entity `world` and `realm` were last used of
-    /// ([`Glue::here`]), made the first time it is set or read [O8; reach].
-    pub(crate) fn here_global(&self, m: &mut Module) -> patina_ir::GlobalId {
-        *self.here.borrow_mut().get_or_insert_with(|| m.global(0))
+    /// The globals that hold the entity `world` and `realm` were last used of
+    /// ([`Glue::here`]), its handle's low and high halves, made the first time it
+    /// is set or read [O8; reach].
+    pub(crate) fn here_global(
+        &self,
+        m: &mut Module,
+    ) -> (patina_ir::GlobalId, patina_ir::GlobalId) {
+        *self
+            .here
+            .borrow_mut()
+            .get_or_insert_with(|| (m.global(0), m.global(0)))
+    }
+
+    /// [`HERE_SET`]: the handle kept, in its two halves [O8; reach].
+    pub(crate) fn here_set_fn(&self, m: &mut Module) -> Function {
+        let (lo, hi) = self.here_global(m);
+        let mut b = FnBuilder::new(HERE_SET, vec![ValTy::I64], vec![]);
+        let h = b.param(0);
+        let low = b.un(UnOp::Wrap, ValTy::I64, l(h));
+        let up = b.bin64(BinOp::ShrU, l(h), i64c(32));
+        let high = b.un(UnOp::Wrap, ValTy::I64, l(up));
+        b.emit(Inst::SetGlobal(lo, l(low)));
+        b.emit(Inst::SetGlobal(hi, l(high)));
+        b.finish()
     }
 
     fn values_if(&self) -> String {
@@ -970,8 +993,11 @@ impl Glue<'_> {
         // (`world-spaces.space-of`); the save's own world when it names none, or on
         // an engine that can't say [O8; reach].
         if let Some((space_of, sig, opo)) = self.space_of(m) {
-            let here = self.here_global(m);
-            let h = b.set(ValTy::I64, Expr::Op(Operand::Global(here)));
+            let (lo_g, hi_g) = self.here_global(m);
+            let low = b.un(UnOp::ExtendU, ValTy::I32, Operand::Global(lo_g));
+            let high = b.un(UnOp::ExtendU, ValTy::I32, Operand::Global(hi_g));
+            let up = b.bin64(BinOp::Shl, l(high), i64c(32));
+            let h = b.bin64(BinOp::Or, l(up), l(low));
             let no_cell = b.un(UnOp::Eqz, ValTy::I32, l(c));
             let some = b.bin64(BinOp::Ne, l(h), i64c(0));
             let ask = b.bin32(BinOp::And, l(no_cell), l(some));

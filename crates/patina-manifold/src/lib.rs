@@ -1692,6 +1692,11 @@ impl Backend {
                 .collect(),
         );
         glue.lower_host(&mut m)?;
+        // Whose world `world` is [O8; reach].
+        if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
+            let f = glue.here_set_fn(&mut m);
+            m.functions.push(f);
+        }
         // `world.spawn(…, with: Bug(…))`: a spawn for each component and set of vars
         // a call gives [TIER-2 D6; reach].
         let mut spawns_with: std::collections::BTreeSet<String> = Default::default();

@@ -32,6 +32,9 @@ stat base:stat/speed
     patina_manifold::assets::add_engine(&mut known, &engine().map(|e| patina_host::read_engine_content(&e).unwrap()).unwrap_or_default());
     patina_manifold::assets::finish(&mut known);
     let b = build_with(&backend, files, known);
+    for d in b.diagnostics.iter().filter(|d| d.is_error()) {
+        eprintln!("{} {}", d.code, d.message);
+    }
     Some(
         b.diagnostics
             .iter()
