@@ -1584,6 +1584,22 @@ owner, 2026-11-20, accepting the provisional call]:
 
 ## What client code reads
 
+- `me.has_screen_open(@s)` in client code asks this machine whether it has the screen
+  open: one the server opened for its player or one client code opened here, as the
+  engine's client-only `screens.is-open-local` answers. It was refused (P0854, "the
+  server's") while client code could already open and close screens; a game kept its
+  own yes or no beside its toggle, wrong for a press once anything else closed the
+  screen (Circuit's `shop_shown`) [decided under the owner's delegation, 2026-12-04].
+  The same name, not a new one: in client code, `me` is this machine's player and
+  `open_screen` and `close_screen` already act here. Server code's `has_screen_open`
+  is unchanged (the server's record of what it opened).
+- The pointer over any screen counts as over the UI, not the game's view: a non-modal
+  screen (a docked side panel) takes the pointer over itself, so `pointer.over_view`
+  is false there and a click there reaches no game action; keys, the pad and the cursor
+  the game asked for stay the game's [D9; the owner's decision, 2026-12-04]. The
+  engine's: a context of its own (`manifold:ui.screen`) on the input stack while a
+  non-modal screen is open; nothing changes in a script.
+
 - `entity.position` in client code is where the entity is drawn this frame, read from
   the model's root the engine posed for the frame, so code that draws beside an entity
   meets it exactly and moves as smoothly as the picture [D2; decided under the owner's

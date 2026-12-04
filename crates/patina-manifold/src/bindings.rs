@@ -1210,8 +1210,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         let c = match m.target.as_deref() {
             None => false,
             Some(t) if ClientMember::of_target(t).is_some() => true,
-            // A screen client code opens or closes on its own machine [P6].
-            Some("guest:screen.open" | "guest:screen.close") => true,
+            // A screen client code opens or closes on its own machine [P6], and whether
+            // this machine has one open [decided under the owner's delegation, 2026-12-04].
+            Some("guest:screen.open" | "guest:screen.close" | "guest:screen.is_open") => true,
             // A hit's parts: worked out from the hit itself, which in client code is
             // `camera.trace`'s [tier 1].
             Some("guest:hit.point" | "guest:hit.distance" | "guest:hit.entity") => true,

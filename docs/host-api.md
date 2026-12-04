@@ -268,7 +268,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Player.receive` | `player.receive(stack)`. |
 | `Reaction.server_begin`, `server_end` | `server { }` in predicted code [P2]. |
 | `Reaction.has_tag`, `set_tag` | `entity.tags.contains(@t)` in predicted code outside `server { }`, and `entity.tags.add(@t)` and `remove(@t)`, only on its own body [P3; owner 2026-11-21; tags-and-cues]. |
-| `Screen.open`, `open_for`, `open_local`, `close`, `close_local`, `is_open` | `player.open_screen(@s, on:)`, `team.open_screen`, `world.open_screen` (`open_for`), `me.open_screen` and `me.close_screen` in client code (`open_local`, `close_local`), `close_screen`, `has_screen_open` [C5; items-screens-1]. |
+| `Screen.open`, `open_for`, `open_local`, `close`, `close_local`, `is_open`, `is_open_local` | `player.open_screen(@s, on:)`, `team.open_screen`, `world.open_screen` (`open_for`), `me.open_screen`, `me.close_screen` and `me.has_screen_open` in client code (`open_local`, `close_local`, `is_open_local`), `close_screen`, `has_screen_open` [C5; items-screens-1; client-screen-open]. |
 | `Team.members` | `entity.players` on a team's entity [M6]. |
 | `World.block_at`, `set_block`, `break_block`, `can_edit`, `count_near` | `world.block_at`, `is_empty`, `set_block`, `break_block`, `can_edit`, `block.near` [B6]. |
 | `Entity.offering_on` | `entity.Trait?`: the entity's offering component for a `pub` trait, as a thing, or none [C2, X3; crossmod-1 T, the engine's E6]. |

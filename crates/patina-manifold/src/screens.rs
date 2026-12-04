@@ -315,7 +315,8 @@ impl ScreenCall {
             (Self::Close, true) => CLOSE_HERE,
             (Self::Open, false) => OPEN,
             (Self::Close, false) => CLOSE,
-            (Self::IsOpen, _) => IS_OPEN,
+            (Self::IsOpen, true) => IS_OPEN_HERE,
+            (Self::IsOpen, false) => IS_OPEN,
             (Self::OpenTeam, _) => OPEN_TEAM,
             (Self::OpenWorld, _) => OPEN_WORLD,
             (Self::OpenBlock, _) => OPEN_BLOCK,
@@ -337,13 +338,24 @@ pub const IS_OPEN: &str = "patina.screen.is_open";
 pub const OPEN_HERE: &str = "patina.screen.open_here";
 /// `close_here(player…, key, len)`: `screens.close-local`.
 pub const CLOSE_HERE: &str = "patina.screen.close_here";
+/// `is_open_here(player…, key, len) -> bool`: `screens.is-open-local`, whether this
+/// machine has the screen open.
+pub const IS_OPEN_HERE: &str = "patina.screen.is_open_here";
 /// `open_block(player…, key, len)`: `screens.open` about the run's block, its world and
 /// cell [screens-text-1].
 pub const OPEN_BLOCK: &str = "patina.screen.open_block";
 
 /// Every screen glue function, by name.
 pub const GLUE: &[&str] = &[
-    OPEN, OPEN_TEAM, OPEN_WORLD, CLOSE, IS_OPEN, OPEN_HERE, CLOSE_HERE, OPEN_BLOCK,
+    OPEN,
+    OPEN_TEAM,
+    OPEN_WORLD,
+    CLOSE,
+    IS_OPEN,
+    OPEN_HERE,
+    CLOSE_HERE,
+    IS_OPEN_HERE,
+    OPEN_BLOCK,
 ];
 
 /// What the opening call is about, from the subject's place
@@ -428,6 +440,11 @@ impl Glue<'_> {
             ),
             IS_OPEN => (
                 "is_open",
+                [&player[..], &[ValTy::I32; 2][..]].concat(),
+                vec![ValTy::I32],
+            ),
+            IS_OPEN_HERE => (
+                "is_open_local",
                 [&player[..], &[ValTy::I32; 2][..]].concat(),
                 vec![ValTy::I32],
             ),
@@ -536,12 +553,16 @@ impl Glue<'_> {
                 }
             }
             _ => {
-                // CLOSE_HERE.
+                // CLOSE_HERE and IS_OPEN_HERE: this machine's own, by the key alone.
                 let (key, len) = (v[5], v[6]);
                 let args = vec![l(key), l(len)];
                 self.checked_read(&sig, &args, &b)?;
-                b.call(callee, args, &[ValTy::I32]);
-                b.ret(vec![]);
+                let r = b.call(callee, args, &[ValTy::I32]);
+                if name == IS_OPEN_HERE {
+                    b.ret(vec![l(r[0])]);
+                } else {
+                    b.ret(vec![]);
+                }
             }
         }
         Ok(b.finish())
