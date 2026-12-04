@@ -67,7 +67,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
 | 1 | Every decision built or cut | open | 357 decided entries; 16 of the 91 sketchbook IDs (18%) have a part not built (re-audited 2026-12-01; 37 before); no entry still open (the four decide-or-cut items decided by the owner, 2026-11-21, base's trait functions 2026-11-22); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
-| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 156 of 185 members reached (84%), 26 left out, 3 waiting; 49 of 62 events reached (79%), 11 left out, 2 waiting; 7 of 8 resources read, 1 waiting (recounted 2026-11-25 after tier 1 bound `me.would_use` and the input device view; recounted 2026-11-24 after the engine's `0d694b25df` put input contexts, the camera, a client ray, a player's teleport and two views on the list, and tier 1 bound input contexts, rumble, the camera's controls, the client ray and moving a player; batch V, item 657: the engine's `zone_entered` and `zone_left`; items-1: item state, `Item.call_on`, `Client.held_items`, `equipped`/`unequipped`, on bulk-19; tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: the cursor target view, crossmod's `call_each`, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, a hit's region, a creature's catch-up |
+| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 165 of 190 members reached (87%), 25 left out, none waiting; 49 of 62 events reached (79%), 11 left out, 2 waiting; 8 of 8 resources read (recounted 2026-12-04 by reach, `lang/reach` on the engine's `reach/patina-waiting`: `Entity.remove_effect`, `stat` and `call_each`, client code's `crosshair` on the `cursor_target` view, O8's worlds on the engine's new `space-of`, and TIER-2 D6's `spawn(…, with:)` on its new `spawn-with`; recounted 2026-11-25 after tier 1 bound `me.would_use` and the input device view; recounted 2026-11-24 after the engine's `0d694b25df` put input contexts, the camera, a client ray, a player's teleport and two views on the list, and tier 1 bound input contexts, rumble, the camera's controls, the client ray and moving a player; batch V, item 657: the engine's `zone_entered` and `zone_left`; items-1: item state, `Item.call_on`, `Client.held_items`, `equipped`/`unequipped`, on bulk-19; tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: a hit's region (`hit_region`) and a creature's catch-up (`lod_changed`), both events |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); no example folder builds on a stand-in (03 and 11 build on base's code since ladder-on-base 2; 04, 05, 08, 09, 10 and 12 since ladder-on-base) | `Burnable` and `Powered`'s functions decided; the motions |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L); a block's screen opened `on: block`, hovered as `open_screen` (batch M) | the studio connection |
@@ -102,8 +102,9 @@ E6 H6 M3 P6 Q2 T5 T6 X2 X3 X5. The night built B4 (the chance's hint and fix, P0
 (`deprecated` on a struct field and a trait function), and pinned H3 and P1 with tests.
 It built parts of B6 (an `Area`/`BlockPos` in a var, `==`, `contains`/`cells`/`bounds`,
 `BlockPos(x:, y:, z:)`, which awaits the owner's TIER-2 A1), C5 (the `sync(owner)` warning,
-P0626), P5 (`Hit.normal`, `Hit.block`, `shape: .sphere(r)`) and O8 (`realm.Comp`). Still
-with a part not built: A5 A8 B3 B5 B6 C5 C11 E3 E5 E7 H7 O4 O6 O8 P5 X4; what each lacks,
+P0626), P5 (`Hit.normal`, `Hit.block`, `shape: .sphere(r)`) and O8 (`realm.Comp`; the
+rest at reach, 2026-12-04). Still
+with a part not built: A5 A8 B3 B5 B6 C5 C11 E3 E5 E7 H7 O4 O6 P5 X4; what each lacks,
 and whether it is the engine's, the Studio's or the owner's, is in the audits. The `dec:`
 line numbers in this file are from before decisions.md grew; the audits cite current ones.
 
@@ -217,10 +218,11 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   dec:120-131). experience-worlds: `experience.Ledger` on the experience's carrier,
   `realm.open_world(@kind)` and `experience.worlds(@kind)` give `WorldSpace` values (kept
   in any var), `crypt.Waves` reaches an open world's components; the engine's E1 adds the
-  `world_kind` asset. `realm.Comp` built 2026-12-01 (`night/traces` `320458bd`). Not built:
-  `world`/`realm` as the code's own entity's
-  (both are the save's own), an unloaded world's component reading `none` (it fails the
-  run). e2e `worlds`.
+  `world_kind` asset. `realm.Comp` built 2026-12-01 (`night/traces` `320458bd`). reach
+  (2026-12-04, `lang/reach`, on the engine's `space-of`): `world`/`realm` are the world
+  the code's entity is in, and `crypt.Waves?.f()` is nothing while that world isn't open
+  (without the `?`, a closed world's component still fails the run). e2e `worlds` and
+  `reach`.
 - [x] `on settings_changed` (dec:68-73). lang-core-3 (I8): hands `why: SettingsChange`
   (decided 2026-11-20).
 - [x] A component's `on catch_up` when its entity reloads (B5, dec:1341-1343).
@@ -613,6 +615,46 @@ out `Item.call_on_waiting` and `offering_on` (bulk-19's). client-team bound `ent
 client code's action states, the team changes and `player.teams(Kind)`, and left out
 `Player.teams` (every team of any kind). blocks-1b reaches `Amount.roll_loot`,
 `World.component_at` and `set_component`, and leaves out `remove_component`.
+
+Recounted at reach (2026-12-04; Patina `lang/reach` against `combined/patina-tonight` with
+the engine's `reach/patina-waiting`, which adds `Entity.world_space` (`space-of`) and
+`Entity.spawn_with`), from `host_reach`'s own totals:
+
+| Kind | Members | Bound | Reached | Waits | Left out | Events | Bound | Reached | Waits | Left out |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Amount | 14 | 0 | 13 | 0 | 1 | 0 | | | | |
+| Block | 10 | 0 | 7 | 0 | 3 | 10 | 5 | 4 | 0 | 1 |
+| Brain | 17 | 8 | 8 | 0 | 1 | 0 | | | | |
+| Camera | 3 | 0 | 3 | 0 | 0 | 0 | | | | |
+| Client | 9 | 1 | 8 | 0 | 0 | 0 | | | | |
+| Data | 3 | 0 | 2 | 0 | 1 | 0 | | | | |
+| Diagnostics | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
+| Entity | 45 | 11 | 27 | 0 | 7 | 34 | 19 | 8 | 2 | 5 |
+| Events | 4 | 0 | 3 | 0 | 1 | 0 | | | | |
+| Input | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
+| Inventory | 4 | 1 | 3 | 0 | 0 | 0 | | | | |
+| Item | 7 | 0 | 5 | 0 | 2 | 0 | | | | |
+| Mods | 1 | 0 | 1 | 0 | 0 | 0 | | | | |
+| Player | 10 | 4 | 4 | 0 | 2 | 0 | | | | |
+| Reaction | 8 | 2 | 4 | 0 | 2 | 0 | | | | |
+| Screen | 6 | 0 | 6 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
+| Team | 5 | 4 | 1 | 0 | 0 | 4 | 2 | 0 | 0 | 2 |
+| World | 34 | 7 | 22 | 0 | 5 | 12 | 9 | 0 | 0 | 3 |
+| **Total** | **190** | **38** | **127** | **0** | **25** | **62** | **35** | **14** | **2** | **11** |
+
+Eight resources, all read by client code. So 165 of 190 members (87%), 49 of 62 events
+(79%) and 8 of 8 resources are reached, and no member waits. reach (`lang/reach`): the
+prelude binds `entity.remove_effect(effect)` (the engine's `RemoveEffect` op) and
+`entity.stat(of:) -> float?` (`stat-id`, `read-stats`; a stat the entity doesn't have is
+`none`); client code's `crosshair.block` and `crosshair.place` read `cursor_target`
+(server code is refused, P0859); `Entity.call_each` is the loop of trait calls lists-seams'
+S6 built, now counted; `world` and `realm` are the world the code's entity is in (asked of
+`space-of`), and `crypt.Waves?.f()` is nothing while that world isn't open; and
+`world.spawn(kind, at:, with: Bug(speed: 2.0))` spawns a thing that carries `Bug` with
+those first values from its first tick (`spawn-with`, TIER-2 D6; P0332, P0333). Held by
+`crates/patina-db/tests/reach_waiting.rs` and the e2e `e2e/manifold/tests/reach.rs`. The
+two names that wait are events this criterion does not close alone: a hit's region
+(`hit_region`, the owner's) and a creature's `on catch_up` (`lod_changed`, H7).
 
 **Keeping it true**
 - [x] A written left-out list: each member and event not reached, with why.
