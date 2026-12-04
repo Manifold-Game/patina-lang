@@ -118,7 +118,9 @@ pub fn check(prelude: &HostPrelude, bodies: &[BodyIn<'_>], asked: &Asked<'_>) ->
                 Diagnostic::error(
                     "P0442",
                     range,
-                    format!("`{name}` is not a limit's name: a limit is named `<namespace>.<thing>.max`"),
+                    format!(
+                        "`{name}` is not a limit's name: a limit is named `<namespace>.<thing>.max`"
+                    ),
                 )
                 .help(format!(
                     "name it as the engine names limits, `{}.max`, here and in mod.toml",

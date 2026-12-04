@@ -57,7 +57,9 @@ impl Glue<'_> {
         }
         let (big, big_len) = Self::text(
             m,
-            &format!("a sphere or a column is protected {AREA_CELLS} cells of its bounds at most, and this one's hold more"),
+            &format!(
+                "a sphere or a column is protected {AREA_CELLS} cells of its bounds at most, and this one's hold more"
+            ),
         );
         let mut params = area.clone();
         if !unprotect {
@@ -94,7 +96,13 @@ impl Glue<'_> {
             b.emit(Inst::BrIf(l(done), 1));
             let off = b.bin32(BinOp::Mul, l(i), i32c(stride as i32));
             let at = b.bin32(BinOp::Add, l(old), l(off));
-            let same = same_area(b, at, (volume_at, world_case, space_at, boxes_at), (hi, lo), (boxes, count));
+            let same = same_area(
+                b,
+                at,
+                (volume_at, world_case, space_at, boxes_at),
+                (hi, lo),
+                (boxes, count),
+            );
             let other = b.un(UnOp::Eqz, ValTy::I32, l(same));
             b.if_(l(other), |b| {
                 let off = b.bin32(BinOp::Mul, l(kept), i32c(stride as i32));
@@ -254,13 +262,19 @@ fn area_boxes(
             for (lo, hi) in &bounds {
                 let span = b.bin64(BinOp::Sub, l(*hi), l(*lo));
                 let over = b.bin64(BinOp::GeU, l(span), i64c(AREA_CELLS));
-                b.assign(too_big, Expr::Bin(BinOp::Or, ValTy::I32, l(too_big), l(over)));
+                b.assign(
+                    too_big,
+                    Expr::Bin(BinOp::Or, ValTy::I32, l(too_big), l(over)),
+                );
                 width.push(b.bin64(BinOp::Add, l(span), i64c(1)));
             }
             let xy = b.bin64(BinOp::Mul, l(width[0]), l(width[1]));
             let n = b.bin64(BinOp::Mul, l(xy), l(width[2]));
             let over = b.bin64(BinOp::LtU, i64c(AREA_CELLS), l(n));
-            b.assign(too_big, Expr::Bin(BinOp::Or, ValTy::I32, l(too_big), l(over)));
+            b.assign(
+                too_big,
+                Expr::Bin(BinOp::Or, ValTy::I32, l(too_big), l(over)),
+            );
             b.if_(l(too_big), |b| {
                 b.call_fn(FAIL_HERE, vec![big.0.clone(), big.1.clone()], &[]);
             });

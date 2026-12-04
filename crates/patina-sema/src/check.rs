@@ -8689,7 +8689,13 @@ impl Cx<'_> {
                 })
         };
         let named = match &name {
-            Some((Expr { kind: ExprKind::Str(s), .. }, _)) if good_name(s) => Some(s.clone()),
+            Some((
+                Expr {
+                    kind: ExprKind::Str(s),
+                    ..
+                },
+                _,
+            )) if good_name(s) => Some(s.clone()),
             _ => None,
         };
         let mut ok = true;

@@ -25,7 +25,9 @@ fn imports(src: &str) -> Vec<String> {
 }
 
 fn on_tick(body: &str) -> String {
-    format!("component Waves {{\n    var wave = 3\n    on every 1s {{\n        {body}\n    }}\n}}\n")
+    format!(
+        "component Waves {{\n    var wave = 3\n    on every 1s {{\n        {body}\n    }}\n}}\n"
+    )
 }
 
 #[test]
@@ -63,6 +65,9 @@ fn an_events_name_and_fields_are_checked_at_build() {
         assert_eq!(got, code, "`{call}`: {words}");
     }
     let many: Vec<String> = (0..33).map(|k| format!("f{k}: {k}")).collect();
-    let src = on_tick(&format!("analytics.emit(\"wave.end\", {})", many.join(", ")));
+    let src = on_tick(&format!(
+        "analytics.emit(\"wave.end\", {})",
+        many.join(", ")
+    ));
     assert_eq!(refused(&src).0, "P0887", "33 fields");
 }

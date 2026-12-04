@@ -603,7 +603,7 @@ fn what_a_request_cannot_carry() {
                 3,
                 "TaskEntry".to_string(),
                 "P0512",
-                "a request's values are numbers, bools, strings, enum cases, optionals of those, and data records in this compiler".to_string()
+                "a request's values are numbers, bools, strings, enum cases, optionals of those, places, entities and data records in this compiler".to_string()
             ),
             (
                 4,

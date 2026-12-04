@@ -6476,14 +6476,22 @@ impl Lw<'_> {
     /// `a` when `cond` holds, else `b`: a whole number.
     fn pick(&mut self, cond: Operand, a: Operand, b: Operand) -> Operand {
         let t = self.temp(ValTy::I64);
-        self.emit_if(cond, vec![Inst::Set(t, Expr::Op(a))], vec![Inst::Set(t, Expr::Op(b))]);
+        self.emit_if(
+            cond,
+            vec![Inst::Set(t, Expr::Op(a))],
+            vec![Inst::Set(t, Expr::Op(b))],
+        );
         Operand::Local(t)
     }
 
     /// `a` when `cond` holds, else `b`: a truth.
     fn pick32(&mut self, cond: Operand, a: Operand, b: Operand) -> Operand {
         let t = self.temp(ValTy::I32);
-        self.emit_if(cond, vec![Inst::Set(t, Expr::Op(a))], vec![Inst::Set(t, Expr::Op(b))]);
+        self.emit_if(
+            cond,
+            vec![Inst::Set(t, Expr::Op(a))],
+            vec![Inst::Set(t, Expr::Op(b))],
+        );
         Operand::Local(t)
     }
 
@@ -6533,13 +6541,19 @@ impl Lw<'_> {
             .map(|k| {
                 let (blo, bhi) = self.ends(r[1 + k].clone(), r[4 + k].clone());
                 let c = r[AREA_AT[1] + k].clone();
-                let (slo, shi) = (sub(self, c.clone(), radius.clone()), add(self, c, radius.clone()));
+                let (slo, shi) = (
+                    sub(self, c.clone(), radius.clone()),
+                    add(self, c, radius.clone()),
+                );
                 let base = r[AREA_AT[2] + k].clone();
                 let (clo, chi) = if k == 1 {
                     let top = add(self, base.clone(), height.clone());
                     (base, sub(self, top, Operand::I64(1)))
                 } else {
-                    (sub(self, base.clone(), around.clone()), add(self, base, around.clone()))
+                    (
+                        sub(self, base.clone(), around.clone()),
+                        add(self, base, around.clone()),
+                    )
                 };
                 let lo = self.pick(is_column.clone(), clo, blo);
                 let lo = self.pick(is_sphere.clone(), slo, lo);
@@ -6560,7 +6574,12 @@ impl Lw<'_> {
     }
 
     /// [`Self::area_contains`] with the bounds worked out already.
-    fn area_holds(&mut self, r: &[Operand], ends: &[(Operand, Operand)], at: &[Operand]) -> Vec<Operand> {
+    fn area_holds(
+        &mut self,
+        r: &[Operand],
+        ends: &[(Operand, Operand)],
+        at: &[Operand],
+    ) -> Vec<Operand> {
         let le = |me: &mut Self, a: &Operand, b: &Operand| {
             me.set(
                 ValTy::I32,
@@ -6727,8 +6746,8 @@ impl Lw<'_> {
                     ValTy::I64,
                     Expr::Bin(BinOp::Add, ValTy::I64, ends[1].0.clone(), up),
                 );
-                let held = tested
-                    .then(|| self.shape_holds(r, &shape, &[x.clone(), y.clone(), z.clone()]));
+                let held =
+                    tested.then(|| self.shape_holds(r, &shape, &[x.clone(), y.clone(), z.clone()]));
                 self.out.push(Vec::new());
                 self.store_row(item, Operand::Local(row), 0, vec![x, y, z]);
                 self.emit(Inst::Set(
@@ -6742,7 +6761,12 @@ impl Lw<'_> {
                 ));
                 self.emit(Inst::Set(
                     count,
-                    Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(count), Operand::I32(1)),
+                    Expr::Bin(
+                        BinOp::Add,
+                        ValTy::I32,
+                        Operand::Local(count),
+                        Operand::I32(1),
+                    ),
                 ));
                 let store = self.out.pop().expect("the cell's store");
                 match held {
@@ -7937,8 +7961,10 @@ impl Lw<'_> {
                 let pc = eq(self, &av[c], &bv[c]);
                 column = and(self, column, pc);
             }
-            let (is_sphere, is_column) =
-                (self.area_is(&av, AREA_SPHERE), self.area_is(&av, AREA_COLUMN));
+            let (is_sphere, is_column) = (
+                self.area_is(&av, AREA_SPHERE),
+                self.area_is(&av, AREA_COLUMN),
+            );
             let shaped = self.pick32(is_column, column, boxed);
             let shaped = self.pick32(is_sphere, sphere, shaped);
             and(self, case, shaped)

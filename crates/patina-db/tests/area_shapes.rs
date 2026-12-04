@@ -111,10 +111,7 @@ fn a_shapes_sizes_are_whole_numbers() {
             "component Shapes {{\n    on use(other) {{\n        let c = BlockPos(x: 1, y: 2, z: 3)\n        let a = {area}\n    }}\n}}\n"
         );
         let got = errors(&src);
-        assert!(
-            got.iter().any(|e| e.starts_with(code)),
-            "`{area}`: {got:?}"
-        );
+        assert!(got.iter().any(|e| e.starts_with(code)), "`{area}`: {got:?}");
     }
 }
 

@@ -25,6 +25,8 @@ pub mod fill;
 pub mod frames;
 pub mod gizmos;
 pub use patina_wasm::ship;
+pub mod analytics;
+pub mod day;
 pub mod glue;
 pub mod glue_ext;
 pub mod hooks;
@@ -34,8 +36,6 @@ pub mod motion;
 pub mod offers;
 pub mod package;
 pub mod perms;
-pub mod analytics;
-pub mod day;
 pub mod predicted;
 pub mod protect;
 pub mod requests;
@@ -2979,8 +2979,7 @@ impl Backend {
                     kinds |= 4;
                 } else if h.event == "screen_closed" {
                     // Its screen's close, addressed to its cell [C5; screens-text-1 E3].
-                    if self.bundle.description.features.get("block_screen_closed") != Some(&true)
-                    {
+                    if self.bundle.description.features.get("block_screen_closed") != Some(&true) {
                         return Err(format!(
                             "this engine doesn't tell a block its screen closed (`block_screen_closed`, screens-text-1 E3): `{}` isn't built against it",
                             h.qualified
@@ -3021,7 +3020,8 @@ impl Backend {
             }
             // A block's screen's close finds its player again by their lasting id
             // [C5; screens-text-1 E3].
-            if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN).is_none()
+            if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN)
+                .is_none()
                 && m.functions
                     .iter()
                     .any(|f| calls(&f.body, patina_ir::lower::task_rt::PLAYER_AGAIN))

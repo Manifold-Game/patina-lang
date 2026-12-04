@@ -77,11 +77,12 @@ impl Glue<'_> {
         let mod_self = self.types.case(&actor, "mod-self")?;
         let player_case = self.types.case(&actor, "player")?;
         let (lacks, lacks_len) = Self::text(m, "the game has no block of the type an edit names");
-        let (narrow, narrow_len) =
-            Self::text(m, "this engine fills only boxes, and keeps no undo");
+        let (narrow, narrow_len) = Self::text(m, "this engine fills only boxes, and keeps no undo");
         let (big, big_len) = Self::text(
             m,
-            &format!("an area is edited {AREA_CELLS} cells at most, and this one's bounds hold more"),
+            &format!(
+                "an area is edited {AREA_CELLS} cells at most, and this one's bounds hold more"
+            ),
         );
         if area.len() < crate::shapes::AREA_VALUES {
             return Err(format!(
@@ -101,14 +102,22 @@ impl Glue<'_> {
             params.extend([ValTy::I32; 2]);
         }
         params.push(ValTy::I32);
-        let name = if change == Change::Replace { REPLACE } else { FILL };
+        let name = if change == Change::Replace {
+            REPLACE
+        } else {
+            FILL
+        };
         let mut b = FnBuilder::new(
             name,
             params,
             vec![ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
         );
         let shape: Vec<Local> = (0..area.len()).map(|k| b.param(area_at + k)).collect();
-        let key_at = if change == Change::Replace { 0 } else { area.len() };
+        let key_at = if change == Change::Replace {
+            0
+        } else {
+            area.len()
+        };
         let undo = b.param(area_at + area.len() + if change == Change::Replace { 0 } else { 2 });
         // Each block's type, then its default value.
         let mut tys = Vec::new();
@@ -150,10 +159,19 @@ impl Glue<'_> {
             // An engine of boxes alone: a box filled, nothing else.
             let plain = b.un(UnOp::Eqz, ValTy::I32, l(undo));
             let plain = b.bin32(BinOp::And, l(plain), l(boxy));
-            let simple = if change == Change::Set { plain } else { b.set(ValTy::I32, Expr::Op(i32c(0))) };
+            let simple = if change == Change::Set {
+                plain
+            } else {
+                b.set(ValTy::I32, Expr::Op(i32c(0)))
+            };
             let no = b.un(UnOp::Eqz, ValTy::I32, l(simple));
             b.if_(l(no), |b| {
-                b.ret(vec![i32c(REFUSED), i64c(0), narrow.clone(), narrow_len.clone()]);
+                b.ret(vec![
+                    i32c(REFUSED),
+                    i64c(0),
+                    narrow.clone(),
+                    narrow_len.clone(),
+                ]);
             });
             let actor_flat = self.types.flat(&actor)?;
             let [who, peer, ph, pl] = actor_vals;
@@ -215,13 +233,19 @@ impl Glue<'_> {
             for (lo, hi) in bounds {
                 let span = b.bin64(BinOp::Sub, l(*hi), l(*lo));
                 let over = b.bin64(BinOp::GeU, l(span), i64c(AREA_CELLS));
-                b.assign(too_big, Expr::Bin(BinOp::Or, ValTy::I32, l(too_big), l(over)));
+                b.assign(
+                    too_big,
+                    Expr::Bin(BinOp::Or, ValTy::I32, l(too_big), l(over)),
+                );
                 width.push(b.bin64(BinOp::Add, l(span), i64c(1)));
             }
             let xy = b.bin64(BinOp::Mul, l(width[0]), l(width[1]));
             let n = b.bin64(BinOp::Mul, l(xy), l(width[2]));
             let over = b.bin64(BinOp::LtU, i64c(AREA_CELLS), l(n));
-            b.assign(too_big, Expr::Bin(BinOp::Or, ValTy::I32, l(too_big), l(over)));
+            b.assign(
+                too_big,
+                Expr::Bin(BinOp::Or, ValTy::I32, l(too_big), l(over)),
+            );
             b.if_(l(too_big), |b| {
                 b.ret(vec![i32c(REFUSED), i64c(0), big.0.clone(), big.1.clone()]);
             });
@@ -375,7 +399,12 @@ impl Glue<'_> {
                 let one = Self::alloc(b, 4, 4);
                 b.store(MemTy::I32, l(one), 0, l(of));
                 b.store(MemTy::U8, l(args), at[4], i32c(replace as i32));
-                b.store(MemTy::U8, l(args), change_at + of_at, i32c(types_case as i32));
+                b.store(
+                    MemTy::U8,
+                    l(args),
+                    change_at + of_at,
+                    i32c(types_case as i32),
+                );
                 b.store(MemTy::I32, l(args), change_at + list_at, l(one));
                 b.store(MemTy::I32, l(args), change_at + list_at + 4, i32c(1));
                 b.store(MemTy::I32, l(args), change_at + to_at, l(value));

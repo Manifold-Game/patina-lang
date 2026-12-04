@@ -17,7 +17,9 @@ fn build(body: &str, manifest: &str) -> Option<Out> {
     db.set_assets(known);
     db.set_uses(patina_manifold::package::uses_of_mod_toml(manifest));
     db.set_manifest(Some(manifest.to_string()));
-    let src = format!("component Days {{\n    var d = 0\n    on every 1s {{\n        {body}\n    }}\n}}\n");
+    let src = format!(
+        "component Days {{\n    var d = 0\n    on every 1s {{\n        {body}\n    }}\n}}\n"
+    );
     db.set_file("scripts/p.pta", src);
     let build = db.build("game", &Default::default());
     Some(Out { db, build })
@@ -40,9 +42,13 @@ fn the_day_reads_and_a_named_time_of_day() {
         assert_eq!(codes(&o), Vec::<&str>::new(), "`{ok}`");
     }
     // `.noon` names a time of day only where one is wanted.
-    let Some(o) = build("let t = .noon", ASKS) else { return };
+    let Some(o) = build("let t = .noon", ASKS) else {
+        return;
+    };
     assert_eq!(codes(&o), ["P0209"]);
     // Setting the time needs `world.set-time` in mod.toml.
-    let Some(o) = build("world.clock.set(.noon)", ASKS_NOT) else { return };
+    let Some(o) = build("world.clock.set(.noon)", ASKS_NOT) else {
+        return;
+    };
     assert_eq!(codes(&o), ["P0445"]);
 }
