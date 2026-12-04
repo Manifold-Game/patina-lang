@@ -58,6 +58,8 @@ pub(crate) fn trace_results() -> Vec<ValTy> {
 pub const PLAY_CUE: &str = "patina.host.play_cue";
 pub const COOLDOWN_READY: &str = "patina.host.cooldown_ready";
 pub const START_COOLDOWN: &str = "patina.host.start_cooldown";
+pub const ITEM_COOLDOWN_READY: &str = "patina.host.item_cooldown_ready";
+pub const START_ITEM_COOLDOWN: &str = "patina.host.start_item_cooldown";
 pub const ENTITY_WITHIN: &str = "patina.host.player.entity_within";
 /// `patina.predicted.server_side() -> bool`: whether host functions only the server
 /// answers may be called here: always outside a predicted run, and inside one only
@@ -257,6 +259,79 @@ impl Glue<'_> {
             );
             let ticks32 = b.un(UnOp::Wrap, ValTy::I64, l(ticks));
             let args = vec![l(b.param(0)), l(b.param(2)), l(b.param(3)), l(ticks32)];
+            self.checked(&sig, &args, &b)?;
+            b.call(callee, args, &[]);
+            b.ret(vec![]);
+            out.push(b.finish());
+        }
+        Ok(out)
+    }
+
+    /// An item's own cooldown on the body it is active on [O6]:
+    /// `entity.item_cooldown_ready(key, item:)` ([`ITEM_COOLDOWN_READY`],
+    /// `predicted.item-cooldown-ready-of`) and `entity.start_item_cooldown(key,
+    /// item:, for:)` ([`START_ITEM_COOLDOWN`], `start-item-cooldown-of`). The
+    /// host keeps the time on the item, so it follows the item to its next
+    /// holder; the body is the presser's own in predicted code, as a body's
+    /// cooldown is. Their parameters: the entity (two values), the key, the
+    /// item's id, and the start's time.
+    pub fn item_cooldown_fns(
+        &self,
+        m: &mut Module,
+        ready: Option<&(String, String)>,
+        start: Option<HostFnPair<'_>>,
+    ) -> Result<Vec<Function>, String> {
+        let mut out = Vec::new();
+        if let Some(func) = ready {
+            let (callee, sig) = self.import(m, &func.0, &func.1)?;
+            let mut b = FnBuilder::new(
+                ITEM_COOLDOWN_READY,
+                vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I64],
+                vec![ValTy::I32],
+            );
+            // The key goes as the script wrote it: the host keeps it under
+            // the calling mod's id, as a body's.
+            let args = vec![l(b.param(0)), l(b.param(4)), l(b.param(2)), l(b.param(3))];
+            self.checked(&sig, &args, &b)?;
+            let r = b.call(callee, args, &[ValTy::I32]);
+            b.ret(vec![l(r[0])]);
+            out.push(b.finish());
+        }
+        if let Some((func, rate)) = start {
+            let (callee, sig) = self.import(m, &func.0, &func.1)?;
+            let (rate_c, _) = self.import(m, &rate.0, &rate.1)?;
+            let mut b = FnBuilder::new(
+                START_ITEM_COOLDOWN,
+                vec![
+                    ValTy::I64,
+                    ValTy::I64,
+                    ValTy::I32,
+                    ValTy::I32,
+                    ValTy::I64,
+                    ValTy::F64,
+                ],
+                vec![],
+            );
+            // The time in ticks at the session's rate, as a body's cooldown
+            // counts it.
+            let hz = b.call(rate_c, vec![], &[ValTy::I32]);
+            let time = l(b.param(5));
+            let ticks = crate::glue::ticks(
+                &mut b,
+                time,
+                l(hz[0]),
+                crate::glue::Round::Nearest,
+                0,
+                i64::from(u32::MAX),
+            );
+            let ticks32 = b.un(UnOp::Wrap, ValTy::I64, l(ticks));
+            let args = vec![
+                l(b.param(0)),
+                l(b.param(4)),
+                l(b.param(2)),
+                l(b.param(3)),
+                l(ticks32),
+            ];
             self.checked(&sig, &args, &b)?;
             b.call(callee, args, &[]);
             b.ret(vec![]);

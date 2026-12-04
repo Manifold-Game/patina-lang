@@ -1572,3 +1572,14 @@ host let ThisItem.id: ItemId = "guest:item.id"
 // size, or one that is gone. In the zone's world: `world.protect(zone.area ?? return,
 // …)` from code running there. Server code [B6; the owner's decision, 2026-12-04].
 host let Entity.area: Area? = "Entity.area"
+
+// ---- An item's own cooldown (O6, the owner's decision of 2026-12-04) ----
+// (Last, so every binding above keeps its place.)
+// Whether item `item`'s own cooldown `key` has run out, read on this entity, the
+// body the item is active on. The time is the item's: it runs down wherever the
+// item is and follows it to whoever holds it next. In predicted code, the
+// presser's own body; in server code, at the player's next press.
+host fn Entity.item_cooldown_ready(key: string, item: ItemId) -> bool = "Reaction.item_cooldown_ready_of"
+// Start item `item`'s own cooldown `key`, for a time: kept on the item, and on
+// this entity, the body it is active on, which sees it at once in predicted code.
+host fn Entity.start_item_cooldown(key: string, item: ItemId, for: time) = "Reaction.start_item_cooldown_of"
