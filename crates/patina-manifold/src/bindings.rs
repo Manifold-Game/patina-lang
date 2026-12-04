@@ -284,6 +284,9 @@ pub enum Lowering {
     ItemCount,
     ItemKindKey,
     ItemSlot,
+    /// The run's item's id (`item.id`): its identity within the session, which
+    /// both machines know [O6, the owner's decision of 2026-12-04].
+    ItemId,
     BlockNear,
     /// What a player may do: `player.may`, `is_admin`, `limit` [TIER-2 A2].
     Perm(crate::perms::PermCall),
@@ -498,6 +501,16 @@ pub enum Lowering {
         func: (String, String),
     },
     ItemStartCooldown {
+        func: (String, String),
+        tick_rate: (String, String),
+    },
+    /// An entity's reaction cooldown for one item (`e.item_cooldown_ready(group,
+    /// item:)`, `e.start_item_cooldown(group, item:, for:)`): the entity's, by the
+    /// key `item.cooldown_ready` makes for that item [O6].
+    EntityItemCooldownReady {
+        func: (String, String),
+    },
+    EntityItemStartCooldown {
         func: (String, String),
         tick_rate: (String, String),
     },
@@ -841,11 +854,14 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:item.count"
         | "guest:item.kind"
         | "guest:item.slot"
+        | "guest:item.id"
         | "guest:entity.pending"
         | "guest:input"
         | "guest:player.input"
         | "guest:tags" => true,
-        "guest:item.cooldown_ready" => read_mode("manifold:entity/predicted#cooldown-ready-of"),
+        "guest:item.cooldown_ready" | "guest:entity.item_cooldown_ready" => {
+            read_mode("manifold:entity/predicted#cooldown-ready-of")
+        }
         "guest:input.held" => read_mode("manifold:entity/entity#input-held"),
         // A tag's question: the server's, or a press's [P3; tags-and-cues].
         "guest:tags.contains" => {
@@ -1037,7 +1053,7 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
             want(record, &fields)?;
             fields.push(("ticks", u32_.clone()));
             want("ApplyEffectFor", &fields)?;
-        }        // A struct variant: its fields are the variant's own, not a record's.
+        } // A struct variant: its fields are the variant's own, not a record's.
         Gameplay::RemoveEffect => {
             let v = s.variant("EntityOp", record)?;
             let want_fields = [("target", target_ty.clone()), ("effect", u32_.clone())];
@@ -1271,7 +1287,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:item"
                 | "guest:item.count"
                 | "guest:item.kind"
-                | "guest:item.slot",
+                | "guest:item.slot"
+                | "guest:item.id",
             ) => Predicted::Read,
             // The presser's own body's tags, as both machines have them, and changed
             // through the press's reaction [P3; tags-and-cues].
@@ -1289,10 +1306,10 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 .predicted_of("manifold:entity/entity#input-value")
                 .map_or(Predicted::Server, class),
             // The item's cooldown is its holder's, as the host says a body's is.
-            Some("guest:item.cooldown_ready") => d
+            Some("guest:item.cooldown_ready" | "guest:entity.item_cooldown_ready") => d
                 .member("Reaction", "cooldown_ready_of")
                 .map_or(Predicted::Server, |x| class(&x.predicted)),
-            Some("guest:item.start_cooldown") => d
+            Some("guest:item.start_cooldown" | "guest:entity.start_item_cooldown") => d
                 .member("Reaction", "start_cooldown_of")
                 .map_or(Predicted::Server, |x| class(&x.predicted)),
             Some(t)
@@ -1453,6 +1470,14 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:item.count") => Lowering::ItemCount,
             Some("guest:item.kind") => Lowering::ItemKindKey,
             Some("guest:item.slot") => Lowering::ItemSlot,
+            Some("guest:item.id") => Lowering::ItemId,
+            Some("guest:entity.item_cooldown_ready") => Lowering::EntityItemCooldownReady {
+                func: any_fn("Reaction", "cooldown_ready_of")?,
+            },
+            Some("guest:entity.start_item_cooldown") => Lowering::EntityItemStartCooldown {
+                func: any_fn("Reaction", "start_cooldown_of")?,
+                tick_rate: split_function("manifold:world/world-time#tick-rate", &version)?,
+            },
             Some("guest:item.cooldown_ready") => Lowering::ItemCooldownReady {
                 func: any_fn("Reaction", "cooldown_ready_of")?,
             },
@@ -1546,9 +1571,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "Entity.heal"
                 | "Entity.apply_effect"
                 | "Entity.remove_effect"),
-            ) => {
-                Lowering::Gameplay(gameplay_op(bundle, t, &version)?)
-            }
+            ) => Lowering::Gameplay(gameplay_op(bundle, t, &version)?),
             Some("guest:part.turn") => {
                 let ease_enum = prelude
                     .enums

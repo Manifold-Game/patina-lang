@@ -3585,7 +3585,7 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0920",
                     range,
-                    format!("a map's keys are ints, strings, players, entities, enum cases or teams, and this is {what}"),
+                    format!("a map's keys are ints, strings, players, entities, enum cases, teams or item ids, and this is {what}"),
                 )
             }));
             return error_expr(range);
@@ -7759,7 +7759,8 @@ impl Cx<'_> {
                 self.expr(value, None);
                 let what = match label {
                     Some(t) => format!("`{cname}` has no var `{}`", t.text),
-                    None => "each of `with:`'s values is named by its var: `Bug(speed: 2.0)`".to_string(),
+                    None => "each of `with:`'s values is named by its var: `Bug(speed: 2.0)`"
+                        .to_string(),
                 };
                 let at = label.map_or(value.range(), |t| t.range);
                 self.report(diag(|| {
@@ -14053,6 +14054,9 @@ impl Cx<'_> {
             // Two placed things or teams: the same by their lasting ids
             // (`party == team`) [M6; rung 13].
             || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
+            // Two handles, the same by their values: two item ids are one item
+            // (`id == item.id`) [O6].
+            || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Handle)
             // Two block places, axis by axis, and two areas, the same when they hold
             // the same cells [B6; areas].
             || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::BlockPos)

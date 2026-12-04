@@ -4434,6 +4434,22 @@ fn var_sig(
                 if client || !machine_local(cx.prelude, ty) {
                     return Some((ty, at));
                 }
+                // An item's id lasts the session, and a server component's vars
+                // save: a reload may give the item another id [O6].
+                if is_item_id(cx.prelude, ty) {
+                    diags.push(
+                        Diagnostic::error(
+                            "P0407",
+                            at,
+                            format!(
+                                "a component var can't be {}: an item's id lasts the session, and a reload may change it",
+                                a_type(cx.prelude, ty)
+                            ),
+                        )
+                        .help("pass it on as you run (`cooldown.ready_for(holder, item: item.id)`), or keep it in a `client component`'s var, which doesn't save"),
+                    );
+                    return None;
+                }
                 diags.push(
                     Diagnostic::error(
                         "P0407",
@@ -4444,6 +4460,18 @@ fn var_sig(
                         ),
                     )
                     .help("keep it in a `client component`'s var, where client code plays and stops it"),
+                );
+                None
+            }
+            // A map keyed by an item's id: the ids last the session [O6].
+            Some(Ty::Map(kv)) if is_item_id(cx.prelude, kv.0) => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0407",
+                        at,
+                        "a component var can't keep a map by item ids: an item's id lasts the session, and a reload may change it",
+                    )
+                    .help("pass the id on as you run (`cooldown.ready_for(holder, item: item.id)`)"),
                 );
                 None
             }
@@ -4583,9 +4611,16 @@ fn holds_handle(ty: Ty) -> bool {
     matches!(ty.inner().unwrap_or(ty), Ty::Host(h) if h.repr == crate::ty::Repr::Handle)
 }
 
+/// Whether a handle is an item's id (`ItemId`), which lasts the session [O6].
+fn is_item_id(prelude: &HostPrelude, ty: Ty) -> bool {
+    matches!(ty.inner().unwrap_or(ty), Ty::Host(h) if prelude.type_name(h.id) == "ItemId")
+}
+
 /// Whether a handle names something of one machine's (a cue it played), which only
-/// that machine's client code keeps; any other handle (a `WorldSpace`, the server's)
-/// a component var may keep [P6; O8, experience-worlds].
+/// that machine's client code keeps, or lasts only the session (an item's id), which
+/// only a client component's var keeps, since those don't save; any other handle (a
+/// `WorldSpace`, the server's) a component var may keep [P6; O8, experience-worlds;
+/// O6].
 fn machine_local(prelude: &HostPrelude, ty: Ty) -> bool {
     match ty.inner().unwrap_or(ty) {
         Ty::Host(h) => prelude.type_name(h.id) != "WorldSpace",
@@ -4614,7 +4649,7 @@ fn var_type_ok(ty: Ty) -> bool {
         // A map of ints to what a map's value may be [A5].
         // A map of ints, strings or players to what a map's value may be [A5;
         // rung 13].
-        Ty::Map(kv) if map_key_ok(kv.0) => map_value_ok(kv.1),
+        Ty::Map(kv) if saved_map_key_ok(kv.0) => map_value_ok(kv.1),
         // A list of what a kept list may hold [T3; lang-core-2].
         Ty::List(t) => list_item_ok(*t),
         // A place, or a struct of plain values, that may be missing: saved and
@@ -4704,13 +4739,20 @@ fn map_value_ok(ty: Ty) -> bool {
     }
 }
 
-/// A map's key: an int, a string (`<quest>/<task>`), a player, an enum's case or a
-/// team (a placed thing, by its lasting id) [A5; rung 13; lang-core-2].
+/// A map's key: an int, a string (`<quest>/<task>`), a player, an enum's case, a
+/// team (a placed thing, by its lasting id) or a handle (an item's id, by its value)
+/// [A5; rung 13; lang-core-2; O6].
 pub(crate) fn map_key_ok(ty: Ty) -> bool {
     matches!(
         ty,
         Ty::Int | Ty::Str | Ty::Player | Ty::Entity | Ty::Enum(_)
-    ) || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
+    ) || matches!(ty, Ty::Host(h) if matches!(h.repr, crate::ty::Repr::Placed | crate::ty::Repr::Handle))
+}
+
+/// A key of a map a var keeps: what [`map_key_ok`] takes but a handle, which a
+/// save would outlive (an item's id lasts the session) [O6].
+fn saved_map_key_ok(ty: Ty) -> bool {
+    map_key_ok(ty) && !matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Handle)
 }
 
 /// What a list kept in a var may hold [T3; lang-core-2]: what a saved record's
@@ -4724,7 +4766,7 @@ fn list_item_ok(ty: Ty) -> bool {
         Ty::Str | Ty::Text | Ty::Player | Ty::Entity | Ty::Thing(_) => true,
         Ty::List(t) => list_item_ok(*t),
         // A map of what a kept list may hold [A5; lang-core-2].
-        Ty::Map(kv) => map_key_ok(kv.0) && !kv.1.is_unique() && list_item_ok(kv.1),
+        Ty::Map(kv) => saved_map_key_ok(kv.0) && !kv.1.is_unique() && list_item_ok(kv.1),
         Ty::Struct(s) => s.fields.iter().all(|(_, f)| match f {
             Ty::Str | Ty::Text | Ty::Player => true,
             Ty::List(t) => list_item_ok(**t),
@@ -6207,7 +6249,7 @@ pub fn written_type(
                 "P0920",
                 key_ref.range(),
                 format!(
-                    "a map's keys are ints, strings, players, entities, enum cases or teams in this compiler, and this is {}",
+                    "a map's keys are ints, strings, players, entities, enum cases, teams or item ids in this compiler, and this is {}",
                     a_type(prelude, key)
                 ),
             ));

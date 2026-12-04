@@ -575,8 +575,13 @@ impl HostPrelude {
                 .cases
                 .iter()
                 .all(|(_, fields)| fields.iter().all(|(_, t)| self.crosses_as(*t, text))),
-            // A placed thing or a team, by its lasting id [K2g; base-lib-2].
-            Ty::Host(h) => matches!(h.repr, Repr::Point | Repr::Placed),
+            // A placed thing or a team, by its lasting id [K2g; base-lib-2]; an
+            // item's id, by its value, which the callee's run means the same item by
+            // [O6]. Another handle is one machine's or the server's own.
+            Ty::Host(h) => {
+                matches!(h.repr, Repr::Point | Repr::Placed)
+                    || (h.repr == Repr::Handle && self.type_name(h.id) == "ItemId")
+            }
             // An optional of what crosses: whether it is there, then its value
             // [K2g; base-lib-2], a list or a map too (X4 batch).
             Ty::Opt(t) => self.crosses_as(*t, text),

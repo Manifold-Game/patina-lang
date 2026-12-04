@@ -1001,3 +1001,113 @@ item Rod: Carried {
     let (code, msg) = first_error(&b);
     assert_eq!(code, "P0908", "{msg}");
 }
+
+// ---- O6: an item's id ----------------------------------------------------------------
+
+/// O6 (the owner's decision, 2026-12-04): `item.id` is the item's identity within the
+/// session (`active-item.shared`, 5 here), which both machines know, so predicted code
+/// passes it on: a cooldown kept on a body for that item alone
+/// (`holder.item_cooldown_ready(g, item: id)`) is the one `item.cooldown_ready(g)`
+/// keeps, on each machine.
+#[test]
+fn an_items_id_keys_a_cooldown_on_a_body_for_that_item_alone() {
+    const TORCH: &str = "item Torch: Carried {
+    sync var charges = 3
+    predicted on press(@game:cast) {
+        let id = item.id
+        if id == item.id && item.cooldown_ready(\"zap\") && holder.item_cooldown_ready(\"zap\", item: id) {
+            holder.start_item_cooldown(\"zap\", item: id, for: 2s)
+        }
+    }
+}
+";
+    for server in [false, true] {
+        let Some((_, writes, cooldowns)) = press_torch_with(server, TORCH) else {
+            return;
+        };
+        assert!(writes.borrow().is_empty(), "{:?}", writes.borrow());
+        assert_eq!(
+            *cooldowns.borrow(),
+            vec![
+                ("cooldown-ready-of".to_string(), 4, "zap#5".to_string()),
+                ("cooldown-ready-of".to_string(), 4, "zap#5".to_string()),
+                ("start-cooldown-of".to_string(), 4, "zap#5".to_string()),
+            ],
+            "on the {}",
+            if server {
+                "server"
+            } else {
+                "presser's machine"
+            }
+        );
+    }
+}
+
+/// O6: an item's predicted press passes its id to base's `Cooldown` (`per: .item`) on
+/// its holder's body, a dependency's function predicted on its first parameter, the
+/// holder: it builds, both halves.
+#[test]
+fn an_item_passes_its_id_to_bases_cooldown_in_predicted_code() {
+    let Some(backend) = backend() else { return };
+    let mut lib = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    lib.set_assets(assets());
+    lib.set_namespace(Some("base".to_string()));
+    lib.set_file(
+        "scripts/cooldown.pta",
+        read_base("base-logic/scripts/cooldown.pta"),
+    );
+    let b = lib.build("base-logic", &Default::default());
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "base's Cooldown builds: {errors:#?}");
+    let surface = lib.interface("base-logic");
+    assert!(
+        surface.text.contains("item id: ItemId? = none"),
+        "{}",
+        surface.text
+    );
+    let wand = "item Wand: Carried {
+    sync var casts = 0
+    predicted on press(@game:cast) {
+        if holder.Cooldown.ready_for(holder, item: item.id) {
+            holder.Cooldown.start_for(holder, item: item.id)
+            casts += 1
+        }
+    }
+}
+";
+    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/wand.pta", wand.to_string());
+    db.set_interfaces(vec![surface]);
+    linked(db.build(MOD, &Default::default()));
+}
+
+/// O6: an item's id lasts the session, so a server component's var keeps neither one
+/// nor a map by them (P0407, which says why); a client component's var, which never
+/// saves, keeps one. It is no number (P0301 where an int is wanted).
+#[test]
+fn an_items_id_is_kept_only_where_a_reload_cannot_outlive_it() {
+    let Some(backend) = backend() else { return };
+    for (src, says) in [
+        (
+            "component Log {\n    var last: ItemId? = none\n}\n",
+            "lasts the session",
+        ),
+        (
+            "component Log {\n    var uses: [ItemId: int] = [:]\n}\n",
+            "lasts the session",
+        ),
+    ] {
+        let b = build(&backend, &[("log.pta", src)]);
+        let (code, msg) = first_error(&b);
+        assert_eq!(code, "P0407", "{src}: {msg}");
+        assert!(msg.contains(says), "{src}: {msg}");
+    }
+    let client = "client component Seen {\n    var last: ItemId? = none\n}\n";
+    linked(build(&backend, &[("seen.pta", client)]));
+    let number =
+        "item Torch {\n    on equipped(slot: Slot) {\n        let n: int = item.id\n    }\n}\n";
+    let b = build(&backend, &[("torch.pta", number)]);
+    let (code, msg) = first_error(&b);
+    assert_eq!(code, "P0301", "{msg}");
+}
