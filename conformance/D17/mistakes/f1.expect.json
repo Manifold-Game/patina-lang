@@ -2,6 +2,6 @@
   "line": 10,
   "token": "score * multiplier",
   "message": "`score` must be an int, but this is a float",
-  "help": "",
-  "fix": ""
+  "help": "a float never quietly becomes an int: make it a whole number with `round(x)`, `floor(x)` or `ceil(x)`, or divide whole numbers with `div`",
+  "fix": "Round it to a whole number"
 }

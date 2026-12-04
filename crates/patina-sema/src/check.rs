@@ -3352,11 +3352,29 @@ impl Cx<'_> {
             }
         }
         let (w, h) = (self.a(want), self.a(e.ty));
+        // A float never quietly becomes an int: the checker offers `div`, `round`,
+        // `floor` or `ceil` [B8].
+        let whole = want == Ty::Int && e.ty == Ty::Float;
         self.report(diag(|| {
-            Diagnostic::error(
+            let d = Diagnostic::error(
                 "P0301",
                 e.range,
                 format!("{what} must be {w}, but this is {h}"),
+            );
+            if !whole {
+                return d;
+            }
+            let edit = |at: u32, insert: &str| crate::diag::Edit {
+                range: TextRange::empty(at),
+                insert: insert.to_string(),
+                file: None,
+            };
+            d.help(
+                "a float never quietly becomes an int: make it a whole number with `round(x)`, `floor(x)` or `ceil(x)`, or divide whole numbers with `div`",
+            )
+            .fix_edits(
+                "Round it to a whole number",
+                vec![edit(e.range.start, "round("), edit(e.range.end, ")")],
             )
         }));
     }
@@ -14428,9 +14446,7 @@ impl Cx<'_> {
             (Ty::Speed, Ty::Time, BinOp::FDiv) => Some(Ty::Acceleration),
             (Ty::Speed, Ty::Acceleration, BinOp::FDiv) => Some(Ty::Time),
             // A spin: an angle over a time, so for a time it is an angle [D10].
-            (Ty::Spin, Ty::Time, BinOp::Mul) | (Ty::Time, Ty::Spin, BinOp::Mul) => {
-                Some(Ty::Angle)
-            }
+            (Ty::Spin, Ty::Time, BinOp::Mul) | (Ty::Time, Ty::Spin, BinOp::Mul) => Some(Ty::Angle),
             (Ty::Angle, Ty::Time, BinOp::FDiv) => Some(Ty::Spin),
             (Ty::Angle, Ty::Spin, BinOp::FDiv) => Some(Ty::Time),
             // How often [T5]: one over a rate is the time between, a number over a
