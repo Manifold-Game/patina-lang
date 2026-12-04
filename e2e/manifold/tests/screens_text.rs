@@ -15,6 +15,11 @@
 //!   plus 30 s and opens a screen about the player that shows the time left (`Until`),
 //!   drawn from their machine's clock: 0:30 with that clock at the use, 0:20 ten seconds
 //!   on with no step of the server, 0:00 once it has passed.
+//! - `client_code_asks_whether_its_machine_has_a_screen_open` (client-screen-open):
+//!   the player's machine draws a marker while it has the brew's countdown open
+//!   (`me.has_screen_open` in client code, the engine's `is-open-local`): not before
+//!   the kettle's use, once the server's open reaches it, and not after the player
+//!   closes it.
 //! - `a_block_screen_opens_in_the_run_that_writes_its_record` (the engine's E2): a
 //!   crock, which writes nothing when placed, fills its contents and opens its screen in
 //!   its first use's run; the screen opens about it.
@@ -40,6 +45,8 @@ const CONTENTS: &str = "patina-screens-text:contents--public";
 const BREW_SCREEN: &str = "patina-screens-text:brew";
 /// The player's brew, on their body.
 const BREW: &str = "patina-screens-text:brew";
+/// The brew's marker, client code on their body.
+const BREW_HUD: &str = "patina-screens-text:brew_hud";
 const DT: f32 = 1.0 / 60.0;
 
 struct Rig {
@@ -63,7 +70,7 @@ fn boot(tmp: &std::path::Path) -> (Session, Server) {
         .build()
         .unwrap_or_else(|e| panic!("the mod compiles: {e:#?}"));
     let pack = tmp.join(PACK);
-    player_pack(&pack, PACK, &[BREW], true);
+    player_pack(&pack, PACK, &[BREW, BREW_HUD], true);
     let booted = ModTest::at(&dir)
         .with_dev_mod(&pack)
         .boot()
@@ -370,6 +377,42 @@ fn a_screen_counts_down_on_the_players_clock() {
     assert_eq!(shown(&mut r, used_at + 10_000), ["0:20"]);
     assert_eq!(shown(&mut r, full_at), ["0:00"], "at the moment");
     assert_eq!(shown(&mut r, full_at + 5_000), ["0:00"], "past it");
+    r.server.shutdown().unwrap();
+}
+
+/// Client code asks this machine whether it has a screen open (client-screen-open,
+/// decided under the owner's delegation, 2026-12-04): the brew's countdown, opened by
+/// the server for the player, is open on their machine once the open reaches it, and
+/// not once the player closes it.
+#[test]
+fn client_code_asks_whether_its_machine_has_a_screen_open() {
+    let mut r = rig();
+    r.step(2);
+    assert!(r.viewer.shapes(MOD).is_empty(), "no countdown open yet");
+    let at = r.cell(3);
+    r.put(at, KETTLE);
+    r.use_block(at);
+    r.step(6);
+    r.no_problems();
+    assert!(r.viewer.problems().is_empty(), "{:#?}", r.viewer.problems());
+    assert!(
+        !r.viewer.shapes(MOD).is_empty(),
+        "the countdown is open on this machine"
+    );
+    let open = r
+        .viewer
+        .world()
+        .resource::<manifold_client_state::screens::ClientScreens>()
+        .open();
+    let brew = open
+        .iter()
+        .find(|s| s.key == BREW_SCREEN)
+        .cloned()
+        .expect("the countdown");
+    manifold_client_state::screens::close_by_player(r.viewer.world(), &brew);
+    r.step(2);
+    assert!(r.viewer.shapes(MOD).is_empty(), "closed: no marker");
+    assert!(r.viewer.problems().is_empty(), "{:#?}", r.viewer.problems());
     r.server.shutdown().unwrap();
 }
 
