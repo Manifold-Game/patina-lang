@@ -55,7 +55,8 @@ pub enum ArgKind {
     Str,
     /// A whole number, written for the reader.
     Int,
-    /// A number, written for the reader.
+    /// A number, written for the reader: a float, or a distance, a speed, an
+    /// acceleration or a rate in its own unit (the unit's words follow it).
     Float,
     /// Text: translated itself.
     Text,
@@ -72,7 +73,10 @@ impl ArgKind {
     pub fn of(ty: Ty, form: &TextForm) -> Option<ArgKind> {
         Some(match ty {
             Ty::Int => ArgKind::Int,
-            Ty::Float => ArgKind::Float,
+            // A quantity is its number in its own unit, written for the reader; the
+            // checker puts the unit's words after it [C11; the owner's decision,
+            // 2026-12-04].
+            Ty::Float | Ty::Distance | Ty::Speed | Ty::Acceleration | Ty::Rate => ArgKind::Float,
             Ty::Str => ArgKind::Str,
             Ty::Text => ArgKind::Text,
             Ty::Time => ArgKind::Duration,
@@ -315,6 +319,12 @@ pub fn name_of(e: &TE, n: &Namer<'_>) -> Option<String> {
         TK::Setting(i) => (n.setting)(*i),
         // A case's name: `{winner.name}` and `{winner}` are `$winner_name`.
         TK::EnumName(x) => name_of(x, n).map(|b| format!("{b}_name")),
+        // A time of day, as the words `HH:MM`: named for the value [A8].
+        TK::StrOp {
+            op: patina_sema::thir::StrOp::ClockText,
+            s,
+            ..
+        } => name_of(s, n),
         TK::Field { base, index } => {
             let field = match base.ty {
                 Ty::Struct(s) => s.fields.get(*index).map(|(f, _)| f.clone())?,

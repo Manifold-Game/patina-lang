@@ -1560,3 +1560,15 @@ host let WorldSpace.open_carrier: Entity? = "guest:space.open_carrier"
 host type ItemId: handle
 // The id of the item this code runs for: `item.id`.
 host let ThisItem.id: ItemId = "guest:item.id"
+
+// ---- A zone's area [B6; text-areas] --------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The area a zone covers: the block cells the entity's trigger volume holds where it
+// stands now, a box. The zone's archetype's data file declares the volume
+// (`"manifold-ai:trigger-volume": (size: (6, 6, 6))`), the one the engine watches for
+// `zone_entered` and `zone_left`; it holds the cells whose centre is inside it, `size`
+// cells across on each axis. `none` for an entity with no trigger volume, one of no
+// size, or one that is gone. In the zone's world: `world.protect(zone.area ?? return,
+// …)` from code running there. Server code [B6; the owner's decision, 2026-12-04].
+host let Entity.area: Area? = "Entity.area"

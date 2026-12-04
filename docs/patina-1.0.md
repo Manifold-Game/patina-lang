@@ -107,6 +107,10 @@ rest at reach, 2026-12-04). Still
 with a part not built: A5 A8 B3 B6 C5 C11 E3 E5 E7 O4 O6 P5 X4 (catch-ups built B5's and
 H7's last parts, 2026-12-04); what each lacks,
 and whether it is the engine's, the Studio's or the owner's, is in the audits.
+**2026-12-04** (`lang/text-areas`, on the owner's decisions 8 and 9 of that day): A8 and
+C11 are built (a time of day in text `HH:MM` for every reader, a quantity as its number
+for the reader and its unit, a bool never in text), and so is B6's zone's `area`; B6
+keeps only a selection's and a stroke's area, which wait for the Studio (the owner's).
 **2026-12-04** (`lang/compiler-fixes`): what of B6, C5 and X4 the compiler could build
 without a decision is built or ticked here with its commits. B6 keeps only a zone's,
 selection's or stroke's `area` (where it comes from is the owner's); X4 only (b), lists,
@@ -185,8 +189,16 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   the e2e `data_text_keys` a game's chapter of base-quests' kind reads in English and
   French, and a data pack's chapter and patched quest title are shown as written.
   Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
-- [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9): UTC date
-  and time for every reader until text is formatted per reader (C11); a setting is `Moment?`.
+- [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9); since
+  screens-text-1 its date and time are written on the reader's machine (the engine's
+  `TimestampMs`); a setting is `Moment?`.
+- [x] A quantity in text, and a bool never (C11; the owner's decision, 2026-12-04).
+  text-areas: a distance, a speed, an acceleration or a rate reads as its number, written
+  for the reader (`12,5` in French), then its unit as the language writes it (`m`,
+  `m/s`, `m/s²`, `/s`), the message's own words, never converted; another unit is the
+  mod's to write (`"{far / 1cm} cm"`). A bool stays P0328, whose help says the words are
+  the mod's to choose. Held by `crates/patina-db/tests/text_per_reader.rs` and the e2e
+  `text_forms`.
 - [x] Optional component vars of any type, not only tasks and enums (dec:245-256).
   lang-core-1 `2ae3772` (batch A); `upgrade(old)` can't read an optional var's older
   copy yet.
@@ -196,9 +208,9 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
 
 **Time and waiting**
 - [x] Time of day: `world.clock.now`, `on dawn` (A8, dec:193, 471-475). lang-core-3 (I6):
-  `TimeOfDay` (`20:00`), `on dawn`/`on dusk` on the world's components. An entity's
-  `on dawn` is overtaken (world-only, accepted by the owner, dec:1312-1314); `day_length`
-  is in no decision (re-audit 2026-12-01).
+  `TimeOfDay` (`20:00`), `on dawn`/`on dusk` on the world's components. In text it reads
+  `HH:MM`, 24-hour, the same for every reader (the owner's decision, 2026-12-04;
+  text-areas: the compiled code writes it, no engine argument; e2e `text_forms`).
 - [x] `on tick` (T5, dec:811, 811). lang-core-3 (I2): a timer of one tick.
 - [x] A timer's code that waits (T5, dec:814-815). lang-core-3 (I3): a task its run starts;
   runs skip while it waits.
@@ -339,8 +351,12 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   proposed, confirmed when the owner approved A1 to A7 on 2026-12-02). TIER-2 A1
   (`08935e2c`: `world.count`/`world.find` in an area, `place.block`, `cell.centre`) and
   A6 (`4945faea`: sphere and column areas, undoable fills) widen it. e2e `areas`,
-  `area_reads`, `area_edits`. Not built: a zone's, selection's or stroke's `area` (where
-  it comes from is the owner's), and an area sent in an event or another mod's call (X4 (b)).
+  `area_reads`, `area_edits`. A zone's `area` (the owner's decision, 2026-12-04: from its
+  data file) built at text-areas: `zone.area`, the cells the trigger volume its archetype
+  declares holds where it stands (the engine's `entity.zone-of`), an `Area?` box;
+  `crates/patina-db/tests/zone_area.rs` and the e2e `zone_area` (protected). Not built: a
+  selection's or a stroke's `area` (they wait for the Studio, the owner's decision of
+  2026-12-04), and an area sent in an event or another mod's call (X4 (b)).
 - [x] `Loot.roll` and `world.drop` (B7, dec:972-979). blocks-1 `0c9319b` (batch F):
   `world.drop`. blocks-1b `f67719b` (batch J): `Loot.roll(@table)` as a `for` loop's list.
 - [x] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
@@ -700,6 +716,36 @@ those first values from its first tick (`spawn-with`, TIER-2 D6; P0332, P0333). 
 `crates/patina-db/tests/reach_waiting.rs` and the e2e `e2e/manifold/tests/reach.rs`. The
 two names that wait are events this criterion does not close alone: a hit's region
 (`hit_region`, the owner's) and a creature's `on catch_up` (`lod_changed`, H7).
+
+Recounted at text-areas (2026-12-04; Patina `lang/text-areas` against
+`combined/patina-tonight` with the engine's `l10n/text-areas`, which adds `Entity.area`
+(`zone-of`)), from `host_reach`'s own totals:
+
+| Kind | Members | Bound | Reached | Waits | Left out | Events | Bound | Reached | Waits | Left out |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Amount | 14 | 0 | 13 | 0 | 1 | 0 | | | | |
+| Block | 10 | 0 | 7 | 0 | 3 | 10 | 5 | 4 | 0 | 1 |
+| Brain | 17 | 8 | 8 | 0 | 1 | 0 | | | | |
+| Camera | 3 | 0 | 3 | 0 | 0 | 0 | | | | |
+| Client | 9 | 1 | 8 | 0 | 0 | 0 | | | | |
+| Data | 3 | 0 | 2 | 0 | 1 | 0 | | | | |
+| Diagnostics | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
+| Entity | 46 | 12 | 27 | 0 | 7 | 34 | 19 | 8 | 1 | 6 |
+| Events | 4 | 0 | 3 | 0 | 1 | 0 | | | | |
+| Input | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
+| Inventory | 4 | 1 | 3 | 0 | 0 | 0 | | | | |
+| Item | 7 | 0 | 5 | 0 | 2 | 0 | | | | |
+| Mods | 1 | 0 | 1 | 0 | 0 | 0 | | | | |
+| Player | 10 | 4 | 4 | 0 | 2 | 0 | | | | |
+| Reaction | 8 | 2 | 4 | 0 | 2 | 0 | | | | |
+| Screen | 6 | 0 | 6 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
+| Team | 5 | 4 | 1 | 0 | 0 | 4 | 2 | 0 | 0 | 2 |
+| World | 34 | 7 | 22 | 0 | 5 | 12 | 9 | 0 | 0 | 3 |
+| **Total** | **191** | **39** | **127** | **0** | **25** | **62** | **35** | **14** | **1** | **12** |
+
+So 166 of 191 members (87%), 49 of 62 events (79%) and 8 of 8 resources are reached. The
+prelude binds `Entity.area` (`zone.area`, B6), and catch-ups left `lod_changed` out
+(`on catch_up` arrives as `Entity.catch_up`), so one event waits: a hit's region.
 
 **Keeping it true**
 - [x] A written left-out list: each member and event not reached, with why.

@@ -15422,7 +15422,17 @@ impl Cx<'_> {
                 ast::TextPart::Lit(s) => parts.push(InterpPart::Lit(s)),
                 ast::TextPart::Interp { value: Some(e), .. } => {
                     let x = Box::new(self.expr(e, None));
-                    parts.push(InterpPart::Value(self.shown(x, string)));
+                    let shown = self.shown(x, string);
+                    // A quantity in text for each reader: its number, written for
+                    // the reader, then its unit as the language writes it, never
+                    // converted [C11; the owner's decision, 2026-12-04].
+                    let unit = (self.cx.prelude.text_per_reader && !string)
+                        .then(|| unit_words(shown.ty))
+                        .flatten();
+                    parts.push(InterpPart::Value(shown));
+                    if let Some(unit) = unit {
+                        parts.push(InterpPart::Lit(unit.to_string()));
+                    }
                 }
                 // `{}` or code that doesn't read: the parser said so.
                 ast::TextPart::Interp { value: None, .. } => {}
@@ -15457,6 +15467,9 @@ impl Cx<'_> {
             }
             Ty::Int | Ty::Str | Ty::Text | Ty::Error => *x,
             Ty::Float | Ty::Time | Ty::Moment if per_reader => *x,
+            // A quantity: its number in its own unit, for the reader, and the unit's
+            // words after it ([`unit_words`]) [C11; the owner's decision, 2026-12-04].
+            Ty::Distance | Ty::Speed | Ty::Acceleration | Ty::Rate if per_reader => *x,
             t if per_reader && Some(t) == action => *x,
             // An angle in whole degrees with `°`: `90°` [rung 16]. Words, in text too.
             Ty::Angle => angle_shown(x, true),
@@ -15511,10 +15524,15 @@ impl Cx<'_> {
             }
             other => {
                 let what = self.a(other);
-                // A number, a quantity or a bool waits on text formatted for each
-                // reader [C11, M7]: an int it can show; a quantity as plain
-                // numbers of its unit; a bool by choosing the words.
+                // A bool is never shown in text, for any reader: the code chooses
+                // the words [C11; the owner's decision, 2026-12-04]. Without text
+                // for each reader (an older engine), a number or a quantity waits
+                // on it [M7]: an int it can show; a quantity as a whole number of
+                // its unit.
                 let help = match other {
+                    Ty::Bool => {
+                        "a yes or no is never shown in text, so each reader reads words the mod chose (the owner's decision of 2026-12-04, decisions.md): choose them with the value, `if x { \"open\" } else { \"shut\" }`"
+                    }
                     Ty::Float if self.cx.prelude.text_per_reader => {
                         "a string's words are the same for every reader: make it an int first, `{round(x)}`, or the whole of it text"
                     }
@@ -15528,7 +15546,6 @@ impl Cx<'_> {
                         "make it a whole number of metres a second squared first: `{round(x / 1m/s/s)}`"
                     }
                     Ty::Rate => "make it a whole number a second first: `{round(x * 1s)}`",
-                    Ty::Bool => "choose the words with the value: `if x { … } else { … }`",
                     _ => "show the parts of it that text takes",
                 };
                 self.report(diag(|| {
@@ -15537,7 +15554,7 @@ impl Cx<'_> {
                         x.range,
                         if self.cx.prelude.text_per_reader && !string {
                             format!(
-                                "text shows ints, floats, times, strings, text, enum cases, angles, moments, times of day and actions, but this is {what}"
+                                "text shows ints, floats, times, distances, speeds, accelerations, rates, strings, text, enum cases, angles, moments, times of day and actions, but this is {what}"
                             )
                         } else {
                             format!(
@@ -16084,6 +16101,22 @@ fn plain_text(pieces: Vec<ast::StrPart<'_>>, expected: Option<Ty>, range: TextRa
 }
 
 /// Text made of pieces.
+/// The words after a quantity shown in text for each reader: its unit's symbol, as
+/// the language writes it (`m`, `m/s`), an acceleration's as `m/s²`; `None` for any
+/// other value. A quantity is shown as its number in this unit, never converted to
+/// the reader's units; to show it in another, divide and write that unit's words:
+/// `"{far / 1cm} cm"` [C11; the owner's decision, 2026-12-04; the unit's symbol and
+/// the space before it decided under the owner's delegation, 2026-12-04].
+pub fn unit_words(ty: Ty) -> Option<&'static str> {
+    Some(match ty {
+        Ty::Distance => " m",
+        Ty::Speed => " m/s",
+        Ty::Acceleration => " m/s²",
+        Ty::Rate => "/s",
+        _ => return None,
+    })
+}
+
 fn text_of(parts: Vec<InterpPart>, expected: Option<Ty>, range: TextRange) -> Expr {
     Expr {
         kind: ExprKind::Interp(parts),

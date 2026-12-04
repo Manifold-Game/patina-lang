@@ -42,10 +42,14 @@ Each is an error today, with the code it gives.
   default yet (P0409). An enum case's values may have defaults too.
 - **A var starts at a literal**: a number, a quantity, a bool, text, an enum case, `none`,
   `[]` or `[:]`. A struct or a worked-out value is refused (P0409): start it at `none`.
-- **Text takes in `{…}`** an int, a float, a time (a span), a string, text, an angle
-  (whole degrees), a moment, a time of day or an enum case. A distance, a speed, a rate
-  or a bool is refused (P0328): `round` it, or divide it by its unit first. A setting's
-  text is fixed: `{…}` in a setting's value isn't filled in (P0479).
+- **Text takes in `{…}`** an int, a float, a time (a span), a distance, a speed, an
+  acceleration, a rate, a string, text, an angle (whole degrees), a moment, a time of day
+  (`HH:MM`, the same for every reader) or an enum case. A quantity reads as its number,
+  written for the reader, and its unit (`12.5 m`, `4 m/s`, `9.8 m/s²`, `2/s`), never
+  converted; another unit is the mod's to write (`"{far / 1cm} cm"`). A bool is never
+  shown in text (P0328): choose the words. In a `string` a quantity is refused (P0328):
+  `round` it, or divide it by its unit first. A setting's text is fixed: `{…}` in a
+  setting's value isn't filled in (P0479).
 - **A name two dependencies share** is in scope from neither (P0609); naming which one
   (`beltworks.Conveyor`) isn't built.
 - **A trait function that `fails`** is offered by a struct, a component or a block type

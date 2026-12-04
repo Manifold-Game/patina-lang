@@ -50,6 +50,7 @@ pub mod wire;
 pub mod world;
 pub mod worlds;
 pub mod xcalls;
+pub mod zones;
 
 use patina_host::HostBundle;
 use patina_ir::lower::Lowered;
