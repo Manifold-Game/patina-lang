@@ -1015,7 +1015,8 @@ impl Glue<'_> {
         let stats = Self::alloc(&mut b, 4, 4);
         b.store(MemTy::I32, l(stats), 0, l(stat));
         let rp = Self::alloc(&mut b, self.types.size(&read_ret).max(16), 8);
-        let args = vec![l(ents), i32c(1), l(stats), i32c(1), l(rp)];
+        // `entities` is packed bytes (its length is eight); `stats` a list of ids.
+        let args = vec![l(ents), i32c(8), l(stats), i32c(1), l(rp)];
         self.checked_read(&read_sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: read_callee,
