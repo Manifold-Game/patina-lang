@@ -646,8 +646,8 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   keyword [the representation, `play_particles` and the var's place decided under the
   owner's delegation, 2026-11-21; the alternative, a `client var` in a server component,
   would put a machine's own value in the server's component].
-- **Built since (items-1):** item behaviour (O6), all but base `Cooldown`'s `per: .item`,
-  which is the base library's (re-audit 2026-12-01). HUD values, Local actions
+- **Built since (items-1):** item behaviour (O6); base `Cooldown`'s `per: .item` since
+  item-id (2026-12-04, `ItemId`, in Items below). HUD values, Local actions
   and `entity.input` are built (client-team, below), and `requests.send` runs end to end.
 
 How screens-text-1 built block screens, text for each reader and countdowns in text
@@ -3442,7 +3442,40 @@ except where marked]:
   item's state is declared as an engine data file; an item's id comes later, as an
   opaque `ItemId` (equality and a map key, never an int); `upgrade` in an item is refused
   until a game needs it [decided by the owner, 2026-11-20, accepting items-1's
-  recommendations Q2, Q4, Q5, Q10]. (Not built yet: `item` doesn't parse, P0101.)
+  recommendations Q2, Q4, Q5, Q10]. (Built: items-1; `ItemId` in item-id, below.)
+- **An item's id.** Item code gets `item.id`, an `ItemId` it passes to other code, so
+  base's `Cooldown` keeps a cooldown per item: `per: .item`, called
+  `holder.Cooldown.ready_for(holder, item: item.id)` and `start_for(holder, item:
+  item.id)` [the owner's decision, 2026-12-04 (O6), choosing base-lib-5's first
+  option over items needing a component and over keying `.item` by the main hand].
+  Built by item-id (Patina `lang/item-id`, base `patina/cooldown-per-item`; no engine
+  change), each part below [decided under the owner's delegation, 2026-12-04]:
+  - Its value is the item's identity within the session (`active-item.shared`: the
+    held stamp's hash of its kind, its data without wear or state, and a Unique stack's
+    uid), the same as the item moves between slots and players and the same on the
+    server and the holder's machine, so predicted code passes it. Two of a Unique kind
+    are two items; stacks of one kind and data are one, as their cooldowns already were
+    (items-1 R5). The alternative, the server's lasting identity, the holder's machine
+    doesn't have.
+  - It lasts the session (a reload may change it), so a server component's var keeps
+    neither one nor a map by them (P0407, which says why); a `client component`'s var,
+    which doesn't save, may. The alternative, keeping it in saved state, would leave ids
+    that name nothing after a reload.
+  - It compares with `==`, keys a map and crosses to another mod's `pub fn` (its value);
+    it is no number and has no text. A task whose item is gone reads it as no item's.
+  - A body keeps a cooldown for one item with `entity.item_cooldown_ready(group, item:)`
+    and `entity.start_item_cooldown(group, item:, for:)`, under the key
+    `item.cooldown_ready` makes (`<group>#<id>`), predicted on the presser's own body as
+    `entity.cooldown_ready` is. The alternative, text of an id to build a key from,
+    would make it a number.
+  - base's `Cooldown` with `per: .item` keeps the user's time for that item, on the user,
+    as an item's own cooldown is kept (R5): two items of a kind keep two times and an
+    item keeps its time as it moves between its user's slots; handed to another player
+    it starts ready for them, and its time with the first stays theirs (a time that
+    travels with the item would be kept on the item, a new design). A call that names
+    no item counts as `.player`; an item named with `.player` or `.everyone` changes
+    nothing. `item:` on `ready_for` and `start_for` breaks dependents built against
+    base-logic 0.3, so base-logic is 0.4.0.
 - An item's handlers run only while it is active: in an equipment slot its definition
   lists (both hands by default, as the engine's grants; armour, rings, trinkets in slots
   the experience or library declares in data), or anywhere in the holder's inventory if
@@ -3480,7 +3513,8 @@ except where marked]:
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
-  `group`, `ready_for(user)` and `start_for(user)`; a call may name its own group
+  `group`, `ready_for(user)` and `start_for(user)` (with `per: .item`, the call names the
+  item, `ready_for(holder, item: item.id)`; item-id, 2026-12-04); a call may name its own group
   (`ready_for(user, group: "dash")`, `start_for(user, group: "dash", for: 60s)`) beside the
   component's [base-lib-3, built 2026-11-20, on parameter defaults]. A cooldown is
   predictable whatever its `per`: `per: player` keeps each user's time on their reaction
