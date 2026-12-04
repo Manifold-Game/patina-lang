@@ -10,6 +10,9 @@
 //! ```text
 //! PATINA_MANIFOLD_BASE=<checkout> cargo test -p patina --test base_release -- --ignored
 //! ```
+//!
+//! `PATINA_BASE_RELEASE_ONLY=base-logic,base-player` releases only the packs it names:
+//! a change to one pack's code, released without its siblings.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -127,6 +130,10 @@ fn release_the_base_packs_that_hold_code() {
         .filter(|n| n.starts_with("base-"))
         .collect();
     packs.sort();
+    if let Ok(only) = std::env::var("PATINA_BASE_RELEASE_ONLY") {
+        let only: Vec<&str> = only.split(',').map(str::trim).collect();
+        packs.retain(|p| only.contains(&p.as_str()));
+    }
     let mut released = Vec::new();
     for id in packs {
         let dir = base.join(&id);

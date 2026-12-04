@@ -20,7 +20,7 @@ data_format = 1
 [deps]
 base-standins = "^0.1"
 # The base library's: the trait its things offer (base-logic; ladder-on-base).
-base-logic = "^0.3"
+base-logic = "^0.4"
 
 # Patina modules keep nothing in their own memory between calls.
 [runtime]

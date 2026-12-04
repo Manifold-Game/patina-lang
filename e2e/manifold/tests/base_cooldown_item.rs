@@ -17,7 +17,7 @@
 mod support;
 
 use manifold_mod_test::{ModTest, Presser, PresserOptions, ServeOptions, Server};
-use support::{Session, base_packs, home, player_pack, repo, write};
+use support::{Session, base_pack_req, base_packs, home, player_pack, repo, write};
 
 const GAME: &str = "patina-e2e-wands";
 const PLAYERS: &str = "patina-e2e-wands-players";
@@ -176,6 +176,7 @@ fn a_cooldown_per_item_keeps_each_items_time_by_its_id() {
     }
 
     let game = tmp.path().join(GAME);
+    let logic_req = base_pack_req("base-logic");
     write(
         &game,
         "mod.toml",
@@ -192,7 +193,7 @@ wasm = \"wands.component.wasm\"
 data_format = 1
 
 [deps]
-base-logic = \"^0.3\"
+base-logic = \"{logic_req}\"
 
 [runtime]
 memory = \"scratch\"
