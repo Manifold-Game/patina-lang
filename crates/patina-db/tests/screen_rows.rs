@@ -61,20 +61,30 @@ fn a_synced_list_of_structs_is_declared_as_records_by_field_name() {
     assert_eq!(default_of(&decls, "shop--owner"), [200, 1, 0, 0]);
 }
 
-/// The owner's part is sent to the owner's machine, which is where the screen reads it.
+/// The owner's part is sent (the engine sends a `--owner` part to the machine that
+/// controls the entity, and to no other), which is where the screen reads it; the
+/// server's own part is not.
 #[test]
-fn the_owners_part_is_sent_to_the_owner() {
+fn the_owners_part_is_sent_and_the_servers_is_not() {
     let Some(backend) = backend() else { return };
     let linked = linked(build(&backend, &[("shop.pta", &shop())]));
     let decls = declared(&backend, &linked);
+    let mut seen = Vec::new();
     for manifest in items(at(&decls, "server")) {
         for c in items(at(manifest, "components")) {
-            if text(at(c, "local_id")) == "shop--owner" {
-                let replication = format!("{:?}", at(c, "replication"));
-                assert!(replication.contains("Owner"), "{replication}");
-                return;
-            }
+            let replication = match at(c, "replication") {
+                Value::Variant(n, _) => n.clone(),
+                other => format!("{other:?}"),
+            };
+            seen.push((text(at(c, "local_id")).to_string(), replication));
         }
     }
-    panic!("no owner's part declared");
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            ("shop".to_string(), "ServerOnly".to_string()),
+            ("shop--owner".to_string(), "Replicated".to_string()),
+        ]
+    );
 }
