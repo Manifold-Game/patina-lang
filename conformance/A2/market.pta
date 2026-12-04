@@ -1,0 +1,37 @@
+// A2: write a failing function check-first; if anything still fails, all of it is undone; a function that can fail can't wait. Written out whole from examples/decisions/A2/01-a-failure-undoes-everything-the-safety-net.decided.pta.
+// Current form (docs/decisions.md [A9], [O7]): the purse is `balance: Coins`, and
+// `withdraw(amount) -> Coins fails AmountError` replaces the sketch's `coins` and `spend`.
+
+enum BuyError { gone, own_listing, too_poor(need: int), bag_full }
+
+struct Listing {
+    seller: Player
+    item: ItemStack
+    price: int
+}
+
+component Market {
+    var listings: [int: Listing] = [:]
+
+    pub fn purchase(id: int, buyer: Player) -> Item fails BuyError {
+        let listing = listings[id] ?? fail .gone
+        if listing.seller == buyer { fail .own_listing }
+
+        // write it check-first: clearer, and reliable here
+        if buyer.CoinPurse.balance < listing.price { fail .too_poor(need: listing.price) }
+        if !buyer.inventory.has_room_for(listing.item) { fail .bag_full }
+
+        // then act; if anything still fails, all of it is undone
+        let sold = listings.remove(id) ?? fail .gone
+        let payment = buyer.CoinPurse.withdraw(sold.price) ?? fail .too_poor(need: sold.price)
+        let kind = sold.item.kind
+        buyer.inventory.give(sold.item) ?? fail .bag_full
+        world.Mail.send_coins(payment, to: sold.seller)
+        return kind
+    }
+
+    on request buy(player: Player, id: int) {
+        let kind = purchase(id, buyer: player) ?? return
+        player.tell("You bought {kind.name}.")
+    }
+}

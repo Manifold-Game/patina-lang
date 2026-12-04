@@ -1,0 +1,4 @@
+// The ember's definition: it burns out, and has no catch-up, so it stands still while unloaded.
+Block(
+    name: "game:ember",
+)

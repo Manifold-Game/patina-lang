@@ -1,0 +1,9 @@
+// X3: a `trait` lists functions and events, no state; defaults use only the trait's own functions. Written out whole from examples/decisions/X3/01-trait-offered-with-name-used-like-a-component.decided.pta.
+// In the base library (base-logic): the other mods build against base's own.
+
+pub trait Freezable {
+    fn freeze(duration: time) acts
+    fn thaw() acts
+    fn is_frozen() -> bool => false      // a default
+    event thawed()
+}

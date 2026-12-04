@@ -1,0 +1,19 @@
+# X5: an optional dependency, used only inside `if mod beltworks { … }`.
+# Written out whole from examples/decisions/X5/01-optional-in-mod-toml-if-mod-beltworks-in-code.decided.toml.
+
+# frostcraft/mod.toml
+[mod]
+id = "frostcraft"
+version = "1.4.0"
+
+[dependencies]
+base = "0.3"
+beltworks = { version = "2", optional = true }
+
+# beltworks/mod.toml
+[mod]
+id = "beltworks"
+version = "2.1.0"
+
+[dependencies]
+base = "0.3"

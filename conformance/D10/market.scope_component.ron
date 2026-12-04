@@ -1,0 +1,6 @@
+// The experience's world components: the market, which hears `dawn`, and the shop it needs.
+ScopeComponents(
+    id: "game:market",
+    scope: World,
+    components: ["game:market", "game:shop"],
+)

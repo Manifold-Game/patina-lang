@@ -1,0 +1,7 @@
+{
+  "line": 15,
+  "token": "toggle",
+  "message": "`toggle` is private to `Switch`",
+  "help": "mark it `pub fn` so other components can call it, or `internal fn` so only this mod's can",
+  "fix": ""
+}

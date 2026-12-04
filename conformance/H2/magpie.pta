@@ -1,0 +1,34 @@
+// H2: a brain file's `Script("name")` is checked both ways: wrong names and shapes are errors in the brain file, a used function deleted is one in the script. Written out whole from examples/decisions/H2/01-script-name-checked-both-ways.decided.pta.
+
+component Magpie {
+    needs beak: Carrier
+    let nest: Container              // a setting a step's target names
+    let favourite = @base:gold_nugget
+    var meals = 0
+
+    // a score: compute-only, -> number
+    fn shininess(drop: ItemDrop) -> float {
+        if drop.kind == favourite { return 1.0 }
+        return 0.0
+    }
+
+    // a condition: compute-only, -> bool
+    fn is_hungry() -> bool {
+        return meals < 3
+    }
+
+    // a step: -> Outcome
+    fn hide_treasure() -> Outcome {
+        nest.put(beak.take()) ?? return .failed(.full)
+        return .done
+    }
+
+    on given(stack: ItemStack, by: Player) {
+        nest.put_or_drop(stack)
+        meals += 1
+        emit befriended(by)
+    }
+
+    // an event the component declares: the brain's impulse hears it
+    event befriended(player: Player)
+}

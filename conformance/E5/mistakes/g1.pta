@@ -1,0 +1,10 @@
+// E5: a `gizmo for Component` shows on every entity with it in the editor; `on draw(selected:)` draws handles, and `.drag(sets: setting, snap:)` ties one to a setting. Written out whole from examples/decisions/E5/01-gizmo-for-component-handles-bound-to-settings.decided.pta.
+// The sketch's `around: pivot` is written in its current form, `around: pivot.position` (a part's place),
+// as examples/scripts/10-scatter-brush/hinge_gizmo.pta and base-logic's gizmo write it; `around: pivot` is refused (a Part is not a Vec3).
+
+gizmo for Hinge {
+    on draw(selected: bool) {
+        handle.arc(around: pivot.position, axis: .up, from: 0deg, to: open_angle, radius: 1m)
+            .drag(sets: open, snap: 15deg)
+    }
+}

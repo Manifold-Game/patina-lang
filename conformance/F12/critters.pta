@@ -1,0 +1,35 @@
+// F12: creators name combinations of components with type aliases (`pub type Critter = Entity with Stats, Brain`). Written out whole from examples/decisions/F12/01-type-aliases.decided.pta.
+// docs/decisions.md ("Entities, players and teams") still says "Not built yet: type
+// aliases don't parse, P0101". The sketch's `Player with Party` named a party component
+// on the player; the base library's `Party` is now a team kind (M6), so the trainer's
+// own component is `CritterParty`.
+
+enum Element { stone, fire, water }
+
+pub type Critter = Entity with Stats, Brain
+pub type StoneCritter = Critter with Stone
+pub type Trainer = Player with CritterParty
+
+component Stats {
+    pub var element = Element.stone
+    pub var health = 100
+
+    pub fn damage(amount: int) {
+        health -= amount
+    }
+}
+
+component Stone {
+    pub var hardness = 3
+}
+
+component CritterParty {
+    pub var caught = 0
+
+    on use(trainer: Trainer) {
+        if let foe: StoneCritter = trainer.entity_within(8m) {
+            foe.Stats.damage(40)
+            caught += 1
+        }
+    }
+}

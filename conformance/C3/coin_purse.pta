@@ -1,0 +1,9 @@
+// C3: `var`s can be read anywhere, but only their own component changes them, through `pub fn`; `pub var` opts out. Written out whole from examples/decisions/C3/01-read-anywhere-change-through-pub-fn.decided.pta.
+
+component CoinPurse {
+    var coins = 0
+
+    pub fn add(amount: int) {
+        coins += amount
+    }
+}

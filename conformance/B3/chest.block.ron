@@ -1,0 +1,8 @@
+// The chest's definition: whether it stands open, and that players can use it.
+Block(
+    name: "game:chest",
+    properties: [
+        (name: "open", kind: Bool, default: false),
+    ],
+    traits: { "manifold:usable": true },
+)

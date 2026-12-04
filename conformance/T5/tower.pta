@@ -1,0 +1,22 @@
+// T5: `on every <time>` runs a block on a repeating timer, its interval maybe from settings (one over a rate is a time); every reaction starts with `on`: `on tick`, `on every`, `on dawn`. Written out whole from examples/decisions/T5/01-on-every.decided.pta.
+
+component Tower {
+    needs health: Health
+    let fire_rate = 2/s
+    sync var shots = 0
+    sync var ticks = 0
+    sync var days = 0
+
+    on every 1 / fire_rate {     // fire_rate is 2/s, so every 0.5s
+        shots += 1
+    }
+    on every 5s { heal(1) }
+
+    // all reactions to time read alike
+    on tick { ticks += 1 }
+    on dawn { days += 1 }
+
+    fn heal(amount: int) {
+        health.heal(amount * 1.0, by: entity)
+    }
+}

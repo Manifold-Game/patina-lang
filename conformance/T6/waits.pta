@@ -1,0 +1,61 @@
+// T6: `wait until` pauses until a condition holds; `wait <event>` gives back its values (none if the thing went away); `at_most:` sets a time limit (a bool for `until`, none on time out for an event). Written out whole from examples/decisions/T6/01-wait-until-and-wait-for-an-event.decided.pta.
+// decisions.md since the sketch: `wait` hears the component's own events, a needed
+// component's, and a component's on an entity value, of the mod's own components;
+// another mod's component's event stays refused (P0820, O4 closed 2026-12-04; see
+// mistakes/t6.pta). So `Health` here is this mod's own, as the sketch's
+// `foe.Health.died` and `health.hurt` read it.
+
+component Health {
+    pub var current = 20.0
+    pub event died(by: Entity)
+    pub event hurt(amount: float, by: Entity)
+
+    pub fn take(amount: float, by: Entity) {
+        current -= amount
+        emit hurt(amount, by: by)
+        if current <= 0.0 { emit died(by) }
+    }
+}
+
+component Enemy {
+    needs health: Health
+}
+
+component Listing {
+    pub event bought(buyer: Player)
+
+    on request buy(player: Player) {
+        emit bought(player)
+    }
+}
+
+component Runner {
+    needs mover: PathFollower
+    needs health: Health
+    needs listing: Listing
+    sync var lives = 3
+    sync var last_hit = 0.0
+    sync var cleared = false
+
+    on load { start watch() }
+
+    fn watch() {
+        wait until world.count(Enemy) == 0 || lives == 0
+        wait mover.arrived
+
+        // an event gives back its values
+        if let foe: Entity with Health = world.all(Enemy).first {
+            let killer = wait foe.Health.died      // Entity? (none if foe went away first)
+            if let k = killer { k.despawn() }
+        }
+        let hit = wait health.hurt                 // hit.amount, hit.by
+        last_hit = hit.amount
+        hit.by.despawn()
+
+        // a time limit
+        let done = wait until world.count(Enemy) == 0, at_most: 2min   // bool
+        cleared = done
+        let buyer = wait listing.bought, at_most: 10min                 // none on time out
+        if let b = buyer { b.tell("Sold!") }
+    }
+}

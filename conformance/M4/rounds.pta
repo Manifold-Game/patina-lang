@@ -1,0 +1,41 @@
+// M4: paused calls are saved with the world; an edit that keeps a function's waits carries on in the new code; a release that changes where a function waits cancels the call and runs `on load`. Written out whole from examples/decisions/M4/01-saved-with-the-world-edits-carry-on-when-they-ca.decided.pta.
+// saved mid-countdown and loaded later: the countdown carries on from "2"
+// edit the scoring line while a round is on: the round carries on in the new code
+// edit that adds or moves a wait: play_round · 1 call on the old version · restart it
+
+enum Phase { waiting, countdown, playing }
+
+component Rounds {
+    sync var phase = Phase.waiting
+    sync var score = 0
+    var rounds: Task? = none
+
+    fn count_down() {
+        phase = .countdown
+        for n in [3, 2, 1] {
+            world.tell("{n}", as: .title)
+            wait 1s
+        }
+    }
+
+    fn play_round() {
+        phase = .playing
+        wait 1min
+        score += 1
+    }
+
+    fn run_rounds() {
+        count_down()
+        play_round()
+        phase = .waiting
+    }
+
+    on use(player: Player) {
+        if phase == .waiting { rounds = start run_rounds() }
+    }
+
+    // a release that changes the waits in play_round:
+    on load {
+        if phase != .waiting { rounds = start run_rounds() }
+    }
+}

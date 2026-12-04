@@ -1,0 +1,18 @@
+// C9: synced values notify players' machines when they change; events stay on the server unless marked `sync`. Written out whole from examples/decisions/C9/01-synced-values-notify-events-can-be-synced-too.decided.pta.
+
+component CoinPurse {
+    sync(owner) var coins = 0       // the HUD updates, and can animate, when it changes
+    var level = 1
+
+    event changed                   // server only: quests, wiring, other scripts
+    sync(owner) event leveled_up(level: int)   // also reaches that player's machine
+
+    pub fn add(amount: int) {
+        coins += amount
+        emit changed
+        if coins >= level * 100 {
+            level += 1
+            emit leveled_up(level)
+        }
+    }
+}

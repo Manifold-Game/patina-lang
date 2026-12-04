@@ -1,0 +1,25 @@
+// E4: editor code changes the world through `edit`, the stroke (`set`, `place`, `clear`, `get` for the stroke so far); reads through `world` see the world before the stroke; one stroke is one undo step. Written out whole from examples/decisions/E4/01-edit-the-stroke-s-own-changes-one-undo-step.decided.pta.
+// The sketch's `edit.set(pos, @base:stone)` is written in its current form, `edit.set(pos, block: @base:stone)`:
+// the first argument bare and the rest labelled (D16), as the compiler and its tests write it.
+
+brush Quarry {
+    let trees: [Blueprint] = [@game:oak_small, @game:birch]
+
+    on stroke(area: BrushArea) {
+        for pos in area.cells {
+            let before = world.block_at(pos)      // the world before the stroke
+            if before == @base:grass {
+                world.set_block(pos, to: @base:stone)
+            }
+            let so_far = edit.get(pos)            // the stroke so far
+            if so_far == @base:sandstone {
+                edit.clear(pos)
+            }
+        }
+        for p in area.scatter(density: 0.01, spacing: 6m) {
+            let ground = world.surface_at(p) ?? continue
+            let tree = random(from: trees)
+            edit.place(tree, at: ground.position, turns: 1)
+        }
+    }
+}

@@ -1,0 +1,34 @@
+// H4: a step is a function returning `Outcome`, named from the brain's state trees. Written
+// out whole from examples/decisions/H4/01-a-function-that-can-wait-returning-outcome.decided.pta.
+
+Brain(
+    id: "game:magpie",
+    senses: [
+        Items(radius: 16.0, interval_ticks: 20, write: "game:shiny_drop", filter: Unreserved),
+        Damage,
+    ],
+    memories: ["game:shiny_drop", "manifold:last_hurt_by"],
+    kind: Some(Full(keep_ratio: 0.9, activities: [
+        (id: "game:steal", tree: "game:magpie_steal", rank: Fixed(2),
+         targets: Memory("game:shiny_drop")),
+        (id: "game:peck", tree: "game:magpie_peck", rank: Fixed(3),
+         targets: Memory("manifold:last_hurt_by")),
+    ])),
+)
+
+StateTree(
+    id: "game:magpie_steal",
+    root: Sequence(name: "steal", hold: true, steps: [
+        State(name: "grab", tasks: [
+            PickUp(item: Memory("game:shiny_drop"), reach: 1.2, socket: "mouth"),
+        ]),
+        State(name: "hide", tasks: [Script("hide_treasure")]),
+    ]),
+)
+
+StateTree(
+    id: "game:magpie_peck",
+    root: Sequence(name: "peck", hold: true, steps: [
+        State(name: "peck", tasks: [Script("peck")]),     // takes the activity's target
+    ]),
+)

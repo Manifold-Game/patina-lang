@@ -1,0 +1,9 @@
+// D12: motion lives in reusable components (the base library's Hinge, tuned in the inspector); a script keeps only its own logic. Written out whole from examples/decisions/D12/01-reusable-components.decided.pta.
+
+component Gate {
+    needs hinge: Hinge          // the base library's Hinge
+
+    on use(by) {
+        hinge.toggle()
+    }
+}

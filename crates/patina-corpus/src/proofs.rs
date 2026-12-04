@@ -269,7 +269,16 @@ impl<'a> Repo<'a> {
         let ladder = std::fs::read_to_string(root.join("docs/ladder.md")).unwrap_or_default();
         let mut ladder_pass = BTreeSet::new();
         let mut ladder_fail = BTreeSet::new();
+        // Only the rungs' lists: the report's other sections (its mods) list folders too.
+        let mut in_rung = false;
         for line in ladder.lines() {
+            if let Some(h) = line.strip_prefix("## ") {
+                in_rung = matches!(h.trim(), "parses" | "checks" | "mistakes" | "compiles");
+                continue;
+            }
+            if !in_rung {
+                continue;
+            }
             if let Some(rest) = line.strip_prefix("- pass: `") {
                 if let Some((path, _)) = rest.split_once('`') {
                     ladder_pass.insert(path.to_string());

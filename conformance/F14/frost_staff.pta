@@ -1,0 +1,19 @@
+// F14: a cooldown is a setting of the base `Cooldown` component, per player by default (or per item, or for everyone). Written out whole from examples/decisions/F14/01-a-cooldown-setting-per-player-by-default.decided.pta.
+// Its settings are set in the inspector, not in code:
+//   length: 8s
+//   per:    player     (or item, or everyone)
+//   group:  the sketch's `none` (or a tag, like @base:tag/spells) is, as built, a name:
+//           base's `group = "cooldown"`, and a call may name its own
+//           (docs/decisions.md, "Gameplay patterns").
+
+component FrostStaff {
+    needs cooldown: Cooldown
+
+    on use(caster: Player) {
+        if !cooldown.ready_for(caster) {
+            caster.tell("The staff is still recharging.")
+            return
+        }
+        cooldown.start_for(caster)
+    }
+}

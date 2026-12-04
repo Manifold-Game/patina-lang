@@ -1,0 +1,21 @@
+// D15: a call with several labelled arguments may go one argument per line, each label beside its value, with a trailing comma. Written out whole from examples/decisions/D15/01-one-argument-per-line.decided.pta.
+
+component Trapdoor {
+    let pivot = entity.model.part("lid")
+    let axis = Axis.pitch
+    let duration = 0.6s
+    let easing = Ease.out
+
+    var open = false
+
+    on use(by) {
+        open = !open
+        let target = if open { 90deg } else { 0 }
+        pivot.turn(
+            axis,
+            to: target,
+            over: duration,
+            ease: easing,
+        )
+    }
+}

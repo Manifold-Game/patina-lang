@@ -1,0 +1,60 @@
+// A6: unique values (stacks, amounts, unique structs) move: they can't be copied, used after they're handed over, or left to vanish; reading them is fine. Written out whole from examples/decisions/A6/01-unique-values-move-and-can-t-vanish.decided.pta.
+// Current form: a stack is got rid of on purpose with `burn(reason)`, a named sink
+// (docs/decisions.md [A9]: "Item stacks use the same mechanism"; [B7]); `destroy()`
+// spends a unique struct (lang-core-4), as `ticket.destroy()` below.
+
+struct Listing {
+    item: ItemStack
+    price: int
+}
+
+unique struct Ticket {                  // your own types can be unique too
+    seat: int
+}
+
+component Trade {
+    var listings: [int: Listing] = [:]
+    var tickets: [int: Ticket] = [:]
+
+    pub fn hand_over(player: Player, slot: int, to buyer: Player) fails BagFull {
+        let item = player.inventory.take(slot) ?? return
+        let kind = item.kind            // reading is fine, before it's handed over
+        try buyer.inventory.give(item)
+        player.tell("You gave away {kind.name}.")
+    }
+
+    on request scrap(player: Player, slot: int) {
+        let item = player.inventory.take(slot) ?? return
+        item.burn("scrapped")           // the only way to get rid of one: on purpose
+    }
+
+    pub fn share(player: Player, slot: int, with other: Player) fails BagFull {
+        let item = player.inventory.take(slot) ?? return
+        let three = item.split(3)       // counts are kept
+        try other.inventory.give(three)
+        try player.inventory.give(item)
+    }
+
+    on request post(player: Player, slot: int, price: int) {
+        if listings.contains(1) { return }
+        let item = player.inventory.take(slot) ?? return
+        listings[1] = Listing(item, price)
+    }
+
+    on request buy(player: Player, id: int) {
+        let listing = listings[id] ?? return    // a look: read it, don't hand it over
+        if !player.inventory.has_room_for(listing.item) { return }
+        let sold = listings.remove(id) ?? return  // taken out: yours to hand over
+        player.receive(sold.item)
+    }
+
+    on request book(player: Player, seat: int) {
+        if tickets.contains(seat) { return }
+        tickets[seat] = Ticket(seat)
+    }
+
+    on request use_ticket(player: Player, seat: int) {
+        let ticket = tickets.remove(seat) ?? return
+        ticket.destroy()
+    }
+}

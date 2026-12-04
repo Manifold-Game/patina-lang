@@ -1,0 +1,7 @@
+{
+  "line": 10,
+  "token": "score * multiplier",
+  "message": "`score` must be an int, but this is a float",
+  "help": "",
+  "fix": ""
+}

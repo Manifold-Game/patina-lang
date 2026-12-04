@@ -1,0 +1,10 @@
+// C10: respawning belongs to spawners, not to the things they spawn: the coin only disappears. Written out whole from examples/decisions/C10/01-the-spawner-decides.decided.pta (the sketch is the studio's spawner, placed with `spawns: Coin` and `come back after: 30s`; here that spawner is written as a component).
+
+component Coin {
+    let value = 1
+
+    on touch(player: Player) {
+        player.tell("You found {value} coin!")
+        entity.despawn()
+    }
+}

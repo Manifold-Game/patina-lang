@@ -1,0 +1,4 @@
+# What this experience declares besides the corpus's catalog: two footstep sounds
+# (the sketch's `@base:step_1` and `@base:step_2`; the base library has none).
+sound game:step_1
+sound game:step_2

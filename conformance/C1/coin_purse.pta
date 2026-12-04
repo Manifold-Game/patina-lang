@@ -1,0 +1,9 @@
+// C1: a component goes on the thing whose state it holds; player data is a component the experience puts on every player (Studio › Experience › Player components). Written out whole from examples/decisions/C1/01-a-component-on-every-player.decided.pta.
+
+component CoinPurse {
+    sync(owner) var coins = 0
+
+    pub fn add(amount: int) {
+        coins += amount
+    }
+}

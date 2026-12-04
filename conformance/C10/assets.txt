@@ -1,0 +1,2 @@
+# What this experience declares besides the corpus's catalog: the coin's prefab.
+prefab game:coin

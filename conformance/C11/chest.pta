@@ -1,0 +1,18 @@
+// C11: player-facing words are written naturally, as `text`, and the studio collects them for translation (`{count}` becomes a variable); `string` is internal and never translated. Written out whole from examples/decisions/C11/01-write-it-naturally-the-studio-collects-it.decided.pta.
+
+component TreasureChest {
+    let count = 3
+    var locked = true
+    var opened_by: string = ""          // `string` is internal: ids, debug output
+
+    on use(player: Player) {
+        if locked {
+            player.tell("It's locked.")
+            locked = false
+            return
+        }
+        player.tell("You found {count} coins!")   // `text` is what players read: translated
+        opened_by = player.id
+        print("opened by {opened_by}")
+    }
+}

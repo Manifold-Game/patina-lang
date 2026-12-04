@@ -1,0 +1,7 @@
+{
+  "line": 11,
+  "token": "charges",
+  "message": "`charges` is a plain `var`, which only the server has, so predicted code can't read it",
+  "help": "Make it `sync var` so the player's machine has it too, or read it inside `server { }`.",
+  "fix": ""
+}

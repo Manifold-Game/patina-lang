@@ -1,0 +1,2 @@
+# The magpie mod's brain style (its data/styles/ file).
+style game:tame

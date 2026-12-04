@@ -1,0 +1,11 @@
+// X1: a clash between two dependencies (beltworks' and minecarts' `Conveyor`): qualify it. Written out whole from examples/decisions/X1/01-bare-names-from-your-mod-and-its-dependencies-qu.decided.pta.
+// decisions.md says qualifying is not built yet (P0609); in a query it
+// passes the checks here.
+
+component BeltChill {
+    on use(player: Player) {
+        for belt in world.all(beltworks.Conveyor) {   // a clash between two dependencies: qualify
+            belt.Conveyor.slow()
+        }
+    }
+}

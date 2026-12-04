@@ -1,0 +1,3 @@
+# Studio › Experience › Player components: CoinPurse. Every player's body carries
+# this mod's purse (the player archetype lists it).
+player_component game:coin_purse

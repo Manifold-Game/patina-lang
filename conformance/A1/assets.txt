@@ -1,0 +1,3 @@
+# What this experience declares besides the corpus's catalog: every player's body
+# carries the base library's purse (Studio › Experience › Player components, C1).
+player_component base:coin_purse

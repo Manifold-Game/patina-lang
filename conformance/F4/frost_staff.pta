@@ -1,0 +1,13 @@
+// F4: a cooldown is the base library's reusable `Cooldown` component, needed and asked with `ready_for` and `start_for`. Written out whole from examples/decisions/F4/01-a-reusable-cooldown-component.decided.pta.
+
+component FrostStaff {
+    needs cooldown: Cooldown
+
+    on use(caster: Player) {
+        if !cooldown.ready_for(caster) {
+            caster.tell("The staff is still recharging.")
+            return
+        }
+        cooldown.start_for(caster)
+    }
+}

@@ -1,0 +1,7 @@
+{
+  "line": 6,
+  "token": "player",
+  "message": "`player` could be any entity, but this block calls `player.tell`, which only players have.",
+  "help": "Add `: Player` so this block only runs when a player uses the lever.",
+  "fix": "Add : Player"
+}

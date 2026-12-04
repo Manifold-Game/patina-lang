@@ -1,0 +1,26 @@
+// D10: units are part of numbers: time, angle and distance, combined into rates by division; fractions are plain decimals. Written out whole from examples/decisions/D10/01-three-base-quantities-combinable.decided.pta.
+
+component Swing {
+    let duration = 0.4s      // time: ms, s, min, t (ticks)
+    let swing = 90deg        // angle: deg, rad, turn
+    let reach = 6m           // distance: m, cm
+
+    let speed = 4m/s         // distance ÷ time
+    let spin = 180deg/s      // angle ÷ time
+    let chance = 0.05        // fractions are plain decimals
+
+    var travelled = 0m
+    var turned = 0deg
+
+    on use(by) {
+        travelled += speed * duration     // a rate times a time is a distance
+        turned += spin * duration         // an angle
+        if travelled > reach || turned > swing {
+            travelled = 0
+            turned = 0
+        }
+        if random(in: 0.0..1.0) < chance {
+            play_sound(@base:door_creak)
+        }
+    }
+}

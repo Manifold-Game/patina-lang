@@ -1,0 +1,40 @@
+// A8: three clocks: `now()` is real-world time (a `Moment`), `wait` and `on every` count play time, `world.clock.now` is the time of day; `h` and `d` are units. Written out whole from examples/decisions/A8/01-now-is-real-time-hours-and-days-are-units.decided.pta.
+
+struct Listing {
+    seller: Player
+    price: int
+    ends_at: Moment
+}
+
+component Notices {
+    let listing_time = 24h
+    var listings: [int: Listing] = [:]
+    var reminder: Task? = none
+
+    on request post(player: Player, price: int) {
+        listings[1] = Listing(
+            seller: player,
+            price,
+            ends_at: now() + listing_time,          // a Moment
+        )
+        reminder = start remind(player)
+    }
+
+    on request check(player: Player) {
+        let listing = listings[1] ?? return
+        if now() >= listing.ends_at {
+            player.tell("Your listing has ended.")
+            return
+        }
+        let left = listing.ends_at - now()          // a time: 5h 12min
+        player.tell("Your listing ends in {left}.")
+        if world.clock.now > 20:00 {                // time of day in the world's day cycle
+            player.tell("The market closes at night.")
+        }
+    }
+
+    fn remind(player: Player) {
+        wait 24h                                     // play time: stops while the server is off or paused
+        player.tell("A day of play has passed.")
+    }
+}

@@ -1,0 +1,16 @@
+// C4: state stays on the server unless marked `sync` (everyone who can see the entity), `sync(owner)` (the player it belongs to) or `sync(viewers)` (players with a screen open on it). Written out whole from examples/decisions/C4/01-server-only-unless-marked-sync.decided.pta.
+
+component Stall {
+    var secret = 0               // stays on the server
+    sync var health = 20         // everyone who can see the entity
+    sync(owner) var coins = 0    // only the player it belongs to
+    sync(viewers) var bids = 0   // players with a screen open on this entity
+
+    on request bid(player: Player, amount: int) {
+        if amount < 1 { return }
+        bids += 1
+        coins += amount
+        secret += 1
+        if secret > 100 { health -= 1 }
+    }
+}

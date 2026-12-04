@@ -1,0 +1,7 @@
+{
+  "line": 4,
+  "token": "Coins",
+  "message": "values and fields start with a small letter: `Coins`",
+  "help": "",
+  "fix": "rename it `coins`"
+}

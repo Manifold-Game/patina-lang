@@ -1,0 +1,16 @@
+// D19: event parameters are matched by position: the name is yours, and an optional type filters which uses run the handler. Written out whole from examples/decisions/D19/01-your-name-optional-type-filter.decided.pta.
+
+component Lever {
+    var pulls = 0
+
+    on use(player) {              // only players?
+        pulls += 1
+        player.tell("Click.")
+    }
+
+    on use(other) {               // anything else
+        if other.tags.contains(@base:tag/opens_doors) {
+            pulls += 1
+        }
+    }
+}

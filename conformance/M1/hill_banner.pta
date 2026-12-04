@@ -1,0 +1,9 @@
+// M1: other scripts reach the world component through `world.KingOfTheHill`. Written out whole from examples/decisions/M1/01-on-the-world-pointing-at-the-hill.decided.pta.
+
+component HillBanner {
+    on use(player: Player) {
+        if world.KingOfTheHill.phase == .playing {
+            player.tell("A round is on.")
+        }
+    }
+}

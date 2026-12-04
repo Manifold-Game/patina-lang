@@ -1,0 +1,18 @@
+// M5: an enum's case is named in full once (`Phase.waiting`); where the type is known, `.countdown` is enough. Written out whole from examples/decisions/M5/01-name-once-the-type-is-known.decided.pta.
+
+enum Phase { waiting, countdown, playing, results }
+
+component Phases {
+    sync var phase = Phase.waiting   // the starting value names the type
+
+    on use(player: Player) {
+        phase = .countdown               // known from here on
+        match phase {
+            .waiting   => player.tell("Waiting for players.")
+            .countdown => player.tell("Get ready.")
+            .playing   => player.tell("Take the hill!")
+            .results   => player.tell("The round is over.")
+        }
+        world.tell("Go!", as: .title)
+    }
+}

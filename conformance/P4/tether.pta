@@ -1,0 +1,36 @@
+// P4: motions are Patina: a struct offering `Motion`, whose `step` computes only, run by the engine each movement step on both machines; base ships shortcuts. Written out whole from examples/decisions/P4/01-motion-step-functions-in-patina-the-engine-calls.decided.pta.
+// The `Motion` trait itself is the host's (decisions.md, "Motions [P4]"), not
+// declared here: the sketch's `pub trait Motion` is what that surface says.
+
+pub struct Tether: Motion {
+    anchor: Vec3
+    length: distance
+    fn step(body: Body, input: StepInput) -> Step {
+        let to_anchor = anchor - body.position
+        if to_anchor.length <= length { return .keep(body.velocity) }
+        return .keep(body.velocity.without(along: to_anchor))   // swing, don't stretch
+    }
+}
+
+component Grapple {
+    let range = 30m
+    let speed = 18m/s
+    sync var swinging = false
+    sync var ended_by: MotionEnd? = none
+
+    predicted on press(@game:grapple) {
+        let hit = entity.aim.trace(within: range, hits: .blocks) ?? return
+        swinging = true
+        entity.motion.start(Tether(anchor: hit.point, length: 12m))
+    }
+
+    predicted on press(@game:cast) {
+        let hit = entity.aim.trace(within: range, hits: .blocks) ?? return
+        entity.motion.pull(toward: hit.point, speed: speed, until: .released(@game:cast))   // a base shortcut
+    }
+
+    predicted on entity.motion.ended(why: MotionEnd) {
+        swinging = false
+        ended_by = why
+    }
+}

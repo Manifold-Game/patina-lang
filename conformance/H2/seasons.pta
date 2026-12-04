@@ -1,0 +1,15 @@
+// H2: a brain file names a world component's function with `world.` (`Script("world.Seasons.grazing_factor")`). Written out whole from examples/decisions/H2/01-script-name-checked-both-ways.decided.pta.
+// A world component: Studio › Experience › World components.
+
+component Seasons {
+    sync var day_of_year = 0
+
+    fn grazing_factor() -> float {
+        if day_of_year < 180 { return 1.0 }
+        return 0.25
+    }
+
+    on dawn {
+        day_of_year += 1
+    }
+}

@@ -1,0 +1,17 @@
+// H3: a score computes only (reads anything, changes nothing) and returns a plain number in its natural scale. Written out whole from examples/decisions/H3/01-compute-only-plain-number-out.decided.pta.
+
+component Magpie {
+    needs beak: Carrier
+    let nest: Container
+    let favourite = @base:gold_nugget
+
+    fn shininess(drop: ItemDrop) -> float {
+        if drop.kind == favourite { return 1.0 }
+        return 0.0
+    }
+
+    fn hide_treasure() -> Outcome {
+        nest.put(beak.take()) ?? return .failed(.full)
+        return .done
+    }
+}

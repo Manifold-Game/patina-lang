@@ -1,0 +1,16 @@
+// F15: a match's arrows align, and one match has one shape: every arm bare, or every arm in braces. Written out whole from examples/decisions/F15/01-aligned-arrows-one-shape-per-match.decided.pta.
+
+component FrostStaff {
+    let range = 20m
+    let slow = @base:effect/slowness
+
+    on use(caster: Player) {
+        if let target: Entity with Effects = caster.entity_within(range) {
+            let slow_for = match target {
+                Player => 2s        // weaker against players
+                else   => 5s
+            }
+            target.Effects.apply(slow, for: slow_for)
+        }
+    }
+}

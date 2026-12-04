@@ -1,0 +1,9 @@
+// C2: another entity's component is `thing.ComponentName`; without `with` it might be missing, so `if let` or `?.`. Written out whole from examples/decisions/C2/01-entity-componentname.decided.pta.
+
+component CoinPurse {
+    var coins = 0
+
+    pub fn add(amount: int) {
+        coins += amount
+    }
+}

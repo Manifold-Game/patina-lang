@@ -1,0 +1,27 @@
+// Q5: each member claims their own rewards (a `request`), giving and marking in one all-or-nothing run; reward kinds are structs offering `QuestReward`; `auto_claim: true` gives them at once to eligible members online. Written out whole from examples/decisions/Q5/01-each-member-claims-their-own-whenever-they-re-on.decided.pta.
+
+pub data Chapter in "quests/"
+
+pub struct Chapter {
+    id: string
+    title: text
+    quests: [Quest]
+}
+
+pub struct MapAt {
+    x: int
+    y: int
+}
+
+pub struct Quest {
+    id: string
+    title: text
+    at: MapAt
+    rewards: [Reward] = []
+    auto_claim: bool = false             // given at once to eligible members online
+}
+
+pub struct Reward {
+    id: string
+    kind: QuestReward
+}

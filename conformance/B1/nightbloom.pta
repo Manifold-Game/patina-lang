@@ -1,0 +1,12 @@
+// B1: `block Name { … }` is one script for every block of that type; inside it `block` is the block this run is about. Written out whole from examples/decisions/B1/01-block-name-one-script-per-block-type.decided.pta.
+// Current form: the sketch's `var stage: 0..4 = 0` is the block's property, declared in
+// nightbloom.block.ron (docs/decisions.md [B2]: a `var` inside a `block` is an error).
+
+block Nightbloom {
+    on use(player: Player) {
+        if !block.near(@base:water, within: 4) { return }
+        if block.stage < 4 { block.stage += 1 }
+        let at = block.position        // the block this run is about
+        player.tell("The bloom at {at.x}, {at.y}, {at.z} is at stage {block.stage}.")
+    }
+}

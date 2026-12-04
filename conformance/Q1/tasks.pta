@@ -1,0 +1,14 @@
+// Q1: kinds of task are code. Written out whole from examples/decisions/Q1/01-chapters-are-data-task-and-reward-kinds-are-code.decided.pta.
+// tasks.pta: what Collect means.
+
+pub struct Collect: QuestTask {
+    item: Item
+    count: int = 1
+
+    fn goal() -> int => count
+    fn counts(what: Happened) -> int => match what {
+        .picked_up(kind, amount) where kind == item => amount
+        else => 0
+    }
+    fn on_open(player: Player) -> int => player.inventory.count(item)
+}

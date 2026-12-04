@@ -1,0 +1,40 @@
+// A3: enum cases carry named values, made like a function call (first value bare, the rest labelled) and taken apart by position in `match`. Written out whole from examples/decisions/A3/01-yes-made-like-a-function-call.decided.pta.
+
+enum BuyError { gone, own_listing, too_poor(need: int), bag_full }
+enum Reward { coins(amount: int), item(kind: Item, count: int) }
+
+component RewardBoard {
+    let price = 30
+    var stock = 1
+
+    fn buy(buyer: Player) -> Reward fails BuyError {
+        if stock < 1 { fail .gone }
+        if buyer.CoinPurse.balance < price {
+            fail .too_poor(price)            // first value bare, as in calls
+        }
+        stock -= 1
+        return .item(@game:iron_sword, count: 3)
+    }
+
+    on request claim(player: Player) {
+        match buy(player) {
+            result: Reward  => hand_out(result, to: player)
+            .too_poor(need) => player.tell("That costs {need} coins.")
+            .gone           => player.tell("Sold out.")
+            .own_listing    => player.tell("That's your own.")
+            .bag_full       => player.tell("Make room in your bag first.")
+        }
+    }
+
+    fn hand_out(result: Reward, to player: Player) {
+        match result {
+            .coins(amount)        => player.CoinPurse.earn(amount, from: "reward board")
+            .item(kind, count: _) => player.tell("You won {kind.name}.")
+        }
+    }
+
+    on request explain(player: Player, gone: bool) {
+        let reason: BuyError = if gone { .gone } else { .bag_full }
+        if reason == .gone { player.tell("Someone else got there first.") }
+    }
+}
