@@ -50,7 +50,10 @@ fn a_proof_comment_reads_its_items() {
         ]
     );
     assert_eq!(entries[1].standing(), Standing::NotBuilt);
-    assert_eq!(entries[1].label(), "Two rules, over two lines (not built yet: the second).");
+    assert_eq!(
+        entries[1].label(),
+        "Two rules, over two lines (not built yet: the second)."
+    );
     assert_eq!(entries[2].standing(), Standing::Missing);
     assert_eq!(entries[3].standing(), Standing::Unmarked);
 }

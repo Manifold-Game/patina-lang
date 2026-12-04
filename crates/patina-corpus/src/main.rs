@@ -84,9 +84,14 @@ fn climb(root: &Path, files: &[PathBuf], check: bool, no_engine: bool, only: boo
     let report = climbed.report();
     if only {
         print!("{report}");
-        let failed = [&climbed.parses, &climbed.checks, &climbed.mistakes, &climbed.compiles]
-            .iter()
-            .any(|r| !r.fail.is_empty());
+        let failed = [
+            &climbed.parses,
+            &climbed.checks,
+            &climbed.mistakes,
+            &climbed.compiles,
+        ]
+        .iter()
+        .any(|r| !r.fail.is_empty());
         return i32::from(failed);
     }
     let path = root.join("docs").join("ladder.md");

@@ -156,7 +156,9 @@ pub fn parse_proof(body: &str) -> Vec<Result<Proof, String>> {
                         Err(format!("`error {rest}`: want `error P0000`"))
                     }
                 }
-                "ladder" if !rest.is_empty() => Ok(Proof::Ladder(rest.trim_end_matches('/').into())),
+                "ladder" if !rest.is_empty() => {
+                    Ok(Proof::Ladder(rest.trim_end_matches('/').into()))
+                }
                 "not-built" if !rest.is_empty() => Ok(Proof::NotBuilt(rest.to_string())),
                 "no-code" if !rest.is_empty() => Ok(Proof::NoCode(rest.to_string())),
                 "untested" if !rest.is_empty() => Ok(Proof::Untested(rest.to_string())),
@@ -260,7 +262,8 @@ impl<'a> Repo<'a> {
             .iter()
             .filter(|p| {
                 let s = p.to_string_lossy().replace('\\', "/");
-                let is_test_rs = s.ends_with(".rs") && (s.contains("/tests/") || s.contains("/e2e/"));
+                let is_test_rs =
+                    s.ends_with(".rs") && (s.contains("/tests/") || s.contains("/e2e/"));
                 let is_expect = s.contains("/mistakes/") && s.ends_with(".expect.json");
                 is_test_rs || is_expect
             })
@@ -321,9 +324,13 @@ impl<'a> Repo<'a> {
                         .any(|p| p == path || p.starts_with(&format!("{path}/")))
                 };
                 if !under(&self.ladder_pass) {
-                    Some(format!("nothing of `{path}` passes the ladder (docs/ladder.md)"))
+                    Some(format!(
+                        "nothing of `{path}` passes the ladder (docs/ladder.md)"
+                    ))
                 } else if under(&self.ladder_fail) {
-                    Some(format!("some of `{path}` fails the ladder (docs/ladder.md)"))
+                    Some(format!(
+                        "some of `{path}` fails the ladder (docs/ladder.md)"
+                    ))
                 } else {
                     None
                 }
@@ -408,19 +415,16 @@ impl Checked {
              The proof kinds are in `crates/patina-corpus/src/proofs.rs`.\n"
         );
         let total = self.entries.len();
-        let pct = |n: usize| {
-            if total == 0 {
-                0
-            } else {
-                (n * 100 + total / 2) / total
-            }
-        };
+        let pct = |n: usize| (n * 100 + total / 2).checked_div(total).unwrap_or(0);
         let _ = writeln!(out, "| | Entries | |\n|---|---|---|");
         for (title, s) in [
             ("Proved (a test, an error or the ladder)", Standing::Proved),
             ("Not built, all or part", Standing::NotBuilt),
             ("No code to test", Standing::NoCode),
-            ("Untested: a part with no proof found yet", Standing::Missing),
+            (
+                "Untested: a part with no proof found yet",
+                Standing::Missing,
+            ),
         ] {
             let n = self.count(s);
             let _ = writeln!(out, "| {title} | {n} | {}% |", pct(n));
@@ -478,11 +482,7 @@ impl Checked {
             "Each with what of it isn't built.",
             Standing::NotBuilt,
         );
-        list(
-            "No code to test",
-            "Each with why.",
-            Standing::NoCode,
-        );
+        list("No code to test", "Each with why.", Standing::NoCode);
         list(
             "Untested",
             "Decided entries with a part no test, error or ladder entry was found for, each              with that part: it needs a test written, or it is not built.",
