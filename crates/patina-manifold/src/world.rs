@@ -66,6 +66,10 @@ pub const PATH_POINTS: &str = "patina.host.path.points";
 /// `brain.follow-path` asks of the entity it is given.
 pub const PATH_COMPONENT: &str = "manifold-nav:path";
 
+/// A part a spawn's `with:` starts: its key, and its encoded vars (pointer and length)
+/// when it has any.
+type PartStart = (Vec<u8>, Option<(Local, Local)>);
+
 /// [`SPAWN`] for a player: `(key, len, x, y, z, owner: Player?) -> (handle, lasting
 /// id)`, the owner as a `Player?` is everywhere (whether there is one, then the
 /// player's five values).
@@ -2186,7 +2190,7 @@ impl Glue<'_> {
         // With `with:`, the component's parts as the thing starts: a frame at the
         // declared values, the given vars over them, each part encoded as a run
         // writes it back. Its settings are the prefab's data.
-        let mut starts: Vec<(Vec<u8>, Option<(Local, Local)>)> = Vec::new();
+        let mut starts: Vec<PartStart> = Vec::new();
         let extra = b.set(ValTy::I32, Expr::Op(i32c(0)));
         if let Some((fr, _, _)) = with {
             let frame = b.call_fn(

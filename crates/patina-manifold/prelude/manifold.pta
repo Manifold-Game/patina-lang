@@ -1510,7 +1510,7 @@ host fn World.unprotect(area: Area) = "guest:world.unprotect"
 // A screen about one of the block's cells (one it opened `on: block`) closed for a
 // player, for any reason: heard by the type the cell holds then, with the block as it
 // is. Its edits act as the mod, as a component's `on screen_closed` does.
-host event Block.screen_closed(player: Player, screen: Screen) = "Block.screen_closed"
+host event Block.screen_closed(player: Player, screen: Screen) = "guest:block.screen_closed"
 
 // ---- The engine calls criterion 2 waited on [reach] ------------------------------------
 // (After the block screen event, so every binding above keeps its place.)
