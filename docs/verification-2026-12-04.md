@@ -11,9 +11,10 @@ compiler where a program shows it; read the cited test or program before acting 
 
 ## The numbers
 
-- **Decisions (646 entries):** 298 wholly proved (46%), 20 with a part not built, 8 with
-  no code to test, 320 with a part no test was found for: 279 of them partly proved, 41
-  with nothing proving them. 1,710 test citations, 278 error codes, 64 ladder entries.
+- **Decisions (646 entries):** at the audit 298 wholly proved (46%), 20 with a part not
+  built, 8 with no code to test, 320 with a part no test was found for: 279 of them partly
+  proved, 41 with nothing proving them. After the overtaken entries were settled the same
+  day: 309 proved, 17 not built, 8 no code, 312 with an untested part. 1,710 test citations, 278 error codes, 64 ladder entries.
 - **Conformance (114 folders, 117 decided sketches):** the ladder went from 28/27/36/27
   to 170/177 parse, 146/176 check, 63/63 designed mistakes, 129/176 compile. C5, E7 and
   X7 have no code to write out.
@@ -55,6 +56,10 @@ Each is a failing conformance program (kept failing on purpose) or an auditor's 
 - `f(x ?? return)` doesn't parse (`exit_expr` doesn't stop at `)`). Found writing A-sketches.
 - A struct's fields on one line with commas doesn't parse in the tree parser. Q2.
 - A brush of only `fn mask` "paints nothing" rather than P0953. E3.
+- A call through a trait inside `server { }` in predicted code is refused (P0849); the
+  owner decided it is allowed (decisions 2512, 2026-12-04).
+- `examples/assets.txt` still has the stand-in socket line `socket base:hand_r`, which
+  decisions 3178 says is gone (sockets come from the dependency's models).
 - Smaller: B8's `div`/`round`/`floor`/`ceil` help is missing on P0301 (D17); writing
   another mod's `pub var` gives a generic message (X4).
 
@@ -66,30 +71,26 @@ filter `x: T with C in …` (M8, decisions 1488); `.Name?` on components (C2, P0
 `Area`/`BlockPos` (decisions 1970); hover and completion inside a block definition
 (2149, 2158); function renames into brain files (2194).
 
-## Decisions the code or later decisions overtook
+## Decisions the code or later decisions overtook: settled
 
-These entries read as current and aren't. Each needs its text changed (marked replaced,
-or brought up to date); that is the owner's text to approve.
+The owner confirmed every change on 2026-12-04, and decisions.md now says each:
 
-- 1496 refuses ranges as values, with a step, counting down: lang-core-1 built all
-  three (`ranges.rs`).
-- 685 keeps distances and speeds out of text (P0328): the 2026-12-04 rule (583) puts
-  them in as number and unit.
-- 689, 702 (part): data-file text and a live countdown on a screen are built.
-- 519: auction listings as `sync(viewers)`, which is refused as waiting (667, P0406).
-- 1429: a `pub fn` taking a trait value crosses mods now (S3).
-- 2706: things cross mods now (S2, X4(b)). 3073: trait events carry values (X4(b),
-  2691, 3039). 2910's list is narrower than 3039 allows.
-- 2209/2332 (a trait call counts as a change) against a creatures test that accepts an
-  unmarked trait function; 2225 (defers run on a reload-stopped task) against a test that
-  asserts they don't; 2316 (`Brain.pause_path` left out) against `reach_path.rs`, which
-  uses it; 2375, 2416, 2512, 2536, 3447, 3689: see the g4 notes.
-- 109 names P0212/P0327 for `.Component?`; the compiler gives P0229.
-- 419, 427: the stand-ins they describe are gone (the base library replaced them).
-- 3178: the stand-in socket line is still in `examples/assets.txt`.
-- Not-built notes already corrected here: 68 (another mod's event, built by crossmod)
-  and 1891 (items held in a block, built by block-cells). Partly stale, still marked:
-  113, 109/269, 472, 2853, 2900, 2905, 2922, 3031, 3356 (see the notes).
+- **Brought up to the code:** ranges as values, with a step, counting down (1496);
+  distances, speeds and rates in text as number and unit (685); data text keyed and a
+  live countdown, the time of day built (689, 702); trait values and things crossing mods
+  (1429, 2706); trait events carrying values and what a trait's signature takes (3073,
+  2910); an unmarked trait function computing only, C16 (2209, 2332); a `sync(owner)` var
+  read on its owner's machine (2416); components on items (2536); quest titles as `text`
+  (3447); `upgrade` in an item (3689); `pause_path` reached (2316); the camera's mode
+  (472); not-built notes that were stale (68, 113, 1891, 2853, 2900, 2905, 2922, the X1
+  note on qualifying, 3031, 3356); a function rename into brain files marked not built
+  (2186); `.Component?`'s code P0229 (109, 269); "might be gone" (1277); the stand-ins
+  and the superseded B6 entry marked replaced (419, 427, 1825); 2686 and 2719 told apart.
+- **The owner's choices where code and decision disagreed:** auction listings stay
+  `sync(viewers)`, not built until the engine has it (519); a task whose wait changed on a
+  reload fails without running its `defer`s, as built (2225); a trait call inside
+  `server { }` is to be allowed, a compiler gap (2512, below); `has_tag` is refused in
+  predicted code, where `tags.contains` is the one spelling (2375).
 
 ## Built, but nothing tests it
 

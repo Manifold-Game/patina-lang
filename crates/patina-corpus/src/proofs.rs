@@ -362,7 +362,14 @@ pub fn run(root: &Path) -> Checked {
             ));
             continue;
         }
-        let says_not_built = strip_comments(&e.text).to_lowercase().contains("not built");
+        // Words wrapped across lines are one phrase: "not" at a line's end and "built"
+        // on the next are "not built".
+        let says_not_built = strip_comments(&e.text)
+            .to_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("not built");
         let marked_not_built = e.proofs.iter().any(|p| matches!(p, Proof::NotBuilt(_)));
         if says_not_built && !marked_not_built {
             problems.push(format!(

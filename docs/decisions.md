@@ -59,8 +59,8 @@ not listed here is still open.
   fixed by qualifying (`beltworks.Conveyor`) or renaming (`import beltworks.Conveyor as
   Belt`). A mod you don't depend on is unknown to the compiler. Engine built-ins are
   always visible; mod names are reserved; hover shows each name's mod and version [X1].
-  (Not built yet: qualifying or renaming a clashing name; it is in scope from neither,
-  P0609.) <!-- proof: test crates/patina-db/tests/freeze.rs::own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/freeze.rs::a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; error P0609; error P0608; ladder examples/scripts/11-questbook; not-built qualifying or renaming a clashing name (P0609); untested mod names reserved and hover showing a name's mod and version -->
+  (Qualifying is built: `beltworks.Conveyor` names a dependency's type, freeze. Not built
+  yet: renaming, `import … as`, P0101.) <!-- proof: test crates/patina-db/tests/freeze.rs::own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/freeze.rs::a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; error P0609; error P0608; ladder examples/scripts/11-questbook; not-built renaming a clashing name with import as (P0101); untested mod names reserved and hover showing a name's mod and version -->
 - A script names its own mod's assets and its dependencies'. An asset that only a mod
   it does not list under `[deps]` declares is an error where it is named, by which
   mod's data declared it, never by the key's namespace. What `assets.txt` lists by hand
@@ -108,13 +108,14 @@ not listed here is still open.
 - The entity a component sits on is reached through `entity.`: `entity.despawn()`,
   `entity.position`, `entity.model.part("hinge")` [C7]. <!-- proof: ladder examples/scripts/02-coin/coin.pta; ladder examples/scripts/01-door/hinge.pta; test e2e/manifold/tests/coin.rs::the_coin_end_to_end -->
 - Another entity's component is `thing.ComponentName`: `player.CoinPurse.add(1)`, or
-  `player.CoinPurse?.add(1)` when it might be missing [C2]. (Not built yet: `.Name?`,
-  P0212 and P0327; a `with` filter or `if let x: T with C` reaches a component a value may
+  `player.CoinPurse?.add(1)` when it might be missing [C2]. (Not built yet: `.Name?` on a
+  component, refused with P0229; on a `pub` trait it is built (crossmod); a `with` filter or `if let x: T with C` reaches a component a value may
   not carry.) <!-- proof: ladder examples/scripts/02-coin/coin.pta; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; test crates/patina-db/tests/review_sema_rules.rs::s12_a_copy_of_a_parameter_keeps_what_its_with_says; error P0212; test crates/patina-db/tests/crossmod.rs::t_a_dependencys_trait_is_asked_of_one_entity; not-built `.Name?` on a component such as player.CoinPurse? (refused P0229 now) -->
 - `var`s can be read anywhere, but only their own component changes them, through
-  `pub fn`. `pub var` opts out [C3]. (Not built yet: reading another component's var,
-  P0909, and `pub var`'s opt-out inside its mod: another component there still can't
-  change it. Another mod reads a `pub var` since base-lib-2, below.) <!-- proof: test crates/patina-db/tests/tower_defense.rs::another_entitys_var_is_read; error P0213; test crates/patina-db/tests/x4_calls.rs::a_dependencys_pub_var_is_read_through_its_function; not-built reading a needed component's var (P0909) and pub var's opt-out inside its mod -->
+  `pub fn`. `pub var` opts out [C3]. (Another entity's var is read since tower-defense,
+  and another mod reads a `pub var` since base-lib-2, below. Not built yet: reading a
+  needed component's var, P0909, and `pub var`'s opt-out inside its mod: another
+  component there still can't change it.) <!-- proof: test crates/patina-db/tests/tower_defense.rs::another_entitys_var_is_read; error P0213; test crates/patina-db/tests/x4_calls.rs::a_dependencys_pub_var_is_read_through_its_function; not-built reading a needed component's var (P0909) and pub var's opt-out inside its mod -->
 - A component goes on the thing whose state it holds. Player data goes on the player
   archetype (Studio › Experience › Player components) [C1]. Logic that belongs to a whole
   world is a world component, reached as `world.KingOfTheHill` [M1]. <!-- proof: test e2e/manifold/tests/koth.rs::the_round_end_to_end; ladder examples/scripts/04-tower-defense/enemy.pta; ladder examples/scripts/02-coin/coin_purse.pta; untested the studio's Player components page -->
@@ -273,8 +274,8 @@ not listed here is still open.
   P0311, and one given where a plain value is wanted P0301, as any value of the wrong
   type is. `x?.Component?.f()` calls through an entity that may be missing and a
   component it may not carry [decided under the owner's delegation, 2026-11-14; the
-  codes corrected to the compiler, 2026-11-20]. (Not built yet: `.Component?`, P0212 and
-  P0327.) <!-- proof: test crates/patina-db/tests/tower_defense.rs::t3_a_value_that_might_be_none; test crates/patina-ir/tests/strings.rs::a_split_list_keeps_the_list_rules; error P0329; not-built `.Component?` on an entity (refused P0229); untested P0311 for an optional in arithmetic -->
+  codes corrected to the compiler, 2026-11-20]. (Not built yet: `.Component?`, refused with P0229; it was to be P0212
+  and P0327.) <!-- proof: test crates/patina-db/tests/tower_defense.rs::t3_a_value_that_might_be_none; test crates/patina-ir/tests/strings.rs::a_split_list_keeps_the_list_rules; error P0329; not-built `.Component?` on an entity (refused P0229); untested P0311 for an optional in arithmetic -->
 - Every type has an optional, plain values included (`int?`, `time?`, `Entity?`): a
   value where a `T?` is wanted is there, `if let`, `??` (with a value, `return` or
   `fail`) and `?.` read one, and an upgrade's `old.x` is an ordinary `T?`. Underneath, a
@@ -417,21 +418,20 @@ not listed here is still open.
 - A `Player` where an `Entity` is wanted means the player's body, wherever a value
   flows: a call argument, a `let`, an assignment, a `return`, an `if` or `match` value,
   `??` [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_kept_as_an_entity_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_assigned_to_an_entity_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_in_an_if_value_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_after_or_else_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_given_back_as_an_entity_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_in_a_match_arm_is_its_body -->
-- Until the base library is written in Patina (it needs lists of players and teams),
+- **Replaced: the base library came (base-teams), and these stand-ins are gone.** Until the base library is written in Patina (it needs lists of players and teams),
   the pieces the examples use stand in: the Manifold prelude gives `Team` as two sides
   (`red`, `blue`), the team kind `Side`, and `Zone.only_team` (the 6 m cube around the
   placed thing a `Zone` setting points at; a player's side follows the order the host
   lists players in); `Scoreboard` and `Sides` are Patina in the test mods
   (`tests/mods/patina-koth/scripts/scoreboard.pta`), which the ladder also compiles
   examples with. They go when the base library comes
-  [decided under the owner's delegation, 2026-11-11]. <!-- proof: test e2e/manifold/tests/base_teams.rs::a_game_scores_its_teams_on_base_teams_scoreboard; untested the stand-ins this entry describes are gone (no Team red and blue or Zone.only_team in the prelude and no scoreboard.pta in patina-koth) -->
+  [decided under the owner's delegation, 2026-11-11]. <!-- proof: test e2e/manifold/tests/base_teams.rs::a_game_scores_its_teams_on_base_teams_scoreboard; no-code a replaced entry: its stand-ins are gone -->
 - A component every player's body carries needs no `with` on a `Player`: the
   experience's player archetype (its data: `data/player/designate.ron` and the
   archetype it names, with the patches other mods make to it) says which, so
   `caster.Effects.apply(…)` checks when the base library gives every player Effects.
-  The base library's Cooldown and Effects stand in as Patina too, in the frost staff's
-  test mod (`tests/mods/patina-frost/scripts/`), which the ladder compiles the examples
-  that name them with [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-db/tests/review_backend_assets.rs::bk5_the_order_files_are_read_in_does_not_matter; ladder examples/scripts/12-frost-staff/frost_staff.pta; untested the Cooldown and Effects stand-ins in patina-frost are gone (only frost_staff.pta) -->
+  The base library's Cooldown and Effects stood in as Patina in the frost staff's test
+  mod until the base library came; those stand-ins are gone [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-db/tests/review_backend_assets.rs::bk5_the_order_files_are_read_in_does_not_matter; ladder examples/scripts/12-frost-staff/frost_staff.pta -->
 - `world.spawn(…)` gives the new entity at once, so the run can keep it in a var or pass
   it on, but the entity exists from the next tick: reading its components before then
   gives nothing. A failed run spawns nothing. <!-- proof: test crates/patina-db/tests/tower_defense.rs::a_call_on_what_was_just_spawned_is_held; test e2e/manifold/tests/m3_waiting_calls.rs::a_read_of_a_just_spawned_entity_in_another_function_still_fails; test e2e/manifold/tests/hits_spawns.rs::a_spawn_gives_two_components_their_first_values; untested a failed run spawning nothing -->
@@ -471,8 +471,9 @@ owner to confirm, with its alternative]:
   on all three (who dealt, healed or applied it; none is the world's), and an effect's
   level is 1. The alternatives: names only the base library reaches; a level to give. <!-- proof: test crates/patina-db/tests/reach_ops.rs::each_op_reaches_the_engine_as_it_reads_it; test crates/patina-db/tests/reach_ops.rs::predicted_code_puts_them_in_server_blocks; untested a score refused these calls -->
 - **`camera` in client code** is this machine's camera this frame: its `position`,
-  `forward`, `up` and `fov` [P6]; its aspect, viewport, mode and controller aren't read.
-  In server code it is P0859. The alternative: all of the engine's camera view. <!-- proof: test crates/patina-db/tests/reach_camera.rs::the_frame_reads_the_camera_as_the_engine_writes_it; test crates/patina-db/tests/reach_camera.rs::server_code_has_no_camera; error P0859 -->
+  `forward`, `up` and `fov` [P6], and its `mode` since (reach); its aspect, viewport and
+  controller aren't read.
+  In server code it is P0859. The alternative: all of the engine's camera view. <!-- proof: test crates/patina-db/tests/reach_camera.rs::the_frame_reads_the_camera_as_the_engine_writes_it; test crates/patina-db/tests/reach_camera.rs::server_code_has_no_camera; test crates/patina-db/tests/reach_camera.rs::the_mode_is_read_as_the_engine_writes_it; error P0859 -->
 - **Every name of the engine's `host.json` is bound, reached or listed** in
   [host-api.md](host-api.md), each listed one `left out` or `waits` with why, and a test
   holds it. A "left out" row marked PROVISIONAL is reach-1's call; its alternative is to
@@ -521,7 +522,9 @@ confirm, with its alternative]:
   `sync(owner)` (the owning player) or `sync(viewers)` (players who have a screen open on
   this entity). An auction house's listings are `sync(viewers)`, so players walking past
   don't receive every listing; opening the screen from the server is what lets a player
-  see them [C4; `viewers` agreed with the screens-from-scripts engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/lang_core_2.rs::a_synced_entity_var_names_its_entity_on_a_players_machine; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; test crates/patina-db/tests/screen_rows.rs::the_owners_part_is_sent_and_the_servers_is_not; untested sync(viewers): refused as P0406 (owner_vars.rs an_owner_s_var_is_read_and_the_rest_is_still_refused), so an auction's listings can't be sync(viewers) -->
+  see them [C4; `viewers` agreed with the screens-from-scripts engine spec, 2026-11-09].
+  (Not built yet: `sync(viewers)` is refused, P0406, while it waits for the engine; the
+  decision stands [the owner's decision, 2026-12-04].) <!-- proof: test e2e/manifold/tests/lang_core_2.rs::a_synced_entity_var_names_its_entity_on_a_players_machine; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; test crates/patina-db/tests/screen_rows.rs::the_owners_part_is_sent_and_the_servers_is_not; not-built sync(viewers), refused as P0406 until the engine has it -->
 - Synced values notify clients when they change. Events stay on the server unless they
   are marked `sync` [C9]. <!-- proof: test e2e/manifold/tests/lang_core_2.rs::a_synced_entity_var_names_its_entity_on_a_players_machine; test crates/patina-db/tests/lang_core_3.rs::a_sync_event_is_declared_and_sent_to_players_machines_too; test crates/patina-db/tests/lang_core_3.rs::client_code_hears_only_sync_events; error P0853 -->
 - The UI binds to state; scripts never push to the UI [C5]. <!-- proof: test crates/patina-manifold/tests/src/screens_test.rs::a_synced_var_binds; test e2e/manifold/tests/screens_text.rs::a_block_screen_draws_its_record; untested that no script call pushes to the UI (an absence) -->
@@ -684,12 +687,15 @@ alternative; the engine asks E1-E7 in the screens-text-1 engine asks]:
 - **Its variables are named for what they show** (`$petals`, `$winner_name`). The
   alternative: positional `$0`, which tells a translator nothing. <!-- proof: test crates/patina-db/tests/text_per_reader.rs::text_is_its_message_and_the_build_writes_its_catalog; test crates/patina-db/tests/text_per_reader.rs::an_action_in_text_is_the_readers_binding -->
 - **A float and a `time` go in text**, a `time` as a span for the reader (the countdown
-  in text, fixed when sent); a distance, a speed, a rate and a bool stay P0328, and text
-  put into a `string` is P0328 too. The alternative: every quantity as a number of its
-  unit, "3.5" with no unit. <!-- proof: test crates/patina-db/tests/text_per_reader.rs::floats_and_times_are_written_for_the_reader; test crates/patina-db/tests/text_per_reader.rs::a_bool_never_goes_into_text; error P0328; untested a distance, a speed and a rate refused in text (the compiler now accepts them as number and unit: a_quantity_reads_as_its_number_then_its_unit) -->
-- **A text setting and a data file's text (a quest's title) are shown as written for
-  now**, as the engine's `plain`. The alternative: keyed by their words now, which needs
-  the data files' words in the link step (the follow-up). <!-- proof: test crates/patina-db/tests/data_text_keys.rs::with_data_words_a_text_field_is_the_engines_message; test crates/patina-db/tests/data_text_keys.rs::with_component_words_a_text_setting_is_the_engines_message; untested shown as written on an engine with data_words and component_words (there they are now keyed) -->
+  in text, fixed when sent); a bool stays P0328, and text put into a `string` is P0328
+  too. A distance, a speed or a rate goes in as its number for the reader and the unit
+  the mod wrote (the owner's decision 8 of 2026-12-04, which replaced their P0328 here).
+  The alternative: every quantity as a number of its unit, "3.5" with no unit. <!-- proof: test crates/patina-db/tests/text_per_reader.rs::floats_and_times_are_written_for_the_reader; test crates/patina-db/tests/text_per_reader.rs::a_bool_never_goes_into_text; error P0328; test crates/patina-db/tests/text_per_reader.rs::a_quantity_reads_as_its_number_then_its_unit -->
+- **A text setting and a data file's text (a quest's title) are keyed by their words**
+  on an engine that takes the data files' and components' words (`data_words`,
+  `component_words`; data-text-keys), and shown as written, as the engine's `plain`, on
+  one that doesn't. This entry first showed them as written everywhere, with keying the
+  follow-up, which is built [updated 2026-12-04]. <!-- proof: test crates/patina-db/tests/data_text_keys.rs::with_data_words_a_text_field_is_the_engines_message; test crates/patina-db/tests/data_text_keys.rs::with_component_words_a_text_setting_is_the_engines_message; untested shown as written on an engine without data_words -->
 - **A text printed shows its key and arguments** (E5). The alternative: the module
   carrying its texts' words to render them, which costs every mod that prints. <!-- proof: untested a printed text showing its key and arguments -->
 - **A text var's kind is the engine's `List(U8)` with the role `Text`**, so a screen shows
@@ -700,9 +706,10 @@ alternative; the engine asks E1-E7 in the screens-text-1 engine asks]:
 - **A countdown's data is a `Moment` var, and its look is the screen's** (a live one asked,
   E4); in text it is a span fixed when sent. The alternative: a `Countdown` type, which
   duplicates `Moment` and still needs the client to redraw. <!-- proof: test crates/patina-manifold/tests/src/screens_test.rs::a_countdown_counts_down_to_a_moment; test e2e/manifold/tests/screens_text.rs::a_screen_counts_down_on_the_players_clock; test crates/patina-db/tests/text_per_reader.rs::floats_and_times_are_written_for_the_reader; error P0605 -->
-- Not built: a live countdown on a screen (E4); data text keyed; a time of day for each
-  reader. Built 2026-12-04 (lang/block-items, on the engine's E2 and E3): a block's screen
-  opened in the run that first writes its record; a block's screen's close. <!-- proof: not-built a time of day for each reader (HH:MM for everyone since A8); test e2e/manifold/tests/screens_text.rs::a_screen_counts_down_on_the_players_clock; test crates/patina-db/tests/data_text_keys.rs::with_data_words_a_text_field_is_the_engines_message; test crates/patina-db/tests/data_text_keys.rs::a_mods_data_words_are_its_catalogs_keyed_by_their_words; test e2e/manifold/tests/screens_text.rs::a_block_screen_opens_in_the_run_that_writes_its_record; test e2e/manifold/tests/screens_text.rs::a_block_hears_its_screen_close -->
+- Built since: a live countdown on a screen (E4); data text keyed; a time of day in text,
+  `HH:MM` for every reader (the owner's decision 8, 2026-12-04). Built 2026-12-04
+  (lang/block-items, on the engine's E2 and E3): a block's screen opened in the run that
+  first writes its record; a block's screen's close. <!-- proof: test crates/patina-db/tests/text_per_reader.rs::a_time_of_day_in_text_is_the_same_for_every_reader; test e2e/manifold/tests/screens_text.rs::a_screen_counts_down_on_the_players_clock; test crates/patina-db/tests/data_text_keys.rs::with_data_words_a_text_field_is_the_engines_message; test crates/patina-db/tests/data_text_keys.rs::a_mods_data_words_are_its_catalogs_keyed_by_their_words; test e2e/manifold/tests/screens_text.rs::a_block_screen_opens_in_the_run_that_writes_its_record; test e2e/manifold/tests/screens_text.rs::a_block_hears_its_screen_close -->
 
 How client-team built input and HUD values [built 2026-11-21 on the engine's
 items-screens-1 E1 to E4; each call below decided within the rules while the owner was
@@ -1277,7 +1284,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   out, when an example needs one [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-db/tests/auction_unique.rs::each_rule; test crates/patina-db/tests/auction_sema.rs::look_is_the_preludes; error P0918 -->
 - A unique value the run holds can't be held across a `wait` (P0724): a wait ends the
   run. A unique part of a struct is named by its path (`sold.item`), each place once.
-  A value given on only one branch "might vanish" at the way out. A value never handed
+  A value given on only one branch "might be gone" at the way out. A value never handed
   on "would vanish here" at the first statement after the last one that names it (in a
   call, at the called function's name), where nothing can hand it on any more, and the
   fix inserts the hand-over there [the place decided under the owner's delegation,
@@ -1435,7 +1442,7 @@ accepting the provisional call, with its alternative]:
   struct's function. The branch stays only where no struct type is known at the call (a
   trait value passed on, a `pub fn`'s entry, a function that waits), and the function
   itself is left out of the module when nothing calls it so. A `pub fn` taking a trait
-  value can't be called by another mod, and the compiler says so. <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_mod_s_generic_function_takes_any_struct_offering_its_trait; test crates/patina-db/tests/lang_core_4.rs::a_generic_function_takes_only_a_struct_offering_its_trait; error P0423; test crates/patina-db/tests/lang_core_4.rs::a_trait_value_calls_the_generic_function_itself; test crates/patina-db/tests/lang_core_4.rs::a_trait_value_in_bytes_is_worked_out_once_a_call; untested a pub fn taking a trait value refused to another mod (lists-seams S3 now lets one cross: crossmod.rs s3_trait_values_cross_a_call) -->
+  value may be called by another mod (lists-seams S3; it was refused until then). <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_mod_s_generic_function_takes_any_struct_offering_its_trait; test crates/patina-db/tests/lang_core_4.rs::a_generic_function_takes_only_a_struct_offering_its_trait; error P0423; test crates/patina-db/tests/lang_core_4.rs::a_trait_value_calls_the_generic_function_itself; test crates/patina-db/tests/lang_core_4.rs::a_trait_value_in_bytes_is_worked_out_once_a_call; test crates/patina-db/tests/crossmod.rs::s3_trait_values_cross_a_call -->
 - **An amount as a struct's field, and several stacks** (`struct Sale { price: Coins, item:
   ItemStack, extra: ItemStack }`): kept in flight and in a map's entry, each unique field
   in a cell of its own (`sales/7/price`), one of the entity's 256; a struct with one keeps
@@ -1495,8 +1502,9 @@ the owner's decision of 2026-11-20; each other call below decided by the owner,
   function that waits, the items are kept with the paused call
   [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-ir/tests/review_values.rs::a_loops_items_are_worked_out_before_its_first_pass -->
 - `for i in a..b` counts whole numbers with both ends in; an end below the start is no
-  turn. A range is written only there: as a value, with a step or counting down it is
-  refused with words [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-ir/tests/ranges.rs::a_for_over_every_range_counts_what_it_holds; test crates/patina-db/tests/tower_defense.rs::a_range_counts_whole_numbers; untested the refusal of a range as a value, with a step or counting down (lang-core-1 builds all three, see Counting) -->
+  turn [decided under the owner's delegation, 2026-11-14]. A range is also a value, takes
+  a `step` and counts down (`down_to`), as Counting above says (lang-core-1); this entry
+  first refused all three, which that replaced [the owner's decision, 2026-12-04]. <!-- proof: test crates/patina-ir/tests/ranges.rs::a_for_over_every_range_counts_what_it_holds; test crates/patina-db/tests/tower_defense.rs::a_range_counts_whole_numbers; test crates/patina-ir/tests/ranges.rs::a_range_is_kept_across_a_wait; test crates/patina-ir/tests/ranges.rs::what_a_range_refuses -->
 - A `while` that nothing inside it can end is an error, exactly when the checker can see
   that nothing in the loop changes what its condition reads; nothing is said of any
   other loop. The studio's warning below stands beside it
@@ -1823,7 +1831,7 @@ owner, 2026-11-20, accepting the provisional call]:
 - A run a player caused (`use`, `request`) is checked as that player, so a script can't
   launder an edit past a claim. Runs nobody caused are checked as the experience, and
   protections can treat them separately [B6]. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::set_block_acts_as_whoever_caused_the_run; test e2e/manifold/tests/crops.rs::a_spread_into_a_claim_is_left_alone; untested a request's run checked as its player -->
-- Engine changes for B6: everything the engine knows natively (permission nodes, protections,
+- **Superseded in part on 2026-11-16 (the entry's end says how).** Engine changes for B6: everything the engine knows natively (permission nodes, protections,
   residency, locks) answers script edits at the call, and script edits apply first at the
   edit step. A refusal from a custom reviewer mod can arrive a tick late, as a refused
   result for the run; every other refusal arrives at the call. The language shows a late
@@ -2185,13 +2193,14 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   target a setting, `var` or compute-only function giving an entity or position, a
   condition a compute-only function returning `bool`, an impulse an `event` [H2]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_name_two_components_have_is_written_with_its_component; test crates/patina-db/tests/creatures_check.rs::each_place_takes_its_shape; test crates/patina-db/tests/creatures_check.rs::a_hooks_signature_is_the_scripts_error; test crates/patina-db/tests/creatures_check.rs::a_world_hook_is_left_out_with_words_and_an_event_is_heard; error P0481; error P0482; untested a world component's hook named with world. (the compiler refuses it with P0484 as not built) -->
 - The compiler reads brain files and checks both ways: wrong names and shapes are errors
-  in the brain file, deleting a used function is an error in the script, renaming updates
-  both. Shared and parent brains are checked per creature. Data passes no arguments;
+  in the brain file, deleting a used function is an error in the script, renaming a var or
+  a component updates both (renaming a function is not built yet into brain files: the
+  next entry). Shared and parent brains are checked per creature. Data passes no arguments;
   reuse comes from components. No global keys: hook names are kept per mod, so a brain
   file names its own mod's code as above and another mod's with that mod's name
   (`Script("base-logic:flee_score")`). Code in the brain's own mod needs no `pub`; a hook
   another mod's brain names must be `pub` (X4), and it runs as its own mod [H2; hooks
-  from other mods agreed with the script-host-access engine spec, 2026-11-10]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_name_no_script_has_is_the_brain_files_error; test crates/patina-db/tests/creatures_check.rs::removing_a_named_function_while_watching_is_the_scripts_error_too; test crates/patina-db/tests/creatures_check.rs::a_brain_names_another_mods_function_by_its_surface; error P0480; error P0490; untested renaming updating both (the next entry says it is not built); untested shared and parent brains checked per creature; untested a hook another mod's brain names running as its own mod -->
+  from other mods agreed with the script-host-access engine spec, 2026-11-10]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_name_no_script_has_is_the_brain_files_error; test crates/patina-db/tests/creatures_check.rs::removing_a_named_function_while_watching_is_the_scripts_error_too; test crates/patina-db/tests/creatures_check.rs::a_brain_names_another_mods_function_by_its_surface; error P0480; error P0490; not-built renaming a function into brain files; untested shared and parent brains checked per creature; untested a hook another mod's brain names running as its own mod -->
 - Another mod's `Script("mod:name")` is checked against that dependency's published
   surface, which lists each `pub` component's `pub` functions with whether they compute
   only. A mod that isn't a dependency is an error naming the fix. Renaming a function does
@@ -2212,8 +2221,8 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   `kept` member counts as a change [decided under the owner's delegation, 2026-11-16]. A
   call on another entity's function that computes only is allowed, the mod's own as its
   body shows and another mod's as its surface says (creatures-1b, below). A call through
-  a trait counts as a change even when the function only reads, until a trait's
-  functions can declare it (C16). <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_change_through_a_call_is_said_at_the_call; test crates/patina-db/tests/creatures_check.rs::a_score_changes_nothing; test crates/patina-db/tests/creatures_check.rs::a_score_calls_another_entity_s_function_that_computes_only; test crates/patina-db/tests/creatures_check.rs::a_score_calls_another_mod_s_function_its_surface_says_computes_only; untested a call through a trait counting as a change (a_score_calls_a_trait_function_that_isnt_marked_acts now admits an unmarked trait function) -->
+  a trait counts as a change only when the trait marks the function `acts`; an unmarked
+  one computes only (C16, trait-remainders). <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_change_through_a_call_is_said_at_the_call; test crates/patina-db/tests/creatures_check.rs::a_score_changes_nothing; test crates/patina-db/tests/creatures_check.rs::a_score_calls_another_entity_s_function_that_computes_only; test crates/patina-db/tests/creatures_check.rs::a_score_calls_another_mod_s_function_its_surface_says_computes_only; test crates/patina-db/tests/creatures_check.rs::a_score_calls_a_trait_function_that_isnt_marked_acts -->
 - A step (task) is a function returning `Outcome`: `.done`, `.failed`, or `.failed(reason)`
   with one of the engine's fail codes (`.full`, `.target_gone`, `.timeout`…), which goes
   into the brain's trace (`other` when none is given). `.failed` counts toward the thrash
@@ -2228,11 +2237,13 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   task fails `other` with words. A task asked before its wake runs nothing. `wait until`
   and `start` are refused inside a task. After a code reload, a waiting task carries on if
   its frames still match a wait the new code has: each task hook declares the waits its
-  frames may be at. Otherwise the engine stops it on the old code first, so its `defer`s
-  run, and the creature chooses afresh on the new code. Each hook also declares its
+  frames may be at. Otherwise the task fails (`other`), saying why, without running its
+  `defer`s, and the creature chooses afresh on the new code [the owner's decision,
+  2026-12-04: the old code isn't kept to run them; this entry first had the engine stop
+  the task on the old code so its `defer`s ran]. Each hook also declares its
   component, and a creature without that component doesn't link the hook; the slot keeps
   its default [decided under the owner's delegation, 2026-11-16; the stop on the old code
-  and the declared waits and component 2026-11-19, built 2026-11-19 (D13, D15)]. <!-- proof: test crates/patina-db/tests/creatures_backend.rs::a_task_pauses_with_its_frames_and_carries_on; test crates/patina-db/tests/creatures_check.rs::a_task_starts_no_task; test crates/patina-db/tests/creatures_check.rs::a_task_waits_for_a_time_or_a_call; test crates/patina-db/tests/creatures_reload.rs::a_task_carries_on_when_its_wait_is_still_there; test crates/patina-db/tests/creatures_reload.rs::a_task_whose_wait_changed_fails_and_says_why; test crates/patina-db/tests/creatures_backend.rs::hooks_name_their_component_and_a_task_its_waits; test crates/patina-db/tests/creatures_backend.rs::an_agent_without_the_component_is_told_in_words; error P0492; untested the 16 KiB limit on a paused task's state; untested the engine stopping a mismatched task on the old code so its defers run -->
+  and the declared waits and component 2026-11-19, built 2026-11-19 (D13, D15)]. <!-- proof: test crates/patina-db/tests/creatures_backend.rs::a_task_pauses_with_its_frames_and_carries_on; test crates/patina-db/tests/creatures_check.rs::a_task_starts_no_task; test crates/patina-db/tests/creatures_check.rs::a_task_waits_for_a_time_or_a_call; test crates/patina-db/tests/creatures_reload.rs::a_task_carries_on_when_its_wait_is_still_there; test crates/patina-db/tests/creatures_reload.rs::a_task_whose_wait_changed_fails_and_says_why; test crates/patina-db/tests/creatures_backend.rs::hooks_name_their_component_and_a_task_its_waits; test crates/patina-db/tests/creatures_backend.rs::an_agent_without_the_component_is_told_in_words; error P0492; untested the 16 KiB limit on a paused task's state -->
 - When a creature is despawned, its running task's stop runs at the engine's next flush
   point in the same tick and sees the creature as it was. Writes to the gone creature are
   dropped, and "at its feet" is where it stood. A placement on the ground where no chunk
@@ -2314,9 +2325,9 @@ How creatures-1 built these [built 2026-11-20; each call below decided by the ow
   `emit` of it raises the brain's signal on the emitting entity. The event's values don't
   reach the brain. A brain hears its own mod's events only: another mod's or a world
   component's is P0484. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_world_hook_is_left_out_with_words_and_an_event_is_heard; test e2e/manifold/tests/magpie.rs::a_gift_is_remembered_as_its_kinds_say; error P0484; untested another mod's event refused with P0484; untested the event's values not reaching the brain -->
-- **`Brain.hold_look` and `Brain.pause_path` are left out** ([host-api.md](host-api.md)): a
-  script's look is `entity.look_at`, and a brain's path changes with what the brain wants,
-  never paused. <!-- proof: untested Brain.hold_look and Brain.pause_path being left out (pause_path is now reached through follower.pause() in crates/patina-db/tests/reach_path.rs) -->
+- **`Brain.hold_look` is left out** ([host-api.md](host-api.md)): a script's look is
+  `entity.look_at`. `Brain.pause_path`, first left out too, is reached since: a follower's
+  `pause()` (reach). <!-- proof: test crates/patina-db/tests/reach_path.rs::a_follower_is_given_a_speed_and_paused_and_goes_on; untested Brain.hold_look being left out -->
 
 How creatures-1b built the rest [built 2026-11-20 on the engine's creatures-1 asks
 E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
@@ -2336,8 +2347,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   engine admits `call_on` in its read mode. Against an engine that doesn't, a call on
   another mod's entity counts as a change, while the mod's own needs nothing of the
   engine (its entry writes nothing back). A struct's function that doesn't act may make
-  the same calls, sharing the rule. A trait's function still counts as a change (C16).
-  The alternative: every call on another entity a change, as before. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_score_calls_another_entity_s_function_that_computes_only; test crates/patina-db/tests/creatures_check.rs::a_score_calls_another_mod_s_function_its_surface_says_computes_only; test crates/patina-db/tests/creatures_asks.rs::another_entity_s_function_that_computes_only_writes_nothing_back; test e2e/manifold/tests/magpie.rs::the_engine_asks_in_a_session; error P0491; untested a struct function making the same calls; untested a trait function counting as a change (a_score_calls_a_trait_function_that_isnt_marked_acts admits an unmarked one) -->
+  the same calls, sharing the rule. A trait's function counts as a change when its trait
+  marks it `acts` (C16).
+  The alternative: every call on another entity a change, as before. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_score_calls_another_entity_s_function_that_computes_only; test crates/patina-db/tests/creatures_check.rs::a_score_calls_another_mod_s_function_its_surface_says_computes_only; test crates/patina-db/tests/creatures_asks.rs::another_entity_s_function_that_computes_only_writes_nothing_back; test e2e/manifold/tests/magpie.rs::the_engine_asks_in_a_session; error P0491; untested a struct function making the same calls; test crates/patina-db/tests/creatures_check.rs::a_score_calls_a_trait_function_that_isnt_marked_acts -->
 
 ## Input and prediction
 
@@ -2381,9 +2393,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   P0825. Predicted code reads its own body's tags through the press, and another
   entity's only in `server { }`, where any entity's are read (`entity#has-tag`). Client
   code has none. `tags` is a view of the entity, as `input` is, not a list value. `has_tag`
-  stays as the older spelling [the view, the block rule and keeping `has_tag` decided
+  stays as the older spelling outside predicted code; in predicted code `tags.contains`
+  is the one spelling [the owner's decision, 2026-12-04; the view, the block rule and keeping `has_tag` decided
   under the owner's delegation, 2026-11-21; the alternative to keeping it, refusing it
-  with a fix, breaks mods for a rename]. <!-- proof: test crates/patina-db/tests/tags_and_cues.rs::predicted_code_reads_and_changes_its_own_bodys_tags_through_the_press; test crates/patina-db/tests/tags_and_cues.rs::each_tag_mistake_says_where_tags_change; test crates/patina-db/tests/tags_and_cues.rs::another_entitys_tags_are_read_in_a_server_block_in_predicted_code; test crates/patina-db/tests/tags_and_cues.rs::client_code_has_no_tags; test crates/patina-db/tests/tags_and_cues.rs::server_code_asks_the_engine_whether_an_entity_has_a_tag; test e2e/manifold/tests/tags_and_cues.rs::a_press_tags_the_body_the_server_reads_it_and_a_kept_cue_stops; error P0825; error P0826; untested has_tag as the older spelling in predicted code (p6_server_only_reads_are_refused_in_predicted_code_outside_a_block refuses entity.has_tag there) -->
+  with a fix, breaks mods for a rename]. <!-- proof: test crates/patina-db/tests/tags_and_cues.rs::predicted_code_reads_and_changes_its_own_bodys_tags_through_the_press; test crates/patina-db/tests/tags_and_cues.rs::each_tag_mistake_says_where_tags_change; test crates/patina-db/tests/tags_and_cues.rs::another_entitys_tags_are_read_in_a_server_block_in_predicted_code; test crates/patina-db/tests/tags_and_cues.rs::client_code_has_no_tags; test crates/patina-db/tests/tags_and_cues.rs::server_code_asks_the_engine_whether_an_entity_has_a_tag; test e2e/manifold/tests/tags_and_cues.rs::a_press_tags_the_body_the_server_reads_it_and_a_kept_cue_stops; error P0825; error P0826 -->
 - Motions are Patina, run by the engine. A motion is a struct offering the `Motion` trait,
   whose `step(body: Body, input: StepInput) -> Step` returns `.keep(velocity)` or
   `.end(reason)`; as a struct function it computes only (the engine runs it in its pure
@@ -2435,8 +2448,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
     - server calls, a need's functions, `emit`, `start`, `wait`, amounts, and adding a
       component;
     - a write to anything but its own vars;
-    - reading a `sync(owner)` or `sync(viewers)` var (this rung; `me` is the later way to
-      lift it).
+    - reading a `sync(viewers)` var. A `sync(owner)` var is read on its owner's machine
+      since the owner's rule of 2026-11-24 (rung 14 refused it, P0855).
   - On a client an entity's id is that machine's handle, so ids compare only on one
     machine. `me` before this machine's body spawns ends that entity's frame, with no
     problem reported.
@@ -2447,7 +2460,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
     checked against the catalog.
   - The rope's style is fixed this rung, and looks come from data first.
   - Client code ran only on native hosts in rung 14; rung 15 (below) built the browser
-    form, for predicted and client code together. <!-- proof: test crates/patina-db/tests/rope_backend.rs::the_rope_builds_with_one_client_frame_system; test crates/patina-db/tests/rope_backend.rs::a_fault_in_one_entity_drops_its_shapes_only; test crates/patina-db/tests/rope_backend.rs::a_socket_as_a_value_is_asked_of_the_drawn_pose; test crates/patina-db/tests/rope_backend.rs::me_is_the_body_at_this_machine; test crates/patina-db/tests/rope_backend.rs::a_client_var_is_kept_on_each_body; test crates/patina-db/tests/rope.rs::what_only_the_server_does_is_refused_at_its_line; test crates/patina-db/tests/rope.rs::a_var_only_the_server_has_is_refused; test e2e/manifold/tests/rope.rs::a_client_var_is_untouched_by_a_failed_predicted_run; test e2e/manifold/tests/rope.rs::a_fault_in_on_frame_is_a_problem_in_that_machines_log; test e2e/manifold/tests/rope.rs::an_observers_machine_draws_it_and_stops_when_it_leaves_view; test e2e/manifold/tests/rope.rs::me_is_the_player_at_this_machine; error P0854; untested reading a sync(owner) var refused (crates/patina-db/tests/rope.rs::a_var_only_its_owner_has_is_read now admits it); untested a socket key checked against the catalog -->
+    form, for predicted and client code together. <!-- proof: test crates/patina-db/tests/rope_backend.rs::the_rope_builds_with_one_client_frame_system; test crates/patina-db/tests/rope_backend.rs::a_fault_in_one_entity_drops_its_shapes_only; test crates/patina-db/tests/rope_backend.rs::a_socket_as_a_value_is_asked_of_the_drawn_pose; test crates/patina-db/tests/rope_backend.rs::me_is_the_body_at_this_machine; test crates/patina-db/tests/rope_backend.rs::a_client_var_is_kept_on_each_body; test crates/patina-db/tests/rope.rs::what_only_the_server_does_is_refused_at_its_line; test crates/patina-db/tests/rope.rs::a_var_only_the_server_has_is_refused; test e2e/manifold/tests/rope.rs::a_client_var_is_untouched_by_a_failed_predicted_run; test e2e/manifold/tests/rope.rs::a_fault_in_on_frame_is_a_problem_in_that_machines_log; test e2e/manifold/tests/rope.rs::an_observers_machine_draws_it_and_stops_when_it_leaves_view; test e2e/manifold/tests/rope.rs::me_is_the_player_at_this_machine; error P0854; test crates/patina-db/tests/rope.rs::a_var_only_its_owner_has_is_read; untested a socket key checked against the catalog -->
 - How rung 15 brought Patina mods to the browser [decided under the owner's delegation,
   2026-11-18]:
   - `patina publish` builds the mod to ship, then hands the component to the engine's own
@@ -2514,7 +2527,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   other entities, it acts on the body's own lasting identity (`emit`, `start`, amounts),
   and a host call there is the server's. Outside a block, predicted code makes only calls
   both machines answer, and the engine fails a predicted run that makes a server-only
-  call there [decided by the owner, 2026-11-11; the engine's check, 2026-11-13]. <!-- proof: test e2e/manifold/tests/probes_predicted.rs::a_server_block_emits_and_starts_on_the_pressers_body; test crates/patina-db/tests/review_backend_predicted.rs::p2_a_server_block_emits_and_starts_on_the_pressers_body; test e2e/manifold/tests/probes_predicted.rs::a_server_block_may_despawn_what_the_aim_hit; test crates/patina-db/tests/review_backend_predicted.rs::predicted_code_outside_a_block_calls_only_what_both_machines_answer; test e2e/manifold/tests/frost.rs::a_cast_slows_the_one_it_hits_on_both_machines; untested the engine failing a predicted run that makes a server-only call outside a block -->
+  call there [decided by the owner, 2026-11-11; the engine's check, 2026-11-13]. (Not
+  built yet: a call through a trait inside `server { }` is refused, P0849; the compiler
+  is to allow it [the owner's decision, 2026-12-04].) <!-- proof: test e2e/manifold/tests/probes_predicted.rs::a_server_block_emits_and_starts_on_the_pressers_body; test crates/patina-db/tests/review_backend_predicted.rs::p2_a_server_block_emits_and_starts_on_the_pressers_body; test e2e/manifold/tests/probes_predicted.rs::a_server_block_may_despawn_what_the_aim_hit; test crates/patina-db/tests/review_backend_predicted.rs::predicted_code_outside_a_block_calls_only_what_both_machines_answer; test e2e/manifold/tests/frost.rs::a_cast_slows_the_one_it_hits_on_both_machines; untested the engine failing a predicted run that makes a server-only call outside a block; not-built a call through a trait in a server block (P0849) -->
 - Predicted code may change synced vars of components it `needs` on the same body,
   through their functions: the engine lets the player's machine write exactly the synced
   parts of the handler's component and of the components it needs on that body. Changes
@@ -2535,9 +2550,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   P0847 stays, and nothing is reserved for it; adding it later breaks nothing, since
   keeping or passing a hit is an error today [decided by the owner, 2026-11-21]. <!-- proof: test crates/patina-db/tests/follow_wave2_hit_entity.rs::the_hit_entity_is_not_passed_on_outside_a_block; test crates/patina-db/tests/follow_wave2_hit_entity.rs::the_hit_entity_is_not_put_into_a_value_outside_a_block; test crates/patina-db/tests/review_backend_predicted.rs::p3_a_server_block_reaches_the_entity_it_hit_through_the_bundle; error P0847 -->
 - `holder` is whoever carries the component: for a component on a body, that body;
-  for one on an item (O6), the player holding it. This compiler puts components on
-  bodies only, so a predicted handler's target is its component's part on the
-  presser's body [decided under the owner's delegation, 2026-11-11]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_is_predicted_at_once_and_kept; test e2e/manifold/tests/items_behaviour.rs::a_wands_cast_is_predicted_and_its_cooldown_is_the_items -->
+  for one on an item (O6), the player holding it. A predicted handler's target is its
+  component's part on the presser's body, or on the item it is pressed with [decided
+  under the owner's delegation, 2026-11-11; items, items-1: components went on items
+  too, where this entry first said bodies only]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_is_predicted_at_once_and_kept; test e2e/manifold/tests/items_behaviour.rs::a_wands_cast_is_predicted_and_its_cooldown_is_the_items -->
 - A component with a predicted handler needs something the player's machine has to
   say the handler applies there, a `sync` var or a setting; its settings, and those of
   the components it needs, reach every player's machine, since predicted code reads
@@ -2688,7 +2704,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   type, and its events. Only what it promises can be called, plus `.position` and
   `.entity` / `.block` [X3]. (Built since trait-remainders: `with` a trait in an `if let`
   and a handler's parameter, `e.Freezable` the thing found; a function's parameter can't
-  name one, P0210, since its callers couldn't say what they pass offers it.) <!-- proof: test crates/patina-db/tests/traits_with.rs::an_if_lets_with_names_a_trait_and_its_block_calls_through_it; test crates/patina-db/tests/traits_with.rs::a_handlers_parameter_with_a_trait_runs_only_where_it_is_offered; test crates/patina-db/tests/traits_with.rs::a_functions_parameter_with_a_trait_is_p0210; error P0210; test crates/patina-db/tests/freeze.rs::a_thing_has_what_its_trait_promises; error P0438; test crates/patina-db/tests/crossmod.rs::t_a_dependencys_trait_is_asked_of_one_entity; test crates/patina-db/tests/freeze_backend.rs::the_nova_freezes_what_any_mod_offers_nearest_first; test e2e/manifold/tests/crossmod.rs::a_with_names_a_trait_where_a_component_would_go; ladder examples/scripts/09-freeze-spell/frost_nova.pta; untested `.block` and `.position` read on a thing -->
+  name a component's trait, P0210, since its callers couldn't say what they pass offers
+  it. A trait that structs offer is a parameter's type, the next entries' generics.) <!-- proof: test crates/patina-db/tests/traits_with.rs::an_if_lets_with_names_a_trait_and_its_block_calls_through_it; test crates/patina-db/tests/traits_with.rs::a_handlers_parameter_with_a_trait_runs_only_where_it_is_offered; test crates/patina-db/tests/traits_with.rs::a_functions_parameter_with_a_trait_is_p0210; error P0210; test crates/patina-db/tests/freeze.rs::a_thing_has_what_its_trait_promises; error P0438; test crates/patina-db/tests/crossmod.rs::t_a_dependencys_trait_is_asked_of_one_entity; test crates/patina-db/tests/freeze_backend.rs::the_nova_freezes_what_any_mod_offers_nearest_first; test e2e/manifold/tests/crossmod.rs::a_with_names_a_trait_where_a_component_would_go; ladder examples/scripts/09-freeze-spell/frost_nova.pta; untested `.block` and `.position` read on a thing -->
 - **A trait's event carries the values the trait declares** [decided under the owner's
   delegation, 2026-12-04, fixing a defect base-lib-5 found: an offerer's copy of a
   trait's event had no values]. A component offering the trait raises it with them
@@ -2710,9 +2727,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   good for its tick by the engine's handle; a thing kept past the tick (in a `var`,
   across a `wait`) is kept by its lasting form: an entity's lasting id, or the block's
   cell. A mod calls its own blocks' offered functions directly, as it does its own
-  components'. A thing never crosses into another mod, since a `pub` function can't take
-  one. Only a mod that keeps things, or whose own blocks offer a trait it searches, pays
-  for the larger thing [decided under the owner's delegation, 2026-11-15 and 2026-11-16]. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::a_mods_own_block_found_by_search_is_called_directly; test crates/patina-db/tests/blocks_backend.rs::a_found_block_kept_across_a_wait_is_called_by_its_cell; test crates/patina-db/tests/freeze_backend.rs::the_nova_freezes_what_any_mod_offers_nearest_first; test e2e/manifold/tests/beltworks.rs::the_nova_freezes_a_conveyor_block; test e2e/manifold/tests/kept.rs::an_entity_kept_across_a_wait_survives_a_restart; ladder examples/scripts/09-freeze-spell/frost_nova.pta; untested the 256 m reach and chunks with no offering block costing nothing (the engine's) -->
+  components'. A thing crosses into another mod through a `pub` function's parameter and
+  a trait's call or event (lists-seams S2; X4(b), the owner's decision 5 of 2026-12-04;
+  it never did until then). Only a mod that keeps things, or whose own blocks offer a trait it searches, pays
+  for the larger thing [decided under the owner's delegation, 2026-11-15 and 2026-11-16]. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::a_mods_own_block_found_by_search_is_called_directly; test crates/patina-db/tests/blocks_backend.rs::a_found_block_kept_across_a_wait_is_called_by_its_cell; test crates/patina-db/tests/freeze_backend.rs::the_nova_freezes_what_any_mod_offers_nearest_first; test e2e/manifold/tests/beltworks.rs::the_nova_freezes_a_conveyor_block; test e2e/manifold/tests/kept.rs::an_entity_kept_across_a_wait_survives_a_restart; ladder examples/scripts/09-freeze-spell/frost_nova.pta; test crates/patina-db/tests/crossmod.rs::s2_things_cross_a_call; untested the 256 m reach and chunks with no offering block costing nothing (the engine's) -->
 - A struct offering a trait has each function the trait promises with exactly its
   parameters and result, unless the trait gives a default; a missing or different one
   is an error at the struct naming the signature to write. A call on a struct value
@@ -2856,8 +2874,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   entity's offer and reference or of a block's offer and cell, so after a save and a load
   it is the same thing; one whose entity is gone reads `none`, and drops out of a list
   (X7) [decided under the owner's delegation, 2026-11-14; built 2026-11-19, lang-core-2].
-  Not built: one whose offering mod is no longer loaded still reads as kept, and a call
-  on it fails at the call; a thing as a struct's field or a map's value. <!-- proof: test crates/patina-db/tests/lang_core_2.rs::a_thing_is_kept_in_a_var; test e2e/manifold/tests/lang_core_2.rs::a_thing_kept_in_a_var_survives_a_save_and_a_load; test crates/patina-db/tests/blocks_backend.rs::a_found_block_kept_across_a_wait_is_called_by_its_cell; test crates/patina-db/tests/lang_core_4.rs::a_gone_thing_drops_out_of_a_kept_map; test crates/patina-db/tests/lang_core_4.rs::a_thing_is_a_map_s_value_and_a_struct_s_field; not-built a kept thing whose offering mod is no longer loaded reading as kept, a call on it failing at the call (STALE: a thing as a struct's field or a map's value is built); untested a thing dropping out of a kept list once its entity is gone -->
+  A thing as a struct's field or a map's value is built since (lang-core-4). Not built:
+  one whose offering mod is no longer loaded still reads as kept, and a call on it fails
+  at the call. <!-- proof: test crates/patina-db/tests/lang_core_2.rs::a_thing_is_kept_in_a_var; test e2e/manifold/tests/lang_core_2.rs::a_thing_kept_in_a_var_survives_a_save_and_a_load; test crates/patina-db/tests/blocks_backend.rs::a_found_block_kept_across_a_wait_is_called_by_its_cell; test crates/patina-db/tests/lang_core_4.rs::a_gone_thing_drops_out_of_a_kept_map; test crates/patina-db/tests/lang_core_4.rs::a_thing_is_a_map_s_value_and_a_struct_s_field; not-built a kept thing whose offering mod is no longer loaded reading as kept, a call on it failing at the call; untested a thing dropping out of a kept list once its entity is gone -->
 - A kept thing's offer is saved as the offering component's type id (the `fnv1a` of its
   key, the engine's own identity of the key), not the key's text, which would make every
   save longer [decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: untested a kept thing's offer saved as the fnv1a type id of the offering component's key -->
@@ -2899,18 +2918,19 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   mod); `build` and `watch` keep them. A shipped build's problems still have their file
   and line. A refusal's words are joined from shared pieces when a run fails [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina/tests/freeze_driver.rs::a_shipped_build_has_no_names; test e2e/manifold/tests/freeze.rs::a_shipped_build_fails_with_its_lines -->
 - One call for a whole list of things (the engine's `call-each`, designed in the
-  engine's `specs/trait-calls.md`) is not built: a call into another mod is about 1.1 µs
+  engine's `specs/trait-calls.md`) was weighed here, and is built since (lists-seams S6): a call into another mod is about 1.1 µs
   plus what the function does at release (2.35 µs measured, Patina to Patina, storing a
   var), and whether a batch is worth its contract is decided on the tower defense's
-  numbers [decided by the owner, 2026-11-14]. <!-- proof: test crates/patina-db/tests/crossmod.rs::s6_a_loop_of_trait_calls_is_one_call_each; test e2e/manifold/tests/crossmod.rs::a_loop_of_trait_calls_is_one_call_each; not-built call-each (STALE: built by lists-seams S6) -->
+  numbers [decided by the owner, 2026-11-14]. <!-- proof: test crates/patina-db/tests/crossmod.rs::s6_a_loop_of_trait_calls_is_one_call_each; test e2e/manifold/tests/crossmod.rs::a_loop_of_trait_calls_is_one_call_each -->
 - On those numbers (`docs/slice-9-report.md`, section 7): the batch call and a bulk read
   of one value from many entities are both to be built, after every rung of the ladder
   is done, or sooner when a rung needs one. A call onto each of 1,000 things across mods
   is 2.7 ms and picking by another entity's value 0.55 ms; for towers the pick and the
-  find cost more than the call [decided by the owner, 2026-11-15; not built]. <!-- proof: test crates/patina-db/tests/crossmod.rs::s6_a_loop_of_trait_calls_is_one_call_each; test crates/patina-db/tests/bulk_read.rs::a_closure_reading_one_var_reads_it_for_every_entity_at_once; test e2e/manifold/tests/bulk_read.rs::a_bulk_read_gives_what_reading_each_would; not-built the batch call and the bulk read (STALE: both built by lists-seams S6 and S7) -->
+  find cost more than the call [decided by the owner, 2026-11-15; both built since, lists-seams S6 and S7]. <!-- proof: test crates/patina-db/tests/crossmod.rs::s6_a_loop_of_trait_calls_is_one_call_each; test crates/patina-db/tests/bulk_read.rs::a_closure_reading_one_var_reads_it_for_every_entity_at_once; test e2e/manifold/tests/bulk_read.rs::a_bulk_read_gives_what_reading_each_would -->
 - Values cross mods as postcard, in parameter order. Allowed in a `pub` trait's
-  signature in this compiler: plain values and quantities, `bool`, `string`, places,
-  `Entity`, and `pub` enums and structs of those [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-db/tests/freeze_backend.rs::every_kind_of_value_crosses; test crates/patina-db/tests/freeze.rs::a_pub_signature_is_pub_all_the_way_down_and_crosses; error P0443 -->
+  signature: plain values and quantities, `bool`, `string`, places, `Entity`, and `pub`
+  enums and structs of those [decided under the owner's delegation, 2026-11-14]; and
+  lists, maps, things and trait values (X4(b), the owner's decision 5 of 2026-12-04). <!-- proof: test crates/patina-db/tests/x4_compound.rs::b_a_traits_calls_and_events_carry_lists_maps_things_and_trait_values; test crates/patina-db/tests/x4_compound.rs::b_what_still_cant_cross_is_refused_where_it_is_written; test crates/patina-db/tests/freeze_backend.rs::every_kind_of_value_crosses; test crates/patina-db/tests/freeze.rs::a_pub_signature_is_pub_all_the_way_down_and_crosses; error P0443 -->
 - A trait's default function is compiled into each offerer that leaves it out, as that
   component's own function, and is checked once, in the trait, against the trait alone.
   A trait's events are the offerer's own, heard inside the offerer's mod; through a
@@ -2927,11 +2947,11 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   component's `patina:interface` section (crossmod-1 P), or from its published package
   (`--with pumps.mod`, read as the folder it was packed from). `[deps]` decides what exists: a mod not listed gives nothing, and
   naming its type is "frostcraft doesn't depend on beltworks." `mod.Type` names a
-  dependency's type (not built yet, P0609). A mod's own names win over a dependency's; a
+  dependency's type (built since: freeze). A mod's own names win over a dependency's; a
   name two dependencies share is an error where it is used. A match on another mod's enum
   needs `else`, since its mod may add a case. A data pack may hold a script that only
   declares (a trait), read for its surface [decided under the owner's delegation,
-  2026-11-14]. <!-- proof: test crates/patina-db/tests/freeze.rs::a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written; error P0608; ladder examples/scripts/09-freeze-spell/mistakes/r1.pta; test crates/patina/tests/crossmod_driver.rs::p_a_dependency_with_no_scripts_is_read_from_its_component; test crates/patina/tests/crossmod_driver.rs::p_a_dependency_given_as_its_published_package_is_built_against; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; test crates/patina-db/tests/freeze.rs::own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used; error P0609; test crates/patina-db/tests/freeze.rs::a_match_on_another_mods_enum_needs_else; error P0715; not-built mod.Type (STALE: built, a_dependencys_type_may_be_named_by_its_mod); untested a data pack's declaring-only script read for its surface -->
+  2026-11-14]. <!-- proof: test crates/patina-db/tests/freeze.rs::a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written; error P0608; ladder examples/scripts/09-freeze-spell/mistakes/r1.pta; test crates/patina/tests/crossmod_driver.rs::p_a_dependency_with_no_scripts_is_read_from_its_component; test crates/patina/tests/crossmod_driver.rs::p_a_dependency_given_as_its_published_package_is_built_against; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; test crates/patina-db/tests/freeze.rs::own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used; error P0609; test crates/patina-db/tests/freeze.rs::a_match_on_another_mods_enum_needs_else; error P0715; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; untested a data pack's declaring-only script read for its surface -->
 - Predicted code may not ask the world (`world.all` goes in `server { }`) or call
   through a trait, a call the mod's own switch would settle included, in this compiler
   [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-db/tests/freeze.rs::predicted_code_and_the_world; error P0848; error P0849 -->
@@ -3029,14 +3049,15 @@ asks E1-E6 in the crossmod-1 engine asks]:
   racing in `wait first` goes through the same function, raced as a local waiting call
   is; a race resumes a call paused on another mod's answer whenever it is woken, since
   the answer wakes the task, not the call (lists-seams S5). <!-- proof: test crates/patina-db/tests/crossmod.rs::w_a_dependencys_function_that_waits_is_offered_and_waited_on; test e2e/manifold/tests/crossmod.rs::a_call_between_mods_waits_with_the_callee; test e2e/manifold/tests/crossmod.rs::a_call_between_mods_that_waits_is_started_cancelled_and_raced -->
-- Not built: a list or a map in an event's values or a trait's call. Built since (lists-seams): a list or a map of
+- A list or a map in an event's values or a trait's call: built by X4(b) (the owner's
+  decision 5, 2026-12-04). Built before (lists-seams): a list or a map of
   entities or players, a thing and a struct's trait value in a call to a `pub fn`
   (S1-S3), `call-each` for a loop of trait calls on narrow things (S6), and the bulk read
   for a list function whose closure reads one var of the mod's own component (S7: one
   shared entry a component part, `patina.bulk.part.<part>`, by the var's offset and
   width; measured in `specs/s7-measure.md`: at 100 entities `max_by`'s own cost falls
   from 92 to 50 µs). Built since (X4 batch, 2026-12-01): a list or a map in an optional,
-  or in a struct an enum's case holds, in a call to a `pub fn`. <!-- proof: test crates/patina-db/tests/crossmod.rs::s1_lists_of_entities_and_players_cross_a_call; test crates/patina-db/tests/crossmod.rs::s2_things_cross_a_call; test crates/patina-db/tests/crossmod.rs::s3_trait_values_cross_a_call; test crates/patina-db/tests/crossmod.rs::s6_a_loop_of_trait_calls_is_one_call_each; test crates/patina-db/tests/bulk_read.rs::a_closure_reading_one_var_reads_it_for_every_entity_at_once; test crates/patina-db/tests/x4_compound.rs::a_a_list_or_map_crosses_in_an_optional_or_an_enums_case; test crates/patina-db/tests/x4_compound.rs::b_a_traits_calls_and_events_carry_lists_maps_things_and_trait_values; not-built a list or a map in an event's values or a trait's call (STALE: built by X4 (b)) -->
+  or in a struct an enum's case holds, in a call to a `pub fn`. <!-- proof: test crates/patina-db/tests/crossmod.rs::s1_lists_of_entities_and_players_cross_a_call; test crates/patina-db/tests/crossmod.rs::s2_things_cross_a_call; test crates/patina-db/tests/crossmod.rs::s3_trait_values_cross_a_call; test crates/patina-db/tests/crossmod.rs::s6_a_loop_of_trait_calls_is_one_call_each; test crates/patina-db/tests/bulk_read.rs::a_closure_reading_one_var_reads_it_for_every_entity_at_once; test crates/patina-db/tests/x4_compound.rs::a_a_list_or_map_crosses_in_an_optional_or_an_enums_case; test crates/patina-db/tests/x4_compound.rs::b_a_traits_calls_and_events_carry_lists_maps_things_and_trait_values -->
 - **X4 (b): a trait's call and an event carry what a call to a `pub fn` carries** [the
   owner's decision, 2026-12-04; widens the limit above, "a list or a map in an event's
   values or a trait's call"]. A `pub` trait's functions take and give, and an event (a
@@ -3073,10 +3094,10 @@ alternative]:
   with the world. <!-- proof: test crates/patina-db/tests/crossmod.rs::t_a_dependencys_trait_is_asked_of_one_entity; error P0229; test e2e/manifold/tests/crossmod.rs::a_trait_is_asked_of_one_entity -->
 - **A component offering a crossing trait raises the trait's event with each `emit`**,
   beside the component's own event (`raise-trait`, E1), and `on Trait.event(thing:
-  Trait)` hears it: run on the entity that raised it, given the thing, carrying no
-  values; client code can't hear one (P0853). The alternatives: a separate `emit` for
-  the trait's event, which an offerer could forget; values on a trait's event, which its
-  shape would have to carry for every offerer. <!-- proof: test crates/patina-db/tests/x4_compound.rs::b_the_offerer_reads_them_and_raises_its_event_with_its_values; test crates/patina-db/tests/crossmod.rs::e1_a_trait_event_is_heard_from_whatever_offers_it; test e2e/manifold/tests/crossmod.rs::a_trait_event_is_heard_from_a_mod_not_depended_on; untested client code refused a trait's event (P0853) -->
+  Trait)` hears it: run on the entity that raised it, given the thing and the values the
+  trait's event declares (X4(b), the owner's decision 5 of 2026-12-04; it carried none
+  until then); client code can't hear one (P0853). The alternative: a separate `emit` for
+  the trait's event, which an offerer could forget. <!-- proof: test crates/patina-db/tests/x4_compound.rs::b_the_hearer_reads_a_trait_events_values; test crates/patina-db/tests/x4_compound.rs::b_the_offerer_reads_them_and_raises_its_event_with_its_values; test crates/patina-db/tests/crossmod.rs::e1_a_trait_event_is_heard_from_whatever_offers_it; test e2e/manifold/tests/crossmod.rs::a_trait_event_is_heard_from_a_mod_not_depended_on; untested client code refused a trait's event (P0853) -->
 - **The trait event shares bit 25 with script events** until the engine's wide handler
   mask gives it a bit of its own; a system gets trait-event records only when its scope
   names the key, so older mods never see one. Each new import is gated on its engine
@@ -3355,9 +3376,9 @@ except where marked]:
   but not gated. A brush mod's heap stays one page until the engine's reset of a metered instance is
   cheaper than making a new one. <!-- proof: test crates/patina/tests/brushes_driver.rs::the_block_is_written_once_and_kept_as_the_code_says; test e2e/manifold/tests/brushes.rs::the_driver_writes_the_mods_extends; untested the lane gate (an ignored bench) and a brush mod's heap kept to one page -->
 - **Brush code.** `random(from: list)` gives `T` and fails the run on an empty list; a
-  failed stroke is refused with its line. List indexing is built in brush code first, and
-  is not built yet elsewhere (P0918). `fn mask` is not built (P0953): Enki's masks stay
-  Lua for now. <!-- proof: test crates/patina-db/tests/brushes_stroke.rs::a_stroke_that_fails_says_its_line; test crates/patina-db/tests/brushes_check.rs::a_brushs_lists_are_read_by_index_and_drawn_from; test crates/patina-db/tests/brushes_build.rs::a_brushs_own_mask_narrows_where_it_paints; test e2e/manifold/tests/crossmod.rs::a_trait_call_and_its_event_carry_lists_maps_and_things; not-built a mask of its own for Enki's masks, which stay Lua (STALE: fn mask in a cell brush is built, and list indexing is built outside brush code) -->
+  failed stroke is refused with its line. List indexing was built in brush code first, and
+  is built everywhere since. `fn mask` is built in a cell brush; Enki's own masks are not
+  built in Patina yet and stay Lua for now (a brush of only a mask is refused). <!-- proof: test crates/patina-db/tests/brushes_stroke.rs::a_stroke_that_fails_says_its_line; test crates/patina-db/tests/brushes_check.rs::a_brushs_lists_are_read_by_index_and_drawn_from; test crates/patina-db/tests/brushes_build.rs::a_brushs_own_mask_narrows_where_it_paints; test e2e/manifold/tests/crossmod.rs::a_trait_call_and_its_event_carry_lists_maps_and_things; not-built a mask of its own for Enki's masks, which stay Lua -->
 - **Gizmos were left out** (P0956) until rung 18, below. `hinge_gizmo.pta` stays as
   written, its five labelled arguments on one line: R1 keeps the author's form within the
   width (the owner, 2026-11-21), so the formatter's corpus test lists no example. <!-- proof: test crates/patina-db/tests/gizmos_check.rs::the_ladders_gizmo_builds; ladder examples/scripts/10-scatter-brush/hinge_gizmo.pta; test crates/patina-syntax/tests/format_rules.rs::a_gizmos_handle_and_directions_format -->
@@ -3455,7 +3476,7 @@ except where marked]:
   E19). A call on it is a compiled switch over the mod's own structs; another mod's struct,
   keyed by its namespace, is called in its mod through the host (`calls.call-struct`). A position in data is
   a named struct (`at: (x: 0, y: 0)`): Patina has no tuples, and the engine's data has none.
-  Titles are `string` until C11 makes them `text`. <!-- proof: test crates/patina-db/tests/quests_data.rs::the_harvest_chapter_checks_and_its_kind_is_declared; test crates/patina/tests/quests_driver.rs::a_chapter_builds_and_its_kind_is_declared; test e2e/manifold/tests/quests_data_boot.rs::a_run_reads_the_mods_chapters_through_the_engine; test crates/patina-db/tests/quests_backend.rs::a_run_reads_the_chapters_with_full_ids; test crates/patina-db/tests/quests_backend.rs::a_call_through_another_mods_struct_goes_to_the_host; test crates/patina-db/tests/quests_dependents.rs::the_games_own_kind_takes_the_packs_structs_too; test crates/patina-db/tests/quests_data.rs::u2_quests_that_require_each_other; error P0617; error P0618; error P0619; error P0620 -->
+  Titles are `text` (C11; they were `string` until it was built). <!-- proof: test crates/patina-db/tests/data_text_keys.rs::with_data_words_a_text_field_is_the_engines_message; test crates/patina-db/tests/quests_data.rs::the_harvest_chapter_checks_and_its_kind_is_declared; test crates/patina/tests/quests_driver.rs::a_chapter_builds_and_its_kind_is_declared; test e2e/manifold/tests/quests_data_boot.rs::a_run_reads_the_mods_chapters_through_the_engine; test crates/patina-db/tests/quests_backend.rs::a_run_reads_the_chapters_with_full_ids; test crates/patina-db/tests/quests_backend.rs::a_call_through_another_mods_struct_goes_to_the_host; test crates/patina-db/tests/quests_dependents.rs::the_games_own_kind_takes_the_packs_structs_too; test crates/patina-db/tests/quests_data.rs::u2_quests_that_require_each_other; error P0617; error P0618; error P0619; error P0620 -->
 - **A rule's words.** When a trait function computes only and someone changes something in
   one, the error's reason is the first sentence of that function's doc comment, and the rest
   is the help. That is how u1 says "the questbook keeps the progress": the library author
@@ -3700,9 +3721,11 @@ except where marked]:
   vars on unique items only]. `sync(owner) var` works on items: item components gain an
   Owner audience, the holder only [decided by the owner, 2026-11-20, items-1 Q3]. An
   item's state is declared as an engine data file; an item's id comes later, as an
-  opaque `ItemId` (equality and a map key, never an int); `upgrade` in an item is refused
-  until a game needs it [decided by the owner, 2026-11-20, accepting items-1's
-  recommendations Q2, Q4, Q5, Q10]. (Built: items-1; `ItemId` in item-id, below.) <!-- proof: test crates/patina-db/tests/items_behaviour.rs::an_items_state_is_written_as_its_item_components_and_its_kind_carries_them; test e2e/manifold/tests/items_behaviour.rs::an_items_state_is_kept_on_its_stack_and_merges_by_its_rules; test e2e/manifold/tests/items_behaviour.rs::a_split_gives_both_halves_the_stacks_vars_and_they_are_one_item; test e2e/manifold/tests/items_behaviour.rs::a_unique_items_vars_save_and_its_holders_return_runs_on_load; test crates/patina-db/tests/items_behaviour.rs::what_an_item_may_not_have_is_said_where_it_is_written; untested sync(owner) var on an item refused; untested upgrade in an item refused (an_items_upgrade_is_declared_for_its_parts builds one) -->
+  opaque `ItemId` (equality and a map key, never an int) [decided by the owner,
+  2026-11-20, accepting items-1's recommendations Q2, Q4, Q5, Q10]. `upgrade` in an item
+  upgrades a stack's values saved by an older release, as a component's does (it was to
+  be refused until a game needed it, and was built). (Built: items-1; `ItemId` in
+  item-id, below.) <!-- proof: test crates/patina-db/tests/items_behaviour.rs::an_items_state_is_written_as_its_item_components_and_its_kind_carries_them; test e2e/manifold/tests/items_behaviour.rs::an_items_state_is_kept_on_its_stack_and_merges_by_its_rules; test e2e/manifold/tests/items_behaviour.rs::a_split_gives_both_halves_the_stacks_vars_and_they_are_one_item; test e2e/manifold/tests/items_behaviour.rs::a_unique_items_vars_save_and_its_holders_return_runs_on_load; test crates/patina-db/tests/items_behaviour.rs::what_an_item_may_not_have_is_said_where_it_is_written; untested sync(owner) var on an item refused; test crates/patina-db/tests/items_behaviour.rs::an_items_upgrade_is_declared_for_its_parts -->
 - **A cooldown per item.** A cooldown is the player's by default: the holder's body keeps
   the group's time, as today. An item can be declared per-item; then the time is that
   item's: each item of a kind keeps its own, and the time follows the item to whoever
