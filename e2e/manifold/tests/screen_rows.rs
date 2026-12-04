@@ -129,7 +129,11 @@ fn a_screen_repeats_a_row_per_synced_struct() {
         .filter(|(_, on)| on.is_some())
         .map(|(t, _)| t)
         .collect();
-    assert_eq!(names, ["Pulser", "Capacitor", "Resistor"], "a row per offer");
+    assert_eq!(
+        names,
+        ["Pulser", "Capacitor", "Resistor"],
+        "a row per offer"
+    );
     r.server.shutdown().unwrap();
 }
 
