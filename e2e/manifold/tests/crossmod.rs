@@ -1901,7 +1901,7 @@ pub component Shop: Stocked {
         for s in world.all(Stocked) {
             s.stock([1, 2, 3], prices: [1: 10, 2: 20], from: s)
             let shelf = s.shelf()
-            shelved = shelf[0] * 1000 + shelf[1]
+            shelved = (shelf[0] ?? 0) * 1000 + (shelf[1] ?? 0)
             reached += 1
         }
     }
