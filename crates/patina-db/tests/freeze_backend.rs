@@ -1962,9 +1962,13 @@ fn what_a_mods_bytes_are() {
     // base-logic 0.3.0 (perf-opt-1, batch W; 37,947 and 28,766 before): the owner's
     // item 683 makes `Freezable.thaw` required, so the puddle offers it: one more
     // offered function, exported and declared, 378 bytes, 339 shipped.
+    // reach (O8, 2026-12-04; 38,325 and 29,105 before): `world` is the world the
+    // code's entity is in, so the nova's world reads ask the engine's `space-of` once
+    // (`patina.host.here.space`) for the entity its runs keep: 125 bytes, 101
+    // shipped. Re-pinned under the owner's delegation.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (38_325, 29_105),
+        (38_450, 29_206),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
