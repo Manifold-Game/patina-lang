@@ -1836,6 +1836,113 @@ fn an_if_mod_block_runs_only_when_the_mod_is_there() {
     assert_eq!(with, [vec![1]], "the block run with it");
 }
 
+const SHOP: &str = "patina-e2e-shop";
+
+/// X4 (b) [the owner's decision, 2026-12-04]: a trait's call carries a list, a map and
+/// a thing between two mods, and its event carries them back. The shop's mod declares
+/// `Stocked` and offers it; the clerk's mod, depending on it, stocks whatever offers
+/// it (a list of items, a map of prices, and the thing itself as where they came
+/// from), reads its shelf back as a list, and hears `restocked` with the same values
+/// from whatever offers the trait (a trait's event carries its values, 2026-12-04).
+#[test]
+fn a_trait_call_and_its_event_carry_lists_maps_and_things() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let shop = tmp.path().join(SHOP);
+    a_mod(
+        &shop,
+        SHOP,
+        "",
+        "pub trait Stocked {
+    fn stock(items: [int], prices: [int: int], from: Stocked?) acts
+    fn shelf() -> [int]
+    event restocked(items: [int], prices: [int: int], from: Stocked?)
+}
+
+pub component Shop: Stocked {
+    sync var total = 0
+    sync var priced = 0
+    sync var handed = 0
+
+    fn stock(items: [int], prices: [int: int], from: Stocked?) acts {
+        for i in items {
+            total += i
+        }
+        for _, p in prices {
+            priced += p
+        }
+        if let f = from {
+            handed += 1
+        }
+        emit restocked(items, prices: prices, from: from)
+    }
+
+    fn shelf() -> [int] {
+        return [total, priced]
+    }
+}
+",
+    );
+    let clerk = tmp.path().join(POKER);
+    a_mod(
+        &clerk,
+        POKER,
+        &format!(
+            "{SHOP} = \"^0.1\"
+"
+        ),
+        "component Clerk {
+    sync var reached = 0
+    sync var shelved = 0
+    sync var heard = 0
+    sync var heard_values = 0
+
+    on use(user: Entity) {
+        for s in world.all(Stocked) {
+            s.stock([1, 2, 3], prices: [1: 10, 2: 20], from: s)
+            let shelf = s.shelf()
+            shelved = (shelf[0] ?? 0) * 1000 + (shelf[1] ?? 0)
+            reached += 1
+        }
+    }
+
+    on Stocked.restocked(thing: Stocked, items: [int], prices: [int: int], from: Stocked?) {
+        heard += 1
+        heard_values = items.count * 100 + prices.count * 10
+        if let f = from {
+            heard_values += 1000
+        }
+    }
+}
+",
+    );
+    Session::open(&shop, &[]).build().expect("the shop builds");
+    Session::open(&clerk, std::slice::from_ref(&shop))
+        .build()
+        .expect("the clerk builds against it");
+    let clerk_part = format!("{POKER}:clerk--public");
+    let shop_part = format!("{SHOP}:shop--public");
+    let names = [
+        format!("{POKER}:clerk"),
+        clerk_part.clone(),
+        format!("{SHOP}:shop"),
+        shop_part.clone(),
+    ];
+    let parts: Vec<&str> = names.iter().map(String::as_str).collect();
+    let got = used_once(
+        tmp.path(),
+        &clerk,
+        &[&shop],
+        &parts,
+        &[&clerk_part, &shop_part],
+    );
+    assert_eq!(
+        got,
+        [vec![1, 6030, 1, 1320], vec![6, 30, 1]],
+        "the call carried the list, the map and the thing, the shelf came back as a          list, and the event carried them back"
+    );
+}
+
 #[test]
 fn a_trait_event_is_heard_from_a_mod_not_depended_on() {
     home();

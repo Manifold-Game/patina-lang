@@ -806,3 +806,331 @@ fn d_a_players_extend_is_still_refused() {
         "{e:#?}"
     );
 }
+
+// ---- (b) lists, maps, things and trait values in trait calls and events -----------
+// [X4 (b), the owner's decision, 2026-12-04; a trait's event carries its values,
+// 2026-12-04]
+
+/// A store: a `pub` trait whose functions take and give a list, a map, a thing and a
+/// struct's trait value, and whose event carries a list, a map and a thing; a
+/// component offering it raises the event with its values.
+const STORE: &str = "pub trait Lit {
+    fn brightness() -> int
+}
+
+pub trait Tint {
+    fn shade() -> int
+}
+
+pub struct Red: Tint {
+    depth: int
+
+    fn shade() -> int => depth
+}
+
+pub trait Store {
+    fn stock(items: [int], prices: [int: int], light: Lit?, tint: Tint) acts
+    fn listed() -> [int]
+    fn priced() -> [int: int]
+    fn lights(near: [Lit]) -> int
+    event restocked(items: [int], prices: [int: int], light: Lit?)
+}
+
+pub component Shop: Store {
+    var counted = 0
+
+    fn stock(items: [int], prices: [int: int], light: Lit?, tint: Tint) acts {
+        var sum = 0
+        for i in items {
+            sum += i
+        }
+        counted = sum * 100 + prices.count * 10 + tint.shade()
+        emit restocked(items, prices: prices, light: light)
+    }
+
+    fn listed() -> [int] {
+        return [1, 2, 3]
+    }
+
+    fn priced() -> [int: int] {
+        return [4: 40]
+    }
+
+    fn lights(near: [Lit]) -> int {
+        return near.count
+    }
+}
+";
+
+/// A game that calls the store through the trait, handing it a list, a map, a thing
+/// and its own struct, and hears the store's event from whatever offers it.
+const SHOPPER: &str = "pub struct Blue: Tint {
+    depth: int
+
+    fn shade() -> int => depth * 2
+}
+
+component Shopper {
+    var got = 0
+
+    on use(by: Entity) {
+        if let s = entity.Store? {
+            s.stock([1, 2], prices: [1: 10, 2: 20], light: entity.Lit?, tint: Blue(depth: 3))
+            got = s.listed().count + s.priced().count
+            got += s.lights(world.all(Lit, within: 5m, of: entity.position))
+        }
+    }
+}
+
+component Ledger {
+    var heard = 0
+    var total = 0
+    var lit = 0
+
+    on Store.restocked(thing: Store, items: [int], prices: [int: int], light: Lit?) {
+        heard += 1
+        for i in items {
+            total += i
+        }
+        total += prices.count * 1000
+        if let l = light {
+            lit = 1
+        }
+    }
+}
+";
+
+/// A `pub` trait's functions take and give a list, a map, a thing and a struct's
+/// trait value, and its event carries a list, a map and a thing (P0443 and P0511
+/// refused them before); a dependent calls them through the thing and hears the
+/// event with its values.
+#[test]
+fn b_a_traits_calls_and_events_carry_lists_maps_things_and_trait_values() {
+    let Some(backend) = backend() else { return };
+    let (_, s) = provider(&backend, STORE);
+    let d = dependent(&backend, SHOPPER, vec![s]);
+    assert!(errors(&d).is_empty(), "{:#?}", errors(&d));
+    let linked = d.linked.as_ref().expect("it links");
+    assert!(
+        linked
+            .pir
+            .functions
+            .iter()
+            .any(|f| f.name.starts_with("patina.dispatch.Ledger.trait.")
+                && f.name.ends_with("::Store.restocked")),
+        "the trait's event is heard"
+    );
+}
+
+/// A raise the host saw: whose key (the trait's, or `own`), the event, its values' bytes.
+type Raised = (String, String, Vec<u8>);
+
+/// The offering component's entry reads a list, a map and a struct's trait value,
+/// and raises the trait's event with its values' bytes: the component's own event
+/// and the trait's, each the same bytes.
+#[test]
+fn b_the_offerer_reads_them_and_raises_its_event_with_its_values() {
+    let Some(backend) = backend() else { return };
+    let (b, _) = provider(&backend, STORE);
+    let callee = linked(b);
+    let decls = declared(&backend, &callee);
+    let type_id = patina_manifold::decls::type_id(&format!("{DEP}:shop"));
+    let raised: Rc<RefCell<Vec<Raised>>> = Rc::default();
+    let mut h = Scripted::new();
+    h.parts.insert((4, type_id), default_of(&decls, "shop"));
+    h.on("manifold:entity/entity#ref-of", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, 1);
+        cx.u64(rp + 16, 4);
+        cx.u64(rp + 24, 40);
+        Ok(vec![])
+    });
+    let r = Rc::clone(&raised);
+    h.on("manifold:entity/messages#raise-trait", move |cx, args| {
+        let key = String::from_utf8(cx.bytes(args[2], args[3])).unwrap();
+        let event = String::from_utf8(cx.bytes(args[4], args[5])).unwrap();
+        r.borrow_mut()
+            .push((key, event, cx.bytes(args[6], args[7])));
+        ok(cx, args)
+    });
+    let r = Rc::clone(&raised);
+    h.on("manifold:entity/messages#raise", move |cx, args| {
+        let key = String::from_utf8(cx.bytes(args[1], args[2])).unwrap();
+        r.borrow_mut()
+            .push(("own".into(), key, cx.bytes(args[3], args[4])));
+        ok(cx, args)
+    });
+    let mut run = Run::new(&callee, h);
+    // `stock([1, 2], prices: [1: 10], light: none, tint: Red(depth: 7))`.
+    let red = [&Bytes::default().text("Red").done()[..], &[1, 14]].concat();
+    let bytes = [&[2, 2, 4, 1, 2, 20, 0][..], &red].concat();
+    const AT: u32 = 3 << 20;
+    run.m.mem.ensure(AT + bytes.len() as u32 + 8);
+    run.m.mem.write(AT, &bytes).unwrap();
+    run.call(
+        "patina.offer.Shop.stock",
+        &[
+            Val::I32(1),
+            Val::I64(4),
+            Val::I32(AT as i32),
+            Val::I32(bytes.len() as i32),
+        ],
+    )
+    .unwrap();
+    // 3 * 100 + 1 * 10 + 7.
+    assert_eq!(
+        run.host().parts[&(4, type_id)],
+        Bytes::default().int(317).done()
+    );
+    // The values' bytes: the list, the map, then the thing that isn't there.
+    let values = vec![2, 2, 4, 1, 2, 20, 0];
+    let raised = raised.borrow().clone();
+    assert!(
+        raised.contains(&("own".into(), "shop.restocked".into(), values.clone())),
+        "{raised:#?}"
+    );
+    assert!(
+        raised.contains(&(format!("{DEP}::Store"), "restocked".into(), values.clone())),
+        "{raised:#?}"
+    );
+}
+
+/// The hearer of a trait's event is handed the thing, then the event's values read
+/// from their bytes.
+#[test]
+fn b_the_hearer_reads_a_trait_events_values() {
+    let Some(backend) = backend() else { return };
+    let (_, s) = provider(&backend, STORE);
+    let d = dependent(&backend, SHOPPER, vec![s]);
+    let caller = linked(d);
+    let decls = declared(&backend, &caller);
+    let dispatch = caller
+        .pir
+        .functions
+        .iter()
+        .find(|f| {
+            f.name.starts_with("patina.dispatch.Ledger.trait.")
+                && f.name.ends_with("::Store.restocked")
+        })
+        .map(|f| f.name.clone())
+        .expect("the trait's event is heard");
+    let mut h = Scripted::new();
+    h.parts
+        .insert((4, part("ledger")), default_of(&decls, "ledger"));
+    let mut run = Run::new(&caller, h);
+    // `restocked([1, 2], prices: [1: 10, 2: 20], light: none)`.
+    let values = [2u8, 2, 4, 2, 2, 20, 4, 40, 0];
+    const AT: u32 = 3 << 20;
+    run.m.mem.ensure(AT + values.len() as u32 + 8);
+    run.m.mem.write(AT, &values).unwrap();
+    let offer = patina_manifold::decls::type_id(&format!("{DEP}:shop"));
+    run.call(
+        &dispatch,
+        &[
+            Val::I32(1),
+            Val::I64(4),
+            Val::I64(40),
+            Val::I64(offer as i64),
+            Val::I64(0),
+            Val::I64(i64::from(AT)),
+            Val::I64(values.len() as i64),
+        ],
+    )
+    .unwrap();
+    // Heard once; 1 + 2 + two prices * 1000; no light.
+    assert_eq!(
+        run.host().parts[&(4, part("ledger"))],
+        Bytes::default().int(1).int(2003).int(0).done()
+    );
+}
+
+/// A component's own event carries a list, a map and a thing too, heard where it
+/// is needed.
+#[test]
+fn b_a_components_own_event_carries_them() {
+    let Some(backend) = backend() else { return };
+    let b = build(
+        &backend,
+        &[(
+            "scripts/p.pta",
+            "trait Lit {
+    fn brightness() -> int
+}
+
+component Tally {
+    var n = 0
+    event counted(items: [int], by: [Entity: int], light: Lit?, who: [Player])
+
+    on use(by: Player) {
+        n += 1
+        emit counted([1, 2], by: [entity: 3], light: none, who: [by])
+    }
+}
+
+component Board {
+    needs tally: Tally
+    var seen = 0
+
+    on tally.counted(items: [int], by: [Entity: int], light: Lit?, who: [Player]) {
+        seen = items.count + by.count + who.count
+    }
+}
+",
+        )],
+    );
+    let e: Vec<_> = b
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| (d.code, d.message.clone()))
+        .collect();
+    assert!(e.is_empty(), "{e:#?}");
+    assert!(b.linked.is_some(), "it links");
+}
+
+/// What still can't go: a unique value in a trait's call (P0443), a `text` in an
+/// event (P0511), and an offerer's own declaration of a trait's event that carries
+/// other values than the trait's (P0511).
+#[test]
+fn b_what_still_cant_cross_is_refused_where_it_is_written() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/belts.pta",
+        "pub amount Coins
+
+pub trait Store {
+    fn pay(c: Coins) acts
+    event said(words: text)
+    event changed(level: int)
+}
+
+component Shop: Store {
+    event changed(level: bool)
+
+    fn pay(c: Coins) acts {
+    }
+}
+"
+        .to_string(),
+    );
+    let b = db.build(DEP, &Default::default());
+    let e = errors(&b);
+    assert!(
+        e.iter()
+            .any(|(c, m)| *c == "P0443" && m.contains("`Coins` can't cross")),
+        "{e:#?}"
+    );
+    assert!(
+        e.iter()
+            .any(|(c, m)| *c == "P0511" && m.contains("can't carry a text")),
+        "{e:#?}"
+    );
+    assert!(
+        e.iter()
+            .any(|(c, m)| *c == "P0511" && m.contains("`changed` is `Store`'s event")),
+        "{e:#?}"
+    );
+}

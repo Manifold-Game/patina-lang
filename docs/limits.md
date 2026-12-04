@@ -709,8 +709,11 @@ Limits are for each mod, each tick:
   a trait value's functions only for its own structs (a struct it doesn't know fails the
   call in words, as a data value's does). A list or a map of what crosses may be
   missing (`[int]?`, `[Player]?`), and an enum's case may hold one in a struct (a case's
-  own value can't be a list), in a call to a `pub fn` both ways (X4 batch). Not yet: a
-  list, a map, a thing or a trait value in an event's values or a trait's call.
+  own value can't be a list), in a call to a `pub fn` both ways (X4 batch). A `pub`
+  trait's call and an event's values (a component's own and a trait's) carry the same:
+  lists and maps, a thing alone or optional, and a struct's trait value (X4 (b), the
+  owner's decision, 2026-12-04). Not in a trait's call or an event: a unique value (an
+  amount, an item stack, P0443 and P0511), and in an event a `text` (P0511).
 - A loop whose body only calls a trait's function on each thing of a list (`for t in
   things { t.warm(by) }`), with constant or local arguments and no failure, is one
   `calls.call-each` for other mods' things, the mod's own called directly between them, in
@@ -726,7 +729,10 @@ Limits are for each mod, each tick:
   (`on belt.thawed`), as its `pub event`s are. A trait's event is also heard from whatever
   offers the trait, in any mod (`on Watched.changed(thing: Watched)`, crossmod-1's E1): a
   component offering the trait raises it with each `emit`, and the handler runs on the
-  entity it was raised on, given the thing. A trait's event carries no values. Until the
+  entity it was raised on, given the thing, then the values the trait declares its event
+  carries, in order (`on Powered.power_changed(thing: Powered, state: bool)`; 2026-12-04).
+  An offerer raises it with them (`emit power_changed(state)`); one that declares the
+  event itself declares the same values (P0511). Until the
   engine widens its host-event mask, it shares the script events' bit (25).
 - A contract mod (`kind = "contract"`) holds traits, enums and structs only (P0448). It
   builds no component: its package holds its surface (`interface.pta`), and `patina

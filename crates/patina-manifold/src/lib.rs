@@ -961,7 +961,7 @@ impl Backend {
                     }
                     for ev in &input.prelude.traits[t as usize].events {
                         glue.trait_raises
-                            .entry((c.name.clone(), ev.clone()))
+                            .entry((c.name.clone(), ev.name.clone()))
                             .or_default()
                             .push((offer, offers::trait_key(input.prelude, t)));
                     }
@@ -4935,7 +4935,10 @@ impl Backend {
         glue.exports(&mut m, declarations.clone(), &names, &client_names)?;
         // The world a run's entity is in, asked in one place for all that read it
         // [O8; reach].
-        if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SPACE)) {
+        if m.functions
+            .iter()
+            .any(|f| calls(&f.body, blocks::HERE_SPACE))
+        {
             // No code keeps an entity (only blocks' and client code's runs read the
             // world): every run's is its cell's or the default one, asked of no one.
             let f = match m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
@@ -5107,7 +5110,10 @@ fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<
         ids.push(glue.pointer_view()?);
     }
     // The cursor target for `crosshair` [reach].
-    if client::CROSSHAIR_FNS.iter().any(|f| m.function(f).is_some()) {
+    if client::CROSSHAIR_FNS
+        .iter()
+        .any(|f| m.function(f).is_some())
+    {
         ids.push(glue.cursor_target_view()?);
     }
     // The device for `me.device`, `me.gamepad` and `on device_changed` [tier 1].

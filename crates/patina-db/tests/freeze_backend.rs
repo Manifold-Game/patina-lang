@@ -2001,9 +2001,12 @@ fn what_a_mods_bytes_are() {
     // base-logic 0.3.0 (perf-opt-1, batch W; 28,779 and 21,234 before): the conveyor
     // and the crate offer the now required `Freezable.thaw`, the conveyor's `thaw_in`
     // calling it: 671 bytes, 591 shipped.
+    // lang/traits (29,450 and 21,825 before; a trait's event carries its values,
+    // 2026-12-04): the trait's raise takes the bytes of the event's values, none for
+    // `thawed`: 10 bytes, the same shipped.
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (29_450, 21_825),
+        (29_460, 21_835),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

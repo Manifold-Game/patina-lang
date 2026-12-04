@@ -15,11 +15,11 @@
 //! - `a_game_switches_what_any_mod_says_runs_on_power`: the switch powers the lamp and
 //!   the fan on, then off; the meter counts what says it is powered (the fan leaves
 //!   `is_powered` to the default). `on` is a word of the language, so an offerer names
-//!   the value its body reads (`fn power(on state: bool)`, P0225). `power_changed(on:)`
-//!   is not raised here: this compiler gives a trait's event no values on the
-//!   component that offers it (`emit power_changed(state)` is P0318 "takes 0
-//!   argument(s)", and a needer's `on lamp.power_changed(state: bool)` P0502), for any
-//!   trait (base-lib-5's probe), so `Powered`'s event can't be raised with its value yet.
+//!   the value its body reads (`fn power(on state: bool)`, P0225). The lamp raises
+//!   `power_changed` with its value (`emit power_changed(state)`), heard with it by a
+//!   needer in its own mod (`on lamp.power_changed(state: bool)`) and, in the fire mod,
+//!   from whatever offers `Powered` (`on Powered.power_changed(thing: Powered, state:
+//!   bool)`); the fan raises nothing (a trait's event carries its values, 2026-12-04).
 
 mod support;
 
@@ -128,9 +128,25 @@ component Lamp: Powered {
 
     fn power(on state: bool) acts {
         shining = if state { 1 } else { 0 }
+        emit power_changed(state)
     }
 
     fn is_powered() -> bool => shining == 1
+}
+
+// Hears the lamp's `power_changed`, the event Powered declares, with its value.
+component LampLog {
+    needs lamp: Lamp
+    sync var ons = 0
+    sync var offs = 0
+
+    on lamp.power_changed(state: bool) {
+        if state {
+            ons += 1
+        } else {
+            offs += 1
+        }
+    }
 }
 
 // A fan: it counts its switchings, and leaves `is_powered` to the trait's default.
@@ -186,6 +202,21 @@ component Switch {
         for thing in world.all(Powered, within: 6m, of: entity.position) {
             thing.power(going)
             reached += 1
+        }
+    }
+}
+
+// Hears `power_changed` from whatever offers Powered, in any mod, with its value: the
+// last one heard, 1 for on and 2 for off, and 10 more if the thing says otherwise.
+component PowerWatch {
+    sync var heard = 0
+    sync var last = 0
+
+    on Powered.power_changed(thing: Powered, state: bool) {
+        heard += 1
+        last = if state { 1 } else { 2 }
+        if thing.is_powered() != state {
+            last += 10
         }
     }
 }
@@ -248,7 +279,14 @@ fn rig() -> Rig {
         ],
     );
     archetype("wick", &["patina-e2e-hearth:wick"]);
-    archetype("lamp", &["patina-e2e-hearth:lamp"]);
+    archetype(
+        "lamp",
+        &[
+            "patina-e2e-hearth:lamp",
+            "patina-e2e-hearth:lamp_log",
+            "patina-e2e-fire:power_watch",
+        ],
+    );
     archetype("fan", &["patina-e2e-hearth:fan"]);
     archetype("torch", &["patina-e2e-fire:torch"]);
     archetype("bucket", &["patina-e2e-fire:bucket"]);
@@ -372,6 +410,8 @@ fn a_game_switches_what_any_mod_says_runs_on_power() {
     let switch = r.spawn("switch", at);
     let meter = r.spawn("meter", at);
     const LAMP: &str = "patina-e2e-hearth:lamp";
+    const LOG: &str = "patina-e2e-hearth:lamp_log";
+    const WATCH: &str = "patina-e2e-fire:power_watch";
 
     // Before: nothing says it is powered.
     r.use_it(meter);
@@ -382,6 +422,10 @@ fn a_game_switches_what_any_mod_says_runs_on_power() {
     assert_eq!(r.ints(switch, "patina-e2e-fire:switch"), [1, 2], "both reached");
     assert_eq!(r.ints(lamp, LAMP), [1], "the lamp is on");
     assert_eq!(r.ints(fan, "patina-e2e-hearth:fan"), [1], "the fan switched");
+    // The lamp raised `power_changed(on: true)`: its needer heard it on, and the fire
+    // mod heard it from the thing, which says it is powered.
+    assert_eq!(r.ints(lamp, LOG), [1, 0], "heard on, with its value");
+    assert_eq!(r.ints(lamp, WATCH), [1, 1], "heard on from the trait");
     // The lamp says it is powered; the fan the trait's default, false.
     r.use_it(meter);
     assert_eq!(r.ints(meter, "patina-e2e-fire:meter"), [1]);
@@ -391,6 +435,8 @@ fn a_game_switches_what_any_mod_says_runs_on_power() {
     assert_eq!(r.ints(switch, "patina-e2e-fire:switch"), [2, 4]);
     assert_eq!(r.ints(lamp, LAMP), [0], "the lamp is off");
     assert_eq!(r.ints(fan, "patina-e2e-hearth:fan"), [2]);
+    assert_eq!(r.ints(lamp, LOG), [1, 1], "heard off");
+    assert_eq!(r.ints(lamp, WATCH), [2, 2], "heard off from the trait");
     r.use_it(meter);
     assert_eq!(r.ints(meter, "patina-e2e-fire:meter"), [0]);
     r.done();
