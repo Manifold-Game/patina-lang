@@ -41,6 +41,38 @@ pub const SYSTEM_WORLD: &str = "world_events";
 pub const SPAWN: &str = "patina.task.spawn";
 pub const TASK_CANCEL: &str = "patina.host.task.cancel";
 pub const WORLD_TELL: &str = "patina.host.world.tell";
+/// `team.tell(text, as:, for:)` [M7].
+pub const TEAM_TELL: &str = "patina.host.team.tell";
+/// `player.tell(text, as:, for:)` [M7].
+pub const PLAYER_TELL: &str = "patina.host.player.tell";
+
+/// Who a `tell` is for [M7]: the recipient case of the engine's `messages.tell`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TellTo {
+    Player,
+    World,
+    Team,
+}
+
+impl TellTo {
+    /// The engine's recipient case.
+    fn case(self) -> &'static str {
+        match self {
+            TellTo::Player => "player",
+            TellTo::World => "space",
+            TellTo::Team => "team",
+        }
+    }
+
+    /// The glue function's name.
+    pub fn glue(self) -> &'static str {
+        match self {
+            TellTo::Player => PLAYER_TELL,
+            TellTo::World => WORLD_TELL,
+            TellTo::Team => TEAM_TELL,
+        }
+    }
+}
 /// `() -> i64`: `world-time.now-ms`, Unix milliseconds fixed for the tick [A8].
 pub const NOW_MS: &str = "patina.host.now_ms";
 pub(crate) const FIND_BODY: &str = "patina.host.find_body";
@@ -2180,19 +2212,26 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
-    /// `world.tell(text, as:)`: everyone in the world, in a style (`.chat` is none;
-    /// the others are the base library's `base:<style>`) [M7; C11].
-    pub fn world_tell(
+    /// `tell(text, as:, for:)` to whoever should hear it [M7; C11]: a player (its
+    /// peer and lasting id), the world the code's entity is in, or a team (its lasting
+    /// id). The style: `.chat` is none, the others the base library's `base:<style>`;
+    /// `for:` the time it shows, in whole milliseconds (none: the style's own).
+    ///
+    /// The function takes the recipient's values (a player's three, a team's one,
+    /// the world's none), then the text, the style's case, and `for:` as whether it is
+    /// given and its seconds.
+    pub fn tell_to(
         &self,
         m: &mut Module,
         iface: &str,
         func: &str,
         styles: &[String],
+        to: TellTo,
     ) -> Result<Function, String> {
         let (callee, sig) = self.import(m, iface, func)?;
-        let to = self.types.param_of(iface, func, "to")?;
-        let space_case = self.types.case(&to, "space")?;
-        let to_flat = self.types.flat(&to)?;
+        let to_ty = self.types.param_of(iface, func, "to")?;
+        let case = self.types.case(&to_ty, to.case())?;
+        let to_flat = self.types.flat(&to_ty)?;
         let style_ty = self.types.param_of(iface, func, "style")?;
         let style_flat = self.types.flat(&style_ty)?;
         let lifetime = self.types.param_of(iface, func, "lifetime-ms")?;
@@ -2208,10 +2247,24 @@ impl Glue<'_> {
             })
             .collect();
 
+        let who: Vec<ValTy> = match to {
+            TellTo::Player => vec![ValTy::I64; 3],
+            TellTo::World => vec![],
+            TellTo::Team => vec![ValTy::I64],
+        };
+        let mut params = who.clone();
+        params.extend([ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I32, ValTy::F64]);
+        let k = who.len();
         // The text is the engine's message as it is: a key and its arguments,
         // translated on each player's machine [C11; screens-text-1].
-        let mut b = FnBuilder::new(WORLD_TELL, vec![ValTy::I32, ValTy::I32, ValTy::I32], vec![]);
-        let (buf, n, style) = (b.param(0), b.param(1), b.param(2));
+        let mut b = FnBuilder::new(to.glue(), params, vec![]);
+        let (buf, n, style, given, secs) = (
+            b.param(k),
+            b.param(k + 1),
+            b.param(k + 2),
+            b.param(k + 3),
+            b.param(k + 4),
+        );
         let (has, kp, kl) = (
             b.set(ValTy::I32, Expr::Op(i32c(0))),
             b.set(ValTy::I32, Expr::Op(i32c(0))),
@@ -2228,13 +2281,38 @@ impl Glue<'_> {
                 });
             }
         }
-        // The world the code's entity is in [O8; reach].
-        let (hi, lo) = self.run_space(m, &mut b);
+        // `for:` in whole milliseconds, at least 0 and at most what a `u32` holds.
+        let ms = b.set(
+            ValTy::F64,
+            Expr::Bin(
+                BinOp::Mul,
+                ValTy::F64,
+                l(secs),
+                Operand::F64(1000f64.to_bits()),
+            ),
+        );
+        let ms = b.un(UnOp::F64ToI64, ValTy::F64, l(ms));
+        let low = b.bin64(BinOp::LtS, l(ms), i64c(0));
+        b.if_(l(low), |b| b.assign(ms, Expr::Op(i64c(0))));
+        let high = b.bin64(BinOp::GtS, l(ms), i64c(i64::from(u32::MAX)));
+        b.if_(l(high), |b| {
+            b.assign(ms, Expr::Op(i64c(i64::from(u32::MAX))))
+        });
+        let ms = b.un(UnOp::Wrap, ValTy::I64, l(ms));
+        let recipient = match to {
+            TellTo::Player => vec![i32c(case as i32), l(b.param(1)), l(b.param(2))],
+            TellTo::World => {
+                // The world the code's entity is in [O8; reach].
+                let (hi, lo) = self.run_space(m, &mut b);
+                vec![i32c(case as i32), l(hi), l(lo)]
+            }
+            TellTo::Team => vec![i32c(case as i32), l(b.param(0))],
+        };
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
-        let mut args = fill(vec![i32c(space_case as i32), l(hi), l(lo)], &to_flat);
+        let mut args = fill(recipient, &to_flat);
         args.extend([l(buf), l(n)]);
         args.extend(fill(vec![l(has), l(kp), l(kl)], &style_flat));
-        args.extend(fill(vec![], &lifetime_flat));
+        args.extend(fill(vec![l(given), l(ms)], &lifetime_flat));
         args.push(l(rp));
         self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {

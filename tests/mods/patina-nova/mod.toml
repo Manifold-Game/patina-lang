@@ -23,7 +23,7 @@ data_format = 1
 [deps]
 base-standins = "^0.1"
 # The base library's: the nova's recharge and the trait it casts on (base-logic; ladder-on-base).
-base-logic = "^0.4"
+base-logic = "^0.5"
 
 # Patina modules keep nothing in their own memory between calls.
 [runtime]

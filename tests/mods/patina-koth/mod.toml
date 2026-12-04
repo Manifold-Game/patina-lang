@@ -20,7 +20,7 @@ data_format = 1
 # The round's Scoreboard and Sides, and its hill's Zone.
 [deps]
 base-teams = "^0.1"
-base-logic = "^0.4"
+base-logic = "^0.5"
 
 [assets]
 dir = "assets"

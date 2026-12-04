@@ -435,6 +435,12 @@ function's parameter can't name a trait in its `with` (P0210).
   `.one_per_player`, `.too_many_teams`); `team.leave(player)` and `team.disband()` do
   nothing to a team that is gone. Each change is drafted: the run reads it back at once,
   and a failed run undoes it.
+- `player.tell(message)`, `team.tell(message)` and `world.tell(message)` show a message
+  to the player, to the team's members or to everyone in the world. `as:` is its
+  `Style` (`.chat`, the default, `.title`, `.subtitle` or `.hint`) and `for:` how long a
+  title, subtitle or hint stays up (`for: 3s`). Messages are sent when the run succeeds;
+  a failed run sends none. The base library's `Zone.tell` tells the players in a zone
+  the same way.
 
 ```patina
 component Counter {
