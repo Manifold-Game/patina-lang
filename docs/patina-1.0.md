@@ -104,7 +104,19 @@ It built parts of B6 (an `Area`/`BlockPos` in a var, `==`, `contains`/`cells`/`b
 `BlockPos(x:, y:, z:)`, which awaits the owner's TIER-2 A1), C5 (the `sync(owner)` warning,
 P0626), P5 (`Hit.normal`, `Hit.block`, `shape: .sphere(r)`) and O8 (`realm.Comp`). Still
 with a part not built: A5 A8 B3 B5 B6 C5 C11 E3 E5 E7 H7 O4 O6 O8 P5 X4; what each lacks,
-and whether it is the engine's, the Studio's or the owner's, is in the audits. The `dec:`
+and whether it is the engine's, the Studio's or the owner's, is in the audits.
+**2026-12-04** (`lang/compiler-fixes`): what of B6, C5 and X4 the compiler could build
+without a decision is built or ticked here with its commits. B6 keeps only a zone's,
+selection's or stroke's `area` (where it comes from is the owner's); X4 only (b), lists,
+maps, things and trait values in events and trait calls (it widens dec:2381, P0210: the
+owner's); C5 the engine's E2 and E3 and rename into brain files' `Script(…)` (T03).
+The same branch fixed what the overnight run found and left: `patina publish` without
+its ledger refuses a component of drafts past 1 (`carries_release`, Q9); a unique value
+made and only read (`Loot.roll(@t).count`) is P0706 where it is made, not only the
+engine's backstop; `docs/grammar.md` no longer lists `deprecated`, `unique`, `item`,
+`if mod` and `pub var` as unparsed; and `camera.move_to`'s `yaw` and `pitch` may be left
+out, keeping the camera's own (Circuit's gap). Commits: grammar `9c5cb9f5`, publish
+`d4fc48e8`, P0706 `69c60e15`, camera `da713cb3`, rename `3eae6f4c`. The `dec:`
 line numbers in this file are from before decisions.md grew; the audits cite current ones.
 
 **Values and types**
@@ -302,7 +314,16 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   blocks-1 `0c9319b` (batch F): `world.can_edit` and `world.break_block`. world-fill
   `9174185` (batch K): `wait world.fill(area, with: @kind)` over an `Area`, giving the
   count and failing `FillError` (the owner's decisions of 2026-11-20), on bulk-12's E1.
-  Not built: an `Area` kept in a var, and functions over one.
+  The rest, built 2026-12-01 (night-areas) and checked against the code 2026-12-04
+  (compiler-fixes): an `Area?` and a `BlockPos?` kept in a var, saved and synced
+  (`614c9c61`); `==` on two areas, by their cells, and on two places (`47e280f8`);
+  `contains`, `cells` and `bounds` (`d71f9018`); any code, an entity's included, making a
+  `BlockPos` from its numbers, `BlockPos(x:, y:, z:)` (`4ad1052e`; the spelling TIER-2 A1
+  proposed, confirmed when the owner approved A1 to A7 on 2026-12-02). TIER-2 A1
+  (`08935e2c`: `world.count`/`world.find` in an area, `place.block`, `cell.centre`) and
+  A6 (`4945faea`: sphere and column areas, undoable fills) widen it. e2e `areas`,
+  `area_reads`, `area_edits`. Not built: a zone's, selection's or stroke's `area` (where
+  it comes from is the owner's), and an area sent in an event or another mod's call (X4 (b)).
 - [x] `Loot.roll` and `world.drop` (B7, dec:972-979). blocks-1 `0c9319b` (batch F):
   `world.drop`. blocks-1b `f67719b` (batch J): `Loot.roll(@table)` as a `for` loop's list.
 - [x] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
@@ -374,6 +395,14 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   call paused on another mod's answer when it is woken); crate tests in `crossmod.rs`,
   e2e `crossmod`'s new tests (`a_call_between_mods_that_waits_is_started_cancelled_and_raced`).
   The rest verified in batch U (patina-lang `619fe8c` on bulk-20 `4456b2f4eb`, PR #593).
+  night-x4 (2026-12-01), its e2e run 2026-12-04 (compiler-fixes): a list or a map in an
+  optional or an enum case across a `pub fn` call (`94b970f4`); text inside a struct, an
+  optional, an enum case, a list or a map, and in a `pub` trait's signature, where P0443
+  refused it (`1cf90e81`); a dependency's `extend` of a struct, a place or a number called
+  from another mod, where P0215 refused it (`4d7b2d4e`); crate tests `x4_compound.rs`, e2e
+  `crossmod` (`e047c4df`). Not built: X4 (b), a list, a map, a thing or a trait value in
+  an event's values or a trait's call, which widens the decided limit dec:2381 (P0210)
+  and waits on the owner.
 - [x] Each release's interface graded against the last (breaking, compatible, internal),
   a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,
   dec:1417-1423).
@@ -1008,8 +1037,19 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   tools/criterion-5: a `{…}` of text where a value stands is an `Interp` node of a `Text`
   node, its code parsed in place; the checker types it from the tree, and the language
   server hovers, goes to definition and completes inside text (`lsp_protocol`'s
-  `the_code_in_text_…`). The server has no rename yet, anywhere: inside text it will
-  need nothing more than the tree now holds.
+  `the_code_in_text_…`). Rename, inside text too, is the item below.
+- [x] Rename in the language server: a component, or a component's var, renamed in the
+  scripts and in the screens that bind it (C5, dec:527: "renaming a var updates the
+  screens"). compiler-fixes (2026-12-04, `3eae6f4c`): `textDocument/prepareRename` and
+  `rename` (`patina_lsp::rename`). Every name of the mod's own files that goes to the declaration
+  follows, a `{…}` in text included, and nothing of the same name that goes elsewhere (a
+  local, another component's var, an `upgrade`'s `old.<var>`); a screen's bound paths
+  follow, the component's key (`e/game:counter.clicks`, `all(game:score, by: points)`, a
+  block's `game:jar--public`) and the var; a renamed var gets `was <old>` so saved values
+  load into it (dec:3188). A renamed component says its saved values don't follow (the
+  engine's D10), and a `pub` one that other mods break. Anything else is refused with why.
+  `crates/patina/tests/lsp_rename.rs`. Not built: brain files' `Script(…)` names (T03),
+  and renaming functions, settings, events, locals and types other than components.
 - [x] The formatter: `patina fmt [--check]` and `patina_syntax::format::format`,
   `tools/fmt` `02973f7` (3.3 ms per 1,000 lines, idempotent over 155 files), with
   lang-core-1's syntax, in batch A. Rules R1 and R2 as the owner decided them
@@ -1019,13 +1059,13 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   `step`, `resume` and `break on` (engine `manifold-engine/src/script_hold.rs`), and
   brushes through Enki (rung 16, batch C). Not built: the studio itself (the owner's
   Manifold Studio session; FL K06), the inspector's list control (K01) and placed-thing
-  picker (K02), renames that follow into screens and brain files (T03), costs per handler,
+  picker (K02), renames that follow into brain files (T03), costs per handler,
   hook, timer and stroke (dec:1788-1789), and the problems view's filter (K05).
   Left to the Studio (tools/criterion-5). What it would need of the compiler: the
   language server as its connection (a browser studio implements `patina_lsp::Mods`
-  over its own files, a native one runs `patina lsp`); rename, which the server has
-  none of yet, over the typed bodies (the tree now holds code in text, C33) and then
-  into screens' bound paths and brain files' `Script(…)` names (T03); costs read back
+  over its own files, a native one runs `patina lsp`); rename into brain files'
+  `Script(…)` names (T03; the typed bodies and screens' bound paths are built,
+  compiler-fixes); costs read back
   to their source through the debug section's labels, once the engine measures wall
   time; and the settings' parts the build already declares (`<mod>:<component>--settings`)
   for the inspector's list control and picker (K01, K02). The problems view's filter

@@ -748,8 +748,15 @@ each call below decided within the rules, owner to confirm, with its alternative
   code with words of ours, as an engine refusal is reported. The alternative: two
   enums, one of the modes code can ask for.
 - **`camera.move_to(place, yaw:, pitch:, fov: angle? = none, over: time = 0s)`**:
-  `yaw` and `pitch` are required, since the camera's own can't be worked out exactly
-  from `camera.forward` without trigonometry the language lacks. Angles pass through
+  `yaw` and `pitch` were required, since the camera's own can't be worked out exactly
+  from `camera.forward` without trigonometry the language lacks. **Now `yaw: angle? =
+  none, pitch: angle? = none`**, the alternative named here: one left out keeps the
+  camera's own, which the compiled client code works out from the frame's forward with
+  an `atan2` of its own (to the last bits of an `f64`; client code only, nothing in the
+  tick). The language still has no `atan2`: this is the glue's. Chosen over a
+  `look_at:` form, which the decided syntax doesn't name and which can be written with
+  angles; looking straight up or down the yaw kept is 0. Circuit's gap ("`move_to` needs
+  both") [decided under the owner's delegation, 2026-12-04]. Angles pass through
   as the engine's (yaw 0 looks north, -z, positive turns left; pitch positive up); `fov`
   is held to 10..150 degrees and `over` to 10 s. The alternatives: a compass yaw
   (clockwise from north); optional angles once the language has `atan2`.
@@ -1753,6 +1760,13 @@ owner, 2026-11-20, accepting the provisional call, with its alternative]:
   wait on the owner's review. The roll's site is
   the call's place in the code (`Component@offset`), so a replay rolls the same. The
   alternatives: a list value; what a loop leaves burned; a site written by the script.
+- **A unique value made and only read vanishes where it is made** (P0706): a roll or a
+  stack read through a property (`Loot.roll(@t).count`, `.first`), inside text, or
+  handed to a struct's function, which reads what it is given. Until 2026-12-04 only the
+  engine's backstop caught it, failing the run `unbalanced` at its end. The error names
+  what is read and points at the call that made it; nothing is offered as a fix (a `let`
+  alone doesn't hand the stacks on). The alternative: a warning, with the backstop
+  still failing the run [decided under the owner's delegation, 2026-12-04].
 - **`needs` on a block** keeps the component on the block's cell, as the engine's block
   component its part's key names (`game:jar--public`): the record is read when the
   block's run starts and written when it ends, if it changed, as the mod. `on broken`
@@ -1803,7 +1817,7 @@ the provisional call, with its alternative]:
   (the smallest box that holds it, its smaller corner first), worked out by the
   compiled code. Any code makes a `BlockPos` from its numbers, `BlockPos(x: 4, y: 64,
   z: -2)`, labelled as a struct's fields are (the spelling Circuit's tier 2 proposal A1
-  suggested, still the owner's to confirm). Not built: sending one (an event's or
+  suggested, confirmed when the owner approved TIER-2 part A, A1 to A7, on 2026-12-02). Not built: sending one (an event's or
   another mod's call); a zone's, selection's or stroke's `area`.
 
 Decided by the owner, 2026-11-20 (blocks-1's engine asks E3 and E6), where the language
@@ -3177,6 +3191,18 @@ except where marked]:
   this component's vars and can't reach the world. Nothing is ever required: a var that
   can't be converted and has no upgrade falls back to its starting value, with a warning
   before publishing [O5].
+- **The language server's rename** (C5's "renaming a var updates the screens"; built
+  2026-12-04, compiler-fixes) renames a component or a component's var, from a script or
+  a screen's binding. A var always gets `was <old>` at the head of its list, released or
+  not (a rename back takes its name out of the list, and an empty list goes), since the
+  server can't know which builds a game saved. A component gets no `was`: the language
+  has none for a component, and its saved values don't follow (the engine's D10); the
+  rename says so in the editor and still renames, as a `pub` one says other mods break.
+  An `upgrade`'s `old.<var>` keeps the released name. Screens follow by the component's
+  key in bound paths and a block's subject, never in other strings (a text key can look
+  like one). The alternatives: refuse a component's rename while it has vars; add `was`
+  only to a var a release recorded (the ledger) [decided under the owner's delegation,
+  2026-12-04].
 - Changing who sees a var (`var` to `sync var`, or `sync` to `sync(owner)`) resets it to
   its starting value, because each audience is saved separately, unless an `upgrade`
   sets it from the copy the other audience saved; the studio warns on the edit and the

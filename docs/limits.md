@@ -1107,6 +1107,13 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   id), the world's carrier for a screen the mod knows is about the world, else the
   player's body (a screen about them, the realm or the experience: those two are
   heard there too, PROVISIONAL). A handler runs whichever mod opened the screen.
+- **Rename** (the language server's): a component, or a component's var, from a script
+  or from a screen's binding. It follows into the mod's own scripts and its screens'
+  bound paths (and a block's `subject: Block(with: …)`), and adds `was <old>` to a
+  renamed var. It doesn't follow into brain files' `Script(…)`, other mods, or a path
+  written with escapes in its string; a renamed component's saved values start again
+  (the engine keeps them by its name). Functions, settings, events, locals and other
+  types can't be renamed yet: the editor is told so.
 
 ## Client code (rung 14)
 
@@ -1299,9 +1306,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   from the mod whose exclusive input context holds the input, or from any mod when none
   does. `set_mode` asks for `.first_person` (giving the camera back), `.spectator` or
   `.top_down`; a third-person mode is the player's to pick and is refused by the
-  compiled code before the engine is asked. `move_to`'s `yaw` and `pitch` are required:
-  the camera's own can't be worked out exactly from `camera.forward` without the
-  trigonometry the language doesn't have. Yaw 0deg looks north (-z), positive turns
+  compiled code before the engine is asked. `move_to`'s `yaw` and `pitch` may each be
+  left out, and the camera keeps its own: the compiled code works it out from the
+  frame's `camera.forward` (an `atan2` of its own, to the last bits of the engine's
+  `f32`), and ends the handler as a read of `camera` does when there is no camera.
+  Looking straight up or down, the yaw it keeps is 0deg. Yaw 0deg looks north (-z), positive turns
   left (90deg is west); pitch positive looks up. They are passed as the engine's `f32`
   radians, unheld (the engine clamps the pitch). `fov` is held to 10deg..150deg (none
   keeps the player's), `over` to 0..10 s (0, the default, jumps), and the fly speed to
