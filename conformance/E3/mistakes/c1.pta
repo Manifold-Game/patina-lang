@@ -13,7 +13,11 @@ brush Strata {
 brush AboveSixty {
     let floor = 60
 
-    fn mask(at: BlockPos, now: Block) -> bool {   // a mask script
+    fn cell(at: BlockPos, now: Block) -> Block? {
+        return @base:sandstone
+    }
+
+    fn mask(at: BlockPos, now: Block) -> bool {   // the same rules as `cell`
         return at.y > floor && now == @base:stone
     }
 }

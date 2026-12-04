@@ -345,12 +345,34 @@ fn a_cell_brushs_own_mask_follows_cells_rules() {
         "`mask` only works things out: return whether the brush paints here instead."
     );
     assert_eq!(e.fix, "");
-    // A mask alone paints nothing.
+}
+
+/// A brush of only a mask is refused with P0953, at the mask: a mask narrows where a
+/// `cell` brush paints, and Enki's own masks stay Lua for now [E3; decisions, "Brush
+/// code"]. Not "paints nothing" (P0943), which a brush of neither says.
+#[test]
+fn a_brush_of_only_a_mask_is_refused_at_its_mask() {
     let Some(o) = alone(
         "brush Bare {
     fn mask(at: BlockPos, now: Block) -> bool {
         return true
     }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(codes(&o), ["P0953"]);
+    let e = o.only();
+    assert_eq!((e.line, e.token.as_str()), (2, "mask"));
+    assert_eq!(
+        e.message,
+        "`Bare` has only a `mask`: a mask narrows where a `cell` brush paints, and Enki's own masks aren't written in Patina yet"
+    );
+    // A brush of neither still paints nothing.
+    let Some(o) = alone(
+        "brush Empty {
+    let floor = 60
 }
 ",
     ) else {

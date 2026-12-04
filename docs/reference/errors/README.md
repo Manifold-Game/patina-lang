@@ -378,7 +378,7 @@ under.
 | [P0950](p09.md#p0950-a-gizmo-changes-something) | error | A gizmo changes something | `patina-sema/editor.rs` |
 | [P0951](p09.md#p0951-editor-code-waits-starts-a-task-or-emits) | error | Editor code waits, starts a task or emits | `patina-sema/editor.rs` |
 | [P0952](p09.md#p0952-sets-doesnt-name-a-setting) | error | `sets:` doesn't name a setting | `patina-sema/check.rs` |
-| [P0953](p09.md#p0953-an-on-stroke-brush-has-a-fn-mask) | error | An `on stroke` brush has a `fn mask` | `patina-sema/editor.rs` |
+| [P0953](p09.md#p0953-a-brushs-fn-mask-has-no-cell-to-narrow) | error | A brush's `fn mask` has no `cell` to narrow | `patina-sema/editor.rs` |
 | [P0954](p09.md#p0954-a-brushs-cell-reads-the-world-around-it) | error | A brush's `cell` reads the world around it | `patina-sema/editor.rs` |
 | [P0955](p09.md#p0955-randomfrom-isnt-given-a-list-by-its-name) | error | `random(from:)` isn't given a list by its name | `patina-sema/check.rs` |
 | [P0958](p09.md#p0958-editor-code-calls-what-its-sandbox-doesnt-have) | error | Editor code calls what its sandbox doesn't have | `patina-sema/editor.rs` |

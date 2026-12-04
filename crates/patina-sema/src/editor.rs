@@ -20,7 +20,8 @@
 //! - a brush hears `on stroke`, or has `fn cell`, not both and not neither: P0943;
 //!   `cell`'s parameters and result are `(at: BlockPos, now: Block) -> Block?`, and a
 //!   `mask`'s `(at: BlockPos, now: Block) -> bool`: P0944; a `cell` brush's own `fn mask`
-//!   narrows where it paints, and an `on stroke` brush has none: P0953 [E3; brush-mask];
+//!   narrows where it paints, and an `on stroke` brush has none, nor is a brush only a
+//!   mask: P0953 [E3; brush-mask];
 //! - editor code's members (`edit`, `BrushArea`, `handle`, a part's `position`, a
 //!   label) outside editor code, and a gizmo's in a brush or a brush's in a gizmo:
 //!   P0949;
@@ -205,6 +206,22 @@ pub fn check_brushes(
                 .help("decide in `on stroke` where it writes (`area.contains`, `world.block_at`), or answer each position with `fn cell`"),
             ));
         }
+        // A brush of only a mask: a mask narrows a `cell` brush, and Enki's own masks
+        // aren't written in Patina yet (they stay Lua) [E3; decisions, brush code].
+        if let (Some(mask), None, None) = (mask, stroke, cell) {
+            out.push((
+                b.file.clone(),
+                Diagnostic::error(
+                    "P0953",
+                    mask.name_range,
+                    format!(
+                        "`{}` has only a `mask`: a mask narrows where a `cell` brush paints, and Enki's own masks aren't written in Patina yet",
+                        b.name
+                    ),
+                )
+                .help("give the brush `fn cell(at: BlockPos, now: Block) -> Block?`, which the mask narrows; a mask of its own stays an Enki Lua mask for now"),
+            ));
+        }
         match (stroke, cell) {
             (Some(s), Some(c)) => out.push((
                 b.file.clone(),
@@ -219,7 +236,7 @@ pub fn check_brushes(
                 .label(s.event_range, "the stroke's handler")
                 .help("`fn cell` paints every position under the brush; `on stroke` works out the whole stroke"),
             )),
-            (None, None) => out.push((
+            (None, None) if mask.is_none() => out.push((
                 b.file.clone(),
                 Diagnostic::error(
                     "P0943",

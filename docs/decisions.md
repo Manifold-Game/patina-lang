@@ -243,7 +243,7 @@ not listed here is still open.
   float never quietly becomes an int: the checker offers `div`, `round`, `floor` or `ceil`,
   and `x /= 2` on an int is the same error. Units carry through (`8min / 2` is `4min`,
   `10m / 2s` is `5 m/s`, `30s / 10s` is `3.0`). There is no percent unit: fractions are
-  plain decimals (`let fee = 0.05`) [B8]. <!-- proof: test crates/patina-db/tests/review_sema_numbers.rs::s9_slash_divides_exactly; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_float_from_slash_does_not_become_an_int; test crates/patina-sema/tests/check.rs::exact_division_is_not_whole_number_division; test crates/patina-ir/tests/opt.rs::a_power_of_two_is_a_shift_and_a_mask; error P0304 -->
+  plain decimals (`let fee = 0.05`) [B8]. <!-- proof: test crates/patina-db/tests/float_to_int.rs::a_float_given_to_an_int_is_offered_a_whole_number; ladder conformance/D17; test crates/patina-db/tests/review_sema_numbers.rs::s9_slash_divides_exactly; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_float_from_slash_does_not_become_an_int; test crates/patina-sema/tests/check.rs::exact_division_is_not_whole_number_division; test crates/patina-ir/tests/opt.rs::a_power_of_two_is_a_shift_and_a_mask; error P0304 -->
 - Numbers follow B8 as written. An int used where a float is wanted in arithmetic becomes
   that float. A quantity over or times a plain number keeps its unit (`8min / 2`,
   `t *= 2`, `t *= 2.0`); `x /= 2.0` on a float is fine; `t *= 2s` is an error. A bare
@@ -3382,7 +3382,8 @@ except where marked]:
 - **Brush code.** `random(from: list)` gives `T` and fails the run on an empty list; a
   failed stroke is refused with its line. List indexing was built in brush code first, and
   is built everywhere since. `fn mask` is built in a cell brush; Enki's own masks are not
-  built in Patina yet and stay Lua for now (a brush of only a mask is refused). <!-- proof: test crates/patina-db/tests/brushes_stroke.rs::a_stroke_that_fails_says_its_line; test crates/patina-db/tests/brushes_check.rs::a_brushs_lists_are_read_by_index_and_drawn_from; test crates/patina-db/tests/brushes_build.rs::a_brushs_own_mask_narrows_where_it_paints; test e2e/manifold/tests/crossmod.rs::a_trait_call_and_its_event_carry_lists_maps_and_things; not-built a mask of its own for Enki's masks, which stay Lua -->
+  built in Patina yet and stay Lua for now (a brush of only a mask is refused, P0953, at
+  its mask). <!-- proof: test crates/patina-db/tests/brushes_check.rs::a_brush_of_only_a_mask_is_refused_at_its_mask; ladder conformance/E3; error P0953; test crates/patina-db/tests/brushes_stroke.rs::a_stroke_that_fails_says_its_line; test crates/patina-db/tests/brushes_check.rs::a_brushs_lists_are_read_by_index_and_drawn_from; test crates/patina-db/tests/brushes_build.rs::a_brushs_own_mask_narrows_where_it_paints; test e2e/manifold/tests/crossmod.rs::a_trait_call_and_its_event_carry_lists_maps_and_things; not-built a mask of its own for Enki's masks, which stay Lua -->
 - **Gizmos were left out** (P0956) until rung 18, below. `hinge_gizmo.pta` stays as
   written, its five labelled arguments on one line: R1 keeps the author's form within the
   width (the owner, 2026-11-21), so the formatter's corpus test lists no example. <!-- proof: test crates/patina-db/tests/gizmos_check.rs::the_ladders_gizmo_builds; ladder examples/scripts/10-scatter-brush/hinge_gizmo.pta; test crates/patina-syntax/tests/format_rules.rs::a_gizmos_handle_and_directions_format -->
