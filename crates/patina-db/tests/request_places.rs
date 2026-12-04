@@ -14,6 +14,9 @@ use patina_interp::scripted::Scripted;
 use patina_interp::{Trap, Val};
 use review_backend_support::*;
 
+/// The first four arguments of each `client-ids#resolve-id` call the test saw.
+type Asked = Rc<RefCell<Vec<(i64, i64, i64, i32)>>>;
+
 const AIMER: &str = "component Aimer {
     var height = 0m
     var row = 0
@@ -92,7 +95,7 @@ fn a_request_carries_a_place_and_a_thing_found_again() {
         .insert((4, part("aimer")), default_of(&decls, "aimer"));
     players_mocks(&mut h, &backend, Vec::new);
     // The sender's client knows entity 77 (lasting id 7700) by 41; nothing else.
-    let asked: Rc<RefCell<Vec<(i64, i64, i64, i32)>>> = Rc::default();
+    let asked: Asked = Rc::default();
     let seen = Rc::clone(&asked);
     h.on("manifold:entity/client-ids#resolve-id", move |cx, args| {
         seen.borrow_mut()
