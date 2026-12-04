@@ -170,7 +170,7 @@ under.
 | [P0481](p04.md#p0481-a-brain-file-names-something-two-components-have) | error | A brain file names something two components have | `patina-sema/brains.rs` |
 | [P0482](p04.md#p0482-a-brain-file-names-something-of-the-wrong-shape-for-its-place) | error | A brain file names something of the wrong shape for its place | `patina-sema/brains.rs` |
 | [P0483](p04.md#p0483-a-brain-file-names-a-mod-this-one-doesnt-depend-on) | error | A brain file names a mod this one doesn't depend on | `patina-sema/brains.rs` |
-| [P0484](p04.md#p0484-a-brain-file-names-a-world-components-hook-or-hears-a-scripts-event) | error | A brain file names a world component's hook, or hears a script's event | `patina-sema/brains.rs` |
+| [P0484](p04.md#p0484-a-brain-file-names-a-world-components-task-or-setting-or-hears-a-scripts-event) | error | A brain file names a world component's task or setting, or hears a script's event | `patina-sema/brains.rs` |
 | [P0485](p04.md#p0485-a-score-returns-a-quantity) | error | A score returns a quantity | `patina-sema/brains.rs` |
 | [P0486](p04.md#p0486-a-hook-takes-values-the-brain-doesnt-give) | error | A hook takes values the brain doesn't give | `patina-sema/brains.rs` |
 | [P0487](p04.md#p0487-a-script-uses-a-memory-its-creatures-brain-doesnt-list) | error | A script uses a memory its creature's brain doesn't list | `patina-sema/check.rs` |

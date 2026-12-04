@@ -322,17 +322,96 @@ fn another_mods_function_needs_the_dependency() {
     );
 }
 
+/// A world component beside the bird, whose functions a brain names with `world.`.
+const SEASONS: &str = "component Seasons {
+    sync var day = 0
+    let grazing = 0.5
+    fn mild() -> float {
+        if day < 180 { return 1.0 }
+        return 0.25
+    }
+    fn ripe(drop: Entity) -> float { return 0.5 }
+    fn now() -> Outcome { return .done }
+    fn busy() -> float {
+        day += 1
+        return 1.0
+    }
+}
+";
+
+/// The bird and the world's seasons, beside a brain whose places name `names`.
+fn bird_and_seasons(names: [&str; 4]) -> Vec<Diagnostic> {
+    let src = format!(
+        "component Bird {{
+    needs brain: Brain
+{FITTING}
+}}
+"
+    );
+    let brain = bird_brain(names[0], names[1], names[2], names[3]);
+    diagnostics(
+        &[("bird.pta", &src), ("seasons.pta", SEASONS)],
+        &[
+            ("bird.brain.ron", &brain),
+            ("bird.memories.ron", BIRD_MEMORIES),
+        ],
+    )
+}
+
 #[test]
-fn a_world_hook_is_left_out_with_words_and_an_event_is_heard() {
-    let (_, _, d) = bird(FITTING, ["score", "world.Seasons.idle", "home", "go"]);
+fn a_world_components_function_is_a_hook() {
+    // A score with nothing to score, and one given the drop its activity is about:
+    // each a world component's function, computing only [H2].
+    let d = bird_and_seasons(["world.Seasons.ripe", "world.Seasons.mild", "home", "go"]);
+    assert!(coded(&d).is_empty(), "{:#?}", coded(&d));
+}
+
+#[test]
+fn a_world_hook_is_checked_both_ways() {
+    let d = bird_and_seasons(["score", "world.Seasons.mlid", "home", "go"]);
+    assert_eq!(
+        coded(&d),
+        [("P0480", "`Seasons` has no function `mlid`".to_string())]
+    );
+    let d = bird_and_seasons(["score", "world.Season.mild", "home", "go"]);
+    assert_eq!(
+        coded(&d),
+        [("P0480", "this mod has no component `Season`".to_string())]
+    );
+    let first = d.iter().find(|d| d.is_error()).unwrap();
+    assert_eq!(first.fixes[0].edits[0].insert, "world.Seasons.mild");
+    // Its shape, as any hook's: a score is a number.
+    let d = bird_and_seasons(["score", "world.Seasons.now", "home", "go"]);
+    assert_eq!(coded(&d)[0].0, "P0482", "{:?}", coded(&d));
+    // A score changes nothing, the world's included [H3].
+    let d = bird_and_seasons(["score", "world.Seasons.busy", "home", "go"]);
+    assert_eq!(coded(&d)[0].0, "P0491", "{:?}", coded(&d));
+}
+
+#[test]
+fn a_world_task_and_a_world_setting_are_not_built() {
+    let d = bird_and_seasons(["score", "idle", "home", "world.Seasons.now"]);
     assert_eq!(
         coded(&d),
         [(
             "P0484",
-            "a world component's hook (`world.Seasons.idle`) isn't built in this compiler yet"
+            "a world component's task (`world.Seasons.now`) isn't built in this compiler yet"
                 .to_string()
         )]
     );
+    let d = bird_and_seasons(["score", "idle", "world.Seasons.grazing", "go"]);
+    assert_eq!(
+        coded(&d),
+        [(
+            "P0484",
+            "a world component's setting or `var` (`world.Seasons.grazing`) isn't built as a hook in this compiler yet"
+                .to_string()
+        )]
+    );
+}
+
+#[test]
+fn an_event_is_heard() {
     let src =
         format!("component Bird {{\n    needs brain: Brain\n{FITTING}\n    event called()\n}}\n");
     let brain = bird_brain("score", "idle", "home", "go").replace(

@@ -509,6 +509,76 @@ fn an_agent_without_the_component_is_told_in_words() {
     );
 }
 
+// ---- A world component's function [H2] -----------------------------------------------
+
+const SEASONS: &str = "component Seasons {
+    sync var day = 0
+    fn grazing_factor() -> float {
+        if day < 180 { return 1.0 }
+        return 0.25
+    }
+}
+";
+
+/// A brain file names a world component's function with `world.`: the hook is
+/// declared by that name on no component, so any creature links it, and its
+/// function calls the world component's on the world's carrier, as
+/// `world.Seasons.grazing_factor()` in a score does [H2].
+#[test]
+fn a_world_components_function_is_a_hook_on_no_component() {
+    let Some(backend) = backend() else { return };
+    let brain = BRAIN.replace(
+        "Script(\"tired\")",
+        "Script(\"world.Seasons.grazing_factor\")",
+    );
+    let mut a: Assets = assets();
+    for (file, text) in [
+        ("bird.brain.ron", brain.as_str()),
+        ("bird.memories.ron", MEMORIES),
+    ] {
+        a.add_brain_data(patina_manifold::brain_defs::read(
+            file,
+            text,
+            &backend.slots,
+        ));
+    }
+    patina_manifold::brain_defs::add_engine_kinds(&mut a);
+    let linked = linked(build_with(
+        &backend,
+        &[("bird.pta", BIRD), ("seasons.pta", SEASONS)],
+        a,
+    ));
+    let decls = declared(&backend, &linked);
+    let row = items(at(&decls, "script.brain_hooks"))
+        .iter()
+        .find(|r| text(at(r, "name")) == "world.Seasons.grazing_factor")
+        .expect("the world hook is declared by the name the brain file writes");
+    assert!(matches!(at(row, "shape"), Value::Variant(n, _) if n == "Score"));
+    assert_eq!(
+        uint(at(row, "function")),
+        type_id(&format!("{MOD}::world.Seasons.grazing_factor#hook"))
+    );
+    if row.field("component").is_some() {
+        assert_eq!(uint(at(row, "component")), 0, "linked on any creature");
+    }
+    // The function made for it calls the world component's on another entity.
+    let made = linked
+        .pir
+        .function("world.Seasons.grazing_factor")
+        .expect("the function made for the hook");
+    let body = format!("{:?}", made.body);
+    assert!(
+        body.contains(&patina_ir::remote_entry("Seasons.grazing_factor")),
+        "{body}"
+    );
+    // The entry asks nothing of the creature's components.
+    let entry = linked
+        .pir
+        .function("patina.hook.world.Seasons.grazing_factor#hook")
+        .expect("the hook's entry");
+    assert!(!format!("{:?}", entry.body).contains("has no `Seasons`"));
+}
+
 // ---- The magpie --------------------------------------------------------------------
 
 const FOLDER: &str = "examples/scripts/07-creature-hook";

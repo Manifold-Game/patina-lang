@@ -821,6 +821,13 @@ the brain file with `Script("name")`:
 | a condition | a function that computes only | `-> bool` |
 | an impulse | an `event` | |
 
+A name is a function, setting or var of one of the creature's components (`shininess`,
+or `Magpie.shininess` when two have it), another mod's `pub` function
+(`Script("base-logic:flee_score")`), or a world component's function, written with
+`world.` (`Script("world.Seasons.grazing_factor")`): a score, a condition or a target that
+the hook calls on the world's carrier, as `world.Seasons.grazing_factor()` in a score
+would. A world component's task, setting or var isn't built yet (P0484).
+
 Code that **computes only** may read anything (settings, vars, the target, memories,
 world queries) and change nothing: no `wait`, var changes, `emit`, edits, items, `tell`,
 `start` or `random`. The compiler follows this through every function called. A step

@@ -1839,7 +1839,7 @@ impl Db {
         diagnostics.append(&mut stale);
         // What the compiler makes for a target a brain names that is a setting or
         // a `var` [H2]: a body of its component, lowered with the others.
-        for (k, (ci, body)) in patina_sema::brains::target_getters(&components)
+        for (k, (ci, body)) in patina_sema::brains::target_getters(&prelude, &components)
             .into_iter()
             .enumerate()
         {
