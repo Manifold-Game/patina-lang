@@ -129,6 +129,13 @@ pub enum ClientMember {
     Gamepad,
     /// `me.notify(text, level:)`: `client-ui.notify-bytes` [TIER-2 A3].
     Notify,
+    /// `crosshair`: the block under the crosshair this frame
+    /// (`manifold:cursor_target_view`), carried as nothing [reach].
+    Crosshair,
+    /// `crosshair.block`: the block hit, what breaking acts on.
+    CrosshairBlock,
+    /// `crosshair.place`: the cell in front of the face hit, where placing puts one.
+    CrosshairPlace,
 }
 
 impl ClientMember {
@@ -175,6 +182,9 @@ impl ClientMember {
             "guest:client.device" => Self::Device,
             "guest:client.gamepad" => Self::Gamepad,
             "guest:client.notify" => Self::Notify,
+            "guest:crosshair" => Self::Crosshair,
+            "guest:crosshair.block" => Self::CrosshairBlock,
+            "guest:crosshair.place" => Self::CrosshairPlace,
             _ => return None,
         })
     }
@@ -419,6 +429,13 @@ pub enum Lowering {
     Input {
         value: bool,
         func: (String, String),
+    },
+    /// `entity.stat(@base:stat/max_health)`: the stat's id (`gameplay.stat-id`, `id`),
+    /// then the entity's final value of it (`Entity.stat`, `gameplay.read-stats`,
+    /// `read`); `none` where the engine gives NaN [reach: bulk-14's E10].
+    Stat {
+        id: (String, String),
+        read: (String, String),
     },
     /// `player.realm`: the carrier of the player's realm, as an entity [O8].
     PlayerRealm,
@@ -906,6 +923,9 @@ pub enum Gameplay {
     /// `entity.apply_effect(effect, for:, by:)`: `EntityOp::ApplyEffect`, or
     /// `ApplyEffectFor` with a time.
     Effect,
+    /// `entity.remove_effect(effect)`: `EntityOp::RemoveEffect`, every instance of
+    /// the effect the entity has, ended now [reach: bulk-14's E9].
+    RemoveEffect,
 }
 
 /// What a gameplay op's glue writes, every number the bundle's [reach-1].
@@ -946,6 +966,12 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
             Gameplay::Effect,
             "apply_effect",
             "ApplyEffect",
+            Some("effect"),
+        ),
+        "Entity.remove_effect" => (
+            Gameplay::RemoveEffect,
+            "remove_effect",
+            "RemoveEffect",
             Some("effect"),
         ),
         other => return Err(format!("`{other}` is no gameplay op")),
@@ -1011,6 +1037,26 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
             want(record, &fields)?;
             fields.push(("ticks", u32_.clone()));
             want("ApplyEffectFor", &fields)?;
+        }        // A struct variant: its fields are the variant's own, not a record's.
+        Gameplay::RemoveEffect => {
+            let v = s.variant("EntityOp", record)?;
+            let want_fields = [("target", target_ty.clone()), ("effect", u32_.clone())];
+            let same = match &v.payload {
+                patina_host::schema::Payload::Struct(fields) => {
+                    fields.len() == want_fields.len()
+                        && fields
+                            .iter()
+                            .zip(&want_fields)
+                            .all(|(h, (n, t))| h.name == *n && h.ty == *t)
+                }
+                _ => false,
+            };
+            if !same {
+                return Err(format!(
+                    "the engine's `EntityOp::RemoveEffect` carries {:?}, not a target and an effect",
+                    v.payload
+                ));
+            }
         }
     }
     let one_tuple = |variant: &str, inner: &str| -> Result<u32, String> {
@@ -1032,7 +1078,10 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
     };
     Ok(GameplayOp {
         what,
-        op: one_tuple(record, record)?,
+        op: match what {
+            Gameplay::RemoveEffect => s.variant("EntityOp", record)?.index,
+            _ => one_tuple(record, record)?,
+        },
         timed: match what {
             Gameplay::Effect => one_tuple("ApplyEffectFor", "ApplyEffectFor")?,
             _ => 0,
@@ -1373,6 +1422,13 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 value: true,
                 func: member_fn("Entity", "input_value")?,
             },
+            Some("Entity.stat") => {
+                let read = member_fn("Entity", "stat")?;
+                Lowering::Stat {
+                    id: (read.0.clone(), "stat-id".to_string()),
+                    read,
+                }
+            }
             Some("guest:player.realm") => Lowering::PlayerRealm,
             Some("guest:entity.players") => Lowering::EntityPlayers,
             // A follower is the entity that has it.
@@ -1485,7 +1541,12 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 }
             }
             // The gameplay pipeline's ops [reach-1].
-            Some(t @ ("Entity.damage" | "Entity.heal" | "Entity.apply_effect")) => {
+            Some(
+                t @ ("Entity.damage"
+                | "Entity.heal"
+                | "Entity.apply_effect"
+                | "Entity.remove_effect"),
+            ) => {
                 Lowering::Gameplay(gameplay_op(bundle, t, &version)?)
             }
             Some("guest:part.turn") => {

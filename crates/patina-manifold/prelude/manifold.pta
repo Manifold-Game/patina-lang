@@ -1495,3 +1495,33 @@ host fn World.protect(area: Area, unless: string, reason: text) = "guest:world.p
 // Stop protecting an area: the protection made for exactly this area. Nothing if
 // there is none.
 host fn World.unprotect(area: Area) = "guest:world.unprotect"
+
+// ---- The engine calls criterion 2 waited on [reach] ------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// End every instance of `effect` the entity has, now, whatever time it had left:
+// `foe.remove_effect(@base:effect/slowness)`. An effect it doesn't have is nothing.
+// Checked at the call and sent when the run succeeds, as `apply_effect` is. Server
+// code [reach: bulk-14's E9].
+host fn Entity.remove_effect(effect: Effect) = "Entity.remove_effect"
+
+// A stat, by key (`manifold:stat`): `@base:stat/max_health`.
+host type Stat: asset(stat)
+// The entity's value of a stat now, after its modifiers and effects (a resource
+// stat's current value): `foe.stat(@base:stat/speed)`. `none` when the entity has no
+// such stat, or is gone. A key the game has no stat of fails the run. Server code:
+// predicted code reads one inside `server { }` [reach: bulk-14's E10].
+host fn Entity.stat(of: Stat) -> float? = "Entity.stat"
+
+// What this machine's player aims at with the crosshair this frame
+// (`manifold:cursor_target_view`): client code's, like `pointer`. It is cast from the
+// player's eye along the view, within the world's reach, as breaking and placing
+// are; not through a free cursor (`pointer.block` is the cursor's).
+host type Crosshair: unit
+host let crosshair: Crosshair = "guest:crosshair"
+// The block the crosshair is on, what breaking acts on: `none` with nothing in reach,
+// an entity nearer along the view, or no camera yet.
+host let Crosshair.block: BlockPos? = "guest:crosshair.block"
+// The cell in front of the face the crosshair is on, where placing puts a block:
+// `none` when `block` is.
+host let Crosshair.place: BlockPos? = "guest:crosshair.place"

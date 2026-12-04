@@ -206,6 +206,13 @@ pub const POINTER_FNS: [&str; 7] = [
     POINTER_BLOCK,
     POINTER_FACE,
 ];
+/// `crosshair`'s members: the block under the crosshair this frame, from
+/// `manifold:cursor_target_view` [reach: the engine's `0d694b25df`]. Each gives
+/// whether there is one, then its place's three values.
+pub const CROSSHAIR_BLOCK: &str = "patina.client.crosshair.block";
+pub const CROSSHAIR_PLACE: &str = "patina.client.crosshair.place";
+/// Every crosshair function, as each member's.
+pub const CROSSHAIR_FNS: [&str; 2] = [CROSSHAIR_BLOCK, CROSSHAIR_PLACE];
 /// Where `PointerView`'s bytes (postcard) hold what the pointer functions read,
 /// which [`Glue::pointer_view`] checks against the engine's description: three
 /// button bytes, the wheel (two `f32`s), the modifiers and the cursor's place (two
@@ -256,6 +263,15 @@ pub fn pointer_fn_name(member: crate::bindings::ClientMember) -> Option<&'static
         C::PointerOnGround => POINTER_ON_GROUND,
         C::PointerBlock => POINTER_BLOCK,
         C::PointerFace => POINTER_FACE,
+        _ => return None,
+    })
+}
+/// The crosshair function a crosshair member calls.
+pub fn crosshair_fn_name(member: crate::bindings::ClientMember) -> Option<&'static str> {
+    use crate::bindings::ClientMember as C;
+    Some(match member {
+        C::CrosshairBlock => CROSSHAIR_BLOCK,
+        C::CrosshairPlace => CROSSHAIR_PLACE,
         _ => return None,
     })
 }
@@ -794,6 +810,128 @@ impl Glue<'_> {
             }
             _ => unreachable!("checked above"),
         }
+        Ok(b.finish())
+    }
+
+    /// `manifold:cursor_target_view`'s type id, after checking `CursorTargetView` is
+    /// an optional hit and a hit starts with the block hit and the cell in front of
+    /// its face (`[i32; 3]` each), which is all this compiler reads [reach]. An
+    /// engine from before the cursor target was published has none.
+    pub(crate) fn cursor_target_view(&self) -> Result<u64, String> {
+        use patina_host::schema::{Prim, Ty as S};
+        let r = self.bundle.description.resources.get("cursor_target").ok_or(
+            "this engine tells client code no crosshair (`resources.cursor_target`): `crosshair` isn't built against it",
+        )?;
+        let shape = &self
+            .bundle
+            .schemas
+            .payloads
+            .get(&r.payload)
+            .ok_or_else(|| format!("the crosshair's payload `{}` has no schema", r.payload))?
+            .shape;
+        let S::Ref(t) = shape else {
+            return Err(format!("the crosshair's payload is {shape:?}, not a record"));
+        };
+        let arr = S::Array(Box::new(S::Prim(Prim::I32)), 3);
+        let fields = self.bundle.schemas.fields(t)?;
+        let S::Option(hit) = fields
+            .first()
+            .filter(|f| f.name == "hit" && fields.len() == 1)
+            .map(|f| &f.ty)
+            .ok_or_else(|| format!("the crosshair `{t}` is not one optional hit"))?
+        else {
+            return Err(format!("the crosshair `{t}`'s hit is not optional"));
+        };
+        let S::Ref(hit) = hit.as_ref() else {
+            return Err(format!("the crosshair's hit is {hit:?}, not a record"));
+        };
+        let have = self.bundle.schemas.fields(hit)?;
+        let want = [("block_pos", arr.clone()), ("adjacent_pos", arr)];
+        if have.len() < want.len()
+            || !have
+                .iter()
+                .zip(&want)
+                .all(|(f, (n, ty))| f.name == *n && f.ty == *ty)
+        {
+            return Err(format!(
+                "the crosshair's hit starts with {:?}, not the block hit and the cell in front of its face, which this compiler reads",
+                have.iter()
+                    .map(|f| format!("{}: {:?}", f.name, f.ty))
+                    .collect::<Vec<_>>()
+            ));
+        }
+        Ok(r.type_id)
+    }
+
+    /// A crosshair function ([`CROSSHAIR_FNS`]): the frame's cursor target read, and
+    /// the block hit (`block`) or the cell in front of the face hit (`place`), each
+    /// three zigzag varints after the option's byte. Nothing in reach, or no target
+    /// yet: `none` [reach].
+    pub(crate) fn crosshair_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        let id = self.cursor_target_view()?;
+        const READ: &str = "[method]resource-bundle-handle.read-resource";
+        let iface = self.iface("manifold:ecs/resource-bundle");
+        let (read, sig) = self.import(m, &iface, READ)?;
+        let opt = self.types.result_of(&iface, READ)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let r = Self::answer_area(m, self.types.size(&opt).max(4));
+        let skip = match name {
+            CROSSHAIR_BLOCK => 0,
+            CROSSHAIR_PLACE => 3,
+            other => return Err(format!("`{other}` is no crosshair function")),
+        };
+        let results = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64];
+        let mut b = FnBuilder::new(name, vec![], results.clone());
+        let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+        let args = vec![l(bundle), i64c(id as i64), r.clone()];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, r.clone(), 0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| b.ret(zeros(&results)));
+        let cur = b.load(MemTy::I32, r.clone(), po);
+        let len = b.load(MemTy::I32, r, po + 4);
+        // The hit's option byte: nothing under the crosshair.
+        let empty = b.un(UnOp::Eqz, ValTy::I32, l(len));
+        b.if_(l(empty), |b| b.ret(zeros(&results)));
+        let there = b.load(MemTy::U8, l(cur), 0);
+        let nothing = b.un(UnOp::Eqz, ValTy::I32, l(there));
+        b.if_(l(nothing), |b| b.ret(zeros(&results)));
+        let at = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Add, ValTy::I32, l(cur), i32c(1)),
+        );
+        // Six varints: the block's three, then the cell's.
+        let mut out = vec![i32c(1)];
+        for k in 0..6 {
+            let v = b.set(ValTy::I64, Expr::Op(i64c(0)));
+            let shift = b.set(ValTy::I64, Expr::Op(i64c(0)));
+            b.loop_(|b| {
+                let byte = b.load(MemTy::U8, l(at), 0);
+                b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(1)));
+                let low = b.bin32(BinOp::And, l(byte), i32c(0x7f));
+                let low = b.un(UnOp::ExtendU, ValTy::I32, l(low));
+                let part = b.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Shl, ValTy::I64, l(low), l(shift)),
+                );
+                b.assign(v, Expr::Bin(BinOp::Or, ValTy::I64, l(v), l(part)));
+                b.assign(shift, Expr::Bin(BinOp::Add, ValTy::I64, l(shift), i64c(7)));
+                let more = b.bin32(BinOp::And, l(byte), i32c(0x80));
+                b.emit(Inst::BrIf(l(more), 0));
+            });
+            if (skip..skip + 3).contains(&k) {
+                let half = b.bin64(BinOp::ShrU, l(v), i64c(1));
+                let odd = b.bin64(BinOp::And, l(v), i64c(1));
+                let sign = b.bin64(BinOp::Sub, i64c(0), l(odd));
+                out.push(l(b.bin64(BinOp::Xor, l(half), l(sign))));
+            }
+        }
+        b.ret(out);
         Ok(b.finish())
     }
 

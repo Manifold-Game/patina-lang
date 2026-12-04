@@ -1943,6 +1943,12 @@ impl Backend {
                     m.functions.push(f);
                 }
             }
+            for name in client::CROSSHAIR_FNS {
+                if any(&m, name) {
+                    let f = glue.crosshair_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
             // Input contexts and rumble [tier 1].
             for name in client::INPUT_CONTEXT_FNS {
                 if any(&m, name) {
@@ -5025,6 +5031,10 @@ fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<
     // The pointer for `pointer` [P6; tier 1].
     if client::POINTER_FNS.iter().any(|f| m.function(f).is_some()) {
         ids.push(glue.pointer_view()?);
+    }
+    // The cursor target for `crosshair` [reach].
+    if client::CROSSHAIR_FNS.iter().any(|f| m.function(f).is_some()) {
+        ids.push(glue.cursor_target_view()?);
     }
     // The device for `me.device`, `me.gamepad` and `on device_changed` [tier 1].
     if client::DEVICE_FNS

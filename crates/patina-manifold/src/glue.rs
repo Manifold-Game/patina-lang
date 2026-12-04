@@ -882,6 +882,10 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.input_fn(m, *value, func)?
                 }
+                Lowering::Stat { id, read } => {
+                    used.fail = true;
+                    self.stat_fn(m, id, read)?
+                }
                 Lowering::Despawn { op, target_entity } => {
                     used.submit = true;
                     self.despawn(*op, *target_entity)
@@ -1441,12 +1445,20 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::glue_ext::DESPAWN, args, results));
                         }
+                        // The entity, then the stat's key [reach: bulk-14's E10].
+                        Lowering::Stat { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::glue_ext::STAT, args, results));
+                        }
                         Lowering::Gameplay(g) => {
                             needed.insert(binding);
                             let name = match g.what {
                                 crate::bindings::Gameplay::Damage => crate::glue_ext::DAMAGE,
                                 crate::bindings::Gameplay::Heal => crate::glue_ext::HEAL,
                                 crate::bindings::Gameplay::Effect => crate::glue_ext::APPLY_EFFECT,
+                                crate::bindings::Gameplay::RemoveEffect => {
+                                    crate::glue_ext::REMOVE_EFFECT
+                                }
                             };
                             out.push(call(name, args, results));
                         }
@@ -1734,7 +1746,14 @@ impl<'a> Glue<'a> {
                             use crate::bindings::ClientMember as C;
                             needed.insert(binding);
                             match member {
-                                C::Draw | C::Camera | C::Requests | C::Pointer => {}
+                                C::Draw | C::Camera | C::Requests | C::Pointer | C::Crosshair => {}
+                                // Each of the crosshair's members reads the frame's
+                                // cursor target [reach].
+                                C::CrosshairBlock | C::CrosshairPlace => {
+                                    let name = crate::client::crosshair_fn_name(*member)
+                                        .expect("a crosshair member");
+                                    out.push(call(name, vec![], results));
+                                }
                                 // The request, `Component.name`, then its values and
                                 // the entity's handle and id.
                                 C::Request => {

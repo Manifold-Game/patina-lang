@@ -156,6 +156,28 @@ pub fn check(
                     );
                     return false;
                 }
+                // And the crosshair [reach].
+                if let Node::Expr(e) = node
+                    && let ExprKind::HostCall { binding, .. } = &e.kind
+                    && let Some(m) = prelude.binding(*binding)
+                    && m.target.as_deref().is_some_and(|t| {
+                        t == "guest:crosshair" || t.starts_with("guest:crosshair.")
+                    })
+                {
+                    out.push(
+                        Diagnostic::error(
+                            "P0859",
+                            e.range,
+                            "`crosshair`, what this machine's player aims at, is client code's",
+                        )
+                        .help(
+                            "the server has no crosshair: a body's aim is `entity.aim`, and \
+                             client code sends what it targets with a request",
+                        )
+                        .in_file(b.file),
+                    );
+                    return false;
+                }
                 // And the pointer [P6; tier 1].
                 if let Node::Expr(e) = node
                     && let ExprKind::HostCall { binding, .. } = &e.kind
