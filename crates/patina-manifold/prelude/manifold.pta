@@ -1546,3 +1546,16 @@ host let Crosshair.place: BlockPos? = "guest:crosshair.place"
 // isn't open (`carrier` fails the run then). `crypt.Waves?.start()` reads it: the
 // call when the world is open, else nothing [reach: O8].
 host let WorldSpace.open_carrier: Entity? = "guest:space.open_carrier"
+
+// ---- Item ids (O6, the owner's decision of 2026-12-04) --------------------------------
+// (Last, so every binding above keeps its place.)
+
+// An item's id: the same for that item wherever it is, as it moves between slots and
+// between players, and the same on the server and the holder's machine, so predicted
+// code may pass it. Two of a unique kind are two items; stacks of one kind and data
+// are one. It compares with `==`, keys a map and crosses to another mod's `pub fn`,
+// and is no number. It lasts the session: a reload may change it, so a server
+// component's var doesn't keep one.
+host type ItemId: handle
+// The id of the item this code runs for: `item.id`.
+host let ThisItem.id: ItemId = "guest:item.id"

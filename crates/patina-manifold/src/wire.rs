@@ -120,8 +120,9 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             *k += 3;
             24
         }
-        // A placed thing or a team, by its lasting id; `none` of one is 0 [K2g].
-        Ty::Host(h) if h.repr == Repr::Placed => {
+        // A placed thing or a team, by its lasting id; `none` of one is 0 [K2g]. An
+        // item's id (the one handle that crosses) by its value [O6].
+        Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => {
             *k += 1;
             10
         }
@@ -277,8 +278,9 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             encode(b, Ty::Str, vals, k, p);
             encode(b, Ty::Int, vals, k, p);
         }
-        // A placed thing or a team: its lasting id, a varint [K2g].
-        Ty::Host(h) if h.repr == Repr::Placed => {
+        // A placed thing or a team: its lasting id, a varint [K2g]; an item's id, its
+        // value [O6].
+        Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => {
             put_varint(b, p, l(vals[*k]));
             *k += 1;
         }
@@ -448,7 +450,7 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             decode(b, Ty::Str, outs, k, p);
             decode(b, Ty::Int, outs, k, p);
         }
-        Ty::Host(h) if h.repr == Repr::Placed => {
+        Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => {
             let v = read_varint(b, p);
             b.assign(outs[*k], Expr::Op(l(v)));
             *k += 1;

@@ -646,8 +646,10 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   keyword [the representation, `play_particles` and the var's place decided under the
   owner's delegation, 2026-11-21; the alternative, a `client var` in a server component,
   would put a machine's own value in the server's component].
-- **Built since (items-1):** item behaviour (O6), all but base `Cooldown`'s `per: .item`,
-  which is the base library's (re-audit 2026-12-01). HUD values, Local actions
+- **Built since (items-1):** item behaviour (O6), all but base `Cooldown`'s `per: .item`
+  (re-audit 2026-12-01); `item.id` (`ItemId`) since item-id (2026-12-04). The owner
+  decided `per: .item`'s time is the item's, following it to its next holder
+  (2026-12-04, in Items below); it waits on the engine. HUD values, Local actions
   and `entity.input` are built (client-team, below), and `requests.send` runs end to end.
 
 How screens-text-1 built block screens, text for each reader and countdowns in text
@@ -3442,7 +3444,36 @@ except where marked]:
   item's state is declared as an engine data file; an item's id comes later, as an
   opaque `ItemId` (equality and a map key, never an int); `upgrade` in an item is refused
   until a game needs it [decided by the owner, 2026-11-20, accepting items-1's
-  recommendations Q2, Q4, Q5, Q10]. (Not built yet: `item` doesn't parse, P0101.)
+  recommendations Q2, Q4, Q5, Q10]. (Built: items-1; `ItemId` in item-id, below.)
+- **A cooldown per item.** A cooldown is the player's by default: the holder's body keeps
+  the group's time, as today. An item can be declared per-item; then the time is that
+  item's: each item of a kind keeps its own, and the time follows the item to whoever
+  holds it, so a used wand handed from A to B is still cooling down for B [the owner's
+  decision, 2026-12-04 (O6), replacing base-lib-5's options and items-1 R5's reading of
+  `per: .item` as the user's time for that item]. Not built: the time has to be kept on
+  the item, not on a body (a `<group>#<id>` key on the holder is the per-user time the
+  owner did not choose), and the engine has no place on a stack for it, no clock that
+  the server and every holder's machine read alike for it (a reaction cooldown counts
+  in each player's own input ticks), and no call that reads or starts one on an item a
+  holder has. What item-id found the engine needs, for the owner to scope, is in
+  patina-1.0.md under base's `Cooldown`. Items' declaration form waits with it.
+- **An item's id.** Item code gets `item.id`, an `ItemId` it passes to other code [the
+  owner's decision, 2026-12-04 (O6), choosing base-lib-5's first option over items
+  needing a component and over keying `.item` by the main hand]. Built by item-id
+  (Patina `lang/item-id`; no engine change), each part below [decided under the owner's
+  delegation, 2026-12-04]:
+  - Its value is the item's identity within the session (`active-item.shared`: the
+    held stamp's hash of its kind, its data without wear or state, and a Unique stack's
+    uid), the same as the item moves between slots and players and the same on the
+    server and the holder's machine, so predicted code passes it. Two of a Unique kind
+    are two items; stacks of one kind and data are one. The alternative, the server's
+    lasting identity, the holder's machine doesn't have.
+  - It lasts the session (a reload may change it), so a server component's var keeps
+    neither one nor a map by them (P0407, which says why); a `client component`'s var,
+    which doesn't save, may. The alternative, keeping it in saved state, would leave ids
+    that name nothing after a reload.
+  - It compares with `==`, keys a map and crosses to another mod's `pub fn` (its value);
+    it is no number and has no text. A task whose item is gone reads it as no item's.
 - An item's handlers run only while it is active: in an equipment slot its definition
   lists (both hands by default, as the engine's grants; armour, rings, trinkets in slots
   the experience or library declares in data), or anywhere in the holder's inventory if

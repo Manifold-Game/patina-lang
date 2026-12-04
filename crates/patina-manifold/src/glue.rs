@@ -1073,6 +1073,7 @@ impl<'a> Glue<'a> {
                 Lowering::ItemCount => self.item_count_fn(m),
                 Lowering::ItemKindKey => self.item_kind_fn(m),
                 Lowering::ItemSlot => self.item_slot_fn(m),
+                Lowering::ItemId => self.item_id_fn(m),
                 // The holder's cooldown glue, then the item's over it.
                 Lowering::ItemCooldownReady { func } => {
                     for f in
@@ -2031,11 +2032,13 @@ impl<'a> Glue<'a> {
                         Lowering::ItemCount
                         | Lowering::ItemKindKey
                         | Lowering::ItemSlot
+                        | Lowering::ItemId
                         | Lowering::ItemCooldownReady { .. }
                         | Lowering::ItemStartCooldown { .. } => {
                             needed.insert(binding);
                             let name = match lowering {
                                 Lowering::ItemCount => crate::item_kinds::ITEM_COUNT,
+                                Lowering::ItemId => crate::item_kinds::ITEM_ID,
                                 Lowering::ItemKindKey => crate::item_kinds::ITEM_KIND,
                                 Lowering::ItemCooldownReady { .. } => {
                                     crate::item_kinds::ITEM_COOLDOWN_READY

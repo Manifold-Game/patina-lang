@@ -1001,3 +1001,111 @@ item Rod: Carried {
     let (code, msg) = first_error(&b);
     assert_eq!(code, "P0908", "{msg}");
 }
+
+// ---- O6: an item's id ----------------------------------------------------------------
+
+/// O6 (the owner's decision, 2026-12-04): `item.id` is the item's identity within the
+/// session (`active-item.shared`, 55 in the record), and another mod's `pub fn` takes
+/// it as a value: the call carries the number, though the script never sees one. It
+/// compares with `==` and keys a map.
+#[test]
+fn an_items_id_crosses_to_another_mods_function_as_its_value() {
+    let Some(backend) = backend() else { return };
+    let mut lib = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    lib.set_assets(assets());
+    lib.set_namespace(Some("tracking".to_string()));
+    lib.set_file(
+        "scripts/tracker.pta",
+        "pub component Tracker {
+    sync var seen = 0
+    pub fn saw(item id: ItemId) {
+        let again = [id: 1]
+        seen += again[id] ?? 0
+    }
+}
+"
+        .to_string(),
+    );
+    let b = lib.build("tracking-lib", &Default::default());
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "the tracker builds: {errors:#?}");
+    let surface = lib.interface("tracking-lib");
+    assert!(surface.text.contains("item id: ItemId"), "{}", surface.text);
+    let rod = "item Rod: Carried {
+    on equipped(slot: Slot) {
+        let id = item.id
+        if id == item.id {
+            holder.Tracker.saw(item: id)
+        }
+    }
+}
+";
+    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/rod.pta", rod.to_string());
+    db.set_interfaces(vec![surface]);
+    let linked = linked(db.build(MOD, &Default::default()));
+    let rec = activity_of(&backend, "game:rod", true, 0);
+    let mut h = Scripted::new();
+    h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    h.on("manifold:core/journal#begin", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:core/journal#commit", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:core/diagnostics#enter", |_, _| Ok(vec![]));
+    h.on("manifold:core/diagnostics#leave", |_, _| Ok(vec![]));
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&rec);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, rec.len() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#read-state", |cx, args| {
+        let rp = args[5].i32() as u32;
+        for k in 0..3 {
+            cx.u64(rp + 8 * k, 0);
+        }
+        Ok(vec![])
+    });
+    let calls: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
+    let seen = Rc::clone(&calls);
+    h.on("manifold:interop/calls#call", move |cx, args| {
+        seen.borrow_mut().push(cx.bytes(args[4], args[5]));
+        cx.list_at(args[6].i32() as u32, 0, 4, &[]);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.call("patina.sys.entity", &[Val::I32(1)]).unwrap();
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+    // `item: 55`, its value as a varint, as a placed thing's id crosses.
+    assert_eq!(*calls.borrow(), vec![vec![55]], "the id, by its value");
+}
+
+/// O6: an item's id lasts the session, so a server component's var keeps neither one
+/// nor a map by them (P0407, which says why); a client component's var, which never
+/// saves, keeps one. It is no number (P0301 where an int is wanted).
+#[test]
+fn an_items_id_is_kept_only_where_a_reload_cannot_outlive_it() {
+    let Some(backend) = backend() else { return };
+    for (src, says) in [
+        (
+            "component Log {\n    var last: ItemId? = none\n}\n",
+            "lasts the session",
+        ),
+        (
+            "component Log {\n    var uses: [ItemId: int] = [:]\n}\n",
+            "lasts the session",
+        ),
+    ] {
+        let b = build(&backend, &[("log.pta", src)]);
+        let (code, msg) = first_error(&b);
+        assert_eq!(code, "P0407", "{src}: {msg}");
+        assert!(msg.contains(says), "{src}: {msg}");
+    }
+    let client = "client component Seen {\n    var last: ItemId? = none\n}\n";
+    linked(build(&backend, &[("seen.pta", client)]));
+    let number =
+        "item Torch {\n    on equipped(slot: Slot) {\n        let n: int = item.id\n    }\n}\n";
+    let b = build(&backend, &[("torch.pta", number)]);
+    let (code, msg) = first_error(&b);
+    assert_eq!(code, "P0301", "{msg}");
+}

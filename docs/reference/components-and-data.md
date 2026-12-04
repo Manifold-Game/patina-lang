@@ -390,6 +390,12 @@ item Lantern: Carried {
   cooldown on the holder for this item alone: two stacks of one kind and the same data
   share it, and two Unique items never do. In predicted code the presser sees it at
   once.
+- `item.id` is the item's id (`ItemId`): the same for that item as it moves between
+  slots and between players, and the same on the server and the holder's machine, so
+  predicted code may hand it on. It compares with `==`, keys a map and crosses to
+  another mod's `pub fn` (`holder.Tracker.saw(item: item.id)`); it is no number. It
+  lasts the session (a reload may change it), so a server component's var keeps neither
+  one nor a map by them (P0407); a `client component`'s var may.
 
 ```patina
 item Candle: Carried {

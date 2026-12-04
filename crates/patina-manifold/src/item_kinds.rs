@@ -414,6 +414,10 @@ pub const ITEM_COOLDOWN_READY: &str = "patina.item.cooldown_ready";
 /// on its holder.
 pub const ITEM_START_COOLDOWN: &str = "patina.item.start_cooldown";
 
+/// `id() -> i64`: the run's item's id, its identity within the session
+/// ([`REC_SHARED`]) [O6, the owner's decision of 2026-12-04].
+pub const ITEM_ID: &str = "patina.item.id";
+
 /// The dispatch of item component `c`'s activity.
 pub fn dispatch_name(c: usize) -> String {
     format!("patina.item.dispatch.{c}")
@@ -655,6 +659,17 @@ impl Glue<'_> {
             len: l(dn),
         });
         (buf, n)
+    }
+
+    /// [`ITEM_ID`]: the run's item's id, 0 when it is gone (a cancelled task's
+    /// resume), which no item has.
+    pub fn item_id_fn(&self, m: &mut Module) -> Function {
+        let g = self.item_global(m);
+        let mut b = FnBuilder::new(ITEM_ID, vec![], vec![ValTy::I64]);
+        let r = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let shared = b.load(MemTy::I64, l(r), REC_SHARED);
+        b.ret(vec![l(shared)]);
+        b.finish()
     }
 
     /// [`ITEM_COOLDOWN_READY`]: the holder's [`crate::predicted::COOLDOWN_READY`]

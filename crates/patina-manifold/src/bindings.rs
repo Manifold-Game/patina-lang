@@ -284,6 +284,9 @@ pub enum Lowering {
     ItemCount,
     ItemKindKey,
     ItemSlot,
+    /// The run's item's id (`item.id`): its identity within the session, which
+    /// both machines know [O6, the owner's decision of 2026-12-04].
+    ItemId,
     BlockNear,
     /// What a player may do: `player.may`, `is_admin`, `limit` [TIER-2 A2].
     Perm(crate::perms::PermCall),
@@ -841,6 +844,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:item.count"
         | "guest:item.kind"
         | "guest:item.slot"
+        | "guest:item.id"
         | "guest:entity.pending"
         | "guest:input"
         | "guest:player.input"
@@ -1037,7 +1041,7 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
             want(record, &fields)?;
             fields.push(("ticks", u32_.clone()));
             want("ApplyEffectFor", &fields)?;
-        }        // A struct variant: its fields are the variant's own, not a record's.
+        } // A struct variant: its fields are the variant's own, not a record's.
         Gameplay::RemoveEffect => {
             let v = s.variant("EntityOp", record)?;
             let want_fields = [("target", target_ty.clone()), ("effect", u32_.clone())];
@@ -1271,7 +1275,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:item"
                 | "guest:item.count"
                 | "guest:item.kind"
-                | "guest:item.slot",
+                | "guest:item.slot"
+                | "guest:item.id",
             ) => Predicted::Read,
             // The presser's own body's tags, as both machines have them, and changed
             // through the press's reaction [P3; tags-and-cues].
@@ -1453,6 +1458,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:item.count") => Lowering::ItemCount,
             Some("guest:item.kind") => Lowering::ItemKindKey,
             Some("guest:item.slot") => Lowering::ItemSlot,
+            Some("guest:item.id") => Lowering::ItemId,
             Some("guest:item.cooldown_ready") => Lowering::ItemCooldownReady {
                 func: any_fn("Reaction", "cooldown_ready_of")?,
             },
@@ -1546,9 +1552,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "Entity.heal"
                 | "Entity.apply_effect"
                 | "Entity.remove_effect"),
-            ) => {
-                Lowering::Gameplay(gameplay_op(bundle, t, &version)?)
-            }
+            ) => Lowering::Gameplay(gameplay_op(bundle, t, &version)?),
             Some("guest:part.turn") => {
                 let ease_enum = prelude
                     .enums
