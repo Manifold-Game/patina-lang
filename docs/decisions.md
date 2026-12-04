@@ -3205,7 +3205,9 @@ decided by the owner, 2026-11-20, accepting the provisional call, with its alter
   dependency's component's calls do. The alternative: the mod's own only. <!-- proof: test e2e/manifold/tests/base_mail.rs::a_game_withdraws_and_mails_coins_through_base_items -->
 - **A build learns sockets from a dependency's models** (`assets/**/*.model.ron`), and the
   ladder from the base packs', so `@base:hand_r` is base-humanoid's socket and the
-  examples' stand-in socket line is gone. The alternative: sockets only from the catalog. <!-- proof: test crates/patina-manifold/tests/src/assets_test.rs::a_models_sockets_are_sockets; ladder examples/scripts/08-grapple/grapple_rope.pta; untested a build reading a dependency's models (the examples' socket line is still in examples/assets.txt) -->
+  examples' stand-in socket line is gone (removed from `examples/assets.txt` 2026-12-04;
+  the compiler's own tests read a stand-in of base-humanoid's model as a build reads the
+  model). The alternative: sockets only from the catalog. <!-- proof: test crates/patina-manifold/tests/src/assets_test.rs::a_models_sockets_are_sockets; ladder examples/scripts/08-grapple/grapple_rope.pta; test crates/patina/tests/sockets_driver.rs::a_socket_is_a_dependencys_models -->
 - **Base `c9614c4`** adds the team kinds `base:party`, `base:guild` and `base:side` (with
   `Party`, `Guild` and `Side`), `Effects.apply(effect, for length: time)` in base-vitals,
   `Mail` in base-items (a world component a game names), `Coins.withdraw` across mods, a

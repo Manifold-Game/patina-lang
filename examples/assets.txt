@@ -57,10 +57,6 @@ blueprint game:oak_tall
 blueprint game:oak_small
 blueprint game:birch
 
-# Sockets: base-humanoid's model's own (K6 reads it where the base checkout is
-# linked); listed here too for the compiler's own tests, which build without it.
-socket base:hand_r
-
 # Prefabs and creatures
 prefab game:goblin
 prefab game:brute
@@ -70,9 +66,6 @@ prefab frostcraft:ice_golem
 # Input actions
 action game:grapple
 action game:cast
-
-# Sockets
-socket base:hand_r
 
 # Animation plays, by their name in a creature's graph [rung 12]
 animation game:magpie_tuck
