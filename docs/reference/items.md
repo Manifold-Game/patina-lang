@@ -16,14 +16,14 @@ also declare functions and constants at its top, named in lowercase
 | `amount Name` | a conserved amount, such as a currency |
 | `data Name in "folder/"` | a kind of data file |
 | `extend Type { … }` | functions added to a type |
+| `type Name = Type` | a name for a type and its components |
 | `brush Name { … }`, `gizmo for Name { … }` | editor code ([Editor code](editor.md)) |
 | `fn name(…) { … }`, `let name = value` | a function or a constant any of the mod's code names |
 
 `pub` before an item puts it on the mod's public surface, for mods that depend on it
 ([Mods and dependencies](mods.md)).
 
-**Not built yet:** `import`, type aliases (`type Critter = Entity with Health`) and
-`item Name { … }` (an item kind's behaviour). They are decided and parse in no file
+**Not built yet:** `import` and `item Name { … }` (an item kind's behaviour). They are decided and parse in no file
 today. (`if mod name { … }` is built: [Mods and dependencies](mods.md).)
 
 ## Components and blocks
@@ -308,6 +308,43 @@ component Purse {
 `pub data Chapter in "quests/"` declares that every file under the mod's `data/quests/`
 is a `Chapter`, a struct the mod declares. Code reads them with `data.all(Chapter)`. See
 [data files](components-and-data.md#data-files).
+
+## Type aliases
+
+`type Critter = Entity with Stats, Mood` names a type and its components. The name stands
+wherever a type is written: a parameter, a `var`, an `if let`, a match arm, a loop's
+filter. An alias may build on another (`type StoneCritter = Critter with Stone`) and
+may be optional (`type Maybe = Critter?`). Its `with` list is checked once, where it
+is declared. `pub type` puts it on the mod's surface, and a dependent names it like a
+dependency's struct. An alias names no value filter: `where` goes on a match arm
+(P0101 at a `where` in an alias).
+
+```patina
+type Critter = Entity with Stats, Mood
+
+component Stats {
+    pub var health = 100
+
+    pub fn hurt(by amount: int) {
+        health -= amount
+    }
+}
+
+component Mood {
+    pub var calm = true
+}
+
+component Trainer {
+    on use(trainer: Player) {
+        if let foe: Critter = trainer.entity_within(8m) {
+            foe.Stats.hurt(by: 10)
+        }
+    }
+}
+```
+
+An alias takes a name no other type of the mod has (P0404) and can't name itself
+(P0201).
 
 ## Extending a type
 

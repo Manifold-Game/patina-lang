@@ -1,5 +1,6 @@
 // F13: value filters are a plain `if`, plus `where` on match arms (`foe: Critter where … =>`). Written out whole from examples/decisions/F13/01-if-and-where-on-match-arms.decided.pta.
-// `Critter` is F12's type alias, which docs/decisions.md still lists as not built (P0101).
+// `Critter` is F12's type alias; its `with Brain` waits for the engine to answer whether an
+// entity has a brain (an engine ask).
 
 enum Element { stone, fire, water }
 

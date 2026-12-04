@@ -116,9 +116,10 @@ component Forecast {
 `for name in list { … }` runs once for each item; `for key, value in map { … }` for each
 entry; `for n in a..b { … }` for each whole number from `a` to `b`, both in (none when
 `b` is below `a`). A loop goes over the list as it was when it began, so changing the
-list (or despawning what's in it) inside the loop is safe. (A type after the loop's name,
-to skip items of other types, `for foe: Entity with Health in found`, is decided and not
-built.)
+list (or despawning what's in it) inside the loop is safe. A type after the loop's name
+skips the items that don't match it: `for foe: Entity with Health in found` runs only for
+the entities that carry `Health`. The filter names the type of the list's items, or
+`Entity` with components when they are entities (P0906).
 
 `while condition { … }` runs while the condition holds. A `while` that nothing in it can
 end (nothing inside changes what its condition reads) is an error. `break` leaves the

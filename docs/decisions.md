@@ -304,7 +304,7 @@ not listed here is still open.
   every path in `return` or `fail`: an `if` with an `else`, an `if let` with one, and a
   `match` whose arms all leave count [decided under the owner's delegation, 2026-11-13]. <!-- proof: test crates/patina-db/tests/review_sema_rules.rs::s12_a_function_gives_its_value_on_every_path_not_only_its_last_line; test crates/patina-db/tests/review_sema_rules.rs::s12_a_bare_last_value_is_one_error_with_its_fix; test crates/patina-ir/tests/review_values.rs::a_later_operand_does_not_change_an_earlier_one; error P0319 -->
 - Value filters are a plain `if`, plus `where` on match arms. `where` is never allowed in
-  type aliases. <!-- proof: test crates/patina-ir/tests/match_full.rs::a_where_on_a_success_arm_is_read; test crates/patina-ir/tests/match_full.rs::none_is_an_arm_of_a_value_that_may_be_none; untested where in a type alias (type aliases do not parse) -->
+  type aliases. <!-- proof: test crates/patina-ir/tests/match_full.rs::a_where_on_a_success_arm_is_read; test crates/patina-ir/tests/match_full.rs::none_is_an_arm_of_a_value_that_may_be_none; test crates/patina-syntax/tests/gaps_parser.rs::where_is_never_part_of_a_type_alias -->
 - Enum values are lowercase. `.countdown` is enough wherever the type is already known;
   the full name (`Phase.waiting`) is needed only where nothing says which enum. Enum
   values have their own colour in the editor [M5]. <!-- proof: test crates/patina-db/tests/review_sema_names.rs::s11_types_are_capitalized_and_values_lowercase_wherever_declared; ladder examples/scripts/03-minigame/mistakes/m1.pta; test crates/patina-db/tests/day.rs::the_day_reads_and_a_named_time_of_day; error P0209; untested enum values coloured in the editor (no semantic tokens) -->
@@ -413,8 +413,9 @@ not listed here is still open.
   `Realm` and `Experience` (O8). Everything else is described by components:
   `Entity with Effects`. Creators name combinations with type aliases
   (`pub type StoneCritter = Critter with Stone`). Blocks are not entities [F6; the scopes
-  added with the script-host-access engine spec, 2026-11-10]. (Not built yet: type
-  aliases don't parse, P0101.) <!-- proof: ladder examples/scripts/12-frost-staff/mistakes/f1.pta; test crates/patina-db/tests/blocks_check.rs::what_a_block_cant_have; error P0465; test e2e/manifold/tests/worlds.rs::a_lever_opens_a_crypt_sends_its_user_and_closes_it; not-built type aliases (P0101) -->
+  added with the script-host-access engine spec, 2026-11-10]. (Not built yet: `with
+  Brain` checks, and a build that tests it waits for the engine to say whether an entity
+  has a brain.) <!-- proof: ladder examples/scripts/12-frost-staff/mistakes/f1.pta; test crates/patina-db/tests/blocks_check.rs::what_a_block_cant_have; error P0465; test e2e/manifold/tests/worlds.rs::a_lever_opens_a_crypt_sends_its_user_and_closes_it; test crates/patina-syntax/tests/gaps_parser.rs::type_aliases_name_a_type_and_its_components; test crates/patina-db/tests/gaps_types_with.rs::an_alias_is_its_type_and_its_components_wherever_it_is_named; test crates/patina-db/tests/gaps_types_with.rs::a_handlers_parameter_may_be_an_alias; test crates/patina-db/tests/gaps_types_with.rs::what_an_alias_refuses; test crates/patina-db/tests/gaps_types_with.rs::a_pub_alias_is_on_the_surface_and_a_dependent_names_it; test crates/patina-db/tests/gaps_types_with.rs::an_engine_part_is_a_with_the_checker_takes; ladder conformance/F16; not-built with Brain against the engine (it has no query for whether an entity has a brain) -->
 - A `Player` where an `Entity` is wanted means the player's body, wherever a value
   flows: a call argument, a `let`, an assignment, a `return`, an `if` or `match` value,
   `??` [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_kept_as_an_entity_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_assigned_to_an_entity_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_in_an_if_value_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_after_or_else_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_given_back_as_an_entity_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_in_a_match_arm_is_its_body -->
@@ -1494,8 +1495,7 @@ the owner's decision of 2026-11-20; each other call below decided by the owner,
 - There are two loops: `for … in` and `while`, plus `break` and `continue`. There is no
   `loop`, no C-style `for` and no `repeat` [M8]. <!-- proof: test crates/patina-ir/tests/loop_exits.rs::a_range_goes_on_and_ends; test crates/patina-ir/tests/loop_exits.rs::a_while_ends_from_inside; test crates/patina-db/tests/auction_sema.rs::break_and_continue_in_loops; test crates/patina-syntax/tests/src/lib_test.rs::rejected_syntax_is_refused; untested that loop and repeat are refused -->
 - The `name: Type` filter works in `for`: `for foe: Entity with Effects in hill.entities`
-  skips anything that doesn't match. (Not built yet: the parser takes no type after a
-  loop's name.) <!-- proof: not-built the name: Type filter in a for loop (the parser still takes no type after the loop's name) -->
+  skips anything that doesn't match. <!-- proof: test crates/patina-syntax/tests/gaps_parser.rs::a_for_loop_filters_by_a_type; test crates/patina-db/tests/gaps_types_with.rs::a_for_loop_runs_for_the_items_its_filter_matches; test crates/patina-db/tests/gaps_types_with.rs::what_a_loops_filter_refuses; ladder conformance/M8; error P0906; untested a filtered loop skipping a non-matching entity at run time -->
 - A loop goes over the list as it was when the loop started, so despawning things while
   looping over them is safe. <!-- proof: test crates/patina-ir/tests/maps.rs::a_loop_reads_the_map_it_began_with; untested a list changed, or things despawned, while a for loop goes over it -->
 - `for x in [a, b]` works every item out once, in order, before the first pass. In a
@@ -3962,10 +3962,10 @@ is decided here and refused by the compiler is a rule still to build, marked "no
 yet" beside its decision: `pub var`'s opt-out inside its mod; `.Component?`; reading
 another component's var; a
 distance, a speed or a rate in text (built 2026-12-04, text-areas; a bool never goes in text, and a
-time of day is the same for every reader, the owner's decisions of 2026-12-04); `import`, type aliases,
+time of day is the same for every reader, the owner's decisions of 2026-12-04); `import`,
 `item`; running an optional dependency's `if mod` (the engine's E2); a block's
 trait function that `fails`; a mod's type named like an engine enum whose cases carry
-values; a typed loop binding; qualifying a clashing name; a narrower
+values; `with Brain` against the engine; qualifying a clashing name; a narrower
 type on a mod's own event; another entity's waiting function, and another mod's
 started or raced; times in ticks outside a block timer. Functions and constants outside a component,
 open here until 2026-12-02, are decided and built (D4, under "Functions and constants at the

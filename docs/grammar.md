@@ -57,7 +57,8 @@ path         = word { ( '/' | '.' ) word } ;
 ```ebnf
 file         = { item } ;
 item         = deprecated? ( component | block | item_kind | brush | gizmo | struct
-             | enum | trait | extend | data_kind | amount | function | constant ) ;
+             | enum | trait | extend | data_kind | amount | type_alias | function
+             | constant ) ;
 deprecated   = 'deprecated' '(' text_lit ')' ;                     (* X6: its line or the one before *)
 constant     = 'let' name [ ':' type ] '=' expr NL ;               (* D4 *)
 
@@ -77,6 +78,7 @@ trait        = 'pub'? 'trait' Name '{' { deprecated? ( function | event ) } '}' 
 extend       = 'extend' Name { '.' Name } traits? '{' { function } '}' ;
 data_kind    = 'pub'? 'data' Name 'in' text_lit NL ;
 amount       = 'pub'? 'amount' Name NL ;
+type_alias   = 'pub'? 'type' Name '=' type NL ;                     (* F6, F12 *)
 ```
 
 The checker says which members each item takes: a block has no `var` (its state is its
@@ -129,7 +131,7 @@ assign       = expr ( '=' | '+=' | '-=' | '*=' | '/=' ) expr NL ;
 if_stmt      = 'if' ( 'let' name [ ':' type ] '=' expr | expr ) block
                [ 'else' ( if_stmt | block ) ] ;
 mod_block    = 'if' 'mod' name block ;                             (* X5: `mod` is no keyword *)
-for          = 'for' name [ ',' name ] 'in' expr block ;
+for          = 'for' name [ ',' name | ':' type ] 'in' expr block ;  (* a type filters: M8 *)
 while        = 'while' expr block ;
 return       = 'return' [ expr ] NL ;
 fail         = 'fail' expr NL ;
@@ -150,7 +152,7 @@ From loosest to tightest; binary operators of one level group to the left:
 | Level | Form |
 |---|---|
 | 0 | `x => e`, `(a, b) => e` (closures) |
-| 1 | `a ?? b`, where `b` may be `return [e]`, `fail e`, `continue` or `break` |
+| 1 | `a ?? b`, where `b` may be `return [e]`, `fail e`, `continue` or `break`; a bare `return` ends at a closing bracket too (`f(x ?? return)`) |
 | 2 | `\|\|` |
 | 3 | `&&` |
 | 4 | `==` `!=` `<` `<=` `>` `>=` `in` (not chained: a second is an error) |
@@ -223,6 +225,10 @@ range_type   = '-'? number '..' '-'? number [ 'step' number ] ;    (* a setting'
 - `ref T` is a data field naming a record of `T` by its id. A range type is a setting's or
   an option's only.
 - `Entity? with Counter` is an error that says where the `?` goes (`Entity with Counter?`).
+- A `with` list ends before a comma followed by what starts a parameter (`name:` or `label
+  name:`): `fn chill(target: Entity with Effects, for length: time)` has two parameters.
+- `type` is a keyword only at the start of a top-level line followed by a name; `where` in
+  a type alias is an error (a value filter goes on a match arm or in an `if`).
 
 ## Data files
 
@@ -243,8 +249,6 @@ These are decided in [decisions.md](decisions.md) and the parser does not take t
 
 ```ebnf
 import       = 'import' name '.' Name [ 'as' Name ] NL ;           (* X1 *)
-type_alias   = 'pub'? 'type' Name '=' type NL ;                     (* F6, F12 *)
-for          = 'for' name [ ':' type ] … ;                          (* M8: a type filters *)
 ```
 
 ## Open
