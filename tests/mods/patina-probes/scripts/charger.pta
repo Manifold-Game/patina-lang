@@ -1,0 +1,28 @@
+// For the owner's decision of 2026-12-04 (decisions, "Inside `server { }`"): a call
+// through a trait inside `server { }` of a predicted handler is the server's, as in a
+// server handler. Before, the compiler refused it (P0849) in either half.
+
+trait Chargeable {
+    fn charge() acts
+}
+
+component Cell: Chargeable {
+    sync var charges = 0
+
+    fn charge() acts {
+        charges += 1
+    }
+}
+
+component Charger {
+    sync var casts = 0
+
+    predicted on press(@patina-probes:recharge) {
+        casts += 1
+        server {
+            for cell in world.all(Chargeable, within: 4m, of: entity.position) {
+                cell.charge()
+            }
+        }
+    }
+}

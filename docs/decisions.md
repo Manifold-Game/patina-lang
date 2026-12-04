@@ -2531,9 +2531,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   other entities, it acts on the body's own lasting identity (`emit`, `start`, amounts),
   and a host call there is the server's. Outside a block, predicted code makes only calls
   both machines answer, and the engine fails a predicted run that makes a server-only
-  call there [decided by the owner, 2026-11-11; the engine's check, 2026-11-13]. (Not
-  built yet: a call through a trait inside `server { }` is refused, P0849; the compiler
-  is to allow it [the owner's decision, 2026-12-04].) <!-- proof: test e2e/manifold/tests/probes_predicted.rs::a_server_block_emits_and_starts_on_the_pressers_body; test crates/patina-db/tests/review_backend_predicted.rs::p2_a_server_block_emits_and_starts_on_the_pressers_body; test e2e/manifold/tests/probes_predicted.rs::a_server_block_may_despawn_what_the_aim_hit; test crates/patina-db/tests/review_backend_predicted.rs::predicted_code_outside_a_block_calls_only_what_both_machines_answer; test e2e/manifold/tests/frost.rs::a_cast_slows_the_one_it_hits_on_both_machines; untested the engine failing a predicted run that makes a server-only call outside a block; not-built a call through a trait in a server block (P0849) -->
+  call there [decided by the owner, 2026-11-11; the engine's check, 2026-11-13]. A call
+  through a trait inside `server { }` is the server's too [the owner's decision,
+  2026-12-04; built the same day]. <!-- proof: test crates/patina-db/tests/freeze.rs::a_call_through_a_trait_inside_server_is_the_servers; test e2e/manifold/tests/probes_predicted.rs::a_server_block_calls_through_a_trait; test e2e/manifold/tests/probes_predicted.rs::a_server_block_emits_and_starts_on_the_pressers_body; test crates/patina-db/tests/review_backend_predicted.rs::p2_a_server_block_emits_and_starts_on_the_pressers_body; test e2e/manifold/tests/probes_predicted.rs::a_server_block_may_despawn_what_the_aim_hit; test crates/patina-db/tests/review_backend_predicted.rs::predicted_code_outside_a_block_calls_only_what_both_machines_answer; test e2e/manifold/tests/frost.rs::a_cast_slows_the_one_it_hits_on_both_machines; untested the engine failing a predicted run that makes a server-only call outside a block -->
 - Predicted code may change synced vars of components it `needs` on the same body,
   through their functions: the engine lets the player's machine write exactly the synced
   parts of the handler's component and of the components it needs on that body. Changes
@@ -2958,7 +2958,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   2026-11-14]. <!-- proof: test crates/patina-db/tests/freeze.rs::a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written; error P0608; ladder examples/scripts/09-freeze-spell/mistakes/r1.pta; test crates/patina/tests/crossmod_driver.rs::p_a_dependency_with_no_scripts_is_read_from_its_component; test crates/patina/tests/crossmod_driver.rs::p_a_dependency_given_as_its_published_package_is_built_against; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; test crates/patina-db/tests/freeze.rs::own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used; error P0609; test crates/patina-db/tests/freeze.rs::a_match_on_another_mods_enum_needs_else; error P0715; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; untested a data pack's declaring-only script read for its surface -->
 - Predicted code may not ask the world (`world.all` goes in `server { }`) or call
   through a trait, a call the mod's own switch would settle included, in this compiler
-  [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-db/tests/freeze.rs::predicted_code_and_the_world; error P0848; error P0849 -->
+  [decided under the owner's delegation, 2026-11-14]. Inside `server { }` both are the
+  server's, as in a server handler (the entry "Inside `server { }`" above; the trait
+  call allowed by the owner's decision, 2026-12-04). <!-- proof: test crates/patina-db/tests/freeze.rs::predicted_code_and_the_world; test crates/patina-db/tests/freeze.rs::a_call_through_a_trait_outside_server_is_p0849; test crates/patina-db/tests/freeze.rs::a_call_through_a_trait_inside_server_is_the_servers; error P0848; error P0849 -->
 
 How crossmod-1 built mods working together [built 2026-11-20 and 21, against the slice;
 each call below decided under the owner's delegation, with its alternative; the engine

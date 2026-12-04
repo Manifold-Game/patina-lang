@@ -925,7 +925,8 @@ fn a_match_on_another_mods_enum_needs_else() {
 }
 
 /// What a predicted handler may do with what the world holds: nothing outside
-/// `server { }`, and no call through a trait in either half [P3].
+/// `server { }`; inside, a call through a trait as a server handler makes one [P3;
+/// the owner's decision, 2026-12-04].
 #[test]
 fn predicted_code_and_the_world() {
     let Some(got) = frostcraft_says(
@@ -963,20 +964,65 @@ fn predicted_code_and_the_world() {
                 8,
                 "`count` can't run in predicted code: it asks `world.all` (scripts/nova.pta line 4)".to_string()
             ),
-            (
-                "P0849",
-                11,
-                "`Freezable.freeze` is called through a trait, which isn't built in a `predicted` handler in this compiler yet."
-                    .to_string()
-            ),
-            (
-                "P0849",
-                12,
-                "`chill` calls `Freezable.freeze` through a trait (scripts/nova.pta line 3), which isn't built in a `predicted` handler in this compiler yet."
-                    .to_string()
-            ),
         ]
     );
+}
+
+/// A call through a trait inside `server { }` of a predicted handler is the server's,
+/// as in a server handler: directly, and through a function that makes one. The mod
+/// links [P3; the owner's decision, 2026-12-04].
+#[test]
+fn a_call_through_a_trait_inside_server_is_the_servers() {
+    let Some(backend) = backend() else { return };
+    let src = "component Nova {
+    sync var casts = 0
+    fn chill(thing: Freezable) { thing.freeze(1s) }
+    predicted on press(@frostcraft:nova) {
+        casts += 1
+        server {
+            for thing in world.all(Freezable) {
+                thing.freeze(5s)
+                chill(thing)
+            }
+        }
+    }
+}
+";
+    let mut db = a_mod(&backend, &[("scripts/nova.pta", src)], &[base(&backend)]);
+    clean(&db.build("frostcraft", &Default::default()));
+}
+
+/// Outside `server { }` it is P0849, and the fix wraps it in a block; a function
+/// that makes one is unsafe there as any server-only function is (P0841).
+#[test]
+fn a_call_through_a_trait_outside_server_is_p0849() {
+    let Some(backend) = backend() else { return };
+    let src = "component Nova {
+    sync var casts = 0
+    fn chill(thing: Freezable) { thing.freeze(1s) }
+    predicted on press(@frostcraft:nova) {
+        casts += 1
+        if let thing = entity.Freezable? {
+            thing.freeze(5s)
+            chill(thing)
+        }
+    }
+}
+";
+    let mut db = a_mod(&backend, &[("scripts/nova.pta", src)], &[base(&backend)]);
+    let b = db.build("frostcraft", &Default::default());
+    let got: Vec<_> = errors(&b)
+        .iter()
+        .map(|e| (e.code, seen(&db, e).0))
+        .collect();
+    assert_eq!(got, [("P0849", 7), ("P0841", 8)], "{:#?}", errors(&b));
+    let d = errors(&b)[0];
+    assert_eq!(
+        d.message,
+        "`Freezable.freeze` is called through a trait, and the thing may be another mod's, which only the server has: in predicted code it goes in `server { }`"
+    );
+    let fixed = fixed(db.file("scripts/nova.pta").unwrap(), d);
+    assert!(fixed.contains("server {"), "{fixed}");
 }
 
 // ---- the example itself ---------------------------------------------------------------

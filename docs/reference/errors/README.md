@@ -300,7 +300,7 @@ under.
 | [P0846](p08.md#p0846-predicted-code-reads-a-setting-only-the-server-can-resolve) | error | Predicted code reads a setting only the server can resolve | `patina-sema/predict.rs` |
 | [P0847](p08.md#p0847-predicted-code-passes-on-the-entity-the-aim-hit) | error | Predicted code passes on the entity the aim hit | `patina-sema/predict.rs` |
 | [P0848](p08.md#p0848-predicted-code-asks-worldall) | error | Predicted code asks `world.all` | `patina-sema/predict.rs` |
-| [P0849](p08.md#p0849-a-call-through-a-trait-in-a-predicted-handler) | error | A call through a trait in a predicted handler | `patina-sema/predict.rs` |
+| [P0849](p08.md#p0849-a-call-through-a-trait-outside-server---in-a-predicted-handler) | error | A call through a trait outside `server { }` in a predicted handler | `patina-sema/predict.rs` |
 | [P0850](p08.md#p0850-client-code-changes-a-needed-components-var) | error | Client code changes a needed component's var | `patina-sema/check.rs` |
 | [P0851](p08.md#p0851-a-motions-values-are-too-large-for-the-engine) | error | A motion's values are too large for the engine | `patina-sema/items.rs` |
 | [P0852](p08.md#p0852-on-frame-in-a-server-component) | error | `on frame` in a server component | `patina-sema/items.rs` |
