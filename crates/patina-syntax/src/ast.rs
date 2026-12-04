@@ -54,6 +54,7 @@ view!(IfExpr, IfExpr);
 view!(HostItem, HostItem);
 view!(AmountItem, AmountItem);
 view!(DataItem, DataItem);
+view!(TypeAlias, TypeAlias);
 view!(MatchExpr, MatchExpr);
 view!(MatchArm, MatchArm);
 view!(Pattern, Pattern);
@@ -155,6 +156,10 @@ impl<'a> SourceFile<'a> {
     }
     pub fn structs(self) -> impl Iterator<Item = StructItem<'a>> {
         self.0.nodes().filter_map(StructItem::cast)
+    }
+    /// `pub type Critter = Entity with Stats, Brain` [F12].
+    pub fn type_aliases(self) -> impl Iterator<Item = TypeAlias<'a>> {
+        self.0.nodes().filter_map(TypeAlias::cast)
     }
     pub fn traits(self) -> impl Iterator<Item = TraitItem<'a>> {
         self.0.nodes().filter_map(TraitItem::cast)
@@ -274,6 +279,20 @@ impl<'a> AmountItem<'a> {
     }
     pub fn is_pub(self) -> bool {
         has_pub(self.0)
+    }
+}
+
+impl<'a> TypeAlias<'a> {
+    /// The name it gives: `Critter`.
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn is_pub(self) -> bool {
+        has_pub(self.0)
+    }
+    /// The type it names: `Entity with Stats, Brain`.
+    pub fn ty(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast)
     }
 }
 
@@ -1658,6 +1677,11 @@ impl<'a> ForStmt<'a> {
             .filter(|n| n.kind == K::Name)
             .nth(1)
             .and_then(|n| n.token_kind(K::Ident))
+    }
+    /// The type after the loop's name, `Entity with Effects` of `for foe: Entity with
+    /// Effects in entities`: the loop runs for the items that match [M8].
+    pub fn filter(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast)
     }
     pub fn list(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)

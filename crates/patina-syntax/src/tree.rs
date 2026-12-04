@@ -178,6 +178,9 @@ pub enum SyntaxKind {
     /// `pub data Chapter in "quests/"`: a kind of data file, every file in the
     /// folder one `Chapter` [Q2].
     DataItem,
+    /// `pub type Critter = Entity with Stats, Brain`: a name for a type and the
+    /// components it carries [F12, F16].
+    TypeAlias,
     /// `ref` before a type: the id of a record of that type in the same data [Q6].
     RefMark,
     /// `acts` after a function's signature: a trait's function, or a struct's

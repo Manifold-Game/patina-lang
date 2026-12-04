@@ -817,6 +817,8 @@ impl Parser {
                 }
                 self.end_of_statement();
                 self.finish();
+            } else if self.at_type_alias() {
+                self.type_alias();
             } else if self.at("amount")
                 || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "amount"))
             {
@@ -845,6 +847,36 @@ impl Parser {
         let at = usize::from(self.at("pub"));
         self.peek_nth(at).is_some_and(|t| t.text == "data")
             && self.peek_nth(at + 1).is_some_and(|t| t.kind == K::Ident)
+    }
+
+    /// Whether a type alias starts here: `type Name` or `pub type Name`. `type` is no
+    /// keyword: anywhere else it is a name.
+    fn at_type_alias(&mut self) -> bool {
+        let at = usize::from(self.at("pub"));
+        self.peek_nth(at)
+            .is_some_and(|t| t.kind == K::Ident && t.text == "type")
+            && self.peek_nth(at + 1).is_some_and(|t| t.kind == K::Ident)
+    }
+
+    /// `pub type Critter = Entity with Stats, Brain`, `type StoneCritter = Critter
+    /// with Stone`: a name for a type and what it carries [F12, F16]. A value filter
+    /// is never part of one: `where` goes on a match arm, or is a plain `if` [F13].
+    fn type_alias(&mut self) {
+        self.start(K::TypeAlias);
+        self.eat("pub");
+        self.bump();
+        self.declared_name();
+        if self.expect("=") {
+            self.type_ref();
+        }
+        if self.at("where") {
+            self.recover_with(
+                "a type alias names a type and its components, never a value filter: put `where` on a match arm, or test the value with `if`",
+                false,
+            );
+        }
+        self.end_of_statement();
+        self.finish();
     }
 
     /// A component, or a block (`kind`): the same members either way.
@@ -1644,14 +1676,7 @@ impl Parser {
                 self.bump();
                 loop {
                     self.name();
-                    // Another component follows a comma. `a: T with A, b: U` (the next
-                    // parameter) and `a: T with A,)` (a trailing comma) end the list.
-                    let more = self.at(",")
-                        && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident)
-                        && !self
-                            .peek_nth(2)
-                            .is_some_and(|t| t.kind == K::Punct && t.text == ":");
-                    if !more {
+                    if !self.with_continues() {
                         break;
                     }
                     self.bump();
@@ -1666,6 +1691,22 @@ impl Parser {
             self.error_here(format!("expected a type, found {found}"));
         }
         self.finish();
+    }
+
+    /// Whether the `,` here goes on with a `with` list: another component or trait
+    /// follows it. What follows decides: a `with` item is a name alone, where the
+    /// next parameter is `name:` or `label name:` (`target: Entity with Effects, for
+    /// length: time`), and a trailing comma (`with A,)`) ends the list too [F16].
+    fn with_continues(&mut self) -> bool {
+        let is = |t: Option<&SyntaxToken>, text: &str| {
+            t.is_some_and(|t| t.kind == K::Punct && t.text == text)
+        };
+        if !self.at(",") || self.peek_nth(1).is_none_or(|t| t.kind != K::Ident) {
+            return false;
+        }
+        let param = is(self.peek_nth(2), ":")
+            || (self.peek_nth(2).is_some_and(|t| t.kind == K::Ident) && is(self.peek_nth(3), ":"));
+        !param
     }
 
     // ---- statements --------------------------------------------------------------------
@@ -1746,6 +1787,10 @@ impl Parser {
             // `for id, listing in listings`: a map's key and its value [A5].
             if self.eat(",") {
                 self.declared_name();
+            } else if self.eat(":") {
+                // `for foe: Entity with Effects in entities`: only the items that
+                // match [M8].
+                self.type_ref();
             }
             self.expect("in");
             self.expr();
@@ -2038,7 +2083,15 @@ impl Parser {
         if self.at("return") {
             self.start(K::ReturnStmt);
             self.bump();
-            if !(self.at_newline() || self.at("}") || self.at(";") || self.at_eof() || self.at(","))
+            // A bare `return` ends where the value it stands in does: at a line's end,
+            // a `,`, or the bracket around it (`f(x ?? return)`, `[a ?? return]`).
+            if !(self.at_newline()
+                || self.at("}")
+                || self.at(";")
+                || self.at_eof()
+                || self.at(",")
+                || self.at(")")
+                || self.at("]"))
             {
                 self.expr();
             }
