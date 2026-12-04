@@ -2264,25 +2264,25 @@ impl Glue<'_> {
         // two absences; or, for the second, an owner: `Some(Owner::Player(id))`,
         // the id's sixteen bytes as the engine has them (its two halves, the high
         // one first, each most significant byte first).
-        let size = b.bin32(BinOp::Add, l(extra), i32c(120 + 5));
-        let buf = b.call_fn(
-            patina_ir::runtime::ALLOC,
-            vec![l(size), i32c(4)],
-            &[ValTy::I32],
-        )[0];
+        let buf = match with {
+            None => Self::alloc(&mut b, 120, 4),
+            // The starting values' keys and bytes after it, and their count.
+            Some(_) => {
+                let size = b.bin32(BinOp::Add, l(extra), i32c(120 + 5));
+                b.call_fn(
+                    patina_ir::runtime::ALLOC,
+                    vec![l(size), i32c(4)],
+                    &[ValTy::I32],
+                )[0]
+            }
+        };
         let p = b.bin32(BinOp::Add, l(buf), i32c(4));
         for v in [i64c(i64::from(spawn_as)), l(id)] {
             let next = b.call_fn(crate::codec::VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
             b.assign(p, Expr::Op(l(next)));
         }
         let (space_hi, space_lo) = self.run_space(m, &mut b);
-        for (half, from) in [(space_hi, 0u32), (space_lo, 8)] {
-            for k in 0..8u32 {
-                let down = b.bin64(BinOp::ShrU, l(half), i64c(i64::from(56 - 8 * k)));
-                let byte = b.un(UnOp::Wrap, ValTy::I64, l(down));
-                b.store(MemTy::U8, l(p), from + k, l(byte));
-            }
-        }
+        store_id(&mut b, p, 0, space_hi, space_lo);
         for (k, c) in [b.param(2), b.param(3), b.param(4)].into_iter().enumerate() {
             b.store(MemTy::F64, l(p), 16 + 8 * k as u32, l(c));
         }
@@ -2307,13 +2307,7 @@ impl Glue<'_> {
                 let at = b.bin32(BinOp::Sub, l(p), i32c(1));
                 b.store(MemTy::U8, l(at), 0, i32c(1));
                 b.store(MemTy::U8, l(at), 1, i32c(player as i32));
-                for (half, from) in [(high, 2u32), (low, 10)] {
-                    for k in 0..8u32 {
-                        let down = b.bin64(BinOp::ShrU, l(half), i64c(i64::from(56 - 8 * k)));
-                        let byte = b.un(UnOp::Wrap, ValTy::I64, l(down));
-                        b.store(MemTy::U8, l(at), from + k, l(byte));
-                    }
-                }
+                store_id(b, at, 2, high, low);
                 b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(17)));
             });
         }
@@ -2368,6 +2362,30 @@ impl Glue<'_> {
         b.ret(vec![i64c(0), l(id)]);
         Ok(b.finish())
     }
+}
+
+/// An id's sixteen bytes at `at + from`: `hi`, then `lo`, each most significant byte
+/// first, as the engine has a world's and a player's id; written by a loop, not
+/// sixteen stores.
+fn store_id(b: &mut FnBuilder, at: Local, from: u32, hi: Local, lo: Local) {
+    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let v = b.set(ValTy::I64, Expr::Op(l(hi)));
+    b.loop_(|b| {
+        // Byte `i` is `v >> (56 - 8 * (i % 8))`; `lo` from the ninth.
+        let k = b.bin32(BinOp::And, l(i), i32c(7));
+        let k8 = b.bin32(BinOp::Shl, l(k), i32c(3));
+        let shift = b.bin32(BinOp::Sub, i32c(56), l(k8));
+        let wide = b.un(UnOp::ExtendU, ValTy::I32, l(shift));
+        let down = b.bin64(BinOp::ShrU, l(v), l(wide));
+        let byte = b.un(UnOp::Wrap, ValTy::I64, l(down));
+        let to = b.bin32(BinOp::Add, l(at), l(i));
+        b.store(MemTy::U8, l(to), from, l(byte));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        let half = b.bin32(BinOp::Eq, l(i), i32c(8));
+        b.if_(l(half), |b| b.assign(v, Expr::Op(l(lo))));
+        let more = b.bin32(BinOp::LtU, l(i), i32c(16));
+        b.emit(Inst::BrIf(l(more), 0));
+    });
 }
 
 /// Where a `player-entry`'s fields are, from its start: the player's peer and
