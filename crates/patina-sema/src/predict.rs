@@ -578,7 +578,8 @@ impl Pass<'_> {
                     }
                     let key = args.first().and_then(|a| match &a.kind {
                         ExprKind::Str(s) | ExprKind::Asset(s) => Some(s.clone()),
-                        // A motion's kind is its struct's name in the mod's.
+                        // A motion's kind: its struct's name in the struct's mod's
+                        // (`base-player:dash`), as the checker named it (K1c).
                         ExprKind::ToTrait { name, .. } => Some(name.clone()),
                         _ => None,
                     });
@@ -685,7 +686,8 @@ impl Pass<'_> {
         match target? {
             "Reaction.start_cooldown_of" => Some((1, cooldown_key(self.mod_id, key?), 0)),
             "Client.play_sound" => Some((5, key?.to_string(), 0)),
-            "Entity.start_motion" => Some((3, format!("{}:{}", self.mod_id, key?), 0)),
+            // The kind as the call names it: the struct's mod's (K1c).
+            "Entity.start_motion" => Some((3, key?.to_string(), 0)),
             "Entity.stop_motion" => Some((4, String::new(), 0)),
             "Client.play_fx" => Some((6, key?.to_string(), 0)),
             _ => None,

@@ -107,3 +107,5 @@ struct Swing: Motion {
 4. **The base library's motions.** Should `Tether` steer, and should base gain a
    `Glide`? Recommendation: base-player's call after this lands. That is base content,
    not language.
+   **Decided by the owner, 2026-12-04:** `Tether` does not respond to the movement keys,
+   and base-player gains `Glide` (built; its shape in `docs/decisions.md`).

@@ -1721,6 +1721,9 @@ pub fn declare_types_from(
             for t in s.traits() {
                 match prelude.traits.iter().position(|x| x.name == t.text) {
                     Some(i) => offered.push(i as u16),
+                    // A dependency's struct offering a trait of a mod this one doesn't
+                    // depend on: it offers nothing this mod can name (K1c).
+                    None if origin_of(file).is_some() => {}
                     None => diags.push((
                         file.to_string(),
                         Diagnostic::error(

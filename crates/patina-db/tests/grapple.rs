@@ -432,9 +432,12 @@ fn the_cost_of_a_motion_in_code() {
     // P4 revised (motion-input, 2026-12-01; 26,446 and 15,360 before): the step's entry
     // decodes the player's input after gravity (32 bytes of the call, eleven values)
     // and passes it to the step: 256 bytes, all of it core.
+    // K1c (motions, 2026-12-04; 26,702 and 15,616 before): the checker names a motion's
+    // kind whole (`game:pull`), so the start no longer copies the mod's prefix before
+    // it: 45 bytes fewer, all of it core.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (26_702, 15_616),
+        (26_657, 15_571),
         "the grapple"
     );
     let s1 = sizes(&one.core);

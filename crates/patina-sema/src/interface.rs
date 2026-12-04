@@ -181,20 +181,11 @@ impl Interface {
     ) -> Interface {
         let mut text = String::new();
         // The mod's own traits that aren't `pub`: a dependent can't name them, so a
-        // component's offer of one stays off its surface.
+        // component's or a struct's offer of one stays off its surface.
         let private_traits: BTreeSet<String> = files
             .iter()
             .filter_map(|(_, _, tree)| ast::SourceFile::cast(tree))
             .flat_map(|sf| sf.traits().filter(|t| !t.is_pub()).collect::<Vec<_>>())
-            .filter_map(|t| t.name().map(|n| n.text.clone()))
-            .collect();
-        // The mod's own `pub` traits: what its `pub` structs offer of them is on the
-        // surface, so a dependent's data file fills a field of one with them [K5;
-        // base-lib-4].
-        let public_traits: BTreeSet<String> = files
-            .iter()
-            .filter_map(|(_, _, tree)| ast::SourceFile::cast(tree))
-            .flat_map(|sf| sf.traits().filter(|t| t.is_pub()).collect::<Vec<_>>())
             .filter_map(|t| t.name().map(|n| n.text.clone()))
             .collect();
         for (_, src, tree) in files {
@@ -222,14 +213,17 @@ impl Interface {
             }
             for s in sf.structs().filter(|s| s.is_pub()) {
                 let Some(name) = s.name() else { continue };
-                // Its fields, with their defaults, and the mod's own `pub` traits it
-                // offers: a dependent's data names it where one of those is wanted
-                // [Q2; K5]. Its functions are code, which stays with its mod.
+                // Its fields, with their defaults, and the traits it offers but the
+                // mod's private ones: a dependent's data names it where one of its
+                // `pub` traits is wanted [Q2; K5], and a game starts a dependency's
+                // motion itself, a struct offering the host's `Motion` (K1c; the
+                // owner's decisions, 2026-12-04). Its functions are code, which
+                // stays with its mod.
                 let offers: Vec<&str> = s
                     .traits()
                     .into_iter()
                     .map(|t| t.text.as_str())
-                    .filter(|t| public_traits.contains(*t))
+                    .filter(|t| !private_traits.contains(*t))
                     .collect();
                 let offers = if offers.is_empty() {
                     String::new()
