@@ -894,7 +894,8 @@ call below decided within the rules, owner to confirm, with its alternative]:
   as an entity's (P0908). `world.Waves?.f()` is refused (P0327), since the code's own
   world is always open. `crypt.open_carrier` (an `Entity?`) is bound for it. Client
   code's `world` stays the default world: the player's machine has no `space-of`
-  answer [decided under the owner's delegation, 2026-12-04].
+  answer; so does predicted code's outside `server { }`, on both machines, so the two
+  agree [decided under the owner's delegation, 2026-12-04].
 
 - **A spawn's first values** (TIER-2 D6): `world.spawn(kind, at: place, with:
   Bug(speed: 2.0))`. What follows `with:` is the component's name and its vars by

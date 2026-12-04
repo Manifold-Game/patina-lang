@@ -1000,7 +1000,11 @@ impl Glue<'_> {
             let h = b.bin64(BinOp::Or, l(up), l(low));
             let no_cell = b.un(UnOp::Eqz, ValTy::I32, l(c));
             let some = b.bin64(BinOp::Ne, l(h), i64c(0));
-            let ask = b.bin32(BinOp::And, l(no_cell), l(some));
+            let asked = b.bin32(BinOp::And, l(no_cell), l(some));
+            // Only the server answers `space-of`: a predicted run outside `server { }`
+            // reads the default world on both machines, so the two agree.
+            let server = b.call_fn(crate::predicted::SERVER_SIDE, vec![], &[ValTy::I32])[0];
+            let ask = b.bin32(BinOp::And, l(asked), l(server));
             let rp = Self::alloc(b, 24, 8);
             let args = vec![l(h), l(rp)];
             if self.checked_read(&sig, &args, b).is_ok() {
