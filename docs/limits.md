@@ -462,8 +462,8 @@ Limits are for each mod, each tick:
 
 - A map's keys are `int`s, `string`s, `Player`s, entities, enum cases, teams or item
   ids: "a map's keys are ints, strings, players, entities, enum cases, teams or item
-  ids in this compiler". A map a var keeps has no item-id keys (an item's id lasts the
-  session, P0407). A string key is found by its bytes (`"{quest}/{task}"` made twice is one
+  ids in this compiler". A map a server component's var keeps has no item-id keys (an
+  item's id lasts the session, P0407). A string key is found by its bytes (`"{quest}/{task}"` made twice is one
   key), a player by their lasting id, an entity and a team by theirs; `player.id` is
   that id as text, for a key that joins it with something else. An entity key whose
   entity is gone drops out when a run reads the map from its var. Floats, quantities,
@@ -590,18 +590,14 @@ Limits are for each mod, each tick:
   a reaction cooldown on the holder's body, keyed `<group>#<the item's identity in this
   session>`: two stacks of one kind and the same data share one, two Unique items never
   do, and they count toward the mod's cooldowns on that body. They aren't saved. A task
-  whose item is gone reads its cooldowns as ready and starts none.
+  whose item is gone reads its cooldowns as ready and starts none. A time kept on the
+  item, following it to its next holder (the owner's per-item cooldown, 2026-12-04),
+  isn't built: it waits on the engine.
 - **`item.id` (`ItemId`, O6):** that identity as a value: the same as the item moves
   between slots and players, and on the server and the holder's machine. `==`, a map's
   key and a `pub fn`'s argument to another mod; no number, no text (P0301). It lasts the
   session: a server component's var keeps neither one nor a map by them (P0407), a
-  `client component`'s var may. `entity.item_cooldown_ready(group, item:)` and
-  `entity.start_item_cooldown(group, item:, for:)` keep a body's cooldown for one item
-  under the key above, so a dependency (base's `Cooldown`, `per: .item`) keeps the one
-  `item.cooldown_ready` does; in predicted code, only on the presser's own body. The
-  time is the holder's: an item handed to another player starts ready for them, and
-  its time with the first holder stays theirs. A task whose item is gone reads
-  `item.id` as no item's, which every cooldown for it reads as ready.
+  `client component`'s var may. A task whose item is gone reads `item.id` as no item's.
 - **`upgrade(old)`** runs once for each part of a stack saved by an older release, when
   the stack loads (a chest's stacks when its chunk loads), with no world, as a
   component's does. Between releases a development build's vars carry over by name and

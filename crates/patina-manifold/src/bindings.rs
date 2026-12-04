@@ -504,16 +504,6 @@ pub enum Lowering {
         func: (String, String),
         tick_rate: (String, String),
     },
-    /// An entity's reaction cooldown for one item (`e.item_cooldown_ready(group,
-    /// item:)`, `e.start_item_cooldown(group, item:, for:)`): the entity's, by the
-    /// key `item.cooldown_ready` makes for that item [O6].
-    EntityItemCooldownReady {
-        func: (String, String),
-    },
-    EntityItemStartCooldown {
-        func: (String, String),
-        tick_rate: (String, String),
-    },
     /// `entity.motion.start(m, until:)`: the motion's kind and bytes, ended as
     /// `until` says (`motion.start`, or `start-until-released`) [P4].
     StartMotion {
@@ -859,9 +849,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:input"
         | "guest:player.input"
         | "guest:tags" => true,
-        "guest:item.cooldown_ready" | "guest:entity.item_cooldown_ready" => {
-            read_mode("manifold:entity/predicted#cooldown-ready-of")
-        }
+        "guest:item.cooldown_ready" => read_mode("manifold:entity/predicted#cooldown-ready-of"),
         "guest:input.held" => read_mode("manifold:entity/entity#input-held"),
         // A tag's question: the server's, or a press's [P3; tags-and-cues].
         "guest:tags.contains" => {
@@ -1306,10 +1294,10 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 .predicted_of("manifold:entity/entity#input-value")
                 .map_or(Predicted::Server, class),
             // The item's cooldown is its holder's, as the host says a body's is.
-            Some("guest:item.cooldown_ready" | "guest:entity.item_cooldown_ready") => d
+            Some("guest:item.cooldown_ready") => d
                 .member("Reaction", "cooldown_ready_of")
                 .map_or(Predicted::Server, |x| class(&x.predicted)),
-            Some("guest:item.start_cooldown" | "guest:entity.start_item_cooldown") => d
+            Some("guest:item.start_cooldown") => d
                 .member("Reaction", "start_cooldown_of")
                 .map_or(Predicted::Server, |x| class(&x.predicted)),
             Some(t)
@@ -1471,13 +1459,6 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:item.kind") => Lowering::ItemKindKey,
             Some("guest:item.slot") => Lowering::ItemSlot,
             Some("guest:item.id") => Lowering::ItemId,
-            Some("guest:entity.item_cooldown_ready") => Lowering::EntityItemCooldownReady {
-                func: any_fn("Reaction", "cooldown_ready_of")?,
-            },
-            Some("guest:entity.start_item_cooldown") => Lowering::EntityItemStartCooldown {
-                func: any_fn("Reaction", "start_cooldown_of")?,
-                tick_rate: split_function("manifold:world/world-time#tick-rate", &version)?,
-            },
             Some("guest:item.cooldown_ready") => Lowering::ItemCooldownReady {
                 func: any_fn("Reaction", "cooldown_ready_of")?,
             },

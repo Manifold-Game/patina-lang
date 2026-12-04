@@ -1074,28 +1074,6 @@ impl<'a> Glue<'a> {
                 Lowering::ItemKindKey => self.item_kind_fn(m),
                 Lowering::ItemSlot => self.item_slot_fn(m),
                 Lowering::ItemId => self.item_id_fn(m),
-                // The entity's cooldown glue, then the item's key over it [O6].
-                Lowering::EntityItemCooldownReady { func } => {
-                    for f in
-                        self.predicted_host_fns(m, self.pred_global, None, None, Some(func), None)?
-                    {
-                        add(m, f);
-                    }
-                    Self::entity_item_cooldown_ready_fn()
-                }
-                Lowering::EntityItemStartCooldown { func, tick_rate } => {
-                    for f in self.predicted_host_fns(
-                        m,
-                        self.pred_global,
-                        None,
-                        None,
-                        None,
-                        Some((func, tick_rate)),
-                    )? {
-                        add(m, f);
-                    }
-                    Self::entity_item_start_cooldown_fn()
-                }
                 // The holder's cooldown glue, then the item's over it.
                 Lowering::ItemCooldownReady { func } => {
                     for f in
@@ -2071,24 +2049,6 @@ impl<'a> Glue<'a> {
                                 _ => crate::item_kinds::ITEM_SLOT,
                             };
                             out.push(call(name, args, results));
-                        }
-                        // The entity's two values, the group, the item's id (and the
-                        // time) [O6].
-                        Lowering::EntityItemCooldownReady { .. } => {
-                            needed.insert(binding);
-                            out.push(call(
-                                crate::item_kinds::ENTITY_ITEM_COOLDOWN_READY,
-                                args,
-                                results,
-                            ));
-                        }
-                        Lowering::EntityItemStartCooldown { .. } => {
-                            needed.insert(binding);
-                            out.push(call(
-                                crate::item_kinds::ENTITY_ITEM_START_COOLDOWN,
-                                args,
-                                results,
-                            ));
                         }
                         Lowering::BlockPosition
                         | Lowering::BlockAt

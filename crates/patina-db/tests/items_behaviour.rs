@@ -1005,81 +1005,79 @@ item Rod: Carried {
 // ---- O6: an item's id ----------------------------------------------------------------
 
 /// O6 (the owner's decision, 2026-12-04): `item.id` is the item's identity within the
-/// session (`active-item.shared`, 5 here), which both machines know, so predicted code
-/// passes it on: a cooldown kept on a body for that item alone
-/// (`holder.item_cooldown_ready(g, item: id)`) is the one `item.cooldown_ready(g)`
-/// keeps, on each machine.
+/// session (`active-item.shared`, 55 in the record), and another mod's `pub fn` takes
+/// it as a value: the call carries the number, though the script never sees one. It
+/// compares with `==` and keys a map.
 #[test]
-fn an_items_id_keys_a_cooldown_on_a_body_for_that_item_alone() {
-    const TORCH: &str = "item Torch: Carried {
-    sync var charges = 3
-    predicted on press(@game:cast) {
-        let id = item.id
-        if id == item.id && item.cooldown_ready(\"zap\") && holder.item_cooldown_ready(\"zap\", item: id) {
-            holder.start_item_cooldown(\"zap\", item: id, for: 2s)
-        }
-    }
-}
-";
-    for server in [false, true] {
-        let Some((_, writes, cooldowns)) = press_torch_with(server, TORCH) else {
-            return;
-        };
-        assert!(writes.borrow().is_empty(), "{:?}", writes.borrow());
-        assert_eq!(
-            *cooldowns.borrow(),
-            vec![
-                ("cooldown-ready-of".to_string(), 4, "zap#5".to_string()),
-                ("cooldown-ready-of".to_string(), 4, "zap#5".to_string()),
-                ("start-cooldown-of".to_string(), 4, "zap#5".to_string()),
-            ],
-            "on the {}",
-            if server {
-                "server"
-            } else {
-                "presser's machine"
-            }
-        );
-    }
-}
-
-/// O6: an item's predicted press passes its id to base's `Cooldown` (`per: .item`) on
-/// its holder's body, a dependency's function predicted on its first parameter, the
-/// holder: it builds, both halves.
-#[test]
-fn an_item_passes_its_id_to_bases_cooldown_in_predicted_code() {
+fn an_items_id_crosses_to_another_mods_function_as_its_value() {
     let Some(backend) = backend() else { return };
     let mut lib = patina_db::Db::new(std::sync::Arc::clone(&backend));
     lib.set_assets(assets());
-    lib.set_namespace(Some("base".to_string()));
+    lib.set_namespace(Some("tracking".to_string()));
     lib.set_file(
-        "scripts/cooldown.pta",
-        read_base("base-logic/scripts/cooldown.pta"),
+        "scripts/tracker.pta",
+        "pub component Tracker {
+    sync var seen = 0
+    pub fn saw(item id: ItemId) {
+        let again = [id: 1]
+        seen += again[id] ?? 0
+    }
+}
+"
+        .to_string(),
     );
-    let b = lib.build("base-logic", &Default::default());
+    let b = lib.build("tracking-lib", &Default::default());
     let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "base's Cooldown builds: {errors:#?}");
-    let surface = lib.interface("base-logic");
-    assert!(
-        surface.text.contains("item id: ItemId? = none"),
-        "{}",
-        surface.text
-    );
-    let wand = "item Wand: Carried {
-    sync var casts = 0
-    predicted on press(@game:cast) {
-        if holder.Cooldown.ready_for(holder, item: item.id) {
-            holder.Cooldown.start_for(holder, item: item.id)
-            casts += 1
+    assert!(errors.is_empty(), "the tracker builds: {errors:#?}");
+    let surface = lib.interface("tracking-lib");
+    assert!(surface.text.contains("item id: ItemId"), "{}", surface.text);
+    let rod = "item Rod: Carried {
+    on equipped(slot: Slot) {
+        let id = item.id
+        if id == item.id {
+            holder.Tracker.saw(item: id)
         }
     }
 }
 ";
     let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
     db.set_assets(assets());
-    db.set_file("scripts/wand.pta", wand.to_string());
+    db.set_file("scripts/rod.pta", rod.to_string());
     db.set_interfaces(vec![surface]);
-    linked(db.build(MOD, &Default::default()));
+    let linked = linked(db.build(MOD, &Default::default()));
+    let rec = activity_of(&backend, "game:rod", true, 0);
+    let mut h = Scripted::new();
+    h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    h.on("manifold:core/journal#begin", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:core/journal#commit", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:core/diagnostics#enter", |_, _| Ok(vec![]));
+    h.on("manifold:core/diagnostics#leave", |_, _| Ok(vec![]));
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&rec);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, rec.len() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#read-state", |cx, args| {
+        let rp = args[5].i32() as u32;
+        for k in 0..3 {
+            cx.u64(rp + 8 * k, 0);
+        }
+        Ok(vec![])
+    });
+    let calls: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
+    let seen = Rc::clone(&calls);
+    h.on("manifold:interop/calls#call", move |cx, args| {
+        seen.borrow_mut().push(cx.bytes(args[4], args[5]));
+        cx.list_at(args[6].i32() as u32, 0, 4, &[]);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.call("patina.sys.entity", &[Val::I32(1)]).unwrap();
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+    // `item: 55`, its value as a varint, as a placed thing's id crosses.
+    assert_eq!(*calls.borrow(), vec![vec![55]], "the id, by its value");
 }
 
 /// O6: an item's id lasts the session, so a server component's var keeps neither one

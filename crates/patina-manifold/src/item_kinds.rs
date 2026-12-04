@@ -417,11 +417,6 @@ pub const ITEM_START_COOLDOWN: &str = "patina.item.start_cooldown";
 /// `id() -> i64`: the run's item's id, its identity within the session
 /// ([`REC_SHARED`]) [O6, the owner's decision of 2026-12-04].
 pub const ITEM_ID: &str = "patina.item.id";
-/// `item_cooldown_ready(entity, entity id, group ptr, len, item) -> bool`: whether
-/// the entity's reaction cooldown `group` for the item `item` has run out [O6].
-pub const ENTITY_ITEM_COOLDOWN_READY: &str = "patina.item.cooldown_ready_of";
-/// `start_item_cooldown(entity, entity id, group ptr, len, item, time)`: start it.
-pub const ENTITY_ITEM_START_COOLDOWN: &str = "patina.item.start_cooldown_of";
 
 /// The dispatch of item component `c`'s activity.
 pub fn dispatch_name(c: usize) -> String {
@@ -637,14 +632,6 @@ impl Glue<'_> {
     /// key under the mod's id.
     fn item_cooldown_key(b: &mut FnBuilder, rec: Local, gp: Local, gn: Local) -> (Local, Local) {
         let shared = b.load(MemTy::I64, l(rec), REC_SHARED);
-        Self::cooldown_key_of(b, shared, gp, gn)
-    }
-
-    /// The key of the cooldown `group` for the item whose id is `shared`:
-    /// `<group>#<shared>`, what [`Self::item_cooldown_key`] makes for the run's own
-    /// item, so `item.cooldown_ready(g)` and `holder.item_cooldown_ready(g, item:
-    /// item.id)` are one cooldown [O6].
-    fn cooldown_key_of(b: &mut FnBuilder, shared: Local, gp: Local, gn: Local) -> (Local, Local) {
         let digits = b.call_fn(
             patina_ir::runtime::INT_TO_STR,
             vec![l(shared)],
@@ -682,59 +669,6 @@ impl Glue<'_> {
         let r = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
         let shared = b.load(MemTy::I64, l(r), REC_SHARED);
         b.ret(vec![l(shared)]);
-        b.finish()
-    }
-
-    /// [`ENTITY_ITEM_COOLDOWN_READY`]: the entity's
-    /// [`crate::predicted::COOLDOWN_READY`] for the item's key. No item's (an id of
-    /// 0) is ready [O6].
-    pub fn entity_item_cooldown_ready_fn() -> Function {
-        let mut b = FnBuilder::new(
-            ENTITY_ITEM_COOLDOWN_READY,
-            vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I64],
-            vec![ValTy::I32],
-        );
-        let shared = b.param(4);
-        let gone = b.un(UnOp::Eqz, ValTy::I64, l(shared));
-        b.if_(l(gone), |b| b.ret(vec![i32c(1)]));
-        let (gp, gn) = (b.param(2), b.param(3));
-        let (kp, kn) = Self::cooldown_key_of(&mut b, shared, gp, gn);
-        let ready = b.call_fn(
-            crate::predicted::COOLDOWN_READY,
-            vec![l(b.param(0)), l(b.param(1)), l(kp), l(kn)],
-            &[ValTy::I32],
-        )[0];
-        b.ret(vec![l(ready)]);
-        b.finish()
-    }
-
-    /// [`ENTITY_ITEM_START_COOLDOWN`]: the entity's
-    /// [`crate::predicted::START_COOLDOWN`] for the item's key. No item has nothing
-    /// to cool [O6].
-    pub fn entity_item_start_cooldown_fn() -> Function {
-        let mut b = FnBuilder::new(
-            ENTITY_ITEM_START_COOLDOWN,
-            vec![
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::I32,
-                ValTy::I32,
-                ValTy::I64,
-                ValTy::F64,
-            ],
-            vec![],
-        );
-        let shared = b.param(4);
-        let gone = b.un(UnOp::Eqz, ValTy::I64, l(shared));
-        b.if_(l(gone), |b| b.ret(vec![]));
-        let (gp, gn) = (b.param(2), b.param(3));
-        let (kp, kn) = Self::cooldown_key_of(&mut b, shared, gp, gn);
-        b.call_fn(
-            crate::predicted::START_COOLDOWN,
-            vec![l(b.param(0)), l(b.param(1)), l(kp), l(kn), l(b.param(5))],
-            &[],
-        );
-        b.ret(vec![]);
         b.finish()
     }
 

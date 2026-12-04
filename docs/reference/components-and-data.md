@@ -393,13 +393,9 @@ item Lantern: Carried {
 - `item.id` is the item's id (`ItemId`): the same for that item as it moves between
   slots and between players, and the same on the server and the holder's machine, so
   predicted code may hand it on. It compares with `==`, keys a map and crosses to
-  another mod's `pub fn`; it is no number. It lasts the session (a reload may change
-  it), so a server component's var keeps neither one nor a map by them (P0407); a
-  `client component`'s var may. Another mod keeps a cooldown for the item with it:
-  `holder.Cooldown.ready_for(holder, item: item.id)` on base's `Cooldown` (`per:
-  .item`), or a body's own, `holder.item_cooldown_ready("zap", item: id)` and
-  `holder.start_item_cooldown("zap", item: id, for: 2s)`, which is the cooldown
-  `item.cooldown_ready("zap")` keeps.
+  another mod's `pub fn` (`holder.Tracker.saw(item: item.id)`); it is no number. It
+  lasts the session (a reload may change it), so a server component's var keeps neither
+  one nor a map by them (P0407); a `client component`'s var may.
 
 ```patina
 item Candle: Carried {

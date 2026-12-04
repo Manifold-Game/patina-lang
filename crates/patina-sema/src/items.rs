@@ -4446,7 +4446,7 @@ fn var_sig(
                                 a_type(cx.prelude, ty)
                             ),
                         )
-                        .help("pass it on as you run (`cooldown.ready_for(holder, item: item.id)`), or keep it in a `client component`'s var, which doesn't save"),
+                        .help("pass it on as you run (`holder.Tracker.saw(item: item.id)`), or keep it in a `client component`'s var, which doesn't save"),
                     );
                     return None;
                 }
@@ -4471,7 +4471,7 @@ fn var_sig(
                         at,
                         "a component var can't keep a map by item ids: an item's id lasts the session, and a reload may change it",
                     )
-                    .help("pass the id on as you run (`cooldown.ready_for(holder, item: item.id)`)"),
+                    .help("pass the id on as you run (`holder.Tracker.saw(item: item.id)`)"),
                 );
                 None
             }
