@@ -56,21 +56,24 @@ path         = word { ( '/' | '.' ) word } ;
 
 ```ebnf
 file         = { item } ;
-item         = component | block | brush | gizmo | struct | enum | trait | extend
-             | data_kind | amount | function | constant ;
+item         = deprecated? ( component | block | item_kind | brush | gizmo | struct
+             | enum | trait | extend | data_kind | amount | function | constant ) ;
+deprecated   = 'deprecated' '(' text_lit ')' ;                     (* X6: its line or the one before *)
 constant     = 'let' name [ ':' type ] '=' expr NL ;               (* D4 *)
 
 component    = 'pub'? 'client'? 'component' Name traits? '{' { member } '}' ;
 block        = 'pub'? 'block' Name traits? '{' { member } '}' ;
+item_kind    = 'pub'? 'item' Name traits? '{' { member } '}' ;     (* O6 *)
 brush        = 'pub'? 'brush' Name '{' { member } '}' ;
 gizmo        = 'gizmo' 'for' type '{' { member } '}' ;
 traits       = ':' Name { ',' Name } ;
 
-struct       = 'pub'? 'struct' Name traits? '{' { field | function } '}' ;
-field        = name ':' type [ '=' expr ] NL ;
+struct       = 'pub'? 'unique'? 'struct' Name traits? [ 'was' Name { ',' Name } ]
+               '{' { field | function } '}' ;                       (* unique: A6 *)
+field        = deprecated? name ':' type [ '=' expr ] NL ;
 enum         = 'pub'? 'enum' Name '{' { case ( ',' | NL ) } '}' ;
 case         = name [ '(' params ')' ] ;
-trait        = 'pub'? 'trait' Name '{' { function | event } '}' ;
+trait        = 'pub'? 'trait' Name '{' { deprecated? ( function | event ) } '}' ;
 extend       = 'extend' Name { '.' Name } traits? '{' { function } '}' ;
 data_kind    = 'pub'? 'data' Name 'in' text_lit NL ;
 amount       = 'pub'? 'amount' Name NL ;
@@ -83,10 +86,10 @@ properties) and no `on tick`; a brush has settings, `on stroke` and `fn cell`; a
 ## Members
 
 ```ebnf
-member       = setting | state | needs | event | function | handler | upgrade ;
+member       = deprecated? ( setting | state | needs | event | function | handler | upgrade ) ;
 
 setting      = 'let' name [ ':' type ] [ '=' expr ] NL ;
-state        = sync? 'var' name [ ':' type ] [ '=' expr ] [ 'was' name { ',' name } ] NL ;
+state        = 'pub'? sync? 'var' name [ ':' type ] [ '=' expr ] [ 'was' name { ',' name } ] NL ;
 sync         = 'sync' [ '(' name ')' ] ;                          (* owner, viewers *)
 needs        = 'needs' name ':' type NL ;
 event        = 'pub'? sync? 'event' name [ '(' params ')' ] NL ;
@@ -117,7 +120,7 @@ trigger      = 'every' '~'? expr [ ',' 'chance' ':' expr ]        (* timers *)
 
 ```ebnf
 block        = '{' { statement } '}' ;
-statement    = local | assign | if_stmt | for | while
+statement    = local | assign | if_stmt | mod_block | for | while
              | 'break' NL | 'continue' NL | return | fail | emit | defer | server
              | expr NL ;
 
@@ -125,6 +128,7 @@ local        = ( 'let' | 'var' ) name [ ':' type ] '=' expr NL ;
 assign       = expr ( '=' | '+=' | '-=' | '*=' | '/=' ) expr NL ;
 if_stmt      = 'if' ( 'let' name [ ':' type ] '=' expr | expr ) block
                [ 'else' ( if_stmt | block ) ] ;
+mod_block    = 'if' 'mod' name block ;                             (* X5: `mod` is no keyword *)
 for          = 'for' name [ ',' name ] 'in' expr block ;
 while        = 'while' expr block ;
 return       = 'return' [ expr ] NL ;
@@ -168,7 +172,8 @@ race_arm     = 'until'? expr '=>' ( expr | block ) ( ',' | NL ) ;
 (* other reading. The checker says what a plain `wait e` or a race arm waits for: *)
 (* a time (`wait 7s`), an event (`wait door.opened`) or a call (`wait ring()`).    *)
 
-postfix      = primary { args | '.' name | '?.' name | '[' index_args ']' } ;
+postfix      = primary { args | '.' name [ '?' ] | '?.' name | '[' index_args ']' } ;
+(* `.Name?`, glued: the component of that kind on the entity, or none (C2). *)
 primary      = literal | name | '.' name | if_expr | match
              | '[' [ expr { ',' expr } ] ']'                        (* list *)
              | '[' ':' ']' | '[' expr ':' expr { ',' expr ':' expr } ']'   (* map *)
@@ -239,13 +244,7 @@ These are decided in [decisions.md](decisions.md) and the parser does not take t
 ```ebnf
 import       = 'import' name '.' Name [ 'as' Name ] NL ;           (* X1 *)
 type_alias   = 'pub'? 'type' Name '=' type NL ;                     (* F6, F12 *)
-unique       = 'unique' struct ;                                    (* A6 *)
-item_kind    = 'pub'? 'item' Name traits? '{' { member } '}' ;     (* O6 *)
-deprecated   = 'deprecated' '(' text_lit ')' item ;                 (* X6 *)
-mod_block    = 'if' 'mod' name block ;                              (* X5 *)
-pub_var      = 'pub' state ;                                        (* C3 *)
 for          = 'for' name [ ':' type ] … ;                          (* M8: a type filters *)
-postfix      = … | '.' Name '?' ;                                   (* C2: a component that may be missing *)
 ```
 
 ## Open
