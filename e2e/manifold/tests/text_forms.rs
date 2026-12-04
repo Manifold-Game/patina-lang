@@ -54,7 +54,7 @@ const PARTS: &[&str] = &["patina-told:teller", "patina-told:teller--public"];
 fn reader(dir: &std::path::Path, locale: &str) -> manifold_l10n::Localizer {
     let en = std::fs::read_to_string(dir.join("locales/en/patina-text.ftl"))
         .expect("the build writes the mod's catalog");
-    let files = ["en", "fr"]
+    let files: Vec<_> = ["en", "fr"]
         .into_iter()
         .map(|lang| manifold_l10n::CatalogFile {
             locale: lang.into(),

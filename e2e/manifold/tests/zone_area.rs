@@ -136,7 +136,7 @@ fn a_zones_area_from_its_data_file_is_protected() {
     // A local host joins as an admin: make ada a plain player who may build.
     let changed = server
         .with_world(move |world| {
-            let mut table = world.resource_mut::<ConnectionPermission>();
+            let table = world.resource_mut::<ConnectionPermission>();
             let Some(mut grant) = table.grant_of(player).cloned() else {
                 return false;
             };
