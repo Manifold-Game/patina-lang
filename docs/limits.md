@@ -208,13 +208,15 @@ Limits are for each mod, each tick:
   component's function that the entity has no such component yet.
 - A mod may have 512 things of its own making alive, and make 64 in a tick, unless its
   `mod.toml` asks for more (`entity.live.max`, `entity.spawns-per-tick.max`).
-- **`with:` gives the new thing one component's first values** (TIER-2 D6):
-  `world.spawn(kind, at: place, with: Bug(speed: 2.0))`. The component is one of the
-  mod's own server components (P0332), and `with:` names its vars, each once (P0333),
-  up to its first 64; every other var starts as `Bug` declares it, over what the
-  prefab's data gave it, and its settings are the prefab's. One component a spawn.
-  The thing still exists from the next tick, as above. An engine without
-  `EntityOp::SpawnWith` builds no `with:`, and says so.
+- **`with:` gives the new thing its components' first values** (TIER-2 D6; a list,
+  the owner's decision 7, 2026-12-04): `world.spawn(kind, at: place, with: Bug(speed:
+  2.0))`, or several, `with: [Bug(speed: 2.0), Glow(level: 3)]`. Each component is one
+  of the mod's own server components (P0332), given once (P0333), and names its vars,
+  each once (P0333), up to its first 64; every other var starts as its component
+  declares it, over what the prefab's data gave it, and its settings are the prefab's.
+  The engine takes at most 64 parts a spawn, one or more a component: a list past that
+  fails the build. The thing still exists from the next tick, as above. An engine
+  without `EntityOp::SpawnWith` builds no `with:`, and says so.
 - `world.spawn(kind, at: place, owner: player)` makes the new entity that player's
   own; without `owner:` it is the mod's. Spawning for a player needs `entity.others`
   under `[permissions] uses` in the mod's `mod.toml`; without it the run fails at the
