@@ -248,6 +248,8 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.read_drop` | `drop.kind`, `drop.count`, `drop.dropped_by` [H6]. |
 | `Entity.ref_of` | `world.carrier`, `player.realm`. |
 | `Entity.reserve_ids`, `spawn_as` | `world.spawn(prefab, at:)`, which keeps the entity it will be [dec:369-372]. |
+| `Entity.spawn_with` | `world.spawn(prefab, at:, with: Bug(speed: 2.0))`: the spawn, its new thing carrying the mod's component `Bug` from its first tick, each var as given or as declared, written as the run writes the component's parts back (`EntityOp::SpawnWith`) [TIER-2 D6; reach, 2026-12-04]. |
+| `Entity.world_space` | `world`, `realm` and what reads them (`world.space`, `world.players`, `world.carrier`, `world.spawn`, `world.tell`, a query's region): the world the code's entity is in (`space-of`, `manifold:world/world-spaces`), the default world for code with none [O8; reach, 2026-12-04]. |
 | `Entity.resolve` | An entity kept across a `wait`, found again [T6]. |
 | `Entity.start_motion_until_released` | `entity.motion.start(m, until: .released(@action))` [P4]. |
 | `Events.take`, `handled`, `handled_parts` | Every declared handler's events; a block's timer and catch-up cells, each run alone [D06]. |

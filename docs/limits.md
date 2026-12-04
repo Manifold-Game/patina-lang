@@ -206,6 +206,13 @@ Limits are for each mod, each tick:
   component's function that the entity has no such component yet.
 - A mod may have 512 things of its own making alive, and make 64 in a tick, unless its
   `mod.toml` asks for more (`entity.live.max`, `entity.spawns-per-tick.max`).
+- **`with:` gives the new thing one component's first values** (TIER-2 D6):
+  `world.spawn(kind, at: place, with: Bug(speed: 2.0))`. The component is one of the
+  mod's own server components (P0332), and `with:` names its vars, each once (P0333),
+  up to its first 64; every other var starts as `Bug` declares it, over what the
+  prefab's data gave it, and its settings are the prefab's. One component a spawn.
+  The thing still exists from the next tick, as above. An engine without
+  `EntityOp::SpawnWith` builds no `with:`, and says so.
 - `world.spawn(kind, at: place, owner: player)` makes the new entity that player's
   own; without `owner:` it is the mod's. Spawning for a player needs `entity.others`
   under `[permissions] uses` in the mod's `mod.toml`; without it the run fails at the
@@ -289,12 +296,18 @@ Limits are for each mod, each tick:
   library's `Health` (base-vitals) is written on them; `Effects` isn't yet (reach-1,
   base-lib-2).
 - An effect is applied at level 1; a time is rounded to whole ticks, at least one.
-  Nothing removes an effect, or reads what an entity has.
+  `entity.remove_effect(effect)` ends every instance of it the entity has, at once
+  (reach); nothing reads which effects an entity has.
+- `entity.stat(of: @base:max_health)` is the entity's final value of a stat now, after
+  its modifiers and effects (a resource stat's current value), a `float?`: `none` when
+  the entity has no such stat or is gone. A key the game has no stat of fails the run.
+  Server code only (predicted code reads one inside `server { }`); it reads one entity
+  at a time, each read a host call (reach).
 - An entity's own hits, heals and death are heard through the `Vitals` host part
   (`needs vitals: Vitals`, then `on vitals.damaged(amount, by, left)`, `healed`, and
   `died(by)`, `by` an `Entity?`), which base's `Health` re-raises as
   `on health.died(by:)`; a plain `on died` is no event (T7). What is left is the hit's
-  or heal's own report: no script reads a stat yet (engine ask E10).
+  or heal's own report, or `entity.stat` (above).
 - A damage type or an effect the game doesn't have fails the run at the call; so does
   an op the engine's checks refuse (a negative heal, a mod without the permission).
 
@@ -1254,6 +1267,12 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `.third_person`, `.third_person_front`; tier 1). Its aspect, viewport size and the mod
   controlling it aren't read. Before the camera exists there is none, and reading `camera` ends that
   entity's frame, as `me` does.
+- `crosshair.block` and `crosshair.place` are what this machine's player aims at with
+  the crosshair (the engine's `manifold:cursor_target_view`, reach): the block breaking
+  acts on and the cell in front of its face, where placing puts a block. They are cast
+  from the eye along the view within the world's reach, as breaking is; an entity nearer
+  along the view, nothing in reach, or no camera yet makes both `none`, and the run
+  goes on. Client code's; server code is refused them (P0859), and asks with a request.
 - `pointer` is this machine's pointer this client tick (the engine's
   `manifold:pointer_view`; tier 1). `pointer.free` is whether the cursor is free, not
   grabbed for looking around, and `pointer.over_view` whether it is over the game's view,
@@ -1431,13 +1450,15 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   Which components sit on which carrier is the experience's data,
   `data/scope_components/<name>.ron` (`scope: World`, `Realm("<key>")` or `Experience`).
   Reading another component's var isn't built (P0909): its `pub fn`s are called.
-- **`world` and `realm` are the save's own world and its realm** in this compiler, not
-  the world the code's entity is in (that needs an engine call for an entity's world;
-  `world-spaces` has only `realm-of-player`). `realm.Comp` is the component on the
-  carrier of the realm the save's own world is in: `world-info` of that world names the
-  realm, and `scope-carrier` of the realm is the carrier, each asked at the read. A
-  world the engine names no realm of, or a realm with no components of its own, fails
-  the run in words. `player.realm.Comp` is the player's realm's.
+- **`world` and `realm` are the world the code's entity is in and its realm**
+  (`space-of`; reach): a body sent into a crypt reads the crypt's `world.Waves`,
+  `world.players` and `world.space`, and spawns there. Code with no entity's world to
+  ask (an entity already gone, or client code, whose machine has no such answer) has
+  the save's own world. `realm.Comp` is the component on the carrier of that world's
+  realm: `world-info` of the world names the realm, and `scope-carrier` of the realm is
+  the carrier, each asked at the read. A world the engine names no realm of, or a realm
+  with no components of its own, fails the run in words. `player.realm.Comp` is the
+  player's realm's.
 - **A world opened by code**, `realm.open_world(@game:crypt)`, is a `WorldSpace`: safe to
   keep in any component's var. It opens when the run succeeds, at the tick's end; a
   failed run opens nothing. It joins its kind's realm (the kind's data says which).
@@ -1451,8 +1472,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   players), is reported then, and the run's other changes stand. None is a `fails` the
   code handles.
 - **Another world's components**, `crypt.Waves`, are on its carrier while it is open;
-  reading one of a world that isn't open fails the run (the decision has it read
-  `none`, which waits on `.Name?`, P0212).
+  reading one of a world that isn't open fails the run. `crypt.Waves?.start()`, as a
+  statement, is the call while the world is open and nothing when it isn't (reach);
+  read as a value (`crypt.Waves?.count()` in an expression) it is the limit an
+  entity's `?.` has (P0908). `world.Waves?.f()` is refused (P0327): the code's own
+  world is always open.
 - **Events**: `on opened` and `on closing` are heard by a world's own components, on its
   carrier; `on world_closed(world:)` and `on player_changed_world(player:, from:, to:)` by
   the experience's components, on its carrier. Not built: sending an entity that isn't a

@@ -7739,7 +7739,7 @@ impl Cx<'_> {
             _ => None,
         };
         let Some(ci) = ci else {
-            self.args_alone(Some(&given));
+            self.args_alone(Some(given.as_slice()));
             shape(self);
             return None;
         };
