@@ -922,6 +922,9 @@ fn b_a_traits_calls_and_events_carry_lists_maps_things_and_trait_values() {
     );
 }
 
+/// A raise the host saw: whose key (the trait's, or `own`), the event, its values' bytes.
+type Raised = (String, String, Vec<u8>);
+
 /// The offering component's entry reads a list, a map and a struct's trait value,
 /// and raises the trait's event with its values' bytes: the component's own event
 /// and the trait's, each the same bytes.
@@ -932,7 +935,7 @@ fn b_the_offerer_reads_them_and_raises_its_event_with_its_values() {
     let callee = linked(b);
     let decls = declared(&backend, &callee);
     let type_id = patina_manifold::decls::type_id(&format!("{DEP}:shop"));
-    let raised: Rc<RefCell<Vec<(String, String, Vec<u8>)>>> = Rc::default();
+    let raised: Rc<RefCell<Vec<Raised>>> = Rc::default();
     let mut h = Scripted::new();
     h.parts.insert((4, type_id), default_of(&decls, "shop"));
     h.on("manifold:entity/entity#ref-of", |cx, args| {
