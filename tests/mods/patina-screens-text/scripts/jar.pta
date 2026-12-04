@@ -58,6 +58,18 @@ component Brew {
     }
 }
 
+// The player's own machine marks that it has the brew's countdown open: client code
+// asks this machine (`me.has_screen_open`, the engine's `is-open-local`), here about a
+// screen the server opened.
+client component BrewHud {
+    on frame {
+        if entity != me { return }
+        if me.has_screen_open(@patina-screens-text:brew) {
+            draw.marker(at: 1m * .up, colour: .yellow, size: 0.5m)
+        }
+    }
+}
+
 // A kettle: a use starts the player's brew and opens its countdown for them.
 block Kettle {
     on use(player: Player) {

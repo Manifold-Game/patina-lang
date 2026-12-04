@@ -1136,7 +1136,10 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   nothing back; `has_screen_open` is a read.
 - In client code, `me.open_screen(@s, on:)` and `me.close_screen(@s)` open and close
   on this machine at once: never a team's screen, and the server hears no close of
-  it. `has_screen_open` is the server's.
+  it. `me.has_screen_open(@s)` asks this machine (the engine's `is-open-local`):
+  whether it has the screen open now, one the server opened for its player or one
+  client code opened here. A server's open reaches the machine a moment after the run
+  that opened it, so for that moment it is not open here yet.
 - `on screen_closed(player: Player, screen: Screen)` is heard by the mod's components
   on what the screen was about: the entity or the team's entity (found by its lasting
   id), the world's carrier for a screen the mod knows is about the world, else the

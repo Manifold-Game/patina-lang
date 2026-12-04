@@ -1193,6 +1193,95 @@ fn a_player_is_shown_a_screen_about_an_entity_and_about_them() {
     );
 }
 
+/// Client code asks whether this machine has a screen open (`screens.is-open-local`,
+/// the key alone), and opens or closes it here [decided under the owner's delegation,
+/// 2026-12-04]: Circuit's Tab toggle, with nothing kept beside it.
+const TOGGLE: &str = "client component Toggle {
+    on frame {
+        if me.has_screen_open(@game:book) {
+            me.close_screen(@game:book)
+        } else {
+            me.open_screen(@game:book)
+        }
+    }
+}
+";
+
+#[test]
+fn client_code_asks_whether_this_machine_has_a_screen_open() {
+    let backend = backend().expect("an engine");
+    let linked = linked(build_with(
+        &backend,
+        &[("toggle.pta", TOGGLE)],
+        screen_assets(),
+    ));
+    let imports: Vec<String> = linked
+        .pir
+        .imports
+        .iter()
+        .map(|i| format!("{}#{}", i.module, i.name))
+        .collect();
+    assert!(
+        imports
+            .iter()
+            .any(|i| i.contains("ui/screens") && i.ends_with("#is-open-local")),
+        "{imports:?}"
+    );
+    assert!(
+        !imports
+            .iter()
+            .any(|i| i.contains("ui/screens") && i.ends_with("#is-open")),
+        "the server's ask is not client code's: {imports:?}"
+    );
+    let decls = declared(&backend, &linked);
+    for (open, closes, opens) in [(1, 1, 0), (0, 0, 1)] {
+        let mut h = Scripted::new();
+        fresh(&mut h, &decls, 4, true);
+        client_host(&mut h, &backend, vec![4]);
+        // `manifold:local_player`: this machine's player is entity 4 (its handle, a
+        // lasting id and a peer, as postcard writes them).
+        h.on(
+            "manifold:ecs/resource-bundle#[method]resource-bundle-handle.read-resource",
+            |cx, args| {
+                let rp = args[args.len() - 1].i32() as u32;
+                let mut me = vec![4u8];
+                me.extend([7u8; 16]);
+                me.push(9);
+                cx.list_at(rp, 1, 4, &me);
+                Ok(vec![])
+            },
+        );
+        let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+        let into = Rc::clone(&asked);
+        h.on("manifold:ui/screens#is-open-local", move |cx, args| {
+            into.borrow_mut().push(cx.text(args[0], args[1]));
+            Ok(vec![Val::I32(open)])
+        });
+        h.on("manifold:ui/screens#close-local", |_, _| {
+            Ok(vec![Val::I32(1)])
+        });
+        h.on("manifold:ui/screens#open-local", |cx, args| {
+            let rp = args.last().unwrap().i32() as u32;
+            cx.u8(rp, 0);
+            Ok(vec![])
+        });
+        let mut run = Run::new(&linked, h);
+        frame(&mut run);
+        assert_eq!(*asked.borrow(), ["game:book"], "open: {open}");
+        let host = &run.m.host;
+        assert_eq!(
+            host.asked("manifold:ui/screens#close-local").len(),
+            closes,
+            "open: {open}"
+        );
+        assert_eq!(
+            host.asked("manifold:ui/screens#open-local").len(),
+            opens,
+            "open: {open}"
+        );
+    }
+}
+
 #[test]
 fn a_screen_closing_is_heard_on_the_players_body() {
     let backend = backend().expect("an engine");

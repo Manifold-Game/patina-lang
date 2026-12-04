@@ -998,7 +998,8 @@ host fn Player.open_screen(screen: Screen, on: Entity? = none) = "guest:screen.o
 // Close the screen the player has open: in client code, on this machine.
 host fn Player.close_screen(screen: Screen) = "guest:screen.close"
 
-// Whether the player has the screen open.
+// Whether the player has the screen open: in client code (`me.has_screen_open(…)`),
+// whether this machine has it open, one the server opened or one client code opened here.
 host fn Player.has_screen_open(screen: Screen) -> bool = "guest:screen.is_open"
 
 // Open a screen for every player on the team; a screen about the team is about this
