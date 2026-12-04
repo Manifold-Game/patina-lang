@@ -1034,6 +1034,19 @@ fn setting_value(sig: &ComponentSig, name: &str) -> Option<f64> {
     }
 }
 
+/// Whether a var of type `ty` of a component a block needs is kept in the engine's
+/// item cells on the block (`manifold-item:cells`), not in its record [B3]: coins,
+/// each in its own cell, and a map of items or coins (int keys), each entry's value
+/// in a cell of its own while the record keeps the map's rows (what each shows).
+pub fn held_in_cells(ty: crate::ty::Ty) -> bool {
+    use crate::ty::Ty;
+    match ty {
+        Ty::Amount(_) => true,
+        Ty::Map(kv) => kv.1.is_unique(),
+        _ => false,
+    }
+}
+
 /// The engine's block component schema kind (`data/block_components/*.ron`) of a var
 /// of type `ty`, as the mod's codec writes it: a whole number and the like a zigzag
 /// varint (`I64`), a float eight bytes (`F64`), a bool a byte, text a length and its
@@ -1106,13 +1119,33 @@ pub fn needed_by_block(
             f.name
         ));
     }
-    if let Some(v) = held.vars.iter().find(|v| block_schema_kind(v.ty).is_none()) {
+    if let Some(v) = held
+        .vars
+        .iter()
+        .find(|v| block_schema_kind(v.ty).is_none() && !held_in_cells(v.ty))
+    {
         why.push(format!(
-            "`{name}.{}` is of a type a block's cell can't hold yet: a number, a bool, text, a plain enum, an entity, or a list of them",
+            "`{name}.{}` is of a type a block's cell can't hold yet: a number, a bool, text, a plain enum, an entity, a list of them, coins, or a map of items or coins",
             v.name
         ));
     }
-    let mut audiences = held.vars.iter().map(|v| v.audience);
+    // Coins are kept in the engine's cells on the block, which are not sent: a
+    // `sync var` of them would show players nothing [B3].
+    if let Some(v) = held.vars.iter().find(|v| {
+        matches!(v.ty, crate::ty::Ty::Amount(_)) && v.audience != crate::items::Audience::Server
+    }) {
+        why.push(format!(
+            "`{name}.{}` keeps coins on a block's cell, which players' machines are not sent: write `var`",
+            v.name
+        ));
+    }
+    // An amount isn't in the cell's record (it is in the engine's cells), so it has
+    // no audience of the record's.
+    let mut audiences = held
+        .vars
+        .iter()
+        .filter(|v| !matches!(v.ty, crate::ty::Ty::Amount(_)))
+        .map(|v| v.audience);
     if let Some(first) = audiences.next()
         && (first == crate::items::Audience::Owner || audiences.any(|a| a != first))
     {

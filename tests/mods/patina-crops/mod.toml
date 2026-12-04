@@ -6,8 +6,9 @@
 # scripts/ticker.pta, watcher.pta, breaker.pta, tally.pta, pinata.pta (with its
 # loot table, data/loot_tables/pinata.ron) and keeper.pta (its component kept on
 # its cells, data/block_components/, which the build writes), mason.pta (a fill) and
-# hoard.pta (a roll kept in a list, with data/loot_tables/hoard.ron) are for the
-# tests alone.
+# hoard.pta (a roll kept in a list, with data/loot_tables/hoard.ron) and jar.pta
+# (coins and stacks kept in its cells, and the purse its break pays into, which the
+# test's player body carries) are for the tests alone.
 [package]
 id = "patina-crops"
 name = "patina-crops"

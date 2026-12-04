@@ -611,3 +611,118 @@ fn a_component_kept_on_a_cell_runs_only_when_its_block_calls_it() {
     );
     assert!(errors(&entity).contains(&"P0465"), "{:?}", errors(&entity));
 }
+
+/// A jar that keeps a count, coins and a map of stacks, needed by the sprout, with
+/// `jar`'s other members `extra` [B3].
+fn holding(extra: &str) -> String {
+    format!(
+        "pub amount Coins\n\n{}",
+        needing(
+            &format!(
+                "    var count = 0\n    var coins: Coins = Coins.zero\n    var stacks: [int: ItemStack] = [:]\n{extra}\n    pub fn fill() {{\n        coins.merge(Coins.mint(3, reason: \"jar\"))\n        stacks[count] = ItemStack.mint(@game:petal, count: 2, reason: \"jar\")\n        count += 1\n    }}\n"
+            ),
+            "    on placed(by: Player?) {\n        jar.fill()\n    }\n",
+        )
+    )
+}
+
+/// The build of `src` with a petal to mint.
+fn built_with_petal(
+    src: &str,
+    backend: std::sync::Arc<patina_manifold::Backend>,
+) -> patina_db::Build {
+    let mut db = patina_db::Db::new(backend);
+    let mut assets = sprout_assets();
+    assets.add("item", "game:petal");
+    db.set_assets(assets);
+    db.set_uses(vec!["build.state".into(), "item.give".into()]);
+    db.set_file("scripts/sprout.pta", src.to_string());
+    db.build(MOD, &Default::default())
+}
+
+/// B3: coins and a map of items or coins in a component a block needs are kept in
+/// the engine's item cells on the block. The cell's record keeps the rest, the
+/// maps' rows last as one opaque field; the coins are not in it. The component's
+/// cell ops are the block forms, and its record has codecs of its own.
+#[test]
+fn items_and_coins_a_block_needs_are_kept_in_its_cells() {
+    let backend = backend().expect("an engine checkout");
+    let b = built_with_petal(&holding(""), backend);
+    let linked = linked(b);
+    let (path, text) = linked
+        .data_files
+        .iter()
+        .find(|(p, _)| p.starts_with("data/block_components/"))
+        .expect("the jar's declaration");
+    assert_eq!(path, "data/block_components/jar.ron");
+    let count = text.find("(name: \"count\", kind: I64)").expect(text);
+    let rows = text.find("(name: \"stacks\", kind: Opaque)").expect(text);
+    assert!(count < rows, "the rows last: {text}");
+    assert!(
+        !text.contains("\"coins\""),
+        "no coins in the record: {text}"
+    );
+    let names: Vec<&str> = linked
+        .pir
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    for want in [
+        "patina.amount.block.put",
+        "patina.amount.block.put_at",
+        "patina.part.decode.game:jar#block",
+        "patina.part.encode.game:jar#block",
+    ] {
+        assert!(names.contains(&want), "{want} in {names:?}");
+    }
+}
+
+/// B3: a component a block needs that keeps only coins has no record on the cell,
+/// so no declaration; a `sync var` of coins and a map of plain values are refused
+/// (P0456); and an engine without block cells keeps none (a build error).
+#[test]
+fn coins_alone_have_no_record_and_what_a_cell_cant_keep_is_refused() {
+    let backend = backend().expect("an engine checkout");
+    let coins = format!(
+        "pub amount Coins\n\n{}",
+        needing(
+            "    var coins: Coins = Coins.zero\n\n    pub fn fill() {\n        coins.merge(Coins.mint(3, reason: \"jar\"))\n    }\n",
+            "    on placed(by: Player?) {\n        jar.fill()\n    }\n",
+        )
+    );
+    let linked = linked(built_with_petal(&coins, backend.clone()));
+    assert!(
+        !linked
+            .data_files
+            .iter()
+            .any(|(p, _)| p.starts_with("data/block_components/")),
+        "no record"
+    );
+    for (jar, why) in [
+        (
+            "    sync var coins: Coins = Coins.zero\n",
+            "players' machines are not sent",
+        ),
+        ("    var seen: [int: int] = [:]\n", "type a block's cell"),
+    ] {
+        let src = format!("pub amount Coins\n\n{}", needing(jar, ""));
+        let b = built_with_petal(&src, backend.clone());
+        assert!(
+            b.diagnostics
+                .iter()
+                .any(|d| d.code == "P0456" && d.message.contains(why)),
+            "{why}: {:#?}",
+            b.diagnostics
+        );
+    }
+    let older = without(&["block_cells"]).expect("an engine checkout");
+    let b = built_with_petal(&holding(""), older);
+    assert!(
+        b.diagnostics
+            .iter()
+            .any(|d| d.is_error() && d.message.contains("block_cells")),
+        "{:#?}",
+        b.diagnostics
+    );
+}

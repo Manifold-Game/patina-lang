@@ -1,0 +1,45 @@
+// Test-only (B3): a jar keeps coins and stacks in the engine's item cells on its
+// cell. A use fills it (ten coins, a stack of three petals); its `on broken` gives
+// the player who broke it four of the coins, into their purse, and the engine drops
+// what is left where it stood: the stack on the ground, the coins to lost-and-found.
+
+pub amount Coins
+
+component Purse {
+    var coins: Coins = Coins.zero
+
+    pub fn add(c: Coins) {
+        coins.merge(c)
+    }
+}
+
+component Stash {
+    var fills = 0
+    var coins: Coins = Coins.zero
+    var stacks: [int: ItemStack] = [:]
+
+    pub fn fill() {
+        coins.merge(Coins.mint(10, reason: "jar"))
+        stacks[fills] = ItemStack.mint(@patina-crops:night_petal, count: 3, reason: "jar")
+        fills += 1
+    }
+
+    pub fn share(to: Player with Purse) {
+        let part = coins.split(4) ?? return
+        to.Purse.add(part)
+    }
+}
+
+block Jar {
+    needs stash: Stash
+
+    on use(player: Player) {
+        stash.fill()
+    }
+
+    on broken(by: Player?) {
+        if let p: Player with Purse = by {
+            stash.share(p)
+        }
+    }
+}

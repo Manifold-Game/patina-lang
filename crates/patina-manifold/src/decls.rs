@@ -1305,10 +1305,40 @@ pub fn amount_kind_files(key_ns: &str, mod_id: &str, amounts: &[String]) -> Vec<
 
 /// The part of a component a block needs that its cell keeps: the part of its vars
 /// (one audience: the checker holds it), none when it has no vars [B3; blocks-1b].
+/// Its coins are not in it (they are in the engine's cells on the block, nothing
+/// of them in the record), and a map of items or coins is last: the record's
+/// schema declares the maps' rows as one opaque field, which the engine takes only
+/// last [B3].
 pub fn held_part(c: &ComponentSig) -> Option<Part> {
-    parts(c)
+    let kept = |i: &usize| !matches!(c.vars[*i].ty, Ty::Amount(_));
+    let mut part = parts(c)
         .into_iter()
-        .find(|p| !p.settings && !p.vars.is_empty())
+        .find(|p| !p.settings && p.vars.iter().any(kept))?;
+    let (rows, mut plain): (Vec<usize>, Vec<usize>) = part
+        .vars
+        .iter()
+        .copied()
+        .filter(kept)
+        .partition(|&i| patina_sema::blocks::held_in_cells(c.vars[i].ty));
+    plain.extend(rows);
+    part.vars = plain;
+    Some(part)
+}
+
+/// Whether a component a block needs keeps anything in the engine's item cells on
+/// the block: coins, or a map of items or coins [B3].
+pub fn holds_cells(c: &ComponentSig) -> bool {
+    c.vars
+        .iter()
+        .any(|v| patina_sema::blocks::held_in_cells(v.ty))
+}
+
+/// Whether the held part is the component's own part as it is (no coins left out,
+/// nothing moved last): then its codecs are that part's.
+pub fn held_part_is_own(c: &ComponentSig, part: &Part) -> bool {
+    parts(c)
+        .iter()
+        .any(|p| p.local_id == part.local_id && p.vars == part.vars)
 }
 
 /// The block component a component the mod's blocks need is kept in, by the part's
@@ -1341,7 +1371,7 @@ pub fn block_component_files(
             continue;
         }
         let Some(part) = held_part(c) else { continue };
-        let schema: Vec<String> = part
+        let mut schema: Vec<String> = part
             .vars
             .iter()
             .filter_map(|&i| {
@@ -1350,6 +1380,18 @@ pub fn block_component_files(
                 Some(format!("        (name: \"{}\", kind: {kind}),\n", v.name))
             })
             .collect();
+        // The rows of its maps of items or coins, last and opaque to the engine,
+        // named after the first: each entry's value is in a cell of its own [B3].
+        if let Some(&first) = part
+            .vars
+            .iter()
+            .find(|&&i| patina_sema::blocks::held_in_cells(c.vars[i].ty))
+        {
+            schema.push(format!(
+                "        (name: \"{}\", kind: Opaque),\n",
+                c.vars[first].name
+            ));
+        }
         let replicate = match part.audience {
             Audience::Server => "None",
             _ => "ToAll",

@@ -105,7 +105,8 @@ It built parts of B6 (an `Area`/`BlockPos` in a var, `==`, `contains`/`cells`/`b
 P0626), P5 (`Hit.normal`, `Hit.block`, `shape: .sphere(r)`) and O8 (`realm.Comp`; the
 rest at reach, 2026-12-04). Still
 with a part not built: A5 A8 B3 B6 C5 C11 E3 E5 E7 O4 O6 P5 X4 (catch-ups built B5's and
-H7's last parts, 2026-12-04); what each lacks,
+H7's last parts, 2026-12-04; block-cells built B3's items and coins held by a block,
+leaving only a held map's entries in `on broken`, 2026-12-04); what each lacks,
 and whether it is the engine's, the Studio's or the owner's, is in the audits.
 **2026-12-04** (`lang/compiler-fixes`): what of B6, C5 and X4 the compiler could build
 without a decision is built or ticked here with its commits. B6 keeps only a zone's,
@@ -346,7 +347,15 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
 - [x] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
   dec:883-889). FL C23. blocks-1 `70c1b1b` (batch F): the three events, by `by:` the
   player who did it (decided 2026-11-20). blocks-1b `f67719b` (batch J): `needs` on a
-  block, kept on its cell (E3b); items held in one wait on the engine (E3(c)).
+  block, kept on its cell (E3b). block-cells (`lang/block-cells`, engine
+  `blocks/item-cells`, the owner's decision 10(a), 2026-12-04): items and coins held in
+  one, coins vars and int-keyed maps of items or coins, are kept in the engine's item
+  cells on the block (`manifold-item:cells`); a run reaches them as its own cell's, and
+  the `on broken` of the block that stood there takes from what it held, which the engine
+  drops once it has run (stacks on the ground, coins to lost-and-found). Not built: a
+  held map's entries in `on broken`, whose rows went with the block's record (its coins
+  vars are reached). `blocks_1b.rs`, `blocks_backend.rs`, e2e `crops`
+  (`a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest`).
 
 **Creatures**
 - [x] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
@@ -700,6 +709,12 @@ those first values from its first tick (`spawn-with`, TIER-2 D6; P0332, P0333). 
 `crates/patina-db/tests/reach_waiting.rs` and the e2e `e2e/manifold/tests/reach.rs`. The
 two names that wait are events this criterion does not close alone: a hit's region
 (`hit_region`, the owner's) and a creature's `on catch_up` (`lod_changed`, H7).
+
+Recounted at block-cells (2026-12-04; `lang/block-cells` against the engine's
+`blocks/item-cells`, which adds `Amount.read_block`, `block_value_of`,
+`take_from_block` and `put_into_block`): Amount is 18 members, 16 reached and 2 left out
+(`read`, `read_block`); the totals are 194 members, 38 bound, 130 reached, 0 waiting and
+26 left out, the events and resources as above. So 168 of 194 members (87%) are reached.
 
 **Keeping it true**
 - [x] A written left-out list: each member and event not reached, with why.

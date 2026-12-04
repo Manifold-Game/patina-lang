@@ -156,9 +156,13 @@ the run is about (`block.position`).
   timer runs: the build warns, and its fix moves the chance into the header (P0518).
 - **`needs` on a block** keeps a component of the mod on the block's cell, read when the
   block's run starts and written back when it changed; the block calls its functions. The
-  component keeps plain vars only, hears no events, has no settings and doesn't wait
-  (P0456), and its code names no `entity` (P0465). In `on broken` it reads its starting
-  values: its record went with the block.
+  component keeps plain vars, hears no events, has no settings and doesn't wait (P0456),
+  and its code names no `entity` (P0465). In `on broken` it reads its starting values:
+  its record went with the block. It may also keep coins (`var coins: Coins`) and maps
+  of items or coins keyed by ints (`var stacks: [int: ItemStack]`), in the engine's
+  item cells on the block: `on broken` takes coins from what the block held, and the
+  engine drops what is left once it has run, stacks on the ground and coins to
+  lost-and-found. A map's entries read empty in `on broken`, so they all drop.
 - **`Loot.roll(@table)`** rolls a loot table (`data/loot_tables/`) and gives its stacks,
   a list: a `for` loop's list, where each turn holds one stack and hands it on and the
   loop can't `break`, `return` or `wait` (P0726), or kept in a local
