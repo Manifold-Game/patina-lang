@@ -1,5 +1,5 @@
-//! Rename [C5, dec:523-528; compiler-fixes]: a component, or a component's var,
-//! renamed everywhere the mod names it.
+//! Rename [C5, dec:523-528; compiler-fixes]: a component, a component's var, or a
+//! component's function, renamed everywhere the mod names it.
 //!
 //! - **The scripts**: every name in the mod's own files that goes to the same
 //!   declaration ([`nav::definition`]), inside text's `{…}` too, so a local or
@@ -8,12 +8,16 @@
 //! - **The screens** (`.ui.ron`): a bound path names a component by its key
 //!   (`e/game:quest_progress.open`, `all(game:score, by: points)`, a block's
 //!   `game:jar--public`), so the key and the var follow.
+//! - **The brain files** (`Script("…")`, H2): a name that goes to the var or the
+//!   function, bare, `Magpie.shininess` or `world.Seasons.grazing_factor`, and the
+//!   component's name in the last two. A bare name the new name would make two
+//!   components' is written with its component (`Magpie.glint`).
 //! - **Saved values**: a renamed var gets `was <old name>`, newest first, so a game's
 //!   saved values load into it (dec:3188, "the studio's Rename adds it"). A renamed
 //!   component keeps no saved values yet (the engine's D10): the rename says so.
 //!
-//! Anything else under the cursor (a function, a setting, a local, a type that isn't
-//! a component, a dependency's) can't be renamed yet: the server says which.
+//! Anything else under the cursor (a setting, a local, a type that isn't a component,
+//! a dependency's) can't be renamed yet: the server says which.
 
 use std::collections::BTreeMap;
 
@@ -23,12 +27,13 @@ use patina_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::nav::{self, Place, holds};
 
-/// What a rename renames: a component of the mod, or one of its vars, by index into
-/// [`Analysis::components`] and its vars.
+/// What a rename renames: a component of the mod, one of its vars or one of its
+/// functions, by index into [`Analysis::components`] and its vars or functions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
     Component(usize),
     Var(usize, usize),
+    Fn(usize, usize),
 }
 
 /// The edits a rename makes, by the file's path in the mod (`scripts/counter.pta`,
@@ -78,11 +83,15 @@ pub fn rename(
             a.components[ci].file.clone(),
             a.components[ci].vars[vi].name_range,
         ),
+        What::Fn(ci, fi) => (
+            a.components[ci].file.clone(),
+            a.components[ci].fns[fi].name_range,
+        ),
     };
     // The scripts: each name that goes where the declaration is.
     let upgrade_old = match what {
         What::Var(ci, _) => a.components[ci].upgrade.as_ref().map(|u| u.old.clone()),
-        What::Component(_) => None,
+        What::Component(_) | What::Fn(..) => None,
     };
     for (file, text, parse) in &a.files[..a.own_files] {
         let mut found = Vec::new();
@@ -109,7 +118,10 @@ pub fn rename(
     if let What::Var(ci, vi) = what {
         was_clause(a, ci, vi, &old, new, &mut out);
     }
-    screens(a, what, &old, new, &mut out);
+    if !matches!(what, What::Fn(..)) {
+        screens(a, what, &old, new, &mut out);
+    }
+    brains(a, what, &old, new, &mut out);
     match what {
         What::Component(ci) => {
             let c = &a.components[ci];
@@ -128,6 +140,14 @@ pub fn rename(
             if a.components[ci].vars[vi].public {
                 out.notes.push(format!(
                     "`{}.{old}` is `pub`: other mods that read it break, and publishing grades the rename as a breaking change",
+                    a.components[ci].name
+                ));
+            }
+        }
+        What::Fn(ci, fi) => {
+            if a.components[ci].fns[fi].public {
+                out.notes.push(format!(
+                    "`{}.{old}` is `pub`: other mods that call it, or whose brain files name it, break, and publishing grades the rename as a breaking change",
                     a.components[ci].name
                 ));
             }
@@ -153,6 +173,7 @@ fn name_of(a: &Analysis, what: What) -> &str {
     match what {
         What::Component(ci) => &a.components[ci].name,
         What::Var(ci, vi) => &a.components[ci].vars[vi].name,
+        What::Fn(ci, fi) => &a.components[ci].fns[fi].name,
     }
 }
 
@@ -206,7 +227,7 @@ fn at(
         return Ok(crate::data::screen_binding(a, text, offset));
     }
     if rel.ends_with(".ron") {
-        return Ok(None);
+        return Ok(brain_slot(a, rel, offset));
     }
     let Some((_, _, parse)) = a.files.iter().find(|(p, ..)| p == rel) else {
         return Ok(None);
@@ -244,9 +265,12 @@ fn at(
         if let Some(vi) = c.vars.iter().position(|v| v.name_range == decl) {
             return Ok(Some((range, What::Var(ci, vi))));
         }
+        if let Some(fi) = c.fns.iter().position(|f| f.name_range == decl && own_fn(f)) {
+            return Ok(Some((range, What::Fn(ci, fi))));
+        }
     }
     Err(format!(
-        "`{word}` can't be renamed yet: a component and a component's var can"
+        "`{word}` can't be renamed yet: a component, and a component's var or function, can"
     ))
 }
 
@@ -286,22 +310,35 @@ fn check_new(a: &Analysis, what: What, new: &str) -> Result<(), String> {
                 return Err(format!("`{new}` already names a type"));
             }
         }
-        What::Var(ci, vi) => {
+        What::Var(ci, _) | What::Fn(ci, _) => {
             if first.is_ascii_uppercase() {
+                let kind = if matches!(what, What::Var(..)) {
+                    "var"
+                } else {
+                    "function"
+                };
                 return Err(format!(
-                    "a var's name starts with a small letter: `{}`",
+                    "a {kind}'s name starts with a small letter: `{}`",
                     lower(new)
                 ));
             }
             let c = &a.components[ci];
+            let (vi, fi) = match what {
+                What::Var(_, vi) => (Some(vi), None),
+                What::Fn(_, fi) => (None, Some(fi)),
+                What::Component(_) => (None, None),
+            };
             let taken = c
                 .vars
                 .iter()
                 .enumerate()
-                .any(|(i, v)| i != vi && v.name == new)
+                .any(|(i, v)| Some(i) != vi && v.name == new)
                 || c.settings.iter().any(|s| s.name == new)
                 || c.needs.iter().any(|n| n.name == new)
-                || c.fns.iter().any(|f| f.name == new)
+                || c.fns
+                    .iter()
+                    .enumerate()
+                    .any(|(i, f)| Some(i) != fi && f.name == new)
                 || c.events.iter().any(|e| e.name == new);
             if taken {
                 return Err(format!("`{}` already has a member `{new}`", c.name));
@@ -387,7 +424,7 @@ fn was_clause(a: &Analysis, ci: usize, vi: usize, old: &str, new: &str, out: &mu
 /// The screens' bound paths that name the component, or its var.
 fn screens(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     let ci = match what {
-        What::Component(ci) | What::Var(ci, _) => ci,
+        What::Component(ci) | What::Var(ci, _) | What::Fn(ci, _) => ci,
     };
     let ns = a.prelude.key_ns(&a.mod_id);
     let snake = patina_sema::predict::snake(&a.components[ci].name);
@@ -409,6 +446,7 @@ fn screens(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
                         let new_snake = patina_sema::predict::snake(new);
                         out.edit(file, TextRange::new(s, s + snake.len() as u32), &new_snake);
                     }
+                    What::Fn(..) => {}
                     What::Var(..) => {
                         // `…counter.clicks`, or a block's part `…jar--public.clicks`.
                         let part = if after.starts_with("--") {
@@ -459,4 +497,177 @@ fn key_at(path: &str, key: &str) -> Vec<usize> {
 fn word_at(s: &str, w: &str) -> bool {
     s.strip_prefix(w)
         .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+}
+
+/// A function the component's own source writes, not one the build makes (a
+/// getter, a held value's, a default's or a handler's): what a brain file and a
+/// rename can name.
+fn own_fn(f: &patina_sema::items::FnSig) -> bool {
+    f.getter.is_none() && f.held.is_none() && f.default_of.is_none() && f.of_handler.is_none()
+}
+
+/// The member of `c` a brain file's name can stand for, as the brain check
+/// resolves it: an own function, a setting or a var.
+fn member_of(c: &ComponentSig, name: &str) -> Option<Member> {
+    if let Some(fi) = c.fns.iter().position(|f| f.name == name && own_fn(f)) {
+        return Some(Member::Fn(fi));
+    }
+    if c.settings.iter().any(|s| s.name == name) {
+        return Some(Member::Setting);
+    }
+    c.vars.iter().position(|v| v.name == name).map(Member::Var)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Member {
+    Fn(usize),
+    Var(usize),
+    Setting,
+}
+
+/// A `Script("…")` name of the mod's own, in parts: the component it writes (with
+/// where that starts in the name) and the member's name (and where it starts).
+/// `None` for another mod's (`base-logic:flee_score`).
+struct SlotName<'s> {
+    component: Option<(&'s str, usize)>,
+    member: (&'s str, usize),
+}
+
+fn slot_name(name: &str) -> Option<SlotName<'_>> {
+    if name.contains(':') {
+        return None;
+    }
+    let (rest, at) = match name.strip_prefix("world.") {
+        Some(rest) => (rest, "world.".len()),
+        None => (name, 0),
+    };
+    Some(match rest.split_once('.') {
+        Some((c, m)) => SlotName {
+            component: Some((c, at)),
+            member: (m, at + c.len() + 1),
+        },
+        None => SlotName {
+            component: None,
+            member: (rest, at),
+        },
+    })
+}
+
+/// The component a slot's name goes to, and its member, as the brain check
+/// resolves it [H2]: the component it writes, or the one component of the mod that
+/// has a bare name.
+fn slot_target(a: &Analysis, n: &SlotName<'_>) -> Option<(usize, Option<Member>)> {
+    let mine = |c: &ComponentSig| c.foreign.is_none() && c.is_component();
+    let ci = match n.component {
+        Some((comp, _)) => a
+            .components
+            .iter()
+            .position(|c| mine(c) && c.name == comp)?,
+        None => {
+            let mut found = a
+                .components
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| mine(c) && member_of(c, n.member.0).is_some());
+            let (ci, _) = found.next()?;
+            if found.next().is_some() {
+                return None;
+            }
+            ci
+        }
+    };
+    Some((ci, member_of(&a.components[ci], n.member.0)))
+}
+
+/// Every `Script("…")` of the mod's brains and state trees, with its file: the
+/// slots a rename follows into. An event's name is the event's, not a member's.
+fn slots(a: &Analysis) -> Vec<(&str, &patina_sema::brains::Slot)> {
+    let brains = a
+        .assets
+        .brains()
+        .flat_map(|b| b.slots.iter().map(move |s| (b.file.as_str(), s)));
+    let trees = a
+        .assets
+        .trees()
+        .flat_map(|t| t.slots.iter().map(move |s| (t.file.as_str(), s)));
+    brains
+        .chain(trees)
+        .filter(|(_, s)| {
+            s.shape != patina_sema::brains::SlotShape::Event
+                // A name written with escapes isn't its text: left alone.
+                && s.range.end - s.range.start == s.name.len() as u32
+        })
+        .collect()
+}
+
+/// What the cursor is on in a brain file's `Script("…")`: the component part of
+/// `Magpie.shininess`, or the member it names.
+fn brain_slot(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> {
+    let (_, slot) = slots(a)
+        .into_iter()
+        .find(|(file, s)| *file == rel && holds(s.range, offset))?;
+    let n = slot_name(&slot.name)?;
+    let (ci, member) = slot_target(a, &n)?;
+    let start = slot.range.start;
+    if let Some((comp, at)) = n.component {
+        let range = TextRange::new(start + at as u32, start + (at + comp.len()) as u32);
+        if holds(range, offset) {
+            return Some((range, What::Component(ci)));
+        }
+    }
+    let (m, at) = n.member;
+    let range = TextRange::new(start + at as u32, start + (at + m.len()) as u32);
+    match member? {
+        Member::Fn(fi) => Some((range, What::Fn(ci, fi))),
+        Member::Var(vi) => Some((range, What::Var(ci, vi))),
+        Member::Setting => None,
+    }
+}
+
+/// The brain files' names that go to what is renamed [H2]: a component's name
+/// where a slot writes it, a var's or a function's where a slot names it. A bare
+/// name another component would also have after the rename is written with its
+/// component, as the brain check asks (P0481).
+fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
+    let (ci, member) = match what {
+        What::Component(ci) => (ci, None),
+        What::Var(ci, vi) => (ci, Some(Member::Var(vi))),
+        What::Fn(ci, fi) => (ci, Some(Member::Fn(fi))),
+    };
+    let comp = &a.components[ci];
+    let clash = a.components.iter().enumerate().any(|(i, c)| {
+        i != ci && c.foreign.is_none() && c.is_component() && member_of(c, new).is_some()
+    });
+    for (file, slot) in slots(a) {
+        let Some(n) = slot_name(&slot.name) else {
+            continue;
+        };
+        if slot_target(a, &n).map(|(c, _)| c) != Some(ci) {
+            continue;
+        }
+        let start = slot.range.start;
+        match member {
+            None => {
+                if let Some((c, at)) = n.component
+                    && c == old
+                {
+                    let s = start + at as u32;
+                    out.edit(file, TextRange::new(s, s + c.len() as u32), new);
+                }
+            }
+            Some(m) => {
+                let (name, at) = n.member;
+                if name != old || member_of(comp, name) != Some(m) {
+                    continue;
+                }
+                let s = start + at as u32;
+                let range = TextRange::new(s, s + name.len() as u32);
+                if n.component.is_none() && clash {
+                    out.edit(file, range, &format!("{}.{new}", comp.name));
+                } else {
+                    out.edit(file, range, new);
+                }
+            }
+        }
+    }
 }

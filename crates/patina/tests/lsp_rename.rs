@@ -2,8 +2,9 @@
 //! follows into every script use that goes to it (text's `{…}` too, not another
 //! component's var of the same name), into the screens that bind it, and gets
 //! `was <old>` so a game's saved values load into it (dec:3188); a component renamed
-//! follows into the screens' keys and says its saved values don't follow. Anything
-//! else is refused with why.
+//! follows into the screens' keys and says its saved values don't follow. A
+//! function renamed follows into the brain files that name it (H2). Anything else is
+//! refused with why.
 
 mod lsp_support;
 use lsp_support::*;
@@ -169,5 +170,102 @@ fn a_var_and_a_component_renamed_follow_into_scripts_and_screens() {
     assert!(said.starts_with("`Counter` is now `Tally`"), "{said}");
     no_errors(&mut c, &script);
     no_errors(&mut c, &screen);
+    assert_eq!(c.stop(), 0);
+}
+
+/// A function renamed follows into the brain files that name it, bare or with its
+/// component (H2, dec:2186); one renamed from its brain file follows into its
+/// script; a bare name the new name would make two components' gets its component;
+/// a component renamed follows into the names that write it.
+#[test]
+fn a_function_renamed_follows_into_the_brain_files_that_name_it() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("rename-brains");
+    let m = dir.join("patina-magpie");
+    copy_test_mod("patina-magpie", &m);
+    let mut c = Client::start(Some(&engine), magpie_options());
+    let script = c.open(&m.join("scripts/magpie.pta"));
+    let brain = c.open(&m.join("data/brains/magpie.ron"));
+    let tree = c.open(&m.join("data/state_trees/magpie.ron"));
+    let log = c.open(&m.join("scripts/magpie_log.pta"));
+    no_errors(&mut c, &script);
+
+    // `hide_treasure`, a task the state tree names, from its declaration.
+    let at = c.pos(&script, "fn hide_treasure", 0, 4);
+    let p = prepare(&mut c, &script, at.clone());
+    assert_eq!(p["result"]["placeholder"], "hide_treasure", "{p:#}");
+    let r = rename(&mut c, &script, at, "stash");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(c.text(&script).contains("    fn stash() -> Outcome {"));
+    assert!(
+        c.text(&tree).contains("tasks: [Script(\"stash\")]"),
+        "{}",
+        c.text(&tree)
+    );
+    no_errors(&mut c, &script);
+    no_errors(&mut c, &tree);
+
+    // `shininess`, from the brain file's name: the script's declaration follows.
+    let at = c.pos(&brain, "Script(\"shininess\")", 0, 9);
+    let p = prepare(&mut c, &brain, at.clone());
+    assert_eq!(p["result"]["placeholder"], "shininess", "{p:#}");
+    assert_eq!(covered(c.text(&brain), &p["result"]["range"]), "shininess");
+    let r = rename(&mut c, &brain, at, "glint");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(
+        c.text(&script)
+            .contains("    fn glint(drop: ItemDrop) -> float {")
+    );
+    assert!(
+        c.text(&brain)
+            .contains("(input: Script(\"glint\"), max: 1.0")
+    );
+    no_errors(&mut c, &brain);
+
+    // To a name `MagpieLog` has (its var `nuggets`): the bare name would be both
+    // components', so the brain file writes it with its component.
+    let at = c.pos(&script, "fn glint", 0, 4);
+    let r = rename(&mut c, &script, at, "nuggets");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(
+        c.text(&brain)
+            .contains("(input: Script(\"Magpie.nuggets\"), max: 1.0"),
+        "{}",
+        c.text(&brain)
+    );
+    no_errors(&mut c, &brain);
+
+    // The component, from the brain file's `Magpie.`: its name in the brain file
+    // follows, and the script's declaration and `needs`.
+    let at = c.pos(&brain, "Magpie.nuggets", 0, 2);
+    let r = rename(&mut c, &brain, at, "Pie");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(c.text(&script).contains("component Pie {"));
+    assert!(c.text(&brain).contains("Script(\"Pie.nuggets\")"));
+    assert!(c.text(&log).contains(
+        "    needs magpie: Pie
+"
+    ));
+    no_errors(&mut c, &script);
+    no_errors(&mut c, &brain);
+
+    // A name of the wrong case, or one the component has, is refused.
+    let at = c.pos(&script, "fn stash", 0, 4);
+    let r = rename(&mut c, &script, at.clone(), "Stash");
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("a function's name starts with a small letter"),
+        "{r:#}"
+    );
+    let r = rename(&mut c, &script, at, "nuggets");
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("`Pie` already has a member `nuggets`"),
+        "{r:#}"
+    );
     assert_eq!(c.stop(), 0);
 }

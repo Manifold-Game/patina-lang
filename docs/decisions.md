@@ -2193,19 +2193,19 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   target a setting, `var` or compute-only function giving an entity or position, a
   condition a compute-only function returning `bool`, an impulse an `event` [H2]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_name_two_components_have_is_written_with_its_component; test crates/patina-db/tests/creatures_check.rs::each_place_takes_its_shape; test crates/patina-db/tests/creatures_check.rs::a_hooks_signature_is_the_scripts_error; test crates/patina-db/tests/creatures_check.rs::a_world_hook_is_left_out_with_words_and_an_event_is_heard; error P0481; error P0482; untested a world component's hook named with world. (the compiler refuses it with P0484 as not built) -->
 - The compiler reads brain files and checks both ways: wrong names and shapes are errors
-  in the brain file, deleting a used function is an error in the script, renaming a var or
-  a component updates both (renaming a function is not built yet into brain files: the
-  next entry). Shared and parent brains are checked per creature. Data passes no arguments;
+  in the brain file, deleting a used function is an error in the script, renaming a var,
+  a function or a component updates both (the language server's rename). Shared and parent brains are checked per creature. Data passes no arguments;
   reuse comes from components. No global keys: hook names are kept per mod, so a brain
   file names its own mod's code as above and another mod's with that mod's name
   (`Script("base-logic:flee_score")`). Code in the brain's own mod needs no `pub`; a hook
   another mod's brain names must be `pub` (X4), and it runs as its own mod [H2; hooks
-  from other mods agreed with the script-host-access engine spec, 2026-11-10]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_name_no_script_has_is_the_brain_files_error; test crates/patina-db/tests/creatures_check.rs::removing_a_named_function_while_watching_is_the_scripts_error_too; test crates/patina-db/tests/creatures_check.rs::a_brain_names_another_mods_function_by_its_surface; error P0480; error P0490; not-built renaming a function into brain files; untested shared and parent brains checked per creature; untested a hook another mod's brain names running as its own mod -->
+  from other mods agreed with the script-host-access engine spec, 2026-11-10]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_name_no_script_has_is_the_brain_files_error; test crates/patina-db/tests/creatures_check.rs::removing_a_named_function_while_watching_is_the_scripts_error_too; test crates/patina-db/tests/creatures_check.rs::a_brain_names_another_mods_function_by_its_surface; error P0480; error P0490; test crates/patina/tests/lsp_rename.rs::a_function_renamed_follows_into_the_brain_files_that_name_it; untested shared and parent brains checked per creature; untested a hook another mod's brain names running as its own mod -->
 - Another mod's `Script("mod:name")` is checked against that dependency's published
   surface, which lists each `pub` component's `pub` functions with whether they compute
-  only. A mod that isn't a dependency is an error naming the fix. Renaming a function does
-  not yet update the brain files that name it: the build says what broke (a studio
-  refactor, not built) [decided under the owner's delegation, 2026-11-16]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_surface_lists_its_pub_functions_and_which_compute_only; test crates/patina-db/tests/creatures_check.rs::a_brain_names_another_mods_function_by_its_surface; test crates/patina-db/tests/creatures_check.rs::another_mods_function_needs_the_dependency; test crates/patina/tests/creatures_driver.rs::a_dependencys_verdict_reaches_the_brain_that_names_it; error P0483; not-built renaming a function updating the brain files that name it -->
+  only. A mod that isn't a dependency is an error naming the fix. Renaming a function updates
+  the brain files of its own mod that name it (the language server's rename); another
+  mod's brain files that name a `pub` one break, and the build says what broke [decided
+  under the owner's delegation, 2026-11-16]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_surface_lists_its_pub_functions_and_which_compute_only; test crates/patina-db/tests/creatures_check.rs::a_brain_names_another_mods_function_by_its_surface; test crates/patina-db/tests/creatures_check.rs::another_mods_function_needs_the_dependency; test crates/patina/tests/creatures_driver.rs::a_dependencys_verdict_reaches_the_brain_that_names_it; error P0483; test crates/patina/tests/lsp_rename.rs::a_function_renamed_follows_into_the_brain_files_that_name_it -->
 - A score (consideration) takes the candidate target, typed from the brain file, or nothing,
   and returns a plain number in its natural scale; the brain file maps it with `min`,
   `max` and a curve. Values with units are made plain first (`distance / 1m`) [H3]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_hooks_signature_is_the_scripts_error; test crates/patina-db/tests/creatures_check.rs::a_bird_whose_hooks_fit_checks; error P0485; error P0486 -->
