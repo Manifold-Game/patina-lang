@@ -1,6 +1,7 @@
 # screens-text-1's e2e (e2e/manifold/tests/screens_text.rs): a screen about a block
 # (scripts/jar.pta, its screen assets/ui/screens/jar.ui.ron), text for each reader and a
-# countdown in text.
+# countdown in text, and a block's screen opened in the run that writes its record and
+# heard closing (the crock).
 [package]
 id = "patina-screens-text"
 name = "patina-screens-text"

@@ -15,6 +15,11 @@
 //!   plus 30 s and opens a screen about the player that shows the time left (`Until`),
 //!   drawn from their machine's clock: 0:30 with that clock at the use, 0:20 ten seconds
 //!   on with no step of the server, 0:00 once it has passed.
+//! - `a_block_screen_opens_in_the_run_that_writes_its_record` (the engine's E2): a
+//!   crock, which writes nothing when placed, fills its contents and opens its screen in
+//!   its first use's run; the screen opens about it.
+//! - `a_block_hears_its_screen_close` (the engine's E3): the server closing the crock's
+//!   screen runs the crock's `on screen_closed` on its cell, which fills it once more.
 
 mod support;
 
@@ -28,6 +33,9 @@ const JAR: &str = "patina-screens-text:jar";
 /// The jar's screen (`assets/ui/screens/jar.ui.ron`), keyed as its block is.
 const JAR_SCREEN: &str = "patina-screens-text:jar";
 const KETTLE: &str = "patina-screens-text:kettle";
+const CROCK: &str = "patina-screens-text:crock";
+/// The contents' synced part, kept on a jar's or a crock's cell.
+const CONTENTS: &str = "patina-screens-text:contents--public";
 /// The brew's countdown (`assets/ui/screens/brew.ui.ron`), a screen about the player.
 const BREW_SCREEN: &str = "patina-screens-text:brew";
 /// The player's brew, on their body.
@@ -195,6 +203,41 @@ impl Rig {
             .unwrap()
     }
 
+    /// How many times the block at `pos` was filled, from its record on the server
+    /// (`None`: no record written).
+    fn fills(&mut self, pos: [i32; 3]) -> Option<i64> {
+        self.server
+            .with_world(move |world| {
+                manifold_server_state::script_edit::component_at(
+                    world,
+                    WorldSpaceId::DEFAULT,
+                    BlockPos::new(pos[0], pos[1], pos[2]),
+                    CONTENTS,
+                )
+                .expect("a loaded cell")
+            })
+            .unwrap()
+            .map(|bytes| support::int_at(&bytes, &mut 0))
+    }
+
+    /// The server closes the jar's screen for the player.
+    fn close_screen(&mut self) {
+        let closed = self
+            .server
+            .with_world(|world| {
+                let uuid = world
+                    .resource::<manifold_server_state::connection_set::ConnectionSet>()
+                    .iter()
+                    .next()
+                    .expect("a player")
+                    .persistent_uuid
+                    .0;
+                manifold_server_state::screens::close(world, uuid, JAR_SCREEN)
+            })
+            .unwrap();
+        assert!(closed, "the screen was open");
+    }
+
     fn no_problems(&mut self) {
         let problems = support::notices(&mut self.server);
         assert!(problems.is_empty(), "no problem: {problems:#?}");
@@ -327,5 +370,44 @@ fn a_screen_counts_down_on_the_players_clock() {
     assert_eq!(shown(&mut r, used_at + 10_000), ["0:20"]);
     assert_eq!(shown(&mut r, full_at), ["0:00"], "at the moment");
     assert_eq!(shown(&mut r, full_at + 5_000), ["0:00"], "past it");
+    r.server.shutdown().unwrap();
+}
+
+/// The engine's E2: a crock writes nothing when placed, so the run of its first use is
+/// the one that writes its record, and the screen it opens there opens on it.
+#[test]
+fn a_block_screen_opens_in_the_run_that_writes_its_record() {
+    let mut r = rig();
+    let at = r.cell(3);
+    r.put(at, CROCK);
+    assert_eq!(r.fills(at), None, "no record yet");
+    r.use_block(at);
+    r.step(4);
+    r.no_problems();
+    assert_eq!(r.fills(at), Some(1), "its use wrote it");
+    assert_eq!(
+        r.screen_open(at),
+        (true, true),
+        "open for the player, about the crock's cell"
+    );
+    r.server.shutdown().unwrap();
+}
+
+/// The engine's E3: the server closing the crock's screen runs the crock's
+/// `on screen_closed` on its cell, which fills it once more.
+#[test]
+fn a_block_hears_its_screen_close() {
+    let mut r = rig();
+    let at = r.cell(3);
+    r.put(at, CROCK);
+    r.use_block(at);
+    r.step(4);
+    assert_eq!(r.screen_open(at), (true, true), "open");
+    assert_eq!(r.fills(at), Some(1));
+    r.close_screen();
+    r.step(4);
+    r.no_problems();
+    assert_eq!(r.screen_open(at), (false, false), "closed");
+    assert_eq!(r.fills(at), Some(2), "the crock heard its close");
     r.server.shutdown().unwrap();
 }

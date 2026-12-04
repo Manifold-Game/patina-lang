@@ -1,0 +1,9 @@
+// A crock (scripts/jar.pta): the jar's contents, written first by its use, shown on the
+// jar's screen.
+Block(
+    name: "patina-screens-text:crock",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-screens-text:block/jar"),
+    traits: { "manifold:usable": true },
+)

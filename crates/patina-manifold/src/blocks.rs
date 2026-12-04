@@ -1990,14 +1990,21 @@ pub struct BlockRuns<'a> {
     pub placed: Option<(&'a patina_sema::HandlerSig, u32)>,
     pub broken: Option<(&'a patina_sema::HandlerSig, u32)>,
     pub neighbour: Option<(&'a patina_sema::HandlerSig, u32)>,
+    /// `on screen_closed(player:, screen:)`: a screen about one of its cells
+    /// closed, and its label [C5; screens-text-1 E3].
+    pub screen_closed: Option<(&'a patina_sema::HandlerSig, u32)>,
     /// The components the block needs, kept on its cells [B3; blocks-1b].
     pub held: Vec<HeldNeed>,
 }
 
 impl BlockRuns<'_> {
-    /// Whether the type hears a placement, a break or a neighbour's change.
+    /// Whether the type hears a placement, a break, a neighbour's change or its
+    /// screen's close: record 27's every `what` ([`Glue::block_changes`]).
     pub fn hears_changes(&self) -> bool {
-        self.placed.is_some() || self.broken.is_some() || self.neighbour.is_some()
+        self.placed.is_some()
+            || self.broken.is_some()
+            || self.neighbour.is_some()
+            || self.screen_closed.is_some()
     }
 }
 
@@ -2803,7 +2810,10 @@ impl Glue<'_> {
     /// types hear a placement, a break or a neighbour's change [B1, B3; blocks-1]:
     /// `what` 0 `Placed { old, by }`, 1 `Broken { new, by }`, 2
     /// `NeighbourChanged { neighbour, old, new, by }`, 3 `Used { peer, player,
-    /// body, body_id }`; `by` an `Option<BlockActorWire>`, a player (0: `{ peer,
+    /// body, body_id }`, 4 `ScreenClosed { peer, player, screen, reason }` (its
+    /// handler is given the player, found again by their lasting id, and the
+    /// screen's key; its run acts as the mod, as a component's close does);
+    /// `by` an `Option<BlockActorWire>`, a player (0: `{ peer,
     /// player, body }`) or an entity (1: `{ entity }`). The value's type picks the
     /// handlers. A player who did it is the handler's `by` (found again by their
     /// connection: one gone by now is none), and the run's edits act as them.
@@ -2878,7 +2888,8 @@ impl Glue<'_> {
                 v.truncate(n);
                 v
             };
-            // The handler of `what` code `code`: placed, broken, neighbour, used.
+            // The handler of `what` code `code`: placed, broken, neighbour, used,
+            // screen closed.
             fn pick<'a>(
                 r: &BlockRuns<'a>,
                 code: u32,
@@ -2887,10 +2898,11 @@ impl Glue<'_> {
                     0 => r.placed,
                     1 => r.broken,
                     2 => r.neighbour,
-                    _ => r.on_use,
+                    3 => r.on_use,
+                    _ => r.screen_closed,
                 }
             }
-            for code in 0..4u32 {
+            for code in 0..5u32 {
                 if !runs.iter().any(|r| pick(r, code).is_some()) {
                     continue;
                 }
@@ -2900,6 +2912,7 @@ impl Glue<'_> {
                     let mut at = None;
                     let mut was_now = None;
                     let mut used = None;
+                    let mut closed = None;
                     match code {
                         0 | 1 => {
                             read_varint32(b, p);
@@ -2923,13 +2936,31 @@ impl Glue<'_> {
                             was_now = Some((old, new));
                             read_by(b);
                         }
-                        _ => {
+                        3 => {
                             let peer = read_varint(b, p);
                             let hi = crate::requests::read_be64(b, p);
                             let lo = crate::requests::read_be64(b, p);
                             let body = read_varint(b, p);
                             let body_id = read_varint(b, p);
                             used = Some([peer, hi, lo, body, body_id]);
+                        }
+                        _ => {
+                            // `{ peer, player, screen, reason }`: the player as they
+                            // are now (their body, when they are here) and the key.
+                            let peer = read_varint(b, p);
+                            let hi = crate::requests::read_be64(b, p);
+                            let lo = crate::requests::read_be64(b, p);
+                            let n = read_varint32(b, p);
+                            let key = b.set(ValTy::I32, Expr::Op(l(p)));
+                            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                            // `reason`, one byte.
+                            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                            let found = b.call_fn(
+                                patina_ir::lower::task_rt::PLAYER_AGAIN,
+                                vec![l(hi), l(lo)],
+                                &[ValTy::I64, ValTy::I64, ValTy::I64],
+                            );
+                            closed = Some(([peer, hi, lo, found[1], found[2]], key, n));
                         }
                     }
                     for (k, r) in runs.iter().enumerate() {
@@ -2954,6 +2985,18 @@ impl Glue<'_> {
                             };
                             let n = h.params.len();
                             let (values, by) = match (code, used, at, was_now) {
+                                (4, ..) => {
+                                    let mut v: Vec<Operand> = Vec::new();
+                                    if let Some((player, key, n_key)) = closed {
+                                        if n > 0 {
+                                            v.extend(player.iter().map(|x| l(*x)));
+                                        }
+                                        if n > 1 {
+                                            v.extend([l(key), l(n_key)]);
+                                        }
+                                    }
+                                    (v, By::Nobody)
+                                }
                                 (3, Some(u), ..) => {
                                     let v = if n == 0 {
                                         vec![]
