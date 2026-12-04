@@ -390,8 +390,9 @@ request.
 - `camera.set_mode(.top_down)` asks for a camera mode (`.first_person` gives the camera
   back, `.spectator` and `.top_down` take it); `camera.move_to(place, yaw: 90deg,
   pitch: -30deg, fov: 70deg, over: 0.5s)` jumps or blends the detached camera to a pose
-  (yaw 0deg looks north and positive turns left, so 90deg looks west; `fov` and `over`
-  may be left out); `camera.set_fly_speed(20m/s)` sets the spectator camera's speed.
+  (yaw 0deg looks north and positive turns left, so 90deg looks west; `yaw`, `pitch`,
+  `fov` and `over` may be left out, and a `yaw` or `pitch` left out keeps the camera's
+  own); `camera.set_fly_speed(20m/s)` sets the spectator camera's speed.
   The engine takes them from the mod whose exclusive input context holds the input, or
   from any mod when none does; a refusal is a problem in the script log with the
   engine's reason, and the handler ends there.

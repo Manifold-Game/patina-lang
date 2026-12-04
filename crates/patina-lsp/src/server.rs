@@ -32,7 +32,7 @@ use crate::complete::{self, Context};
 use crate::nav::Place;
 use crate::rpc::{self, Message, code};
 use crate::text::{Encoding, Lines, apply_change};
-use crate::{Checked, Mods, convert, data, nav};
+use crate::{Checked, Mods, convert, data, nav, rename};
 
 /// Interned types the server lets pile up before it asks for a collection, at the
 /// least (`initializationOptions.collectTypesAt` sets it).
@@ -294,6 +294,67 @@ impl Server {
                     .and_then(|(root, place)| self.place(&root, place, out))
                     .unwrap_or(Value::Null))
             }
+            "textDocument/prepareRename" => {
+                let (uri, offset) = self.at(params)?;
+                let found = self.with_analysis(&uri, out, |s, a, _, rel| {
+                    Some(rename::prepare(a, rel, &s.docs[&uri].text, offset))
+                });
+                match found {
+                    Some(Ok(Some((range, name)))) => {
+                        let text = &self.docs[&uri].text;
+                        Ok(json!({
+                            "range": Lines::new(text).range_json(range, self.enc),
+                            "placeholder": name,
+                        }))
+                    }
+                    Some(Err(why)) => Err((code::INVALID_REQUEST, why)),
+                    _ => Ok(Value::Null),
+                }
+            }
+            "textDocument/rename" => {
+                let (uri, offset) = self.at(params)?;
+                let new = params
+                    .get("newName")
+                    .and_then(Value::as_str)
+                    .ok_or((code::INVALID_PARAMS, "no newName".to_string()))?
+                    .to_string();
+                let done = self.with_analysis(&uri, out, |s, a, root, rel| {
+                    Some(
+                        rename::rename(a, rel, &s.docs[&uri].text, offset, &new)
+                            .map(|r| (root.to_path_buf(), r)),
+                    )
+                });
+                let (root, renamed) = match done {
+                    Some(Ok(r)) => r,
+                    Some(Err(why)) => return Err((code::INVALID_REQUEST, why)),
+                    None => return Ok(Value::Null),
+                };
+                let mut changes = serde_json::Map::new();
+                for (file, edits) in &renamed.edits {
+                    let path = root.join(file);
+                    let Some(text) = self.text_of(&path) else {
+                        return Err((
+                            code::INVALID_REQUEST,
+                            format!("{file} can't be read: nothing renamed"),
+                        ));
+                    };
+                    let lines = Lines::new(&text);
+                    let edits: Vec<Value> = edits
+                        .iter()
+                        .map(|(r, insert)| {
+                            json!({ "range": lines.range_json(*r, self.enc), "newText": insert })
+                        })
+                        .collect();
+                    changes.insert(self.uri_of(&path), Value::Array(edits));
+                }
+                for note in &renamed.notes {
+                    out.push(rpc::notification(
+                        "window/showMessage",
+                        json!({ "type": 2, "message": note }),
+                    ));
+                }
+                Ok(json!({ "changes": changes }))
+            }
             "textDocument/completion" => {
                 let (uri, offset) = self.at(params)?;
                 Ok(self
@@ -372,6 +433,7 @@ impl Server {
                 "signatureHelpProvider": { "triggerCharacters": ["(", ","] },
                 "codeActionProvider": { "codeActionKinds": ["quickfix"] },
                 "documentFormattingProvider": true,
+                "renameProvider": { "prepareProvider": true },
             },
             "serverInfo": { "name": "patina", "version": env!("CARGO_PKG_VERSION") },
         })

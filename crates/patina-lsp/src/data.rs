@@ -83,6 +83,20 @@ fn in_screen(a: &Analysis, text: &str, offset: u32) -> Option<(TextRange, Found)
     holds(var_range, offset).then_some((var_range, Found::Var(ci, vi)))
 }
 
+/// The component or var a screen's binding names under the cursor, and the range of
+/// its name there: what a rename renames [C5].
+pub(crate) fn screen_binding(
+    a: &Analysis,
+    text: &str,
+    offset: u32,
+) -> Option<(TextRange, crate::rename::What)> {
+    match in_screen(a, text, offset)? {
+        (r, Found::Component(ci)) => Some((r, crate::rename::What::Component(ci))),
+        (r, Found::Var(ci, vi)) => Some((r, crate::rename::What::Var(ci, vi))),
+        _ => None,
+    }
+}
+
 /// What `node`, a value of type `ty`, has under the cursor.
 fn walk(a: &Analysis, node: &Node, ty: Ty, offset: u32) -> Option<(TextRange, Found)> {
     if !holds(node.range, offset) {

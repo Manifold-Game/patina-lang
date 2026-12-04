@@ -565,6 +565,9 @@ pub struct Analysis {
     pub amounts: Vec<String>,
     /// Every checked body: its component, which body, the body, its file.
     pub bodies: Vec<(usize, BodyRef, TypedBody, String)>,
+    /// The mod's screen and HUD files as this check read them, by path in the mod
+    /// (`assets/ui/hud/counter.ui.ron`): what a rename follows into [C5].
+    pub screens: Vec<(String, String)>,
 }
 
 impl Analysis {
@@ -2118,6 +2121,11 @@ impl Db {
                     assets: self.assets.clone(),
                     amounts,
                     bodies,
+                    screens: self
+                        .screens
+                        .iter()
+                        .map(|(p, t)| (p.clone(), t.clone()))
+                        .collect(),
                 }));
             }
             return Build {

@@ -460,6 +460,41 @@ fn d09_a_ledger_not_written_removes_the_archive_and_a_lost_one_is_refused() {
     assert!(disk.get(LEDGER).is_some());
 }
 
+/// Q9 with every part a draft: a component whose parts are all drafts of 2 had a
+/// release that recorded the 1s, so a publish without its ledger would number them
+/// from 1 again, and is refused like one with a released part. (It checked only for
+/// a part that isn't a draft, and published.)
+#[test]
+fn q9_a_component_of_drafts_past_1_without_its_ledger_is_refused() {
+    const COUNTER: &str = "mod/patina_counter.component.wasm";
+    let Some(backend) = backend() else { return };
+    let (disk, mut s) = open(&backend, "patina-counter", &[]);
+    disk.put(
+        LEDGER,
+        "counter 1 old:int
+counter--public 1 old:int
+",
+    );
+    assert!(s.build(true, false).unwrap().built);
+    assert_eq!(
+        review_driver_support::declared(&disk, COUNTER, "counter"),
+        (2, true)
+    );
+    assert_eq!(
+        review_driver_support::declared(&disk, COUNTER, "counter--public"),
+        (2, true)
+    );
+    disk.remove(LEDGER);
+    let packer = FakePacker::new(&disk, &backend);
+    let before = snapshot(&disk);
+    let e = s.publish(&packer).err().expect("the publish is refused");
+    assert_eq!(
+        e,
+        "mod/.patina/shapes.txt is missing, but mod/patina_counter.component.wasm carries released persist versions: a publish would number the parts again from 1, and a world saved by that release would refuse this one. Restore the file (it belongs in version control); nothing published"
+    );
+    assert!(snapshot(&disk) == before, "nothing written");
+}
+
 #[test]
 fn a_packer_of_another_sdk_or_none_is_refused_before_anything_is_built() {
     let Some(backend) = backend() else { return };

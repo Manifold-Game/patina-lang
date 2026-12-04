@@ -1931,6 +1931,14 @@ impl Backend {
                     m.functions.push(f);
                 }
             }
+            // The camera moved [tier 1]: before the camera's members, whose forward
+            // `move_to` reads for an angle not given.
+            for name in client::CAMERA_CONTROL_FNS {
+                if any(&m, name) {
+                    let f = glue.camera_control_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
             for name in client::CAMERA_FNS {
                 if any(&m, name) {
                     let f = glue.camera_fn(&mut m, name)?;
@@ -1947,13 +1955,6 @@ impl Backend {
             for name in client::INPUT_CONTEXT_FNS {
                 if any(&m, name) {
                     let f = glue.input_context_fn(&mut m, name)?;
-                    m.functions.push(f);
-                }
-            }
-            // The camera moved [tier 1].
-            for name in client::CAMERA_CONTROL_FNS {
-                if any(&m, name) {
-                    let f = glue.camera_control_fn(&mut m, name)?;
                     m.functions.push(f);
                 }
             }
