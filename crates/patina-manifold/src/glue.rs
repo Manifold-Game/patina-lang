@@ -1563,6 +1563,25 @@ impl<'a> Glue<'a> {
                         // A spawn with no owner written (the last six values are
                         // an owner that is not there) is the plain spawn, and a
                         // mod that never names an owner has no code for one.
+                        // With `with:`, after the owner: the component, the mask
+                        // of the vars given, and their values [TIER-2 D6; reach].
+                        Lowering::Spawn
+                            if matches!(
+                                (args.get(11), args.get(12)),
+                                (Some(Operand::I64(_)), Some(Operand::I64(_)))
+                            ) =>
+                        {
+                            needed.insert(binding);
+                            let (Some(Operand::I64(ci)), Some(Operand::I64(mask))) =
+                                (args.get(11), args.get(12))
+                            else {
+                                unreachable!("matched above")
+                            };
+                            let name = crate::world::spawn_with_name(*ci, *mask);
+                            let mut with = args[..11].to_vec();
+                            with.extend_from_slice(&args[13..]);
+                            out.push(call(&name, with, results));
+                        }
                         Lowering::Spawn => {
                             needed.insert(binding);
                             let owner =

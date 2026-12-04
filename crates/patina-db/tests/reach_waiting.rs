@@ -246,3 +246,56 @@ component Gate {
     let Some(codes) = refused(&[("gate.pta", src)]) else { return };
     assert_eq!(codes, ["P0327"]);
 }
+
+// ---- TIER-2 D6: a spawn's first values ------------------------------------------------
+
+const BUG: &str = "enum Lane { left, right }
+
+component Bug {
+    let kind = \"plain\"
+    var speed = 1.0
+    sync var lane: Lane = .left
+    var hits = 0
+    var home: Vec3? = none
+}
+";
+
+#[test]
+fn a_spawn_gives_its_things_first_values() {
+    for body in [
+        "world.spawn(@game:goblin, at: entity.position, with: Bug(speed: 2.0))",
+        "world.spawn(@game:goblin, at: entity.position, with: Bug(lane: .right, home: entity.position, speed: 0.5))",
+        "world.spawn(@game:goblin, at: entity.position, with: Bug())",
+        "let b = world.spawn(@game:brute, at: entity.position, with: Bug(hits: 3))\n        b.despawn()",
+    ] {
+        let nest = format!("component Nest {{\n    on every 5s {{\n        {body}\n    }}\n}}\n");
+        let Some(codes) = refused(&[("bug.pta", BUG), ("nest.pta", &nest)]) else { return };
+        assert_eq!(codes, Vec::<&str>::new(), "`{body}`");
+    }
+}
+
+#[test]
+fn with_names_this_mods_component_and_its_vars() {
+    for (body, want) in [
+        // Not a component's values.
+        ("with: 2.0", "P0332"),
+        ("with: Lane.left", "P0332"),
+        ("with: Nowhere(speed: 1.0)", "P0332"),
+        // A setting, a var it doesn't have, a value with no name, one twice.
+        ("with: Bug(kind: \"fast\")", "P0333"),
+        ("with: Bug(sped: 2.0)", "P0333"),
+        ("with: Bug(2.0)", "P0333"),
+        ("with: Bug(speed: 1.0, speed: 2.0)", "P0333"),
+    ] {
+        let nest = format!(
+            "component Nest {{\n    on every 5s {{\n        world.spawn(@game:goblin, at: entity.position, {body})\n    }}\n}}\n"
+        );
+        let Some(codes) = refused(&[("bug.pta", BUG), ("nest.pta", &nest)]) else { return };
+        assert_eq!(codes, [want], "`{body}`");
+    }
+    // A value of the wrong type is the var's type error.
+    let nest = "component Nest {\n    on every 5s {\n        world.spawn(@game:goblin, at: entity.position, with: Bug(speed: \"fast\"))\n    }\n}\n";
+    let Some(codes) = refused(&[("bug.pta", BUG), ("nest.pta", nest)]) else { return };
+    assert_eq!(codes.len(), 1, "{codes:?}");
+    assert_ne!(codes, ["P0333"]);
+}

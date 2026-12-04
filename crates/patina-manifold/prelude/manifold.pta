@@ -420,6 +420,11 @@ host let Marker.position: Vec3 = "guest:placed.position"
 // `owner:` makes it that player's own, as a thing they built is. Without it the
 // entity is the mod's. Spawning for someone else needs the mod's `mod.toml` to ask
 // for `entity.others`; without that the run fails at the call.
+//
+// `with: Bug(speed: 2.0)` gives it this mod's component `Bug` from its first tick:
+// each var named as given, the others as `Bug` declares them (the prefab's own `Bug`
+// values too), its settings the prefab's data. The thing still can't be asked
+// anything until the next tick [TIER-2 D6; reach].
 host fn World.spawn(prefab: Prefab, at: Vec3, owner: Player? = none) -> Entity needs "entity.others" when owner = "guest:spawn"
 
 // Whether the entity was spawned in this run and is not in the world yet. A call

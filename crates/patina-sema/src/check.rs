@@ -967,6 +967,10 @@ pub fn is_world_edit(target: &str) -> bool {
 /// `analytics.emit("name", key: value, …)`'s target: its fields are the call's own
 /// labelled arguments [TIER-2 A4].
 pub const ANALYTICS_EMIT: &str = "guest:analytics.emit";
+/// `world.spawn`: with `with:`, its new thing's first values [TIER-2 D6; reach].
+pub const SPAWN: &str = "guest:spawn";
+/// The most vars `with:` gives: one bit each in the call's mask [TIER-2 D6].
+pub const SPAWN_WITH_VARS: usize = 64;
 /// The most characters of an event's name a script writes: the engine's 96, less the
 /// mod's id that it puts in front [TIER-2 A4].
 pub const ANALYTICS_NAME_CHARS: usize = 64;
@@ -985,6 +989,7 @@ fn is_host_form(member: &crate::prelude::HostMember) -> bool {
             || t == LOOT_ROLL
             || is_world_edit(t)
             || t == ANALYTICS_EMIT
+            || t == SPAWN
             || t.starts_with(SCREEN_OPEN)
     })
 }
@@ -6104,6 +6109,9 @@ impl Cx<'_> {
             // `analytics.emit("wave.end", wave: 3)`: each labelled value a field
             // [TIER-2 A4].
             Some(ANALYTICS_EMIT) => self.analytics_emit(receiver, member, n, args, range, how),
+            // `world.spawn(glitch, at: p, with: Bug(speed: 2.0))`: the thing's first
+            // values [TIER-2 D6; reach].
+            Some(SPAWN) => self.spawn_form(receiver, member, n, args, range, how),
             // `world.fill(…)` takes ticks: only waited [B6; world-fill]. Waited, it is
             // a host call as any other.
             Some(t) if is_world_edit(t) => {
@@ -7658,6 +7666,141 @@ impl Cx<'_> {
             range,
         };
         remote_of(Box::new(on), ci, range)
+    }
+
+    /// `world.spawn(kind, at: place, with: Bug(speed: 2.0))`: the spawn, and the new
+    /// thing's `Bug` from its first tick, each var as `with:` gives it or as `Bug`
+    /// declares it [TIER-2 D6; reach]. The call's arguments are the spawn's, then the
+    /// component's index, a mask of the vars given (bit `i` for var `i`) and their
+    /// values in the vars' order. Without `with:` it is the spawn as before.
+    #[inline(never)]
+    fn spawn_form(
+        &mut self,
+        receiver: Box<Expr>,
+        member: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let with = args
+            .iter()
+            .position(|a| a.label().is_some_and(|t| t.text == "with"));
+        let rest: Vec<ast::Arg<'_>> = args
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != with)
+            .map(|(_, a)| *a)
+            .collect();
+        let Some(f) = self.host_fn_head(member, &rest) else {
+            if let Some(w) = with.and_then(|i| args[i].value()) {
+                self.expr(w, None);
+            }
+            return error_expr(range);
+        };
+        let mut checked = self.args_with(&f.member.name, &f.params, &f.defaults, &rest, range);
+        if let Some(w) = with {
+            match self.spawn_start(args[w], range) {
+                Some(start) => checked.extend(start),
+                None => return error_expr(range),
+            }
+        }
+        self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// `with: Bug(speed: 2.0)`: the component's index, the mask of the vars given and
+    /// their values; `None` when it is a mistake (reported).
+    fn spawn_start(&mut self, arg: ast::Arg<'_>, range: TextRange) -> Option<Vec<Expr>> {
+        let at = arg.value().map_or(range, |v| v.range());
+        let shape = |this: &mut Self| {
+            this.report(diag(|| {
+                Diagnostic::error(
+                    "P0332",
+                    at,
+                    "`with:` gives a component of this mod and the first values of its vars: `with: Bug(speed: 2.0)`",
+                )
+                .help("a var `with:` doesn't name starts as the component declares it; its settings are the prefab's data")
+            }));
+        };
+        let v = arg.value()?;
+        let AK::Call {
+            callee: Some(callee),
+            args: given,
+        } = v.kind()
+        else {
+            self.expr(v, None);
+            shape(self);
+            return None;
+        };
+        let ci = match callee.kind() {
+            AK::Name(t) => self.cx.components.iter().position(|c| {
+                c.name == t.text && c.is_component() && c.foreign.is_none() && c.client.is_none()
+            }),
+            _ => None,
+        };
+        let Some(ci) = ci else {
+            self.args_alone(Some(&given));
+            shape(self);
+            return None;
+        };
+        let vars: Vec<(String, Ty)> = self.cx.components[ci]
+            .vars
+            .iter()
+            .map(|v| (v.name.clone(), v.ty))
+            .collect();
+        let cname = self.cx.components[ci].name.clone();
+        let mut values: Vec<(usize, Expr)> = Vec::new();
+        let mut ok = true;
+        for a in &given {
+            let Some(value) = a.value() else { continue };
+            let label = a.label();
+            let found = label.and_then(|t| vars.iter().position(|(n, _)| *n == t.text));
+            let Some(i) = found.filter(|i| *i < SPAWN_WITH_VARS) else {
+                self.expr(value, None);
+                let what = match label {
+                    Some(t) => format!("`{cname}` has no var `{}`", t.text),
+                    None => "each of `with:`'s values is named by its var: `Bug(speed: 2.0)`".to_string(),
+                };
+                let at = label.map_or(value.range(), |t| t.range);
+                self.report(diag(|| {
+                    Diagnostic::error("P0333", at, what)
+                        .help("`with:` names vars; a setting is the prefab's data, and a function's value is set on a later tick")
+                }));
+                ok = false;
+                continue;
+            };
+            if values.iter().any(|(j, _)| *j == i) {
+                self.expr(value, None);
+                let name = vars[i].0.clone();
+                let at = label.map_or(value.range(), |t| t.range);
+                self.report(diag(|| {
+                    Diagnostic::error("P0333", at, format!("`with:` gives `{name}` twice"))
+                }));
+                ok = false;
+                continue;
+            }
+            let want = vars[i].1;
+            let e = Box::new(self.expr(value, Some(want)));
+            let mut out = Vec::new();
+            self.arg_fits(e, want, &cname, &vars[i].0, &mut out, value);
+            match out.pop() {
+                Some(e) if !e.ty.is_error() => values.push((i, e)),
+                _ => ok = false,
+            }
+        }
+        if !ok {
+            return None;
+        }
+        values.sort_by_key(|(i, _)| *i);
+        let mask = values.iter().fold(0u64, |m, (i, _)| m | (1u64 << i));
+        let int = |n: i64| Expr {
+            kind: ExprKind::Int(n),
+            ty: Ty::Int,
+            range: at,
+        };
+        let mut out = vec![int(ci as i64), int(mask as i64)];
+        out.extend(values.into_iter().map(|(_, e)| e));
+        Some(out)
     }
 
     /// `crypt.Waves?.f()` as a statement: when the world is open and its carrier

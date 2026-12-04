@@ -1692,6 +1692,31 @@ impl Backend {
                 .collect(),
         );
         glue.lower_host(&mut m)?;
+        // `world.spawn(…, with: Bug(…))`: a spawn for each component and set of vars
+        // a call gives [TIER-2 D6; reach].
+        let mut spawns_with: std::collections::BTreeSet<String> = Default::default();
+        for f in &m.functions {
+            each_inst(&f.body, &mut |i| {
+                if let patina_ir::Inst::Call {
+                    callee: patina_ir::Callee::Func(n),
+                    ..
+                } = i
+                    && world::spawn_with_of(n).is_some()
+                {
+                    spawns_with.insert(n.clone());
+                }
+            });
+        }
+        for n in &spawns_with {
+            let Some((ci, mask)) = world::spawn_with_of(n) else {
+                continue;
+            };
+            let fr = frames
+                .get(ci)
+                .ok_or("`with:` names a component with no frame (a compiler bug)")?;
+            let f = glue.spawn_with_fn(&mut m, fr, ci, mask)?;
+            m.functions.push(f);
+        }
         // The screen calls the mod makes [C5, P6; items-screens-1].
         for name in screens::GLUE {
             if m.functions.iter().any(|f| calls(&f.body, name)) {
