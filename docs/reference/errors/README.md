@@ -196,7 +196,7 @@ under.
 | [P0508](p05.md#p0508-a-handlers-brackets-hold-a-value-instead-of-a-name) | error | A handler's brackets hold a value instead of a name | `patina-sema/items.rs` |
 | [P0509](p05.md#p0509-on-press-or-on-release-doesnt-say-which-input-action) | error | `on press` or `on release` doesn't say which input action | `patina-sema/items.rs` |
 | [P0510](p05.md#p0510-on-every-is-given-something-other-than-a-time) | error | `on every` is given something other than a time | `patina-sema/check.rs` |
-| [P0511](p05.md#p0511-an-event-carries-a-value-of-a-type-it-cant-send) | error | An event carries a value of a type it can't send | `patina-sema/items.rs` |
+| [P0511](p05.md#p0511-an-event-carries-a-value-of-a-type-it-cant-send) | error | An event carries a value of a type it can't send | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0512](p05.md#p0512-a-requests-value-is-of-a-kind-a-request-cant-carry) | error | A request's value is of a kind a request can't carry | `patina-sema/items.rs` |
 | [P0513](p05.md#p0513-a-requests-first-value-isnt-the-player-who-sent-it) | error | A request's first value isn't the player who sent it | `patina-sema/items.rs` |
 | [P0514](p05.md#p0514-a-local-action-is-heard-outside-client-code) | error | A Local action is heard outside client code | `patina-sema/items.rs` |

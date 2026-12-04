@@ -845,7 +845,7 @@ pub component Shop: Store {
             sum += i
         }
         counted = sum * 100 + prices.count * 10 + tint.shade()
-        emit restocked(items, prices, light)
+        emit restocked(items, prices: prices, light: light)
     }
 
     fn listed() -> [int] {
@@ -1061,7 +1061,7 @@ component Tally {
 
     on use(by: Player) {
         n += 1
-        emit counted([1, 2], [entity: 3], none, [by])
+        emit counted([1, 2], by: [entity: 3], light: none, who: [by])
     }
 }
 

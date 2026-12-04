@@ -1874,7 +1874,7 @@ pub component Shop: Stocked {
         if let f = from {
             handed += 1
         }
-        emit restocked(items, prices, from)
+        emit restocked(items, prices: prices, from: from)
     }
 
     fn shelf() -> [int] {
