@@ -63,8 +63,21 @@ pub fn shape(prelude: &HostPrelude, t: u16) -> String {
         out.push_str(&signature_text(prelude, f));
         out.push(';');
     }
+    // An event's values, when it carries any: a hearer reads the bytes an offerer
+    // wrote by them. One that carries none keeps the text it always had.
     for e in &tr.events {
-        out.push_str(&format!("event {e};"));
+        match e.params.is_empty() {
+            true => out.push_str(&format!("event {};", e.name)),
+            false => out.push_str(&format!(
+                "event {}({});",
+                e.name,
+                e.params
+                    .iter()
+                    .map(|(_, ty)| wire::spell(*ty, prelude))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )),
+        }
     }
     out
 }

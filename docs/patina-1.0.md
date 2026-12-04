@@ -104,8 +104,9 @@ It built parts of B6 (an `Area`/`BlockPos` in a var, `==`, `contains`/`cells`/`b
 `BlockPos(x:, y:, z:)`, which awaits the owner's TIER-2 A1), C5 (the `sync(owner)` warning,
 P0626), P5 (`Hit.normal`, `Hit.block`, `shape: .sphere(r)`) and O8 (`realm.Comp`; the
 rest at reach, 2026-12-04). Still
-with a part not built: A5 A8 B3 B6 C5 C11 E3 E5 E7 O4 O6 P5 X4 (catch-ups built B5's and
-H7's last parts, 2026-12-04); what each lacks,
+with a part not built: A5 A8 B3 B6 C5 C11 E3 E5 E7 O6 P5, 11 (catch-ups built B5's and
+H7's last parts, 2026-12-04; `lang/traits` closed O4, P0820's refusal being the owner's
+decision of 2026-12-04, and built X4's last part, (b)); what each lacks,
 and whether it is the engine's, the Studio's or the owner's, is in the audits.
 **2026-12-04** (`lang/compiler-fixes`): what of B6, C5 and X4 the compiler could build
 without a decision is built or ticked here with its commits. B6 keeps only a zone's,
@@ -205,7 +206,8 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
 - [x] `wait first` with `at_most:`, event arms and several call arms (O4, dec:527-535).
   lang-core-3 (I4): `wait until …, at_most:`, several call arms, event waits and event
   arms (I4c, on engine E1 `task_event_waits`); another mod's events and a placed
-  thing's are not waited for.
+  thing's are not waited for: P0820's refusal closes O4 for 1.0 (the owner's decision,
+  2026-12-04).
 - [x] `wait until` rechecked only when what it reads changes (T6, dec:521-524).
   lang-core-3 (I5): over its component's own vars and settings, on engine E2
   (`task_watch_same_tick`); any other read, or a race, checked each tick.
@@ -417,9 +419,13 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   optional, an enum case, a list or a map, and in a `pub` trait's signature, where P0443
   refused it (`1cf90e81`); a dependency's `extend` of a struct, a place or a number called
   from another mod, where P0215 refused it (`4d7b2d4e`); crate tests `x4_compound.rs`, e2e
-  `crossmod` (`e047c4df`). Not built: X4 (b), a list, a map, a thing or a trait value in
-  an event's values or a trait's call, which widens the decided limit dec:2381 (P0210)
-  and waits on the owner.
+  `crossmod` (`e047c4df`). X4 (b), a list, a map, a thing or a trait value in an
+  event's values or a trait's call, the owner's decision of 2026-12-04, built on
+  `lang/traits` (P0443 and P0511 refuse only a unique value, and a text in an event):
+  crate tests `x4_compound.rs` (`b_*`), e2e `crossmod`'s
+  `a_trait_call_and_its_event_carry_lists_maps_and_things`. The same branch gives a
+  trait's event its values on the component offering it (base-lib-5's defect), e2e
+  `base_traits` (`power_changed(on:)` raised and heard).
 - [x] Each release's interface graded against the last (breaking, compatible, internal),
   a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,
   dec:1417-1423).

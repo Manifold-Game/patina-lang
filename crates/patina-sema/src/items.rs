@@ -1700,8 +1700,15 @@ pub fn event_values(
                 }
                 continue;
             }
+            // Then the values the trait's event carries [trait events, 2026-12-04].
             let gives = match of_trait {
-                Some(t) => Some(vec![("thing".to_string(), Ty::Thing(t as u16))]),
+                Some(t) => {
+                    let mut gives = vec![("thing".to_string(), Ty::Thing(t as u16))];
+                    if let Some(ev) = prelude.traits[t].events.iter().find(|e| e.name == event) {
+                        gives.extend(ev.params.iter().cloned());
+                    }
+                    Some(gives)
+                }
                 None => declared
                     .iter()
                     .find(|(o, e, _, _)| *o == owner && *e == event)
@@ -2552,19 +2559,52 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 Member::Fn(_) | Member::Handler(_) | Member::Upgrade(_) => {}
             }
         }
-        // The events its traits promise are its own to raise [X3]. One the
-        // component declares itself is that event.
+        // The events its traits promise are its own to raise, with the values the
+        // trait says they carry [X3; trait events, 2026-12-04]. One the component
+        // declares itself is that event, and carries the same values.
         for &(t, at) in &sig.offers {
             let tr = &cx.prelude.traits[t as usize];
             for ev in &tr.events {
-                if sig.events.iter().all(|e| e.name != *ev) {
-                    sig.events.push(EventDecl {
-                        name: ev.clone(),
+                match sig.events.iter().find(|e| e.name == ev.name) {
+                    None => sig.events.push(EventDecl {
+                        name: ev.name.clone(),
                         name_range: at,
                         public: tr.public || cx.prelude.is_foreign(&tr.name),
-                        params: Vec::new(),
+                        params: ev.params.clone(),
                         synced: None,
-                    });
+                    }),
+                    Some(own) => {
+                        let types =
+                            |p: &[(String, Ty)]| p.iter().map(|(_, t)| *t).collect::<Vec<_>>();
+                        if types(&own.params) != types(&ev.params)
+                            && !own
+                                .params
+                                .iter()
+                                .chain(&ev.params)
+                                .any(|(_, t)| t.is_error())
+                        {
+                            out.diagnostics.push(
+                                Diagnostic::error(
+                                    "P0511",
+                                    own.name_range,
+                                    format!(
+                                        "`{}` is `{}`'s event, which carries ({}): it can't carry other values here",
+                                        ev.name,
+                                        tr.name,
+                                        ev.params
+                                            .iter()
+                                            .map(|(n, t)| format!("{n}: {}", a_type(cx.prelude, *t)))
+                                            .collect::<Vec<_>>()
+                                            .join(", ")
+                                    ),
+                                )
+                                .help(format!(
+                                    "declare it as `{}` does, or leave it out: offering `{}` declares it",
+                                    tr.name, tr.name
+                                )),
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -6941,7 +6981,7 @@ fn handler_sig(
                 t.name == tr.text
                     && (prelude.is_foreign(&t.name) || prelude.publics.contains(&t.name))
             })
-            .filter(|t| t.events.contains(&ev.text))
+            .filter(|t| t.events.iter().any(|e| e.name == ev.text))
             .map(|t| (trait_owner(&t.name), ev.text.clone())),
         _ => None,
     });

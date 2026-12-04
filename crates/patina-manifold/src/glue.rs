@@ -2226,13 +2226,17 @@ impl<'a> Glue<'a> {
                     }
                     // An event a trait promises is the trait's event too, heard
                     // by any mod that names the trait [X3; crossmod-1 E1].
+                    // One with values is raised with them, by the function that
+                    // writes them out (below) [trait events, 2026-12-04].
                     let pair = (component.clone(), event.clone());
                     if self.trait_raises.contains_key(&pair) {
-                        out.push(crate::glue_ext::call(
-                            &emit_trait_name(&component, &event),
-                            vec![subject.clone()],
-                            vec![],
-                        ));
+                        if args.is_empty() {
+                            out.push(crate::glue_ext::call(
+                                &emit_trait_name(&component, &event),
+                                vec![subject.clone(), i32c(0), i32c(0)],
+                                vec![],
+                            ));
+                        }
                         self.trait_emits.borrow_mut().insert(pair);
                     }
                     // An event with values, or one players' machines hear: a
@@ -4327,7 +4331,8 @@ impl<'a> Glue<'a> {
     /// A trait's event (`HostEvent::TraitEvent`: `entity`, `id`, `key`,
     /// `component`, `args`) to the dispatch of each component that hears its key,
     /// handed the entity and its component that offers the trait, from which the
-    /// handler's thing is made. A trait's event carries no values [crossmod-1 E1].
+    /// handler's thing is made, and the bytes of the values the event carries
+    /// [crossmod-1 E1; trait events, 2026-12-04].
     #[allow(clippy::too_many_arguments)]
     fn trait_event(
         &self,
@@ -4341,6 +4346,7 @@ impl<'a> Glue<'a> {
         keys: &[(String, patina_ir::DataId)],
     ) -> Result<(), String> {
         let (mut entity, mut id, mut key, mut component) = (None, None, None, None);
+        let mut values = None;
         for f in fields {
             match f.name.as_str() {
                 "entity" => entity = Some(read_varint(b, p)),
@@ -4352,9 +4358,22 @@ impl<'a> Glue<'a> {
                     b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
                     key = Some((at, n));
                 }
+                "args" => {
+                    let n = read_varint32(b, p);
+                    let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                    values = Some((at, n));
+                }
                 _ => skips.skip(b, &f.ty, p),
             }
         }
+        let (vp, vn) = match values {
+            Some((at, n)) => (
+                l(b.un(UnOp::ExtendU, ValTy::I32, l(at))),
+                l(b.un(UnOp::ExtendU, ValTy::I32, l(n))),
+            ),
+            None => (i64c(0), i64c(0)),
+        };
         let (Some(entity), Some(id), Some((kp, kn)), Some(component)) =
             (entity, id, key, component)
         else {
@@ -4375,7 +4394,15 @@ impl<'a> Glue<'a> {
             b.if_(l(same[0]), |b| {
                 b.call_fn(
                     &dispatch_name(&frames[d.component], &d.event),
-                    vec![l(handle), l(entity), l(id), l(component), i64c(0)],
+                    vec![
+                        l(handle),
+                        l(entity),
+                        l(id),
+                        l(component),
+                        i64c(0),
+                        vp.clone(),
+                        vn.clone(),
+                    ],
                     &[],
                 );
             });
@@ -4515,11 +4542,13 @@ impl<'a> Glue<'a> {
             vec![],
         );
         let locals: Vec<Local> = (2..params.len()).map(|i| b.param(i)).collect();
+        // A list's or a map's bytes, a text's and a trait value's are known only
+        // when it runs [X4 (b)].
         let mut texts = Vec::new();
         let mut fixed = 0;
         let mut k = 0;
         for (_, ty) in &event.params {
-            fixed += crate::wire::room(*ty, &locals, &mut k, &mut texts);
+            fixed += crate::wire::sized(&mut b, *ty, &locals, &mut k, &mut texts);
         }
         let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
         for text in texts {
@@ -4549,6 +4578,18 @@ impl<'a> Glue<'a> {
             }
         }
         let len = b.bin32(BinOp::Sub, l(q), l(buf));
+        // A trait's event goes with the same bytes, heard by any mod that names
+        // the trait [X3; trait events, 2026-12-04].
+        if self
+            .trait_raises
+            .contains_key(&(component.name.clone(), event.name.clone()))
+        {
+            b.call_fn(
+                &emit_trait_name(&component.name, &event.name),
+                vec![l(b.param(0)), l(buf), l(len)],
+                &[],
+            );
+        }
         let key = format!("{}.{}", crate::decls::snake(&component.name), event.name);
         let d = m.data(key.as_bytes().to_vec());
         // A block's is raised on its cell, the run's: the subject is no entity.
@@ -4709,6 +4750,12 @@ impl<'a> Glue<'a> {
             // the victim's kind, whether there is one and its key.
             let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
             params.extend([ValTy::I32; 3]);
+            FnBuilder::new(name, params, vec![])
+        } else if matches!(d.event, DispatchEvent::Trait(_)) {
+            // The thing's entity and its offering component, then where the bytes
+            // of the event's values are and how many [trait events, 2026-12-04].
+            let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
+            params.extend([ValTy::I64, ValTy::I64]);
             FnBuilder::new(name, params, vec![])
         } else if from {
             FnBuilder::new(
@@ -4887,10 +4934,29 @@ impl<'a> Glue<'a> {
                 // component that offers the trait, which `user` carries
                 // [crossmod-1 E1].
                 DispatchEvent::Trait(_) if h.params.is_empty() => vec![],
-                DispatchEvent::Trait(_) if patina_ir::lower::wide_things() => {
-                    vec![l(target), l(user), l(target_id), i64c(0), i64c(0), i64c(0)]
+                // Then the event's values, read from their bytes in the handler's
+                // order, as many as it names [trait events, 2026-12-04].
+                DispatchEvent::Trait(_) => {
+                    let mut args = match patina_ir::lower::wide_things() {
+                        true => {
+                            vec![l(target), l(user), l(target_id), i64c(0), i64c(0), i64c(0)]
+                        }
+                        false => vec![l(target), l(target_id), l(user)],
+                    };
+                    let values = &h.params[1..];
+                    if !values.is_empty() {
+                        let p = b.un(UnOp::Wrap, ValTy::I64, l(b.param(5)));
+                        for param in values {
+                            let outs: Vec<Local> = patina_ir::lower::flat(param.ty)
+                                .into_iter()
+                                .map(|t| b.local(t))
+                                .collect();
+                            crate::wire::decode(&mut b, param.ty, &outs, &mut 0, p);
+                            args.extend(outs.into_iter().map(l));
+                        }
+                    }
+                    args
                 }
-                DispatchEvent::Trait(_) => vec![l(target), l(target_id), l(user)],
                 // As many as the handler names, by name: `away` the time, any other
                 // the missed runs, as a block's [B5].
                 DispatchEvent::CatchUp => h

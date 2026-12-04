@@ -8,7 +8,10 @@ timers (`on every 2s`).
 
 `event opened` declares an event; `event hit(by: Entity, damage: int)` one with values.
 `emit opened` raises it, and `emit hit(foe, damage: 5)` gives its values as a call's
-arguments.
+arguments. An event carries what a call between mods carries: numbers, quantities,
+bools, strings, enums, places, entities, players, assets, things found through a trait,
+a struct's trait value, lists and maps of them, structs of them and any of them that may
+be missing; not a `text` or a unique value, an amount or an item stack (P0511).
 
 `emit` never runs handlers inside the emitting code. They run after the run that
 emitted, later in the same tick or in the next, each as a run of its own. A run that
@@ -33,7 +36,10 @@ raises in one tick at 4,096 events and 1 MiB.
   or a dependency's): `on Watched.changed(thing: Watched)`. It runs on the entity that
   raised the event, given the thing that offers the trait there, whichever mod's
   component that is. A component that offers the trait raises it with `emit changed`, as
-  its own event. A trait's event carries no values, and only server code hears one.
+  its own event. A trait's event carries the values the trait declares for it (`event
+  power_changed(on: bool)`): the offerer raises it with them (`emit
+  power_changed(state)`), and a handler is given the thing, then the values
+  (`on Powered.power_changed(thing: Powered, state: bool)`). Only server code hears one.
 
 A handler's values are matched by position; their names are the handler's own. On an
 engine event, a type on one filters: `on use(by: Player)` runs only when a player used

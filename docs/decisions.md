@@ -1507,6 +1507,10 @@ owner, 2026-11-20, accepting the provisional call]:
   event other than `PathFollower.arrived`, and from a block's code, which has no entity the
   event is about. A placed thing's event (`wait listing.bought`) isn't waited for either,
   and a brain's task is refused by its hook rule (P0492).
+  This refusal is O4's last part for 1.0: `wait` on another mod's `pub` event or a placed
+  thing's event stays refused with P0820's words, and O4 is closed [the owner's decision,
+  2026-12-04]. Handlers hear both (`on hinge.opened`, `on listing.bought`); a task that
+  needs one sets a var there and waits `until` it.
 - **An event raised before the wait began is not seen**, and a wait matches its event by
   the event's key, two arms on one event told apart by the raise's entity: none is kept
   for a wait that comes after it.
@@ -2461,6 +2465,17 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   `.entity` / `.block` [X3]. (Built since trait-remainders: `with` a trait in an `if let`
   and a handler's parameter, `e.Freezable` the thing found; a function's parameter can't
   name one, P0210, since its callers couldn't say what they pass offers it.)
+- **A trait's event carries the values the trait declares** [decided under the owner's
+  delegation, 2026-12-04, fixing a defect base-lib-5 found: an offerer's copy of a
+  trait's event had no values]. A component offering the trait raises it with them
+  (`emit power_changed(state)`), a component that declares the event itself declares the
+  same values (P0511 where they differ), and a hearer is handed the thing, then the values
+  in order (`on Powered.power_changed(thing: Powered, state: bool)`; a needer of the
+  offerer, `on lamp.power_changed(state: bool)`). The values go in `raise-trait`'s `args`
+  as a component's event's go in `raise`'s, and the trait's shape names their types (an
+  event with none keeps the shape it had), so mods built against two shapes of one
+  trait don't hear each other's events wrongly. The alternative: a trait's event never
+  carrying values, its hearer asking the thing (`thing.is_powered()`).
 - A glue mod that depends on both can `extend beltworks.Conveyor: Freezable { … }`, using
   only the other mod's pub surface. Each type offers a trait once per server; clashes are
   refused at load [X3]. (Built since crossmod-1: the glue's offer; since the engine's E5
@@ -2798,6 +2813,26 @@ asks E1-E6 in the crossmod-1 engine asks]:
   width; measured in `specs/s7-measure.md`: at 100 entities `max_by`'s own cost falls
   from 92 to 50 µs). Built since (X4 batch, 2026-12-01): a list or a map in an optional,
   or in a struct an enum's case holds, in a call to a `pub fn`.
+- **X4 (b): a trait's call and an event carry what a call to a `pub fn` carries** [the
+  owner's decision, 2026-12-04; widens the limit above, "a list or a map in an event's
+  values or a trait's call"]. A `pub` trait's functions take and give, and an event (a
+  component's own, and a trait's) carries, lists and maps (of what crosses, of players,
+  of things and of trait values), a thing found through a trait, alone or optional, and
+  a struct's trait value, each as the bytes a `pub fn`'s call gives it; the
+  callee calls a trait value's functions only for its own structs, as a `pub fn` does.
+  Built on `lang/traits`; P0443 and P0511 refuse only what is left.
+  - What stays refused is a unique value (an amount, an item stack, a list of stacks) in
+    an event or a trait's call: an event is heard by every handler and a trait's call
+    reaches whichever mod offers it, and a unique value is in one place at a time
+    [decided under the owner's delegation, 2026-12-04]. A `pub fn`'s call still moves
+    one. The alternative: a trait's call moving one as a `pub fn`'s does.
+  - A `text` stays out of an event's values (P0511) [decided under the owner's
+    delegation, 2026-12-04: X4 (b) names lists, maps, things and trait values, and an
+    event's text is C11's]. A trait's call carried a text already (X4 batch).
+  - A trait parameter's type in a trait's signature reads as a component function's
+    does: a trait some struct offers is a value of any struct offering it, any other a
+    thing [decided under the owner's delegation, 2026-12-04, as lang-core-4 decided it
+    for functions].
 
 How crossmod-unignore built crossmod-1's engine-backed halves [built 2026-11-21 on the
 engine's bulk-16; each call below decided under the owner's delegation, with its
@@ -3602,9 +3637,10 @@ Decided by the owner, 2026-11-22 (item 683), the one item left:
   a power level would be a trait of its own. A breaking release: base-logic 0.3.0, its
   dependents on `^0.3` (perf-opt-1, batch W).
   Found using them from a game (base-lib-5, 2026-12-04): `on` is a word of the language,
-  so an offerer writes `fn power(on state: bool)` (P0225); and this compiler gives a
-  trait's event no values on the component offering it, so `power_changed(on:)` can't be
-  raised with its value yet (a compiler fix, not a change of shape).
+  so an offerer writes `fn power(on state: bool)` (P0225); and this compiler gave a
+  trait's event no values on the component offering it, so `power_changed(on:)` couldn't
+  be raised with its value (a compiler fix, not a change of shape; fixed 2026-12-04 on
+  `lang/traits`: a trait's event carries the values the trait declares, above).
 
 Where this record and the compiler disagreed, found writing the language reference
 (reference-1, 2026-11-20, against `a66a36c`; rechecked at batch G): the stale lines here

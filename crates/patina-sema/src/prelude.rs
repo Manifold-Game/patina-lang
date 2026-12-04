@@ -191,12 +191,21 @@ pub struct TraitFn {
     pub doc: Option<String>,
 }
 
+/// An event a trait promises: its name and the values it carries, each named,
+/// which every offerer raises with and every hearer is given after the thing that
+/// raised it [X3; trait events, 2026-12-04].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TraitEvent {
+    pub name: String,
+    pub params: Vec<(String, Ty)>,
+}
+
 /// A trait: what the types offering it promise [X3].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TraitSig {
     pub name: String,
     pub fns: Vec<TraitFn>,
-    pub events: Vec<String>,
+    pub events: Vec<TraitEvent>,
     pub public: bool,
     pub file: String,
     pub name_range: TextRange,
@@ -597,22 +606,28 @@ impl HostPrelude {
     ///
     /// Structs, cases and optionals holding assets and players travel too, as an
     /// event carries them (`until: .released(@game:grapple)`) [K2g; base-lib-4].
-    /// A list or a map of what crosses travels too, in a call to a `pub fn`, which an
-    /// event's raise doesn't carry yet [crossmod-1 V], and so does a list or a map of
-    /// players, or keyed by them (`[Player]`, `[Player: int]`) [lists-seams S1].
+    /// A list or a map of what crosses travels too [crossmod-1 V], and so does a list
+    /// or a map of players, or keyed by them (`[Player]`, `[Player: int]`)
+    /// [lists-seams S1]; an event's raise and a trait's call carry them too, since
+    /// X4 (b) [the owner's decision, 2026-12-04].
     ///
     /// A `text`: its message (its key and its values) crosses as the bytes it is, and
     /// whoever tells it, the callee too, tells the caller's message, read from the
     /// caller's catalog [C11; rung 18, V]. As an argument or the result itself, and
     /// inside a struct, an optional, an enum's case, a list or a map (X4 batch).
     pub fn travels(&self, ty: Ty) -> bool {
+        self.travels_as(ty, true)
+    }
+
+    /// [`Self::travels`], a `text` travelling too, alone or inside, where `text` says so.
+    fn travels_as(&self, ty: Ty, text: bool) -> bool {
         // A thing as the engine's own reference to it, alone, in a list or
         // optional [lists-seams S2].
         // And a struct's trait value, by its struct's name and bytes [lists-seams S3].
         let thing = |t: Ty| matches!(t, Ty::Thing(_) | Ty::Trait(_));
-        let in_rows = |t: Ty| self.crosses_as(t, true) || t == Ty::Player || thing(t);
-        self.crosses_as(ty, true)
-            || self.carries_as(ty, true)
+        let in_rows = |t: Ty| self.crosses_as(t, text) || t == Ty::Player || thing(t);
+        self.crosses_as(ty, text)
+            || self.plain_carries_as(ty, text)
             || thing(ty)
             || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::Thing(_)))
             || matches!(ty, Ty::Amount(_))
@@ -620,7 +635,7 @@ impl HostPrelude {
             || matches!(ty, Ty::List(t) if in_rows(*t))
             || matches!(ty, Ty::Map(kv) if in_rows(kv.0) && in_rows(kv.1))
             // Such a list or map that may be missing (X4 batch).
-            || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::List(_) | Ty::Map(_)) && self.travels(*t))
+            || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::List(_) | Ty::Map(_)) && self.travels_as(*t, text))
     }
 
     /// Whether `ty`, an `extend`'s type, is an entity's: the receiver of a call from
@@ -664,8 +679,11 @@ impl HostPrelude {
     }
 
     /// Whether a component's event can carry a value of `ty` in this compiler:
-    /// what [`Self::crosses`], and an asset (its key) or a player besides
-    /// (`event hid(kind: Item)`, `event befriended(player: Player)`) [H2].
+    /// what [`Self::crosses`], an asset (its key) or a player besides (`event
+    /// hid(kind: Item)`, `event befriended(player: Player)`) [H2], and, as a call to a
+    /// `pub fn` carries them, a list or a map, a thing and a struct's trait value
+    /// [X4 (b), the owner's decision, 2026-12-04]. Not a unique value: an event is
+    /// heard by every handler, and an amount or a stack is in one place at a time.
     pub fn carries(&self, ty: Ty) -> bool {
         self.carries_as(ty, false)
     }
@@ -678,18 +696,26 @@ impl HostPrelude {
 
     /// [`Self::carries`], a `text` carried too, alone or inside, where `text` says so.
     fn carries_as(&self, ty: Ty, text: bool) -> bool {
+        !ty.is_unique() && self.travels_as(ty, text)
+    }
+
+    /// What crosses, and an asset or a player besides, alone or inside a struct, an
+    /// enum's case or an optional [H2; K2g].
+    fn plain_carries_as(&self, ty: Ty, text: bool) -> bool {
         match ty {
             // What a struct or a case holds is carried the same way.
-            Ty::Struct(s) => return s.fields.iter().all(|(_, t)| self.carries_as(*t, text)),
-            Ty::Payload(p) => {
-                return p
-                    .cases
+            Ty::Struct(s) => {
+                return s
+                    .fields
                     .iter()
-                    .all(|(_, fields)| fields.iter().all(|(_, t)| self.carries_as(*t, text)));
+                    .all(|(_, t)| self.plain_carries_as(*t, text));
             }
-            Ty::Opt(t) => return self.carries_as(*t, text),
-            // An event's raise and a trait's call don't carry a list or a map yet:
-            // only a call to a `pub fn` does [crossmod-1].
+            Ty::Payload(p) => {
+                return p.cases.iter().all(|(_, fields)| {
+                    fields.iter().all(|(_, t)| self.plain_carries_as(*t, text))
+                });
+            }
+            Ty::Opt(t) => return self.plain_carries_as(*t, text),
             Ty::List(_) | Ty::Map(_) => return false,
             _ => {}
         }
@@ -747,6 +773,22 @@ impl HostPrelude {
             },
         )
     }
+}
+
+/// What a `pub` trait's function may take and give, said where P0443 refuses one.
+pub(crate) const TRAIT_CARRIES: &str = "A `pub` trait's functions take and give plain values, places, entities, players, assets, texts, enums, structs of those, lists and maps of them, things, a struct's trait value, and any of them that may be missing; not an amount or an item stack, which is in one place at a time.";
+
+/// What an event may carry, said where P0511 refuses a value.
+pub(crate) const EVENT_CARRIES: &str = "An event carries plain values, places, entities, players, assets, enums, structs of those, lists and maps of them, things, a struct's trait value, and any of them that may be missing; not a `text`, an amount or an item stack.";
+
+/// The type a trait's signature writes (a function's parameter or result, an
+/// event's value), as a component's function would read it: a list, a map, an
+/// optional, a thing or a struct's trait value too [X4 (b)]. What names no type is
+/// [`Ty::Error`], said where it is written.
+fn signature_type(prelude: &HostPrelude, t: Option<ast::TypeRef<'_>>) -> Ty {
+    let Some(t) = t else { return Ty::Error };
+    let amounts = prelude.amount_names.clone();
+    crate::items::written_type(prelude, &amounts, t, &mut Vec::new()).unwrap_or(Ty::Error)
 }
 
 /// The `//` comment lines just above `range` in `src`, joined.
@@ -1654,60 +1696,8 @@ pub fn declare_types_from(
             break;
         }
     }
-    // Trait signatures.
-    let mut k = first_trait;
-    for (file, tree) in files {
-        let Some(sf) = ast::SourceFile::cast(tree) else {
-            continue;
-        };
-        for t in sf.traits() {
-            if t.name().is_none_or(|n| out(file, n)) {
-                continue;
-            }
-            let mut fns = Vec::new();
-            for f in t.fns() {
-                let Some(name) = f.name() else { continue };
-                let params = f
-                    .params()
-                    .filter_map(|prm| {
-                        let pn = prm.name()?;
-                        Some((
-                            pn.text.clone(),
-                            resolve(prelude, prm.ty()).unwrap_or(Ty::Error),
-                        ))
-                    })
-                    .collect();
-                let ret = match f.ret() {
-                    None => Ty::Unit,
-                    Some(r) => resolve(prelude, Some(r)).unwrap_or(Ty::Error),
-                };
-                fns.push(TraitFn {
-                    name: name.text.clone(),
-                    params,
-                    ret,
-                    fails: f.fails().and_then(|t| resolve(prelude, Some(t))),
-                    has_default: f.body().is_some() || f.arrow_value().is_some(),
-                    acts: f.acts(),
-                    doc: ast::doc_before(t.0, f.0),
-                });
-            }
-            let events = t
-                .events()
-                .filter_map(|e| e.name().map(|n| n.text.clone()))
-                .collect();
-            if let Some(tname) = t.name() {
-                for f in t.fns() {
-                    default_uses(t, f, &tname.text, file, &mut diags);
-                }
-            }
-            if let Some(sig) = prelude.traits.get_mut(k) {
-                sig.fns = fns;
-                sig.events = events;
-            }
-            k += 1;
-        }
-    }
-    // What each struct offers.
+    // What each struct offers, before the traits' signatures: a parameter naming a
+    // trait a struct offers is a value of any such struct, any other a thing [X3].
     for (file, tree) in files {
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
@@ -1734,6 +1724,66 @@ pub fn declare_types_from(
             if let Some(sig) = prelude.structs.iter_mut().find(|x| x.name == name.text) {
                 sig.traits = offered;
             }
+        }
+    }
+    // Trait signatures.
+    let mut k = first_trait;
+    for (file, tree) in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        for t in sf.traits() {
+            if t.name().is_none_or(|n| out(file, n)) {
+                continue;
+            }
+            let mut fns = Vec::new();
+            for f in t.fns() {
+                let Some(name) = f.name() else { continue };
+                let params = f
+                    .params()
+                    .filter_map(|prm| {
+                        let pn = prm.name()?;
+                        Some((pn.text.clone(), signature_type(prelude, prm.ty())))
+                    })
+                    .collect();
+                let ret = match f.ret() {
+                    None => Ty::Unit,
+                    Some(r) => signature_type(prelude, Some(r)),
+                };
+                fns.push(TraitFn {
+                    name: name.text.clone(),
+                    params,
+                    ret,
+                    fails: f.fails().and_then(|t| resolve(prelude, Some(t))),
+                    has_default: f.body().is_some() || f.arrow_value().is_some(),
+                    acts: f.acts(),
+                    doc: ast::doc_before(t.0, f.0),
+                });
+            }
+            let events = t
+                .events()
+                .filter_map(|e| {
+                    let name = e.name()?.text.clone();
+                    let params = e
+                        .params()
+                        .filter_map(|p| {
+                            let pn = p.name()?;
+                            Some((pn.text.clone(), signature_type(prelude, p.ty())))
+                        })
+                        .collect();
+                    Some(TraitEvent { name, params })
+                })
+                .collect();
+            if let Some(tname) = t.name() {
+                for f in t.fns() {
+                    default_uses(t, f, &tname.text, file, &mut diags);
+                }
+            }
+            if let Some(sig) = prelude.traits.get_mut(k) {
+                sig.fns = fns;
+                sig.events = events;
+            }
+            k += 1;
         }
     }
     // Whose each dependency's type is, and which of the mod's own are `pub`.
@@ -1835,28 +1885,53 @@ pub fn declare_types_from(
             for f in t.fns() {
                 let written = f.params().filter_map(|p| p.ty()).chain(f.ret());
                 for ty in written {
-                    let crosses = match ty.name().and_then(|n| prelude.ty(&n.text)) {
-                        // A name that is no type is an error of its own.
-                        None if !ty.is_list() => true,
-                        None | Some(Ty::Trait(_)) => false,
-                        // A player crosses as its lasting id, an asset as its key, and
-                        // either may be missing (`T?`) [X4, rung 13].
-                        Some(found) => prelude.trait_call_carries(found),
-                    };
-                    if !crosses {
-                        diags.push((
-                            file.to_string(),
-                            Diagnostic::error(
-                                "P0443",
-                                ty.range(),
-                                format!(
-                                    "`{}` can't cross between mods in this compiler yet.",
-                                    ty.syntax().text().trim()
-                                ),
-                            )
-                            .help("A `pub` trait's functions take and give plain values, places, entities, players, assets, texts, enums, structs of those, and any of them that may be missing."),
-                        ));
+                    // A name that is no type is an error of its own. A player crosses as
+                    // its lasting id, an asset as its key, and either may be missing
+                    // (`T?`) [X4, rung 13]; a list, a map, a thing and a struct's trait
+                    // value as a call to a `pub fn` carries them [X4 (b)].
+                    let found = signature_type(prelude, Some(ty));
+                    if found.is_error() || prelude.trait_call_carries(found) {
+                        continue;
                     }
+                    diags.push((
+                        file.to_string(),
+                        Diagnostic::error(
+                            "P0443",
+                            ty.range(),
+                            format!(
+                                "`{}` can't cross between mods in this compiler yet.",
+                                ty.syntax().text().trim()
+                            ),
+                        )
+                        .help(TRAIT_CARRIES),
+                    ));
+                }
+            }
+        }
+        // What a trait's events carry, each raise heard by whoever names the trait,
+        // in any mod when it is `pub` [X3; X4 (b)].
+        for t in sf.traits() {
+            if t.name().is_none_or(|n| out(file, n)) {
+                continue;
+            }
+            for e in t.events() {
+                for ty in e.params().filter_map(|p| p.ty()) {
+                    let found = signature_type(prelude, Some(ty));
+                    if found.is_error() || (prelude.carries(found) && found != Ty::Unit) {
+                        continue;
+                    }
+                    diags.push((
+                        file.to_string(),
+                        Diagnostic::error(
+                            "P0511",
+                            ty.range(),
+                            format!(
+                                "an event can't carry {} in this compiler yet",
+                                crate::items::a_type(prelude, found)
+                            ),
+                        )
+                        .help(EVENT_CARRIES),
+                    ));
                 }
             }
         }
