@@ -128,6 +128,10 @@ pub struct HostEventSig {
     pub doc: String,
 }
 
+/// The type of a struct's field a data file fills with `Script("world.Homes.has_bed")`:
+/// a world component's function that computes only, held as its name [Q1].
+pub const SCRIPT: &str = "Script";
+
 /// A host's surface, read from its prelude.
 /// A struct: the prelude's or the mod's [A4].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,6 +155,10 @@ pub struct StructSig {
     /// For each field that is a `ref` (or a list of them), the record type it names:
     /// in a run the field is the record's id, a `string` [Q6].
     pub refs: Vec<Option<String>>,
+    /// Each field that is a `Script` (or a list of them): a world component's
+    /// function that computes only, which data names `Script("world.Homes.has_bed")`;
+    /// in a run the field is the name, a `string` [Q1].
+    pub scripts: Vec<bool>,
 }
 
 impl StructSig {
@@ -1371,6 +1379,17 @@ pub fn declare_types_from(
             }
         }
     }
+    // `Script` is a world component's function in data, unless the mod names a type
+    // so [Q1].
+    let script_builtin = !files.iter().any(|(_, tree)| {
+        ast::SourceFile::cast(tree).is_some_and(|sf| {
+            sf.structs()
+                .filter_map(|s| s.name())
+                .chain(sf.enums().filter_map(|e| e.name()))
+                .chain(sf.components().filter_map(|c| c.name()))
+                .any(|n| n.text == SCRIPT)
+        })
+    });
     for (file, tree) in files {
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
@@ -1393,46 +1412,52 @@ pub fn declare_types_from(
     fn resolve_field(
         p: &HostPrelude,
         offered: &std::collections::BTreeSet<String>,
+        script: bool,
         t: Option<ast::TypeRef<'_>>,
-    ) -> Option<(Ty, Option<String>)> {
+    ) -> Option<(Ty, Option<String>, bool)> {
         let t = t?;
         let wrap = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
         // A map whose keys a map takes and whose values hold nothing unique
         // [A5; lang-core-2].
         if t.is_map() {
-            let (key, _) = resolve_field(p, offered, t.item())?;
-            let (value, r) = resolve_field(p, offered, t.map_value())?;
+            let (key, _, _) = resolve_field(p, offered, script, t.item())?;
+            let (value, r, sc) = resolve_field(p, offered, script, t.map_value())?;
             let key_ok = matches!(key, Ty::Int | Ty::Str | Ty::Player | Ty::Enum(_))
                 || matches!(key, Ty::Host(h) if h.repr == crate::ty::Repr::Placed);
             if !key_ok || value.is_unique() {
                 return None;
             }
-            return Some((wrap(Ty::map(key, value)), r));
+            return Some((wrap(Ty::map(key, value)), r, sc));
         }
         if t.is_list() {
-            let (inner, r) = resolve_field(p, offered, t.item())?;
+            let (inner, r, sc) = resolve_field(p, offered, script, t.item())?;
             if matches!(inner, Ty::List(_) | Ty::Opt(_)) {
                 return None;
             }
-            return Some((wrap(Ty::list(inner)), r));
+            return Some((wrap(Ty::list(inner)), r, sc));
         }
         let n = t.name()?;
         if t.is_ref() {
-            return Some((wrap(Ty::Str), Some(n.text.clone())));
+            return Some((wrap(Ty::Str), Some(n.text.clone()), false));
+        }
+        // A world component's function data names, `Script("world.Homes.has_bed")`:
+        // its name in a run [Q1]. A type of the mod's named `Script` is that type.
+        if script && n.text == SCRIPT && p.ty(SCRIPT).is_none() {
+            return Some((wrap(Ty::Str), None, true));
         }
         // A conserved amount (`price: Coins`): a struct holding one is unique
         // [A6; lang-core-4].
         if p.ty(&n.text).is_none()
             && let Some(i) = p.amount_names.iter().position(|a| *a == n.text)
         {
-            return Some((wrap(Ty::Amount(i as u16)), None));
+            return Some((wrap(Ty::Amount(i as u16)), None, false));
         }
         match p.ty(&n.text)? {
             // A thing found in the world, kept by its lasting form [lang-core-4].
-            Ty::Trait(i) if !offered.contains(&n.text) => Some((wrap(Ty::Thing(i)), None)),
-            Ty::Trait(i) if !t.optional() => Some((Ty::Trait(i), None)),
+            Ty::Trait(i) if !offered.contains(&n.text) => Some((wrap(Ty::Thing(i)), None, false)),
+            Ty::Trait(i) if !t.optional() => Some((Ty::Trait(i), None, false)),
             Ty::Trait(_) => None,
-            ty => Some((wrap(ty), None)),
+            ty => Some((wrap(ty), None, false)),
         }
     }
     fn resolve(p: &HostPrelude, t: Option<ast::TypeRef<'_>>) -> Option<Ty> {
@@ -1533,6 +1558,7 @@ pub fn declare_types_from(
                     let mut broken = Vec::new();
                     let mut field_ranges = Vec::new();
                     let mut refs = Vec::new();
+                    let mut scripts = Vec::new();
                     let mut ok = true;
                     // Kept until the struct is declared: it may be read again once
                     // a type it names is known.
@@ -1547,8 +1573,8 @@ pub fn declare_types_from(
                             found.push(twice(fname, &owner));
                             continue;
                         }
-                        match resolve_field(prelude, &struct_offered, f.ty()) {
-                            Some((ty, r)) => {
+                        match resolve_field(prelude, &struct_offered, script_builtin, f.ty()) {
+                            Some((ty, r, sc)) => {
                                 let default = f.default().and_then(|d| {
                                     field_default(d, &fname.text, ty, prelude, &mut found)
                                 });
@@ -1557,6 +1583,7 @@ pub fn declare_types_from(
                                 field_ranges.push(f.ty().map_or(fname.range, |t| t.range()));
                                 fields.push((fname.text.clone(), ty));
                                 refs.push(r);
+                                scripts.push(sc);
                             }
                             None => ok = false,
                         }
@@ -1586,6 +1613,7 @@ pub fn declare_types_from(
                                 file: file.to_string(),
                                 name_range: n.range,
                                 refs,
+                                scripts,
                             });
                         }
                         (true, None) => {}

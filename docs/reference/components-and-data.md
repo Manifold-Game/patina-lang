@@ -557,6 +557,13 @@ each file against it, with errors at line and column; code reads them with
 - An asset is its key as a string (`icon: "game:wheat"`), an enum case its name.
 - A `ref T` field names a record of the same kind by its `id`; a reference to nothing, a
   duplicate id, or a circle of references is an error at the reference.
+- A struct of one field may be written with its value alone: `repeat: Every("1d")` is
+  `Every(period: "1d")`. A struct of more fields names each.
+- A `Script` field names a world component's function that computes only, as
+  `Script("world.Homes.has_bed")`: a quest's one-off condition. The data file is checked
+  against the scripts it names, both ways: a misspelled or deleted function, or one that
+  changes something, is an error in the data file (P0624). Code reads the field as the
+  name it gives, a `string`; calling it from code isn't built yet.
 
 ```patina mod=book file=scripts/book.pta
 pub data Chapter in "quests/"
@@ -591,6 +598,47 @@ Chapter(
     stages: [
         (id: "sow", count: 16),
         (id: "reap", after: ["sow"]),
+    ],
+)
+```
+
+A quest's one-off condition, a task of one field written with its value alone:
+
+```patina mod=homes file=scripts/quests.pta
+pub data Chapter in "quests/"
+
+pub struct Chapter {
+    id: string
+    title: text
+    tasks: [TaskEntry]
+}
+
+pub struct TaskEntry {
+    id: string
+    kind: QuestTask
+}
+
+pub trait QuestTask {
+    fn goal() -> int => 1
+}
+
+pub struct Check: QuestTask {
+    condition: Script
+}
+
+component Homes {
+    let bed = @base:bread
+
+    fn has_bed(player: Player) -> bool => player.inventory.count(bed) > 0
+}
+```
+
+```ron mod=homes file=data/quests/home.ron
+Chapter(
+    id: "game:home",
+    title: "A Place to Sleep",
+    tasks: [
+        (id: "bed", kind: Check(Script("world.Homes.has_bed"))),
     ],
 )
 ```

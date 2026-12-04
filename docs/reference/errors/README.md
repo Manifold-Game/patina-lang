@@ -226,6 +226,7 @@ under.
 | [P0621](p06.md#p0621-an-optional-dependencys-name-is-used-outside-if-mod) | error | An optional dependency's name is used outside `if mod` | `patina-sema/interface.rs` |
 | [P0622](p06.md#p0622-if-mod-names-a-mod-that-isnt-a-dependency) | error | `if mod` names a mod that isn't a dependency | `patina-sema/check.rs` |
 | [P0623](p06.md#p0623-if-mod-names-a-required-dependency) | warning | `if mod` names a required dependency | `patina-sema/check.rs` |
+| [P0624](p06.md#p0624-a-data-files-script-names-no-world-components-function-that-computes-only) | error | A data file's `Script` names no world component's function that computes only | `patina-sema/data.rs` |
 | [P0625](p06.md#p0625-a-blocks-state-names-a-property-or-value-its-definition-doesnt-declare) | error | A block's state names a property or value its definition doesn't declare | `patina-sema/blocks.rs` |
 | [P0626](p06.md#p0626-a-screen-shows-an-owners-var-under-another-subject) | warning | A screen shows an owner's var under another subject | `patina-manifold/screens.rs` |
 | [P0701](p07.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/items.rs` |

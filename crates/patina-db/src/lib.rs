@@ -1168,6 +1168,8 @@ impl Db {
         // The words its data files write for `text` fields: the mod's catalog's
         // [data-text-keys].
         let data_texts = data_check.texts;
+        // Its `Script("…")`s, checked once the components are known [Q1].
+        let data_scripts = data_check.scripts;
         // The types every file sees, positions aside: what a file's items read.
         let types_shape = {
             let mut sides = Sides::default();
@@ -2022,6 +2024,11 @@ impl Db {
             patina_sema::hooks::check(&components, &prelude, &ins, &texts, remote)
         };
         diagnostics.extend(hooks.diagnostics);
+        diagnostics.extend(patina_sema::data::check_scripts(
+            &data_scripts,
+            &components,
+            &hooks.computes_only,
+        ));
         self.waiting = components
             .iter()
             .filter(|c| c.foreign.is_none())
