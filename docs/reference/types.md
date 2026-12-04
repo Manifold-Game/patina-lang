@@ -130,9 +130,14 @@ internal: keys, ids, names in data. A literal is `text` or `string` by where it 
   - `text`, itself translated;
   - an enum case, by its name, which is a message of the catalog too.
 
+  - a distance, a speed, an acceleration or a rate, as its number in the reader's form
+    and its unit as the language writes it (`12.5 m`, `4 m/s`, `9.8 m/s²`, `2/s`), never
+    converted to the reader's units: to show another unit, divide by it and write its
+    words (`"{far / 1cm} cm"`).
+
   Others are words the same for every reader: an `angle` (whole degrees, `90°`) and a
-  `TimeOfDay` (`20:00`). A distance, a speed, a rate or a `bool` is made an `int` or
-  text first (P0328). In the catalog a value is a variable named for what it shows:
+  `TimeOfDay` (`20:00`, 24-hour). A `bool` is never shown in text (P0328): choose the
+  words with it. In the catalog a value is a variable named for what it shows:
   `{petals}` is `$petals`, `{p.name}` is `$p_name`, `{winner}` (a case) is
   `$winner_name`.
 - **Text never goes into a `string`** (P0328): a string's words are the same for every

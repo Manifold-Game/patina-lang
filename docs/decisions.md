@@ -256,8 +256,10 @@ not listed here is still open.
 - Assets are literals: `@base:door_creak`.
 - `text` is for player-facing words: it is collected for translation automatically, and
   `{count}` becomes a variable. `string` is internal and never translated [C11]. (Built
-  since screens-text-1, below: a float and a `time` in text, for the reader. Not built
-  yet: a distance, a speed, a rate or a bool in text, P0328.)
+  since screens-text-1, below: a float and a `time` in text, for the reader; since
+  text-areas, a distance, a speed, an acceleration and a rate, as the number for the
+  reader and the unit. A bool never goes in text, P0328: the owner's decision of
+  2026-12-04, under "Text shown to players and a zone's area" below.)
 - Text knows the escapes `\n`, `\t`, `\"`, `\\`, `\{`, `\}` and `\u{hex}`; any other is
   an error at the escape. A backslash never continues text onto the next line, and text
   that never closes on its line is one error. A `}` with nothing to close is text. Text
@@ -586,8 +588,9 @@ confirm, with its alternative]:
   formatted for the reader. A message is sent as whole text, so `{@game:grapple}` inside
   it shows each reader's own binding. Messages leave when the run succeeds; a failed run
   sends none [M7]. (Built since screens-text-1: a message is the engine's, a key and its
-  arguments, formatted on each reader's machine. Not built yet: a time of day reads the
-  same for everyone; a distance, a speed, a rate or a bool in text, P0328.)
+  arguments, formatted on each reader's machine. A time of day reads `HH:MM` for everyone
+  and a quantity as its number and unit; a bool never goes in text, P0328: the owner's
+  decisions of 2026-12-04, built at text-areas.)
 
 How items-screens-1 built screens, requests and client code's looks [built 2026-11-20;
 each call below PROVISIONAL, owner to confirm, with its alternative]:
@@ -1910,7 +1913,64 @@ the provisional call, with its alternative]:
   compiled code. Any code makes a `BlockPos` from its numbers, `BlockPos(x: 4, y: 64,
   z: -2)`, labelled as a struct's fields are (the spelling Circuit's tier 2 proposal A1
   suggested, confirmed when the owner approved TIER-2 part A, A1 to A7, on 2026-12-02). Not built: sending one (an event's or
-  another mod's call); a zone's, selection's or stroke's `area`.
+  another mod's call); a selection's or a stroke's `area` (below). A zone's `area` is built
+  (text-areas, below).
+
+Text shown to players and a zone's area [built 2026-12-04, text-areas: Patina
+`lang/text-areas`, the engine's `l10n/text-areas`]:
+- **A bool never goes into text** [the owner's decision, 2026-12-04]. P0328 stays: each
+  reader reads words the mod chose, so the code chooses them with the value (`if lit {
+  "The lamp is lit." } else { "The lamp is out." }`). Its help says so and names this
+  decision. The alternative: "true"/"false" (or translated yes/no) in the text.
+- **A quantity reads as its number in the reader's locale plus the unit the mod wrote,
+  with no unit conversion** [the owner's decision, 2026-12-04]. screens-text-1 had
+  rejected "every quantity as a number of its unit" with no unit; the reader's own
+  units (feet for metres) were the other alternative, refused.
+  - The unit is the quantity's own as the language writes it: a distance `m`, a speed
+    `m/s`, an acceleration `m/s²`, a rate `/s`, after a space except the rate's
+    (`12.5 m`, `4 m/s`, `9.8 m/s²`, `2/s`). A quantity is kept in that unit, so the
+    number is the value itself, the engine's float argument, written for the reader
+    (`12,5 m` in French). To show another unit the mod divides and writes that unit's
+    words: `"{far / 1cm} cm"`, a float [decided under the owner's delegation,
+    2026-12-04]. The alternatives: the unit the value was written in at its literal
+    (lost once it is a value), or a format syntax (`{far in cm}`), a new form.
+  - The unit is the message's own words, after the value: the catalog reads
+    `{ $far } m`, so a translator sees it and may write the unit as the language does
+    (`м`); it is never converted. No engine argument kind is needed [decided under the
+    owner's delegation, 2026-12-04]. The alternative: a `LocArg` of a number and a unit,
+    which the engine would format, hiding the unit from translators.
+  - In a `string` (words the same for every reader) a quantity stays P0328, made a whole
+    number of its unit first, as before.
+- **A time of day in text reads `HH:MM`, 24-hour, for every reader** [the owner's
+  decision, 2026-12-04]. lang-core-3 already wrote it so (`StrOp::ClockText`, `08:30`),
+  and it crosses as the message's words (a string argument). Kept that way: one fixed
+  form needs no reader's machine, so the compiler formats it and the engine gains no
+  time-of-day argument and no wire change [decided under the owner's delegation,
+  2026-12-04]. The alternatives: a `LocArg` for a time of day, which only a form per
+  reader (12-hour for some) would need, or a rule through `TimestampMs`, which is a
+  moment, not a time of the world's day. Its variable is named for the value now
+  (`{at}` is `$at`, not `$v1`), as every other value's is.
+- **An area comes from a zone's data file** [the owner's decision, 2026-12-04; B6]. A
+  zone is a placed thing whose archetype's data file declares its trigger volume
+  (`"manifold-ai:trigger-volume": (size: (6, 6, 6))`), the volume the engine watches for
+  `zone_entered` and `zone_left`. `zone.area` (`Entity.area: Area?`) is the cells it
+  holds where it stands now, an `Area.box`, usable as any area: kept, compared,
+  `contains`, `cells`, `bounds`, `world.fill` and `world.protect`.
+  - The engine says which cells: those whose centre is inside the box, its low ends in
+    and its high ends out, so a volume `size` blocks across holds `size` cells on that
+    axis wherever it stands (`entity.zone-of`, new in the engine's contract; a WIT
+    function, no new engine content key). Protecting a zone's area keeps the cells its
+    entering is heard in [decided under the owner's delegation, 2026-12-04]. The
+    alternatives: the compiler reading the archetype file at build (wrong once a pack
+    patches the size, and blind to where the zone stands), or the cells the box touches
+    at all (one more on each side than its size when it stands on a cell's centre).
+  - `none` for an entity with no trigger volume, one of no size, or one that is gone;
+    the area is of the zone's own world, so code running there protects or fills it.
+    Server code. The `on zone_entered(zone: Archetype?)` event still names the zone's
+    kind only; code that wants the area is the zone's own (`entity.area`) or holds the
+    zone [decided under the owner's delegation, 2026-12-04].
+- **A selection's and a stroke's area wait for the Studio** [the owner's decision,
+  2026-12-04]: they come with the Studio's tools that make them, not before.
 
 Decided by the owner, 2026-11-20 (blocks-1's engine asks E3 and E6), where the language
 meets them; the E6 items are built (the engine's bulk-12, the compiler's blocks-e6, below),
@@ -3614,7 +3674,8 @@ matched or bound by `if let`) are fixed (fix/reference-contradictions, 2026-11-2
 is decided here and refused by the compiler is a rule still to build, marked "not built
 yet" beside its decision: `pub var`'s opt-out inside its mod; `.Component?`; reading
 another component's var; a
-distance, a speed, a rate or a bool in text, and a time of day for each reader; `import`, type aliases,
+distance, a speed or a rate in text (built 2026-12-04, text-areas; a bool never goes in text, and a
+time of day is the same for every reader, the owner's decisions of 2026-12-04); `import`, type aliases,
 `item`; running an optional dependency's `if mod` (the engine's E2); a block's
 trait function that `fails`; a mod's type named like an engine enum whose cases carry
 values; a typed loop binding; qualifying a clashing name; a narrower

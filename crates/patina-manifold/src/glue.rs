@@ -905,6 +905,10 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.stat_fn(m, id, read)?
                 }
+                Lowering::ZoneArea { read } => {
+                    used.fail = true;
+                    self.zone_area_fn(m, read)?
+                }
                 Lowering::Despawn { op, target_entity } => {
                     used.submit = true;
                     self.despawn(*op, *target_entity)
@@ -1468,6 +1472,11 @@ impl<'a> Glue<'a> {
                         Lowering::Stat { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::glue_ext::STAT, args, results));
+                        }
+                        // The entity's handle and id [B6; text-areas].
+                        Lowering::ZoneArea { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::zones::ZONE_AREA, args, results));
                         }
                         Lowering::Gameplay(g) => {
                             needed.insert(binding);

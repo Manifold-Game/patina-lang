@@ -437,6 +437,11 @@ pub enum Lowering {
         id: (String, String),
         read: (String, String),
     },
+    /// `zone.area`: the cells the entity's trigger volume holds where it stands
+    /// (`Entity.area`, `entity.zone-of`), an `Area?` box [B6; text-areas].
+    ZoneArea {
+        read: (String, String),
+    },
     /// `player.realm`: the carrier of the player's realm, as an entity [O8].
     PlayerRealm,
     /// `entity.players`: a team's members (`teams.members`), or the connected
@@ -1421,6 +1426,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:input.value") => Lowering::Input {
                 value: true,
                 func: member_fn("Entity", "input_value")?,
+            },
+            Some("Entity.area") => Lowering::ZoneArea {
+                read: member_fn("Entity", "area")?,
             },
             Some("Entity.stat") => {
                 let read = member_fn("Entity", "stat")?;
