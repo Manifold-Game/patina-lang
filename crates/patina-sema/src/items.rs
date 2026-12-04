@@ -22,16 +22,38 @@ pub enum Audience {
     Public,
     /// `sync(owner)`: the owning player.
     Owner,
+    /// `sync(viewers)`: the players with a screen open on the entity (or the block's
+    /// cell) [C4; the engine's `Audience::Viewers`].
+    Viewers,
+    /// `sync(Party)`: the owner and the players who share a team of that kind with
+    /// the owner's player; on a team's own entity, its members [M6; the engine's
+    /// `Audience::Team`]. The kind by its key's type id (FNV-1a of `base:party`), as
+    /// the engine's `TeamKind` is.
+    Team(u64),
 }
 
 impl Audience {
-    /// The part suffix the engine names it by (host-api, "Components compile to parts").
-    pub fn part_suffix(self) -> Option<&'static str> {
+    /// The part suffix the engine names it by (host-api, "Components compile to parts"):
+    /// a team kind's is `team-` and its type id in 16 hex digits.
+    pub fn part_suffix(self) -> Option<String> {
         match self {
             Audience::Server => None,
-            Audience::Public => Some("public"),
-            Audience::Owner => Some("owner"),
+            Audience::Public => Some("public".into()),
+            Audience::Owner => Some("owner".into()),
+            Audience::Viewers => Some("viewers".into()),
+            Audience::Team(kind) => Some(format!("team-{kind:016x}")),
         }
+    }
+
+    /// The audience of `sync(Party)` for the team kind keyed `key` [M6].
+    pub fn team(key: &str) -> Audience {
+        Audience::Team(patina_host::fnv1a(key.as_bytes(), patina_host::FNV_OFFSET))
+    }
+
+    /// Whether every machine that sees the entity has the var (`sync`), or its
+    /// owner's (`sync(owner)`): what client code may read [P6].
+    pub fn client_readable(self) -> bool {
+        matches!(self, Audience::Public | Audience::Owner)
     }
 }
 
@@ -2388,6 +2410,26 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 Member::Var(v) => {
                     match var_sig(v, cx, sig.client.is_some(), &mut out.diagnostics) {
                         Some(var) => {
+                            // An item's vars go where its stack goes: to everyone who
+                            // sees it, or to its holder [O6]. Neither a screen nor a
+                            // team is about an item [C4, M6].
+                            if (sig.is_item() || sig.client.is_some())
+                                && matches!(var.audience, Audience::Viewers | Audience::Team(_))
+                                && let Some(s) = v.sync()
+                            {
+                                out.diagnostics.push(
+                                    Diagnostic::error(
+                                        "P0406",
+                                        s.range,
+                                        format!(
+                                            "{} var is `sync` or `sync(owner)`: no screen and no team is about {}",
+                                            if sig.is_item() { "an item's" } else { "client code's" },
+                                            if sig.is_item() { "an item" } else { "one machine's state" }
+                                        ),
+                                    )
+                                    .help("write `sync var` or `sync(owner) var`"),
+                                );
+                            }
                             if let Some(item) = sig.item.as_mut() {
                                 item.merge.push(item_var(
                                     v,
@@ -4435,14 +4477,37 @@ fn var_sig(
         Some(s) => match s.audience.as_deref() {
             None => Audience::Public,
             Some("owner") => Audience::Owner,
+            // Players with a screen open on it [C4].
+            Some("viewers") => Audience::Viewers,
+            // Players who share a team of that kind: a team kind's component, as
+            // `player.team(Party)` names it [M6].
+            Some(kind) if cx.prelude.component_keys.contains_key(kind) => {
+                let key = &cx.prelude.component_keys[kind];
+                if !cx.assets.has(key, "team_kind") {
+                    let file = key.split_once(':').map_or(key.as_str(), |(_, n)| n);
+                    diags.push(
+                        Diagnostic::error(
+                            "P0406",
+                            s.range,
+                            format!(
+                                "`sync({kind})` shows a value to players who share a team of a kind, and `{kind}` is a team's kind only where the data declares the team kind `{key}`"
+                            ),
+                        )
+                        .help(format!(
+                            "declare `data/team_kinds/{file}.ron` with `id: \"{key}\"`, or use `sync`, `sync(owner)` or `sync(viewers)`"
+                        )),
+                    );
+                }
+                Audience::team(key)
+            }
             Some(other) => {
                 diags.push(
                     Diagnostic::error(
                         "P0406",
                         s.range,
-                        format!("`sync({other})` isn't supported by this compiler yet"),
+                        format!("`sync({other})` names no audience: no team kind is called `{other}`"),
                     )
-                    .help("use `sync` (everyone who can see it) or `sync(owner)`"),
+                    .help("use `sync` (everyone who can see it), `sync(owner)`, `sync(viewers)` (players with a screen open on it) or `sync(Party)`, a team kind"),
                 );
                 Audience::Public
             }

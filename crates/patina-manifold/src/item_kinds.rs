@@ -210,6 +210,8 @@ pub fn component_file(
             Audience::Server => "ServerOnly",
             Audience::Public => "Public",
             Audience::Owner => "Owner",
+            // An item's vars are `sync` or `sync(owner)`: the checker refuses the rest.
+            Audience::Viewers | Audience::Team(_) => "Public",
         };
         let key = part.key(key_ns);
         if part.vars.is_empty() {

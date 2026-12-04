@@ -969,6 +969,8 @@ pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names) -> String {
         patina_sema::Audience::Server => "var",
         patina_sema::Audience::Public => "sync var",
         patina_sema::Audience::Owner => "sync(owner) var",
+        patina_sema::Audience::Viewers => "sync(viewers) var",
+        patina_sema::Audience::Team(_) => "sync(team) var",
     };
     format!("{word} {}: {}", v.name, v.ty.name(cx))
 }

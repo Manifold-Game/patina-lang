@@ -831,7 +831,9 @@ impl Glue<'_> {
             .ok_or_else(|| format!("the crosshair's payload `{}` has no schema", r.payload))?
             .shape;
         let S::Ref(t) = shape else {
-            return Err(format!("the crosshair's payload is {shape:?}, not a record"));
+            return Err(format!(
+                "the crosshair's payload is {shape:?}, not a record"
+            ));
         };
         let arr = S::Array(Box::new(S::Prim(Prim::I32)), 3);
         let fields = self.bundle.schemas.fields(t)?;

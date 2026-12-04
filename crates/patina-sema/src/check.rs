@@ -11052,6 +11052,27 @@ impl Cx<'_> {
                         range,
                     }));
                 }
+                // Only the players with a screen open on it have it [C4], and only
+                // those who share the team its kind names [M6]: client code reads
+                // what every machine that sees the entity has, or its owner's.
+                crate::items::Audience::Viewers | crate::items::Audience::Team(_) => {
+                    let who = if v.audience == crate::items::Audience::Viewers {
+                        "the players with a screen open on it"
+                    } else {
+                        "the players who share its team"
+                    };
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0856",
+                            n.range,
+                            format!("`{}` is shown to {who}: client code can't read it", n.text),
+                        )
+                        .help(format!(
+                            "client code reads a `sync var` or a `sync(owner) var`; a screen shows `{}` to {who}",
+                            n.text
+                        ))
+                    }));
+                }
                 crate::items::Audience::Server => {
                     self.report(diag(|| {
                         Diagnostic::error(

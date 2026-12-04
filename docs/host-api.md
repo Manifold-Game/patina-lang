@@ -103,7 +103,8 @@ language rules are in [decisions](decisions.md); these are the compiler's side o
 - **Components compile to parts**, one engine component per audience in use: the base
   part `<mod>:<component>` holds the server-only vars, and each synced audience is
   `<mod>:<component>--<audience>` (`--public`, `--owner`, `--party`, `--viewers`,
-  `--team-<kind>`). Bindings, the inspector and diagnostics use the component's own name.
+  `--team-<kind>`, where `<kind>` is the team kind's type id, the FNV-1a of its key, in
+  16 lowercase hex digits: `sync(Party)` with `Party` keyed `base:party`). Bindings, the inspector and diagnostics use the component's own name.
   `--` in a component key is reserved for parts: the engine refuses a declared key
   containing `--` that names no part. A var whose audience changes moves to another part
   and starts again from its starting value (reported as unconvertible in the persist

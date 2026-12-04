@@ -14,7 +14,8 @@
 //!   machine, so its frame runs whole there;
 //! - a mod that reads no owner's var has no function for it;
 //! - a var only the server has is still P0856, a write to a need's var is still
-//!   refused, and `sync(viewers)` is still refused where it is declared (P0406).
+//!   refused, and a `sync(viewers)` var, which only the players with a screen open
+//!   on the entity have, is P0856 too.
 
 mod review_backend_support;
 
@@ -467,10 +468,10 @@ fn an_owner_s_var_is_read_and_the_rest_is_still_refused() {
         got("sync(owner) var picked = 0", "wallet.picked = 1"),
         [("P0850".to_string(), "picked".to_string())]
     );
-    // `sync(viewers)` is refused where it is declared, once: no var is sent to an
-    // entity's viewers in this compiler, so there is none to read.
+    // A `sync(viewers)` var reaches only the players with a screen open on the
+    // entity [C4]: client code can't count on having it.
     assert_eq!(
         got("sync(viewers) var picked = 0", "let n = wallet.picked"),
-        [("P0406".to_string(), "sync(viewers)".to_string())]
+        [("P0856".to_string(), "picked".to_string())]
     );
 }
