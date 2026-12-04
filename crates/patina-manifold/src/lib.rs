@@ -9,6 +9,7 @@
 
 pub mod assets;
 pub mod bindings;
+pub mod block_cells;
 pub mod block_defs;
 pub mod blocks;
 pub mod body;
@@ -1361,70 +1362,98 @@ impl Backend {
             let after = text(&mut m, "` are shorter than its declared fields");
             m.functions.push(codec::short_fn(before, after));
         }
+        // Each part with its codecs' names; then the part a block's cell keeps of a
+        // component it needs, when it differs from the component's own (its coins
+        // left out, its maps of items or coins last), under names of its own [B3].
+        let mut coded: Vec<(&Frame<'_>, decls::Part, String, String)> = Vec::new();
         for fr in &frames {
             for part in &fr.parts {
-                if part.vars.is_empty() {
-                    continue;
-                }
-                let short = part.key(input.key_ns);
-                let short = (
-                    patina_ir::Operand::Data(m.data(short.as_bytes().to_vec())),
-                    patina_ir::Operand::I32(short.len() as i32),
+                coded.push((
+                    fr,
+                    part.clone(),
+                    glue::decode_name(input.key_ns, part),
+                    glue::encode_name(input.key_ns, part),
+                ));
+            }
+        }
+        for fr in &frames {
+            let c = fr.component;
+            let needed = input
+                .components
+                .iter()
+                .any(|b| b.is_block() && b.needs.iter().any(|n| n.component == c.name));
+            if !needed || c.foreign.is_some() {
+                continue;
+            }
+            if let Some(part) = decls::held_part(c)
+                && !decls::held_part_is_own(c, &part)
+            {
+                let (decode, encode) = blocks::held_codec_names(input.key_ns, &part);
+                coded.push((fr, part, decode, encode));
+            }
+        }
+        for (fr, part, decode_name, encode_name) in &coded {
+            if part.vars.is_empty() {
+                continue;
+            }
+            let short = part.key(input.key_ns);
+            let short = (
+                patina_ir::Operand::Data(m.data(short.as_bytes().to_vec())),
+                patina_ir::Operand::I32(short.len() as i32),
+            );
+            let mut decoder = codec::part_decoder(
+                decode_name,
+                fr.component,
+                part,
+                &fr.layout,
+                &|ty| self.asset_glue(ty),
+                short,
+                true,
+            );
+            // A part that holds a map is read whole at every run: its varints
+            // are read by the reader with no loop.
+            if part
+                .vars
+                .iter()
+                .any(|&i| !part.settings && matches!(fr.component.vars[i].ty, Ty::Map(_)))
+            {
+                codec::rename_calls(
+                    &mut decoder.body,
+                    codec::VARINT_READ,
+                    codec::VARINT_READ_ROWS,
                 );
-                let mut decoder = codec::part_decoder(
-                    &glue::decode_name(input.key_ns, part),
+                glue::add_once(&mut m, codec::varint_read_rows());
+            }
+            m.functions.push(decoder);
+            if !part.settings {
+                // A list var's words for a list longer than the engine keeps
+                // [lang-core-2]: in a module only when it has one.
+                let too_many: Vec<(usize, (patina_ir::Operand, patina_ir::Operand))> = part
+                    .vars
+                    .iter()
+                    .filter(|&&i| matches!(fr.component.vars[i].ty, Ty::List(_)))
+                    .map(|&i| {
+                        let words = format!(
+                            "`{}` holds more than 65,536 items, the most a list kept in a var holds",
+                            fr.component.vars[i].name
+                        );
+                        let len = words.len() as i32;
+                        (
+                            i,
+                            (
+                                patina_ir::Operand::Data(m.data(words.into_bytes())),
+                                patina_ir::Operand::I32(len),
+                            ),
+                        )
+                    })
+                    .collect();
+                m.functions.push(codec::part_encoder(
+                    encode_name,
                     fr.component,
                     part,
                     &fr.layout,
-                    &|ty| self.asset_glue(ty),
-                    short,
-                    true,
-                );
-                // A part that holds a map is read whole at every run: its varints
-                // are read by the reader with no loop.
-                if part
-                    .vars
-                    .iter()
-                    .any(|&i| !part.settings && matches!(fr.component.vars[i].ty, Ty::Map(_)))
-                {
-                    codec::rename_calls(
-                        &mut decoder.body,
-                        codec::VARINT_READ,
-                        codec::VARINT_READ_ROWS,
-                    );
-                    glue::add_once(&mut m, codec::varint_read_rows());
-                }
-                m.functions.push(decoder);
-                if !part.settings {
-                    // A list var's words for a list longer than the engine keeps
-                    // [lang-core-2]: in a module only when it has one.
-                    let too_many: Vec<(usize, (patina_ir::Operand, patina_ir::Operand))> = part
-                        .vars
-                        .iter()
-                        .filter(|&&i| matches!(fr.component.vars[i].ty, Ty::List(_)))
-                        .map(|&i| {
-                            let words = format!(
-                                "`{}` holds more than 65,536 items, the most a list kept in a var holds",
-                                fr.component.vars[i].name
-                            );
-                            let len = words.len() as i32;
-                            (
-                                i,
-                                (
-                                    patina_ir::Operand::Data(m.data(words.into_bytes())),
-                                    patina_ir::Operand::I32(len),
-                                ),
-                            )
-                        })
-                        .collect();
-                    m.functions.push(codec::part_encoder(
-                        &glue::encode_name(input.key_ns, part),
-                        fr.component,
-                        part,
-                        &fr.layout,
-                        &too_many,
-                    ));
-                }
+                    &too_many,
+                ));
             }
         }
         // An item's state parts: decoded from its stack's state into its frame, and
@@ -1688,6 +1717,23 @@ impl Backend {
                 .components
                 .iter()
                 .filter(|c| c.is_block())
+                .map(|c| c.name.clone())
+                .collect(),
+        );
+        // The components a block needs that keep items or coins [B3].
+        glue.block_cells.replace(
+            input
+                .components
+                .iter()
+                .filter(|c| {
+                    c.is_component()
+                        && c.foreign.is_none()
+                        && decls::holds_cells(c)
+                        && input
+                            .components
+                            .iter()
+                            .any(|b| b.is_block() && b.needs.iter().any(|n| n.component == c.name))
+                })
                 .map(|c| c.name.clone())
                 .collect(),
         );
@@ -2928,14 +2974,42 @@ impl Backend {
                     continue;
                 };
                 let hc = &input.components[ni];
+                // Coins and maps of items or coins are kept in the engine's cells on
+                // the block, which an engine without them has none of [B3].
+                let cells = decls::holds_cells(hc);
+                if cells && self.bundle.description.features.get("block_cells") != Some(&true) {
+                    return Err(format!(
+                        "`{}` keeps items or coins on `{}`'s cells, and this engine keeps none on a block (it has no `block_cells`)",
+                        hc.name, c.name
+                    ));
+                }
                 let Some(part) = decls::held_part(hc) else {
+                    // Only coins: no record, its frame starts empty.
+                    if cells {
+                        held.push(blocks::HeldNeed {
+                            index: ni as u16,
+                            name: hc.name.clone(),
+                            decode: String::new(),
+                            encode: String::new(),
+                            key: String::new(),
+                            default: Vec::new(),
+                            record: false,
+                        });
+                    }
                     continue;
+                };
+                let (decode, encode) = match decls::held_part_is_own(hc, &part) {
+                    true => (
+                        glue::decode_name(input.key_ns, &part),
+                        glue::encode_name(input.key_ns, &part),
+                    ),
+                    false => blocks::held_codec_names(input.key_ns, &part),
                 };
                 held.push(blocks::HeldNeed {
                     index: ni as u16,
                     name: hc.name.clone(),
-                    decode: glue::decode_name(input.key_ns, &part),
-                    encode: glue::encode_name(input.key_ns, &part),
+                    decode,
+                    encode,
                     key: decls::held_key(input.key_ns, &part),
                     default: decls::default_bytes(
                         hc,
@@ -2945,6 +3019,7 @@ impl Backend {
                         self.text_form(input.mod_id).as_ref(),
                         decls::component_words(&self.bundle),
                     )?,
+                    record: true,
                 });
             }
             let mut r = blocks::BlockRuns {

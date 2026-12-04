@@ -214,6 +214,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 |---|---|
 | `Amount.burn`, `merge`, `split`, `mint`, `held_value` | An amount held in a run: `x.burn(reason:)`, `held.merge(other)`, `held.split(n)`, `Coins.mint(n, reason:)`, `.value` [O7]. |
 | `Amount.put`, `take`, `value_of` | An amount kept in a var, or a map entry holding one: `self.coins.merge(x)`, `.split(n)`, `.value` [O7]. |
+| `Amount.take_from_block`, `put_into_block`, `block_value_of` | Coins, or a map of items or coins, in a component a block needs: its cell ops in a block's run are the run's own cell's, in the engine's item cells on the block, and in the `on broken` of the block that stood there what it held when it broke (`crates/patina-manifold/src/block_cells.rs`) [B3]. |
 | `Amount.held_kind`, `lift` | `inventory.take(slot)`, `carrier.take()`, a `given` stack [A6, H6]. |
 | `Amount.mint_stack` | `ItemStack.mint(kind, count:, reason:)`. |
 | `Amount.roll_loot` | `Loot.roll(@table)`, a loop's list or a local's (`let drops = …`), each stack read with `held_kind` and `held_value` [B7; blocks-1b]. |
@@ -319,7 +320,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Item.offering_on` | left out | Which item component of a stack's kind offers a trait's function: `item.Trait?.f()` calls it and does nothing when none does, so nothing asks first; no stack is kept as a thing. |
 | `Reaction.cooldown_ready`, `start_cooldown` | left out | The `_of` forms, which name the entity. |
 | `Brain.hold_look` | left out | `entity.look_at` turns a creature's head; a task's look is let go when the task ends (dec:1121-1123). A look held past every task is the brain's data, not a script's (creatures-1). |
-| `Amount.read` | left out | An amount is read where it is kept (a var's `.value`, a held one's); an amount in a block's cell isn't decided. PROVISIONAL, reach-1. |
+| `Amount.read`, `read_block` | left out | An amount is read where it is kept (a var's `.value`, a held one's, a block's cell's through `block_value_of`); a cell's whole value as bytes has no construct. PROVISIONAL, reach-1; `read_block` B3, 2026-12-04. |
 | `Block.pause_timer`, `resume_timer` | left out | A block's timers run while its chunk is loaded and are the engine's (B4, dec:962-963, 893-896); no decision pauses one from a script. PROVISIONAL, reach-1. |
 | `Block.sim_clock` | left out | Time away reaches block code as `on catch_up(missed:, away:)` (B5). PROVISIONAL, reach-1. |
 | `Data.entry` | left out | Code reads a kind's files with `data.all(Chapter)` (dec:1795-1796); no decision reads one by key. PROVISIONAL, reach-1. |

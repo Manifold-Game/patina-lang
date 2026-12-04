@@ -1891,7 +1891,9 @@ owner, 2026-11-20, accepting the provisional call, with its alternative]:
   events, has no settings, raises no event, doesn't wait, names no `entity` (P0465), keeps
   vars of one audience and the engine's kinds, and its block offers no trait and doesn't
   wait (P0456). The alternatives: a record read and written at each use; the last values
-  in `on broken`; limits widened as the engine's block components grow.
+  in `on broken`; limits widened as the engine's block components grow. Since
+  block-cells (2026-12-04, below) it may also keep coins and int-keyed maps of items or
+  coins, in the engine's item cells on the block.
 
 How world-fill built the `Area` type and `wait world.fill` [built 2026-11-20 on the
 engine's E1 (bulk-12); the `Area` type, its box and the count with `fails` are the owner's
@@ -1996,7 +1998,7 @@ Text shown to players and a zone's area [built 2026-12-04, text-areas: Patina
 
 Decided by the owner, 2026-11-20 (blocks-1's engine asks E3 and E6), where the language
 meets them; the E6 items are built (the engine's bulk-12, the compiler's blocks-e6, below),
-E3's items held in a block component are not:
+and E3's items held in a block component since block-cells (2026-12-04, below):
 - **A block component may hold items** (item cells in the engine's ledger). On a break,
   `on broken` sees the contents first and may move them; the engine then drops whatever
   the ledger says is still held, so nothing is lost or made twice.
@@ -2007,6 +2009,56 @@ E3's items held in a block component are not:
 - A block's looks and light per state are data and change no language: one model with
   parts per state (`when` on its elements) by default, a whole model for a state a type
   opts into, and light per state first.
+
+How block-cells built E3's items held in a block component [built 2026-12-04, Patina
+`lang/block-cells` on the engine's `blocks/item-cells`]:
+- **The engine keeps a block's items and coins in item cells of the block's own**, the
+  block component `manifold-item:cells`, and a broken block's in a holding record until
+  its `on broken` has run [the owner's decision, 2026-12-04: decision 10(a) approves the
+  content key and the holding record, and nothing else new].
+- **A component a block needs may keep coins vars and int-keyed maps of items or coins**
+  (`var coins: Coins`, `[int: ItemStack]`, `[int: Coins]`, or a map of a struct of
+  them), each coins var and each entry's value a cell of its own, named as an entity's
+  are (the component's code key, `game:jar`, and the var's name or `stacks/3`). The
+  record keeps the rest: never the coins, and the maps' rows (what each entry shows)
+  last, as one opaque field named after the first map, since the engine takes an opaque
+  field only last. A `sync var` of coins is refused (P0456): the cells aren't sent to
+  players' machines. A map of plain values is still refused. The alternatives: the rows
+  in a record kind of their own (the engine's block schema has none); a plain
+  `ItemStack?` var (no component keeps one) [decided under the owner's delegation,
+  2026-12-04].
+- **A component that keeps only coins has no record on the cell**: no declaration is
+  written, and its frame starts empty in each run. The alternative: an empty record
+  [decided under the owner's delegation, 2026-12-04].
+- **Its cell ops in a block's run are the run's own cell's**, chosen when the call runs:
+  the block's when the id is the run's cell's (its subject), else the entity's, so the
+  same component on an entity keeps its cells there. The alternative: choosing at build
+  time, which would bar the component from entities [decided under the owner's
+  delegation, 2026-12-04].
+- **The first put makes the block's cells record**, which stays the block's while its
+  type is the same; an emptied record is kept, and a block replaced by another type drops
+  all of it. The alternative: a record made with the block [decided under the owner's
+  delegation, 2026-12-04].
+- **A broken block's cells wait for its `on broken`**: the break moves its record into a
+  holding record in the item save state; the `on broken` of the block that stood there
+  reads it and takes from it, and nothing is put into it (`not-permitted("cells.broken")`);
+  the engine drops what is left before the next apply slot after that walk, stacks on the
+  ground at the block (as a container's spill does) and coins, or a stack the ground
+  refuses, to lost-and-found custody. A second break at the same place before the drop
+  drops the first's. Nothing is lost or made twice. The alternatives: dropping at the
+  break, before `on broken`; letting `on broken` put back [decided under the owner's
+  delegation, 2026-12-04].
+- **A run's block cells are in one world space, the run's**; another is
+  `other("other-space")` [decided under the owner's delegation, 2026-12-04].
+- **No protocol bump**: the cell's reference is in no wire or save type. The contract
+  change is additive (`block-cell-ref`, `read-block-cell`, `block-value-of`,
+  `take-from-block`, `put-into-block`, the feature `block_cells`), and a build whose
+  block keeps items or coins against an engine without `block_cells` fails in words
+  [decided under the owner's delegation, 2026-12-04].
+- **Not built: a held map's entries in `on broken`.** The map's rows are the record's,
+  which went with the block, so the map reads empty there and its entries drop; its coins
+  vars are reached. Reaching them is the owner's call: the engine keeping the block's
+  record for its `on broken` too, or a call that lists what a broken block held.
 
 How blocks-e6 built per-state looks, light and loot [built 2026-11-20 on the engine's E6,
 in bulk-12; each call below decided under the owner's delegation, with its alternative]:

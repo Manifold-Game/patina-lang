@@ -132,6 +132,9 @@ pub struct Glue<'a> {
     pub block_components: std::cell::RefCell<Vec<String>>,
     /// Whether the function being lowered is a block component's [O8; reach].
     pub in_block: std::cell::Cell<bool>,
+    /// The mod's components a block needs that keep items or coins, by name: their
+    /// cells are the block's in a block's run ([`crate::block_cells`]) [B3].
+    pub block_cells: std::cell::RefCell<BTreeSet<String>>,
     /// The screens the mod knows that are about the world: a close of one is heard
     /// on the world's carrier [C5; items-screens-1].
     pub world_screens: std::cell::RefCell<Vec<String>>,
@@ -186,6 +189,8 @@ pub struct Used {
     pub amounts: bool,
     /// A map entry's item or coins is put in its cell [A5]: its own glue.
     pub cells: bool,
+    /// A block-held component's cell op: the block forms ([`crate::block_cells`]).
+    pub block_cells: bool,
     pub emit: bool,
     pub runs: bool,
     pub submit: bool,
@@ -417,6 +422,7 @@ impl<'a> Glue<'a> {
             client_components: Default::default(),
             block_components: Default::default(),
             in_block: Default::default(),
+            block_cells: Default::default(),
             world_screens: Default::default(),
             creature_fns: Default::default(),
             cell: Default::default(),
@@ -1190,6 +1196,11 @@ impl<'a> Glue<'a> {
         if used.cells {
             let f = self.amount_put_at(m)?;
             add(m, f);
+        }
+        if used.block_cells {
+            for f in self.block_amount_fns(m, used.cells)? {
+                add(m, f);
+            }
         }
         if used.random {
             let f = self.random_fn(m)?;
@@ -2108,10 +2119,17 @@ impl<'a> Glue<'a> {
                             a.extend(text(&key));
                             a.extend(text(var));
                             a.extend_from_slice(&args[1..]);
-                            let name = match op {
-                                A::Take { .. } => AMOUNT_TAKE,
-                                A::Put { .. } => AMOUNT_PUT,
-                                _ => AMOUNT_VALUE_OF,
+                            // A component a block keeps items or coins of: its cells
+                            // are the block's, in a block's run [B3].
+                            let on_block = self.block_cells.borrow().contains(component);
+                            used.block_cells |= on_block;
+                            let name = match (op, on_block) {
+                                (A::Take { .. }, false) => AMOUNT_TAKE,
+                                (A::Put { .. }, false) => AMOUNT_PUT,
+                                (_, false) => AMOUNT_VALUE_OF,
+                                (A::Take { .. }, true) => crate::block_cells::BLOCK_TAKE,
+                                (A::Put { .. }, true) => crate::block_cells::BLOCK_PUT,
+                                (_, true) => crate::block_cells::BLOCK_VALUE_OF,
                             };
                             (name, a)
                         }
@@ -2124,13 +2142,21 @@ impl<'a> Glue<'a> {
                             let mut a = vec![args[0].clone()];
                             a.extend(text(&key));
                             a.extend_from_slice(&args[1..]);
-                            let name = match op {
-                                A::TakeAt { .. } => AMOUNT_TAKE,
-                                A::PutAt { .. } => {
+                            let on_block = self.block_cells.borrow().contains(component);
+                            used.block_cells |= on_block;
+                            let name = match (op, on_block) {
+                                (A::TakeAt { .. }, false) => AMOUNT_TAKE,
+                                (A::PutAt { .. }, false) => {
                                     used.cells = true;
                                     AMOUNT_PUT_AT
                                 }
-                                _ => AMOUNT_VALUE_OF,
+                                (_, false) => AMOUNT_VALUE_OF,
+                                (A::TakeAt { .. }, true) => crate::block_cells::BLOCK_TAKE,
+                                (A::PutAt { .. }, true) => {
+                                    used.cells = true;
+                                    crate::block_cells::BLOCK_PUT_AT
+                                }
+                                (_, true) => crate::block_cells::BLOCK_VALUE_OF,
                             };
                             (name, a)
                         }

@@ -67,7 +67,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
 | 1 | Every decision built or cut | open | 357 decided entries; 13 of the 91 sketchbook IDs (14%) have a part not built (re-audited 2026-12-01, 16; catch-ups built B5 and H7, reach O8, 2026-12-04; 37 before); no entry still open (the four decide-or-cut items decided by the owner, 2026-11-21, base's trait functions 2026-11-22); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
-| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 166 of 191 members reached (87%), 25 left out, none waiting; 49 of 62 events reached (79%), 12 left out, 1 waiting (catch-ups, 2026-12-04: `lod_changed` left out, a creature's wake heard as `Entity.catch_up`); 8 of 8 resources read (recounted 2026-12-04 by client-screen-open: the engine's `Screen.is_open_local`, client code's `me.has_screen_open`; recounted 2026-12-04 by reach, `lang/reach` on the engine's `reach/patina-waiting`: `Entity.remove_effect`, `stat` and `call_each`, client code's `crosshair` on the `cursor_target` view, O8's worlds on the engine's new `space-of`, and TIER-2 D6's `spawn(…, with:)` on its new `spawn-with`; recounted 2026-11-25 after tier 1 bound `me.would_use` and the input device view; recounted 2026-11-24 after the engine's `0d694b25df` put input contexts, the camera, a client ray, a player's teleport and two views on the list, and tier 1 bound input contexts, rumble, the camera's controls, the client ray and moving a player; batch V, item 657: the engine's `zone_entered` and `zone_left`; items-1: item state, `Item.call_on`, `Client.held_items`, `equipped`/`unequipped`, on bulk-19; tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting name: a hit's region (`hit_region`), an event |
+| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 169 of 195 members reached (87%), 26 left out, none waiting; 49 of 62 events reached (79%), 12 left out, 1 waiting (catch-ups, 2026-12-04: `lod_changed` left out, a creature's wake heard as `Entity.catch_up`); 8 of 8 resources read (recounted 2026-12-04 by client-screen-open: the engine's `Screen.is_open_local`, client code's `me.has_screen_open`; recounted 2026-12-04 by reach, `lang/reach` on the engine's `reach/patina-waiting`: `Entity.remove_effect`, `stat` and `call_each`, client code's `crosshair` on the `cursor_target` view, O8's worlds on the engine's new `space-of`, and TIER-2 D6's `spawn(…, with:)` on its new `spawn-with`; recounted 2026-11-25 after tier 1 bound `me.would_use` and the input device view; recounted 2026-11-24 after the engine's `0d694b25df` put input contexts, the camera, a client ray, a player's teleport and two views on the list, and tier 1 bound input contexts, rumble, the camera's controls, the client ray and moving a player; batch V, item 657: the engine's `zone_entered` and `zone_left`; items-1: item state, `Item.call_on`, `Client.held_items`, `equipped`/`unequipped`, on bulk-19; tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting name: a hit's region (`hit_region`), an event |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call), `Burnable` and `Powered` (final at 0.3.0, the owner's item 683; base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K; `Burnable`, `Powered`, `Launch` and `Leap` since base-lib-5; `Glide`, and base's `Dash` started by a game itself (K1c), since motions); no example folder builds on a stand-in (03 and 11 build on base's code since ladder-on-base 2; 04, 05, 08, 09, 10 and 12 since ladder-on-base) | `per: .item` (O6: the owner decided 2026-12-04 that the time is the item's and follows it to its next holder; it waits on the engine, below) |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L); a block's screen opened `on: block`, hovered as `open_screen` (batch M) | the studio connection |
@@ -106,7 +106,8 @@ P0626), P5 (`Hit.normal`, `Hit.block`, `shape: .sphere(r)`) and O8 (`realm.Comp`
 rest at reach, 2026-12-04). Still
 with a part not built: A5 A8 B3 B6 C5 C11 E3 E5 E7 O6 P5, 11 (catch-ups built B5's and
 H7's last parts, 2026-12-04; `lang/traits` closed O4, P0820's refusal being the owner's
-decision of 2026-12-04, and built X4's last part, (b)); what each lacks,
+decision of 2026-12-04, and built X4's last part, (b); block-cells built B3's items and coins
+held by a block, leaving only a held map's entries in `on broken`, 2026-12-04); what each lacks,
 and whether it is the engine's, the Studio's or the owner's, is in the audits.
 **2026-12-04** (`lang/text-areas`, on the owner's decisions 8 and 9 of that day): A8 and
 C11 are built (a time of day in text `HH:MM` for every reader, a quantity as its number
@@ -364,7 +365,15 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
 - [x] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
   dec:883-889). FL C23. blocks-1 `70c1b1b` (batch F): the three events, by `by:` the
   player who did it (decided 2026-11-20). blocks-1b `f67719b` (batch J): `needs` on a
-  block, kept on its cell (E3b); items held in one wait on the engine (E3(c)).
+  block, kept on its cell (E3b). block-cells (`lang/block-cells`, engine
+  `blocks/item-cells`, the owner's decision 10(a), 2026-12-04): items and coins held in
+  one, coins vars and int-keyed maps of items or coins, are kept in the engine's item
+  cells on the block (`manifold-item:cells`); a run reaches them as its own cell's, and
+  the `on broken` of the block that stood there takes from what it held, which the engine
+  drops once it has run (stacks on the ground, coins to lost-and-found). Not built: a
+  held map's entries in `on broken`, whose rows went with the block's record (its coins
+  vars are reached). `blocks_1b.rs`, `blocks_backend.rs`, e2e `crops`
+  (`a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest`).
 
 **Creatures**
 - [x] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
@@ -723,13 +732,14 @@ those first values from its first tick (`spawn-with`, TIER-2 D6; P0332, P0333). 
 two names that wait are events this criterion does not close alone: a hit's region
 (`hit_region`, the owner's) and a creature's `on catch_up` (`lod_changed`, H7).
 
-Recounted at text-areas (2026-12-04; Patina `lang/text-areas` against
-`combined/patina-tonight` with the engine's `l10n/text-areas`, which adds `Entity.area`
-(`zone-of`)), from `host_reach`'s own totals:
+Recounted at the round-2 merge (2026-12-04; `lang/combined-tonight` against
+`combined/patina-tonight`, with text-areas' `Entity.area` (`zone-of`) and block-cells'
+`Amount.read_block`, `block_value_of`, `take_from_block` and `put_into_block`), from
+`host_reach`'s own totals:
 
 | Kind | Members | Bound | Reached | Waits | Left out | Events | Bound | Reached | Waits | Left out |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Amount | 14 | 0 | 13 | 0 | 1 | 0 | | | | |
+| Amount | 18 | 0 | 16 | 0 | 2 | 0 | | | | |
 | Block | 10 | 0 | 7 | 0 | 3 | 10 | 5 | 4 | 0 | 1 |
 | Brain | 17 | 8 | 8 | 0 | 1 | 0 | | | | |
 | Camera | 3 | 0 | 3 | 0 | 0 | 0 | | | | |
@@ -747,9 +757,9 @@ Recounted at text-areas (2026-12-04; Patina `lang/text-areas` against
 | Screen | 6 | 0 | 6 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
 | Team | 5 | 4 | 1 | 0 | 0 | 4 | 2 | 0 | 0 | 2 |
 | World | 34 | 7 | 22 | 0 | 5 | 12 | 9 | 0 | 0 | 3 |
-| **Total** | **191** | **39** | **127** | **0** | **25** | **62** | **35** | **14** | **1** | **12** |
+| **Total** | **195** | **39** | **130** | **0** | **26** | **62** | **35** | **14** | **1** | **12** |
 
-So 166 of 191 members (87%), 49 of 62 events (79%) and 8 of 8 resources are reached. The
+So 169 of 195 members (87%), 49 of 62 events (79%) and 8 of 8 resources are reached. The
 prelude binds `Entity.area` (`zone.area`, B6), and catch-ups left `lod_changed` out
 (`on catch_up` arrives as `Entity.catch_up`), so one event waits: a hit's region.
 

@@ -55,6 +55,12 @@
 //! - `a_needed_component_is_kept_on_the_cell` (blocks-1b, E3b): the test-only
 //!   keeper's `needs counter: Counter` is a record on its cell, which its timer's runs
 //!   count on in turn, and which goes with the block when it breaks.
+//! - `a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest` (B3): the test-only
+//!   jar keeps coins and a stack of petals in the engine's item cells on its cell (a
+//!   use fills it). The player breaks it: its `on broken` takes four of the coins from
+//!   what it held and puts them in the player's purse, and the engine drops the rest
+//!   where it stood, the stack on the ground and the coins to lost-and-found. Nothing
+//!   is made or lost.
 //! - `a_fill_is_waited_for_and_gives_its_count` (world-fill): the test-only mason's
 //!   `wait world.fill` fills the box above it with grass over ticks, and its task
 //!   wakes with the count changed.
@@ -96,6 +102,8 @@ const TALLY: &str = "patina-crops:tally";
 const PINATA: &str = "patina-crops:pinata";
 const KEEPER: &str = "patina-crops:keeper";
 const HOARD: &str = "patina-crops:hoard";
+const JAR: &str = "patina-crops:jar";
+const COINS: &str = "patina-crops:coins";
 const MASON: &str = "patina-crops:mason";
 const PETAL: &str = "patina-crops:night_petal";
 const DEW: &str = "patina-crops:dew";
@@ -165,9 +173,11 @@ fn rig() -> Rig {
     player_pack(
         &pack,
         PACK,
-        &[&format!(
-            "\"manifold-item:container\": (layout: \"{POUCH}\")"
-        )],
+        &[
+            format!("\"manifold-item:container\": (layout: \"{POUCH}\")").as_str(),
+            // The jar's break pays into it (`scripts/jar.pta`, B3).
+            "patina-crops:purse",
+        ],
         true,
     );
     support::write(&pack, "data/container_layouts/pouch.ron", POUCH_LAYOUT);
@@ -366,6 +376,37 @@ impl Rig {
                     manifold_server_state::script_edit::block_at(world, WorldSpaceId::DEFAULT, at)
                         .expect("a block there");
                 let by = CellBreaker::Rule("patina-e2e");
+                submit_cell_break(world, by, WorldSpaceId::DEFAULT, at, now, true)
+            })
+            .unwrap();
+        assert!(submitted, "the break was submitted");
+        self.step(4);
+        assert_eq!(
+            self.server.block_at(pos).unwrap().as_deref(),
+            Some("manifold:air"),
+            "broken"
+        );
+    }
+
+    /// The player breaks the cell at `pos` (`submit_cell_break` as them, as a hit's
+    /// break is), its yield dropping [B3].
+    fn break_as_player(&mut self, pos: [i32; 3]) {
+        let peer = self.peer;
+        let submitted = self
+            .server
+            .with_world(move |world| {
+                use manifold_server_state::items::use_::{CellBreaker, submit_cell_break};
+                let at = BlockPos::new(pos[0], pos[1], pos[2]);
+                let now =
+                    manifold_server_state::script_edit::block_at(world, WorldSpaceId::DEFAULT, at)
+                        .expect("a block there");
+                let uuid = world
+                    .resource::<manifold_server_state::items::ItemConnections>()
+                    .conns
+                    .get(&peer)
+                    .expect("the player's item session")
+                    .uuid;
+                let by = CellBreaker::Player { peer, uuid };
                 submit_cell_break(world, by, WorldSpaceId::DEFAULT, at, now, true)
             })
             .unwrap();
@@ -647,6 +688,7 @@ fn a_spread_into_a_claim_is_left_alone() {
                     key: "patina-e2e-crops.claim".into(),
                     args: Vec::new(),
                 },
+                until_restart: false,
             };
             if !world.contains_resource::<Protections>() {
                 world.insert_resource(Protections::default());
@@ -1249,6 +1291,79 @@ fn a_needed_component_is_kept_on_the_cell() {
     r.server.shutdown().unwrap();
 }
 
+/// B3: the test-only jar (`scripts/jar.pta`) keeps coins and a stack in its cells.
+/// Broken by the player, its `on broken` takes four of the coins from what it held
+/// into the player's purse; the engine drops the rest where it stood: the stack on
+/// the ground, the six coins to lost-and-found custody.
+#[test]
+fn a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, JAR);
+    let before = r.ledger().len();
+    r.use_block(at);
+    r.step(4);
+    let filled = r.ledger();
+    for e in &filled[before..] {
+        eprintln!("fill: {e}");
+    }
+    let minted: Vec<_> = r
+        .minted()
+        .into_iter()
+        .filter(|(_, _, source)| source.contains("jar"))
+        .map(|(kind, count, _)| (kind, count))
+        .collect();
+    assert_eq!(minted, [(PETAL.to_string(), 3)], "the use's stack");
+    assert!(
+        filled[before..]
+            .iter()
+            .any(|e| e.contains(COINS) && e.contains("10")),
+        "the use's ten coins: {:#?}",
+        &filled[before..]
+    );
+    r.no_problems();
+    r.break_as_player(at);
+    r.step(8);
+    let after = r.ledger();
+    for e in &after[filled.len()..] {
+        eprintln!("break: {e}");
+    }
+    let broke = &after[filled.len()..];
+    let landed: Vec<&String> = broke
+        .iter()
+        .filter(|e| e.contains("Ground") && e.contains(PETAL))
+        .collect();
+    assert_eq!(landed.len(), 1, "the stack on the ground: {broke:#?}");
+    assert!(landed[0].contains("count: 3"), "all three: {}", landed[0]);
+    let paid: Vec<&String> = broke
+        .iter()
+        .filter(|e| e.contains("purse") && e.contains("count: 4"))
+        .collect();
+    assert_eq!(paid.len(), 1, "four coins into the purse: {broke:#?}");
+    let custody = r
+        .server
+        .with_world(|world| {
+            let store = world.resource::<manifold_server_state::items::ItemCustodyStore>();
+            let store = store.0.lock().unwrap();
+            store
+                .records()
+                .map(|rec| format!("{:?} {:?}", rec.spec.purpose, rec))
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    for c in &custody {
+        eprintln!("custody: {c}");
+    }
+    assert!(
+        custody
+            .iter()
+            .any(|c| c.starts_with("LostAndFound") && c.contains(COINS) && c.contains('6')),
+        "the six coins left, in lost-and-found: {custody:#?}"
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
 /// The box a mason at `at` fills: the two cells above it, and those one east and one
 /// north of them (`scripts/mason.pta`).
 fn mason_box(at: [i32; 3]) -> Vec<[i32; 3]> {
@@ -1322,6 +1437,7 @@ fn a_refused_fill_fails_its_wait() {
                     key: "patina-e2e-crops.claim".into(),
                     args: Vec::new(),
                 },
+                until_restart: false,
             };
             if !world.contains_resource::<Protections>() {
                 world.insert_resource(Protections::default());

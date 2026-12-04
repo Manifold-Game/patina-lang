@@ -56,8 +56,10 @@ Each is an error today, with the code it gives.
   (its failure crosses as its error's value, crossmod-1; a block's through its cell
   export's `failed`, trait-remainders).
 - **A block's `needs` of a component that hears events, has settings, raises events or
-  waits**, or holds an optional, a struct, a map, an asset or a place, is refused
-  (P0456): the component a block needs keeps plain vars on its cell (blocks-1b).
+  waits**, or holds an optional, a struct, a map of plain values, an asset or a place,
+  or a `sync var` of coins, is refused (P0456): the component a block needs keeps plain
+  vars on its cell (blocks-1b), and coins and int-keyed maps of items or coins in the
+  engine's item cells on the block (block-cells, B3).
 - **A dependency's function that waits** can't be started (P0215): call it where the
   caller may wait, and the caller waits with it.
 - **Not in the host's prelude yet** (P0206 "has no function", or P0205 for the name):
@@ -1763,10 +1765,14 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   its vars aren't read from the block (C3). The component hears no events, has no
   settings, raises no event and doesn't wait, and its code has no `entity`; its
   vars are numbers, bools, text, plain enums, entities or lists of them, all of one
-  audience (P0456, P0465). A block that needs one offers no trait and doesn't wait.
+  audience, or coins (`var`) and int-keyed maps of items or coins (P0456, P0465). A
+  block that needs one offers no trait and doesn't wait.
 - **A needed component's record goes with its block:** a break removes it, and `on
-  broken` reads the starting values; what `on broken` changes in it is not kept. Items kept in it, dropping on a break, wait on
-  the engine (blocks-1 E3(c)). A change of its vars' types needs its persist version
+  broken` reads the starting values; what `on broken` changes in it is not kept. Its
+  coins and its maps' items or coins are in the engine's item cells on the block (B3,
+  block-cells): `on broken` takes from what the block held, and the engine drops the
+  rest once it has run, stacks on the ground and coins to lost-and-found. A map's
+  entries read empty in `on broken` (its rows went with the record), so they all drop. A change of its vars' types needs its persist version
   to rise, as an entity's part does (O5).
 - **A block's looks, light and loot per state** are its definition's `states` and its
   model's parts' `when`s (blocks E6). No script says them.

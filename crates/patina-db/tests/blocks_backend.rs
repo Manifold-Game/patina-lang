@@ -2326,3 +2326,137 @@ fn a_blocks_placement_break_and_neighbour_run_its_handlers() {
     assert_eq!(events.len(), 1);
     assert_eq!(field(&events[0], "kinds"), patina_host::Value::Uint(7));
 }
+
+/// Coins a block-held component keeps are cells of the block's, in the engine's
+/// item cells on it [B3]: a run puts into the run's own cell
+/// (`amounts.put-into-block`, the cell's world and place, the component's key and
+/// the var's name), and the `on broken` of the block that stood there takes from
+/// what it held (`take-from-block`, broken). The record keeps the rest, never the
+/// coins.
+#[test]
+fn coins_a_block_keeps_are_its_cells_and_on_broken_takes_what_it_held() {
+    let linked = bloom_mod(
+        "pub amount Coins
+
+component Jar {
+    var count = 0
+    var coins: Coins = Coins.zero
+
+    pub fn fill(n: int) {
+        coins.merge(Coins.mint(n, reason: \"test\"))
+        count += 1
+    }
+
+    pub fn spend(n: int) {
+        let part = coins.split(n) ?? return
+        part.burn(reason: \"spent\")
+    }
+}
+
+block Bloom {
+    let grow_time = 8min
+    needs jar: Jar
+
+    on use(player: Player) {
+        jar.fill(block.stage)
+    }
+
+    on broken(by: Player?) {
+        jar.spend(1)
+    }
+}
+",
+    );
+    let host = |stage: u32| {
+        let mut h = bloom_host_with_player();
+        h.on("manifold:world/world-edit#block-at", move |cx, args| {
+            let rp = args[5].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 4, 1000 + stage);
+            Ok(vec![])
+        });
+        h.on("manifold:world/world-edit#component-at", |cx, args| {
+            let rp = args[7].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u8(rp + 4, 0);
+            Ok(vec![])
+        });
+        h.on("manifold:world/world-edit#set-component", |cx, args| {
+            cx.u8(args[13].i32() as u32, 0);
+            Ok(vec![])
+        });
+        // `result<held, amount-error>`: the held value at 8.
+        h.on("manifold:item/amounts#mint", |cx, args| {
+            let rp = args[5].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 8, 41);
+            Ok(vec![])
+        });
+        h.on("manifold:item/amounts#put-into-block", |cx, args| {
+            cx.u8(args[11].i32() as u32, 0);
+            Ok(vec![])
+        });
+        h.on("manifold:item/amounts#take-from-block", |cx, args| {
+            let rp = args[12].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 8, 42);
+            Ok(vec![])
+        });
+        h.on("manifold:item/amounts#burn", |cx, args| {
+            cx.u8(args[3].i32() as u32, 0);
+            Ok(vec![])
+        });
+        h
+    };
+    // A use: the minted coins go into the run's own cell, under the jar's key and
+    // the var's name; the record keeps the count alone.
+    let run = heard_on(&linked, host(2), bloom_used(2));
+    let put = asked(&run, "put-into-block");
+    assert_eq!(put.len(), 1, "{:?}", run.host.log);
+    let a = &put[0];
+    assert_eq!(a[0], Val::I32(41), "the minted coins");
+    assert_eq!(
+        a[1..6],
+        [
+            Val::I64(0x1111),
+            Val::I64(0x2222),
+            Val::I32(5),
+            Val::I32(64),
+            Val::I32(-3)
+        ],
+        "the run's own cell"
+    );
+    assert_eq!(String::from_utf8(bytes(&run, a[6], a[7])).unwrap(), "m:jar");
+    assert_eq!(String::from_utf8(bytes(&run, a[8], a[9])).unwrap(), "coins");
+    assert_eq!(a[10], Val::I32(0), "a standing block's");
+    let written: Vec<Vec<u8>> = asked(&run, "set-component")
+        .into_iter()
+        .map(|a| bytes(&run, a[11], a[12]))
+        .collect();
+    assert_eq!(written, [vec![2u8]], "the count, 1; no coins in the record");
+    assert!(
+        asked(&run, "put").is_empty(),
+        "nothing put into an entity's cell"
+    );
+    // `Broken { new: 0, by: none }`: the run takes from what the block held, and
+    // writes no record.
+    let broken = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1003),
+        varint(1),
+        varint(0),
+        vec![0],
+    ]
+    .concat();
+    let run = heard_on(&linked, host(0), broken);
+    let take = asked(&run, "take-from-block");
+    assert_eq!(take.len(), 1, "{:?}", run.host.log);
+    let a = &take[0];
+    assert_eq!(String::from_utf8(bytes(&run, a[5], a[6])).unwrap(), "m:jar");
+    assert_eq!(String::from_utf8(bytes(&run, a[7], a[8])).unwrap(), "coins");
+    assert_eq!(a[9], Val::I32(1), "what the broken block held");
+    assert_eq!([a[10], a[11]], [Val::I32(1), Val::I64(1)], "some(1)");
+    assert_eq!(asked(&run, "burn").len(), 1);
+    assert!(asked(&run, "set-component").is_empty());
+}

@@ -15,6 +15,7 @@
 //! | [`CELL_TYPE`] | the block's type, its asset id under `manifold:block` | `u32` |
 //! | [`CELL_BY`] | 1 when a player caused the run (a use), else 0 | `u32` |
 //! | [`CELL_PEER`], [`CELL_PLAYER_HIGH`], [`CELL_PLAYER_LOW`] | that player's connection and durable id | `u64` each |
+//! | [`CELL_BROKEN`] | 1 in the `on broken` of the block that stood there, else 0 | `u32` |
 //!
 //! A write to a property sets the cell and the record's value, so the run reads
 //! back what it wrote. `world.set_block` in a run a player caused acts as that
@@ -51,7 +52,10 @@ pub const CELL_PEER: u32 = 40;
 pub const CELL_PLAYER_HIGH: u32 = 48;
 pub const CELL_PLAYER_LOW: u32 = 56;
 /// The record's size in bytes.
-pub const CELL_SIZE: u32 = 64;
+/// 1 when the run is the `on broken` of the block that broke there: its items and
+/// coins are what that block held, which the engine keeps for this run [B3].
+pub const CELL_BROKEN: u32 = 64;
+pub const CELL_SIZE: u32 = 72;
 
 /// A component a block needs, kept on its cell in a block component of the mod's
 /// (`data/block_components/`) [B3; blocks-1b]: its place in the run's frame table,
@@ -64,6 +68,20 @@ pub struct HeldNeed {
     pub encode: String,
     pub key: String,
     pub default: Vec<u8>,
+    /// Whether the cell keeps a record of it: a component holding only coins has
+    /// none (they are in the engine's cells on the block), and its frame starts
+    /// empty [B3].
+    pub record: bool,
+}
+
+/// The names of the codecs of the part a block's cell keeps of a component it
+/// needs, when that part isn't the component's own (its coins left out, its maps
+/// of items or coins last) [B3].
+pub fn held_codec_names(key_ns: &str, part: &crate::decls::Part) -> (String, String) {
+    (
+        format!("{}#block", crate::glue::decode_name(key_ns, part)),
+        format!("{}#block", crate::glue::encode_name(key_ns, part)),
+    )
 }
 
 /// `(kind, len, within) -> bool`: whether a block of the kind is within `within`
@@ -579,6 +597,7 @@ impl Glue<'_> {
         b.store(MemTy::I32, l(rec), CELL_VALUE, l(value));
         b.store(MemTy::I32, l(rec), CELL_TYPE, ty);
         b.store(MemTy::I32, l(rec), CELL_BY, i32c(0));
+        b.store(MemTy::I32, l(rec), CELL_BROKEN, i32c(0));
         b.emit(Inst::SetGlobal(g, l(rec)));
         b.ret(vec![l(before)]);
         Ok(builder.finish())
@@ -2218,6 +2237,8 @@ impl Glue<'_> {
             let g = self.cell_global(m);
             let rec = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
             b.store(MemTy::I32, l(rec), CELL_VALUE, l(was));
+            // Its items and coins are what the broken block held [B3].
+            b.store(MemTy::I32, l(rec), CELL_BROKEN, i32c(1));
         }
         // The player who caused it: whom `set_block` acts as.
         let (flag, by) = match by {
@@ -2249,7 +2270,9 @@ impl Glue<'_> {
         // it: nothing is written back.
         if was.is_none() {
             for (h, (fr, sp, sl)) in needs.iter().zip(started) {
-                self.held_write(m, b, h, fr, sp, sl)?;
+                if h.record {
+                    self.held_write(m, b, h, fr, sp, sl)?;
+                }
             }
         }
         let g = self.cell_global(m);
@@ -2312,7 +2335,22 @@ impl Glue<'_> {
                 .get(h.index as usize)
                 .ok_or_else(|| format!("`{}` has no frame", h.name))?
                 .layout;
-            let fr = Self::alloc(b, layout.size.max(8), 8);
+            let size = layout.size.max(8).next_multiple_of(8);
+            let fr = Self::alloc(b, size, 8);
+            // Only coins, kept in the engine's cells: no record, an empty frame [B3].
+            if !h.record {
+                for at in (0..size).step_by(8) {
+                    b.store(MemTy::I64, l(fr), at, i64c(0));
+                }
+                b.store(
+                    MemTy::I32,
+                    l(table),
+                    patina_ir::lower::ctx_offset(h.index),
+                    l(fr),
+                );
+                out.push((fr, fr, fr));
+                continue;
+            }
             let (hi, lo) = self.run_space(m, b);
             let c = b.set(ValTy::I32, Expr::Op(Operand::Global(self.cell_global(m))));
             let (key, key_len) = Self::text(m, &h.key);
