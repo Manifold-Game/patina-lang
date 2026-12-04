@@ -117,6 +117,12 @@ impl Glue<'_> {
         *self.cell.borrow_mut().get_or_insert_with(|| m.global(0))
     }
 
+    /// The global that holds the entity `world` and `realm` were last used of
+    /// ([`Glue::here`]), made the first time it is set or read [O8; reach].
+    pub(crate) fn here_global(&self, m: &mut Module) -> patina_ir::GlobalId {
+        *self.here.borrow_mut().get_or_insert_with(|| m.global(0))
+    }
+
     fn values_if(&self) -> String {
         format!("manifold:world/block-values@{}", self.resolved.version)
     }
@@ -960,7 +966,52 @@ impl Glue<'_> {
             b.assign(hi, Expr::Op(l(h)));
             b.assign(lo, Expr::Op(l(w)));
         });
+        // Not a block's run: the world the code's entity is in, as the engine says
+        // (`world-spaces.space-of`); the save's own world when it names none, or on
+        // an engine that can't say [O8; reach].
+        if let Some((space_of, sig, opo)) = self.space_of(m) {
+            let here = self.here_global(m);
+            let h = b.set(ValTy::I64, Expr::Op(Operand::Global(here)));
+            let no_cell = b.un(UnOp::Eqz, ValTy::I32, l(c));
+            let some = b.bin64(BinOp::Ne, l(h), i64c(0));
+            let ask = b.bin32(BinOp::And, l(no_cell), l(some));
+            let rp = Self::alloc(b, 24, 8);
+            let args = vec![l(h), l(rp)];
+            if self.checked_read(&sig, &args, b).is_ok() {
+                b.if_(l(ask), |b| {
+                    b.emit(Inst::Call {
+                        callee: space_of,
+                        args,
+                        results: vec![],
+                    });
+                    let has = b.load(MemTy::U8, l(rp), 0);
+                    b.if_(l(has), |b| {
+                        let h = b.load(MemTy::I64, l(rp), opo);
+                        let w = b.load(MemTy::I64, l(rp), opo + 8);
+                        b.assign(hi, Expr::Op(l(h)));
+                        b.assign(lo, Expr::Op(l(w)));
+                    });
+                });
+            }
+        }
         (hi, lo)
+    }
+
+    /// `world-spaces.space-of`, its signature and where its answer's id is, on an
+    /// engine that publishes it (`Entity.world_space`) [O8; reach].
+    fn space_of(
+        &self,
+        m: &mut Module,
+    ) -> Option<(patina_ir::Callee, patina_wasm::abi::CoreSig, u32)> {
+        self.bundle
+            .description
+            .member("Entity", "world_space")
+            .ok()?;
+        let iface = format!("manifold:world/world-spaces@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &iface, "space-of").ok()?;
+        let ret = self.types.result_of(&iface, "space-of").ok()?;
+        let (po, _) = self.types.option_payload(&ret).ok()?;
+        Some((callee, sig, po))
     }
 
     /// `world-edit.block-at` of the place `(x, y, z)` (whole numbers, as a place's

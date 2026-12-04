@@ -136,6 +136,10 @@ pub struct Glue<'a> {
     /// The address of a block's run's cell record ([`crate::blocks`]), when the
     /// mod has a block's code that needs it.
     pub cell: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The entity whose world and realm `world` and `realm` were last used of in the
+    /// run (its handle; 0 before one is) [O8; reach]: [`crate::blocks`]'s
+    /// `run_space` asks the engine which world it is in.
+    pub here: std::cell::RefCell<Option<patina_ir::GlobalId>>,
     /// The record of the stack an item's run is about [items-1].
     pub item_rec: std::cell::RefCell<Option<patina_ir::GlobalId>>,
     /// The mod's block types, by name: what one emits is raised on its cell [E8].
@@ -408,6 +412,7 @@ impl<'a> Glue<'a> {
             world_screens: Default::default(),
             creature_fns: Default::default(),
             cell: Default::default(),
+            here: Default::default(),
             item_rec: Default::default(),
             blocks: BTreeSet::new(),
             settings_read: BTreeSet::new(),
@@ -1461,6 +1466,14 @@ impl<'a> Glue<'a> {
                                 }
                             };
                             out.push(call(name, args, results));
+                        }
+                        // `world` and `realm` are handed the run's entity: whose
+                        // world they are, kept for `run_space` [O8; reach]. Client
+                        // code's world is this machine's.
+                        // (Of the unit bindings, only these are handed anything.)
+                        Lowering::Unit if !self.in_client.get() && !args.is_empty() => {
+                            let g = self.here_global(m);
+                            out.push(Inst::SetGlobal(g, args[0].clone()));
                         }
                         Lowering::Unit => {}
                         // In client code: this machine's carriers [D3].

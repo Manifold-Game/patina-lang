@@ -1659,6 +1659,29 @@ impl Cx<'_> {
             let range = statement_range(e.syntax());
             return Some(self.opt_component_call(source, component, ci as u16, f, &args, range));
         }
+        // `crypt.Waves?.f()`: a world's component, called when the world is open;
+        // when it is not, nothing [O8; reach].
+        if let AK::Call {
+            callee: Some(callee),
+            args,
+        } = written.kind()
+            && let AK::OptField {
+                base: Some(through),
+                name: Some(f),
+            } = callee.kind()
+            && let AK::Field {
+                base: Some(source),
+                name: Some(component),
+            } = through.kind()
+            && let Some(ci) = self
+                .cx
+                .components
+                .iter()
+                .position(|c| c.name == component.text && c.is_component())
+        {
+            let range = statement_range(e.syntax());
+            return Some(self.opt_world_call(source, component, ci as u16, f, &args, range));
+        }
         self.statement = true;
         let e = self.expr(written, None);
         self.statement = false;
@@ -7635,6 +7658,93 @@ impl Cx<'_> {
             range,
         };
         remote_of(Box::new(on), ci, range)
+    }
+
+    /// `crypt.Waves?.f()` as a statement: when the world is open and its carrier
+    /// has the component, the call; else nothing [O8; reach]. Anything but a world
+    /// before the component is the `?.` misuse it always was.
+    fn opt_world_call(
+        &mut self,
+        source: ast::Expr<'_>,
+        component: &SyntaxToken,
+        ci: u16,
+        f: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Stmt {
+        let world = self.expr(source, None);
+        let open = self.cx.prelude.member(world.ty, "open_carrier").cloned();
+        let Some(open) = open else {
+            if !world.ty.is_error() {
+                let through = self.member(Box::new(world), component, None, range, How::default());
+                if !through.ty.is_error() {
+                    let what = self.a(through.ty);
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0327",
+                            f.range,
+                            format!(
+                                "`?.` is for a value that might be `none`, but this is always {what}"
+                            ),
+                        )
+                        .fix(
+                            "use `.`",
+                            TextRange::new(f.range.start - 2, f.range.start),
+                            ".",
+                        )
+                    }));
+                }
+            }
+            self.args_alone(Some(args));
+            return Stmt::Expr(error_expr(range));
+        };
+        let value = Expr {
+            kind: ExprKind::HostCall {
+                binding: open.id,
+                receiver: Box::new(world),
+                args: Vec::new(),
+                missing: None,
+            },
+            ty: Ty::opt(Ty::Entity),
+            range,
+        };
+        self.scopes.push(Vec::new());
+        let local = self.declare("?", Ty::Entity, false, value.range, None);
+        self.withs
+            .push((local, vec![component.text.clone()], component.range.end));
+        let receiver = remote_of(
+            Box::new(Expr {
+                kind: ExprKind::Local(local),
+                ty: Ty::Entity,
+                range: value.range,
+            }),
+            ci,
+            range,
+        );
+        let how = How {
+            handled: false,
+            started: false,
+            statement: true,
+        };
+        let then = self.member(Box::new(receiver), f, Some(args), range, how);
+        self.scopes.pop();
+        if then.ty != Ty::Unit && !then.ty.is_error() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0908",
+                    f.range,
+                    "this compiler takes `?.` only to call a function that gives nothing",
+                )
+            }));
+        }
+        Stmt::IfLet {
+            local,
+            value,
+            with: vec![component.text.clone()],
+            then: vec![Stmt::Expr(then)],
+            otherwise: Vec::new(),
+            range,
+        }
     }
 
     /// `owner?.CoinPurse?.add(bounty)` as a statement: when the value is there and

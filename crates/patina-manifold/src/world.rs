@@ -766,8 +766,9 @@ impl Glue<'_> {
 
         let mut b = FnBuilder::new(WORLD_PLAYERS, vec![], vec![ValTy::I32, ValTy::I32]);
         let pp = Self::alloc(&mut b, self.types.size(&pret).max(4), 8);
-        // The run's own world: space 0.
-        let args = vec![i64c(0), i64c(0), l(pp)];
+        // The world the code's entity is in [O8; reach].
+        let (hi, lo) = self.run_space(m, &mut b);
+        let args = vec![l(hi), l(lo), l(pp)];
         self.checked_read(&players_sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: players,
@@ -1758,7 +1759,7 @@ impl Glue<'_> {
     }
 
     /// [`WORLD_CARRIER`]: the entity the world's own components are on, and its
-    /// lasting id. "This world" is the save's own, as it is for a search.
+    /// lasting id. "This world" is the one the code's entity is in [O8; reach].
     pub(crate) fn world_carrier_fn(&self, m: &mut Module) -> Result<Function, String> {
         let spaces = format!("manifold:world/world-spaces@{}", self.resolved.version);
         let (carrier, carrier_sig) = self.import(m, &spaces, "scope-carrier")?;
@@ -1771,7 +1772,9 @@ impl Glue<'_> {
 
         let mut b = FnBuilder::new(WORLD_CARRIER, vec![], vec![ValTy::I64, ValTy::I64]);
         let cr = Self::alloc(&mut b, self.types.size(&carrier_ret).max(16), 8);
-        let mut args = fill(vec![i32c(world_case as i32), i64c(0), i64c(0)], &scope_flat);
+        // The world the code's entity is in [O8; reach].
+        let (hi, lo) = self.run_space(m, &mut b);
+        let mut args = fill(vec![i32c(world_case as i32), l(hi), l(lo)], &scope_flat);
         args.push(l(cr));
         self.checked_read(&carrier_sig, &args, &b)?;
         b.emit(Inst::Call {
@@ -2122,7 +2125,9 @@ impl Glue<'_> {
         let id = b.load(MemTy::I64, l(ids), 0);
         // `[u32 len] SpawnAs { stable, spawn: SpawnArchetype { space, position, yaw,
         // archetype, variant, owner } }`, as postcard: the space's sixteen bytes
-        // (this world: zeros), three floats, a float of four bytes, a varint, and
+        // (the world the code's entity is in [O8; reach]: each half most
+        // significant byte first, as the engine has a world's id), three floats, a
+        // float of four bytes, a varint, and
         // two absences; or, for the second, an owner: `Some(Owner::Player(id))`,
         // the id's sixteen bytes as the engine has them (its two halves, the high
         // one first, each most significant byte first).
@@ -2132,8 +2137,14 @@ impl Glue<'_> {
             let next = b.call_fn(crate::codec::VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
             b.assign(p, Expr::Op(l(next)));
         }
-        b.store(MemTy::I64, l(p), 0, i64c(0));
-        b.store(MemTy::I64, l(p), 8, i64c(0));
+        let (space_hi, space_lo) = self.run_space(m, &mut b);
+        for (half, from) in [(space_hi, 0u32), (space_lo, 8)] {
+            for k in 0..8u32 {
+                let down = b.bin64(BinOp::ShrU, l(half), i64c(i64::from(56 - 8 * k)));
+                let byte = b.un(UnOp::Wrap, ValTy::I64, l(down));
+                b.store(MemTy::U8, l(p), from + k, l(byte));
+            }
+        }
         for (k, c) in [b.param(2), b.param(3), b.param(4)].into_iter().enumerate() {
             b.store(MemTy::F64, l(p), 16 + 8 * k as u32, l(c));
         }

@@ -449,19 +449,19 @@ host let Experience.carrier: Entity = "guest:experience.carrier"
 host type WorldKind: asset(world_kind)
 
 // A world of the experience, by its id: safe to keep, in any component's var. Its own
-// components are reached as `crypt.Waves`; a world that isn't open has none, and
-// reading one fails the run.
+// components are reached as `crypt.Waves`; a world that isn't open has none: reading
+// one fails the run, and `crypt.Waves?.start()` is nothing then [O8; reach].
 host type WorldSpace: handle
 host let WorldSpace.carrier: Entity = "guest:space.carrier"
 
-// This world, as a `WorldSpace` (the save's own world in this compiler).
+// This world, as a `WorldSpace`: the one the code's entity is in [O8; reach].
 host let World.space: WorldSpace = "guest:world.space"
 
 // The open worlds of a kind, in the order they opened.
 host fn Experience.worlds(kind: WorldKind) -> [WorldSpace] = "World.of_kind"
 
-// The realm the code runs in (the save's own world's in this compiler): a named group
-// of worlds. Its own components are `realm.Questbook`; `realm.report(player, …)` and
+// The realm the code runs in (the realm of the world the code's entity is in [reach]):
+// a named group of worlds. Its own components are `realm.Questbook`; `realm.report(player, …)` and
 // `on realm.<event>` reach them too.
 host type Realm: unit
 host let realm: Realm = "guest:realm"
@@ -1525,3 +1525,8 @@ host let Crosshair.block: BlockPos? = "guest:crosshair.block"
 // The cell in front of the face the crosshair is on, where placing puts a block:
 // `none` when `block` is.
 host let Crosshair.place: BlockPos? = "guest:crosshair.place"
+
+// The entity an opened world's own components are on, or `none` while the world
+// isn't open (`carrier` fails the run then). `crypt.Waves?.start()` reads it: the
+// call when the world is open, else nothing [reach: O8].
+host let WorldSpace.open_carrier: Entity? = "guest:space.open_carrier"
