@@ -35,6 +35,9 @@ pub const BUILD_STATE: &str = "build.state";
 /// `(handle)`: the entity `world` and `realm` are of in this run, kept for
 /// [`Glue::run_space`] [O8; reach].
 pub const HERE_SET: &str = "patina.host.here.set";
+/// `() -> (high, low)`: the world the run's entity is in, `(0, 0)` for the default
+/// world; one function for every place that reads the run's world [O8; reach].
+pub const HERE_SPACE: &str = "patina.host.here.space";
 
 pub const CELL_SPACE_HIGH: u32 = 0;
 pub const CELL_SPACE_LOW: u32 = 8;
@@ -990,41 +993,61 @@ impl Glue<'_> {
             b.assign(lo, Expr::Op(l(w)));
         });
         // Not a block's run: the world the code's entity is in, as the engine says
-        // (`world-spaces.space-of`); the save's own world when it names none, or on
-        // an engine that can't say [O8; reach].
-        if let Some((space_of, sig, opo)) = self.space_of(m) {
-            let (lo_g, hi_g) = self.here_global(m);
-            let low = b.un(UnOp::ExtendU, ValTy::I32, Operand::Global(lo_g));
-            let high = b.un(UnOp::ExtendU, ValTy::I32, Operand::Global(hi_g));
-            let up = b.bin64(BinOp::Shl, l(high), i64c(32));
-            let h = b.bin64(BinOp::Or, l(up), l(low));
-            let no_cell = b.un(UnOp::Eqz, ValTy::I32, l(c));
-            let some = b.bin64(BinOp::Ne, l(h), i64c(0));
-            let asked = b.bin32(BinOp::And, l(no_cell), l(some));
-            // Only the server answers `space-of`: a predicted run outside `server { }`
-            // reads the default world on both machines, so the two agree.
-            let server = b.call_fn(crate::predicted::SERVER_SIDE, vec![], &[ValTy::I32])[0];
-            let ask = b.bin32(BinOp::And, l(asked), l(server));
-            let rp = Self::alloc(b, 24, 8);
-            let args = vec![l(h), l(rp)];
-            if self.checked_read(&sig, &args, b).is_ok() {
-                b.if_(l(ask), |b| {
-                    b.emit(Inst::Call {
-                        callee: space_of,
-                        args,
-                        results: vec![],
-                    });
-                    let has = b.load(MemTy::U8, l(rp), 0);
-                    b.if_(l(has), |b| {
-                        let h = b.load(MemTy::I64, l(rp), opo);
-                        let w = b.load(MemTy::I64, l(rp), opo + 8);
-                        b.assign(hi, Expr::Op(l(h)));
-                        b.assign(lo, Expr::Op(l(w)));
-                    });
-                });
-            }
+        // (`world-spaces.space-of`, asked in [`HERE_SPACE`]); the save's own world when
+        // it names none, or on an engine that can't say [O8; reach].
+        if self.knows_space_of() {
+            let none = b.un(UnOp::Eqz, ValTy::I32, l(c));
+            b.if_(l(none), |b| {
+                let r = b.call_fn(HERE_SPACE, vec![], &[ValTy::I64, ValTy::I64]);
+                b.assign(hi, Expr::Op(l(r[0])));
+                b.assign(lo, Expr::Op(l(r[1])));
+            });
         }
         (hi, lo)
+    }
+
+    /// Whether the engine says which world an entity is in (`Entity.world_space`).
+    fn knows_space_of(&self) -> bool {
+        self.bundle
+            .description
+            .member("Entity", "world_space")
+            .is_ok()
+    }
+
+    /// [`HERE_SPACE`]: `space-of` of the entity [`HERE_SET`] kept, `(0, 0)` (the
+    /// default world) when there is none, the engine names no world, or this run
+    /// may not ask: only the server answers, so a predicted run outside `server { }`
+    /// reads the default world on both machines, and the two agree [O8; reach].
+    pub(crate) fn here_space_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let (space_of, sig, opo) = self
+            .space_of(m)
+            .ok_or("the engine says no entity's world (`Entity.world_space`)")?;
+        let (lo_g, hi_g) = self.here_global(m);
+        let mut b = FnBuilder::new(HERE_SPACE, vec![], vec![ValTy::I64, ValTy::I64]);
+        let low = b.un(UnOp::ExtendU, ValTy::I32, Operand::Global(lo_g));
+        let high = b.un(UnOp::ExtendU, ValTy::I32, Operand::Global(hi_g));
+        let up = b.bin64(BinOp::Shl, l(high), i64c(32));
+        let h = b.bin64(BinOp::Or, l(up), l(low));
+        let none = b.bin64(BinOp::Eq, l(h), i64c(0));
+        b.if_(l(none), |b| b.ret(vec![i64c(0), i64c(0)]));
+        let server = b.call_fn(crate::predicted::SERVER_SIDE, vec![], &[ValTy::I32])[0];
+        let client = b.un(UnOp::Eqz, ValTy::I32, l(server));
+        b.if_(l(client), |b| b.ret(vec![i64c(0), i64c(0)]));
+        let rp = Self::alloc(&mut b, 24, 8);
+        let args = vec![l(h), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: space_of,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, l(rp), 0);
+        let named = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(named), |b| b.ret(vec![i64c(0), i64c(0)]));
+        let h = b.load(MemTy::I64, l(rp), opo);
+        let w = b.load(MemTy::I64, l(rp), opo + 8);
+        b.ret(vec![l(h), l(w)]);
+        Ok(b.finish())
     }
 
     /// `world-spaces.space-of`, its signature and where its answer's id is, on an

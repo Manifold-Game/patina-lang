@@ -3,9 +3,10 @@
 //!
 //! - `a_body_ends_its_effect_reads_its_stat_and_spawns_a_bug_with_values`:
 //!   `entity.remove_effect` ends the effect `apply_effect` put on the body;
-//!   `entity.stat(@base:max_health)` reads the body's stat (base-vitals'), and the
-//!   same of a thing with no stats reads `none`; and
-//!   `world.spawn(kind, at:, with: Bug(speed: 2.5, hits: 3))` (TIER-2 D6) makes a
+//!   `entity.stat(@patina-reach:max_health)` reads the body's stat (a stat of the
+//!   mod's own), and the same of a thing with no stats reads `none`; and
+//!   `world.spawn(@patina-reach:beetle, at:, with: Bug(speed: 2.5, hits: 3))`
+//!   (TIER-2 D6) makes a
 //!   thing that carries `Bug` from its first tick, the vars named as given and the
 //!   rest as `Bug` declares them.
 //! - `world_is_the_world_the_code_is_in_and_a_closed_world_is_none` (O8): a body's
@@ -17,7 +18,7 @@ mod support;
 
 use manifold_ecs::Entity;
 use manifold_mod_test::{ModTest, ServeOptions, Server};
-use support::{Session, base_packs, home, player_pack, write};
+use support::{Session, home, player_pack, write};
 
 const MOD: &str = "patina-reach";
 const PACK: &str = "patina-e2e-reach";
@@ -136,13 +137,13 @@ component Guard {
         runs += 1
         if runs == 1 {
             entity.apply_effect(@patina-reach:chill, for: 60s)
-            bug = world.spawn(@patina-e2e-reach:bug, at: entity.position, with: Bug(speed: 2.5, hits: 3))
+            bug = world.spawn(@patina-reach:beetle, at: entity.position, with: Bug(speed: 2.5, hits: 3))
             spawned = 1
         }
         if runs == 2 {
-            health = round((entity.stat(@base:max_health) ?? -2.0) * 10.0)
+            health = round((entity.stat(@patina-reach:max_health) ?? -2.0) * 10.0)
             if let b = bug {
-                unknown = if b.stat(@base:max_health) == none { 1 } else { 0 }
+                unknown = if b.stat(@patina-reach:max_health) == none { 1 } else { 0 }
             }
         }
         if runs == 4 {
@@ -157,15 +158,32 @@ fn a_body_ends_its_effect_reads_its_stat_and_spawns_a_bug_with_values() {
     home();
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD);
-    write(&dir, "mod.toml", &manifest("\n[deps]\nbase-vitals = \"^0.1\"\n"));
+    write(&dir, "mod.toml", &manifest(""));
     write(
         &dir,
         "data/effects/chill.ron",
         &format!("Effect(id: \"{MOD}:chill\", duration: For(\"60s\"))\n"),
     );
+    write(
+        &dir,
+        "data/stats/health.ron",
+        &format!("[\n    Stat(id: \"{MOD}:max_health\", base: 20.0, min: 1.0, max: 1000.0),\n]\n"),
+    );
+    // The thing the guard spawns: a place, and nothing of `Bug` until the spawn gives it.
+    write(
+        &dir,
+        "data/archetypes/beetle.ron",
+        &format!(
+            "Archetype(id: \"{MOD}:beetle\", persistence: Session,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"manifold-sim:yaw\": (),
+    }})
+"
+        ),
+    );
     write(&dir, "scripts/guard.pta", GUARD);
-    let base = base_packs(&["base-vitals"]);
-    let mut session = Session::open(&dir, &base);
+    let mut session = Session::open(&dir, &[]);
     session
         .build()
         .unwrap_or_else(|e| panic!("the mod compiles: {e:#?}"));
@@ -176,24 +194,11 @@ fn a_body_ends_its_effect_reads_its_stat_and_spawns_a_bug_with_values() {
         &[
             "patina-reach:guard",
             GUARD_PUBLIC,
-            "\"manifold-gameplay:stats\": (base: { \"base:max_health\": 30.0 })",
+            "\"manifold-gameplay:stats\": (base: { \"patina-reach:max_health\": 30.0 })",
         ],
         true,
     );
-    // The thing the guard spawns: a place, and nothing of the mod's.
-    write(
-        &pack,
-        "data/archetypes/bug.ron",
-        &format!(
-            "Archetype(id: \"{PACK}:bug\", persistence: External,
-    components: {{
-        \"manifold-sim:position\": (),
-        \"manifold-sim:yaw\": (),
-    }})
-"
-        ),
-    );
-    let (mut server, mut ada, body) = serve(tmp.path(), &base);
+    let (mut server, mut ada, body) = serve(tmp.path(), &[]);
     let rate = support::tick_rate(&mut server);
 
     // Run 1: the effect is on, and the bug is spawned with its values.

@@ -4900,6 +4900,12 @@ impl Backend {
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();
         let client_names: Vec<&str> = client_fns.iter().map(String::as_str).collect();
         glue.exports(&mut m, declarations.clone(), &names, &client_names)?;
+        // The world a run's entity is in, asked in one place for all that read it
+        // [O8; reach].
+        if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SPACE)) {
+            let f = glue.here_space_fn(&mut m)?;
+            m.functions.push(f);
+        }
         // Small functions of the mod's source inlined where its source calls them
         // (`patina_ir::opt::inline`): functions that do not wait, outside client code.
         let client_components: Vec<&str> = input
