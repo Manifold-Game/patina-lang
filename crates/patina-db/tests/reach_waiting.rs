@@ -173,7 +173,7 @@ fn client_code_reads_the_crosshair_as_the_engine_writes_it() {
     run.m.mem.write(AT, &[1, 1]).unwrap();
     run.call("patina.export.start", &[Val::I32(AT as i32), Val::I32(2)])
         .unwrap();
-    let mut ask = |run: &mut Run<'_>, f: &str| {
+    let ask = |run: &mut Run<'_>, f: &str| {
         run.call(&format!("patina.client.crosshair.{f}"), &[])
             .unwrap_or_else(|e| panic!("crosshair.{f}: {e:?}"))
     };
