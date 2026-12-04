@@ -2,6 +2,8 @@
 # (catchup-countdown). A hive saved with the world makes honey on a timer; when the
 # world is loaded again it hears how many runs of that timer it missed, and for how
 # long it was away. Fixture content in its own namespace.
+# The field (scripts/field.pta) is on every world: its start lays a stone near where
+# players arrive, once the engine has loaded that ground (world start).
 [package]
 id = "patina-catchup"
 name = "patina-catchup"
@@ -12,6 +14,10 @@ side = "both"
 kind = "game-module"
 wasm = "patina_catchup.component.wasm"
 data_format = 1
+
+# The field's start spawns its stone.
+[permissions]
+uses = ["entity.spawn"]
 
 # Patina modules keep nothing in their own memory between calls.
 [runtime]
