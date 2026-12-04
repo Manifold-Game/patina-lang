@@ -1050,6 +1050,13 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`HERE_SPACE`] in a mod whose code keeps no entity: always the default world.
+    pub(crate) fn here_space_default_fn(&self) -> Function {
+        let mut b = FnBuilder::new(HERE_SPACE, vec![], vec![ValTy::I64, ValTy::I64]);
+        b.ret(vec![i64c(0), i64c(0)]);
+        b.finish()
+    }
+
     /// `world-spaces.space-of`, its signature and where its answer's id is, on an
     /// engine that publishes it (`Entity.world_space`) [O8; reach].
     fn space_of(

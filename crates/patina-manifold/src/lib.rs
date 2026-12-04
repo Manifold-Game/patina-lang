@@ -1682,6 +1682,14 @@ impl Backend {
             .map(|c| c.name.clone())
             .collect();
         glue.client_components.replace(client_names.clone());
+        glue.block_components.replace(
+            input
+                .components
+                .iter()
+                .filter(|c| c.is_block())
+                .map(|c| c.name.clone())
+                .collect(),
+        );
         glue.world_screens.replace(
             input
                 .prelude
@@ -4903,7 +4911,12 @@ impl Backend {
         // The world a run's entity is in, asked in one place for all that read it
         // [O8; reach].
         if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SPACE)) {
-            let f = glue.here_space_fn(&mut m)?;
+            // No code keeps an entity (only blocks' and client code's runs read the
+            // world): every run's is its cell's or the default one, asked of no one.
+            let f = match m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
+                true => glue.here_space_fn(&mut m)?,
+                false => glue.here_space_default_fn(),
+            };
             m.functions.push(f);
         }
         // Small functions of the mod's source inlined where its source calls them

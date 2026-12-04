@@ -127,6 +127,11 @@ pub struct Glue<'a> {
     pub in_client: std::cell::Cell<bool>,
     /// The mod's client components, by name.
     pub client_components: std::cell::RefCell<Vec<String>>,
+    /// The mod's block components, by name: a block's run is in its cell's world,
+    /// so its `world` needs no entity's [O8; reach].
+    pub block_components: std::cell::RefCell<Vec<String>>,
+    /// Whether the function being lowered is a block component's [O8; reach].
+    pub in_block: std::cell::Cell<bool>,
     /// The screens the mod knows that are about the world: a close of one is heard
     /// on the world's carrier [C5; items-screens-1].
     pub world_screens: std::cell::RefCell<Vec<String>>,
@@ -410,6 +415,8 @@ impl<'a> Glue<'a> {
             device_seen: Default::default(),
             in_client: Default::default(),
             client_components: Default::default(),
+            block_components: Default::default(),
+            in_block: Default::default(),
             world_screens: Default::default(),
             creature_fns: Default::default(),
             cell: Default::default(),
@@ -822,17 +829,23 @@ impl<'a> Glue<'a> {
         let mut used = Used::default();
         let mut functions = std::mem::take(&mut m.functions);
         let client = self.client_components.borrow().clone();
+        let blocks = self.block_components.borrow().clone();
         for f in &mut functions {
             // Client code is a client component's own: its handlers and functions.
-            self.in_client.set(client.iter().any(|c| {
-                f.name
-                    .strip_prefix(c.as_str())
-                    .is_some_and(|rest| rest.starts_with('.'))
-            }));
+            let of = |names: &[String]| {
+                names.iter().any(|c| {
+                    f.name
+                        .strip_prefix(c.as_str())
+                        .is_some_and(|rest| rest.starts_with('.'))
+                })
+            };
+            self.in_client.set(of(&client));
+            self.in_block.set(of(&blocks));
             let body = std::mem::take(&mut f.body);
             f.body = self.rewrite(body, m, &mut needed, &mut used, &f.locals)?;
         }
         self.in_client.set(false);
+        self.in_block.set(false);
         m.functions = functions;
         let add = |m: &mut Module, f: Function| {
             if m.function(&f.name).is_none() {
@@ -1472,7 +1485,11 @@ impl<'a> Glue<'a> {
                         // world they are, kept for `run_space` [O8; reach]. Client
                         // code's world is this machine's.
                         // (Of the unit bindings, only these are handed anything.)
-                        Lowering::Unit if !self.in_client.get() && !args.is_empty() => {
+                        Lowering::Unit
+                            if !self.in_client.get()
+                                && !self.in_block.get()
+                                && !args.is_empty() =>
+                        {
                             self.here_global(m);
                             out.push(call(crate::blocks::HERE_SET, vec![args[0].clone()], vec![]));
                         }
