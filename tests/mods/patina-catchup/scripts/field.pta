@@ -1,0 +1,15 @@
+// The world's field: when the world starts it lays a stone near where players
+// arrive, as a board lays its trace (catch-ups, world start). The engine holds the
+// start until that ground is loaded, so the spawn is never refused.
+component Field {
+    let stone: Prefab = @patina-catchup:stone
+
+    sync var starts = 0
+    sync var laid = 0
+
+    on start {
+        starts += 1
+        world.spawn(stone, at: 3m * .east + 17m * .up + 2m * .south)
+        laid += 1
+    }
+}

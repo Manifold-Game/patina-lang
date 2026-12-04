@@ -341,7 +341,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.block_hit` | left out | No decision hears a hit stopping on a block. PROVISIONAL, reach-1. |
 | `Entity.hit_region` | waits | Which region of a body a hit struck: the base library's `Health` (criterion 3) once it tells hits apart. `Entity.died`, `damaged` and `healed` are bound as the `Vitals` host part's events (base-lib-2), which `Health` re-raises (`on health.died(by:)`, dec:146-150); a plain `on died` is no event (T7). |
 | `Entity.despawned` | left out | A despawned entity drops out of every list and var on its own (dec:701-702); no decision has a component hear its own end. PROVISIONAL, reach-1. |
-| `Entity.lod_changed` | waits | A creature's components get `on catch_up` on waking (H7, dec:1203-1205; B5); the reload half is `Entity.catch_up`, and waking waits on the engine's dormancy hook. |
+| `Entity.lod_changed` | left out | A creature's components hear its wake as `on catch_up` (H7; B5): the engine delivers a wake from dormancy as `Entity.catch_up`, as it does a reload (catch-ups). No decision hears a detail tier itself. |
 | `Entity.spawned` | left out | No decided form hears it: the examples that wrote `on spawned` are rejected (T5, T7), and a component starts from its vars' values. PROVISIONAL, reach-1. |
 | `Team.created`, `disbanded` | left out | A team is made and ended by its own kind's code (M6, dec:387), which knows; no decision hears it elsewhere. PROVISIONAL, reach-1. |
 | `World.player_changed_realm` | left out | `on player_entered_realm` is the same move, with the player's lasting id. |

@@ -1495,6 +1495,16 @@ owner, 2026-11-20, accepting the provisional call]:
   tick. Its code may wait, as a timer's does. It is given nothing (P0506), a block has
   none (P0475: a block's cells start at its type's values), and neither has a client
   component [D5; decided under the owner's delegation, 2026-12-02].
+- A world component's `on start` runs once the world's ground is loaded where its players
+  arrive, never on a first tick with nothing loaded. The engine holds a world carrier's
+  first timer runs (every timer's, `on start`'s included) until the chunk columns around
+  the world's arrival point (its kind's `spawn`, else its terrain's) are resident, and
+  loads them for it, with or without a player; a world restored from a save, already
+  started, is never held. The engine and not Patina, because only the engine knows where
+  a world's ground is and when it has loaded: a start that waited in Patina would have
+  to poll, and could only guess what to wait for. Ground beyond those columns is the
+  script's own to wait for, as anywhere [catch-ups, Circuit's GAPS.md; decided under
+  the owner's delegation, 2026-12-04].
 
 ## What a request carries
 
@@ -1999,6 +2009,19 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   on waking (dormant counts as away, as in B5). `brain.keep_awake = true` pins one awake.
   The studio, `/ai budget` and the profiler show each hook's cost, per hook rather than
   per creature [H7].
+- The wake's catch-up is the reload's: the engine stamps an entity carrying a component
+  with a catch-up when it goes to sleep (`Dormant` added, whatever put it down: the AI's
+  LOD pass for a creature) and queues the same `Entity.catch_up` (host event 33) when it
+  wakes, `away` the time asleep and `missed` its timer's runs in it. No event of its own,
+  no new binding: `Entity.lod_changed` is left out, and the compiler builds nothing new
+  for it. One saved while asleep is saved with its sleep's stamp, so a restore counts
+  the time it slept before the save too; one that unloads asleep is never also heard
+  waking [catch-ups; decided under the owner's delegation, 2026-12-04].
+- A player rejoining is their body reloading (B5's "when their entity reloads"): the
+  engine stamps the player record at each capture and queues the body's catch-up when
+  they join again, `away` the play time (and credited server-off time) since the record
+  was captured, so a component on a body hears the time its player was gone, once, before
+  its timers [catch-ups; decided under the owner's delegation, 2026-12-04].
 
 How creatures-1 built these [built 2026-11-20; each call below decided by the owner,
 2026-11-20, accepting the provisional call]:
