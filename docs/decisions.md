@@ -82,7 +82,7 @@ not listed here is still open.
   is, and a handler may hear its events (`on start_button.pressed`).
   `let goblin: Prefab with Enemy` is declared to the engine, which holds the prefab to
   what it must carry, in the mod's defaults and in the editor
-  [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-db/tests/tower_defense.rs::settings_point_at_placed_things_and_prefabs; test crates/patina-db/tests/tower_backend.rs::a_prefab_setting_says_what_it_carries -->
+  [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-db/tests/tower_defense.rs::settings_point_at_placed_things_and_prefabs; test crates/patina-db/tests/tower_backend.rs::a_prefab_setting_says_what_it_carries; test crates/patina-db/tests/crossmod.rs::m1_a_prefab_and_a_var_name_a_dependencys_component -->
 - A setting tuned while the game runs (in the studio or with the console) takes effect at
   once: code reads the new value next time, and timers re-read their intervals (T5). The
   component then gets `on settings_changed`, which also runs when a new default from a
@@ -108,9 +108,10 @@ not listed here is still open.
 - The entity a component sits on is reached through `entity.`: `entity.despawn()`,
   `entity.position`, `entity.model.part("hinge")` [C7]. <!-- proof: ladder examples/scripts/02-coin/coin.pta; ladder examples/scripts/01-door/hinge.pta; test e2e/manifold/tests/coin.rs::the_coin_end_to_end -->
 - Another entity's component is `thing.ComponentName`: `player.CoinPurse.add(1)`, or
-  `player.CoinPurse?.add(1)` when it might be missing [C2]. (Not built yet: `.Name?` on a
-  component, refused with P0229; on a `pub` trait it is built (crossmod); a `with` filter or `if let x: T with C` reaches a component a value may
-  not carry.) <!-- proof: ladder examples/scripts/02-coin/coin.pta; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; test crates/patina-db/tests/review_sema_rules.rs::s12_a_copy_of_a_parameter_keeps_what_its_with_says; error P0212; test crates/patina-db/tests/crossmod.rs::t_a_dependencys_trait_is_asked_of_one_entity; not-built `.Name?` on a component such as player.CoinPurse? (refused P0229 now) -->
+  `player.CoinPurse?.add(1)` when it might be missing [C2]. (Built since gaps-optionals:
+  `.Name?` on a component, the mod's or a dependency's, as on a `pub` trait (crossmod), and
+  `if let purse = player.CoinPurse`; a `with` filter or `if let x: T with C` reaches a
+  component a value may not carry too.) <!-- proof: ladder examples/scripts/02-coin/coin.pta; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; test crates/patina-db/tests/review_sema_rules.rs::s12_a_copy_of_a_parameter_keeps_what_its_with_says; error P0212; test crates/patina-db/tests/crossmod.rs::t_a_dependencys_trait_is_asked_of_one_entity; test crates/patina-ir/tests/optional_chains.rs::an_entity_is_asked_for_a_component_it_may_not_carry; error P0229; ladder conformance/C2 -->
 - `var`s can be read anywhere, but only their own component changes them, through
   `pub fn`. `pub var` opts out [C3]. (Another entity's var is read since tower-defense,
   and another mod reads a `pub var` since base-lib-2, below. Not built yet: reading a
@@ -142,7 +143,10 @@ not listed here is still open.
   that is unset, or whose thing is gone, fails the run (A2) with a message naming the
   setting. Spawned things are held in state as `Zone?`, and references never dangle: they
   become `none` when the thing goes away [M1; the unset rule agreed with the
-  script-host-access engine spec, 2026-11-10]. <!-- proof: test crates/patina-db/tests/review_sema_rules.rs::s12_what_is_not_built_says_so_where_it_is_written; error P0414; test crates/patina-db/tests/tower_defense.rs::settings_point_at_placed_things_and_prefabs; test e2e/manifold/tests/base_zone.rs::a_game_asks_base_zone_through_a_setting; untested studio flagging unset settings and the engine refusing to despawn a pointed-at thing and an unset read failing with a message naming the setting -->
+  script-host-access engine spec, 2026-11-10]. A var holding one (`var hill: Zone? = none`,
+  the mod's component or a dependency's) is kept as an `Entity?` is, by the entity's
+  lasting id, and read as the component on it; a `Prefab with Zone` setting may name a
+  dependency's component (built in gaps-optionals). <!-- proof: ladder conformance/M1; test crates/patina-db/tests/crossmod.rs::m1_a_prefab_and_a_var_name_a_dependencys_component; test crates/patina-ir/tests/optional_chains.rs::a_var_keeps_a_component_only_as_an_optional_of_a_component_there_is; test crates/patina-db/tests/review_sema_rules.rs::s12_what_is_not_built_says_so_where_it_is_written; error P0414; test crates/patina-db/tests/tower_defense.rs::settings_point_at_placed_things_and_prefabs; test e2e/manifold/tests/base_zone.rs::a_game_asks_base_zone_through_a_setting; untested studio flagging unset settings and the engine refusing to despawn a pointed-at thing and an unset read failing with a message naming the setting -->
 - Reusable behaviour (Hinge, Cooldown, Scoreboard, Zone) lives in base library
   components written in Patina. <!-- proof: test e2e/manifold/tests/base_logic.rs::a_game_uses_base_logics_hinge_button_and_cooldown; test e2e/manifold/tests/base_zone.rs::a_game_asks_base_zone_through_a_setting; test e2e/manifold/tests/base_teams.rs::a_game_scores_its_teams_on_base_teams_scoreboard -->
 
@@ -267,15 +271,19 @@ not listed here is still open.
   that never closes on its line is one error. A `}` with nothing to close is text. Text
   inside `{…}` is a literal of its own with the same rules
   [decided under the owner's delegation, 2026-11-11; the last two, 2026-11-12]. <!-- proof: test crates/patina-syntax/tests/review_strings.rs::sy5_the_known_escapes_give_their_characters; test crates/patina-syntax/tests/review_strings.rs::sy5_an_unknown_escape_is_an_error_at_the_escape; test crates/patina-syntax/tests/review_strings.rs::sy9_a_backslash_never_carries_text_onto_the_next_line; test crates/patina-syntax/tests/review_strings.rs::text_with_no_closing_quote_is_one_error_at_the_quote; test crates/patina-syntax/tests/review_strings.rs::sy8_the_end_of_a_literal_and_of_each_interpolation; test crates/patina-syntax/tests/review_strings.rs::sy5_escapes_are_checked_wherever_a_string_stands -->
-- "Maybe nothing" is `Type?` with `none`, `if let`, `?.` and `??`. <!-- proof: test crates/patina-ir/tests/optional_vars.rs::optional_vars_are_written_and_read; test crates/patina-db/tests/tags_and_cues.rs::particles_give_a_cue_too_and_an_optional_cue_stops_through_question_dot; ladder examples/scripts/04-tower-defense/mistakes/t3.pta -->
+- "Maybe nothing" is `Type?` with `none`, `if let`, `?.` and `??`. An optional chain gives
+  an optional: `player.team(Party)?.players` is a `[Player]?`, the members after a `?.` go
+  on in the chain (`foes.first?.Health.current` is a `float?`), and a member that is
+  optional itself is not wrapped again [F11; decided 2026-12-04, built in gaps-optionals]. <!-- proof: test crates/patina-ir/tests/optional_vars.rs::optional_vars_are_written_and_read; test crates/patina-db/tests/tags_and_cues.rs::particles_give_a_cue_too_and_an_optional_cue_stops_through_question_dot; ladder examples/scripts/04-tower-defense/mistakes/t3.pta; test crates/patina-ir/tests/optional_chains.rs::an_optional_chain_gives_an_optional_and_goes_on_to_its_end; test crates/patina-ir/tests/optional_chains.rs::what_a_chain_does_not_take; ladder conformance/F11; ladder conformance/T8 -->
 - A member of an optional used as if it were there is one error (P0329) for every kind of
   optional, and each `T?` knows why it might be none, so the message can say it
   ("`target` might be none: there may be no enemy in range"). An optional in arithmetic is
   P0311, and one given where a plain value is wanted P0301, as any value of the wrong
   type is. `x?.Component?.f()` calls through an entity that may be missing and a
   component it may not carry [decided under the owner's delegation, 2026-11-14; the
-  codes corrected to the compiler, 2026-11-20]. (Not built yet: `.Component?`, refused with P0229; it was to be P0212
-  and P0327.) <!-- proof: test crates/patina-db/tests/tower_defense.rs::t3_a_value_that_might_be_none; test crates/patina-ir/tests/strings.rs::a_split_list_keeps_the_list_rules; error P0329; not-built `.Component?` on an entity (refused P0229); untested P0311 for an optional in arithmetic -->
+  codes corrected to the compiler, 2026-11-20]. (`.Component?` is built since
+  gaps-optionals; a name that is no component or `pub` trait there is P0229, and `?.` on a
+  value always there P0327.) <!-- proof: test crates/patina-db/tests/tower_defense.rs::t3_a_value_that_might_be_none; test crates/patina-ir/tests/strings.rs::a_split_list_keeps_the_list_rules; error P0329; test crates/patina-ir/tests/optional_chains.rs::an_entity_is_asked_for_a_component_it_may_not_carry; error P0229; error P0327; untested P0311 for an optional in arithmetic -->
 - Every type has an optional, plain values included (`int?`, `time?`, `Entity?`): a
   value where a `T?` is wanted is there, `if let`, `??` (with a value, `return` or
   `fail`) and `?.` read one, and an upgrade's `old.x` is an ordinary `T?`. Underneath, a
@@ -311,8 +319,9 @@ not listed here is still open.
 - Enum cases can carry named values: `too_poor(need: int)`, `item(kind: Item, count: int)`.
   You make one like a function call, with the first value bare and the rest labelled:
   `.item(@base:iron_sword, count: 3)`. A match gives the values in order, under names you
-  choose: `.too_poor(need) =>`. `_` skips a value. Cases without values compare with `==`.
-  In the inspector, an enum setting is a dropdown with fields for the chosen case [A3]. <!-- proof: test crates/patina-ir/tests/fail_values.rs::a_cases_values_reach_the_arm_that_names_them; test crates/patina-ir/tests/match_full.rs::patterns_inside_a_cases_values_test_and_name_them; test crates/patina-db/tests/auction_sema.rs::failing_with_values; untested an enum setting's inspector dropdown with fields -->
+  choose: `.too_poor(need) =>`. `_` skips a value. Cases without values compare with `==`,
+  beside cases that carry values too (`reason == .gone`).
+  In the inspector, an enum setting is a dropdown with fields for the chosen case [A3]. <!-- proof: test crates/patina-ir/tests/fail_values.rs::a_cases_values_reach_the_arm_that_names_them; test crates/patina-ir/tests/match_full.rs::patterns_inside_a_cases_values_test_and_name_them; test crates/patina-db/tests/auction_sema.rs::failing_with_values; test crates/patina-ir/tests/optional_chains.rs::a_case_without_values_compares_beside_cases_with_values; test crates/patina-ir/tests/optional_chains.rs::a_case_with_values_and_two_values_still_do_not_compare; ladder conformance/A3; untested an enum setting's inspector dropdown with fields -->
 - `match` takes a case's values apart by position (`.go(steps, fast) => …`, `_` for one
   not wanted, a label where one is written), and matches an entity by what it is
   (`Player =>`, `who: Player =>`, with `else` required). An arm may add `where`, take a
@@ -446,7 +455,7 @@ not listed here is still open.
   Outsiders use the component's name (`foe.Health`); the names a component gives its
   needs are private. An entity has at most one of each component, and needs share it. If
   a component stops needing something, every script relying on it gets an error on save
-  [T8]. <!-- proof: test crates/patina-db/tests/tower_defense.rs::a_list_is_asked; untested needs of needs carried and need names private to outsiders and the error on save when a need is dropped -->
+  [T8]. <!-- proof: test crates/patina-db/tests/tower_defense.rs::a_list_is_asked; ladder conformance/T8; untested needs of needs carried and need names private to outsiders and the error on save when a need is dropped -->
 - A team is a group of players with components of its own. The word is for developers;
   each experience decides what players call it. A team's components say what kind it is,
   a player can be on several teams at once, and each kind sets its own rules, such as one
@@ -2705,7 +2714,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   `.entity` / `.block` [X3]. (Built since trait-remainders: `with` a trait in an `if let`
   and a handler's parameter, `e.Freezable` the thing found; a function's parameter can't
   name a component's trait, P0210, since its callers couldn't say what they pass offers
-  it. A trait that structs offer is a parameter's type, the next entries' generics.) <!-- proof: test crates/patina-db/tests/traits_with.rs::an_if_lets_with_names_a_trait_and_its_block_calls_through_it; test crates/patina-db/tests/traits_with.rs::a_handlers_parameter_with_a_trait_runs_only_where_it_is_offered; test crates/patina-db/tests/traits_with.rs::a_functions_parameter_with_a_trait_is_p0210; error P0210; test crates/patina-db/tests/freeze.rs::a_thing_has_what_its_trait_promises; error P0438; test crates/patina-db/tests/crossmod.rs::t_a_dependencys_trait_is_asked_of_one_entity; test crates/patina-db/tests/freeze_backend.rs::the_nova_freezes_what_any_mod_offers_nearest_first; test e2e/manifold/tests/crossmod.rs::a_with_names_a_trait_where_a_component_would_go; ladder examples/scripts/09-freeze-spell/frost_nova.pta; untested `.block` and `.position` read on a thing -->
+  it. A trait that structs offer is a parameter's type, the next entries' generics.
+  Since gaps-optionals, `e.Freezable?.freeze(5s)` in an expression too.) <!-- proof: ladder conformance/X3; test crates/patina-db/tests/traits_with.rs::an_if_lets_with_names_a_trait_and_its_block_calls_through_it; test crates/patina-db/tests/traits_with.rs::a_handlers_parameter_with_a_trait_runs_only_where_it_is_offered; test crates/patina-db/tests/traits_with.rs::a_functions_parameter_with_a_trait_is_p0210; error P0210; test crates/patina-db/tests/freeze.rs::a_thing_has_what_its_trait_promises; error P0438; test crates/patina-db/tests/crossmod.rs::t_a_dependencys_trait_is_asked_of_one_entity; test crates/patina-db/tests/freeze_backend.rs::the_nova_freezes_what_any_mod_offers_nearest_first; test e2e/manifold/tests/crossmod.rs::a_with_names_a_trait_where_a_component_would_go; ladder examples/scripts/09-freeze-spell/frost_nova.pta; untested `.block` and `.position` read on a thing -->
 - **A trait's event carries the values the trait declares** [decided under the owner's
   delegation, 2026-12-04, fixing a defect base-lib-5 found: an offerer's copy of a
   trait's event had no values]. A component offering the trait raises it with them
