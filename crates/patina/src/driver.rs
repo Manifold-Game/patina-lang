@@ -1524,8 +1524,9 @@ impl Session {
 
     /// Refuse a publish whose shape ledger is missing when the folder's component
     /// or archive carries released persist versions (Q9): the ledger was their only
-    /// record, and a publish would number the parts again from 1. A component every
-    /// part of which is a draft, or none, knows no release.
+    /// record, and a publish would number the parts again from 1. A component whose
+    /// parts are all drafts of 1, or that has none, knows no release; a draft past 1
+    /// had a release before it (`carries_release`).
     fn released_without_ledger(&self) -> Result<(), String> {
         let ledger = self.ledger_path();
         if self.disk.stamp(&ledger).is_some() {
@@ -1537,15 +1538,7 @@ impl Session {
             Some(archive)
         } else {
             match self.disk.read(&component) {
-                Ok(bytes) => {
-                    let released = match ReloadShape::from_component(&bytes) {
-                        // A format-1 shape, or none, is a build from before D09,
-                        // when every build was recorded.
-                        Some(shape) => shape.parts.values().any(|p| !p.draft),
-                        None => true,
-                    };
-                    released.then_some(component)
-                }
+                Ok(bytes) => carries_release(&bytes).then_some(component),
                 Err(_) => None,
             }
         };
