@@ -385,6 +385,8 @@ pub struct SettingSig {
     /// A range as its type (`0.0..0.2`, `0..100 step 5`): a slider's ends and its
     /// notches, in canonical units [E6].
     pub range: Option<SettingRange>,
+    /// `pub let`: other mods' code reads it [X4].
+    pub public: bool,
 }
 
 /// A setting's range [E6]: inclusive ends and the notches values snap to, counted
@@ -748,6 +750,9 @@ impl Held {
 pub enum Got {
     Var(usize),
     Setting(usize),
+    /// Not a getter: the function changes var `.0` by its one value, the way `.1`
+    /// does (`None` sets it), for another component of its mod [C3].
+    Set(usize, Option<crate::thir::BinOp>),
 }
 
 /// The start of the name of the hidden var a timer's paused call was kept in, when
@@ -935,6 +940,14 @@ pub struct Glue {
 }
 
 impl ComponentSig {
+    /// Its name in its own mod: `Conveyor` of a dependency's component the mod holds
+    /// as `beltworks.Conveyor` ([`HostPrelude::dep_components`]) [X1].
+    pub fn local_name(&self) -> &str {
+        match &self.foreign {
+            Some(_) => self.name.rsplit('.').next().unwrap_or(&self.name),
+            None => &self.name,
+        }
+    }
     /// A component the engine runs on entities (not a struct's functions).
     pub fn is_component(&self) -> bool {
         self.holder == Holder::Component
@@ -1082,12 +1095,14 @@ pub struct ItemCx<'a> {
     pub src: &'a str,
     /// The mod's amount types, from every file (`pub amount Coins`), by index.
     pub amounts: &'a [String],
+    /// The file being read: what its `import`s name is its own [X1].
+    pub file: &'a str,
 }
 
 impl ItemCx<'_> {
     /// A written type, `T?` included: `None` (reported) when it names nothing.
     pub fn type_ref(&self, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> Option<Ty> {
-        written_type(self.prelude, self.amounts, t, diags).filter(|ty| !ty.is_error())
+        written_type_in(self.prelude, self.file, self.amounts, t, diags).filter(|ty| !ty.is_error())
     }
 
     /// A type named in source: a built-in, the prelude's, or one of the mod's amounts.
@@ -1513,10 +1528,13 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
                 continue;
             };
             for m in c.members() {
-                if let ast::Member::Var(v) = m
-                    && v.is_pub()
-                    && let Some(var) = v.name()
-                {
+                // And a `pub let` [X4].
+                let var = match m {
+                    ast::Member::Var(v) if v.is_pub() => v.name(),
+                    ast::Member::Setting(s) if s.is_pub() => s.name(),
+                    _ => None,
+                };
+                if let Some(var) = var {
                     let pair = (name.text.clone(), var.text.clone());
                     if !read.contains(&pair) {
                         read.push(pair);
@@ -1526,10 +1544,80 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
         }
     }
     for c in components.iter().filter(|c| c.foreign.is_some()) {
-        for v in &c.vars {
-            let pair = (c.name.clone(), v.name.clone());
+        let settings = c.settings.iter().filter(|s| s.public).map(|s| &s.name);
+        for v in c.vars.iter().map(|v| &v.name).chain(settings) {
+            let pair = (c.name.clone(), v.clone());
             if !read.contains(&pair) {
                 read.push(pair);
+            }
+        }
+    }
+    // What a component reads of one it needs by the name it gave it (`belt.load`),
+    // and the `pub var`s other components of the mod change (`player.Wallet.coins
+    // += 1`, `wallet.coins = 0`) [C3, X4].
+    let mut written: Vec<(String, String, Option<crate::thir::BinOp>)> = Vec::new();
+    for tree in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        let holders = sf
+            .components()
+            .map(|c| (c.name(), c.syntax()))
+            .chain(sf.blocks().map(|b| (b.name(), b.syntax())))
+            .chain(sf.item_kinds().map(|i| (i.name(), i.syntax())));
+        for (holder, node) in holders {
+            let needs: Vec<(String, String)> = holder
+                .and_then(|h| {
+                    components
+                        .iter()
+                        .find(|c| c.foreign.is_none() && c.name == h.text)
+                })
+                .map(|c| {
+                    c.needs
+                        .iter()
+                        .map(|n| (n.name.clone(), n.component.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let needed = |base: ast::Expr<'_>| match base.kind() {
+                ExprKind::Name(t) => needs
+                    .iter()
+                    .find(|(n, _)| *n == t.text)
+                    .map(|(_, c)| c.clone()),
+                ExprKind::Field {
+                    name: Some(component),
+                    ..
+                } => Some(component.text.clone()),
+                _ => None,
+            };
+            for d in node.descendants() {
+                if let Some(e) = ast::Expr::cast(d)
+                    && let ExprKind::Field {
+                        base: Some(base),
+                        name: Some(member),
+                    } = e.kind()
+                    && matches!(base.kind(), ExprKind::Name(_))
+                    && let Some(component) = needed(base)
+                {
+                    let pair = (component, member.text.clone());
+                    if !read.contains(&pair) {
+                        read.push(pair);
+                    }
+                }
+                if let Some(a) = ast::AssignStmt::cast(d)
+                    && let Some(place) = a.place()
+                    && let ExprKind::Field {
+                        base: Some(base),
+                        name: Some(var),
+                    } = place.kind()
+                    && let Some(component) = needed(base)
+                    && let Some(op) = a.op().and_then(|o| set_op(&o.text))
+                {
+                    let w = (component, var.text.clone(), op);
+                    if !written.contains(&w) {
+                        written.push(w);
+                    }
+                }
             }
         }
     }
@@ -1563,15 +1651,18 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
             let name = getter_name(var);
             let (got, ty, at) = match (c.var(var), c.setting(var)) {
                 (Some((i, v)), _) => (Got::Var(i), v.ty, v.name_range),
-                (None, Some((i, s))) => (Got::Setting(i), s.ty, s.name_range),
-                (None, None) => continue,
+                // A dependency's setting that isn't `pub` is its own [X4].
+                (None, Some((i, s))) if c.foreign.is_none() || s.public => {
+                    (Got::Setting(i), s.ty, s.name_range)
+                }
+                _ => continue,
             };
             if c.func(&name).is_some() || c.func(var).is_some() || ty.is_error() {
                 continue;
             }
             // A dependency's is named by its mod, as its other functions are [X4].
             let qualified = match &c.foreign {
-                Some(module) => format!("{module}::{}.{name}", c.name),
+                Some(module) => format!("{module}::{}.{name}", c.local_name()),
                 None => format!("{}.{name}", c.name),
             };
             // An amount read from another entity is how much it holds: reading it
@@ -1607,6 +1698,98 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
             });
         }
     }
+    // A `pub var` another component of its mod changes: a function of its own
+    // component that changes it, one for each way it is changed (`=`, `+=`, …), as
+    // its own code would [C3]. Another mod's code never does (X4).
+    for c in components
+        .iter_mut()
+        .filter(|c| c.is_component() && c.foreign.is_none())
+    {
+        for (_, var, op) in written
+            .iter()
+            .filter(|(component, ..)| *component == c.name)
+        {
+            let Some((i, v)) = c.var(var) else { continue };
+            if !v.public || v.ty.is_error() || matches!(v.ty, Ty::Amount(_)) {
+                continue;
+            }
+            let name = setter_name(var, *op);
+            if c.func(&name).is_some() {
+                continue;
+            }
+            // `*=` and `/=` scale a float or a quantity by a plain number.
+            let ty = match op {
+                Some(crate::thir::BinOp::Mul | crate::thir::BinOp::FDiv) if v.ty.is_floating() => {
+                    Ty::Float
+                }
+                _ => v.ty,
+            };
+            let at = v.name_range;
+            c.fns.push(FnSig {
+                predictable: Predictable::No,
+                qualified: format!("{}.{name}", c.name),
+                name,
+                name_range: at,
+                public: true,
+                internal: false,
+                params: vec![HandlerParam {
+                    name: "value".into(),
+                    name_range: at,
+                    label: None,
+                    ty,
+                    filter: None,
+                    with: Vec::new(),
+                    with_at: at.end,
+                    with_ranges: Vec::new(),
+                    default: None,
+                }],
+                ret: Ty::Unit,
+                fails: None,
+                mints: None,
+                member_index: usize::MAX,
+                waits: false,
+                waits_itself: false,
+                calls: Vec::new(),
+                of_handler: None,
+                ret_range: at,
+                wait_at: None,
+                acts: false,
+                default_of: None,
+                timer: None,
+                getter: Some(Got::Set(i, *op)),
+                held: None,
+                rest: false,
+            });
+        }
+    }
+}
+
+/// The way an assignment changes its place: `None` for `=`, the operation for `+=`
+/// and the rest.
+fn set_op(text: &str) -> Option<Option<crate::thir::BinOp>> {
+    use crate::thir::BinOp;
+    Some(match text {
+        "=" => None,
+        "+=" => Some(BinOp::Add),
+        "-=" => Some(BinOp::Sub),
+        "*=" => Some(BinOp::Mul),
+        "/=" => Some(BinOp::FDiv),
+        _ => return None,
+    })
+}
+
+/// The name of the function that changes a `pub var` for another component of its
+/// mod, the way `op` does ([`Got::Set`]): no source can write it [C3].
+pub fn setter_name(var: &str, op: Option<crate::thir::BinOp>) -> String {
+    use crate::thir::BinOp;
+    let how = match op {
+        None => "set",
+        Some(BinOp::Add) => "add",
+        Some(BinOp::Sub) => "sub",
+        Some(BinOp::Mul) => "mul",
+        Some(_) => "div",
+    };
+    format!("{var}#{how}")
 }
 
 /// The name of the parameter that tells a handler which placed thing raised the
@@ -2171,7 +2354,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             holder: Holder::Block,
             gizmo_for: None,
             keyword: None,
-            public: false,
+            public: b.is_pub(),
         }))
         .chain(sf.item_kinds().map(|i| Runs {
             name: i.name(),
@@ -2435,6 +2618,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         named: None,
                         carries: false,
                         range: None,
+                        public: s.is_pub(),
                     })),
                 },
                 Member::Needs(n) => {
@@ -2448,7 +2632,11 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         sig.needs.push(NeedSig {
                             name: nm.text.clone(),
                             name_range: nm.range,
-                            component: ty.text.clone(),
+                            component: cx.prelude.component_name(
+                                cx.file,
+                                n.ty().and_then(|t| t.qualifier()).map(|q| q.text.as_str()),
+                                &ty.text,
+                            ),
                             component_range: ty.range,
                         });
                     }
@@ -3081,7 +3269,36 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
     }
     // Error nodes at the item level were reported by the parser.
     let _ = SyntaxKind::Error;
+    for c in &mut out.components {
+        held_names(cx.prelude, file, c);
+    }
     out
+}
+
+/// The components a component's signature names (what its `with`s ask, what its
+/// settings point at), as the mod holds them: a dependency's this file imports
+/// under another name is named by the mod's name for it [X1].
+fn held_names(prelude: &HostPrelude, file: &str, c: &mut ComponentSig) {
+    if prelude.imports.iter().all(|i| i.file != file) {
+        return;
+    }
+    let held = |w: &mut String| *w = prelude.component_name(file, None, w);
+    let params = c
+        .handlers
+        .iter_mut()
+        .flat_map(|h| h.params.iter_mut())
+        .chain(c.fns.iter_mut().flat_map(|f| f.params.iter_mut()));
+    for p in params {
+        p.with.iter_mut().for_each(held);
+    }
+    for s in &mut c.settings {
+        for (w, _) in &mut s.with {
+            held(w);
+        }
+        if let Some((n, _)) = &mut s.named {
+            held(n);
+        }
+    }
 }
 
 /// A top-level function or constant [D4] whose name another file of the mod
@@ -3308,7 +3525,7 @@ pub fn glue_targets(
             })
         };
         let found = components.iter().position(|c| {
-            c.is_component() && c.foreign.is_some() && c.name == glue.name && of_module(c)
+            c.is_component() && c.foreign.is_some() && c.local_name() == glue.name && of_module(c)
         });
         let Some(ci) = found else {
             let own = components
@@ -3535,9 +3752,10 @@ fn key_collisions(
     let kinds: [(&str, Keyed<'_>); 3] = [
         (
             "component",
+            // A dependency's is keyed in its own mod's namespace.
             components
                 .iter()
-                .filter(|c| c.is_component())
+                .filter(|c| c.is_component() && c.foreign.is_none())
                 .map(|c| (c.name.as_str(), c.name_range, c.file.as_str()))
                 .collect(),
         ),
@@ -3712,6 +3930,10 @@ fn needs_and_events(
                         ),
                     )
                     .help("`with` names components: what an entity carries"),
+                    None if prelude.component_clash(name).is_some() => {
+                        let (a, b) = prelude.component_clash(name).unwrap_or_default();
+                        clash_error(name, "component", a, b, *range)
+                    }
                     None => {
                         let known = components
                             .iter()
@@ -3791,6 +4013,13 @@ fn needs_and_events(
                         )),
                     ));
                 }
+                continue;
+            }
+            if let Some((a, b)) = prelude.component_clash(&n.component) {
+                out.push((
+                    c.file.clone(),
+                    clash_error(&n.component, "component", a, b, n.component_range),
+                ));
                 continue;
             }
             let known = components
@@ -5460,6 +5689,7 @@ fn setting_sig(
             named,
             carries: false,
             range: None,
+            public: s.is_pub(),
         });
     }
     let Some(e) = s.init() else {
@@ -5520,6 +5750,7 @@ fn setting_sig(
         named: None,
         carries: false,
         range,
+        public: s.is_pub(),
     })
 }
 
@@ -6261,7 +6492,7 @@ fn param_type(
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
-    written_type(cx.prelude, cx.amounts, t?, diags)
+    written_type_in(cx.prelude, cx.file, cx.amounts, t?, diags)
 }
 
 /// What a type written in a mod's own code is: a built-in, one of the prelude's,
@@ -6275,6 +6506,22 @@ pub fn written_type(
     t: ast::TypeRef<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
+    written_type_in(prelude, "", amounts, t, diags)
+}
+
+/// [`written_type`], in file `file`, whose `import`s rename types [X1].
+pub fn written_type_in(
+    prelude: &HostPrelude,
+    file: &str,
+    amounts: &[String],
+    t: ast::TypeRef<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Ty> {
+    let written_type =
+        |prelude: &HostPrelude,
+         amounts: &[String],
+         t: ast::TypeRef<'_>,
+         diags: &mut Vec<Diagnostic>| { written_type_in(prelude, file, amounts, t, diags) };
     let optional = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
     // `[int: Listing]` [A5]. Its keys are ints, strings or players [rung 13].
     if t.is_map() {
@@ -6331,10 +6578,14 @@ pub fn written_type(
         return Some(Ty::Error);
     }
     let tn = t.name()?;
-    let found = prelude.ty(&tn.text).or_else(|| {
+    let named = match t.qualifier() {
+        Some(_) => tn.text.as_str(),
+        None => prelude.type_name_in(file, &tn.text),
+    };
+    let found = prelude.ty(named).or_else(|| {
         amounts
             .iter()
-            .position(|a| *a == tn.text)
+            .position(|a| *a == named)
             .map(|i| Ty::Amount(i as u16))
     });
     Some(match found {
@@ -6351,6 +6602,133 @@ pub fn written_type(
             Ty::Error
         }
     })
+}
+
+/// A file's `import`s, checked ([`imports_of`]).
+#[derive(Default)]
+pub struct Imports {
+    pub imports: Vec<crate::prelude::Import>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// The `import`s of file `file`: each names a mod this one depends on and a `pub`
+/// component or type of it (`import beltworks.Conveyor`), which the file then calls
+/// by that name or by the one after `as` (`as Belt`) [D6, X1]. `surfaces` is what
+/// each dependency declares `pub`, and `own` the names the mod's own code declares:
+/// an import never takes one of them, as the mod's own names win.
+pub fn imports_of(
+    prelude: &HostPrelude,
+    file: &str,
+    tree: &SyntaxNode,
+    surfaces: &BTreeMap<String, std::collections::BTreeSet<String>>,
+    own: &std::collections::BTreeSet<String>,
+) -> Imports {
+    let mut out = Imports::default();
+    let Some(sf) = ast::SourceFile::cast(tree) else {
+        return out;
+    };
+    for i in sf.imports() {
+        let (Some(m), Some(n), Some(called)) = (i.module(), i.name(), i.called()) else {
+            continue;
+        };
+        if m.text == prelude.module {
+            out.diagnostics.push(
+                Diagnostic::error(
+                    "P0608",
+                    m.range,
+                    format!("`{}` is this mod: its own names need no `import`", m.text),
+                )
+                .fix("Remove the import", i.range(), ""),
+            );
+            continue;
+        }
+        if !prelude.deps.contains(&m.text) {
+            out.diagnostics.push(no_dependency(prelude, m));
+            continue;
+        }
+        let names = surfaces.get(&m.text);
+        if !names.is_some_and(|ns| ns.contains(&n.text)) {
+            let mut d = Diagnostic::error(
+                "P0201",
+                n.range,
+                format!("`{}` has nothing `pub` named `{}`", m.text, n.text),
+            );
+            if let Some(c) = names.and_then(|ns| closest(&n.text, ns.iter().map(String::as_str))) {
+                d = d.help(format!("did you mean `{c}`?"));
+            }
+            out.diagnostics.push(d);
+            continue;
+        }
+        if !is_capitalized(&called.text) {
+            type_name_check("Imported", called, &mut out.diagnostics);
+            continue;
+        }
+        if own.contains(&called.text) {
+            out.diagnostics.push(
+                Diagnostic::error(
+                    "P0404",
+                    called.range,
+                    format!(
+                        "`{}` is this mod's own name: import `{}.{}` under another with `as`",
+                        called.text, m.text, n.text
+                    ),
+                )
+                .help("the mod's own names win, so an import never takes one"),
+            );
+            continue;
+        }
+        if out.imports.iter().any(|x| x.called == called.text) {
+            out.diagnostics.push(Diagnostic::error(
+                "P0404",
+                called.range,
+                format!("`{}` is imported twice in this file", called.text),
+            ));
+            continue;
+        }
+        let component = prelude
+            .dep_components
+            .iter()
+            .any(|(dm, dn, _)| *dm == m.text && *dn == n.text);
+        let ty = prelude.ty(&n.text).is_some() && prelude.mod_of(&n.text) == m.text;
+        if !component && !ty {
+            // A type of its that the mod's own, the engine's or another dependency's
+            // name keeps out of scope, or a block or an amount.
+            let d = if called.text == n.text {
+                None
+            } else {
+                Some(Diagnostic::error(
+                    "P0609",
+                    called.range,
+                    format!(
+                        "renaming `{}`'s `{}` isn't built in this compiler yet: only a dependency's components and the types in scope are renamed",
+                        m.text, n.text
+                    ),
+                ))
+            };
+            out.diagnostics.extend(d);
+            continue;
+        }
+        out.imports.push(crate::prelude::Import {
+            file: file.to_string(),
+            called: called.text.clone(),
+            module: m.text.clone(),
+            name: n.text.clone(),
+        });
+    }
+    out
+}
+
+/// P0609: a component's name two dependencies share, written bare: which is
+/// meant? Qualifying it says, and so does an `import` [X1].
+pub fn clash_error(name: &str, kind: &str, a: &str, b: &str, at: TextRange) -> Diagnostic {
+    Diagnostic::error(
+        "P0609",
+        at,
+        format!("`{name}` is a {kind} of both `{a}` and `{b}`, so this can't say which."),
+    )
+    .help(format!(
+        "Say which: `{a}.{name}`, or name one for this file with `import {a}.{name} as …` at its top."
+    ))
 }
 
 /// "There is no type" for a name that names none; when two dependencies both

@@ -215,6 +215,7 @@ fn run(body: &str, a: i64, b: i64) -> End {
             assets: &assets,
             src: &src,
             amounts: &[],
+            file: "",
         },
     );
     assert!(items.diagnostics.is_empty(), "{:?}", items.diagnostics);

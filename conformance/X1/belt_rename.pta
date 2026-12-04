@@ -1,5 +1,4 @@
 // X1: a clash between two dependencies: rename one for this file with `import … as`. Written out whole from examples/decisions/X1/01-bare-names-from-your-mod-and-its-dependencies-qu.decided.pta.
-// decisions.md: "Not built yet: `import` doesn't parse, P0101."
 
 import beltworks.Conveyor as Belt        // or rename it for this file
 

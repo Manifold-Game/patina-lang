@@ -238,6 +238,7 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
             assets,
             src,
             amounts: &amounts,
+            file: "",
         },
     );
     diagnostics.extend(items.diagnostics.iter().cloned());

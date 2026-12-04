@@ -172,7 +172,10 @@ fn items(text: &str) -> BTreeMap<String, Item> {
                             .unwrap_or("")
                     )
                 })
-            } else if let Some(rest) = line.strip_prefix("let ") {
+            } else if let Some(rest) = line
+                .strip_prefix("let ")
+                .or_else(|| line.strip_prefix("pub let "))
+            {
                 // A setting: a dependent's gizmo ties handles to it, and its data sets
                 // it [E5; ladder-on-base C2].
                 rest.split(|c: char| !c.is_alphanumeric() && c != '_')
@@ -198,6 +201,23 @@ fn items(text: &str) -> BTreeMap<String, Item> {
             }
         }
         out.insert(name.text.clone(), item);
+    }
+    // A `pub block`, with what it offers [X5].
+    for b in sf.blocks() {
+        let Some(name) = b.name() else { continue };
+        out.insert(
+            name.text.clone(),
+            Item {
+                kind: "block",
+                head: b
+                    .traits()
+                    .iter()
+                    .map(|t| t.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                ..Item::default()
+            },
+        );
     }
     out
 }

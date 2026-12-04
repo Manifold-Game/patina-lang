@@ -98,7 +98,10 @@ struct Summary {
 }
 
 /// `CoinPurse` to `coin_purse`, as part keys spell a component.
+/// A dependency's component held under its mod's name (`beltworks.Conveyor`, X1)
+/// is keyed by its own name.
 pub fn snake(name: &str) -> String {
+    let name = name.rsplit('.').next().unwrap_or(name);
     let mut out = String::new();
     for (i, c) in name.chars().enumerate() {
         if c.is_ascii_uppercase() {

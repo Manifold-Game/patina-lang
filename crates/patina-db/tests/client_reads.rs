@@ -150,7 +150,7 @@ fn client_code_reads_the_drawn_place_and_a_needs_settings() {
 }
 
 #[test]
-fn server_code_still_reads_another_components_settings_through_its_functions() {
+fn server_code_reads_a_needed_components_settings_as_its_vars() {
     let Some(backend) = backend() else { return };
     let files = [(
         "base.pta",
@@ -168,6 +168,5 @@ component Base {
 }
 ",
     )];
-    let (code, message) = first_error(&build(&backend, &files));
-    assert_eq!(code, "P0213", "{message}");
+    linked(build(&backend, &files));
 }

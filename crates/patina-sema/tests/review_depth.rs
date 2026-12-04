@@ -103,6 +103,7 @@ fn check(src: &str) -> usize {
             assets: &assets,
             src,
             amounts: &[],
+            file: "",
         },
     );
     let mut errors = items.diagnostics.len();

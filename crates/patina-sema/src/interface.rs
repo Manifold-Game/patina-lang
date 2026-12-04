@@ -10,7 +10,8 @@
 //! marked `// computes only` when it and everything it calls changes nothing
 //! [H3]: what a dependent's brain file may name as `Script("mod:name")`, checked
 //! there by its shape and that verdict [H2, X4]; and `// waits` when it waits, so a
-//! dependent's call knows it must wait with it [M3].
+//! dependent's call knows it must wait with it [M3]. Each `pub block`, with the `pub`
+//! traits it offers, so other mods can name it [X5].
 //! A dependent reads this text as one more file whose types are in scope
 //! ([`crate::prelude::declare_types_from`]); it never sees the dependency's trees,
 //! bodies or private items. Today the text is made from the dependency's scripts
@@ -350,6 +351,30 @@ impl Interface {
                     format!(
                         "{}pub component {}{offers} {{\n{fns}}}",
                         deprecated(c.syntax()),
+                        name.text
+                    ),
+                ));
+            }
+            // A `pub block`, with the `pub` traits it offers: other mods name it
+            // [X5]. Its code, and its definition, stay with its mod.
+            for b in sf.blocks().filter(|b| b.is_pub()) {
+                let Some(name) = b.name() else { continue };
+                let traits: Vec<&str> = b
+                    .traits()
+                    .into_iter()
+                    .map(|t| t.text.as_str())
+                    .filter(|t| !private_traits.contains(*t))
+                    .collect();
+                let offers = if traits.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", traits.join(", "))
+                };
+                items.push((
+                    b.range().start,
+                    format!(
+                        "{}pub block {}{offers} {{\n}}",
+                        deprecated(b.syntax()),
                         name.text
                     ),
                 ));
