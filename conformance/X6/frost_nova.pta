@@ -1,11 +1,13 @@
-// X6: frostcraft, a dependent of beltworks: its use of the deprecated `reset()` builds, with a warning. Written out whole from examples/decisions/X6/01-published-interfaces-graded-at-publish-checked-a.decided.pta.
+// X6: frostcraft, a dependent of beltworks: its use of the deprecated `clear()` builds, with a warning, and `reset()` still fits the function that gained `hard:`. Written out whole from examples/decisions/X6/01-published-interfaces-graded-at-publish-checked-a.decided.pta.
 
 component FrostNova {
     let radius = 6m
 
     on press(@frostcraft:nova) {
         for belt in world.all(Conveyor) {
-            belt.Conveyor.reset()            // deprecated: "use reset(hard:)"
+            belt.Conveyor.clear()            // deprecated: "use reset()"
+            belt.Conveyor.reset()
+            belt.Conveyor.reset(hard: true)
         }
     }
 }
