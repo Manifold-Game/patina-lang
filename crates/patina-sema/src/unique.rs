@@ -205,6 +205,10 @@ enum Val {
     Plain,
     /// A new value no place holds yet: it must be handed on or bound.
     Fresh,
+    /// A new unique value made by the expression at this range, which `value` gives
+    /// for what would be `Fresh`: handed on or bound it is `Fresh`, and read alone
+    /// (`Loot.roll(@t).count`) it vanishes there, said where it is made.
+    Made(TextRange),
     /// `none`.
     Empty,
     /// A place, read or handed over by what takes it: its local, its field path, and
@@ -463,7 +467,7 @@ impl Pass<'_> {
             Val::Place(src, path, range) => self.moved(src, &path, range, id, at),
             Val::Look(s) => State::Look(s),
             Val::Empty => State::Empty,
-            Val::Fresh | Val::Plain => State::Held,
+            Val::Fresh | Val::Made(_) | Val::Plain => State::Held,
         };
         for p in ps {
             self.set((id, p), st.clone());
@@ -502,8 +506,12 @@ impl Pass<'_> {
         State::Held
     }
 
-    /// `v` is read: a part of it that is given is said.
+    /// `v` is read: a part of it that is given is said, and a unique value made
+    /// here and only read vanishes.
     fn read(&mut self, v: &Val, outer: Option<&Expr>) {
+        if let Val::Made(at) = v {
+            return self.only_read(*at, outer);
+        }
         let Val::Place(id, path, range) = v else {
             return;
         };
@@ -514,6 +522,53 @@ impl Pass<'_> {
                 _ => {}
             }
         }
+    }
+
+    /// P0706 where a unique value is made and only read: `Loot.roll(@t).count`
+    /// reads the roll's count, and the stacks are never given to anyone. What reads
+    /// it is named when it is a property (`outer`).
+    fn only_read(&mut self, at: TextRange, outer: Option<&Expr>) {
+        if self.closure > 0 {
+            return;
+        }
+        let what = match self.written(at) {
+            Some(text) => format!("`{text}`"),
+            None => "this value".to_string(),
+        };
+        let read = outer.and_then(|o| match &o.kind {
+            ExprKind::Count(_) => Some("count".to_string()),
+            ExprKind::ListFn { kind, .. } => Some(kind.name().to_string()),
+            _ => self
+                .render(o)
+                .rsplit('.')
+                .next()
+                .filter(|name| !name.is_empty() && *name != "…")
+                .map(str::to_string),
+        });
+        let message = match read {
+            Some(name) => format!(
+                "{what} would vanish here: only its `{name}` is read, and it's never given to anyone."
+            ),
+            None => {
+                format!("{what} would vanish here: it is only read, and never given to anyone.")
+            }
+        };
+        let d = Diagnostic::error("P0706", at, message)
+            .help("keep it with `let`, read it there, and hand it on");
+        self.say(2, at, d);
+    }
+
+    /// The code at `r` as written, when it is short and on one line.
+    fn written(&self, r: TextRange) -> Option<String> {
+        let code = self.b.code?;
+        let text: String = code
+            .descendant_tokens()
+            .into_iter()
+            .filter(|t| t.range.start >= r.start && t.range.end <= r.end)
+            .map(|t| t.text.as_str())
+            .collect();
+        let text = text.trim();
+        (!text.is_empty() && text.len() <= 48 && !text.contains('\n')).then(|| text.to_string())
     }
 
     /// `v` is handed over, `to` whom, at `at`.
@@ -1065,7 +1120,7 @@ impl Pass<'_> {
             Stmt::Expr(e) => {
                 let v = self.value(e);
                 match v {
-                    Val::Fresh if e.ty.is_unique() => {
+                    Val::Fresh | Val::Made(_) if e.ty.is_unique() => {
                         let text = self.render(e);
                         let what = if text.contains('…') {
                             "this value".to_string()
@@ -1361,11 +1416,20 @@ impl Pass<'_> {
         (back, exit)
     }
 
-    /// What `e` gives, with what it reads and hands over on the way.
+    /// What `e` gives, with what it reads and hands over on the way: a unique value
+    /// it makes is `Made` where it is written, so a read of it alone is said there.
+    #[inline]
+    fn value(&mut self, e: &Expr) -> Val {
+        match self.value_in(e) {
+            Val::Fresh if e.ty.is_unique() => Val::Made(e.range),
+            v => v,
+        }
+    }
+
     /// A list's item [rung 16]: the list read, then the index. Its own frame, so the
     /// recursion through `value` stays small (call K).
     #[inline(never)]
-    fn value(&mut self, e: &Expr) -> Val {
+    fn value_in(&mut self, e: &Expr) -> Val {
         let fresh = |ty: Ty| {
             if ty.is_unique() {
                 Val::Fresh
@@ -1381,6 +1445,11 @@ impl Pass<'_> {
                     Val::Place(id, path, e.range)
                 }
                 Val::Look(s) => Val::Look(s),
+                // A plain field of a value made here: the value is only read.
+                made @ Val::Made(_) if !e.ty.is_unique() => {
+                    self.read(&made, Some(e));
+                    Val::Plain
+                }
                 _ => fresh(e.ty),
             },
             ExprKind::None => Val::Empty,
@@ -1825,7 +1894,7 @@ impl Pass<'_> {
                 arg,
             } => {
                 let lv = self.value(list);
-                self.read(&lv, None);
+                self.read(&lv, matches!(lv, Val::Made(_)).then_some(e));
                 // An item of a list of unique values is a look [B7].
                 let look = list.ty.is_unique().then(|| {
                     let m = self.render(list);

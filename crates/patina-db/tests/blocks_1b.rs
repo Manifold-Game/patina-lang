@@ -477,6 +477,71 @@ fn a_roll_kept_in_a_local_is_a_list_whose_stacks_are_each_handed_on() {
     );
 }
 
+/// A roll made and only read, `Loot.roll(@t).count`: no one is given its stacks, so
+/// the build says they vanish (P0706), where the roll is made and naming what is
+/// read, rather than leaving it to the engine's backstop when the run ends holding
+/// them. Read inside text or through `first`, the same; kept with `let`, read and
+/// handed on, nothing is said.
+#[test]
+fn a_roll_only_read_through_a_property_vanishes_where_it_is_made() {
+    const ROLL: &str = "Loot.roll(@game:sprout_pick)";
+    for (body, read) in [
+        (
+            format!(
+                "        let n = {ROLL}.count
+        print(\"{{n}}\")
+"
+            ),
+            "count",
+        ),
+        (
+            format!(
+                "        print(\"{{{ROLL}.count}} stacks\")
+"
+            ),
+            "count",
+        ),
+        (
+            format!(
+                "        if let one = {ROLL}.first {{
+            print(\"{{one.count}}\")
+        }}
+"
+            ),
+            "first",
+        ),
+    ] {
+        let src = placed(&body);
+        let b = built(&src);
+        let vanished: Vec<_> = b.diagnostics.iter().filter(|d| d.code == "P0706").collect();
+        assert_eq!(vanished.len(), 1, "{body}: {:?}", b.diagnostics);
+        let d = vanished[0];
+        assert_eq!(
+            d.message,
+            format!(
+                "`{ROLL}` would vanish here: only its `{read}` is read, and it's never given to anyone."
+            ),
+            "{body}"
+        );
+        let at = src.find(ROLL).unwrap() as u32;
+        assert_eq!(
+            (d.range.start, d.range.end),
+            (at, at + ROLL.len() as u32),
+            "{body}"
+        );
+    }
+    // Kept, read, and handed on.
+    let kept = placed(&format!(
+        "        let drops = {ROLL}
+        print(\"{{drops.count}} stacks\")
+        for stack in drops {{
+            world.drop(stack, at: block.position)
+        }}
+"
+    ));
+    assert_eq!(errors(&kept), Vec::<&str>::new());
+}
+
 /// A sprout that needs `Jar`, and the jar `jar` (its members).
 fn needing(jar: &str, sprout: &str) -> String {
     format!("component Jar {{\n{jar}}}\n\nblock Sprout {{\n    needs jar: Jar\n{sprout}}}\n")
