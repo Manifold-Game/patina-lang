@@ -56,11 +56,12 @@
 //!   keeper's `needs counter: Counter` is a record on its cell, which its timer's runs
 //!   count on in turn, and which goes with the block when it breaks.
 //! - `a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest` (B3): the test-only
-//!   jar keeps coins and a stack of petals in the engine's item cells on its cell (a
-//!   use fills it). The player breaks it: its `on broken` takes four of the coins from
-//!   what it held and puts them in the player's purse, and the engine drops the rest
-//!   where it stood, the stack on the ground and the coins to lost-and-found. Nothing
-//!   is made or lost.
+//!   jar keeps coins and two stacks of petals (one and two) in the engine's item cells
+//!   on its cell, the map's entries in its record (a use fills it). The player breaks
+//!   it: its `on broken` reads its map as it was when it broke, takes the stack of one
+//!   into the player's bag and four of the coins into their purse, and the engine
+//!   drops the rest where it stood, the stack of two on the ground and the coins to
+//!   lost-and-found. Nothing is made or lost.
 //! - `a_fill_is_waited_for_and_gives_its_count` (world-fill): the test-only mason's
 //!   `wait world.fill` fills the box above it with grass over ticks, and its task
 //!   wakes with the count changed.
@@ -1307,13 +1308,18 @@ fn a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest() {
     for e in &filled[before..] {
         eprintln!("fill: {e}");
     }
-    let minted: Vec<_> = r
+    let mut minted: Vec<_> = r
         .minted()
         .into_iter()
         .filter(|(_, _, source)| source.contains("jar"))
         .map(|(kind, count, _)| (kind, count))
         .collect();
-    assert_eq!(minted, [(PETAL.to_string(), 3)], "the use's stack");
+    minted.sort();
+    assert_eq!(
+        minted,
+        [(PETAL.to_string(), 1), (PETAL.to_string(), 2)],
+        "the use's two stacks"
+    );
     assert!(
         filled[before..]
             .iter()
@@ -1329,12 +1335,17 @@ fn a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest() {
         eprintln!("break: {e}");
     }
     let broke = &after[filled.len()..];
+    assert_eq!(r.petals(), 1, "the stack of one, in the bag: {broke:#?}");
     let landed: Vec<&String> = broke
         .iter()
         .filter(|e| e.contains("Ground") && e.contains(PETAL))
         .collect();
-    assert_eq!(landed.len(), 1, "the stack on the ground: {broke:#?}");
-    assert!(landed[0].contains("count: 3"), "all three: {}", landed[0]);
+    assert_eq!(landed.len(), 1, "one stack on the ground: {broke:#?}");
+    assert!(
+        landed[0].contains("count: 2"),
+        "the other two: {}",
+        landed[0]
+    );
     let paid: Vec<&String> = broke
         .iter()
         .filter(|e| e.contains("purse") && e.contains("count: 4"))
