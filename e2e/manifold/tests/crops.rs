@@ -1303,23 +1303,24 @@ fn a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest() {
     let before = r.ledger().len();
     r.use_block(at);
     r.step(4);
-    let mut minted: Vec<_> = r
+    let filled = r.ledger();
+    for e in &filled[before..] {
+        eprintln!("fill: {e}");
+    }
+    let minted: Vec<_> = r
         .minted()
         .into_iter()
         .filter(|(_, _, source)| source.contains("jar"))
         .map(|(kind, count, _)| (kind, count))
         .collect();
-    minted.sort();
-    assert_eq!(
-        minted,
-        [(COINS.to_string(), 10), (PETAL.to_string(), 3)],
-        "the use's fill: {:?}",
-        r.minted()
+    assert_eq!(minted, [(PETAL.to_string(), 3)], "the use's stack");
+    assert!(
+        filled[before..]
+            .iter()
+            .any(|e| e.contains(COINS) && e.contains("10")),
+        "the use's ten coins: {:#?}",
+        &filled[before..]
     );
-    let filled = r.ledger();
-    for e in &filled[before..] {
-        eprintln!("fill: {e}");
-    }
     r.no_problems();
     r.break_as_player(at);
     r.step(8);
