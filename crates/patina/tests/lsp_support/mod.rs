@@ -534,6 +534,33 @@ impl Client {
         }
     }
 
+    /// Wait for a `window/showMessage` holding `needle` (any already received
+    /// first): its message.
+    pub fn shown_with(&mut self, needle: &str) -> String {
+        let says = |v: &Value| {
+            v["method"] == "window/showMessage"
+                && v["params"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains(needle))
+        };
+        if let Some(i) = self.pending.iter().position(says) {
+            return self.pending.remove(i)["params"]["message"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        }
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let v = self
+                .next(deadline)
+                .unwrap_or_else(|| panic!("no message shown with `{needle}`"));
+            if says(&v) {
+                return v["params"]["message"].as_str().unwrap().to_string();
+            }
+            self.pending.push(v);
+        }
+    }
+
     /// Whether a `window/logMessage` holding `needle` has arrived (taking it).
     pub fn pending_log(&mut self, needle: &str) -> bool {
         while let Ok(v) = self.from_server.try_recv() {

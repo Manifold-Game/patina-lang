@@ -1,0 +1,462 @@
+//! Rename [C5, dec:523-528; compiler-fixes]: a component, or a component's var,
+//! renamed everywhere the mod names it.
+//!
+//! - **The scripts**: every name in the mod's own files that goes to the same
+//!   declaration ([`nav::definition`]), inside text's `{…}` too, so a local or
+//!   another component's member of the same name is left alone. An `upgrade`'s reads
+//!   of `old.<var>` are the released shape's names and are left as they are.
+//! - **The screens** (`.ui.ron`): a bound path names a component by its key
+//!   (`e/game:quest_progress.open`, `all(game:score, by: points)`, a block's
+//!   `game:jar--public`), so the key and the var follow.
+//! - **Saved values**: a renamed var gets `was <old name>`, newest first, so a game's
+//!   saved values load into it (dec:3188, "the studio's Rename adds it"). A renamed
+//!   component keeps no saved values yet (the engine's D10): the rename says so.
+//!
+//! Anything else under the cursor (a function, a setting, a local, a type that isn't
+//! a component, a dependency's) can't be renamed yet: the server says which.
+
+use std::collections::BTreeMap;
+
+use patina_db::Analysis;
+use patina_sema::items::ComponentSig;
+use patina_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
+
+use crate::nav::{self, Place, holds};
+
+/// What a rename renames: a component of the mod, or one of its vars, by index into
+/// [`Analysis::components`] and its vars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    Component(usize),
+    Var(usize, usize),
+}
+
+/// The edits a rename makes, by the file's path in the mod (`scripts/counter.pta`,
+/// `assets/ui/hud/counter.ui.ron`), each a range of that file's text and what
+/// replaces it; and what the author should know of it.
+#[derive(Debug, Default)]
+pub struct Renamed {
+    pub edits: BTreeMap<String, Vec<(TextRange, String)>>,
+    pub notes: Vec<String>,
+}
+
+/// What can be renamed under the cursor in `rel`: the range of the name there and
+/// its name as it is now. `Ok(None)`: no name. `Err`: a name that can't be renamed,
+/// and why.
+pub fn prepare(
+    a: &Analysis,
+    rel: &str,
+    text: &str,
+    offset: u32,
+) -> Result<Option<(TextRange, String)>, String> {
+    let Some((range, what)) = at(a, rel, text, offset)? else {
+        return Ok(None);
+    };
+    Ok(Some((range, name_of(a, what).to_string())))
+}
+
+/// Rename what is under the cursor in `rel` to `new`.
+pub fn rename(
+    a: &Analysis,
+    rel: &str,
+    text: &str,
+    offset: u32,
+    new: &str,
+) -> Result<Renamed, String> {
+    let Some((_, what)) = at(a, rel, text, offset)? else {
+        return Err("there is no name here to rename".into());
+    };
+    let old = name_of(a, what).to_string();
+    check_new(a, what, new)?;
+    let mut out = Renamed::default();
+    if old == new {
+        return Ok(out);
+    }
+    let decl = match what {
+        What::Component(ci) => (a.components[ci].file.clone(), a.components[ci].name_range),
+        What::Var(ci, vi) => (
+            a.components[ci].file.clone(),
+            a.components[ci].vars[vi].name_range,
+        ),
+    };
+    // The scripts: each name that goes where the declaration is.
+    let upgrade_old = match what {
+        What::Var(ci, _) => a.components[ci].upgrade.as_ref().map(|u| u.old.clone()),
+        What::Component(_) => None,
+    };
+    for (file, text, parse) in &a.files[..a.own_files] {
+        let mut found = Vec::new();
+        each_token(&parse.tree, &mut |t| {
+            if t.kind == K::Ident && t.text == old {
+                found.push(t);
+            }
+        });
+        for t in found {
+            if upgrade_old
+                .as_deref()
+                .is_some_and(|o| read_of_old(&parse.tree, t, o))
+            {
+                continue;
+            }
+            let place = definition(a, file, text, t.range);
+            if place == Some(Place::Mod(decl.0.clone(), decl.1)) {
+                out.edit(file, t.range, new);
+            }
+        }
+    }
+    // The declaration itself, should the walk have missed it.
+    out.edit(&decl.0, decl.1, new);
+    if let What::Var(ci, vi) = what {
+        was_clause(a, ci, vi, &old, new, &mut out);
+    }
+    screens(a, what, &old, new, &mut out);
+    match what {
+        What::Component(ci) => {
+            let c = &a.components[ci];
+            if !c.vars.is_empty() {
+                out.notes.push(format!(
+                    "`{old}` is now `{new}`: a game's saved values of `{old}` don't follow a renamed component yet (the engine keeps them by its name), so its vars start again at their starting values"
+                ));
+            }
+            if c.public {
+                out.notes.push(format!(
+                    "`{old}` is `pub`: other mods that name it break, and publishing grades the rename as a breaking change"
+                ));
+            }
+        }
+        What::Var(ci, vi) => {
+            if a.components[ci].vars[vi].public {
+                out.notes.push(format!(
+                    "`{}.{old}` is `pub`: other mods that read it break, and publishing grades the rename as a breaking change",
+                    a.components[ci].name
+                ));
+            }
+        }
+    }
+    for edits in out.edits.values_mut() {
+        edits.sort_by_key(|(r, _)| (r.start, r.end));
+        edits.dedup();
+    }
+    Ok(out)
+}
+
+impl Renamed {
+    fn edit(&mut self, file: &str, range: TextRange, insert: &str) {
+        self.edits
+            .entry(file.to_string())
+            .or_default()
+            .push((range, insert.to_string()));
+    }
+}
+
+fn name_of(a: &Analysis, what: What) -> &str {
+    match what {
+        What::Component(ci) => &a.components[ci].name,
+        What::Var(ci, vi) => &a.components[ci].vars[vi].name,
+    }
+}
+
+/// Where the name at `range` is declared: go-to-definition's answer, or, for the var
+/// an assignment changes (`clicks += 1`, which is a place and not an expression), the
+/// var's declaration.
+fn definition(a: &Analysis, rel: &str, text: &str, range: TextRange) -> Option<Place> {
+    if let Some(place) = nav::definition(a, rel, text, range.start) {
+        return Some(place);
+    }
+    let starts = |at: TextRange| {
+        at.start <= range.start
+            && text
+                .get(at.start as usize..range.start as usize)
+                .is_some_and(|before| before.trim().is_empty())
+    };
+    let mut found = None;
+    for (ci, _, body, file) in &a.bodies {
+        if file != rel || !holds(body.range, range.start) {
+            continue;
+        }
+        patina_sema::thir::walk(&body.stmts, &mut |n| {
+            if let patina_sema::thir::Node::Stmt(patina_sema::thir::Stmt::Assign {
+                place: patina_sema::thir::Place::Var(vi),
+                range: at,
+                ..
+            }) = n
+                && found.is_none()
+                && starts(*at)
+            {
+                let c = &a.components[*ci];
+                found = c
+                    .vars
+                    .get(*vi)
+                    .map(|v| Place::Mod(c.file.clone(), v.name_range));
+            }
+            found.is_none()
+        });
+    }
+    found
+}
+
+/// What the cursor is on, and the range of its name there.
+fn at(
+    a: &Analysis,
+    rel: &str,
+    text: &str,
+    offset: u32,
+) -> Result<Option<(TextRange, What)>, String> {
+    if rel.ends_with(".ui.ron") {
+        return Ok(crate::data::screen_binding(a, text, offset));
+    }
+    if rel.ends_with(".ron") {
+        return Ok(None);
+    }
+    let Some((_, _, parse)) = a.files.iter().find(|(p, ..)| p == rel) else {
+        return Ok(None);
+    };
+    let mut under = None;
+    each_token(&parse.tree, &mut |t| {
+        if t.kind == K::Ident && holds(t.range, offset) && under.is_none() {
+            under = Some(t.range);
+        }
+    });
+    let Some(range) = under else { return Ok(None) };
+    let word = &text[range.start as usize..range.end as usize];
+    let Some(place) = definition(a, rel, text, range) else {
+        return Err(format!(
+            "`{word}` can't be renamed: where it is declared isn't known"
+        ));
+    };
+    let (file, decl) = match place {
+        Place::Mod(file, decl) => (file, decl),
+        Place::Prelude(_) => {
+            return Err(format!("`{word}` is the host's: it can't be renamed"));
+        }
+        Place::Dep(module, _) => {
+            return Err(format!("`{word}` is `{module}`'s: rename it in that mod"));
+        }
+    };
+    let mine = |c: &&ComponentSig| c.foreign.is_none() && c.file == file;
+    for (ci, c) in a.components.iter().enumerate() {
+        if !mine(&c) {
+            continue;
+        }
+        if c.name_range == decl && c.is_component() {
+            return Ok(Some((range, What::Component(ci))));
+        }
+        if let Some(vi) = c.vars.iter().position(|v| v.name_range == decl) {
+            return Ok(Some((range, What::Var(ci, vi))));
+        }
+    }
+    Err(format!(
+        "`{word}` can't be renamed yet: a component and a component's var can"
+    ))
+}
+
+/// Whether `new` can name what is renamed: a name, of the right case, that nothing
+/// beside it has.
+fn check_new(a: &Analysis, what: What, new: &str) -> Result<(), String> {
+    let mut chars = new.chars();
+    let first = chars.next().ok_or("the new name is empty")?;
+    if !(first.is_ascii_alphabetic() || first == '_')
+        || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Err(format!(
+            "`{new}` isn't a name: letters, digits and `_`, not a digit first"
+        ));
+    }
+    if patina_syntax::is_reserved(new) {
+        return Err(format!("`{new}` is a reserved word"));
+    }
+    match what {
+        What::Component(ci) => {
+            if !first.is_ascii_uppercase() {
+                return Err(format!(
+                    "a component's name starts with a capital: `{}`",
+                    capitalised(new)
+                ));
+            }
+            let taken = a
+                .components
+                .iter()
+                .enumerate()
+                .any(|(i, c)| i != ci && c.name == new)
+                || a.prelude.structs.iter().any(|s| s.name == new)
+                || a.prelude.enums.iter().any(|e| e.name == new)
+                || a.prelude.traits.iter().any(|t| t.name == new)
+                || a.prelude.types.iter().any(|t| t.name == new);
+            if taken {
+                return Err(format!("`{new}` already names a type"));
+            }
+        }
+        What::Var(ci, vi) => {
+            if first.is_ascii_uppercase() {
+                return Err(format!(
+                    "a var's name starts with a small letter: `{}`",
+                    lower(new)
+                ));
+            }
+            let c = &a.components[ci];
+            let taken = c
+                .vars
+                .iter()
+                .enumerate()
+                .any(|(i, v)| i != vi && v.name == new)
+                || c.settings.iter().any(|s| s.name == new)
+                || c.needs.iter().any(|n| n.name == new)
+                || c.fns.iter().any(|f| f.name == new)
+                || c.events.iter().any(|e| e.name == new);
+            if taken {
+                return Err(format!("`{}` already has a member `{new}`", c.name));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
+        .unwrap_or_default()
+}
+
+fn lower(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_ascii_lowercase().to_string() + c.as_str())
+        .unwrap_or_default()
+}
+
+fn each_token<'t>(n: &'t SyntaxNode, f: &mut dyn FnMut(&'t SyntaxToken)) {
+    for t in n.descendant_tokens() {
+        f(t);
+    }
+}
+
+/// Whether `t` is read as a field of the upgrade's `old` (`old.clicks`): the
+/// released shape's name.
+fn read_of_old(tree: &SyntaxNode, t: &SyntaxToken, old: &str) -> bool {
+    let tokens: Vec<&SyntaxToken> = tree
+        .descendant_tokens()
+        .into_iter()
+        .filter(|x| !x.kind.is_trivia() && x.range.end <= t.range.start)
+        .collect();
+    matches!(tokens.as_slice(), [.., o, dot] if dot.text == "." && o.text == old)
+}
+
+/// The var's `was` list with `old` first, newest first (dec:3188): added after the
+/// declaration, or `old` put at the head of the list it has. `new` leaves the list
+/// should it be there (a rename back), and the clause goes when nothing is left.
+fn was_clause(a: &Analysis, ci: usize, vi: usize, old: &str, new: &str, out: &mut Renamed) {
+    let c = &a.components[ci];
+    let v = &c.vars[vi];
+    let Some((_, _, parse)) = a.files.iter().find(|(p, ..)| *p == c.file) else {
+        return;
+    };
+    let Some(member) = parse.tree.descendants().into_iter().find(|n| {
+        n.kind == K::VarMember
+            && n.range.start <= v.name_range.start
+            && v.name_range.end <= n.range.end
+    }) else {
+        return;
+    };
+    let mut names: Vec<String> = vec![old.to_string()];
+    for w in &v.was {
+        if w != new && !names.contains(w) {
+            names.push(w.clone());
+        }
+    }
+    let clause = format!("was {}", names.join(", "));
+    match member.node(K::WasClause) {
+        Some(w) => out.edit(&c.file, w.range, &clause),
+        None => {
+            // After the declaration's last word: its value, its type or its name.
+            let last = member
+                .descendant_tokens()
+                .into_iter()
+                .rfind(|t| !t.kind.is_trivia() && t.kind != K::Newline && t.kind != K::LineBreak);
+            if let Some(last) = last {
+                out.edit(
+                    &c.file,
+                    TextRange::empty(last.range.end),
+                    &format!(" {clause}"),
+                );
+            }
+        }
+    }
+}
+
+/// The screens' bound paths that name the component, or its var.
+fn screens(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
+    let ci = match what {
+        What::Component(ci) | What::Var(ci, _) => ci,
+    };
+    let ns = a.prelude.key_ns(&a.mod_id);
+    let snake = patina_sema::predict::snake(&a.components[ci].name);
+    let key = format!("{ns}:{snake}");
+    for (file, text) in &a.screens {
+        let mut strings = patina_manifold::screens::bound_paths(text);
+        strings.extend(patina_manifold::screens::block_subject(text));
+        for (path, range) in strings {
+            // A string written with escapes isn't its text: left alone.
+            if text.get(range.start as usize..range.end as usize) != Some(path.as_str()) {
+                continue;
+            }
+            for at in key_at(&path, &key) {
+                let start = range.start + at as u32;
+                let after = &path[at + key.len()..];
+                match what {
+                    What::Component(_) => {
+                        let s = start + (ns.len() + 1) as u32;
+                        let new_snake = patina_sema::predict::snake(new);
+                        out.edit(file, TextRange::new(s, s + snake.len() as u32), &new_snake);
+                    }
+                    What::Var(..) => {
+                        // `…counter.clicks`, or a block's part `…jar--public.clicks`.
+                        let part = if after.starts_with("--") {
+                            after.find(['.', ',', ')', ' ']).unwrap_or(after.len())
+                        } else {
+                            0
+                        };
+                        if let Some(rest) = after[part..].strip_prefix('.')
+                            && word_at(rest, old)
+                        {
+                            let s = start + (key.len() + part + 1) as u32;
+                            out.edit(file, TextRange::new(s, s + old.len() as u32), new);
+                        }
+                        // `all(game:score, by: points, …)`.
+                        if path.starts_with("all(")
+                            && let Some(by) = after.find("by:")
+                        {
+                            let rest = &after[by + 3..];
+                            let pad = rest.len() - rest.trim_start().len();
+                            if word_at(&rest[pad..], old) {
+                                let s = start + (key.len() + by + 3 + pad) as u32;
+                                out.edit(file, TextRange::new(s, s + old.len() as u32), new);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where `key` stands as a whole key in `path`: not part of a longer name either
+/// side (a block's `game:jar--public` is the key `game:jar`).
+fn key_at(path: &str, key: &str) -> Vec<usize> {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    path.match_indices(key)
+        .map(|(i, _)| i)
+        .filter(|&i| {
+            let before = path[..i].chars().next_back();
+            let after = path[i + key.len()..].chars().next();
+            !before.is_some_and(|c| ident(c) || c == '-' || c == ':' || c == '.')
+                && !after.is_some_and(ident)
+        })
+        .collect()
+}
+
+/// Whether `s` starts with the word `w`, and no longer name.
+fn word_at(s: &str, w: &str) -> bool {
+    s.strip_prefix(w)
+        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+}

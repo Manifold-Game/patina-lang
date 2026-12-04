@@ -1,0 +1,173 @@
+//! `patina lsp` over stdio: rename (C5, dec:523-528). A component's var renamed
+//! follows into every script use that goes to it (text's `{…}` too, not another
+//! component's var of the same name), into the screens that bind it, and gets
+//! `was <old>` so a game's saved values load into it (dec:3188); a component renamed
+//! follows into the screens' keys and says its saved values don't follow. Anything
+//! else is refused with why.
+
+mod lsp_support;
+use lsp_support::*;
+
+use serde_json::{Value, json};
+
+const COUNTER: &str = "// A click counter: every use counts, and every tenth one says so.
+component Counter {
+    sync var clicks = 0
+
+    on use(by: Player) {
+        clicks += 1
+        let lap = clicks % 10 == 0
+        if lap {
+            by.tell(\"Ten more! {clicks} in all\")
+        }
+    }
+}
+
+component Echo {
+    var clicks = 0
+
+    fn bump() {
+        clicks += 1
+    }
+}
+";
+
+fn prepare(c: &mut Client, u: &str, pos: Value) -> Value {
+    c.request(
+        "textDocument/prepareRename",
+        json!({ "textDocument": { "uri": u }, "position": pos }),
+    )
+}
+
+/// Rename at `pos` to `new`, and apply its edits to the open documents: the
+/// response.
+fn rename(c: &mut Client, u: &str, pos: Value, new: &str) -> Value {
+    let r = c.request(
+        "textDocument/rename",
+        json!({ "textDocument": { "uri": u }, "position": pos, "newName": new }),
+    );
+    if let Some(changes) = r["result"]["changes"].as_object() {
+        for (file, edits) in changes.clone() {
+            c.apply(&file, edits.as_array().unwrap());
+        }
+    }
+    r
+}
+
+fn no_errors(c: &mut Client, u: &str) {
+    let d = c.diagnostics_until(u, |d| errors(d).is_empty());
+    assert!(errors(&d).is_empty(), "{d:#?}");
+}
+
+#[test]
+fn a_var_and_a_component_renamed_follow_into_scripts_and_screens() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("rename");
+    let m = dir.join("patina-counter");
+    copy_test_mod("patina-counter", &m);
+    write(&m, "scripts/counter.pta", COUNTER);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let script = c.open(&m.join("scripts/counter.pta"));
+    let screen = c.open(&m.join("assets/ui/hud/counter.ui.ron"));
+    no_errors(&mut c, &script);
+
+    // What can be renamed: the var under the cursor, by its name.
+    let at = c.pos(&script, "clicks += 1", 0, 2);
+    let p = prepare(&mut c, &script, at);
+    assert_eq!(p["result"]["placeholder"], "clicks", "{p:#}");
+    assert_eq!(covered(c.text(&script), &p["result"]["range"]), "clicks");
+    // The host's, and a local, can't be, and say why.
+    let at = c.pos(&script, "tell", 0, 1);
+    let p = prepare(&mut c, &script, at);
+    assert!(
+        p["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("the host's"),
+        "{p:#}"
+    );
+    let at = c.pos(&script, "if lap", 0, 4);
+    let p = prepare(&mut c, &script, at);
+    assert!(
+        p["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("can't be renamed yet"),
+        "{p:#}"
+    );
+
+    // `Counter.clicks` to `taps`: its uses, the text's, the screen's binding, and
+    // `was clicks`; `Echo.clicks` stays.
+    let at = c.pos(&script, "clicks += 1", 0, 2);
+    let r = rename(&mut c, &script, at, "taps");
+    assert!(r["error"].is_null(), "{r:#}");
+    let s = c.text(&script).to_string();
+    assert!(s.contains("    sync var taps = 0 was clicks\n"), "{s}");
+    assert!(
+        s.contains("        taps += 1\n        let lap = taps % 10 == 0"),
+        "{s}"
+    );
+    assert!(s.contains("Ten more! {taps} in all"), "{s}");
+    assert!(
+        s.contains("    var clicks = 0\n\n    fn bump() {\n        clicks += 1"),
+        "{s}"
+    );
+    assert!(
+        c.text(&screen)
+            .contains("Bind(\"e/patina-counter:counter.taps\")"),
+        "{}",
+        c.text(&screen)
+    );
+    no_errors(&mut c, &script);
+    no_errors(&mut c, &screen);
+
+    // Back to `clicks`, from the screen: the `was` list loses the name it takes back.
+    let at = c.pos(&screen, "counter.taps", 0, 9);
+    let r = rename(&mut c, &screen, at, "clicks");
+    assert!(r["error"].is_null(), "{r:#}");
+    let s = c.text(&script).to_string();
+    assert!(s.contains("    sync var clicks = 0 was taps\n"), "{s}");
+    assert!(
+        s.contains("        clicks += 1\n        let lap = clicks % 10"),
+        "{s}"
+    );
+    assert!(c.text(&screen).contains("counter.clicks\")"));
+
+    // A name a member has, or of the wrong case, is refused.
+    let at = c.pos(&script, "clicks += 1", 1, 2);
+    let r = rename(&mut c, &script, at, "bump");
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("`Echo` already has a member `bump`"),
+        "{r:#}"
+    );
+    let at = c.pos(&script, "clicks += 1", 1, 2);
+    let r = rename(&mut c, &script, at, "Bumps");
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("small letter"),
+        "{r:#}"
+    );
+
+    // The component, from its binding in the screen: its declaration and both of the
+    // screen's keys, and a word that its saved values don't follow.
+    let at = c.pos(&screen, "patina-counter:counter,", 0, 16);
+    let r = rename(&mut c, &screen, at, "Tally");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(c.text(&script).contains("component Tally {"));
+    let ui = c.text(&screen).to_string();
+    assert!(
+        ui.contains("\"all(patina-counter:tally, first: 4)\""),
+        "{ui}"
+    );
+    assert!(ui.contains("\"e/patina-counter:tally.clicks\""), "{ui}");
+    let said = c.shown_with("saved values");
+    assert!(said.starts_with("`Counter` is now `Tally`"), "{said}");
+    no_errors(&mut c, &script);
+    no_errors(&mut c, &screen);
+    assert_eq!(c.stop(), 0);
+}
