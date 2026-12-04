@@ -101,10 +101,13 @@ fn error_of(files: &[(&str, &str)]) -> (&'static str, String) {
     (code, message)
 }
 
+/// A refused program: its files (name and source), the code refused with, and words the message holds.
+type Refused<'a> = (&'a [(&'a str, &'a str)], &'a str, &'a str);
+
 #[test]
 fn refused_top_level_declarations() {
     let Some(_) = backend() else { return };
-    let cases: &[(&[(&str, &str)], &str, &str)] = &[
+    let cases: &[Refused] = &[
         (
             &[("mod.pta", "fn max(a: int) -> int => a\n")],
             "P0420",
