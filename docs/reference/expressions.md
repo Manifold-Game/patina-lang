@@ -80,7 +80,37 @@ day. `x in range` asks whether a range holds `x`. `!`, `&&` and `||` take `bool`
 ## Optionals
 
 `a ?? b` is `a` when it is there, else `b`; `b` may be `return`, `continue`, `break` or
-`fail …`. `a?.name` reads through an optional, giving `none` when it is missing.
+`fail …`. `a?.name` reads through an optional, giving `none` when it is missing: an
+optional chain gives an optional (`party?.players` is a `[Player]?`), not wrapped again
+when the member is optional itself. The members and calls after a `?.` go on in the
+chain, so `foes.first?.Health.current` reads `.current` only when there is a first foe;
+a chain in parentheses ends there. `x?.f()` of a function that gives nothing does
+nothing when `x` is missing.
+
+`x.Name?` asks entity `x` for its component `Name` (the mod's or a dependency's), or for
+the thing on it that offers a `pub` trait `Name`, giving `none` when it has none; so do
+`x.Name?.f()` and `if let c = x.Name { … }`.
+
+```patina
+component Purse {
+    var coins = 0
+
+    pub fn add(n: int) {
+        coins += n
+    }
+}
+
+component Fountain {
+    var tossed = 0
+
+    on use(by: Player) {
+        by.Purse?.add(1)
+        if let purse = by.Purse {
+            tossed += 1
+        }
+    }
+}
+```
 
 ## Calls
 
@@ -100,7 +130,7 @@ A function of the component is called bare (`flip()`); a `needs` name's, through
 ## Members and indexing
 
 `v.name` reads a field, a property or a host member. `v.Component` is a component on an
-entity. `xs[i]` and `m[k]` give an item or `none`; `m[k, or: d]` gives `d` for a missing
+entity that says it carries one; `v.Component?` is one it may not carry. `xs[i]` and `m[k]` give an item or `none`; `m[k, or: d]` gives `d` for a missing
 key.
 
 ## Building values

@@ -687,9 +687,9 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                     ExprKind::TraitCall { name, .. } => Some(format!(
                         "calls `{name}` through a trait, on code it can't see"
                     )),
-                    ExprKind::ThingEntity(_) | ExprKind::ThingOn(..) => {
-                        Some("asks what an entity offers".to_string())
-                    }
+                    ExprKind::ThingEntity(_)
+                    | ExprKind::ThingOn(..)
+                    | ExprKind::ComponentOn(..) => Some("asks what an entity offers".to_string()),
                     ExprKind::Has { with, .. } => {
                         Some(format!("asks whether an entity has {}", with.join(", ")))
                     }

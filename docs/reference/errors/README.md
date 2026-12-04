@@ -55,7 +55,7 @@ under.
 | [P0226](p02.md#p0226-a-value-the-engine-is-only-told-is-read) | error | A value the engine is only told is read | `patina-sema/check.rs` |
 | [P0227](p02.md#p0227-a-value-the-engine-is-only-told-is-changed-with-) | error | A value the engine is only told is changed with `+=` | `patina-sema/check.rs` |
 | [P0228](p02.md#p0228-realms-function-isnt-given-its-player-first) | error | `realm`'s function isn't given its player first | `patina-sema/check.rs` |
-| [P0229](p02.md#p0229-name-asks-for-something-other-than-a-pub-traits-thing-on-an-entity) | error | `.Name?` asks for something other than a `pub` trait's thing on an entity | `patina-sema/check.rs` |
+| [P0229](p02.md#p0229-name-asks-for-something-other-than-a-component-or-a-pub-traits-thing-on-an-entity) | error | `.Name?` asks for something other than a component or a `pub` trait's thing on an entity | `patina-sema/check.rs` |
 | [P0230](p02.md#p0230-a-mod-calls-a-dependencys-internal-fn) | error | A mod calls a dependency's `internal fn` | `patina-sema/check.rs` |
 | [P0301](p03.md#p0301-the-value-is-not-the-type-wanted) | error | The value is not the type wanted | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0302](p03.md#p0302-a-number-or-time-of-day-is-out-of-range) | error | A number or time of day is out of range | `patina-sema/check.rs`, `patina-sema/items.rs` |
@@ -344,7 +344,7 @@ under.
 | [P0905](p09.md#p0905-a-host-function-this-host-doesnt-build-yet-is-called) | warning | A host function this host doesn't build yet is called | `patina-sema/check.rs` |
 | [P0906](p09.md#p0906-a-list-cant-be-made-or-looped-over-like-this) | error | A list can't be made or looped over like this | `patina-sema/check.rs` |
 | [P0907](p09.md#p0907-a-for-loops-over-an-empty-list-written-in-place) | error | A `for` loops over an empty list written in place | `patina-sema/check.rs` |
-| [P0908](p09.md#p0908--gives-a-value-or-at_most-limits-a-wait-other-than-wait-until) | error | `?.` gives a value, or `at_most:` limits a wait other than `wait until` | `patina-sema/check.rs` |
+| [P0908](p09.md#p0908--on-an-items-own-stack-gives-a-value-or-at_most-limits-a-wait-other-than-wait-until) | error | `?.` on an item's own stack gives a value, or `at_most:` limits a wait other than `wait until` | `patina-sema/check.rs` |
 | [P0909](p09.md#p0909-another-components-var-is-read-directly) | error | Another component's var is read directly | `patina-sema/check.rs` |
 | [P0910](p09.md#p0910-with-narrows-the-success-of-a-call-that-can-fail) | error | `with` narrows the success of a call that can fail | `patina-sema/check.rs` |
 | [P0912](p09.md#p0912-a-query-names-no-component-trait-or-kind-of-data) | error | A query names no component, trait or kind of data | `patina-sema/check.rs` |

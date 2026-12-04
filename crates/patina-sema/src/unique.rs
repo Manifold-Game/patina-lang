@@ -2085,6 +2085,7 @@ impl Pass<'_> {
             | ExprKind::BlockOf { value: x, .. }
             | ExprKind::ThingEntity(x)
             | ExprKind::ThingOn(x, _)
+            | ExprKind::ComponentOn(x, _)
             | ExprKind::Count(x)
             | ExprKind::ToTrait { value: x, .. }
             | ExprKind::CaseIs { value: x, .. }

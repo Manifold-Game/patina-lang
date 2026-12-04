@@ -3075,6 +3075,7 @@ impl Lw<'_> {
             TK::TraitCall { .. } => self.expr_trait_call(e),
             TK::ThingEntity(..) => self.expr_thing_entity(e),
             TK::ThingOn(..) => self.expr_thing_on(e),
+            TK::ComponentOn(..) => self.expr_component_on(e),
             TK::Count(..) => self.expr_count(e),
             TK::ListFn { .. } => self.expr_list_fn(e),
             TK::ListDraw { .. } => self.expr_list_draw(e),
@@ -4308,6 +4309,26 @@ impl Lw<'_> {
             out.extend(vals);
             out
         }
+    }
+
+    /// `player.CoinPurse?` [C2]: whether the entity carries the component, then the
+    /// entity (its handle and lasting id), as an `if let … with` asks it.
+    #[inline(never)]
+    fn expr_component_on(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ComponentOn(entity, component) = &e.kind else {
+            unreachable!("expr_component_on on {:?}", e.kind)
+        };
+        let v = self.expr(entity);
+        let handle = v.first().cloned().unwrap_or(Operand::I64(0));
+        let has = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(has_component(component)),
+            args: vec![handle],
+            results: vec![has],
+        });
+        let mut out = vec![Operand::Local(has)];
+        out.extend(v);
+        out
     }
 
     fn expr_trait_call(&mut self, e: &TE) -> Vec<Operand> {
@@ -7470,12 +7491,26 @@ impl Lw<'_> {
         let v = self.expr(value);
         let some = self.is_some(value.ty, &v);
         let v = self.unwrap_opt(value.ty, v);
+        // A chain that gives a value gives `none` unless the value is there [F11].
+        let out = match e.ty {
+            Ty::Opt(inner) => self.opt_temps(*inner),
+            _ => Vec::new(),
+        };
         self.out.push(Vec::new());
         self.bind(*local, v);
-        self.expr(then);
+        let got = self.expr(then);
+        if let Ty::Opt(inner) = e.ty {
+            if then.ty == e.ty {
+                for (o, x) in out.iter().zip(got) {
+                    self.emit(Inst::Set(*o, Expr::Op(x)));
+                }
+            } else {
+                self.opt_fill(*inner, &out, got);
+            }
+        }
         let t = self.out.pop().expect("the branch");
         self.emit_if(some, t, vec![]);
-        vec![]
+        out.into_iter().map(Operand::Local).collect()
     }
 
     /// `me.Wand` [items-1, R12.3]: the backend's function for the item answers its
@@ -8339,7 +8374,10 @@ impl Lw<'_> {
                     vec![Operand::Local(r)]
                 }
             }
-            (_, Ty::Bool | Ty::Enum(_)) => vec![self.set(
+            // An enum whose cases carry values, compared with one of its cases that
+            // carries none (the checker takes no other): the same when the value is
+            // that case, its first flat value [A3].
+            (_, Ty::Bool | Ty::Enum(_) | Ty::Payload(_)) => vec![self.set(
                 ValTy::I32,
                 Expr::Bin(
                     cmp.expect("a comparison"),

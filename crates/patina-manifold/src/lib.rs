@@ -4939,6 +4939,7 @@ impl Backend {
                     .any(|i| i.module.starts_with("manifold:entity/brain@")),
                 mod_id: input.mod_id,
                 components: input.components,
+                foreign: input.foreign,
                 prelude: input.prelude,
                 systems: &systems,
                 client_systems: &client_systems,

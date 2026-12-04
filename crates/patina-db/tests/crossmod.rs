@@ -1214,26 +1214,69 @@ fn t_a_dependencys_trait_is_asked_of_one_entity() {
     );
     assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
     assert!(b.linked.is_some(), "it links");
-    // A component, or a trait only this mod can name, is no trait to ask for.
-    for (text, why) in [
-        ("entity.Conveyor?", "is no trait"),
-        ("entity.Quiet?", "is no trait"),
-    ] {
-        let b = dependent(
-            &backend,
-            &format!(
-                "component Freezer {{\n    var n = 0\n\n    on use(by: Player) {{\n        if let f = {text} {{\n            n = 1\n        }}\n    }}\n}}\n"
-            ),
-            belts(),
-        );
-        assert!(
-            errors(&b)
-                .iter()
-                .any(|(c, m)| *c == "P0229" && m.contains(why)),
-            "{text}: {:#?}",
-            errors(&b)
-        );
+    // A dependency's component is asked for as a trait's thing is [C2].
+    let b = dependent(
+        &backend,
+        "component Freezer {
+    var n = 0
+
+    on use(by: Player) {
+        if let c = entity.Conveyor? {
+            n = 1
+        }
     }
+}
+",
+        belts(),
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    // A trait only its mod can name is neither a component nor a trait to ask for.
+    let b = dependent(
+        &backend,
+        "component Freezer {\n    var n = 0\n\n    on use(by: Player) {\n        if let f = entity.Quiet? {\n            n = 1\n        }\n    }\n}\n",
+        belts(),
+    );
+    assert!(
+        errors(&b)
+            .iter()
+            .any(|(c, m)| *c == "P0229" && m.contains("is neither")),
+        "{:#?}",
+        errors(&b)
+    );
+}
+
+/// `let golem: Prefab with Conveyor` names a dependency's component, declared to
+/// the engine by its key in that mod's namespace; a var keeps one as `Conveyor?`
+/// [M1; gaps-optionals].
+#[test]
+fn m1_a_prefab_and_a_var_name_a_dependencys_component() {
+    let Some(backend) = backend() else { return };
+    let belts = || vec![belts(&backend, BELTS)];
+    let yard = |with: &str| {
+        format!(
+            "component Yard {{
+    let belt: Prefab{with} = @game:goblin
+    var kept: Conveyor? = none
+
+    on use(by: Player) {{
+        kept = world.spawn(belt, at: entity.position).Conveyor
+        if let k = kept {{
+            k.nudge(1)
+        }}
+    }}
+}}
+"
+        )
+    };
+    let b = dependent(&backend, &yard(" with Conveyor"), belts());
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let decls = format!("{:?}", declared(&backend, &linked(b)));
+    let plain = dependent(&backend, &yard(""), belts());
+    let plain = format!("{:?}", declared(&backend, &linked(plain)));
+    // The picker's requirement, by the dependency's key.
+    let with = "(\"with\", List([Str(\"belts:conveyor\")]))";
+    assert!(decls.contains(with), "{decls}");
+    assert!(!plain.contains(with), "{plain}");
 }
 
 #[test]

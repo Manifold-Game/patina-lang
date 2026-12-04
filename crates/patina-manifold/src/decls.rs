@@ -694,21 +694,21 @@ fn setting_meta(c: &ComponentSig, i: usize, input: &DeclInput<'_>) -> Value {
         // and when the setting is changed. (From engine `29b90ac58`; before it the
         // engine checked the requirement against the wrong prefab.)
         t if asset_registry(t, prelude, registries).is_some() => {
+            // A dependency's component (`Prefab with Zone`) is keyed in its mod's
+            // namespace (`base:zone`) [M1].
             let with = s
                 .with
                 .iter()
-                .filter(|(name, _)| {
-                    input
+                .filter_map(|(name, _)| {
+                    let c = input
                         .components
                         .iter()
-                        .any(|c| c.is_component() && c.name == *name)
-                })
-                .map(|(name, _)| {
-                    Value::str(format!(
-                        "{}:{}",
-                        input.prelude.key_ns(input.mod_id),
-                        snake(name)
-                    ))
+                        .chain(input.foreign)
+                        .find(|c| c.is_component() && c.name == *name)?;
+                    let ns = input
+                        .prelude
+                        .key_ns(c.foreign.as_deref().unwrap_or(input.mod_id));
+                    Some(Value::str(format!("{ns}:{}", snake(name))))
                 })
                 .collect();
             Value::variant("Asset", Value::record([("with", Value::List(with))]))
@@ -940,6 +940,9 @@ pub struct DeclInput<'a> {
     pub brains: bool,
     pub mod_id: &'a str,
     pub components: &'a [ComponentSig],
+    /// The dependencies' `pub` components the mod names: a `Prefab with Zone`
+    /// setting's requirement is keyed in its mod's namespace [M1].
+    pub foreign: &'a [ComponentSig],
     pub prelude: &'a HostPrelude,
     pub systems: &'a [SystemDecl],
     /// The client side's systems: client code's frame system [P6; rung 14].

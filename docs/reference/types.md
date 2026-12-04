@@ -174,8 +174,10 @@ way that says what happens when it is `none`:
 - `if let x = v { … } else { … }` runs the first block with the value;
 - `v ?? fallback` gives the value or the fallback, which may also be `return`,
   `continue`, `break` or `fail …`;
-- `v?.member` and `v?.f()` reach through it, giving `none` when it is missing (and do
-  nothing for a call);
+- `v?.member` and `v?.f()` reach through it, giving `none` when it is missing (a call
+  that gives nothing does nothing); what follows in the chain is read only when it is
+  there (`foes.first?.Health.current` is a `float?`), and a member that is optional
+  itself isn't wrapped again;
 - `match v { none => …, x => … }`.
 
 Using an optional as if it were there is an error that says why it might be missing
@@ -346,7 +348,9 @@ structs, components and blocks offer. All three are declared in [Items](items.md
   an `int?`, a map) is refused, and the error names the field (P0903).
 - An enum case is written `.case` where its type is known, and `Enum.case` where it
   isn't. A case's values are given like a call's arguments: `.too_poor(need: 5)`. Cases
-  without values compare with `==`.
+  without values compare with `==`, also in an enum whose other cases carry values
+  (`reason == .gone`); two values of such an enum, or a case with its values, don't
+  (P0903): take them apart with `match`.
 - A value whose type is a trait is a **thing**: one component of one entity, or one
   block, that offers the trait. Only what the trait promises can be called on it, plus
   `.entity` and `.position`. A thing may be a struct's field and a map's value; a struct
@@ -406,8 +410,13 @@ function's parameter can't name a trait in its `with` (P0210).
 - `thing.Health` is the `Health` component on another entity. The thing's type must say
   it carries one: a handler's parameter filters by it (`on use(by: Player with Health)`
   runs only for players who carry one), and `if let x: Player with Health = thing`
-  narrows. A call on another entity's component calls its `pub fn`s; reading another
-  component's var is not built.
+  narrows. Without a `with`, it might be missing: `thing.Health?` is the component or
+  `none`, and so are `thing.Health?.heal(1.0)` and `if let h = thing.Health { … }`. A call
+  on another entity's component calls its `pub fn`s; reading another component's var is
+  not built.
+- A var keeps a component on a thing as `var hill: Zone? = none` (the mod's component or
+  a dependency's): it is kept as an `Entity?` is, by the entity's lasting id, and is
+  `none` once the entity is gone.
 - A player has no name a script can read yet.
 - `player.teleport(to: spot)` moves the player's body so its feet stand at `spot` and
   gives back where they stand (a body that doesn't fit stands nearby); `yaw: 180deg`

@@ -113,9 +113,15 @@ fn var(v: &VarSig, s: &mut Sides) {
         init,
         was,
         public,
+        held,
     } = v;
     s.what(&(name, ty, audience, init, was, public));
     s.place(name_range);
+    // The component a var keeps (`var hill: Zone?`) [M1].
+    if let Some((c, at)) = held {
+        s.what(c);
+        s.place(at);
+    }
 }
 
 fn setting(x: &SettingSig, s: &mut Sides) {
