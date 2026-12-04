@@ -211,6 +211,8 @@ fn a_body_ends_its_effect_reads_its_stat_and_spawns_a_bug_with_values() {
             bugs = carrying(&mut server, BUG_PUBLIC);
         }
     }
+    let problems = support::problems(&mut server);
+    assert!(problems.is_empty(), "run 1 failed: {problems:#?}");
     assert_eq!(on, 1, "the effect was put on");
     assert_eq!(bugs.len(), 1, "one bug: {bugs:?}");
     let (bug, public) = &bugs[0];
