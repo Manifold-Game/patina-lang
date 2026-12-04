@@ -1868,7 +1868,7 @@ pub component Shop: Stocked {
         for i in items {
             total += i
         }
-        for (_, p) in prices {
+        for _, p in prices {
             priced += p
         }
         if let f = from {
