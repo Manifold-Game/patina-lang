@@ -1682,6 +1682,14 @@ impl Backend {
             .map(|c| c.name.clone())
             .collect();
         glue.client_components.replace(client_names.clone());
+        glue.block_components.replace(
+            input
+                .components
+                .iter()
+                .filter(|c| c.is_block())
+                .map(|c| c.name.clone())
+                .collect(),
+        );
         glue.world_screens.replace(
             input
                 .prelude
@@ -1692,6 +1700,36 @@ impl Backend {
                 .collect(),
         );
         glue.lower_host(&mut m)?;
+        // Whose world `world` is [O8; reach].
+        if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
+            let f = glue.here_set_fn(&mut m);
+            m.functions.push(f);
+        }
+        // `world.spawn(…, with: Bug(…))`: a spawn for each component and set of vars
+        // a call gives [TIER-2 D6; reach].
+        let mut spawns_with: std::collections::BTreeSet<String> = Default::default();
+        for f in &m.functions {
+            each_inst(&f.body, &mut |i| {
+                if let patina_ir::Inst::Call {
+                    callee: patina_ir::Callee::Func(n),
+                    ..
+                } = i
+                    && world::spawn_with_of(n).is_some()
+                {
+                    spawns_with.insert(n.clone());
+                }
+            });
+        }
+        for n in &spawns_with {
+            let Some((ci, mask)) = world::spawn_with_of(n) else {
+                continue;
+            };
+            let fr = frames
+                .get(ci)
+                .ok_or("`with:` names a component with no frame (a compiler bug)")?;
+            let f = glue.spawn_with_fn(&mut m, fr, ci, mask)?;
+            m.functions.push(f);
+        }
         // The screen calls the mod makes [C5, P6; items-screens-1].
         for name in screens::GLUE {
             if m.functions.iter().any(|f| calls(&f.body, name)) {
@@ -1948,6 +1986,12 @@ impl Backend {
             for name in client::POINTER_FNS {
                 if any(&m, name) {
                     let f = glue.pointer_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
+            for name in client::CROSSHAIR_FNS {
+                if any(&m, name) {
+                    let f = glue.crosshair_fn(&mut m, name)?;
                     m.functions.push(f);
                 }
             }
@@ -4888,6 +4932,17 @@ impl Backend {
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();
         let client_names: Vec<&str> = client_fns.iter().map(String::as_str).collect();
         glue.exports(&mut m, declarations.clone(), &names, &client_names)?;
+        // The world a run's entity is in, asked in one place for all that read it
+        // [O8; reach].
+        if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SPACE)) {
+            // No code keeps an entity (only blocks' and client code's runs read the
+            // world): every run's is its cell's or the default one, asked of no one.
+            let f = match m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
+                true => glue.here_space_fn(&mut m)?,
+                false => glue.here_space_default_fn(),
+            };
+            m.functions.push(f);
+        }
         // Small functions of the mod's source inlined where its source calls them
         // (`patina_ir::opt::inline`): functions that do not wait, outside client code.
         let client_components: Vec<&str> = input
@@ -5049,6 +5104,10 @@ fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<
     // The pointer for `pointer` [P6; tier 1].
     if client::POINTER_FNS.iter().any(|f| m.function(f).is_some()) {
         ids.push(glue.pointer_view()?);
+    }
+    // The cursor target for `crosshair` [reach].
+    if client::CROSSHAIR_FNS.iter().any(|f| m.function(f).is_some()) {
+        ids.push(glue.cursor_target_view()?);
     }
     // The device for `me.device`, `me.gamepad` and `on device_changed` [tier 1].
     if client::DEVICE_FNS

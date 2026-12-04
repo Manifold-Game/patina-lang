@@ -303,6 +303,7 @@ impl Glue<'_> {
         let by_components = self.types.case(&which, "components")?;
         let which_at = at[0] + self.types.variant_payload(&which)?;
         let (shape_some, a_shape) = self.types.option_payload(&shape)?;
+        let (space_some, _) = self.types.option_payload(&space)?;
         let sphere = self.types.case(&a_shape, "sphere")?;
         let sphere_at = at[2] + shape_some + self.types.variant_payload(&a_shape)?;
         let (players_at, _) = self.types.field(&filter, "include-players")?;
@@ -347,9 +348,13 @@ impl Glue<'_> {
                 b.store(MemTy::I64, l(args), which_at + 8, l(second));
             },
         );
+        // A region is in the world the code's entity is in [O8; reach].
+        let (space_hi, space_lo) = self.run_space(m, &mut b);
         b.if_(l(has_region), |b| {
-            // space: some(the default space); shape: some(sphere(centre, radius)).
+            // space: some(the run's world); shape: some(sphere(centre, radius)).
             b.store(MemTy::U8, l(args), at[1], i32c(1));
+            b.store(MemTy::I64, l(args), at[1] + space_some, l(space_hi));
+            b.store(MemTy::I64, l(args), at[1] + space_some + 8, l(space_lo));
             b.store(MemTy::U8, l(args), at[2], i32c(1));
             b.store(MemTy::U8, l(args), at[2] + shape_some, i32c(sphere as i32));
             for (k, c) in centre.iter().enumerate() {

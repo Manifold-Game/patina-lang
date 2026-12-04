@@ -234,6 +234,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Diagnostics.enter`, `leave`, `failing`, `print`, `report` | Every run's frame, its failure, `print`, and a fault in client code [D11]. |
 | `Entity.apply_effect_for` | `entity.apply_effect(effect, for: 3s)`, and base's `Effects.apply(e, for:)`: the `ApplyEffectFor` op the glue writes for an effect given a time (reach-1); its own member since bulk-14 (base-lib-1's ask E9). |
 | `Entity.asset_id`, `asset_key` | An asset named or read as a setting: `@base:stone`, `world.set_block(at, to:)`, `block.near`. |
+| `Entity.call_each` | A loop whose body only calls one trait function on each thing it found, with arguments that don't change in the loop (`for t in world.all(Counted) { t.tick(3) }`): one `call-each` for other mods' things, in the order given, an outcome a thing (lists-seams S6, `c43bebeb`; e2e `crossmod::a_loop_of_trait_calls_is_one_call_each`). The owner's batch call, `specs/trait-calls.md` B1 (2026-11-15), is this loop: no form of its own is written [reach, 2026-12-04]. |
 | `Entity.call_on` | A call on a thing found by `world.all(Trait, within:, of:)`, or on a cell [X3]. |
 | `Entity.check_ops` | Every entity op, checked at the call before it is submitted [A2]. |
 | `Entity.emit` | `emit` of a `sync` event [C9]. |
@@ -247,6 +248,8 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.read_drop` | `drop.kind`, `drop.count`, `drop.dropped_by` [H6]. |
 | `Entity.ref_of` | `world.carrier`, `player.realm`. |
 | `Entity.reserve_ids`, `spawn_as` | `world.spawn(prefab, at:)`, which keeps the entity it will be [dec:369-372]. |
+| `Entity.spawn_with` | `world.spawn(prefab, at:, with: Bug(speed: 2.0))`: the spawn, its new thing carrying the mod's component `Bug` from its first tick, each var as given or as declared, written as the run writes the component's parts back (`EntityOp::SpawnWith`) [TIER-2 D6; reach, 2026-12-04]. |
+| `Entity.world_space` | `world`, `realm` and what reads them (`world.space`, `world.players`, `world.carrier`, `world.spawn`, `world.tell`, a query's region): the world the code's entity is in (`space-of`, `manifold:world/world-spaces`), the default world for code with none [O8; reach, 2026-12-04]. |
 | `Entity.resolve` | An entity kept across a `wait`, found again [T6]. |
 | `Entity.start_motion_until_released` | `entity.motion.start(m, until: .released(@action))` [P4]. |
 | `Events.take`, `handled`, `handled_parts` | Every declared handler's events; a block's timer and catch-up cells, each run alone [D06]. |
@@ -299,6 +302,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `local_player` | `me` in client code [P6]. |
 | `camera_view` | `camera` in client code: its `position`, `forward`, `up` and `fov` [P6; reach-1], and its `mode` [tier 1]. |
 | `pointer_view` | `pointer` in client code: its `free`, `over_view`, `origin`, `direction`, `block` and `face`, and `on_ground(at:)`, worked out from the ray. Its buttons, wheel, modifiers and the cursor's pixels aren't read [P6; tier 1]. |
+| `cursor_target` | `crosshair` in client code: its `block` (the block hit, what breaking acts on) and `place` (the cell in front of the face hit, what placing acts on), each `none` with nothing in reach [reach, 2026-12-04]. |
 | `input_device` | `me.device` (its `prompt_device`, a `Device`) and `me.gamepad` (its `family`, a `Gamepad?`) in client code, and a client component's `on device_changed(to:)`, heard in the frame system on a frame the device differs from the one before. A number past the cases reads as the first `Device` and as `Gamepad.other`; `ui_mode` and `bindings_generation` are not read [tier 1]. |
 | `action_catalog`, `action_states` | Client code's `on press(@a)` and `on release(@a)`, once per input tick, and `me.input.held(@a)` and `.value(@a)`: an action's view handle found by its key in the catalog, its bits and value in the tick's states [P1, P6; client-team]. |
 
@@ -321,9 +325,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Data.entry` | left out | Code reads a kind's files with `data.all(Chapter)` (dec:1795-1796); no decision reads one by key. PROVISIONAL, reach-1. |
 | `Entity.motion` | left out | No decision reads which motion runs: `on entity.motion.ended(why:)` says when one ends, and the engine answers a kind's key, which no Patina value is. PROVISIONAL, reach-1. |
 | `Entity.play_effect`, `stop_effect` | left out | No decision plays a particle cue from server code: client code plays local effects (P6, dec:1292-1293), and `host.json`'s assets have no particle kind, so a script couldn't name one checked. PROVISIONAL, reach-1. |
-| `Entity.remove_effect` | waits | Ending an effect early: no form is decided (base-lib-1's spec 3.2: no `remove`); the engine's member since bulk-14 (base-lib-1's ask E9). |
-| `Entity.stat` | waits | An entity's final value of one stat (a `stat` asset), a resource stat's current value; server code only (predicted code reads one in `server { }`). In the engine since bulk-14 (base-lib-3's ask E10), not bound yet: base-vitals' `Health` reads its current value through it (base-lib-4). |
-| `Entity.call_each` | waits | One call of a trait's function onto each of a list of things (the batch call, `specs/trait-calls.md` B1): decided by the owner 2026-11-15, to build when a rung needs it; in the engine since bulk-16 (crossmod-1's ask E4); not bound yet. |
 | `Player.allied` | left out | Which teams are allied is the team kinds' data; no decision asks it of a script. PROVISIONAL, reach-1. |
 | `Player.teams` | left out | Every team of any kind: no decision asks it. `player.teams(Party)` (M6) is `Player.teams_of_kind`, bound (client-team). |
 | `World.send_entity` | left out | A world is sent its players (`player.send_to(world)`); no decision moves another entity between worlds from a script. PROVISIONAL, experience-worlds. |
@@ -350,9 +351,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 
 ### Resources
 
-| Resource | Status | Why |
-|---|---|---|
-| `cursor_target` | waits | The block under the crosshair and the cell in front of its face (published by the engine since `0d694b25df`; `~/Documents/circuit-td/TIER-1.md`'s engine changes ask for it beside the pointer view): not yet reached; no binding has been approved for it. |
+None: every resource client code is given is read.
 
 ## Checking the corpus against the host
 

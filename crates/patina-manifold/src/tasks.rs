@@ -2180,11 +2180,6 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
-    /// A world-space id for "this world": the save's own world, `{0, 0}`.
-    fn default_space() -> [Operand; 2] {
-        [i64c(0), i64c(0)]
-    }
-
     /// `world.tell(text, as:)`: everyone in the world, in a style (`.chat` is none;
     /// the others are the base library's `base:<style>`) [M7; C11].
     pub fn world_tell(
@@ -2233,9 +2228,10 @@ impl Glue<'_> {
                 });
             }
         }
-        let [hi, lo] = Self::default_space();
+        // The world the code's entity is in [O8; reach].
+        let (hi, lo) = self.run_space(m, &mut b);
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
-        let mut args = fill(vec![i32c(space_case as i32), hi, lo], &to_flat);
+        let mut args = fill(vec![i32c(space_case as i32), l(hi), l(lo)], &to_flat);
         args.extend([l(buf), l(n)]);
         args.extend(fill(vec![l(has), l(kp), l(kl)], &style_flat));
         args.extend(fill(vec![], &lifetime_flat));

@@ -88,6 +88,8 @@ under.
 | [P0329](p03.md#p0329-a-value-that-might-be-none-is-used-as-if-it-were-there) | error | A value that might be `none` is used as if it were there | `patina-sema/check.rs` |
 | [P0330](p03.md#p0330-a-count-with-decimals-is-given-to-an-amount) | error | A count with decimals is given to an amount | `patina-sema/check.rs` |
 | [P0331](p03.md#p0331-if-let-names-a-type-the-value-isnt) | error | `if let` names a type the value isn't | `patina-sema/check.rs` |
+| [P0332](p03.md#p0332-with-gives-a-components-first-values) | error | `with:` gives a component's first values | `patina-sema/check.rs` |
+| [P0333](p03.md#p0333-with-names-a-var-the-component-doesnt-have) | error | `with:` names a var the component doesn't have | `patina-sema/check.rs` |
 | [P0401](p04.md#p0401-a-types-name-starts-with-a-small-letter) | error | A type's name starts with a small letter | `patina-sema/items.rs` |
 | [P0402](p04.md#p0402-a-name-is-declared-twice-in-one-component-struct-or-enum) | error | A name is declared twice in one component, struct or enum | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0403](p04.md#p0403-a-component-handles-the-same-event-twice) | error | A component handles the same event twice | `patina-sema/items.rs` |

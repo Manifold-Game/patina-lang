@@ -70,6 +70,20 @@ pub const PATH_COMPONENT: &str = "manifold-nav:path";
 /// id)`, the owner as a `Player?` is everywhere (whether there is one, then the
 /// player's five values).
 pub const SPAWN_OWNED: &str = "patina.host.spawn.owned";
+/// `world.spawn(…, with: Bug(…))`: one per component and set of vars given,
+/// `patina.host.spawn_with.<component>.<mask>` [TIER-2 D6; reach].
+pub const SPAWN_WITH: &str = "patina.host.spawn_with.";
+
+/// The spawn-with function for component `ci` given the vars of `mask`.
+pub fn spawn_with_name(ci: i64, mask: i64) -> String {
+    format!("{SPAWN_WITH}{ci}.{mask}")
+}
+
+/// The component and mask a spawn-with function's name says.
+pub fn spawn_with_of(name: &str) -> Option<(usize, u64)> {
+    let (c, mask) = name.strip_prefix(SPAWN_WITH)?.split_once('.')?;
+    Some((c.parse().ok()?, mask.parse::<i64>().ok()? as u64))
+}
 
 /// What is said of anything asked of an entity that a run has just spawned, other
 /// than a call the compiler could hold until it exists.
@@ -766,8 +780,9 @@ impl Glue<'_> {
 
         let mut b = FnBuilder::new(WORLD_PLAYERS, vec![], vec![ValTy::I32, ValTy::I32]);
         let pp = Self::alloc(&mut b, self.types.size(&pret).max(4), 8);
-        // The run's own world: space 0.
-        let args = vec![i64c(0), i64c(0), l(pp)];
+        // The world the code's entity is in [O8; reach].
+        let (hi, lo) = self.run_space(m, &mut b);
+        let args = vec![l(hi), l(lo), l(pp)];
         self.checked_read(&players_sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: players,
@@ -1758,7 +1773,7 @@ impl Glue<'_> {
     }
 
     /// [`WORLD_CARRIER`]: the entity the world's own components are on, and its
-    /// lasting id. "This world" is the save's own, as it is for a search.
+    /// lasting id. "This world" is the one the code's entity is in [O8; reach].
     pub(crate) fn world_carrier_fn(&self, m: &mut Module) -> Result<Function, String> {
         let spaces = format!("manifold:world/world-spaces@{}", self.resolved.version);
         let (carrier, carrier_sig) = self.import(m, &spaces, "scope-carrier")?;
@@ -1771,7 +1786,9 @@ impl Glue<'_> {
 
         let mut b = FnBuilder::new(WORLD_CARRIER, vec![], vec![ValTy::I64, ValTy::I64]);
         let cr = Self::alloc(&mut b, self.types.size(&carrier_ret).max(16), 8);
-        let mut args = fill(vec![i32c(world_case as i32), i64c(0), i64c(0)], &scope_flat);
+        // The world the code's entity is in [O8; reach].
+        let (hi, lo) = self.run_space(m, &mut b);
+        let mut args = fill(vec![i32c(world_case as i32), l(hi), l(lo)], &scope_flat);
         args.push(l(cr));
         self.checked_read(&carrier_sig, &args, &b)?;
         b.emit(Inst::Call {
@@ -2058,6 +2075,28 @@ impl Glue<'_> {
     /// engine's own owner of an entity, set at its spawn). The plain one names no
     /// owner, and the engine makes the entity the mod's.
     pub(crate) fn spawn_fn(&self, m: &mut Module, owned: bool) -> Result<Function, String> {
+        self.spawn_body(m, owned, None)
+    }
+
+    /// The spawn of `world.spawn(…, with: C(…))` for frame `fr` (component `ci`),
+    /// given the vars of `mask`: the owned spawn's values, then each given var's
+    /// [TIER-2 D6; reach].
+    pub(crate) fn spawn_with_fn(
+        &self,
+        m: &mut Module,
+        fr: &crate::glue::Frame<'_>,
+        ci: usize,
+        mask: u64,
+    ) -> Result<Function, String> {
+        self.spawn_body(m, true, Some((fr, ci, mask)))
+    }
+
+    fn spawn_body(
+        &self,
+        m: &mut Module,
+        owned: bool,
+        with: Option<(&crate::glue::Frame<'_>, usize, u64)>,
+    ) -> Result<Function, String> {
         let entity = self.entity_iface();
         let (reserve, reserve_sig) = self.import(m, &entity, "reserve-ids")?;
         let reserve_ret = self.types.result_of(&entity, "reserve-ids")?;
@@ -2068,7 +2107,18 @@ impl Glue<'_> {
         let (aopt_po, _) = self
             .types
             .option_payload(&aok.ok_or("archetype-id gives nothing")?)?;
-        let spawn_as = self.bundle.schemas.variant("EntityOp", "SpawnAs")?.index;
+        let spawn_as = match with {
+            Some(_) => {
+                self.bundle
+                    .schemas
+                    .variant("EntityOp", "SpawnWith")
+                    .map_err(|_| {
+                        "this engine spawns no thing with its first values (`EntityOp::SpawnWith`): `with:` isn't built against it".to_string()
+                    })?
+                    .index
+            }
+            None => self.bundle.schemas.variant("EntityOp", "SpawnAs")?.index,
+        };
         let mut params = vec![ValTy::I32, ValTy::I32, ValTy::F64, ValTy::F64, ValTy::F64];
         let by_player = match owned {
             true => {
@@ -2078,11 +2128,24 @@ impl Glue<'_> {
             }
             false => None,
         };
-        let mut b = FnBuilder::new(
-            if owned { SPAWN_OWNED } else { SPAWN },
-            params,
-            vec![ValTy::I64, ValTy::I64],
-        );
+        // The given vars' values, each var's flat values in turn.
+        let given: Vec<usize> = match with {
+            Some((fr, _, mask)) => (0..fr.component.vars.len().min(64))
+                .filter(|i| mask & (1u64 << i) != 0)
+                .collect(),
+            None => Vec::new(),
+        };
+        if let Some((fr, _, _)) = with {
+            for &i in &given {
+                params.extend(patina_ir::lower::flat(fr.layout.var(i).ty));
+            }
+        }
+        let name = match with {
+            Some((_, ci, mask)) => spawn_with_name(ci as i64, mask as i64),
+            None if owned => SPAWN_OWNED.to_string(),
+            None => SPAWN.to_string(),
+        };
+        let mut b = FnBuilder::new(&name, params, vec![ValTy::I64, ValTy::I64]);
         let (key, len) = (b.param(0), b.param(1));
         // Which archetype the key names in this world.
         let ar = Self::alloc(&mut b, self.types.size(&archetype_ret).max(16), 8);
@@ -2120,20 +2183,106 @@ impl Glue<'_> {
         self.refuse_unless_ok(&mut b, m, &reserve_ret, rr, "the entity was not spawned")?;
         let ids = b.load(MemTy::I32, l(rr), reserve_po);
         let id = b.load(MemTy::I64, l(ids), 0);
+        // With `with:`, the component's parts as the thing starts: a frame at the
+        // declared values, the given vars over them, each part encoded as a run
+        // writes it back. Its settings are the prefab's data.
+        let mut starts: Vec<(Vec<u8>, Option<(Local, Local)>)> = Vec::new();
+        let extra = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        if let Some((fr, _, _)) = with {
+            let frame = b.call_fn(
+                crate::frames::NEW,
+                vec![i32c(fr.layout.size.max(8) as i32)],
+                &[ValTy::I32],
+            )[0];
+            let text = self.text_form();
+            for (i, var) in fr.component.vars.iter().enumerate() {
+                Glue::store_start(
+                    &mut b,
+                    m,
+                    frame,
+                    fr.layout.var(i).offset,
+                    var.ty,
+                    &var.init,
+                    text.as_ref(),
+                )?;
+            }
+            let mut k = 11;
+            for &i in &given {
+                let slot = fr.layout.var(i);
+                let flats = patina_ir::lower::flat(slot.ty);
+                let vals: Vec<Local> = (k..k + flats.len()).map(|j| b.param(j)).collect();
+                k += flats.len();
+                use patina_ir::frame::{SLOT, Stored, stored};
+                match stored(slot.ty) {
+                    Stored::I64 => b.store(MemTy::I64, l(frame), slot.offset, l(vals[0])),
+                    Stored::F64 => b.store(MemTy::F64, l(frame), slot.offset, l(vals[0])),
+                    Stored::I32 => b.store(MemTy::I32, l(frame), slot.offset, l(vals[0])),
+                    Stored::Bytes => {
+                        for (j, v) in vals.iter().enumerate() {
+                            b.store(MemTy::I32, l(frame), slot.offset + 4 * j as u32, l(*v));
+                        }
+                    }
+                    Stored::Cells(_) => {
+                        for (j, (t, v)) in flats.iter().zip(&vals).enumerate() {
+                            let ty = match t {
+                                ValTy::I32 => MemTy::I32,
+                                ValTy::I64 => MemTy::I64,
+                                _ => MemTy::F64,
+                            };
+                            b.store(ty, l(frame), slot.offset + SLOT * j as u32, l(*v));
+                        }
+                    }
+                }
+            }
+            for part in fr.parts.iter().filter(|p| !p.settings) {
+                let key = part.key(self.key_ns).into_bytes();
+                // Its key and two lengths of five bytes at most.
+                let fixed = key.len() as i32 + 10;
+                b.assign(extra, Expr::Bin(BinOp::Add, ValTy::I32, l(extra), i32c(fixed)));
+                let enc = if part.vars.is_empty() {
+                    None
+                } else {
+                    let enc = b.call_fn(
+                        &crate::glue::encode_name(self.key_ns, part),
+                        vec![l(frame)],
+                        &[ValTy::I32, ValTy::I32],
+                    );
+                    b.assign(
+                        extra,
+                        Expr::Bin(BinOp::Add, ValTy::I32, l(extra), l(enc[1])),
+                    );
+                    Some((enc[0], enc[1]))
+                };
+                starts.push((key, enc));
+            }
+        }
         // `[u32 len] SpawnAs { stable, spawn: SpawnArchetype { space, position, yaw,
         // archetype, variant, owner } }`, as postcard: the space's sixteen bytes
-        // (this world: zeros), three floats, a float of four bytes, a varint, and
+        // (the world the code's entity is in [O8; reach]: each half most
+        // significant byte first, as the engine has a world's id), three floats, a
+        // float of four bytes, a varint, and
         // two absences; or, for the second, an owner: `Some(Owner::Player(id))`,
         // the id's sixteen bytes as the engine has them (its two halves, the high
         // one first, each most significant byte first).
-        let buf = Self::alloc(&mut b, 120, 4);
+        let buf = match with {
+            None => Self::alloc(&mut b, 120, 4),
+            // The starting values' keys and bytes after it, and their count.
+            Some(_) => {
+                let size = b.bin32(BinOp::Add, l(extra), i32c(120 + 5));
+                b.call_fn(
+                    patina_ir::runtime::ALLOC,
+                    vec![l(size), i32c(4)],
+                    &[ValTy::I32],
+                )[0]
+            }
+        };
         let p = b.bin32(BinOp::Add, l(buf), i32c(4));
         for v in [i64c(i64::from(spawn_as)), l(id)] {
             let next = b.call_fn(crate::codec::VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
             b.assign(p, Expr::Op(l(next)));
         }
-        b.store(MemTy::I64, l(p), 0, i64c(0));
-        b.store(MemTy::I64, l(p), 8, i64c(0));
+        let (space_hi, space_lo) = self.run_space(m, &mut b);
+        store_id(&mut b, p, 0, space_hi, space_lo);
         for (k, c) in [b.param(2), b.param(3), b.param(4)].into_iter().enumerate() {
             b.store(MemTy::F64, l(p), 16 + 8 * k as u32, l(c));
         }
@@ -2158,15 +2307,53 @@ impl Glue<'_> {
                 let at = b.bin32(BinOp::Sub, l(p), i32c(1));
                 b.store(MemTy::U8, l(at), 0, i32c(1));
                 b.store(MemTy::U8, l(at), 1, i32c(player as i32));
-                for (half, from) in [(high, 2u32), (low, 10)] {
-                    for k in 0..8u32 {
-                        let down = b.bin64(BinOp::ShrU, l(half), i64c(i64::from(56 - 8 * k)));
-                        let byte = b.un(UnOp::Wrap, ValTy::I64, l(down));
-                        b.store(MemTy::U8, l(at), from + k, l(byte));
-                    }
-                }
+                store_id(b, at, 2, high, low);
                 b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(17)));
             });
+        }
+        // `set: Vec<StartValue { component, bytes }>`: each part's key, then its
+        // bytes, each after its length [TIER-2 D6].
+        if with.is_some() {
+            let count = i64c(starts.len() as i64);
+            let next = b.call_fn(crate::codec::VARINT_WRITE, vec![l(p), count], &[ValTy::I32])[0];
+            b.assign(p, Expr::Op(l(next)));
+            for (key, enc) in &starts {
+                let n = key.len() as i32;
+                let d = m.data(key.clone());
+                let next = b.call_fn(
+                    crate::codec::VARINT_WRITE,
+                    vec![l(p), i64c(i64::from(n))],
+                    &[ValTy::I32],
+                )[0];
+                b.assign(p, Expr::Op(l(next)));
+                b.emit(Inst::Copy {
+                    dst: l(p),
+                    src: Operand::Data(d),
+                    len: i32c(n),
+                });
+                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(n)));
+                match enc {
+                    Some((ptr, len)) => {
+                        let wide = b.un(UnOp::ExtendU, ValTy::I32, l(*len));
+                        let next = b.call_fn(
+                            crate::codec::VARINT_WRITE,
+                            vec![l(p), l(wide)],
+                            &[ValTy::I32],
+                        )[0];
+                        b.assign(p, Expr::Op(l(next)));
+                        b.emit(Inst::Copy {
+                            dst: l(p),
+                            src: l(*ptr),
+                            len: l(*len),
+                        });
+                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(*len)));
+                    }
+                    None => {
+                        b.store(MemTy::U8, l(p), 0, i32c(0));
+                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                    }
+                }
+            }
         }
         let total = b.bin32(BinOp::Sub, l(p), l(buf));
         let body = b.bin32(BinOp::Sub, l(total), i32c(4));
@@ -2175,6 +2362,30 @@ impl Glue<'_> {
         b.ret(vec![i64c(0), l(id)]);
         Ok(b.finish())
     }
+}
+
+/// An id's sixteen bytes at `at + from`: `hi`, then `lo`, each most significant byte
+/// first, as the engine has a world's and a player's id; written by a loop, not
+/// sixteen stores.
+fn store_id(b: &mut FnBuilder, at: Local, from: u32, hi: Local, lo: Local) {
+    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let v = b.set(ValTy::I64, Expr::Op(l(hi)));
+    b.loop_(|b| {
+        // Byte `i` is `v >> (56 - 8 * (i % 8))`; `lo` from the ninth.
+        let k = b.bin32(BinOp::And, l(i), i32c(7));
+        let k8 = b.bin32(BinOp::Shl, l(k), i32c(3));
+        let shift = b.bin32(BinOp::Sub, i32c(56), l(k8));
+        let wide = b.un(UnOp::ExtendU, ValTy::I32, l(shift));
+        let down = b.bin64(BinOp::ShrU, l(v), l(wide));
+        let byte = b.un(UnOp::Wrap, ValTy::I64, l(down));
+        let to = b.bin32(BinOp::Add, l(at), l(i));
+        b.store(MemTy::U8, l(to), from, l(byte));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        let half = b.bin32(BinOp::Eq, l(i), i32c(8));
+        b.if_(l(half), |b| b.assign(v, Expr::Op(l(lo))));
+        let more = b.bin32(BinOp::LtU, l(i), i32c(16));
+        b.emit(Inst::BrIf(l(more), 0));
+    });
 }
 
 /// Where a `player-entry`'s fields are, from its start: the player's peer and

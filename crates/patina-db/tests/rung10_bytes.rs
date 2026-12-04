@@ -143,7 +143,12 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // `component_catch_ups` (catchup-countdown E-C1), an empty list: one byte each.
     // m3-waiting-calls (editor-r16, batch U; 70,096 before): the towers 15 bytes fewer,
     // measured at its merge against bulk-20; a shrink, taken as measured.
-    assert_eq!((coin, towers), (33_557, 70_081));
+    // reach (O8, 2026-12-04; 70,081 before): `world` is the world the towers' entity
+    // is in, asked of the engine's `space-of` once (`patina.host.here.space`) for
+    // the entity each run keeps, and a spawn writes that world's id: 875 bytes more
+    // (the `world-spaces` import, the lookup, and each world read's call); the coin
+    // reads no world. Re-pinned under the owner's delegation.
+    assert_eq!((coin, towers), (33_557, 70_956));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

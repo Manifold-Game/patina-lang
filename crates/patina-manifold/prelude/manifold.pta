@@ -420,6 +420,11 @@ host let Marker.position: Vec3 = "guest:placed.position"
 // `owner:` makes it that player's own, as a thing they built is. Without it the
 // entity is the mod's. Spawning for someone else needs the mod's `mod.toml` to ask
 // for `entity.others`; without that the run fails at the call.
+//
+// `with: Bug(speed: 2.0)` gives it this mod's component `Bug` from its first tick:
+// each var named as given, the others as `Bug` declares them (the prefab's own `Bug`
+// values too), its settings the prefab's data. The thing still can't be asked
+// anything until the next tick [TIER-2 D6; reach].
 host fn World.spawn(prefab: Prefab, at: Vec3, owner: Player? = none) -> Entity needs "entity.others" when owner = "guest:spawn"
 
 // Whether the entity was spawned in this run and is not in the world yet. A call
@@ -449,19 +454,19 @@ host let Experience.carrier: Entity = "guest:experience.carrier"
 host type WorldKind: asset(world_kind)
 
 // A world of the experience, by its id: safe to keep, in any component's var. Its own
-// components are reached as `crypt.Waves`; a world that isn't open has none, and
-// reading one fails the run.
+// components are reached as `crypt.Waves`; a world that isn't open has none: reading
+// one fails the run, and `crypt.Waves?.start()` is nothing then [O8; reach].
 host type WorldSpace: handle
 host let WorldSpace.carrier: Entity = "guest:space.carrier"
 
-// This world, as a `WorldSpace` (the save's own world in this compiler).
+// This world, as a `WorldSpace`: the one the code's entity is in [O8; reach].
 host let World.space: WorldSpace = "guest:world.space"
 
 // The open worlds of a kind, in the order they opened.
 host fn Experience.worlds(kind: WorldKind) -> [WorldSpace] = "World.of_kind"
 
-// The realm the code runs in (the save's own world's in this compiler): a named group
-// of worlds. Its own components are `realm.Questbook`; `realm.report(player, …)` and
+// The realm the code runs in (the realm of the world the code's entity is in [reach]):
+// a named group of worlds. Its own components are `realm.Questbook`; `realm.report(player, …)` and
 // `on realm.<event>` reach them too.
 host type Realm: unit
 host let realm: Realm = "guest:realm"
@@ -1506,3 +1511,38 @@ host fn World.unprotect(area: Area) = "guest:world.unprotect"
 // player, for any reason: heard by the type the cell holds then, with the block as it
 // is. Its edits act as the mod, as a component's `on screen_closed` does.
 host event Block.screen_closed(player: Player, screen: Screen) = "Block.screen_closed"
+
+// ---- The engine calls criterion 2 waited on [reach] ------------------------------------
+// (After the block screen event, so every binding above keeps its place.)
+
+// End every instance of `effect` the entity has, now, whatever time it had left:
+// `foe.remove_effect(@base:effect/slowness)`. An effect it doesn't have is nothing.
+// Checked at the call and sent when the run succeeds, as `apply_effect` is. Server
+// code [reach: bulk-14's E9].
+host fn Entity.remove_effect(effect: Effect) = "Entity.remove_effect"
+
+// A stat, by key (`manifold:stat`): `@base:stat/max_health`.
+host type Stat: asset(stat)
+// The entity's value of a stat now, after its modifiers and effects (a resource
+// stat's current value): `foe.stat(@base:stat/speed)`. `none` when the entity has no
+// such stat, or is gone. A key the game has no stat of fails the run. Server code:
+// predicted code reads one inside `server { }` [reach: bulk-14's E10].
+host fn Entity.stat(of: Stat) -> float? = "Entity.stat"
+
+// What this machine's player aims at with the crosshair this frame
+// (`manifold:cursor_target_view`): client code's, like `pointer`. It is cast from the
+// player's eye along the view, within the world's reach, as breaking and placing
+// are; not through a free cursor (`pointer.block` is the cursor's).
+host type Crosshair: unit
+host let crosshair: Crosshair = "guest:crosshair"
+// The block the crosshair is on, what breaking acts on: `none` with nothing in reach,
+// an entity nearer along the view, or no camera yet.
+host let Crosshair.block: BlockPos? = "guest:crosshair.block"
+// The cell in front of the face the crosshair is on, where placing puts a block:
+// `none` when `block` is.
+host let Crosshair.place: BlockPos? = "guest:crosshair.place"
+
+// The entity an opened world's own components are on, or `none` while the world
+// isn't open (`carrier` fails the run then). `crypt.Waves?.start()` reads it: the
+// call when the world is open, else nothing [reach: O8].
+host let WorldSpace.open_carrier: Entity? = "guest:space.open_carrier"

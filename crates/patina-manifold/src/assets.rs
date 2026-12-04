@@ -18,6 +18,9 @@ pub fn kind_of_folder(folder: &str) -> Option<&'static str> {
         "items" => "item",
         "sound_events" => "sound",
         "effects" => "effect",
+        // A stat a pack declares (`Stat(id: "game:max_health", …)`): what
+        // `entity.stat(@game:max_health)` reads [reach].
+        "stats" => "stat",
         "blocks" => "block",
         "archetypes" => "prefab",
         "team_kinds" => "team_kind",

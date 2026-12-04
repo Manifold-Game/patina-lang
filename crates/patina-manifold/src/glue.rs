@@ -127,6 +127,11 @@ pub struct Glue<'a> {
     pub in_client: std::cell::Cell<bool>,
     /// The mod's client components, by name.
     pub client_components: std::cell::RefCell<Vec<String>>,
+    /// The mod's block components, by name: a block's run is in its cell's world,
+    /// so its `world` needs no entity's [O8; reach].
+    pub block_components: std::cell::RefCell<Vec<String>>,
+    /// Whether the function being lowered is a block component's [O8; reach].
+    pub in_block: std::cell::Cell<bool>,
     /// The screens the mod knows that are about the world: a close of one is heard
     /// on the world's carrier [C5; items-screens-1].
     pub world_screens: std::cell::RefCell<Vec<String>>,
@@ -136,6 +141,11 @@ pub struct Glue<'a> {
     /// The address of a block's run's cell record ([`crate::blocks`]), when the
     /// mod has a block's code that needs it.
     pub cell: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The entity whose world and realm `world` and `realm` were last used of in the
+    /// run (its handle; 0 before one is) [O8; reach]: [`crate::blocks`]'s
+    /// `run_space` asks the engine which world it is in.
+    /// Its two halves, low then high: a global holds an `i32`.
+    pub here: std::cell::RefCell<Option<(patina_ir::GlobalId, patina_ir::GlobalId)>>,
     /// The record of the stack an item's run is about [items-1].
     pub item_rec: std::cell::RefCell<Option<patina_ir::GlobalId>>,
     /// The mod's block types, by name: what one emits is raised on its cell [E8].
@@ -405,9 +415,12 @@ impl<'a> Glue<'a> {
             device_seen: Default::default(),
             in_client: Default::default(),
             client_components: Default::default(),
+            block_components: Default::default(),
+            in_block: Default::default(),
             world_screens: Default::default(),
             creature_fns: Default::default(),
             cell: Default::default(),
+            here: Default::default(),
             item_rec: Default::default(),
             blocks: BTreeSet::new(),
             settings_read: BTreeSet::new(),
@@ -816,17 +829,23 @@ impl<'a> Glue<'a> {
         let mut used = Used::default();
         let mut functions = std::mem::take(&mut m.functions);
         let client = self.client_components.borrow().clone();
+        let blocks = self.block_components.borrow().clone();
         for f in &mut functions {
             // Client code is a client component's own: its handlers and functions.
-            self.in_client.set(client.iter().any(|c| {
-                f.name
-                    .strip_prefix(c.as_str())
-                    .is_some_and(|rest| rest.starts_with('.'))
-            }));
+            let of = |names: &[String]| {
+                names.iter().any(|c| {
+                    f.name
+                        .strip_prefix(c.as_str())
+                        .is_some_and(|rest| rest.starts_with('.'))
+                })
+            };
+            self.in_client.set(of(&client));
+            self.in_block.set(of(&blocks));
             let body = std::mem::take(&mut f.body);
             f.body = self.rewrite(body, m, &mut needed, &mut used, &f.locals)?;
         }
         self.in_client.set(false);
+        self.in_block.set(false);
         m.functions = functions;
         let add = |m: &mut Module, f: Function| {
             if m.function(&f.name).is_none() {
@@ -881,6 +900,10 @@ impl<'a> Glue<'a> {
                 Lowering::Input { value, func } => {
                     used.fail = true;
                     self.input_fn(m, *value, func)?
+                }
+                Lowering::Stat { id, read } => {
+                    used.fail = true;
+                    self.stat_fn(m, id, read)?
                 }
                 Lowering::Despawn { op, target_entity } => {
                     used.submit = true;
@@ -1441,14 +1464,34 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::glue_ext::DESPAWN, args, results));
                         }
+                        // The entity, then the stat's key [reach: bulk-14's E10].
+                        Lowering::Stat { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::glue_ext::STAT, args, results));
+                        }
                         Lowering::Gameplay(g) => {
                             needed.insert(binding);
                             let name = match g.what {
                                 crate::bindings::Gameplay::Damage => crate::glue_ext::DAMAGE,
                                 crate::bindings::Gameplay::Heal => crate::glue_ext::HEAL,
                                 crate::bindings::Gameplay::Effect => crate::glue_ext::APPLY_EFFECT,
+                                crate::bindings::Gameplay::RemoveEffect => {
+                                    crate::glue_ext::REMOVE_EFFECT
+                                }
                             };
                             out.push(call(name, args, results));
+                        }
+                        // `world` and `realm` are handed the run's entity: whose
+                        // world they are, kept for `run_space` [O8; reach]. Client
+                        // code's world is this machine's.
+                        // (Of the unit bindings, only these are handed anything.)
+                        Lowering::Unit
+                            if !self.in_client.get()
+                                && !self.in_block.get()
+                                && !args.is_empty() =>
+                        {
+                            self.here_global(m);
+                            out.push(call(crate::blocks::HERE_SET, vec![args[0].clone()], vec![]));
                         }
                         Lowering::Unit => {}
                         // In client code: this machine's carriers [D3].
@@ -1538,6 +1581,25 @@ impl<'a> Glue<'a> {
                         // A spawn with no owner written (the last six values are
                         // an owner that is not there) is the plain spawn, and a
                         // mod that never names an owner has no code for one.
+                        // With `with:`, after the owner: the component, the mask
+                        // of the vars given, and their values [TIER-2 D6; reach].
+                        Lowering::Spawn
+                            if matches!(
+                                (args.get(11), args.get(12)),
+                                (Some(Operand::I64(_)), Some(Operand::I64(_)))
+                            ) =>
+                        {
+                            needed.insert(binding);
+                            let (Some(Operand::I64(ci)), Some(Operand::I64(mask))) =
+                                (args.get(11), args.get(12))
+                            else {
+                                unreachable!("matched above")
+                            };
+                            let name = crate::world::spawn_with_name(*ci, *mask);
+                            let mut with = args[..11].to_vec();
+                            with.extend_from_slice(&args[13..]);
+                            out.push(call(&name, with, results));
+                        }
                         Lowering::Spawn => {
                             needed.insert(binding);
                             let owner =
@@ -1734,7 +1796,14 @@ impl<'a> Glue<'a> {
                             use crate::bindings::ClientMember as C;
                             needed.insert(binding);
                             match member {
-                                C::Draw | C::Camera | C::Requests | C::Pointer => {}
+                                C::Draw | C::Camera | C::Requests | C::Pointer | C::Crosshair => {}
+                                // Each of the crosshair's members reads the frame's
+                                // cursor target [reach].
+                                C::CrosshairBlock | C::CrosshairPlace => {
+                                    let name = crate::client::crosshair_fn_name(*member)
+                                        .expect("a crosshair member");
+                                    out.push(call(name, vec![], results));
+                                }
                                 // The request, `Component.name`, then its values and
                                 // the entity's handle and id.
                                 C::Request => {

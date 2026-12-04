@@ -141,6 +141,9 @@ pub struct Names {
     /// arguments, its site and the run's entity, for the problem's line and subject
     /// ([`reports_refusal`]) [tier 1].
     pub sited: Vec<patina_host::BindingId>,
+    /// `world` and `realm`: each use is handed the run's entity, so the backend
+    /// knows whose world and realm they are, the code's entity's [O8; reach].
+    pub here: Vec<patina_host::BindingId>,
     /// A handle's `drag` and the place of its `sets:` among its arguments: the
     /// setting it ties is passed as its index, not its value [E5; rung 18].
     pub drag: Option<(patina_host::BindingId, usize)>,
@@ -361,6 +364,11 @@ impl Names {
             sited: prelude
                 .all_members()
                 .filter(|m| m.target.as_deref().is_some_and(reports_refusal))
+                .map(|m| m.id)
+                .collect(),
+            here: prelude
+                .all_members()
+                .filter(|m| matches!(m.target.as_deref(), Some(HERE_WORLD | HERE_REALM)))
                 .map(|m| m.id)
                 .collect(),
             drag: prelude
@@ -1119,6 +1127,10 @@ struct Res {
 
 const CTX: Local = Local(0);
 const SELF_HANDLE: Local = Local(1);
+/// The prelude's `world` and `realm`: the world and realm the code's entity is in
+/// ([`Names::here`]) [O8; reach].
+pub const HERE_WORLD: &str = "guest:world";
+pub const HERE_REALM: &str = "guest:realm";
 /// Whether a client call's refusal by the engine is reported with its line, so it
 /// is handed its site and the run's entity ([`Names::sited`]): switching an input
 /// context and moving the camera [tier 1].
@@ -6333,6 +6345,10 @@ impl Lw<'_> {
                 continue;
             }
             flat_args.extend(self.expr(a));
+        }
+        // `world` and `realm` are the code's entity's [O8; reach].
+        if self.names.here.contains(binding) {
+            flat_args.push(Operand::Local(SELF_HANDLE));
         }
         // A client call the engine may refuse says so with its line [tier 1].
         if self.names.sited.contains(binding) {

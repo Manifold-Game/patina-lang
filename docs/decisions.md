@@ -885,6 +885,55 @@ call below decided within the rules, owner to confirm, with its alternative]:
   in any language, gets it [owner, 2026-12-04]. The alternative: the compiler adding a
   hidden world component to keep them and protect again when a world opens.
 
+- **The calls criterion 2 waited on** (reach): each is the engine's call as it stands,
+  named as a script reads it. `entity.remove_effect(effect)` ends every instance of the
+  effect, as the engine's op does; it takes no level and no count. `entity.stat(of:)`
+  is one entity's final value of one stat, a `float?`: `none` when the entity has no
+  such stat or is gone (the engine's NaN), and a key the game has no stat of fails the
+  run, as an unknown effect does. It is server code's: the player's machine reads no
+  stat, so predicted code reads one inside `server { }`. A list's stats in one call
+  (the engine takes many entities and stats) is not written: a loop of `stat` reads
+  what a script needs. Client code's `crosshair.block` and `crosshair.place` are the
+  engine's cursor target: the block breaking acts on and the cell placing fills, named
+  after what the player aims with, not the mouse (`pointer` is the free cursor's). With
+  nothing in reach, or before the engine has one, each is `none`, and the run goes on;
+  server code is refused them (P0859). The engine's `call_each` is the loop
+  `for t in found { t.tick(3) }` that lists-seams S6 built: the owner's batch call
+  (`specs/trait-calls.md` B1) is that loop, and no form of its own is written [decided
+  under the owner's delegation, 2026-12-04].
+
+- **`world` is the code's own world** (O8, reach): `world` and `realm` are the world
+  and realm of the entity the code runs on, as the engine's `space-of` says, and what
+  reads them follows (`world.space`, `world.players`, `world.carrier`, a query's
+  region, `world.spawn`, `world.tell`). A world that isn't open has no components:
+  `crypt.Waves?.start()`, as a statement, calls when it is open and is nothing when it
+  isn't, as `thing?.Comp?.f()` is for an entity; read as a value it is the same limit
+  as an entity's (P0908). `world.Waves?.f()` is refused (P0327), since the code's own
+  world is always open. `crypt.open_carrier` (an `Entity?`) is bound for it. Client
+  code's `world` stays the default world: the player's machine has no `space-of`
+  answer; so does predicted code's outside `server { }`, on both machines, so the two
+  agree. It costs a mod whose code keeps an entity about 600 bytes once (the
+  `world-spaces` import and one lookup, `patina.host.here.space`) and a call per world
+  read; block code is in its cell's world and keeps none, and a mod with only blocks'
+  and client code asks no one. The byte gates it crossed are re-set at measured plus a
+  tenth [decided under the owner's delegation, 2026-12-04].
+
+- **A spawn's first values** (TIER-2 D6): `world.spawn(kind, at: place, with:
+  Bug(speed: 2.0))`. What follows `with:` is the component's name and its vars by
+  name, as a struct's literal is written; `Bug()` gives the thing `Bug` at its declared
+  values. The thing carries `Bug` from its first tick: each var named as given, every
+  other var of `Bug` as `Bug` declares it, over any value the prefab's data gave `Bug`'s
+  vars, since a component's parts go to the engine whole. Its settings are not named:
+  they are the prefab's data. It is the mod's own server component only (the engine
+  sets a mod's own components only). The rule of D6 stays: the thing exists from the
+  next tick, and can't be asked anything in the run that spawned it. One component a
+  spawn; several (a list of components of different types, or a block of assignments
+  after the call) is a form the language has no type or statement for, and would be the
+  owner's call. The engine gained `EntityOp::SpawnWith` (index 21): spawn-as with a list
+  of starting values, each a component key and its whole bytes, laid over the
+  template as its instance patch, and checked as the mod's own novel components
+  [decided under the owner's delegation, 2026-12-04].
+
 - **Area shapes and edits** (TIER-2 A6): `Area` gains `sphere(centre, radius:)` and
   `column(base, radius:, height:)` as cases, so a kept area is still one value and
   saves by case; the shapes are integer cells (`dx² + dy² + dz² <= r²`), not

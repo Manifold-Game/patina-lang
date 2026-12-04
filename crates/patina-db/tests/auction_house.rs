@@ -129,8 +129,10 @@ const GATES: &[(&str, i64, i64)] = &[
     // document, or a script's number it shows), and the decoder takes it: 3,274 / 513
     // (3,026 before), 248 bytes. Re-gated at measured + 10%.
     ("a request handler", 3_601, 513),
-    // 254
-    ("`now()` and moment arithmetic (against an int)", 279, 0),
+    // 254. reach (O8, 2026-12-04): 239 before; the clock asks the world the code's
+    // entity is in (`patina.host.here.space`), 288. Re-gated at measured + 10% under
+    // the owner's delegation.
+    ("`now()` and moment arithmetic (against an int)", 317, 0),
     // 11 / 51: from perf-opt-1 `carried`, small, is inlined where the probe calls
     // it, and stays for its other callers (it is `pub`): the second `fail` is in
     // both, twice its bytes (11 / 24 before).
