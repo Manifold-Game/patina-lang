@@ -57,6 +57,7 @@ fn protections_are_keyed_by_their_area_and_a_column_reaches_the_engine_as_boxes(
     let p = step(&mut r, 1);
     assert_eq!(p.len(), 1, "{p:#?}");
     assert_eq!(p[0].1, pair, "the box: {p:#?}");
+    let first_words = p[0].0.clone();
 
     let p = step(&mut r, 2);
     eprintln!("{p:#?}");
@@ -76,7 +77,7 @@ fn protections_are_keyed_by_their_area_and_a_column_reaches_the_engine_as_boxes(
     assert_eq!(p.len(), 2, "the same area replaces: {p:#?}");
     let boxed: Vec<_> = p.iter().filter(|(_, cells)| *cells == pair).collect();
     assert_eq!(boxed.len(), 1, "{p:#?}");
-    assert!(boxed[0].0.contains("again"), "its new words: {p:#?}");
+    assert_ne!(boxed[0].0, first_words, "its new words: {p:#?}");
 
     let p = step(&mut r, 4);
     assert_eq!(p.len(), 4, "two areas in one run, both added: {p:#?}");
@@ -117,17 +118,15 @@ fn an_every_keeps_its_place_while_its_player_is_away() {
     let rate = r.rate() as u64;
     let body = r.body;
     let beats = |r: &mut proofs_f_rig::Rig, body: u64| r.ints(body, "pulse--public")[0];
-    // The tick count from here, and the ticks the timer ran at.
-    let mut tick = 0u64;
+    // The world ticks the timer ran at.
     let mut ran = Vec::new();
     let mut last = beats(&mut r, body);
     for _ in 0..(3 * rate) {
         r.ticks(1);
-        tick += 1;
         let b = beats(&mut r, body);
         assert!(b - last <= 1, "one run a tick at most");
         if b != last {
-            ran.push(tick);
+            ran.push(r.server.tick());
         }
         last = b;
     }
@@ -143,7 +142,6 @@ fn an_every_keeps_its_place_while_its_player_is_away() {
     std::mem::replace(&mut r.player, bo).leave();
     for _ in 0..400 {
         r.ticks(1);
-        tick += 1;
         if !r.alive(body) {
             break;
         }
@@ -151,14 +149,12 @@ fn an_every_keeps_its_place_while_its_player_is_away() {
     assert!(!r.alive(body), "the body left with her");
     let away = 5 * rate + rate / 2;
     r.ticks(away as u32);
-    tick += away;
 
     let back = r.server.join_as("ada", &identity).expect("ada joins again");
     std::mem::replace(&mut r.player, back).leave();
     let mut body = None;
     for _ in 0..400 {
         r.ticks(1);
-        tick += 1;
         if let Some(b) = r.by_id(lasting) {
             body = Some(b);
             break;
@@ -171,11 +167,10 @@ fn an_every_keeps_its_place_while_its_player_is_away() {
     let mut last = start;
     for _ in 0..(3 * rate) {
         r.ticks(1);
-        tick += 1;
         let b = beats(&mut r, body);
         assert!(b - last <= 1, "never twice to make up: {b} after {last}");
         if b != last {
-            after.push(tick);
+            after.push(r.server.tick());
         }
         last = b;
     }

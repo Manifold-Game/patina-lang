@@ -36,7 +36,7 @@ fn a_gone_reference_fails_the_run_at_its_line() {
     r.no_problems();
 
     // Kept, then gone while the call waits.
-    let k2 = r.spawn("keeper", -3.0);
+    let k2 = r.spawn("keeper", -1.0);
     r.ticks(4);
     let before: Vec<u64> = r
         .carrying("patina-proofs-f:dummy--public")
