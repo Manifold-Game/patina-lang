@@ -69,9 +69,21 @@ A quantity becomes plain by dividing by its unit: `round(t / 1s)` is the whole s
 in `t`.
 
 `sin(a)` is the sine of an angle, a plain `float`: `sin(30deg)` is `0.5`. It takes an
-angle, not a plain number (`sin(x * 1rad)` reads a number as radians). It is the
-engine's deterministic sine, the same bits on every machine, so predicted code may use
-it ([Predicted handlers](events.md#predicted-handlers)). `sin` is the language's only maths function yet.
+angle, not a plain number (`sin(x * 1rad)` reads a number as radians). The maths
+functions are these:
+
+| Function | Takes | Gives |
+|---|---|---|
+| `sin(a)`, `cos(a)`, `tan(a)` | an angle | a `float` |
+| `asin(x)`, `acos(x)`, `atan(x)` | a `float` | an angle |
+| `atan2(y, x)` | two `float`s | the angle of the point (x, y) from the x axis, -180° to 180° |
+| `exp(x)`, `ln(x)`, `sqrt(x)` | a `float` | a `float` |
+| `pow(x, y)` | two `float`s | `x` to the `y` |
+
+A whole number is taken as a float (`sqrt(n)`); a quantity is made plain first, by
+dividing by its unit (`sqrt(d / 1m)`). Each is the engine's deterministic version, the
+same bits on every machine, so predicted code may use them ([Predicted
+handlers](events.md#predicted-handlers)).
 
 ```patina
 component Runner {

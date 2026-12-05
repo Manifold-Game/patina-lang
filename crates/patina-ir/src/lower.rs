@@ -5339,20 +5339,32 @@ impl Lw<'_> {
         }
     }
 
-    /// `sin(angle)`: a call of the maths runtime's function, the engine's
-    /// deterministic version [P7].
+    /// `sin(angle)`, `pow(x, y)`, …: a call of the maths runtime's function, the
+    /// engine's deterministic version [P7]. An angle is its radians and every
+    /// argument a float, so each is one `f64`.
     fn expr_maths(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::Maths(f, x) = &e.kind else {
+        use patina_sema::thir::Maths as M;
+        let TK::Maths(f, xs) = &e.kind else {
             unreachable!("`expr_maths` lowers its own kind")
         };
-        let v = self.expr(x);
+        let args = xs.iter().map(|x| self.expr(x)[0].clone()).collect();
         let name = match f {
-            patina_sema::thir::Maths::Sin => crate::maths::SIN,
+            M::Sin => crate::maths::SIN,
+            M::Cos => crate::maths::COS,
+            M::Tan => crate::maths::TAN,
+            M::Asin => crate::maths::ASIN,
+            M::Acos => crate::maths::ACOS,
+            M::Atan => crate::maths::ATAN,
+            M::Atan2 => crate::maths::ATAN2,
+            M::Exp => crate::maths::EXP,
+            M::Ln => crate::maths::LN,
+            M::Pow => crate::maths::POW,
+            M::Sqrt => crate::maths::SQRT,
         };
         let out = self.temp(ValTy::F64);
         self.emit(Inst::Call {
             callee: Callee::Func(name.into()),
-            args: vec![v[0].clone()],
+            args,
             results: vec![out],
         });
         vec![Operand::Local(out)]

@@ -42,8 +42,8 @@ under.
 | [P0213](p02.md#p0213-another-components-state-is-changed-directly) | error | Another component's state is changed directly | `patina-sema/check.rs` |
 | [P0214](p02.md#p0214-the-function-is-private-to-its-component) | error | The function is private to its component | `patina-sema/check.rs` |
 | [P0215](p02.md#p0215-a-dependencys-function-cant-be-called-from-another-mod) | error | A dependency's function can't be called from another mod | `patina-sema/check.rs` |
-| [P0216](p02.md#p0216-round-floor-or-ceil-is-given-more-or-fewer-than-one-number) | error | `round`, `floor` or `ceil` is given more or fewer than one number | `patina-sema/check.rs` |
-| [P0217](p02.md#p0217-round-floor-or-ceil-is-given-a-quantity) | error | `round`, `floor` or `ceil` is given a quantity | `patina-sema/check.rs` |
+| [P0216](p02.md#p0216-a-rounding-or-maths-function-is-given-the-wrong-number-of-values) | error | a rounding or maths function is given the wrong number of values | `patina-sema/check.rs` |
+| [P0217](p02.md#p0217-a-rounding-or-maths-function-is-given-a-quantity) | error | a rounding or maths function is given a quantity | `patina-sema/check.rs` |
 | [P0218](p02.md#p0218-min-or-max-is-given-fewer-than-two-numbers) | error | `min` or `max` is given fewer than two numbers | `patina-sema/check.rs` |
 | [P0219](p02.md#p0219-a-component-is-named-as-a-teams-kind-the-data-doesnt-declare) | error | A component is named as a team's kind the data doesn't declare | `patina-sema/items.rs` |
 | [P0220](p02.md#p0220-add-is-given-something-it-cant-add) | error | `add` is given something it can't add | `patina-sema/check.rs` |

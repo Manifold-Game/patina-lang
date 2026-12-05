@@ -2080,7 +2080,6 @@ impl Pass<'_> {
             | ExprKind::TraitName(x)
             | ExprKind::TraitNames(x)
             | ExprKind::ToInt(_, x)
-            | ExprKind::Maths(_, x)
             | ExprKind::ToFloat(x)
             | ExprKind::VecOp(_, x)
             | ExprKind::BlockOf { value: x, .. }
@@ -2095,6 +2094,13 @@ impl Pass<'_> {
             | ExprKind::RandomIn(x) => {
                 let v = self.value(x);
                 self.read(&v, Some(e));
+                Val::Plain
+            }
+            ExprKind::Maths(_, xs) => {
+                for x in xs {
+                    let v = self.value(x);
+                    self.read(&v, Some(e));
+                }
                 Val::Plain
             }
             ExprKind::VecWith(_, a, b) => {

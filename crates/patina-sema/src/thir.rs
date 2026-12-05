@@ -351,9 +351,9 @@ pub enum ExprKind {
     OldField(String),
     /// `round(x)`, `floor(x)`, `ceil(x)`: a float made a whole number [B8].
     ToInt(RoundMode, Box<Expr>),
-    /// `sin(angle)`: one of the maths functions, the engine's deterministic version
-    /// on every host [P7].
-    Maths(Maths, Box<Expr>),
+    /// `sin(angle)`, `atan2(y, x)`, …: one of the maths functions, the engine's
+    /// deterministic version on every host [P7], of its one or two arguments.
+    Maths(Maths, Vec<Expr>),
     /// An int as the float of the same value: `/` divides exactly, and a quantity
     /// is scaled by a plain number, whole or not (`total / among`, `t * n`) [B8].
     ToFloat(Box<Expr>),
@@ -1323,6 +1323,26 @@ pub enum VecWith {
 pub enum Maths {
     /// `sin(angle)`: the sine of an angle, a plain number.
     Sin,
+    /// `cos(angle)`: its cosine.
+    Cos,
+    /// `tan(angle)`: its tangent.
+    Tan,
+    /// `asin(x)`: the angle whose sine is `x`.
+    Asin,
+    /// `acos(x)`: the angle whose cosine is `x`.
+    Acos,
+    /// `atan(x)`: the angle whose tangent is `x`.
+    Atan,
+    /// `atan2(y, x)`: the angle of the point (x, y) from the x axis.
+    Atan2,
+    /// `exp(x)`: e to the `x`.
+    Exp,
+    /// `ln(x)`: the natural logarithm.
+    Ln,
+    /// `pow(x, y)`: `x` to the `y`.
+    Pow,
+    /// `sqrt(x)`: the square root.
+    Sqrt,
 }
 
 /// How `round`, `floor` and `ceil` make a whole number [B8].
@@ -1903,7 +1923,6 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::TraitNames(a)
         | ExprKind::Try(a)
         | ExprKind::ToInt(_, a)
-        | ExprKind::Maths(_, a)
         | ExprKind::ToFloat(a)
         | ExprKind::ThingEntity(a)
         | ExprKind::ThingOn(a, _)
@@ -1911,6 +1930,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::Count(a)
         | ExprKind::Some(a)
         | ExprKind::MapKey { key: a, .. } => ex(a),
+        ExprKind::Maths(_, xs) => xs.iter().for_each(&mut *ex),
         ExprKind::ListFn { list, arg, .. } => {
             ex(list);
             if let Some(a) = arg {
@@ -2534,11 +2554,10 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
             map_expr(low, f);
             map_expr(high, f);
         }
-        ExprKind::Try(x)
-        | ExprKind::ToInt(_, x)
-        | ExprKind::Maths(_, x)
-        | ExprKind::ToFloat(x)
-        | ExprKind::Some(x) => map_expr(x, f),
+        ExprKind::Try(x) | ExprKind::ToInt(_, x) | ExprKind::ToFloat(x) | ExprKind::Some(x) => {
+            map_expr(x, f)
+        }
+        ExprKind::Maths(_, xs) => xs.iter_mut().for_each(|x| map_expr(x, f)),
         ExprKind::OptOr { value, default } => {
             map_expr(value, f);
             map_expr(default, f);

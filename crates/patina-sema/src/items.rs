@@ -3394,6 +3394,16 @@ pub const FREE_NAMES: &[&str] = &[
     "floor",
     "ceil",
     "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "atan2",
+    "exp",
+    "ln",
+    "pow",
+    "sqrt",
 ];
 
 /// The functions and constants written at the top of file `file`, as one holder

@@ -12458,8 +12458,9 @@ impl Cx<'_> {
         if matches!(t.text.as_str(), "max" | "min") {
             return Some(self.min_max(t, args, range));
         }
-        // `sin(angle)`: the engine's deterministic maths on every host [P7].
-        if t.text == "sin" {
+        // `sin(angle)`, `sqrt(x)`, …: the engine's deterministic maths on every host
+        // [P7].
+        if MATHS_NAMES.contains(&t.text.as_str()) {
             return Some(self.maths_call(t, args, range));
         }
         // `random(in: 2..4)`: a whole number in a range, drawn from the world's seed
@@ -14376,28 +14377,88 @@ impl Cx<'_> {
         }
     }
 
-    /// `sin(angle)`: the sine of an angle, a plain number [P7]. A plain number is no
-    /// angle: it is offered its unit, as anywhere an angle is wanted (a bare `0` is
-    /// one).
+    /// A maths function [P7]: `sin`, `cos` and `tan` of an angle, a plain number;
+    /// `asin`, `acos` and `atan` of a plain number, an angle; `atan2(y, x)` of two plain
+    /// numbers, the angle of the point (x, y); `exp`, `ln`, `pow` and `sqrt` of plain
+    /// numbers, a plain number. A plain number is no angle: it is offered its unit,
+    /// as anywhere an angle is wanted (a bare `0` is one). A quantity is no plain
+    /// number: it is made plain by dividing by its unit, as `round`'s is.
     fn maths_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
-        let [arg] = args else {
+        use crate::thir::Maths as M;
+        let (f, angle_in, arity, ty) = match t.text.as_str() {
+            "sin" => (M::Sin, true, 1, Ty::Float),
+            "cos" => (M::Cos, true, 1, Ty::Float),
+            "tan" => (M::Tan, true, 1, Ty::Float),
+            "asin" => (M::Asin, false, 1, Ty::Angle),
+            "acos" => (M::Acos, false, 1, Ty::Angle),
+            "atan" => (M::Atan, false, 1, Ty::Angle),
+            "atan2" => (M::Atan2, false, 2, Ty::Angle),
+            "exp" => (M::Exp, false, 1, Ty::Float),
+            "ln" => (M::Ln, false, 1, Ty::Float),
+            "pow" => (M::Pow, false, 2, Ty::Float),
+            _ => (M::Sqrt, false, 1, Ty::Float),
+        };
+        if args.len() != arity {
+            let what = match (angle_in, arity) {
+                (true, _) => "one angle",
+                (false, 1) => "one number",
+                _ => "two numbers",
+            };
             self.report(diag(|| {
-                Diagnostic::error("P0216", range, format!("`{}` takes one angle", t.text))
+                Diagnostic::error("P0216", range, format!("`{}` takes {what}", t.text))
             }));
             return error_expr(range);
-        };
-        let Some(v) = arg.value() else {
-            return error_expr(range);
-        };
-        let x = self.expr(v, Some(Ty::Angle));
-        let x = self.coerce(x, Ty::Angle);
-        if !x.ty.fits(Ty::Angle) {
-            self.expect(&x, Ty::Angle, &format!("`{}`'s value", t.text));
-            return error_expr(range);
+        }
+        let mut xs = Vec::new();
+        for arg in args {
+            let Some(v) = arg.value() else {
+                return error_expr(range);
+            };
+            let x = if angle_in {
+                let x = self.expr(v, Some(Ty::Angle));
+                let x = self.coerce(x, Ty::Angle);
+                if !x.ty.fits(Ty::Angle) {
+                    self.expect(&x, Ty::Angle, &format!("`{}`'s value", t.text));
+                    return error_expr(range);
+                }
+                x
+            } else {
+                let x = self.expr(v, Some(Ty::Float));
+                if x.ty.is_quantity() {
+                    let unit = unit_of(x.ty);
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0217",
+                            x.range,
+                            format!(
+                                "`{}` takes a plain number, but this is {}",
+                                t.text,
+                                x.ty.a()
+                            ),
+                        )
+                        .help(format!(
+                            "make it plain first by dividing by its unit: `{}(x / 1{unit})`",
+                            t.text
+                        ))
+                    }));
+                    return error_expr(range);
+                }
+                let x = self.coerce(x, Ty::Float);
+                if x.ty == Ty::Int {
+                    *to_float(Box::new(x))
+                } else {
+                    if !x.ty.fits(Ty::Float) {
+                        self.expect(&x, Ty::Float, &format!("`{}`'s value", t.text));
+                        return error_expr(range);
+                    }
+                    x
+                }
+            };
+            xs.push(x);
         }
         Expr {
-            kind: ExprKind::Maths(crate::thir::Maths::Sin, Box::new(x)),
-            ty: Ty::Float,
+            kind: ExprKind::Maths(f, xs),
+            ty,
             range,
         }
     }
@@ -16513,6 +16574,11 @@ fn brush_edit_fix(target: &str, args: &[ast::Arg<'_>]) -> (&'static str, Vec<cra
     }
     ("edit.clear", edits)
 }
+
+/// The maths functions [P7], called by their bare names.
+pub const MATHS_NAMES: [&str; 11] = [
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "ln", "pow", "sqrt",
+];
 
 fn unit_of(want: Ty) -> &'static str {
     match want {

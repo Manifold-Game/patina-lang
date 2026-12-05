@@ -792,7 +792,7 @@ each call below decided within the rules, owner to confirm, with its alternative
   none, pitch: angle? = none`**, the alternative named here: one left out keeps the
   camera's own, which the compiled client code works out from the frame's forward with
   an `atan2` of its own (to the last bits of an `f64`; client code only, nothing in the
-  tick). The language still has no `atan2`: this is the glue's. Chosen over a
+  tick). This one is the glue's, not the language's `atan2` (P7), which came later. Chosen over a
   `look_at:` form, which the decided syntax doesn't name and which can be written with
   angles; looking straight up or down the yaw kept is 0. Circuit's gap ("`move_to` needs
   both") [decided under the owner's delegation, 2026-12-04]. Angles pass through
@@ -2527,7 +2527,12 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   on native and browser): `sin(angle)` is libm's `sin`, as `manifold-det` routes it,
   ported into the module, so no host's own `sin` is asked. Above about 1.6 million
   radians the port skips libm's large-argument reduction: the answer is the same on every
-  host but not libm's bits, and stays so [the owner's decision, 2026-12-04]; every collection and query has a fixed order. The studio
+  host but not libm's bits, and stays so [the owner's decision, 2026-12-04]. The other
+  maths functions are ported the same way, each in a module only when its code calls
+  it: `cos(angle)` and `tan(angle)` give a `float` (skipping the large reduction as `sin`
+  does); `asin`, `acos` and `atan` of a `float` and `atan2(y, x)` of two give an angle;
+  `exp`, `ln` (libm's `log`), `pow(x, y)` and `sqrt` are of plain floats, and a quantity
+  is made plain first by dividing by its unit [the owner's decision, 2026-12-04]; every collection and query has a fixed order. The studio
   compares predicted runs on both sides and shows where they diverged: the first effect
   that differs, in the engine's journal order, not the source's. A run's synced writes
   come first (component by component in type-id order, each component's changed vars in
@@ -2540,7 +2545,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   pinned by the compiler's `e2e/manifold/tests/frost.rs`, where `casts += 1` is effect
   0 below the cooldown it started]. The same rules
   keep server code repeatable for replays; only `now()` and client code may differ per
-  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; untested random in predicted code seeded from the prediction salt; test crates/patina-ir/tests/maths.rs::sin_is_the_engines_to_the_bit; test crates/patina-db/tests/maths.rs::sin_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::sin_of_an_angle_is_a_number; ladder conformance/P7 -->
+  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; untested random in predicted code seeded from the prediction salt; test crates/patina-ir/tests/maths.rs::sin_is_the_engines_to_the_bit; test crates/patina-db/tests/maths.rs::sin_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::sin_of_an_angle_is_a_number; test crates/patina-ir/tests/maths.rs::cos_and_tan_are_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::the_inverse_trig_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::atan2_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::exp_ln_and_sqrt_are_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::pow_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::each_function_brings_only_what_it_calls; test crates/patina-db/tests/maths.rs::each_maths_function_runs_with_its_units; test crates/patina-db/tests/maths.rs::the_maths_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::a_quantity_is_made_plain_first; ladder conformance/P7 -->
 
 - Predicted code is checked where it is written (P3), at the line, outside `server
   { }`: reading a plain `var`, changing one, calling the host for what only the server

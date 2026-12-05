@@ -131,6 +131,9 @@ pub enum UnOp {
     /// An `f64`'s bits as an `i64` (where the canonical ABI joins a float with an
     /// integer in one slot).
     F64Bits,
+    /// An `i64`'s bits as the `f64` they are (the maths runtime builds floats from
+    /// their bits, as libm does).
+    F64FromBits,
     /// An `f64` rounded to the nearest `f32`.
     F64ToF32,
 }

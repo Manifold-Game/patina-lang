@@ -401,6 +401,7 @@ impl Emit<'_> {
                     (UnOp::I64ToF64, _) => I::F64ConvertI64S,
                     (UnOp::F64ToI64, _) => I::I64TruncSatF64S,
                     (UnOp::F64Bits, _) => I::I64ReinterpretF64,
+                    (UnOp::F64FromBits, _) => I::F64ReinterpretI64,
                     (UnOp::F64ToF32, _) => I::F32DemoteF64,
                     (UnOp::F64ToF32Bits | UnOp::F32BitsToF64, _) => unreachable!("handled above"),
                     (UnOp::Eqz, ValTy::F64 | ValTy::F32) => unreachable!("eqz of a float"),
