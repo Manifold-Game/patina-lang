@@ -3139,6 +3139,10 @@ struct Book {
     done: Vec<String>,
     eligible: Vec<String>,
     claimed: Vec<String>,
+    /// base's picker rows (base-quests 0.4.3), after `claimed`: each done quest's
+    /// `Choice` options, its full id, the option's place and its label. None in a book
+    /// that has no such var.
+    options: Vec<(String, i64, String)>,
 }
 
 fn book_of(bytes: &[u8]) -> Book {
@@ -3189,6 +3193,14 @@ fn book_of(bytes: &[u8]) -> Book {
     let done = keys(bytes, &mut at);
     let eligible = keys(bytes, &mut at);
     let claimed = keys(bytes, &mut at);
+    let mut options = Vec::new();
+    if at < bytes.len() {
+        for _ in 0..uint(bytes, &mut at) {
+            let quest = text(bytes, &mut at);
+            let choice = int(bytes, &mut at);
+            options.push((quest, choice, text(bytes, &mut at)));
+        }
+    }
     assert_eq!(at, bytes.len(), "the book read whole");
     Book {
         open,
@@ -3196,6 +3208,7 @@ fn book_of(bytes: &[u8]) -> Book {
         done,
         eligible,
         claimed,
+        options,
     }
 }
 
@@ -3443,6 +3456,67 @@ fn base_choice_loot_and_team_rewards_are_given_at_a_claim() {
     r.claim_choosing(ANNE, HARVEST, 0);
     assert_eq!(world.borrow().minted.len(), 1);
     assert_eq!(r.rolled.borrow().len(), 1);
+}
+
+/// The questbook screen's picker (base-quests 0.4.3): a done quest whose rewards hold
+/// a `Choice` lists each option in the book's synced `options`, its place (the claim's
+/// `choice`) and its label, for the screen's buttons; a refused claim leaves them, and
+/// Anne's claim, the last owed, takes them away. A quest without a choice lists none.
+#[test]
+fn base_a_choices_options_are_listed_until_its_players_have_claimed() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quests = [
+        Bq {
+            id: "harvest",
+            tasks: vec![("seeds", "base:wheat_seeds", 1)],
+            rewards: vec![
+                ("roll", R::Loot("game:chest")),
+                (
+                    "pick",
+                    R::Choice(vec![R::Items("base:bread", 2), R::Loot("game:chest")]),
+                ),
+            ],
+            ..Bq::default()
+        },
+        Bq {
+            id: "plain",
+            tasks: vec![("seeds", "base:wheat_seeds", 1)],
+            rewards: vec![("bread", R::Items("base:bread", 1))],
+            ..Bq::default()
+        },
+    ];
+    let mut r = base_rig(&backend, &linked, base_chapter(0, &quests), vec![ANNE], &[]);
+    let world = Rc::clone(&r.world);
+    assert!(r.book(ANNE.body).options.is_empty(), "nothing done yet");
+    happened(
+        &mut r.run,
+        &world,
+        ANNE,
+        Seen::Picked("base:wheat_seeds", 1),
+    );
+    let listed = vec![
+        (HARVEST.to_string(), 0, "1. Items".to_string()),
+        (HARVEST.to_string(), 1, "2. LootReward".to_string()),
+    ];
+    let book = r.book(ANNE.body);
+    assert_eq!(book.done.len(), 2, "{:?}", book.done);
+    assert_eq!(
+        book.options, listed,
+        "the choice's options, the plain quest none"
+    );
+
+    claim(&mut r.run, ANNE, HARVEST);
+    assert_eq!(r.book(ANNE.body).options, listed, "refused: still listed");
+
+    r.claim_choosing(ANNE, HARVEST, 0);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.claimed, [format!("{HARVEST}/{}", ANNE.id())]);
+    assert!(
+        book.options.is_empty(),
+        "claimed by all it was owed to: {:?}",
+        book.options
+    );
 }
 
 /// Q5: a team reward is given once, to the holder: Anne's claim from her party's book

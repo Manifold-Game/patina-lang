@@ -3804,16 +3804,29 @@ except where marked]:
     reward undoes a claim, never a completion.
   - **Loot.** Base's kind is `LootReward(table:)`: a dependency's type named like the
     engine's is left out of a dependent's names, so a game's chapter couldn't write
-    base's `Loot`, and a game's code keeps the engine's `Loot.roll`. Clients load a
-    chapter (the questbook screen reads it) and only servers load loot tables, and the
-    engine refuses a kind clients load that names a server-only registry's entry. So the
-    schema writes a field of a loot table or a team kind as its key, a `String`: the
-    build checks it (P0615) and the server resolves it at the roll; the engine doesn't
-    check it at load (r5/e2e-fixes, 2026-12-05).
+    base's `Loot`, and a game's code keeps the engine's `Loot.roll`.
+  - **A server-only asset in data is a registry reference** (the owner, 2026-12-05,
+    question 25). Clients load a chapter (the questbook screen reads it) and only servers
+    load loot tables and team kinds. The engine lets a kind clients load name an entry
+    of a registry only servers load: the server checks the key at load, and a key that
+    is no entry fails its load in words naming the file and field (a data pack's, which
+    no build checked); a client keeps it unchecked. The entry holds the key as written
+    on both sides, so their data hashes agree. So the schema writes a loot table or a
+    team kind field as `Key(...)` again, on an engine that says `data_server_keys`; the
+    build checks it too (P0615). On an engine without it, which refuses such a field,
+    the field stays its key as a `String` (r5/e2e-fixes' stopgap, which the decided tag
+    rule rejects, kept only there).
   - **auto_claim.** A completing quest marked `auto_claim` is noted in its book; after
     each happening and arrival the questbook claims it for each of the holder's players
     online, as their own claim (eligible, once, either book's record refusing). A quest
     a reward needs a choice for waits for its players' claims.
+  - **The choice picker** (the owner, 2026-12-05, question 21; base-quests 0.4.3). The
+    questbook screen lists each done quest's `Choice` options, a button each, and a
+    press claims the quest with that option. `QuestReward` gains a defaulted
+    `options() -> [string]` (none), which `Choice` gives as `1. <kind>`, one an option;
+    the book syncs the rows (`options: [RewardOption]`, the quest's full id, the place
+    and the label) of each done quest a player of the book may still claim. A claim
+    without a valid choice is still refused, and `auto_claim` still skips such quests.
   - **reopen.** PROVISIONAL: the chapter's release is `version: int = 0` on `Chapter`,
     and a quest's mark names it, `reopen: int? = none`. Each book keeps each chapter's
     version it last followed; when a later one reaches a quest's `reopen`, a done quest
@@ -3823,7 +3836,7 @@ except where marked]:
   - **Ids from the title.** P0613's fix on a record that leaves out its `id: string`
     writes one made from its `title`, else from the struct its trait field builds
     (`collect`), unique in its list; the compiler gives the fix, so the studio's quest
-    map and an editor make the same id. <!-- proof: test crates/patina-db/tests/questbook_run.rs::base_choice_loot_and_team_rewards_are_given_at_a_claim; test crates/patina-db/tests/questbook_run.rs::base_a_team_reward_is_given_once_to_the_partys_team; test crates/patina-db/tests/questbook_run.rs::base_auto_claim_gives_at_once_to_the_eligible_online; test crates/patina-db/tests/questbook_run.rs::base_reopen_opens_a_done_quest_once_for_its_version; test crates/patina-db/tests/questbook_run.rs::base_reopen_leaves_a_book_new_to_the_version_alone; test crates/patina-db/tests/quests_data.rs::a_quest_without_an_id_is_given_one_made_from_its_title; test crates/patina-db/tests/quests_data.rs::a_made_id_is_none_of_its_siblings_and_a_task_is_named_by_its_kind; test e2e/manifold/tests/base_questbook.rs::a_release_reopens_a_quest_once_and_its_claim_stays; test crates/patina-db/tests/quests_options.rs::a_server_only_assets_field_is_its_key_as_a_string; test e2e/manifold/tests/base_questbook.rs::a_choice_a_loot_roll_and_a_team_reward_are_given_at_a_claim -->
+    map and an editor make the same id. <!-- proof: test crates/patina-db/tests/questbook_run.rs::base_choice_loot_and_team_rewards_are_given_at_a_claim; test crates/patina-db/tests/questbook_run.rs::base_a_team_reward_is_given_once_to_the_partys_team; test crates/patina-db/tests/questbook_run.rs::base_auto_claim_gives_at_once_to_the_eligible_online; test crates/patina-db/tests/questbook_run.rs::base_reopen_opens_a_done_quest_once_for_its_version; test crates/patina-db/tests/questbook_run.rs::base_reopen_leaves_a_book_new_to_the_version_alone; test crates/patina-db/tests/quests_data.rs::a_quest_without_an_id_is_given_one_made_from_its_title; test crates/patina-db/tests/quests_data.rs::a_made_id_is_none_of_its_siblings_and_a_task_is_named_by_its_kind; test e2e/manifold/tests/base_questbook.rs::a_release_reopens_a_quest_once_and_its_claim_stays; test crates/patina-db/tests/quests_options.rs::a_server_only_assets_field_is_a_key_the_server_checks_at_load; test crates/patina-db/tests/quests_options.rs::without_data_server_keys_a_server_only_assets_field_is_its_key_as_a_string; test e2e/manifold/tests/base_questbook.rs::a_choice_a_loot_roll_and_a_team_reward_are_given_at_a_claim; test e2e/manifold/tests/base_questbook.rs::a_data_packs_chapter_naming_no_loot_table_fails_the_servers_load; test crates/patina-db/tests/questbook_run.rs::base_a_choices_options_are_listed_until_its_players_have_claimed; test e2e/manifold/tests/base_questbook.rs::the_questbook_screens_picker_claims_the_option_pressed; error P0615 -->
 
 ## Saved state across versions
 

@@ -7,7 +7,10 @@
 mod review_sema_support;
 use review_sema_support::{Out, Seen, assets, backend};
 
+use std::sync::Arc;
+
 use patina_db::Db;
+use patina_manifold::Backend;
 
 /// A questbook's data structs, with every option a quest has, the reward kinds
 /// `Items`, `Choice` and `Loot`, and the task kinds `Collect` and `Check`.
@@ -105,7 +108,11 @@ fn build(data: &str) -> Option<Out> {
 }
 
 fn build_types(types: &str, data: &str) -> Option<Out> {
-    let backend = backend()?;
+    build_types_on(backend()?, types, data)
+}
+
+/// [`build_types`] against `backend`.
+fn build_types_on(backend: Arc<Backend>, types: &str, data: &str) -> Option<Out> {
     let mut db = Db::new(backend);
     db.set_assets(assets());
     db.set_file("scripts/quests.pta", types.to_string());
@@ -188,21 +195,31 @@ fn every_option_of_a_quest_checks_and_builds() {
         "Struct(name: \"Choice\", offers: [\"QuestReward\"], fields: [",
         "(name: \"of\", ty: List(Trait(\"QuestReward\"))),",
         "Struct(name: \"Loot\", offers: [\"QuestReward\"], fields: [",
-        // Only servers load loot tables, and clients load the chapter: the key as a
-        // string, which the build checked and the server resolves at the roll.
-        "(name: \"table\", ty: String),",
     ] {
         assert!(schema.contains(line), "{line}\n---\n{schema}");
     }
 }
 
-/// A chapter reaches clients (the questbook screen reads it), and the engine refuses a
-/// kind clients load that names an entry of a registry only servers load. So a field
-/// of a loot table or a team kind is its key as a string in the schema, which the build
-/// still checks (P0615), and an item stays a `Key` the engine checks at load.
-#[test]
-fn a_server_only_assets_field_is_its_key_as_a_string() {
-    let types = TYPES.replace(
+/// The engine's backend with the feature `data_server_keys` on or off.
+fn server_keys(on: bool) -> Option<Arc<Backend>> {
+    let mut bundle =
+        patina_host::HostBundle::read_manifold_checkout(&review_sema_support::engine()?)
+            .expect("the host bundle");
+    if on {
+        bundle
+            .description
+            .features
+            .insert("data_server_keys".to_string(), true);
+    } else {
+        bundle.description.features.remove("data_server_keys");
+    }
+    Some(Arc::new(Backend::new(bundle).expect("the backend")))
+}
+
+/// A reward naming a team kind and loot tables, entries of registries only servers
+/// load.
+fn team_loot_types() -> String {
+    TYPES.replace(
         "pub struct Items: QuestReward {",
         "pub struct TeamLoot: QuestReward {
     team: TeamKind
@@ -210,8 +227,19 @@ fn a_server_only_assets_field_is_its_key_as_a_string() {
 }
 
 pub struct Items: QuestReward {",
-    );
-    let Some(o) = build_types(
+    )
+}
+
+/// A chapter reaches clients (the questbook screen reads it), and only servers load
+/// loot tables and team kinds. An engine with `data_server_keys` checks a `Key` field
+/// naming one of their entries on the server at load and leaves it unchecked on a
+/// client (Patina question 25, the owner's decision of 2026-12-05), so such a field is
+/// a registry reference, as an item's is; the build checks the key too (P0615).
+#[test]
+fn a_server_only_assets_field_is_a_key_the_server_checks_at_load() {
+    let types = team_loot_types();
+    let Some(o) = build_types_on(
+        server_keys(true).expect("an engine"),
         &types,
         &with(
             "(id: \"b\", title: \"B\", at: (x: 1, y: 0), rewards: [(id: \"r\", kind: TeamLoot(team: \"game:nope\"))]),",
@@ -219,14 +247,54 @@ pub struct Items: QuestReward {",
     ) else {
         return;
     };
-    // The build still checks the key.
     assert_eq!(
         errors(&o).first().map(|(l, t, c, _)| (*l, t.as_str(), *c)),
         Some((6, "game:nope", "P0615")),
         "{:#?}",
         errors(&o)
     );
-    let Some(o) = build_types(&types, &with("")) else {
+    let Some(o) = build_types_on(server_keys(true).expect("an engine"), &types, &with("")) else {
+        return;
+    };
+    o.clean();
+    let schema = schema(&o);
+    for line in [
+        "(name: \"team\", ty: Key(\"manifold:team-kind\")),",
+        "(name: \"tables\", ty: List(Key(\"manifold:loot-table\")), default: Some(\"[]\")),",
+        "(name: \"table\", ty: Key(\"manifold:loot-table\")),",
+        "(name: \"item\", ty: Key(\"manifold:item-kind\")),",
+    ] {
+        assert!(
+            schema.contains(line),
+            "{line}
+---
+{schema}"
+        );
+    }
+}
+
+/// On an engine without `data_server_keys`, which refuses a kind clients load that
+/// names such an entry, the field is its key as a string: the build still checks it
+/// (P0615), and the server resolves it at the roll.
+#[test]
+fn without_data_server_keys_a_server_only_assets_field_is_its_key_as_a_string() {
+    let types = team_loot_types();
+    let Some(o) = build_types_on(
+        server_keys(false).expect("an engine"),
+        &types,
+        &with(
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), rewards: [(id: \"r\", kind: TeamLoot(team: \"game:nope\"))]),",
+        ),
+    ) else {
+        return;
+    };
+    assert_eq!(
+        errors(&o).first().map(|(l, t, c, _)| (*l, t.as_str(), *c)),
+        Some((6, "game:nope", "P0615")),
+        "{:#?}",
+        errors(&o)
+    );
+    let Some(o) = build_types_on(server_keys(false).expect("an engine"), &types, &with("")) else {
         return;
     };
     o.clean();
@@ -234,9 +302,15 @@ pub struct Items: QuestReward {",
     for line in [
         "(name: \"team\", ty: String),",
         "(name: \"tables\", ty: List(String), default: Some(\"[]\")),",
+        "(name: \"table\", ty: String),",
         "(name: \"item\", ty: Key(\"manifold:item-kind\")),",
     ] {
-        assert!(schema.contains(line), "{line}\n---\n{schema}");
+        assert!(
+            schema.contains(line),
+            "{line}
+---
+{schema}"
+        );
     }
     assert!(!schema.contains("manifold:loot-table"), "{schema}");
     assert!(!schema.contains("manifold:team-kind"), "{schema}");

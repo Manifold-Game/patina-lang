@@ -594,7 +594,11 @@ each file against it, with errors at line and column; code reads them with
   `kind: Collect(item: "base:wheat_seeds", count: 16)`. It names it by its own name,
   never by its mod, even where code names it `base_quests.Collect`: the struct of the
   name in the kind's mod comes first (P0610 on a qualified name).
-- An asset is its key as a string (`icon: "game:wheat"`), an enum case its name.
+- An asset is its key as a string (`icon: "game:wheat"`), an enum case its name. The
+  compiler checks the key (P0615), and the engine checks it again when it loads the
+  data. A kind's files reach every player's machine, and a loot table or a team kind
+  only the server's: the server checks such a key, and a key that names none fails its
+  load, at the file and field (a data pack's, which no build checked).
 - A `ref T` field names a record of the same kind by its `id`; a reference to nothing, a
   duplicate id, or a circle of references is an error at the reference.
 - A record whose struct has an `id: string` and leaves it out is an error (P0613) whose

@@ -5259,8 +5259,11 @@ impl Backend {
             .into_iter()
             .chain(data_kinds::file(
                 input.prelude,
-                decls::data_words(&self.bundle),
-                self.resolved.script_calls,
+                data_kinds::Takes {
+                    words: decls::data_words(&self.bundle),
+                    scripts: self.resolved.script_calls,
+                    server_keys: decls::data_server_keys(&self.bundle),
+                },
             ))
             .chain(decls::block_component_files(
                 input.key_ns,
