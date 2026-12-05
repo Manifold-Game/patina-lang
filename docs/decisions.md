@@ -685,7 +685,7 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   request is the mod's own component's (P0863) and handler's (P0864), named written out
   (P0862); its values go by their names, and `on:` is the entity it is about, this
   component's own when left out. A record of a kind of data isn't sent from client code
-  yet (P0865). The alternative: the request named by a string. <!-- proof: test crates/patina-db/tests/items_screens.rs::client_code_sends_a_request_its_handler_reads; test crates/patina-db/tests/items_screens.rs::a_request_sent_is_named_written_out_and_is_the_mods_own; test e2e/manifold/tests/client_team.rs::client_code_s_request_reaches_the_server_s_handler; error P0862; error P0863; error P0864; test crates/patina-db/tests/error_codes.rs::p0865_client_code_sends_a_record; error P0865; untested on: naming another entity -->
+  yet (P0865). The alternative: the request named by a string. <!-- proof: test crates/patina-db/tests/items_screens.rs::client_code_sends_a_request_its_handler_reads; test crates/patina-db/tests/items_screens.rs::a_request_sent_is_named_written_out_and_is_the_mods_own; test e2e/manifold/tests/client_team.rs::client_code_s_request_reaches_the_server_s_handler; error P0862; error P0863; error P0864; test crates/patina-db/tests/error_codes.rs::p0865_client_code_sends_a_record; error P0865; test crates/patina-db/tests/items_screens.rs::a_request_sent_on_another_entity_is_about_it -->
 - **A dropped request** is said in the mod's script log, one warning text at its handler,
   not a reported problem. The alternative: a `report`ed problem. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_request_whose_values_are_not_its_handlers_is_dropped_in_words -->
 - **A server `on release`'s `held`** comes through the press's relay, a tick after the
@@ -1080,7 +1080,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   without them a plain box fill still links onto `fill`. `world.place(@blueprint)` is
   left out: blueprints are the editor's data, and the engine has no blueprint asset
   it can place; that needs the owner's call [decided under the owner's delegation,
-  2026-12-02]. <!-- proof: test crates/patina-db/tests/area_shapes.rs::a_sphere_and_a_column_hold_their_cells; test crates/patina-db/tests/area_shapes.rs::a_shapes_sizes_are_whole_numbers; test crates/patina-db/tests/area_shapes.rs::a_shape_past_the_cap_fails_the_run; test crates/patina-db/tests/area_edits.rs::an_edit_is_waited_and_its_failure_handled; error P0889; test crates/patina-db/tests/area_edits.rs::edits_link_onto_the_engines_edit_of_areas; test e2e/manifold/tests/area_edits.rs::an_area_is_filled_replaced_and_undone; untested a kept sphere or column saved by case -->
+  2026-12-02]. <!-- proof: test crates/patina-db/tests/area_shapes.rs::a_sphere_and_a_column_hold_their_cells; test crates/patina-db/tests/area_shapes.rs::a_shapes_sizes_are_whole_numbers; test crates/patina-db/tests/area_shapes.rs::a_shape_past_the_cap_fails_the_run; test crates/patina-db/tests/area_edits.rs::an_edit_is_waited_and_its_failure_handled; error P0889; test crates/patina-db/tests/area_edits.rs::edits_link_onto_the_engines_edit_of_areas; test e2e/manifold/tests/area_edits.rs::an_area_is_filled_replaced_and_undone; test e2e/manifold/tests/proofs_f_world.rs::a_kept_sphere_and_column_come_back_by_case -->
 
 - **The day** (TIER-2 A5): `world.clock.day` counts from 0, as the engine's `/time`
   does, not from 1; a game that shows "Day 1" adds one. `day_length` is the planet's
@@ -2071,13 +2071,13 @@ the provisional call, with its alternative]:
   would first need that rule changed. <!-- proof: test crates/patina-db/tests/world_fill.rs::a_fill_is_waited_and_its_failure_handled; error P0807; test e2e/manifold/tests/crops.rs::a_fill_is_waited_for_and_gives_its_count -->
 - **A refusal at the call is `refused`**, the same failure as one when the fill validates,
   and the call doesn't pause. The alternative: failing the run at the call, as `world.drop`
-  does. <!-- proof: test e2e/manifold/tests/crops.rs::a_refused_fill_fails_its_wait; untested that a refusal at the call doesn't pause -->
+  does. <!-- proof: test e2e/manifold/tests/crops.rs::a_refused_fill_fails_its_wait; test e2e/manifold/tests/proofs_f_fills.rs::a_refusal_at_the_call_doesnt_pause -->
 - **`refused`'s words:** `protected` says the protection's own words; another case with a
   code says `case: code` (`other: too-large`, `not-permitted: build.edit`); a case with
   nothing says its name. The alternative: a case of `FillError` per engine refusal, tying
-  the language to the engine's list. <!-- proof: untested the words refused carries (the protection's own, case: code, or a case's name) -->
+  the language to the engine's list. <!-- proof: test e2e/manifold/tests/proofs_f_fills.rs::a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name -->
 - **A fill acts as `set_block` does**: the player who caused the run, else the mod, in the
-  run's world; the block is its type's default value. The alternative: always as the mod. <!-- proof: untested a fill acting as the player who caused the run, else the mod -->
+  run's world; the block is its type's default value. The alternative: always as the mod. (Not built yet: a fill is waited, so it is always in a started call, and a started call's runs are nobody's: a fill a player's use started acts as the mod.) <!-- proof: test e2e/manifold/tests/proofs_f_fills.rs::a_fill_acts_as_the_mod_in_a_call_nobody_caused; not-built a fill acting as the player who caused the run -->
 - **A shape the engine can't fill is refused at the call in words.** No such shape exists
   yet. The alternative: refused by the checker. <!-- proof: untested a shape the engine can't fill refused at the call (no such shape exists) -->
 - Built (areas, 2026-12-01): a var keeps an `Area?` and a `BlockPos?`, saved and synced,
