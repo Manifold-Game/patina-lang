@@ -108,7 +108,6 @@ fn a_fill_acts_as_the_player_who_caused_the_run_else_the_mod() {
     // Used by ada: her run's fill acts as her, which the mod may not do.
     use_block(&mut r, at);
     r.ticks(10);
-    assert_eq!(prop(&mut r, at, "refused").as_deref(), Some("true"), "as ada");
     let words = said(&mut r);
     assert!(
         words

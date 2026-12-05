@@ -58,11 +58,10 @@ block Trowel {
         let a = block.position.above.above.above
         match wait world.fill(Area.box(a, to: a.east), with: @patina-proofs-f:slab) {
             n: int => { block.filled = true }
-            .refused(reason) => {
-                block.refused = true
-                print("refused: {reason}")
-            }
-            .conflict => { block.refused = true }
+            // Only said: a run acting as a player the mod may not act as can't
+            // change the block either.
+            .refused(reason) => { print("refused: {reason}") }
+            .conflict => { print("conflict") }
         }
     }
 
