@@ -60,7 +60,11 @@ fn a_block_timer_stands_still_while_its_chunk_is_unloaded() {
     let started = r.count(slow);
     assert!(started >= 2, "it counts while loaded: {started}");
     let home = r.at;
-    support::place(&mut r.server, r.body, home + glam::Vec3::new(3000.0, 0.0, 0.0));
+    support::place(
+        &mut r.server,
+        r.body,
+        home + glam::Vec3::new(3000.0, 0.0, 0.0),
+    );
     r.ticks(4);
     let mut last = r.count(slow);
     let mut left = false;
@@ -98,10 +102,7 @@ fn a_block_timer_stands_still_while_its_chunk_is_unloaded() {
         "no count while unloaded: {last} as it left, {returned} back (ten periods away)"
     );
     r.play(6.0);
-    assert!(
-        r.count(slow) >= returned + 2,
-        "it counts again once loaded"
-    );
+    assert!(r.count(slow) >= returned + 2, "it counts again once loaded");
     r.no_problems();
     r.server.shutdown().unwrap();
 }
@@ -121,14 +122,30 @@ fn an_edit_that_would_wake_water_is_busy_while_the_intake_is_full() {
     let log = r.world_log();
     assert_eq!(log[LOG_BUSY], 0, "with room nothing is busy: {log:?}");
     assert!(log[LOG_OTHER] >= 1, "with room it goes: {log:?}");
-    assert_eq!(r.block(above(a)), Some(key("water")), "water above the first");
+    assert_eq!(
+        r.block(above(a)),
+        Some(key("water")),
+        "water above the first"
+    );
+    // The second spring goes in while there is room (a full intake refuses the
+    // engine's own set too), and the intake fills before its first timer.
+    r.server.set_block(b, &key("spring")).unwrap();
+    r.ticks(1);
+    assert_eq!(r.block(b), Some(key("spring")), "the second spring is in");
+    assert_ne!(
+        r.block(above(b)),
+        Some(key("water")),
+        "its timer has not run yet"
+    );
     let headroom = r.server.fill_water_intake(DEFAULT).unwrap();
     assert_eq!(headroom, 0, "the intake is full");
-    r.put(b, "spring");
     r.ticks(12);
     let log = r.world_log();
     eprintln!("log {log:?}");
-    assert!(log[LOG_BUSY] >= 1, "the second spring's edit was busy: {log:?}");
+    assert!(
+        log[LOG_BUSY] >= 1,
+        "the second spring's edit was busy: {log:?}"
+    );
     assert_ne!(r.block(above(b)), Some(key("water")), "no water above it");
     r.no_problems();
     r.server.shutdown().unwrap();
@@ -180,7 +197,11 @@ fn a_record_removed_by_remove_component_is_not_kept() {
     keep_at(&mut r, removed, 1);
     slot(&mut r, vec![SlotEdit::Break { pos: plain }]);
     r.ticks(1);
-    assert_eq!(r.broken_record(plain, MARK), Some(mark), "a plain break's is kept");
+    assert_eq!(
+        r.broken_record(plain, MARK),
+        Some(mark),
+        "a plain break's is kept"
+    );
     let log = r.world_log();
     assert_eq!(log[LOG_KEPT..=LOG_BROKEN], [2, 1], "its on broken read 2");
     r.ticks(1);
@@ -238,7 +259,11 @@ fn a_second_break_before_the_step_keeps_the_later_ones_record() {
     assert_eq!(r.component_at(at, MARK), Some(later.clone()));
     slot(&mut r, vec![SlotEdit::Break { pos: at }]);
     r.ticks(1);
-    assert_eq!(r.broken_record(at, MARK), Some(later), "the later one's is kept");
+    assert_eq!(
+        r.broken_record(at, MARK),
+        Some(later),
+        "the later one's is kept"
+    );
     let log = r.world_log();
     let (kept, broken) = (
         log[LOG_KEPT] - before[LOG_KEPT],
@@ -364,24 +389,31 @@ fn a_second_break_before_the_drop_drops_the_firsts_cells() {
     for c in &custody {
         eprintln!("custody: {c}");
     }
+    // A broken block's amounts go to lost-and-found; its stacks lie down where they
+    // can, and here (no ground drop declared) go to lost-and-found too.
     let lost: Vec<&String> = custody
         .iter()
-        .filter(|c| c.starts_with("LostAndFound") && c.contains(&kind))
+        .filter(|c| c.starts_with("LostAndFound"))
         .collect();
-    assert!(
-        lost.iter().any(|c| c.contains("count: 10")),
-        "the first's ten, in lost-and-found: {lost:#?}"
+    let holds = |n: u32| format!("amount_kinds: {{\"{kind}\": {n}}}");
+    assert_eq!(
+        lost.iter().filter(|c| c.contains(&holds(10))).count(),
+        1,
+        "the first's ten, in lost-and-found once: {lost:#?}"
     );
-    assert!(
-        lost.iter().any(|c| c.contains("count: 7")),
-        "the second's seven, in lost-and-found: {lost:#?}"
+    assert_eq!(
+        lost.iter().filter(|c| c.contains(&holds(7))).count(),
+        1,
+        "the second's seven, in lost-and-found once: {lost:#?}"
     );
-    assert_eq!(lost.len(), 2, "each once: {lost:#?}");
-    let landed: Vec<&String> = after[ledger..]
-        .iter()
-        .filter(|e| e.contains("Ground") && e.contains("shard"))
-        .collect();
-    assert_eq!(landed.len(), 1, "the first's stack, on the ground once: {landed:#?}");
+    assert_eq!(
+        lost.iter()
+            .filter(|c| c.contains("kind: \"patina-r8-harness:shard\", count: 2"))
+            .count(),
+        1,
+        "the first's stack, dropped once: {lost:#?}"
+    );
+    assert_eq!(lost.len(), 3, "nothing else: {lost:#?}");
     r.no_problems();
     r.server.shutdown().unwrap();
 }
@@ -399,7 +431,11 @@ fn a_containers_op_in_another_world_space_is_refused_as_other_space() {
     r.put(home, "bin");
     r.use_block(home);
     r.ticks(3);
-    assert_eq!(r.world_log()[LOG_GAVE], 1, "the default world's bin took it");
+    assert_eq!(
+        r.world_log()[LOG_GAVE],
+        1,
+        "the default world's bin took it"
+    );
     let annex = r
         .server
         .worlds_of_kind(&key("annex"))
