@@ -677,6 +677,7 @@ fn un(op: UnOp, ty: ValTy, a: Val) -> Result<Val, Trap> {
         (UnOp::F64ToF32Bits, _, Val::F64(a)) => Val::I32((a as f32).to_bits() as i32),
         (UnOp::F32BitsToF64, _, Val::I32(a)) => Val::F64(f64::from(f32::from_bits(a as u32))),
         (UnOp::F64Bits, _, Val::F64(a)) => Val::I64(a.to_bits() as i64),
+        (UnOp::F64FromBits, _, Val::I64(a)) => Val::F64(f64::from_bits(a as u64)),
         (UnOp::F64ToF32, _, Val::F64(a)) => Val::F32(a as f32),
         _ => return Err(Trap::Wasm(format!("{op:?}.{ty:?} of {a:?}"))),
     })

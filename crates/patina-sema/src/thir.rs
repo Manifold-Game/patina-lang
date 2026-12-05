@@ -351,9 +351,9 @@ pub enum ExprKind {
     OldField(String),
     /// `round(x)`, `floor(x)`, `ceil(x)`: a float made a whole number [B8].
     ToInt(RoundMode, Box<Expr>),
-    /// `sin(angle)`: one of the maths functions, the engine's deterministic version
-    /// on every host [P7].
-    Maths(Maths, Box<Expr>),
+    /// `sin(angle)`, `atan2(y, x)`, …: one of the maths functions, the engine's
+    /// deterministic version on every host [P7], of its one or two arguments.
+    Maths(Maths, Vec<Expr>),
     /// An int as the float of the same value: `/` divides exactly, and a quantity
     /// is scaled by a plain number, whole or not (`total / among`, `t * n`) [B8].
     ToFloat(Box<Expr>),
@@ -419,6 +419,17 @@ pub enum ExprKind {
     },
     /// The entity a thing is on: `thing.entity` [X3].
     ThingEntity(Box<Expr>),
+    /// The block a thing is, or none when it is an entity's: `thing.block` [X3,
+    /// X5]. A [`crate::Ty::FoundBlock`].
+    ThingBlock(Box<Expr>),
+    /// A found block when it is of block type `key` (`belt.Conveyor`), else none
+    /// [X5].
+    BlockAs {
+        value: Box<Expr>,
+        key: String,
+    },
+    /// Where a found block is: its cell's centre (`belt.position`) [X5].
+    BlockCentre(Box<Expr>),
     /// `entity.Freezable?`: the thing on the entity that offers trait `.1` (by its
     /// index in the prelude's traits), or none, as the engine answers
     /// (`entity.offering-on`) [C2, X3; crossmod-1 T, the engine's E6].
@@ -852,6 +863,9 @@ impl Clone for ExprKind {
             | K::VecOp(..)
             | K::VecWith(..)
             | K::ThingEntity(_)
+            | K::ThingBlock(_)
+            | K::BlockAs { .. }
+            | K::BlockCentre(_)
             | K::ThingOn(..)
             | K::ComponentOn(..)
             | K::Count(_)
@@ -940,6 +954,12 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::VecOp(op, x) => K::VecOp(*op, x.clone()),
         K::VecWith(op, a, b) => K::VecWith(*op, a.clone(), b.clone()),
         K::ThingEntity(x) => K::ThingEntity(x.clone()),
+        K::ThingBlock(x) => K::ThingBlock(x.clone()),
+        K::BlockAs { value, key } => K::BlockAs {
+            value: value.clone(),
+            key: key.clone(),
+        },
+        K::BlockCentre(x) => K::BlockCentre(x.clone()),
         K::ThingOn(x, t) => K::ThingOn(x.clone(), *t),
         K::ComponentOn(x, c) => K::ComponentOn(x.clone(), c.clone()),
         K::Count(x) => K::Count(x.clone()),
@@ -1323,6 +1343,26 @@ pub enum VecWith {
 pub enum Maths {
     /// `sin(angle)`: the sine of an angle, a plain number.
     Sin,
+    /// `cos(angle)`: its cosine.
+    Cos,
+    /// `tan(angle)`: its tangent.
+    Tan,
+    /// `asin(x)`: the angle whose sine is `x`.
+    Asin,
+    /// `acos(x)`: the angle whose cosine is `x`.
+    Acos,
+    /// `atan(x)`: the angle whose tangent is `x`.
+    Atan,
+    /// `atan2(y, x)`: the angle of the point (x, y) from the x axis.
+    Atan2,
+    /// `exp(x)`: e to the `x`.
+    Exp,
+    /// `ln(x)`: the natural logarithm.
+    Ln,
+    /// `pow(x, y)`: `x` to the `y`.
+    Pow,
+    /// `sqrt(x)`: the square root.
+    Sqrt,
 }
 
 /// How `round`, `floor` and `ceil` make a whole number [B8].
@@ -1903,14 +1943,17 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::TraitNames(a)
         | ExprKind::Try(a)
         | ExprKind::ToInt(_, a)
-        | ExprKind::Maths(_, a)
         | ExprKind::ToFloat(a)
         | ExprKind::ThingEntity(a)
+        | ExprKind::ThingBlock(a)
+        | ExprKind::BlockAs { value: a, .. }
+        | ExprKind::BlockCentre(a)
         | ExprKind::ThingOn(a, _)
         | ExprKind::ComponentOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::Some(a)
         | ExprKind::MapKey { key: a, .. } => ex(a),
+        ExprKind::Maths(_, xs) => xs.iter().for_each(&mut *ex),
         ExprKind::ListFn { list, arg, .. } => {
             ex(list);
             if let Some(a) = arg {
@@ -2369,6 +2412,9 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         | ExprKind::BodyOf(a)
         | ExprKind::PlacedEntity(a)
         | ExprKind::ThingEntity(a)
+        | ExprKind::ThingBlock(a)
+        | ExprKind::BlockAs { value: a, .. }
+        | ExprKind::BlockCentre(a)
         | ExprKind::ThingOn(a, _)
         | ExprKind::ComponentOn(a, _)
         | ExprKind::Count(a)
@@ -2534,11 +2580,10 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
             map_expr(low, f);
             map_expr(high, f);
         }
-        ExprKind::Try(x)
-        | ExprKind::ToInt(_, x)
-        | ExprKind::Maths(_, x)
-        | ExprKind::ToFloat(x)
-        | ExprKind::Some(x) => map_expr(x, f),
+        ExprKind::Try(x) | ExprKind::ToInt(_, x) | ExprKind::ToFloat(x) | ExprKind::Some(x) => {
+            map_expr(x, f)
+        }
+        ExprKind::Maths(_, xs) => xs.iter_mut().for_each(|x| map_expr(x, f)),
         ExprKind::OptOr { value, default } => {
             map_expr(value, f);
             map_expr(default, f);

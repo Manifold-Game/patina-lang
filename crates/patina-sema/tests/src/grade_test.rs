@@ -404,3 +404,23 @@ pub component Keeper {
     let other = old.replace("base-logic.", "base_items.");
     assert_eq!(grade(old, &other).grade, Grade::Breaking);
 }
+
+/// A `pub block`'s type key is what a dependent asks a found block by
+/// (`thing.block?.Conveyor`): another key is breaking; one first named, by a
+/// surface written before keys were, is compatible [X5].
+#[test]
+fn a_blocks_key_is_graded() {
+    let keyed = |k: &str| format!("pub block Conveyor: Freezable {{\n    // key {k}\n}}\n");
+    let unkeyed = "pub block Conveyor: Freezable {\n}\n";
+    let (a, b) = (keyed("belts:conveyor"), keyed("belts:belt"));
+    assert_eq!(grade(&a, &a).grade, Grade::Internal);
+    let changed = grade(&a, &b);
+    assert_eq!(changed.grade, Grade::Breaking);
+    assert_eq!(
+        changed.why.as_deref(),
+        Some("`Conveyor`'s `key` changed"),
+        "{changed:?}"
+    );
+    assert_eq!(grade(unkeyed, &a).grade, Grade::Compatible);
+    assert_eq!(grade(&a, unkeyed).grade, Grade::Breaking);
+}

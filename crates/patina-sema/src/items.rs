@@ -893,6 +893,9 @@ impl Holder {
 pub struct BlockSig {
     /// Its definition, when the mod has one for it.
     pub def: Option<crate::blocks::BlockDef>,
+    /// Its type's key: its definition's, or, for a dependency's `pub block`, the key
+    /// its surface names [X5]. What a found block is asked whether it is one by.
+    pub key: Option<String>,
     /// The `block` word.
     pub keyword: TextRange,
 }
@@ -3399,6 +3402,16 @@ pub const FREE_NAMES: &[&str] = &[
     "floor",
     "ceil",
     "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "atan2",
+    "exp",
+    "ln",
+    "pow",
+    "sqrt",
 ];
 
 /// The functions and constants written at the top of file `file`, as one holder

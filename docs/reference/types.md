@@ -10,7 +10,7 @@ value turns into another type unless a rule below says so.
 | `int` | whole numbers, 64-bit | `3`, `-1`, `3_600` |
 | `float` | numbers, 64-bit | `0.5`, `-2.25` |
 | `bool` | `true`, `false` | |
-| `time`, `angle`, `distance`, `speed`, `acceleration`, `rate` | quantities | `2s`, `90deg`, `20m`, `18m/s`, `9.8m/s/s`, `2/s` |
+| `time`, `angle`, `distance`, `speed`, `acceleration`, `spin`, `rate` | quantities | `2s`, `90deg`, `20m`, `18m/s`, `9.8m/s/s`, `180deg/s`, `2/s` |
 | `Moment` | a point in real-world time | `now()` |
 | `TimeOfDay` | a time of the world's day | `20:00` |
 | `string` | internal text, never translated | `"key"` |
@@ -62,9 +62,8 @@ carry through arithmetic:
 - a quantity over the same kind is a plain `float` (`30s / 10s` is `3.0`);
 - a distance over a time is a `speed`, and a speed for a time is a `distance`;
 - a speed over a time is an `acceleration`, and an acceleration for a time is a `speed`;
-- an angle over a time is a spin (`180deg/s`), a spin for a time is an `angle`, and an
-  angle over a spin is a `time`. A spin has no type name to write yet: a value gives
-  it, as `let spin = 180deg/s` does, and text shows it once it is a plain number
+- an angle over a time is a `spin` (`180deg/s`), a spin for a time is an `angle`, and an
+  angle over a spin is a `time`; text shows a spin once it is a plain number
   (`{round(s / 1deg/s)}`);
 - a number over a time is a `rate` (`2/s`), a number over a rate is a `time`, and a rate
   times a time is a plain number;
@@ -75,9 +74,21 @@ A quantity becomes plain by dividing by its unit: `round(t / 1s)` is the whole s
 in `t`.
 
 `sin(a)` is the sine of an angle, a plain `float`: `sin(30deg)` is `0.5`. It takes an
-angle, not a plain number (`sin(x * 1rad)` reads a number as radians). It is the
-engine's deterministic sine, the same bits on every machine, so predicted code may use
-it ([Predicted handlers](events.md#predicted-handlers)). `sin` is the language's only maths function yet.
+angle, not a plain number (`sin(x * 1rad)` reads a number as radians). The maths
+functions are these:
+
+| Function | Takes | Gives |
+|---|---|---|
+| `sin(a)`, `cos(a)`, `tan(a)` | an angle | a `float` |
+| `asin(x)`, `acos(x)`, `atan(x)` | a `float` | an angle |
+| `atan2(y, x)` | two `float`s | the angle of the point (x, y) from the x axis, -180° to 180° |
+| `exp(x)`, `ln(x)`, `sqrt(x)` | a `float` | a `float` |
+| `pow(x, y)` | two `float`s | `x` to the `y` |
+
+A whole number is taken as a float (`sqrt(n)`); a quantity is made plain first, by
+dividing by its unit (`sqrt(d / 1m)`). Each is the engine's deterministic version, the
+same bits on every machine, so predicted code may use them ([Predicted
+handlers](events.md#predicted-handlers)).
 
 ```patina
 component Runner {
@@ -367,7 +378,8 @@ structs, components and blocks offer. All three are declared in [Items](items.md
   (P0903): take them apart with `match`.
 - A value whose type is a trait is a **thing**: one component of one entity, or one
   block, that offers the trait. Only what the trait promises can be called on it, plus
-  `.entity` and `.position`. A thing may be a struct's field and a map's value; a struct
+  `.entity`, `.position` and `.block` (the block it is, or `none`; a block is asked its
+  type by name, `thing.block?.Conveyor`, and `.position`). A thing may be a struct's field and a map's value; a struct
   kept in a var holds one as optional (`t: Hot?`), which reads `none` once its entity is
   gone, and a map entry whose thing is gone drops out. A struct's field of a trait that a
   struct offers holds any struct offering it instead (a data record's).

@@ -258,9 +258,15 @@ fn items(text: &str) -> BTreeMap<String, Item> {
         }
         out.insert(name.text.clone(), item);
     }
-    // A `pub block`, with what it offers [X5].
+    // A `pub block`, with what it offers, and its type's key: a dependent asks a
+    // found block by it, so another key is breaking, and one first named (by a
+    // surface written before keys were) compatible [X5].
     for b in sf.blocks() {
         let Some(name) = b.name() else { continue };
+        let mut parts = BTreeMap::new();
+        if let Some(k) = crate::interface::block_key(text, &name.text) {
+            parts.insert("key".to_string(), (k, true));
+        }
         out.insert(
             name.text.clone(),
             Item {
@@ -271,6 +277,7 @@ fn items(text: &str) -> BTreeMap<String, Item> {
                     .map(|t| t.text.as_str())
                     .collect::<Vec<_>>()
                     .join(", "),
+                parts,
                 ..Item::default()
             },
         );

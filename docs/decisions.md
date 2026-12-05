@@ -250,12 +250,12 @@ not listed here is still open.
 - Operators are symbols: `!`, `&&`, `||`. <!-- proof: test crates/patina-syntax/tests/tower_syntax.rs::arithmetic_and_comparisons_read_as_before; ladder examples/scripts/04-tower-defense/waves.pta -->
 - Units are part of numbers: time `ms s min h d` and `t` (ticks), angle `deg rad turn`,
   distance `m cm`, and rates by division (`m/s`; an angle over a time, `180deg/s` or
-  `0.5turn/s`, is a spin, kept in radians a second, built 2026-12-04: it has no type
-  name to write yet). A bare `0` works for any unit. Game time
+  `0.5turn/s`, is a spin, kept in radians a second, built 2026-12-04, and written `spin`
+  as a type [the owner's decision, 2026-12-04]). A bare `0` works for any unit. Game time
   is an API, not a unit (`on dawn`, `world.clock.now > 20:00`) [`h` and `d` listed to
   match the compiler, 2026-11-20]. A block timer's interval counts in ticks (`on every
   20t`, blocks-1b, below). (Not built yet: a time or a rate counted in ticks anywhere else,
-  `wait 20t` or `2/t`, P0902: how long a tick lasts is the world's.) <!-- proof: test crates/patina-db/tests/blocks_1b.rs::a_block_timer_in_ticks_is_the_engines_count_of_ticks; test crates/patina-db/tests/spin.rs::a_spin_is_kept_in_radians_a_second; test crates/patina-db/tests/spin.rs::a_spin_for_a_time_is_an_angle; test crates/patina-db/tests/spin.rs::a_spin_and_an_angle_do_not_add; ladder conformance/D10; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_plain_number_where_a_quantity_is_wanted_is_offered_its_own_unit; test crates/patina-syntax/tests/src/lex_test.rs::quantities_and_errors; ladder examples/scripts/03-minigame/mistakes/m2.pta; not-built a time or rate counted in ticks outside a block timer (P0902) -->
+  `wait 20t` or `2/t`, P0902: how long a tick lasts is the world's.) <!-- proof: test crates/patina-db/tests/blocks_1b.rs::a_block_timer_in_ticks_is_the_engines_count_of_ticks; test crates/patina-db/tests/spin.rs::a_spin_is_kept_in_radians_a_second; test crates/patina-db/tests/spin.rs::a_spin_for_a_time_is_an_angle; test crates/patina-db/tests/spin.rs::a_spin_and_an_angle_do_not_add; test crates/patina-db/tests/spin.rs::a_spin_is_written_spin; ladder conformance/D10; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_plain_number_where_a_quantity_is_wanted_is_offered_its_own_unit; test crates/patina-syntax/tests/src/lex_test.rs::quantities_and_errors; ladder examples/scripts/03-minigame/mistakes/m2.pta; not-built a time or rate counted in ticks outside a block timer (P0902) -->
 - `2/s` is a rate: a number over a time is a rate, a number over a rate is a time, and a
   rate times a time is a number [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-db/tests/tower_defense.rs::a_rate_and_a_time; ladder examples/scripts/04-tower-defense/mistakes/t1.pta -->
 - `+=`, `-=`, `*=` and `/=` exist; `++` and `--` don't [C6]. <!-- proof: test crates/patina-sema/tests/check.rs::the_counter_checks; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_quantity_is_scaled_by_a_plain_number; test crates/patina-syntax/tests/src/lib_test.rs::rejected_syntax_is_refused -->
@@ -447,10 +447,12 @@ not listed here is still open.
 - The only built-in kinds are `Entity`, `Player` and `Team`, plus the scopes `World`,
   `Realm` and `Experience` (O8). Everything else is described by components:
   `Entity with Effects`. Creators name combinations with type aliases
-  (`pub type StoneCritter = Critter with Stone`). Blocks are not entities [F6; the scopes
+  (`pub type StoneCritter = Critter with Stone`). A `pub type` names only `pub` types and
+  `pub` components, as a `pub struct`'s fields do (P0417) [the owner's decision,
+  2026-12-04]. Blocks are not entities [F6; the scopes
   added with the script-host-access engine spec, 2026-11-10]. (Not built yet: `with
   Brain` checks, and a build that tests it waits for the engine to say whether an entity
-  has a brain.) <!-- proof: ladder examples/scripts/12-frost-staff/mistakes/f1.pta; test crates/patina-db/tests/blocks_check.rs::what_a_block_cant_have; error P0465; test e2e/manifold/tests/worlds.rs::a_lever_opens_a_crypt_sends_its_user_and_closes_it; test crates/patina-syntax/tests/gaps_parser.rs::type_aliases_name_a_type_and_its_components; test crates/patina-db/tests/gaps_types_with.rs::an_alias_is_its_type_and_its_components_wherever_it_is_named; test crates/patina-db/tests/gaps_types_with.rs::a_handlers_parameter_may_be_an_alias; test crates/patina-db/tests/gaps_types_with.rs::what_an_alias_refuses; test crates/patina-db/tests/gaps_types_with.rs::a_pub_alias_is_on_the_surface_and_a_dependent_names_it; test crates/patina-db/tests/gaps_types_with.rs::an_engine_part_is_a_with_the_checker_takes; test crates/patina-db/tests/gaps_types_with.rs::a_structs_field_may_name_an_alias; test crates/patina-db/tests/gaps_types_with.rs::a_struct_holding_an_alias_builds; test crates/patina-db/tests/gaps_types_with.rs::an_alias_may_name_a_struct_whose_field_names_another_alias; test crates/patina-db/tests/gaps_types_with.rs::an_alias_that_names_itself_through_a_struct_is_refused; ladder conformance/F16; not-built with Brain against the engine (it has no query for whether an entity has a brain) -->
+  has a brain.) <!-- proof: ladder examples/scripts/12-frost-staff/mistakes/f1.pta; test crates/patina-db/tests/blocks_check.rs::what_a_block_cant_have; error P0465; test e2e/manifold/tests/worlds.rs::a_lever_opens_a_crypt_sends_its_user_and_closes_it; test crates/patina-syntax/tests/gaps_parser.rs::type_aliases_name_a_type_and_its_components; test crates/patina-db/tests/gaps_types_with.rs::an_alias_is_its_type_and_its_components_wherever_it_is_named; test crates/patina-db/tests/gaps_types_with.rs::a_handlers_parameter_may_be_an_alias; test crates/patina-db/tests/gaps_types_with.rs::what_an_alias_refuses; test crates/patina-db/tests/gaps_types_with.rs::a_pub_alias_names_only_what_is_pub; error P0417; test crates/patina-db/tests/gaps_types_with.rs::a_pub_alias_is_on_the_surface_and_a_dependent_names_it; test crates/patina-db/tests/gaps_types_with.rs::an_engine_part_is_a_with_the_checker_takes; test crates/patina-db/tests/gaps_types_with.rs::a_structs_field_may_name_an_alias; test crates/patina-db/tests/gaps_types_with.rs::a_struct_holding_an_alias_builds; test crates/patina-db/tests/gaps_types_with.rs::an_alias_may_name_a_struct_whose_field_names_another_alias; test crates/patina-db/tests/gaps_types_with.rs::an_alias_that_names_itself_through_a_struct_is_refused; ladder conformance/F16; not-built with Brain against the engine (it has no query for whether an entity has a brain) -->
 - A `Player` where an `Entity` is wanted means the player's body, wherever a value
   flows: a call argument, a `let`, an assignment, a `return`, an `if` or `match` value,
   `??` [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_kept_as_an_entity_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_assigned_to_an_entity_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_in_an_if_value_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_after_or_else_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_given_back_as_an_entity_is_its_body; test crates/patina-db/tests/review_sema_flow.rs::s1_a_player_in_a_match_arm_is_its_body -->
@@ -811,7 +813,7 @@ each call below decided within the rules, owner to confirm, with its alternative
   none, pitch: angle? = none`**, the alternative named here: one left out keeps the
   camera's own, which the compiled client code works out from the frame's forward with
   an `atan2` of its own (to the last bits of an `f64`; client code only, nothing in the
-  tick). The language still has no `atan2`: this is the glue's. Chosen over a
+  tick). This one is the glue's, not the language's `atan2` (P7), which came later. Chosen over a
   `look_at:` form, which the decided syntax doesn't name and which can be written with
   angles; looking straight up or down the yaw kept is 0. Circuit's gap ("`move_to` needs
   both") [decided under the owner's delegation, 2026-12-04]. Angles pass through
@@ -1536,7 +1538,10 @@ the owner's decision of 2026-11-20; each other call below decided by the owner,
 - There are two loops: `for … in` and `while`, plus `break` and `continue`. There is no
   `loop`, no C-style `for` and no `repeat` [M8]. <!-- proof: test crates/patina-ir/tests/loop_exits.rs::a_range_goes_on_and_ends; test crates/patina-ir/tests/loop_exits.rs::a_while_ends_from_inside; test crates/patina-db/tests/auction_sema.rs::break_and_continue_in_loops; test crates/patina-syntax/tests/src/lib_test.rs::rejected_syntax_is_refused; untested that loop and repeat are refused -->
 - The `name: Type` filter works in `for`: `for foe: Entity with Effects in hill.entities`
-  skips anything that doesn't match. <!-- proof: test crates/patina-syntax/tests/gaps_parser.rs::a_for_loop_filters_by_a_type; test crates/patina-db/tests/gaps_types_with.rs::a_for_loop_runs_for_the_items_its_filter_matches; test crates/patina-db/tests/gaps_types_with.rs::what_a_loops_filter_refuses; ladder conformance/M8; error P0906; untested a filtered loop skipping a non-matching entity at run time -->
+  skips anything that doesn't match. A trait in the filter is allowed, as in an `if let`:
+  `for f: Freezable in things { f.freeze(5s) }` runs for the items that offer it, `f` the
+  thing on each, and `for e: Entity with Freezable in …` with `e.Freezable` the thing; `if
+  let f: Freezable = e` binds the thing likewise [the owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/traits_with.rs::a_loops_filter_may_name_a_trait; test crates/patina-db/tests/traits_with.rs::what_a_loops_trait_filter_refuses; test e2e/manifold/tests/crossmod.rs::a_loops_filter_runs_for_the_items_that_offer_its_trait; test crates/patina-syntax/tests/gaps_parser.rs::a_for_loop_filters_by_a_type; test crates/patina-db/tests/gaps_types_with.rs::a_for_loop_runs_for_the_items_its_filter_matches; test crates/patina-db/tests/gaps_types_with.rs::what_a_loops_filter_refuses; ladder conformance/M8; error P0906; untested a filtered loop skipping a non-matching entity at run time -->
 - A loop goes over the list as it was when the loop started, so despawning things while
   looping over them is safe. <!-- proof: test crates/patina-ir/tests/maps.rs::a_loop_reads_the_map_it_began_with; untested a list changed, or things despawned, while a for loop goes over it -->
 - `for x in [a, b]` works every item out once, in order, before the first pass. In a
@@ -2573,7 +2578,12 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   on native and browser): `sin(angle)` is libm's `sin`, as `manifold-det` routes it,
   ported into the module, so no host's own `sin` is asked. Above about 1.6 million
   radians the port skips libm's large-argument reduction: the answer is the same on every
-  host but not libm's bits, and stays so [the owner's decision, 2026-12-04]; every collection and query has a fixed order. The studio
+  host but not libm's bits, and stays so [the owner's decision, 2026-12-04]. The other
+  maths functions are ported the same way, each in a module only when its code calls
+  it: `cos(angle)` and `tan(angle)` give a `float` (skipping the large reduction as `sin`
+  does); `asin`, `acos` and `atan` of a `float` and `atan2(y, x)` of two give an angle;
+  `exp`, `ln` (libm's `log`), `pow(x, y)` and `sqrt` are of plain floats, and a quantity
+  is made plain first by dividing by its unit [the owner's decision, 2026-12-04]; every collection and query has a fixed order. The studio
   compares predicted runs on both sides and shows where they diverged: the first effect
   that differs, in the engine's journal order, not the source's. A run's synced writes
   come first (component by component in type-id order, each component's changed vars in
@@ -2586,7 +2596,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   pinned by the compiler's `e2e/manifold/tests/frost.rs`, where `casts += 1` is effect
   0 below the cooldown it started]. The same rules
   keep server code repeatable for replays; only `now()` and client code may differ per
-  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; untested random in predicted code seeded from the prediction salt; test crates/patina-ir/tests/maths.rs::sin_is_the_engines_to_the_bit; test crates/patina-db/tests/maths.rs::sin_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::sin_of_an_angle_is_a_number; ladder conformance/P7 -->
+  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; untested random in predicted code seeded from the prediction salt; test crates/patina-ir/tests/maths.rs::sin_is_the_engines_to_the_bit; test crates/patina-db/tests/maths.rs::sin_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::sin_of_an_angle_is_a_number; test crates/patina-ir/tests/maths.rs::cos_and_tan_are_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::the_inverse_trig_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::atan2_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::exp_ln_and_sqrt_are_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::pow_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::each_function_brings_only_what_it_calls; test crates/patina-db/tests/maths.rs::each_maths_function_runs_with_its_units; test crates/patina-db/tests/maths.rs::the_maths_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::a_quantity_is_made_plain_first; ladder conformance/P7 -->
 
 - Predicted code is checked where it is written (P3), at the line, outside `server
   { }`: reading a plain `var`, changing one, calling the host for what only the server
@@ -2787,7 +2797,14 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   and a handler's parameter, `e.Freezable` the thing found; a function's parameter can't
   name a component's trait, P0210, since its callers couldn't say what they pass offers
   it. A trait that structs offer is a parameter's type, the next entries' generics.
-  Since gaps-optionals, `e.Freezable?.freeze(5s)` in an expression too.) <!-- proof: ladder conformance/X3; test crates/patina-db/tests/traits_with.rs::an_if_lets_with_names_a_trait_and_its_block_calls_through_it; test crates/patina-db/tests/traits_with.rs::a_handlers_parameter_with_a_trait_runs_only_where_it_is_offered; test crates/patina-db/tests/traits_with.rs::a_functions_parameter_with_a_trait_is_p0210; error P0210; test crates/patina-db/tests/freeze.rs::a_thing_has_what_its_trait_promises; error P0438; test crates/patina-db/tests/crossmod.rs::t_a_dependencys_trait_is_asked_of_one_entity; test crates/patina-db/tests/freeze_backend.rs::the_nova_freezes_what_any_mod_offers_nearest_first; test e2e/manifold/tests/crossmod.rs::a_with_names_a_trait_where_a_component_would_go; ladder examples/scripts/09-freeze-spell/frost_nova.pta; untested `.block` and `.position` read on a thing -->
+  Since gaps-optionals, `e.Freezable?.freeze(5s)` in an expression too.) `thing.block`
+  is the block the thing is, `none` for an entity's component; a block is asked whether
+  it is a block type by the type's name, the mod's own or a dependency's `pub block`
+  (`thing.block?.Conveyor`, the same block or `none`; a dependency's by the type key its
+  surface names), and `.position`, its cell's centre. A mod that asks keeps its things
+  wide, with their cells [the owner's decision, 2026-12-04]. `thing.position` is a block
+  thing's cell centre and an entity's position, and `thing.entity` an entity's lasting
+  id, on wide things too. <!-- proof: ladder conformance/X3; test crates/patina-db/tests/traits_with.rs::an_if_lets_with_names_a_trait_and_its_block_calls_through_it; test crates/patina-db/tests/traits_with.rs::a_handlers_parameter_with_a_trait_runs_only_where_it_is_offered; test crates/patina-db/tests/traits_with.rs::a_functions_parameter_with_a_trait_is_p0210; error P0210; test crates/patina-db/tests/freeze.rs::a_thing_has_what_its_trait_promises; error P0438; test crates/patina-db/tests/crossmod.rs::t_a_dependencys_trait_is_asked_of_one_entity; test crates/patina-db/tests/freeze_backend.rs::the_nova_freezes_what_any_mod_offers_nearest_first; test e2e/manifold/tests/crossmod.rs::a_with_names_a_trait_where_a_component_would_go; ladder examples/scripts/09-freeze-spell/frost_nova.pta; test crates/patina-db/tests/blocks_backend.rs::a_things_block_is_asked_its_type_and_where_it_is; test crates/patina-db/tests/blocks_backend.rs::a_found_block_has_only_its_types_and_position; test crates/patina-db/tests/crossmod.rs::x5_a_dependencys_block_is_keyed_as_its_surface_says; test crates/patina-db/tests/blocks_backend.rs::a_wide_things_position_and_entity_are_where_and_what_it_is; test e2e/manifold/tests/found_block.rs::a_found_conveyor_is_asked_its_type_and_where_it_is; ladder conformance/X5 -->
 - **A trait's event carries the values the trait declares** [decided under the owner's
   delegation, 2026-12-04, fixing a defect base-lib-5 found: an offerer's copy of a
   trait's event had no values]. A component offering the trait raises it with them
@@ -2893,7 +2910,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   against the dependency's surface, its names exist only inside (P0621); since
   crossmod-unignore it runs, asking the engine whether the mod loaded (`calls.is-loaded`,
   E2, bulk-16). Optional data patches are built in the engine as `Patch(optional: true)`,
-  with its test (re-audit 2026-12-01).) <!-- proof: test crates/patina-db/tests/crossmod.rs::o_an_optional_dependencys_names_exist_only_inside_if_mod; error P0621; test e2e/manifold/tests/crossmod.rs::an_if_mod_block_runs_only_when_the_mod_is_there; untested an incompatible installed version reported in the log and studio, optional data patches (their test is in the engine) and an installed optional dependency loading first -->
+  with its test (re-audit 2026-12-01).) A dependency's `pub block` named on a found block
+  (`thing.block?.Conveyor`) is one of its names; its surface names its type's key, and a
+  name two dependencies' blocks share is P0609 written bare, as a component's is [the
+  owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/crossmod.rs::o_an_optional_dependencys_names_exist_only_inside_if_mod; error P0621; test crates/patina-db/tests/crossmod.rs::x5_a_dependencys_block_is_asked_of_a_found_block; test crates/patina-db/tests/crossmod.rs::x5_a_block_name_two_dependencies_share_says_which; test crates/patina-db/tests/crossmod.rs::x5_a_block_its_surface_names_no_key_for_is_refused; test crates/patina-db/tests/blocks_check.rs::a_pub_block_is_on_the_surface; test crates/patina-sema/tests/src/grade_test.rs::a_blocks_key_is_graded; test e2e/manifold/tests/crossmod.rs::an_if_mod_block_runs_only_when_the_mod_is_there; untested an incompatible installed version reported in the log and studio, optional data patches (their test is in the engine) and an installed optional dependency loading first -->
 - Each release publishes its interface (everything `pub` with its types, trait contracts,
   event parameters and public data keys), written by the compiler. The studio grades
   changes against the last release as breaking, compatible or internal, and publishing

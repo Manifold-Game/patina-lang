@@ -2,20 +2,28 @@
 //! written out in PIR so every host computes the same bits. The engine's simulation
 //! takes its transcendentals from `manifold-det`, which routes them through the
 //! `libm` crate (a port of FreeBSD's msun); these are line-for-line ports of the
-//! same functions. Only `+`, `-` and `*` of `f64`s, which IEEE 754 rounds the same
-//! way everywhere and which neither wasm nor the interpreter fuses, and integer
-//! operations on the floats' bits: no host's own `sin` is ever asked.
+//! same functions. Only `+`, `-`, `*`, `/` and the square root of `f64`s, which IEEE
+//! 754 rounds the same way everywhere and which neither wasm nor the interpreter
+//! fuses, and integer operations on the floats' bits: no host's own `sin` is ever
+//! asked.
 //!
-//! `sin` is libm 0.2.16's `sin` (`k_sin`, `k_cos`, `rem_pio2`) bit for bit up to
-//! |x| below 2^20·π/2 (about 1.6 million radians). Past that libm reduces the
-//! argument with `rem_pio2_large` (a 1,584-bit table of 2/π); here it is the
-//! medium reduction again: the same on every host, but not libm's bits there.
+//! `sin`, `cos` and `tan` are libm 0.2.16's (`k_sin`, `k_cos`, `k_tan`,
+//! `rem_pio2`) bit for bit up to |x| below 2^20·π/2 (about 1.6 million radians).
+//! Past that libm reduces the argument with `rem_pio2_large` (a 1,584-bit table of
+//! 2/π); here it is the medium reduction again: the same on every host, but not
+//! libm's bits there. `asin`, `acos`, `atan`, `atan2`, `exp`, `log` (written `ln`),
+//! `pow` and `sqrt` are libm's for every argument.
 //!
 //! Named `patina.rt.*`: they are the runtime's, calling nothing of the host's. Each
 //! is in a module only when its code calls it ([`used`]).
 
 // The constants are libm's, digit for digit, so a reader can hold them against it.
 #![allow(clippy::excessive_precision)]
+
+mod dsl;
+mod exp_log;
+mod inverse;
+mod trig;
 
 use std::collections::BTreeSet;
 
@@ -24,19 +32,75 @@ use crate::{BinOp, Callee, Expr, Function, Inst, Local, Operand, UnOp, ValTy};
 
 /// `sin(x: f64) -> f64`: the sine of `x` radians.
 pub const SIN: &str = "patina.rt.sin";
+/// `cos(x: f64) -> f64`: the cosine of `x` radians.
+pub const COS: &str = "patina.rt.cos";
+/// `tan(x: f64) -> f64`: the tangent of `x` radians.
+pub const TAN: &str = "patina.rt.tan";
+/// `asin(x: f64) -> f64`: the angle in radians whose sine is `x`.
+pub const ASIN: &str = "patina.rt.asin";
+/// `acos(x: f64) -> f64`: the angle in radians whose cosine is `x`.
+pub const ACOS: &str = "patina.rt.acos";
+/// `atan(x: f64) -> f64`: the angle in radians whose tangent is `x`.
+pub const ATAN: &str = "patina.rt.atan";
+/// `atan2(y: f64, x: f64) -> f64`: the angle in radians of the point (x, y).
+pub const ATAN2: &str = "patina.rt.atan2";
+/// `exp(x: f64) -> f64`: e to the `x`.
+pub const EXP: &str = "patina.rt.exp";
+/// `ln(x: f64) -> f64`: the natural logarithm, libm's `log`.
+pub const LN: &str = "patina.rt.ln";
+/// `pow(x: f64, y: f64) -> f64`: `x` to the `y`.
+pub const POW: &str = "patina.rt.pow";
+/// `sqrt(x: f64) -> f64`: the square root.
+pub const SQRT: &str = "patina.rt.sqrt";
 /// `sin_k(x, y, iy: i32) -> f64`: libm's `k_sin`, the sine of `x + y` for
 /// |x| ≤ π/4 (`y` ignored when `iy` is 0).
 const SIN_K: &str = "patina.rt.sin_k";
 /// `cos_k(x, y) -> f64`: libm's `k_cos`, the cosine of `x + y` for |x| ≤ π/4.
 const COS_K: &str = "patina.rt.cos_k";
+/// `tan_k(x, y, odd: i32) -> f64`: libm's `k_tan`.
+const TAN_K: &str = "patina.rt.tan_k";
 /// `rem_pio2(x) -> (n: i32, y0, y1)`: `x` less `n` quarter turns, as `y0 + y1`.
 const REM_PIO2: &str = "patina.rt.rem_pio2";
 /// `rem_pio2_medium(x, ix: i32) -> (n, y0, y1)`: `rem_pio2` by rounding x·2/π.
 const MEDIUM: &str = "patina.rt.rem_pio2_medium";
+/// `scalbn(x, n: i32) -> f64`: libm's `x·2^n`.
+const SCALBN: &str = "patina.rt.scalbn";
+
+/// The functions the language names, as code calls them.
+pub const NAMED: [&str; 11] = [SIN, COS, TAN, ASIN, ACOS, ATAN, ATAN2, EXP, LN, POW, SQRT];
 
 /// Every one, as the interpreter's front puts them all in.
 pub fn functions() -> Vec<Function> {
-    vec![sin(), sin_k(), cos_k(), rem_pio2(), medium()]
+    vec![
+        sin(),
+        trig::cos(),
+        trig::tan(),
+        inverse::asin(),
+        inverse::acos(),
+        inverse::atan(),
+        inverse::atan2(),
+        exp_log::exp(),
+        exp_log::ln(),
+        exp_log::pow(),
+        exp_log::sqrt(),
+        sin_k(),
+        cos_k(),
+        trig::k_tan(),
+        rem_pio2(),
+        medium(),
+        exp_log::scalbn(),
+    ]
+}
+
+/// The functions `name` calls, all the way down.
+fn needs(name: &str) -> &'static [&'static str] {
+    match name {
+        n if n == SIN || n == COS => &[SIN_K, COS_K, REM_PIO2, MEDIUM],
+        n if n == TAN => &[TAN_K, REM_PIO2, MEDIUM],
+        n if n == ATAN2 => &[ATAN],
+        n if n == EXP || n == POW => &[SCALBN],
+        _ => &[],
+    }
 }
 
 /// The maths functions `fns` call, with the ones they call, and no others.
@@ -50,7 +114,7 @@ pub fn used(fns: &[Function]) -> Vec<Function> {
                     Inst::Call {
                         callee: Callee::Func(name),
                         ..
-                    } if name == SIN => {
+                    } if NAMED.contains(&name.as_str()) => {
                         called.insert(name.clone());
                     }
                     Inst::Block(b) | Inst::Loop(b) => lists.push(b),
@@ -65,8 +129,8 @@ pub fn used(fns: &[Function]) -> Vec<Function> {
             }
         }
     }
-    if called.contains(SIN) {
-        for f in [SIN_K, COS_K, REM_PIO2, MEDIUM] {
+    for name in called.clone() {
+        for f in needs(&name) {
             called.insert(f.to_string());
         }
     }

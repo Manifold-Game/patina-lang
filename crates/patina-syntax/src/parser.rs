@@ -81,7 +81,18 @@ const RESERVED: &[&str] = &[
     "where",
 ];
 const PRIMS: &[&str] = &[
-    "int", "float", "bool", "string", "text", "time", "angle", "distance", "speed",
+    "int",
+    "float",
+    "bool",
+    "string",
+    "text",
+    "time",
+    "angle",
+    "distance",
+    "speed",
+    "acceleration",
+    "spin",
+    "rate",
 ];
 
 fn is_type_name(t: &Token) -> bool {

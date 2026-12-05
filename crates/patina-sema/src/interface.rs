@@ -11,7 +11,8 @@
 //! [H3]: what a dependent's brain file may name as `Script("mod:name")`, checked
 //! there by its shape and that verdict [H2, X4]; and `// waits` when it waits, so a
 //! dependent's call knows it must wait with it [M3]. Each `pub block`, with the `pub`
-//! traits it offers, so other mods can name it [X5].
+//! traits it offers and its type's key (`// key belts:conveyor`), so other mods can
+//! name it and ask a block whether it is one [X5].
 //! A dependent reads this text as one more file whose types are in scope
 //! ([`crate::prelude::declare_types_from`]); it never sees the dependency's trees,
 //! bodies or private items. Today the text is made from the dependency's scripts
@@ -35,6 +36,42 @@ pub const WAITS: &str = "// waits";
 /// dependent's checker reads it back ([`internal_fns`]) to say why a call of it is
 /// refused (P0230).
 pub const INTERNAL: &str = "// internal fn ";
+
+/// How the surface names a `pub block`'s type key, on a line of its own inside it:
+/// the key the engine declares the type's offers under, which a dependent asks a
+/// found block by (`thing.block?.Conveyor`) [X5]. A comment, not a declaration; a
+/// release that changes it is graded breaking ([`crate::grade`]).
+pub const BLOCK_KEY: &str = "// key ";
+
+/// The name of the `pub block` whose head is `line` (`pub block Conveyor: Freezable {`,
+/// maybe after `deprecated("…") `), at the start of a line of the surface.
+fn block_head(line: &str) -> Option<&str> {
+    let t = line.trim_end();
+    if line.starts_with(char::is_whitespace) || !t.ends_with('{') {
+        return None;
+    }
+    let at = t.find("pub block ")? + "pub block ".len();
+    t[at..]
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .next()
+        .filter(|n| !n.is_empty())
+}
+
+/// The type key the surface names for its `pub block` `name` ([`BLOCK_KEY`]); `None`
+/// when it names none (a surface written before blocks' keys were).
+pub fn block_key(text: &str, name: &str) -> Option<String> {
+    let mut inside = false;
+    for line in text.lines() {
+        if !line.starts_with(char::is_whitespace) {
+            inside = block_head(line) == Some(name);
+            continue;
+        }
+        if inside && let Some(k) = line.trim().strip_prefix(BLOCK_KEY) {
+            return Some(k.trim().to_string());
+        }
+    }
+    None
+}
 
 /// The `internal fn`s a surface names, by component and function name.
 pub fn internal_fns(text: &str) -> BTreeSet<(String, String)> {
@@ -360,7 +397,9 @@ impl Interface {
                 ));
             }
             // A `pub block`, with the `pub` traits it offers: other mods name it
-            // [X5]. Its code, and its definition, stay with its mod.
+            // [X5]. Its code, and its definition, stay with its mod; its type's key
+            // is named in it once the mod's definitions are known
+            // ([`Interface::with_block_keys`]).
             for b in sf.blocks().filter(|b| b.is_pub()) {
                 let Some(name) = b.name() else { continue };
                 let traits: Vec<&str> = b
@@ -438,6 +477,22 @@ impl Interface {
         self.namespace = namespace
             .filter(|ns| *ns != self.module)
             .map(str::to_string);
+        self
+    }
+
+    /// This surface with each `pub block`'s type key named inside it ([`BLOCK_KEY`]):
+    /// `key_of` gives a block's, by its name, from the mod's block definitions; a
+    /// block it gives none for (no definition: its mod's build refused it, P0453)
+    /// names none [X5].
+    pub fn with_block_keys(mut self, key_of: impl Fn(&str) -> Option<String>) -> Interface {
+        let mut out = String::with_capacity(self.text.len());
+        for line in self.text.split_inclusive('\n') {
+            out.push_str(line);
+            if let Some(k) = block_head(line).and_then(&key_of) {
+                out.push_str(&format!("    {BLOCK_KEY}{k}\n"));
+            }
+        }
+        self.text = out;
         self
     }
 }
@@ -640,7 +695,7 @@ pub fn optional_uses(
             .or_else(|| {
                 components
                     .iter()
-                    .find(|c| c.is_component() && c.name == name)
+                    .find(|c| (c.is_component() || c.is_block()) && c.name == name)
                     .and_then(|c| c.foreign.clone())
             })
             .filter(|m| prelude.optional.contains(m))

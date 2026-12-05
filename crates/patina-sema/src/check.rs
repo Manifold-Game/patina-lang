@@ -892,6 +892,13 @@ enum MemberOf {
     TraitFn(u16, usize),
     /// A thing's `.entity`.
     ThingEntity,
+    /// A thing's `.block`: the block it is, or none [X3, X5].
+    ThingBlock,
+    /// A found block asked whether it is block type `.0`, by key (`.Conveyor`)
+    /// [X5].
+    BlockAs(String),
+    /// A found block's `.position`, its centre [X5].
+    BlockCentre,
     /// A member of the entity a thing is on, which a thing has too: `.position`.
     OfThingEntity(Box<crate::prelude::HostMember>),
     /// A list's `.count`.
@@ -2042,8 +2049,7 @@ impl Cx<'_> {
                     return None;
                 };
                 self.scopes.push(Vec::new());
-                self.local_name(name);
-                let local = self.declare(&name.text, item, false, name.range, None);
+                let (local, thing) = self.loop_local(f, name, item);
                 // What a query for a component found has that component, however
                 // the list came here; and what the loop's filter says each item it
                 // runs for has [M8].
@@ -2062,7 +2068,17 @@ impl Cx<'_> {
                 // list it kept, which would move the items after it.
                 let drops = matches!(item, Ty::Entity | Ty::Thing(_));
                 self.list_loops.push((name.range, false, drops));
+                let traits_before = self.trait_withs.len();
+                let traits = self.loop_traits(f, name, local, item);
                 let body = self.loop_body(f.body());
+                self.trait_withs.truncate(traits_before);
+                let body = offered(
+                    local,
+                    item,
+                    thing.into_iter().chain(traits),
+                    body,
+                    name.range,
+                );
                 let body = filtered(local, item, filter, body, name.range);
                 self.list_loops.pop();
                 self.scopes.pop();
@@ -2103,14 +2119,17 @@ impl Cx<'_> {
             }));
         }
         self.scopes.push(Vec::new());
-        self.local_name(name);
-        let local = self.declare(&name.text, ty, false, name.range, None);
+        let (local, thing) = self.loop_local(f, name, ty);
         let filter = self.loop_filter(f, ty);
         if !filter.is_empty() {
             let at = f.filter().map_or(name.range.end, |t| t.range().end);
             self.withs.push((local, filter.clone(), at));
         }
+        let traits_before = self.trait_withs.len();
+        let traits = self.loop_traits(f, name, local, ty);
         let body = self.loop_body(f.body());
+        self.trait_withs.truncate(traits_before);
+        let body = offered(local, ty, thing.into_iter().chain(traits), body, name.range);
         let body = filtered(local, ty, filter, body, name.range);
         self.scopes.pop();
         Some(Stmt::For {
@@ -2130,6 +2149,11 @@ impl Cx<'_> {
         let Some(t) = f.filter() else {
             return Vec::new();
         };
+        // `for f: Freezable in entities`: the thing on each that offers it
+        // ([`Self::loop_thing`]).
+        if self.loop_thing(f, item).is_some() {
+            return Vec::new();
+        }
         if let Some(declared) = self.type_ref(t)
             && !declared.is_error()
             && !item.is_error()
@@ -2170,20 +2194,101 @@ impl Cx<'_> {
             } else if self.cx.prelude.with_from_alias(t, &w) {
                 // Said at the alias.
             } else if self.with_trait(&w).is_some() {
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0906",
-                        at,
-                        format!("`{w}` is a trait: a loop's filter names components"),
-                    )
-                    .help(format!(
-                        "ask each item for it in the loop: `if let it: Entity with {w} = foe`"
-                    ))
-                }));
+                // Asked of each item, as an `if let`'s `with` asks it
+                // ([`Self::loop_traits`]).
             } else {
                 let d = self.no_component(&w, at);
                 self.diags.push(d);
             }
+        }
+        out
+    }
+
+    /// The trait an `if let`'s type is when it is one alone (`if let f: Freezable =
+    /// e`), with no `with`, no list and no `?`: bound over an entity or a player as
+    /// the thing on it that offers the trait [X3; the owner's decision, 2026-12-04].
+    fn let_thing(&self, t: ast::TypeRef<'_>) -> Option<u16> {
+        if !t.with().is_empty() || t.item().is_some() || t.optional() {
+            return None;
+        }
+        self.with_trait(&t.name()?.text)
+    }
+
+    /// `for f: Freezable in entities` [M8, X3; the owner's decision, 2026-12-04]: a
+    /// loop's filter that is a trait, over entities or players, runs for the items
+    /// that offer it, its name the thing on each that does. The trait; none for any
+    /// other filter (a trait over things of that trait is their own type).
+    fn loop_thing(&self, f: ast::ForStmt<'_>, item: Ty) -> Option<u16> {
+        let t = f.filter()?;
+        if !matches!(item, Ty::Entity | Ty::Player) {
+            return None;
+        }
+        self.let_thing(t)
+    }
+
+    /// The loop's local, and for a filter that is a trait ([`Self::loop_thing`]) the
+    /// local its name is, the thing, and the trait. The item is then in a local no
+    /// source names (`f#item`).
+    fn loop_local(
+        &mut self,
+        f: ast::ForStmt<'_>,
+        name: &SyntaxToken,
+        item: Ty,
+    ) -> (LocalId, Option<(LocalId, u16)>) {
+        let Some(t) = self.loop_thing(f, item) else {
+            self.local_name(name);
+            return (
+                self.declare(&name.text, item, false, name.range, None),
+                None,
+            );
+        };
+        let local = self.declare(
+            &format!("{}#item", name.text),
+            item,
+            false,
+            name.range,
+            None,
+        );
+        self.local_name(name);
+        let thing = self.declare(&name.text, Ty::Thing(t), false, name.range, None);
+        (local, Some((thing, t)))
+    }
+
+    /// The traits a loop's filter names in its `with` (`for e: Entity with
+    /// Freezable in …`), each the thing on the item that offers it, `e.Freezable`,
+    /// in a local of its own: asked of each item as an `if let`'s `with` asks it
+    /// [M8, X3; the owner's decision, 2026-12-04]. Over items that aren't entities
+    /// the filter's own check says so.
+    fn loop_traits(
+        &mut self,
+        f: ast::ForStmt<'_>,
+        name: &SyntaxToken,
+        local: LocalId,
+        item: Ty,
+    ) -> Vec<(LocalId, u16)> {
+        let Some(t) = f.filter() else {
+            return Vec::new();
+        };
+        if !matches!(item, Ty::Entity | Ty::Player) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (w, _) in self.cx.prelude.with_of(t) {
+            let Some(tr) = self.with_trait(&w) else {
+                continue;
+            };
+            if out.iter().any(|&(_, x)| x == tr) {
+                continue;
+            }
+            let hidden = self.declare(
+                &format!("{}.{w}", name.text),
+                Ty::Thing(tr),
+                false,
+                name.range,
+                None,
+            );
+            self.trait_withs.push((local, w, hidden, tr));
+            out.push((hidden, tr));
         }
         out
     }
@@ -2885,7 +2990,7 @@ impl Cx<'_> {
         // always there, narrowed by the components it must have [F2].
         let narrows = i
             .let_type()
-            .is_some_and(|t| !self.cx.prelude.with_of(t).is_empty());
+            .is_some_and(|t| !self.cx.prelude.with_of(t).is_empty() || self.let_thing(t).is_some());
         let inner = match value.ty {
             Ty::Opt(t) => *t,
             Ty::Error => Ty::Error,
@@ -2911,7 +3016,13 @@ impl Cx<'_> {
         let mut with = Vec::new();
         let mut traits: Vec<String> = Vec::new();
         let mut with_at = name.map_or(range.start, |n| n.range.end);
-        if let Some(t) = i.let_type() {
+        // `if let f: Freezable = e`: the thing on the entity that offers the trait
+        // [X3; the owner's decision, 2026-12-04].
+        let thing = i
+            .let_type()
+            .and_then(|t| self.let_thing(t))
+            .filter(|_| matches!(inner, Ty::Entity | Ty::Player));
+        if let Some(t) = i.let_type().filter(|_| thing.is_none()) {
             with_at = t.range().end;
             if let Some(declared) = self.type_ref(t)
                 && !declared.is_error()
@@ -2955,6 +3066,19 @@ impl Cx<'_> {
             }
         }
         self.scopes.push(Vec::new());
+        let mut bound = Vec::new();
+        if let Some(t) = thing {
+            // The entity in a local no source names, the thing in the name's.
+            let n = name.map_or("_", |n| n.text.as_str());
+            let local = self.declare(&format!("{n}#entity"), inner, false, range, None);
+            if let Some(n) = name {
+                self.local_name(n);
+            }
+            let at = name.map_or(range, |n| n.range);
+            let hidden = self.declare(n, Ty::Thing(t), false, at, None);
+            bound.push((local, inner, hidden, t));
+            return (local, with, bound);
+        }
         let local = match name {
             Some(n) => {
                 self.local_name(n);
@@ -2962,7 +3086,6 @@ impl Cx<'_> {
             }
             None => self.declare("_", inner, false, range, None),
         };
-        let mut bound = Vec::new();
         if matches!(inner, Ty::Entity | Ty::Player) {
             for tname in traits {
                 let Some(t) = self.with_trait(&tname) else {
@@ -6375,6 +6498,27 @@ impl Cx<'_> {
                 range,
             },
             MemberOf::ThingEntity => thing_entity(receiver, range),
+            MemberOf::ThingBlock => Expr {
+                kind: ExprKind::ThingBlock(receiver),
+                ty: Ty::opt(Ty::FoundBlock),
+                range,
+            },
+            MemberOf::BlockAs(key) => Expr {
+                kind: ExprKind::BlockAs {
+                    value: receiver,
+                    key,
+                },
+                ty: Ty::opt(Ty::FoundBlock),
+                range,
+            },
+            MemberOf::BlockCentre => match self.cx.prelude.host_ty("Vec3") {
+                Some(ty) => Expr {
+                    kind: ExprKind::BlockCentre(receiver),
+                    ty,
+                    range,
+                },
+                None => error_expr(range),
+            },
             MemberOf::OfThingEntity(member) => {
                 self.of_thing_entity(receiver, member, n, call, range)
             }
@@ -6608,7 +6752,11 @@ impl Cx<'_> {
         e
     }
 
-    /// A member of the entity a thing is on, read on the thing: `thing.position`.
+    /// Where a thing is, read on the thing: `thing.position`. A thing that is a
+    /// block is at its cell's centre; any other at its entity's position. As
+    /// `thing.block?.position ?? thing.entity.position`, so a mod that asks has wide
+    /// things, which tell a cell from an entity [X3, X5]. The thing is read twice,
+    /// as a thing is a value read from a local or a list.
     #[inline(never)]
     fn of_thing_entity(
         &mut self,
@@ -6618,7 +6766,43 @@ impl Cx<'_> {
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
     ) -> Expr {
-        self.host_value(Box::new(thing_entity(thing, range)), member, n, call, range)
+        let on_entity = self.host_value(
+            Box::new(thing_entity(thing.clone(), range)),
+            member,
+            n,
+            call,
+            range,
+        );
+        let vec3 = self.cx.prelude.host_ty("Vec3");
+        if call.is_some() || vec3 != Some(on_entity.ty) {
+            return on_entity;
+        }
+        let ty = on_entity.ty;
+        self.scopes.push(Vec::new());
+        let found = self.declare("?", Ty::FoundBlock, false, thing.range, None);
+        self.scopes.pop();
+        let centre = Expr {
+            kind: ExprKind::BlockCentre(Box::new(Expr {
+                kind: ExprKind::Local(found),
+                ty: Ty::FoundBlock,
+                range,
+            })),
+            ty,
+            range,
+        };
+        let block = Expr {
+            kind: ExprKind::ThingBlock(thing),
+            ty: Ty::opt(Ty::FoundBlock),
+            range,
+        };
+        Expr {
+            kind: ExprKind::OptOr {
+                value: Box::new(chain_of(block, found, centre, range)),
+                default: Box::new(on_entity),
+            },
+            ty,
+            range,
+        }
     }
 
     /// Function `mi` of trait `t`, called on a thing that offers it [X3]; `at`
@@ -9047,6 +9231,10 @@ impl Cx<'_> {
             self.might_be_none(receiver);
             return MemberOf::Unknown;
         }
+        // A block a query found: what type it is, and where [X5].
+        if receiver.ty == Ty::FoundBlock {
+            return self.found_block_member(n, called);
+        }
         // A thing that offers a trait: what the trait promises, and where it is.
         if let Ty::Thing(t) = receiver.ty {
             return self.thing_member(t, n, called);
@@ -9277,6 +9465,7 @@ impl Cx<'_> {
                 return MemberOf::Unknown;
             }
             (None, false) if n.text == "entity" => return MemberOf::ThingEntity,
+            (None, false) if n.text == "block" => return MemberOf::ThingBlock,
             (None, false) if n.text == "position" => {
                 if let Some(m) = self.host_member_of(Ty::Entity, "position") {
                     return MemberOf::OfThingEntity(m);
@@ -9300,8 +9489,62 @@ impl Cx<'_> {
                     fns.join(", ")
                 )
             };
-            Diagnostic::error("P0438", n.range, format!("A `{name}` has no `{}`.", n.text))
-                .help(format!("{promises} `.entity` and `.position` work too."))
+            Diagnostic::error("P0438", n.range, format!("A `{name}` has no `{}`.", n.text)).help(
+                format!("{promises} `.entity`, `.block` and `.position` work too."),
+            )
+        }));
+        MemberOf::Unknown
+    }
+
+    /// What a found block is asked (`thing.block?…`) [X5]: whether it is a block
+    /// type, by the type's name (`.Conveyor`, the mod's own or a dependency's `pub
+    /// block`: the same block, or none), and `.position`, its centre. A dependency's
+    /// block type is asked by the key its surface names; a name two dependencies
+    /// share, written bare, is P0609, as a component's is.
+    fn found_block_member(&mut self, n: &SyntaxToken, called: bool) -> MemberOf {
+        if !called && n.text == "position" {
+            return MemberOf::BlockCentre;
+        }
+        // The mod's own block type of the name, a dependency's the file imports
+        // under it, or the one dependency's that has it [X1].
+        let held = self.held(&n.text);
+        let block = self
+            .cx
+            .components
+            .iter()
+            .find(|c| c.is_block() && c.name == held);
+        if !called && let Some(c) = block {
+            // Its type's key: its definition's, or the one its mod's surface names.
+            let key = c.block.as_ref().and_then(|b| b.key.clone());
+            if key.is_none()
+                && let Some(m) = c.foreign.clone()
+            {
+                // A surface written before surfaces named blocks' keys.
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0438",
+                        n.range,
+                        format!("`{m}` doesn't say which block type its `{}` is.", n.text),
+                    )
+                    .help(format!(
+                        "its surface was written before surfaces named blocks' keys: build against a release of `{m}` built since"
+                    ))
+                }));
+            }
+            // A block of the mod's own with no definition is reported where it is
+            // declared.
+            return key.map_or(MemberOf::Unknown, MemberOf::BlockAs);
+        }
+        if !called && let Some((a, b)) = self.cx.prelude.component_clash(&n.text) {
+            let d = crate::items::clash_error(&n.text, "block type", a, b, n.range);
+            self.report(diag(|| d));
+            return MemberOf::Unknown;
+        }
+        self.report(diag(|| {
+            Diagnostic::error("P0438", n.range, format!("A block has no `{}`.", n.text))
+                .help(
+                    "ask it whether it is a block type by the type's name (`.Conveyor`), or where it is (`.position`)",
+                )
         }));
         MemberOf::Unknown
     }
@@ -12592,8 +12835,9 @@ impl Cx<'_> {
         if matches!(t.text.as_str(), "max" | "min") {
             return Some(self.min_max(t, args, range));
         }
-        // `sin(angle)`: the engine's deterministic maths on every host [P7].
-        if t.text == "sin" {
+        // `sin(angle)`, `sqrt(x)`, …: the engine's deterministic maths on every host
+        // [P7].
+        if MATHS_NAMES.contains(&t.text.as_str()) {
             return Some(self.maths_call(t, args, range));
         }
         // `random(in: 2..4)`: a whole number in a range, drawn from the world's seed
@@ -14578,28 +14822,88 @@ impl Cx<'_> {
         }
     }
 
-    /// `sin(angle)`: the sine of an angle, a plain number [P7]. A plain number is no
-    /// angle: it is offered its unit, as anywhere an angle is wanted (a bare `0` is
-    /// one).
+    /// A maths function [P7]: `sin`, `cos` and `tan` of an angle, a plain number;
+    /// `asin`, `acos` and `atan` of a plain number, an angle; `atan2(y, x)` of two plain
+    /// numbers, the angle of the point (x, y); `exp`, `ln`, `pow` and `sqrt` of plain
+    /// numbers, a plain number. A plain number is no angle: it is offered its unit,
+    /// as anywhere an angle is wanted (a bare `0` is one). A quantity is no plain
+    /// number: it is made plain by dividing by its unit, as `round`'s is.
     fn maths_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
-        let [arg] = args else {
+        use crate::thir::Maths as M;
+        let (f, angle_in, arity, ty) = match t.text.as_str() {
+            "sin" => (M::Sin, true, 1, Ty::Float),
+            "cos" => (M::Cos, true, 1, Ty::Float),
+            "tan" => (M::Tan, true, 1, Ty::Float),
+            "asin" => (M::Asin, false, 1, Ty::Angle),
+            "acos" => (M::Acos, false, 1, Ty::Angle),
+            "atan" => (M::Atan, false, 1, Ty::Angle),
+            "atan2" => (M::Atan2, false, 2, Ty::Angle),
+            "exp" => (M::Exp, false, 1, Ty::Float),
+            "ln" => (M::Ln, false, 1, Ty::Float),
+            "pow" => (M::Pow, false, 2, Ty::Float),
+            _ => (M::Sqrt, false, 1, Ty::Float),
+        };
+        if args.len() != arity {
+            let what = match (angle_in, arity) {
+                (true, _) => "one angle",
+                (false, 1) => "one number",
+                _ => "two numbers",
+            };
             self.report(diag(|| {
-                Diagnostic::error("P0216", range, format!("`{}` takes one angle", t.text))
+                Diagnostic::error("P0216", range, format!("`{}` takes {what}", t.text))
             }));
             return error_expr(range);
-        };
-        let Some(v) = arg.value() else {
-            return error_expr(range);
-        };
-        let x = self.expr(v, Some(Ty::Angle));
-        let x = self.coerce(x, Ty::Angle);
-        if !x.ty.fits(Ty::Angle) {
-            self.expect(&x, Ty::Angle, &format!("`{}`'s value", t.text));
-            return error_expr(range);
+        }
+        let mut xs = Vec::new();
+        for arg in args {
+            let Some(v) = arg.value() else {
+                return error_expr(range);
+            };
+            let x = if angle_in {
+                let x = self.expr(v, Some(Ty::Angle));
+                let x = self.coerce(x, Ty::Angle);
+                if !x.ty.fits(Ty::Angle) {
+                    self.expect(&x, Ty::Angle, &format!("`{}`'s value", t.text));
+                    return error_expr(range);
+                }
+                x
+            } else {
+                let x = self.expr(v, Some(Ty::Float));
+                if x.ty.is_quantity() {
+                    let unit = unit_of(x.ty);
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0217",
+                            x.range,
+                            format!(
+                                "`{}` takes a plain number, but this is {}",
+                                t.text,
+                                x.ty.a()
+                            ),
+                        )
+                        .help(format!(
+                            "make it plain first by dividing by its unit: `{}(x / 1{unit})`",
+                            t.text
+                        ))
+                    }));
+                    return error_expr(range);
+                }
+                let x = self.coerce(x, Ty::Float);
+                if x.ty == Ty::Int {
+                    *to_float(Box::new(x))
+                } else {
+                    if !x.ty.fits(Ty::Float) {
+                        self.expect(&x, Ty::Float, &format!("`{}`'s value", t.text));
+                        return error_expr(range);
+                    }
+                    x
+                }
+            };
+            xs.push(x);
         }
         Expr {
-            kind: ExprKind::Maths(crate::thir::Maths::Sin, Box::new(x)),
-            ty: Ty::Float,
+            kind: ExprKind::Maths(f, xs),
+            ty,
             range,
         }
     }
@@ -16716,6 +17020,11 @@ fn brush_edit_fix(target: &str, args: &[ast::Arg<'_>]) -> (&'static str, Vec<cra
     ("edit.clear", edits)
 }
 
+/// The maths functions [P7], called by their bare names.
+pub const MATHS_NAMES: [&str; 11] = [
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "ln", "pow", "sqrt",
+];
+
 fn unit_of(want: Ty) -> &'static str {
     match want {
         Ty::Angle => "deg",
@@ -16847,6 +17156,28 @@ fn filtered(
         otherwise: Vec::new(),
         range,
     }]
+}
+
+/// A loop's body run only for an item that offers each trait its filter names, the
+/// thing on it bound in that trait's local ([`Cx::loop_traits`]) [M8, X3].
+fn offered(
+    item: LocalId,
+    ty: Ty,
+    traits: impl DoubleEndedIterator<Item = (LocalId, u16)>,
+    body: Vec<Stmt>,
+    range: TextRange,
+) -> Vec<Stmt> {
+    traits.rev().fold(body, |body, (hidden, t)| {
+        vec![with_trait_stmt(
+            item,
+            ty,
+            hidden,
+            t,
+            body,
+            Vec::new(),
+            range,
+        )]
+    })
 }
 
 fn with_trait_stmt(

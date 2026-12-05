@@ -39,7 +39,9 @@ truthiness. An `if` with an `else` can be a value ([Expressions](expressions.md#
 
 `if let name = optional { … } else { … }` runs the first block when the value is there,
 with `name` holding it. `if let name: Type = value` runs it when the value is of that
-type, or carries the components named: `if let p: Player with Purse = who`.
+type, or carries the components named: `if let p: Player with Purse = who`. A trait
+alone binds the thing on the entity that offers it: `if let f: Freezable = who` runs
+when `who` offers `Freezable`, with `f` the thing.
 
 ```patina
 component Purse {
@@ -119,7 +121,10 @@ entry; `for n in a..b { … }` for each whole number from `a` to `b`, both in (n
 list (or despawning what's in it) inside the loop is safe. A type after the loop's name
 skips the items that don't match it: `for foe: Entity with Health in found` runs only for
 the entities that carry `Health`. The filter names the type of the list's items, or
-`Entity` with components when they are entities (P0906).
+`Entity` with components when they are entities (P0906). A trait works where a component
+does: over entities, `for f: Freezable in found` runs for those that offer it, `f` the
+thing on each that does, and `for e: Entity with Freezable in found` the same with
+`e.Freezable` the thing.
 
 `while condition { … }` runs while the condition holds. A `while` that nothing in it can
 end (nothing inside changes what its condition reads) is an error. `break` leaves the

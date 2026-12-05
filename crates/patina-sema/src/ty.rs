@@ -287,7 +287,7 @@ pub enum Ty {
     /// 2026-12-01].
     Acceleration,
     /// A rate of angle (`180deg/s`, `0.5turn/s`), in radians per second: an angle
-    /// over a time [D10]. No type name is written for one yet: a value infers it.
+    /// over a time, written `spin` [D10; the owner's decision, 2026-12-04].
     Spin,
     /// How often (`2/s`), a second [T5]. One over a rate is a time.
     Rate,
@@ -337,6 +337,11 @@ pub enum Ty {
     /// type's key: the cell's value as read, whose properties are read as the
     /// type's definition gives them [B6; blocks-1]. No type a script writes.
     BlockState(Interned<String>),
+    /// A block in the world that a query found (`thing.block`): its type's offer
+    /// id and its cell, the thing's lasting form [X3, X5]. Asked whether it is a
+    /// block type (`.Conveyor`, the same block or none) and where it is
+    /// (`.position`, its centre). No type a script writes.
+    FoundBlock,
     /// A value that may be missing (`Task?`, `Team?`) [F1].
     Opt(Interned<Ty>),
     /// `none` before the context says what it is missing.
@@ -362,6 +367,7 @@ impl Ty {
             "distance" => Ty::Distance,
             "speed" => Ty::Speed,
             "acceleration" => Ty::Acceleration,
+            "spin" => Ty::Spin,
             "rate" => Ty::Rate,
             "Moment" => Ty::Moment,
             "TimeOfDay" => Ty::TimeOfDay,
@@ -711,6 +717,7 @@ impl fmt::Display for Ty {
             Ty::Amount(_) => "{amount}",
             Ty::Task => "Task",
             Ty::BlockState(k) => return write!(f, "@{} as read", **k),
+            Ty::FoundBlock => "block",
             Ty::Opt(t) => return write!(f, "{t}?"),
             Ty::None => "none",
             Ty::Unit => "nothing",

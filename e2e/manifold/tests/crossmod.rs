@@ -1201,6 +1201,131 @@ fn a_with_names_a_trait_where_a_component_would_go() {
     server.shutdown().unwrap();
 }
 
+/// A trait in a loop's filter [M8, X3; the owner's decision 3, 2026-12-04]: `for w:
+/// Watched in [user, entity]` runs for the items that offer it, `w` the thing on each;
+/// `for e: Entity with Watched in …` likewise with `e.Watched`; `if let w: Watched =
+/// user` binds the thing when the user offers it. Ada's body and the rig carry the
+/// vault; the lump carries nothing, so its use runs the loops for the rig alone.
+#[test]
+fn a_loops_filter_runs_for_the_items_that_offer_its_trait() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join(VAULT);
+    a_mod(&vault, VAULT, "", VAULT_SCRIPT);
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{VAULT} = \"^0.1\"
+"),
+        "component Poker {
+    sync var looped = 0
+    sync var filtered = 0
+    sync var asked = 0
+
+    on use(user: Entity) {
+        for w: Watched in [user, entity] {
+            looped += 1
+            w.poke()
+        }
+        for e: Entity with Watched in [user] {
+            filtered += 1
+            e.Watched.poke()
+        }
+        if let w: Watched = user {
+            asked += 1
+        }
+    }
+}
+",
+    );
+    Session::open(&vault, &[])
+        .build()
+        .expect("the vault builds");
+    Session::open(&poker, std::slice::from_ref(&vault))
+        .build()
+        .expect("the poker builds");
+    let (vault_part, vault_public) = (format!("{VAULT}:vault"), format!("{VAULT}:vault--public"));
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[&vault_part, &vault_public], false);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{POKER}:poker\": (),
+        \"{POKER}:poker--public\": (),
+        \"{vault_part}\": (),
+        \"{vault_public}\": (),
+    }})
+"
+        ),
+    );
+    write(
+        &players,
+        "data/archetypes/lump.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:lump\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+    }})
+"
+        ),
+    );
+    let booted = ModTest::at(&poker)
+        .with_dev_mod(&vault)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    let lump = support::spawn(&mut server, &format!("{PACK}:lump"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    support::use_entity(&mut server, lump, rig);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    let problems = support::notices(&mut server);
+    assert_eq!(
+        ints(&support::part(
+            &mut server,
+            rig,
+            &format!("{POKER}:poker--public"),
+        )),
+        [3, 1, 1],
+        "ada's use looped over both and asked her; the lump's looped over the rig alone: {problems:#?}"
+    );
+    assert_eq!(
+        ints(&support::part(&mut server, body, &vault_public)),
+        [2],
+        "ada's vault poked by each loop"
+    );
+    assert_eq!(
+        ints(&support::part(&mut server, rig, &vault_public)),
+        [2],
+        "the rig's vault poked once by each use's first loop"
+    );
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}
+
 #[test]
 fn a_trait_function_that_fails_crosses_its_failure() {
     home();

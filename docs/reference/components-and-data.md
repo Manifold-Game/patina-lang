@@ -95,8 +95,13 @@ the trait counts). A struct's offered functions are called directly, with no tab
 component's are reached through **things**.
 
 A value whose type is a trait is a thing: one component of one entity, or one block,
-that offers it. A thing can be asked what the trait promises, plus `.entity` and
-`.position`. `world.all(Trait)` finds every thing that offers it in loaded mods, nearest
+that offers it. A thing can be asked what the trait promises, plus `.entity`,
+`.position` (an entity's position, or a block's cell centre) and `.block`: the block it
+is, `none` when it is an entity's component. A
+block is asked whether it is a block type by the type's name, the mod's own or a
+dependency's `pub block` (two dependencies' blocks of one name are told apart with an
+`import`), giving the same block or `none` (`thing.block?.Conveyor`),
+and where it is (`.position`, its cell's centre). `world.all(Trait)` finds every thing that offers it in loaded mods, nearest
 first with `within:` and `of:`; a thing may be kept in a `var`, a list or across a wait,
 and reads `none` once its entity is gone.
 
@@ -128,7 +133,7 @@ component Thermometer {
 `block Name { … }` is behaviour for one type of block. One script serves every block of
 the type and costs nothing until something happens to one. Inside, `block` is the block
 the run is about (`block.position`). `pub block` puts it on the mod's surface with the
-traits it offers, for mods that depend on it.
+traits it offers and its type's key, for mods that depend on it.
 
 - **State** is the block's **properties**, declared in its definition (the `.block.ron`
   file), where its models, collision and light switch on them. Code reads and changes a
