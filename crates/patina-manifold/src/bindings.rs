@@ -554,6 +554,10 @@ pub enum Lowering {
     ItemTake,
     ItemRoom,
     ItemGive,
+    /// A block's own container, and every stack of one laid on the ground
+    /// ([`crate::block_inventory`]) [B3].
+    BlockInventory,
+    InventoryDropAll,
     /// This host has nothing for it: the call fails the run.
     Missing,
     /// One of a creature's members [H6, `crate::creature`].
@@ -858,6 +862,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:stack.count"
         | "guest:player.id"
         | "guest:block.position"
+        | "guest:block.inventory"
         | "guest:item.count"
         | "guest:item.kind"
         | "guest:item.slot"
@@ -1437,6 +1442,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:inventory.take") => Lowering::ItemTake,
             Some("guest:inventory.room_for") => Lowering::ItemRoom,
             Some("guest:inventory.give") => Lowering::ItemGive,
+            Some("guest:block.inventory") => Lowering::BlockInventory,
+            Some("guest:inventory.drop_all") => Lowering::InventoryDropAll,
             Some("guest:timer.runs") => Lowering::TimerRuns,
             Some("guest:timer.starts") => Lowering::TimerStarts,
             Some("guest:placed.position") => Lowering::PlacedPosition,

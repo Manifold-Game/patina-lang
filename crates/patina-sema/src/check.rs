@@ -5979,6 +5979,46 @@ impl Cx<'_> {
                     ty: Ty::Component(ci as u16),
                     range,
                 },
+                // The container a block's cell hosts: `block.Inventory` [B3].
+                None if self.component.is_block()
+                    && crate::items::block_part(self.cx.prelude, &n.component) =>
+                {
+                    let prelude = self.cx.prelude;
+                    match (
+                        prelude.host_ty("ThisBlock"),
+                        prelude.global("block").cloned(),
+                    ) {
+                        (Some(this), Some(g)) => {
+                            match prelude.member(this, &n.component).cloned() {
+                                Some(m) => Expr {
+                                    kind: ExprKind::HostCall {
+                                        binding: m.id,
+                                        receiver: Box::new(Expr {
+                                            kind: ExprKind::HostCall {
+                                                binding: g.id,
+                                                receiver: Box::new(Expr {
+                                                    kind: ExprKind::Error,
+                                                    ty: Ty::Unit,
+                                                    range,
+                                                }),
+                                                args: Vec::new(),
+                                                missing: None,
+                                            },
+                                            ty: g.result,
+                                            range,
+                                        }),
+                                        args: Vec::new(),
+                                        missing: None,
+                                    },
+                                    ty: m.result,
+                                    range,
+                                },
+                                None => error_expr(range),
+                            }
+                        }
+                        _ => error_expr(range),
+                    }
+                }
                 // Something of the host's the entity has: its own (`mover` is
                 // `entity.PathFollower`).
                 None => match self.cx.prelude.member(Ty::Entity, &n.component).cloned() {

@@ -413,6 +413,33 @@ pub fn check_catch_up(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
     }
 }
 
+/// The trait a block's definition names its container's layout with [B3].
+pub const CONTAINER_LAYOUT: &str = "manifold:container_layout";
+
+/// What is said of a block's `needs` of the container its cell hosts
+/// (`needs storage: Inventory`) [B3; the owner's decision, 2026-12-04]: its
+/// definition names the layout, which says its slots.
+pub fn container_need(c: &ComponentSig, n: &crate::items::NeedSig) -> Option<Diagnostic> {
+    let def = c.block.as_ref()?.def.as_ref()?;
+    if def.traits.iter().any(|t| t == CONTAINER_LAYOUT) {
+        return None;
+    }
+    Some(
+        Diagnostic::error(
+            "P0627",
+            n.component_range,
+            format!(
+                "`{}` names the container the block's cell holds, and the block's definition names no layout for it",
+                n.component
+            ),
+        )
+        .help(format!(
+            "add `\"{CONTAINER_LAYOUT}\": \"base:chest\"` (or a layout of your own) to `traits` in {}",
+            def.file_name()
+        )),
+    )
+}
+
 /// What is said of a block once its members are read: its `use` and its
 /// definition's settings [B1]. Its `catch_up`'s count is [`check_catch_up`]'s.
 pub fn check_block(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {

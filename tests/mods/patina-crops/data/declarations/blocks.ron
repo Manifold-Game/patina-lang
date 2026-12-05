@@ -13,4 +13,5 @@
     "blocks/mason.ron",
     "blocks/hoard.ron",
     "blocks/jar.ron",
+    "blocks/chest.ron",
 ]

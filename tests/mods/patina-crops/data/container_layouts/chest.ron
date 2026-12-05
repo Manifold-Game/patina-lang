@@ -1,0 +1,13 @@
+// The test-only chest's container (scripts/chest.pta): three slots, its stacks
+// spilled on the ground when the block goes.
+[
+    ContainerLayout(
+        id: "patina-crops:chest",
+        hosts: [Block],
+        audience: Viewers,
+        acl: Public,
+        reach: Some(8.0),
+        on_remove: Spill(Ground),
+        sections: [ Section(name: "items", topology: List(3)) ],
+    ),
+]

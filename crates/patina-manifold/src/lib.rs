@@ -11,6 +11,7 @@ pub mod assets;
 pub mod bindings;
 pub mod block_cells;
 pub mod block_defs;
+pub mod block_inventory;
 pub mod blocks;
 pub mod body;
 pub mod brain_defs;

@@ -1,0 +1,9 @@
+// Test-only: a usable block whose cell holds a container (B3; scripts/chest.pta),
+// its layout data/container_layouts/chest.ron.
+Block(
+    name: "patina-crops:chest",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-crops:block/ticker"),
+    traits: { "manifold:usable": true, "manifold:container_layout": "patina-crops:chest" },
+)

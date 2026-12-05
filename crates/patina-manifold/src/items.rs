@@ -85,6 +85,13 @@ impl Glue<'_> {
             vec![ValTy::I64, ValTy::I64, ValTy::I64],
             vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
         );
+        self.or_block(
+            m,
+            &mut b,
+            crate::block_inventory::BLOCK_TAKE,
+            3,
+            &[ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
+        );
         let (handle, id, slot) = (b.param(0), b.param(1), b.param(2));
         let none = vec![i32c(0), i32c(0), i32c(0), i32c(0), i64c(0)];
         // A slot number below zero, or past what an `u32` counts, is no slot.
@@ -227,6 +234,13 @@ impl Glue<'_> {
             ],
             vec![ValTy::I32],
         );
+        self.or_block(
+            m,
+            &mut b,
+            crate::block_inventory::BLOCK_ROOM,
+            6,
+            &[ValTy::I32],
+        );
         let (handle, id) = (b.param(0), b.param(1));
         let (kind, kind_len, count) = (b.param(3), b.param(4), b.param(5));
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
@@ -260,6 +274,13 @@ impl Glue<'_> {
                 ValTy::I64,
             ],
             vec![ValTy::I32],
+        );
+        self.or_block(
+            m,
+            &mut b,
+            crate::block_inventory::BLOCK_GIVE,
+            6,
+            &[ValTy::I32],
         );
         let (handle, id, held) = (b.param(0), b.param(1), b.param(2));
         // `GuestInto::Entity`: the entity's root container.
