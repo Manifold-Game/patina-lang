@@ -659,6 +659,79 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// The function the host runs for another mod's call of `o`, a glue mod's offer
+    /// for a dependency's block type, on a cell of that type [X3, E7; the owner's
+    /// decision, 2026-12-05]: `(bundle, space, space, x, y, z, type, args, len) ->
+    /// (bytes, len)`, as [`Self::block_offer_entry`]'s. The block is the dependency's,
+    /// so the glue reads none of its state: its function is handed the block as a
+    /// search finds it (`self`: its type's offer id and its cell), and has no
+    /// frames.
+    pub fn glue_block_offer_entry(
+        &self,
+        o: &crate::offers::Offered<'_>,
+        prelude: &patina_sema::HostPrelude,
+    ) -> Result<Function, String> {
+        let tf = &prelude.traits[o.trait_id as usize].fns[o.method];
+        let key = o.comp.glue_for.as_ref().and_then(|g| g.block.as_ref());
+        let key = key.ok_or_else(|| format!("`{}` names no block type's key", o.comp.name))?;
+        let mut b = FnBuilder::new(
+            block_entry_name(&o.func.qualified),
+            vec![
+                ValTy::I32,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+            ],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let bundle = b.param(0);
+        let cell = [b.param(1), b.param(2), b.param(3), b.param(4), b.param(5)];
+        let args = b.param(7);
+        b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        self.no_timer_runs(&mut b);
+        let subject = cell_subject(&mut b, cell);
+        // The block as a search finds it: its type's offer id, its world's two
+        // halves, x and y in one value, z and the mark that it is a cell in the last.
+        let [hi, lo, x, y, z] = cell;
+        let x = b.un(UnOp::ExtendU, ValTy::I32, l(x));
+        let y = b.un(UnOp::ExtendU, ValTy::I32, l(y));
+        let y = b.bin64(BinOp::Shl, l(y), i64c(32));
+        let xy = b.bin64(BinOp::Or, l(x), l(y));
+        let z = b.un(UnOp::ExtendU, ValTy::I32, l(z));
+        let zc = b.bin64(BinOp::Or, l(z), i64c(1 << 32));
+        let offer = block_offer_id(key) as i64;
+        let p = b.set(ValTy::I32, Expr::Op(l(args)));
+        // No frame table, no entity: the glue holds nothing of its own on the block.
+        let mut call_args = vec![
+            i32c(0),
+            i64c(0),
+            l(subject),
+            i64c(offer),
+            l(hi),
+            l(lo),
+            l(xy),
+            l(zc),
+        ];
+        for (_, ty) in &tf.params {
+            let outs: Vec<Local> = flat(*ty).into_iter().map(|t| b.local(t)).collect();
+            crate::wire::decode(&mut b, *ty, &outs, &mut 0, p);
+            call_args.extend(outs.into_iter().map(l));
+        }
+        let r = b.call_fn(
+            &o.func.qualified,
+            call_args,
+            &patina_ir::lower::flat_result(tf.ret, tf.fails),
+        );
+        let reply = crate::xcalls::answer_bytes(&mut b, tf.ret, tf.fails, &r);
+        b.ret(reply.to_vec());
+        Ok(b.finish())
+    }
+
     /// `manifold:ecs/plugin-block-calls#call-on-block`: another mod's call of a
     /// function one of the mod's block types offers, on a cell of that type,
     /// by the function's id [E7]. `offered`: each id and its entry

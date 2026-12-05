@@ -99,9 +99,16 @@ fn param(p: &HandlerParam, s: &mut Sides) {
         with_at,
         with_ranges,
         default,
+        held,
     } = p;
     s.what(&(name, label, ty, filter, with, default));
     s.place(&(name_range, with_at, with_ranges));
+    // The component a parameter takes (`d: Door`) [the owner's decision,
+    // 2026-12-05].
+    if let Some((c, at)) = held {
+        s.what(c);
+        s.place(at);
+    }
 }
 
 fn var(v: &VarSig, s: &mut Sides) {

@@ -1507,6 +1507,11 @@ impl Db {
         for (file, d) in patina_sema::items::glue_targets(&prelude, &mut components) {
             diagnostics.push(d.in_file(&file));
         }
+        // A function's parameter that takes one of the mod's components (`d: Door`)
+        // [the owner's decision, 2026-12-05].
+        for (file, d) in patina_sema::items::component_params(&prelude, &mut components) {
+            diagnostics.push(d.in_file(&file));
+        }
         // What each component leaves to its traits' defaults is its own function,
         // with the trait's code [X3].
         patina_sema::items::offered_defaults(&prelude, &mut components);

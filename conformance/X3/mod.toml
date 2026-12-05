@@ -33,3 +33,13 @@ version = "1.0.0"
 [dependencies]
 base = "0.3"
 beltworks = "2"
+
+# emberrails/mod.toml: a glue mod depending on base and rails, which lets rails'
+# conveyor block burn [the owner's decision, 2026-12-05]
+[mod]
+id = "emberrails"
+version = "1.0.0"
+
+[dependencies]
+base = "0.3"
+rails = "1"

@@ -4190,6 +4190,14 @@ impl Backend {
         // A block type's offers are under its offer id [E7]; a glue mod's, under the
         // dependency's component type it names [crossmod-1 G].
         let offer_id = |c: &ComponentSig| -> Result<u64, String> {
+            // A glue mod's for a dependency's block type, under that type's offer id,
+            // its key as the dependency's surface names it [X3; the owner's
+            // decision, 2026-12-05].
+            if patina_sema::items::is_glue_block(c) {
+                let key = c.glue_for.as_ref().and_then(|g| g.block.as_ref());
+                let key = key.ok_or_else(|| format!("`{}` names no block type's key", c.name))?;
+                return Ok(blocks::block_offer_id(key));
+            }
             if let Some(patina_sema::Ty::Remote(ci)) = c.holder.self_ty()
                 && patina_sema::items::is_glue(c)
             {
@@ -4278,6 +4286,14 @@ impl Backend {
                     glue.item_offer_entry(&mut m, o, input.prelude, &frames, &kind, &defaults)?;
                 item_offer_entries.push((id, f.name.clone()));
                 f
+            } else if patina_sema::items::is_glue_block(o.comp) {
+                // A glue mod's for a dependency's block type: called on one of its
+                // cells, through the mod's block export [X3; the owner's decision,
+                // 2026-12-05].
+                let f = glue.glue_block_offer_entry(o, input.prelude)?;
+                block_offer_entries.push((id, f.name.clone()));
+                block_fails |= tf.fails.is_some();
+                f
             } else if patina_sema::items::is_glue(o.comp) {
                 let f = glue.glue_offer_entry(&mut m, o, input.prelude)?;
                 offer_entries.push((id, f.name.clone()));
@@ -4288,7 +4304,11 @@ impl Backend {
                 f
             };
             // One that can fail answers its failure marked [crossmod-1].
-            if tf.fails.is_some() && !o.comp.is_block() && !o.comp.is_item() {
+            if tf.fails.is_some()
+                && !o.comp.is_block()
+                && !o.comp.is_item()
+                && !patina_sema::items::is_glue_block(o.comp)
+            {
                 failing_entries.insert(f.name.clone());
             }
             m.functions.push(f);

@@ -136,7 +136,8 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         loops: 0,
         server_loops: 0,
         map_ok: false,
-        block_mod: None,
+        member_mod: None,
+        taken: Vec::new(),
         task: None,
         cell: false,
         mask: false,
@@ -251,6 +252,9 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     for p in params_sig {
         let id = c.declare(&p.name, p.ty, false, p.name_range, None);
         params.push(id);
+        if p.held.is_some() {
+            c.taken.push(id);
+        }
         c.withs.push((id, p.with.clone(), p.with_at));
     }
     // A trait a parameter's `with` names (`on use(by: Entity with Freezable)`): the
@@ -571,10 +575,15 @@ struct Cx<'a> {
     /// The next expression checked is where a map may stand: what it is asked of,
     /// an entry's key, or the map a loop goes over [A5]. Taken by [`Self::expr`].
     map_ok: bool,
-    /// The dependency the next member of a found block names its block type by
-    /// (`thing.block?.beltworks.Conveyor`) [X1, X5]. Taken by
-    /// [`Self::found_block_member`].
-    block_mod: Option<String>,
+    /// The mod the next member names its type by: a found block's block type
+    /// (`thing.block?.beltworks.Conveyor`), an entity's component
+    /// (`by.belta.Gauge`) [X1, X5]. Taken by [`Self::found_block_member`] and
+    /// [`Self::member_of`].
+    member_mod: Option<String>,
+    /// The parameters that take one of the mod's components (`d: Door`): a `pub var`
+    /// of it is changed through them as through `entity.Door` [the owner's
+    /// decision, 2026-12-05].
+    taken: Vec<LocalId>,
     /// The function is one a brain names as a task [H4]: its name. Every way out
     /// says how it went.
     task: Option<String>,
@@ -1634,9 +1643,10 @@ impl Cx<'_> {
         })
     }
 
-    /// `player.Wallet.coins` or `wallet.coins` (a needed component's) assigned to,
-    /// where the var is a `pub var` of the mod's own component: what changes it, its
-    /// type and how it is written [C3]. `Some(None)` when the entity's side has a
+    /// `player.Wallet.coins`, `wallet.coins` (a needed component's) or `w.coins` (a
+    /// parameter that takes the component) assigned to, where the var is a `pub var`
+    /// of the mod's own component: what changes it, its type and how it is written
+    /// [C3]. `Some(None)` when the entity's side has a
     /// mistake (reported); `None` for any other place.
     fn pub_var_target(&mut self, place: ast::Expr<'_>) -> Option<Option<(Through, Ty, String)>> {
         let AK::Field {
@@ -1646,7 +1656,19 @@ impl Cx<'_> {
         else {
             return None;
         };
+        // `d.shut = false`, `d` a parameter that takes the component (`d: Door`).
+        let taken = match base.kind() {
+            AK::Name(t) => self
+                .lookup(&t.text)
+                .filter(|id| self.taken.contains(id))
+                .and_then(|id| match self.locals[id.0 as usize].ty {
+                    Ty::Remote(ci) => Some(ci as usize),
+                    _ => None,
+                }),
+            _ => None,
+        };
         let (ci, needed) = match base.kind() {
+            _ if taken.is_some() => (taken?, false),
             AK::Name(t) if self.lookup(&t.text).is_none() => {
                 let (_, need) = self.component.need(&t.text)?;
                 (self.component_named(&need.component)?, true)
@@ -3862,7 +3884,38 @@ impl Cx<'_> {
                 range,
             };
         }
+        // One of the mod's components (`d: Door`, `by.Door`) where a trait it offers
+        // is wanted: the thing of it on its entity, as `self` is [the owner's
+        // decision, 2026-12-05].
+        if let (Ty::Thing(tr), Ty::Remote(ci)) = (want, out.ty)
+            && let Some(offer) = self.own_offer(ci, tr)
+        {
+            let range = out.range;
+            return Expr {
+                kind: ExprKind::OwnThing {
+                    entity: Box::new(Expr {
+                        kind: out.kind,
+                        ty: Ty::Entity,
+                        range,
+                    }),
+                    offer,
+                },
+                ty: want,
+                range,
+            };
+        }
         body_of(out, want)
+    }
+
+    /// The offer of trait `tr` by the mod's own component `ci`, when it offers it:
+    /// its type id, the `fnv1a` of its key, a kept thing's offer.
+    fn own_offer(&self, ci: u16, tr: u16) -> Option<u64> {
+        let c = self.cx.components.get(ci as usize)?;
+        if c.foreign.is_some() || !c.offers.iter().any(|(o, _)| *o == tr) {
+            return None;
+        }
+        let key = self.cx.prelude.component_keys.get(&c.name)?;
+        Some(patina_host::fnv1a(key.as_bytes(), patina_host::FNV_OFFSET))
     }
 
     /// Check `e`, as a value of type `expected` when the context wants one (see
@@ -4260,6 +4313,46 @@ impl Cx<'_> {
         let (Some(base), Some(name)) = (base, name) else {
             return error_expr(range);
         };
+        // `by.belta.Gauge?`: that mod's component on the entity, or none [X1].
+        if let AK::Field {
+            base: Some(inner),
+            name: Some(m),
+        } = base.kind()
+            && let Some(id) = self.mod_member(inner, m)
+        {
+            let on = self.receiver(inner);
+            if on.ty.is_error() {
+                return error_expr(range);
+            }
+            if self.by_its_mod(on.ty, m, &id, name) {
+                let Some(ci) = self.mod_component(&id, &name.text) else {
+                    let written = id.replace('-', "_");
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0438",
+                            name.range,
+                            format!("`{written}` has no component `{}`.", name.text),
+                        )
+                        .help("a mod's component is named by its mod when it is a `pub component` of that mod")
+                    }));
+                    return error_expr(range);
+                };
+                return Expr {
+                    kind: ExprKind::ComponentOn(
+                        Box::new(body_of(*on, Ty::Entity)),
+                        self.cx.components[ci].name.clone(),
+                    ),
+                    ty: Ty::opt(Ty::Remote(ci as u16)),
+                    range,
+                };
+            }
+            let mut mid = self.chained(inner, on, m, None, base.0.range, How::default());
+            self.expr_end(&mut mid, true, None);
+            if mid.ty.is_error() {
+                return error_expr(range);
+            }
+            return self.asked_on(mid, name, range);
+        }
         let on = self.expr(base, None);
         if on.ty.is_error() {
             return error_expr(range);
@@ -4429,6 +4522,31 @@ impl Cx<'_> {
         }
     }
 
+    /// Whether `on.m.n`, on a value of type `on`, names mod `id`'s component `n`
+    /// (`by.belta.Gauge`): `on` is an entity or a player, and `m` is no member the
+    /// host gives it, or `id` has the component [X1; the owner's decision,
+    /// 2026-12-05].
+    fn by_its_mod(&self, on: Ty, m: &SyntaxToken, id: &str, n: &SyntaxToken) -> bool {
+        matches!(on, Ty::Entity | Ty::Player)
+            && (self.cx.prelude.member(on, &m.text).is_none()
+                || self.mod_component(id, &n.text).is_some())
+    }
+
+    /// Mod `id`'s component `name`, by its index: a dependency's `pub` one, or the
+    /// mod's own when `id` is its own [X1].
+    fn mod_component(&self, id: &str, name: &str) -> Option<usize> {
+        let prelude = self.cx.prelude;
+        let held = prelude.component_name("", Some(id), name);
+        self.cx.components.iter().position(|c| {
+            c.is_component()
+                && c.name == held
+                && match &c.foreign {
+                    Some(f) => f == id,
+                    None => id == prelude.module,
+                }
+        })
+    }
+
     /// `inner?.m.n`, `m` naming mod `id` ([`Self::mod_member`]): on a block that
     /// may be there (`thing.block?.rollers.Conveyor`), whether it is that mod's
     /// block type `n`, `none` when there is no block; on anything else,
@@ -4445,10 +4563,13 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Expr {
         let value = self.asked_base(inner);
-        if matches!(value.ty, Ty::Opt(t) if *t == Ty::FoundBlock) {
-            self.block_mod = Some(id);
+        // `foes.first?.belta.Gauge`: the component of that mod on the entity, when
+        // there is one [X1].
+        let entity = matches!(value.ty, Ty::Opt(t) if self.by_its_mod(*t, m, &id, n));
+        if entity || matches!(value.ty, Ty::Opt(t) if *t == Ty::FoundBlock) {
+            self.member_mod = Some(id);
             let out = self.opt_member_on(value, n, None, range, How::default());
-            self.block_mod = None;
+            self.member_mod = None;
             return out;
         }
         let mut mid = self.opt_member_on(value, m, None, b.0.range, How::default());
@@ -4457,8 +4578,9 @@ impl Cx<'_> {
     }
 
     /// `inner.m.n`, `m` naming mod `id` ([`Self::mod_member`]): on a found block,
-    /// whether it is that mod's block type `n`; on anything else, `inner.m` read
-    /// as [`Self::field`] reads it, then its `n`. `inner` is checked once.
+    /// whether it is that mod's block type `n`; on an entity, that mod's component
+    /// `n` on it ([`Self::by_its_mod`]); on anything else, `inner.m` read as
+    /// [`Self::field`] reads it, then its `n`. `inner` is checked once.
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     fn mod_member_field(
@@ -4478,10 +4600,15 @@ impl Cx<'_> {
                 && matches!(receiver.ty, Ty::Opt(_))
                 && matches!(&receiver.kind, ExprKind::OptChain { then, .. }
                     if then.ty == Ty::FoundBlock));
-        if found_block {
-            self.block_mod = Some(id);
+        // `by.belta.Gauge`: the component of that mod on the entity [X1].
+        let entity = self.by_its_mod(receiver.ty, m, &id, n)
+            || (!matches!(inner.kind(), AK::Paren(_))
+                && matches!(&receiver.kind, ExprKind::OptChain { then, .. }
+                    if self.by_its_mod(then.ty, m, &id, n)));
+        if found_block || entity {
+            self.member_mod = Some(id);
             let out = self.chained(inner, receiver, n, None, range, How::default());
-            self.block_mod = None;
+            self.member_mod = None;
             return out;
         }
         let said = self.diags.len();
@@ -9471,6 +9598,13 @@ impl Cx<'_> {
 
     /// What `receiver.n` is. A name that is nothing there is reported here.
     fn member_of(&mut self, receiver: &Expr, n: &SyntaxToken, called: bool) -> MemberOf {
+        // `by.belta.Gauge`: the component of the mod named first [X1; the owner's
+        // decision, 2026-12-05].
+        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+            && let Some(m) = self.member_mod.take()
+        {
+            return self.component_by_its_mod(receiver, &m, n);
+        }
         if let Some(ci) = self.carried_member(receiver, n) {
             return MemberOf::Carried(ci);
         }
@@ -9739,6 +9873,27 @@ impl Cx<'_> {
         MemberOf::Host(member)
     }
 
+    /// `receiver.m.n` on an entity, `m` naming mod `m`: that mod's component `n` on
+    /// it, as `receiver.n` names a component by its bare name; P0438 when the mod
+    /// has none [X1; the owner's decision, 2026-12-05].
+    fn component_by_its_mod(&mut self, receiver: &Expr, m: &str, n: &SyntaxToken) -> MemberOf {
+        if let Some(ci) = self.mod_component(m, &n.text) {
+            let held = self.cx.components[ci].name.clone();
+            self.require_with(receiver, &held);
+            return MemberOf::EntityComponent(ci as u16);
+        }
+        let written = m.replace('-', "_");
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0438",
+                n.range,
+                format!("`{written}` has no component `{}`.", n.text),
+            )
+            .help("a mod's component is named by its mod when it is a `pub component` of that mod")
+        }));
+        MemberOf::Refused
+    }
+
     /// What `thing.n` is, for a thing that offers trait `t`: only what the trait
     /// promises can be called, plus `.entity` and `.position` [X3].
     /// What `value.n` is, for a value that is any struct offering trait `t`: only a
@@ -9839,7 +9994,7 @@ impl Cx<'_> {
     /// share, written bare, is P0609, as a component's is.
     fn found_block_member(&mut self, n: &SyntaxToken, called: bool) -> MemberOf {
         // `thing.block?.beltworks.Conveyor`: the type named by its mod [X1].
-        let module = self.block_mod.take();
+        let module = self.member_mod.take();
         if !called && module.is_none() && n.text == "position" {
             return MemberOf::BlockCentre;
         }

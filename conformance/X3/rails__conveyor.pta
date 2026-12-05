@@ -1,6 +1,6 @@
 // X3: a block type offers a trait with `: Freezable`. Written out whole from examples/decisions/X3/01-trait-offered-with-name-used-like-a-component.decided.pta.
 
-block Conveyor: Freezable {
+pub block Conveyor: Freezable {
     fn freeze(duration: time) acts {
         block.frozen = true
     }

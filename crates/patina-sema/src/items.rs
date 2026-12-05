@@ -515,6 +515,11 @@ pub struct HandlerParam {
     pub with_ranges: Vec<TextRange>,
     /// A request's value the sender may leave out: what it is then [rung 13].
     pub default: Option<Const>,
+    /// `d: Door`: a parameter that takes one of the mod's components, the component
+    /// on the entity a call passes, and where its name is written. Its `ty` is that
+    /// component's ([`Ty::Remote`]), set for the whole mod by
+    /// [`component_params`] [the owner's decision, 2026-12-05].
+    pub held: Option<(String, TextRange)>,
 }
 
 impl HandlerParam {
@@ -983,6 +988,11 @@ pub struct Glue {
     pub module: Option<String>,
     /// The traits it offers for that component, as written.
     pub traits: Vec<(String, TextRange)>,
+    /// The type key of the dependency's `pub block` it names, as that mod's surface
+    /// names it, when it names a block type and not a component: its offers are
+    /// declared under that type's offer id [X3; the owner's decision, 2026-12-05].
+    /// Set by [`glue_targets`].
+    pub block: Option<String>,
 }
 
 impl ComponentSig {
@@ -1368,6 +1378,7 @@ pub fn held_calls(
             with_at: at.end,
             with_ranges: Vec::new(),
             default: None,
+            held: None,
         };
         let mut all = vec![param("on#".to_string(), Ty::Entity)];
         all.extend(params.into_iter().map(|(n, ty, _)| param(n, ty)));
@@ -1702,6 +1713,86 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
             }
         }
     }
+    // What a function reads and changes of a component it takes (`fn take(d: Door)`,
+    // then `d.opens`), by the parameter's name [the owner's decision, 2026-12-05]: a
+    // name that is no component's makes nothing.
+    for tree in files {
+        for node in tree.descendants() {
+            let Some(f) = ast::FnMember::cast(node) else {
+                continue;
+            };
+            let mut taken: Vec<(String, String)> = f
+                .params()
+                .filter_map(|p| {
+                    let t = p.ty()?;
+                    if t.is_list() || t.is_map() || t.qualifier().is_some() {
+                        return None;
+                    }
+                    let name = p.inner().or(p.name())?;
+                    Some((name.text.clone(), t.name()?.text.clone()))
+                })
+                .collect();
+            if taken.is_empty() {
+                continue;
+            }
+            // And a name given one of them (`if let x = d`, `let x = d`).
+            for d in node.descendants() {
+                let bound = match (ast::IfStmt::cast(d), ast::LetStmt::cast(d)) {
+                    (Some(i), _) => i.let_binding().and_then(|(n, v)| Some((n?, v?))),
+                    (_, Some(l)) => l.name().zip(l.init()),
+                    _ => None,
+                };
+                if let Some((name, value)) = bound
+                    && let ExprKind::Name(from) = value.kind()
+                    && let Some((_, c)) = taken.iter().find(|(p, _)| *p == from.text)
+                {
+                    let alias = (name.text.clone(), c.clone());
+                    if !taken.contains(&alias) {
+                        taken.push(alias);
+                    }
+                }
+            }
+            let component = |base: ast::Expr<'_>| match base.kind() {
+                ExprKind::Name(t) => taken
+                    .iter()
+                    .find(|(p, _)| *p == t.text)
+                    .map(|(_, c)| c.clone()),
+                _ => None,
+            };
+            for d in node.descendants() {
+                if let Some(e) = ast::Expr::cast(d)
+                    && let ExprKind::Field {
+                        base: Some(base),
+                        name: Some(var),
+                    }
+                    | ExprKind::OptField {
+                        base: Some(base),
+                        name: Some(var),
+                    } = e.kind()
+                    && let Some(c) = component(base)
+                {
+                    let pair = (c, var.text.clone());
+                    if !read.contains(&pair) {
+                        read.push(pair);
+                    }
+                }
+                if let Some(a) = ast::AssignStmt::cast(d)
+                    && let Some(place) = a.place()
+                    && let ExprKind::Field {
+                        base: Some(base),
+                        name: Some(var),
+                    } = place.kind()
+                    && let Some(c) = component(base)
+                    && let Some(op) = a.op().and_then(|o| set_op(&o.text))
+                {
+                    let w = (c, var.text.clone(), op);
+                    if !written.contains(&w) {
+                        written.push(w);
+                    }
+                }
+            }
+        }
+    }
     for c in components.iter_mut().filter(|c| c.is_component()) {
         for (_, var) in read.iter().filter(|(component, _)| *component == c.name) {
             let name = getter_name(var);
@@ -1798,6 +1889,7 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
                     with_at: at.end,
                     with_ranges: Vec::new(),
                     default: None,
+                    held: None,
                 }],
                 ret: Ty::Unit,
                 fails: None,
@@ -2035,6 +2127,7 @@ pub fn event_values(
                         with_at: at.end,
                         with_ranges: Vec::new(),
                         default: None,
+                        held: None,
                     },
                 );
             }
@@ -3260,6 +3353,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             at: name.range,
                             module,
                             traits,
+                            block: None,
                         }),
                     )),
                 }
@@ -3369,6 +3463,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         with_at: fs.name_range.end,
                         with_ranges: Vec::new(),
                         default: None,
+                        held: None,
                     },
                 );
                 if let Some(first) = sig.fns.iter().find(|x| x.name == fs.name) {
@@ -3670,8 +3765,11 @@ fn top_level(
 /// Each glue mod's `extend dep.Component: Trait { … }` [X3; crossmod-1 G]: the
 /// dependency's `pub` component it names, which its functions' `self` is (its `pub`
 /// functions and vars, through the host, as a needed one's are), and the traits it
-/// offers for that component's type. A name no dependency gives a `pub` component
-/// is P0424, and the mod's own component offers its traits where it is declared.
+/// offers for that component's type. Or a dependency's `pub block`, whose blocks its
+/// functions run on, `self` the block as a search finds it (its type and its
+/// `.position`) [the owner's decision, 2026-12-05]. A name no dependency gives a
+/// `pub` component or block is P0424, and the mod's own component or block type
+/// offers its traits where it is declared.
 pub fn glue_targets(
     prelude: &HostPrelude,
     components: &mut [ComponentSig],
@@ -3693,22 +3791,59 @@ pub fn glue_targets(
         let found = components.iter().position(|c| {
             c.is_component() && c.foreign.is_some() && c.local_name() == glue.name && of_module(c)
         });
-        let Some(ci) = found else {
-            let own = components
-                .iter()
-                .any(|c| c.name == glue.name && c.runs() && c.foreign.is_none());
-            let what = match &glue.module {
-                _ if own => format!(
-                    "`{}` is this mod's own component: it declares its functions and offers its traits where it is declared",
-                    glue.name
-                ),
-                Some(m) => format!("`{m}` gives no `pub component {}`", glue.name),
-                None => format!("there is no type `{}` to extend here", glue.name),
-            };
-            out.push((file, Diagnostic::error("P0424", glue.at, what)));
-            continue;
+        // Or a dependency's `pub block`: its functions run on one of the type's
+        // blocks, `self`, found as a search finds it [X3; the owner's decision,
+        // 2026-12-05].
+        let block = components.iter().position(|c| {
+            c.is_block() && c.foreign.is_some() && c.local_name() == glue.name && of_module(c)
+        });
+        let ty = match (found, block) {
+            (Some(ci), _) => Ty::Remote(ci as u16),
+            (None, Some(bi)) => {
+                let key = components[bi].block.as_ref().and_then(|b| b.key.clone());
+                let Some(key) = key else {
+                    // A surface written before blocks' keys were.
+                    let m = components[bi].foreign.clone().unwrap_or_default();
+                    out.push((
+                        file,
+                        Diagnostic::error(
+                            "P0424",
+                            glue.at,
+                            format!(
+                                "`{m}`'s surface doesn't name the key of its block type `{}`",
+                                glue.name
+                            ),
+                        )
+                        .help(format!(
+                            "build `{m}` again with this compiler, then this mod"
+                        )),
+                    ));
+                    continue;
+                };
+                if let Some(g) = &mut components[gi].glue_for {
+                    g.block = Some(key);
+                }
+                Ty::FoundBlock
+            }
+            (None, None) => {
+                let own = components
+                    .iter()
+                    .any(|c| c.name == glue.name && c.runs() && c.foreign.is_none());
+                let what = match &glue.module {
+                    _ if own => format!(
+                        "`{}` is this mod's own: it declares its functions and offers its traits where it is declared",
+                        glue.name
+                    ),
+                    Some(m) => format!(
+                        "`{m}` gives no `pub component {0}` or `pub block {0}`",
+                        glue.name
+                    ),
+                    None => format!("there is no type `{}` to extend here", glue.name),
+                };
+                out.push((file, Diagnostic::error("P0424", glue.at, what)));
+                continue;
+            }
         };
-        let ty = Ty::Remote(ci as u16);
         let c = &mut components[gi];
         c.holder = Holder::Extend(ty);
         for f in &mut c.fns {
@@ -3732,10 +3867,105 @@ pub fn glue_targets(
     out
 }
 
+/// Each function's parameter that takes one of the mod's components (`fn take(d:
+/// Door)`): its type is that component on the entity a call passes, as `entity.Door`
+/// and `self` are ([`Ty::Remote`]) [the owner's decision, 2026-12-05]. Only the
+/// mod's own: a dependency's component is reached on the entity that carries it
+/// (`e: Entity with Gauge`, then `e.Gauge`), and a name no component of the mod has
+/// is P0201. A dependency's function, from its surface, takes its own mod's.
+pub fn component_params(
+    prelude: &HostPrelude,
+    components: &mut [ComponentSig],
+) -> Vec<(String, Diagnostic)> {
+    let mut out = Vec::new();
+    for gi in 0..components.len() {
+        let foreign = components[gi].foreign.clone();
+        let file = components[gi].file.clone();
+        for fi in 0..components[gi].fns.len() {
+            for pi in 0..components[gi].fns[fi].params.len() {
+                let Some((name, at)) = components[gi].fns[fi].params[pi].held.clone() else {
+                    continue;
+                };
+                // As the mod holds it: a dependency's surface names its own mod's
+                // components bare [X1].
+                let held = match &foreign {
+                    Some(m) => prelude.component_name("", Some(m), &name),
+                    None => name.clone(),
+                };
+                let found = components
+                    .iter()
+                    .position(|c| c.is_component() && c.name == held && c.foreign == foreign);
+                let ty = match found {
+                    Some(ci) => Ty::Remote(ci as u16),
+                    None => {
+                        if foreign.is_none() {
+                            out.push((
+                                file.clone(),
+                                no_component_param(prelude, components, &name, at),
+                            ));
+                        }
+                        Ty::Error
+                    }
+                };
+                let p = &mut components[gi].fns[fi].params[pi];
+                p.ty = match p.ty {
+                    Ty::Opt(_) if !ty.is_error() => Ty::opt(ty),
+                    Ty::List(_) if !ty.is_error() => Ty::list(ty),
+                    _ => ty,
+                };
+            }
+        }
+    }
+    out
+}
+
+/// P0201 for a parameter's type `name` that is none of the mod's components: a
+/// dependency's component, which a parameter doesn't take, or no component at all.
+fn no_component_param(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+    name: &str,
+    at: TextRange,
+) -> Diagnostic {
+    if let Some(c) = components
+        .iter()
+        .find(|c| c.is_component() && c.foreign.is_some() && c.name == name)
+    {
+        let m = c.foreign.as_deref().unwrap_or_default().replace('-', "_");
+        let local = c.local_name().to_string();
+        return Diagnostic::error(
+            "P0201",
+            at,
+            format!("`{name}` is `{m}`'s component, and a parameter takes only this mod's own"),
+        )
+        .help(format!(
+            "take the entity that carries it, `e: Entity with {name}`, and reach it there as `e.{local}`"
+        ));
+    }
+    let mut d = Diagnostic::error("P0201", at, format!("there is no type `{name}`"));
+    // The mod's own components, and its types a parameter may name.
+    let known = components
+        .iter()
+        .filter(|c| c.is_component() && c.foreign.is_none())
+        .map(|c| c.name.as_str())
+        .chain(prelude.structs.iter().map(|s| s.name.as_str()));
+    if let Some(close) = closest(name, known) {
+        d = d.help(format!("did you mean `{close}`?"));
+    }
+    d
+}
+
 /// Whether `c` is a glue mod's holder for a dependency's component that was found:
 /// what offers its traits for that component's type [X3; crossmod-1 G].
 pub fn is_glue(c: &ComponentSig) -> bool {
-    c.glue_for.is_some() && matches!(c.holder, Holder::Extend(Ty::Remote(_)))
+    c.glue_for.is_some() && matches!(c.holder, Holder::Extend(Ty::Remote(_) | Ty::FoundBlock))
+}
+
+/// Whether `c` is a glue mod's holder for a dependency's block type: what offers
+/// its traits for that type, run on one of its blocks [X3; the owner's decision,
+/// 2026-12-05]. Its type's key is its [`Glue::block`].
+pub fn is_glue_block(c: &ComponentSig) -> bool {
+    is_glue(c) && c.holder == Holder::Extend(Ty::FoundBlock)
 }
 
 /// What only the whole mod can say of its declarations: each struct has what its
@@ -4722,6 +4952,7 @@ fn trait_fn_sig(
                 with_at: at.end,
                 with_ranges: Vec::new(),
                 default: None,
+                held: None,
             })
             .collect(),
         ret: tf.ret,
@@ -5317,19 +5548,39 @@ fn var_sig_in(
 }
 
 /// The component a var's written type names (`Zone?`): a single capitalised name
-/// that is no type, no amount and no list, map or range, and its place [M1].
+/// that is no type, no amount and no list, map or range, or a dependency's
+/// component named by its mod (`belta.Gauge?`), and its place [M1, X1].
 fn held_component(cx: &ItemCx<'_>, t: ast::TypeRef<'_>) -> Option<(String, TextRange)> {
-    if t.is_map() || t.is_list() || t.range_type().is_some() || t.qualifier().is_some() {
+    if t.is_map() || t.is_list() || t.range_type().is_some() {
         return None;
     }
     let n = t.name()?;
+    // `belta.Gauge?`: a dependency's component named by its mod, as the mod holds it
+    // [X1; the owner's decision, 2026-12-05].
+    if let Some(q) = t.qualifier() {
+        let prelude = cx.prelude;
+        let [id] = prelude.mods_written(&q.text)[..] else {
+            return None;
+        };
+        let theirs = prelude
+            .dep_components
+            .iter()
+            .any(|(m, c, _)| m == id && *c == n.text);
+        return theirs.then(|| (prelude.component_name("", Some(id), &n.text), n.range));
+    }
     let capital = n
         .text
         .chars()
         .next()
         .is_some_and(|c| c.is_ascii_uppercase());
-    (capital && cx.ty(&n.text).is_none() && cx.prelude.clash(&n.text).is_none())
-        .then(|| (n.text.clone(), n.range))
+    // A type the file names under another name (`import beltworks.Speed as Pace`) is
+    // that type.
+    let named = cx.prelude.type_written(cx.file, t).unwrap_or(&n.text);
+    (capital
+        && cx.ty(&n.text).is_none()
+        && cx.ty(named).is_none()
+        && cx.prelude.clash(&n.text).is_none())
+    .then(|| (n.text.clone(), n.range))
 }
 
 /// The types a component var may have in this compiler.
@@ -7715,7 +7966,21 @@ fn fn_sig(
                 .help("a parameter of a mod's function takes what it is given: hand it on, put it somewhere, or give it back"),
             );
         }
-        let mut ty = match param_type(p.ty(), cx, diags) {
+        // `d: Door`: one of the mod's components, which the whole mod's
+        // [`component_params`] finds; kept as an entity until then [the owner's
+        // decision, 2026-12-05].
+        let held = p.ty().and_then(|t| held_component(cx, t));
+        let written = match &held {
+            Some(_) => p.ty().map(|t| {
+                if t.optional() {
+                    Ty::opt(Ty::Entity)
+                } else {
+                    Ty::Entity
+                }
+            }),
+            None => param_type(p.ty(), cx, diags),
+        };
+        let mut ty = match written {
             Some(t) => t,
             None => {
                 diags.push(
@@ -7785,6 +8050,7 @@ fn fn_sig(
             // dependent alike (its surface writes the default) [base-lib-3; was
             // P0911].
             default: p.default().and_then(|d| param_default(d, ty, cx, diags)),
+            held,
         });
     }
     let ret = f
@@ -8249,6 +8515,7 @@ fn handler_sig(
                     .map(|t| cx.prelude.with_of(t).into_iter().map(|(_, r)| r).collect())
                     .unwrap_or_default(),
                 default: None,
+                held: None,
             });
         }
         if let Some(p) = h.predicted() {
@@ -8468,6 +8735,7 @@ fn handler_sig(
             with_at,
             with_ranges,
             default: None,
+            held: None,
         });
     }
     let predicted = h.predicted().map(|t| t.range);
@@ -8846,6 +9114,7 @@ fn request_sig(
                 .map(|t| cx.prelude.with_of(t).into_iter().map(|(_, r)| r).collect())
                 .unwrap_or_default(),
             default,
+            held: None,
         });
     }
     if params.is_empty() {
