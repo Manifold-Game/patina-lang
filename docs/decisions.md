@@ -2810,21 +2810,23 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   vocabulary (Freezable, Burnable, Powered…), or a contract mod (`kind = "contract"` in
   `mod.toml`) holding only traits, events, enums and structs. The engine provides the
   mechanism, the base library the vocabulary. The studio and registry show who offers and
-  uses each contract [X2]. (Built since crossmod-1: a contract mod's build checks it holds
+  uses each contract [X2] (not built: the studio and the registry).
+  (Built since crossmod-1: a contract mod's build checks it holds
   only traits, enums and structs, P0448, and writes its surface and no component; since
-  crossmod-unignore, on the engine's E3 (bulk-16), it publishes, packed with no code.) <!-- proof: test crates/patina-db/tests/crossmod.rs::k_a_contract_mod_holds_traits_enums_and_structs_only; error P0448; test crates/patina/tests/publish_driver.rs::a_contract_mod_publishes_its_surface_without_code; test e2e/manifold/tests/crossmod.rs::a_contract_mod_publishes_and_a_dependent_loads; untested the studio and registry showing who offers and uses each contract -->
+  crossmod-unignore, on the engine's E3 (bulk-16), it publishes, packed with no code.) <!-- proof: test crates/patina-db/tests/crossmod.rs::k_a_contract_mod_holds_traits_enums_and_structs_only; error P0448; test crates/patina/tests/publish_driver.rs::a_contract_mod_publishes_its_surface_without_code; test e2e/manifold/tests/crossmod.rs::a_contract_mod_publishes_and_a_dependent_loads; not-built the studio and registry showing who offers and uses each contract -->
 - A `trait` lists functions and events, no state. Defaults may use only the trait's own
   functions. Trait functions can't `wait` (use `start`) and may `fail` if the trait says
   so. Components and blocks offer traits with `: Freezable, Burnable` and must have every
-  function with exactly its types; the studio stubs missing ones [X3]. (Built: a struct,
+  function with exactly its types; the studio stubs missing ones [X3] (not built: the studio; P0425 names what is missing).
+  (Built: a struct,
   a component since crossmod-1 T, and a block type since trait-remainders, through its
-  cell export's `failed`, may offer a trait function that `fails`.) <!-- proof: test crates/patina-db/tests/freeze.rs::a_missing_function_is_asked_for_and_a_default_is_given; error P0425; error P0426; test crates/patina-db/tests/freeze.rs::a_default_uses_only_what_its_trait_promises; error P0435; test crates/patina-db/tests/freeze.rs::a_traits_function_cannot_wait; error P0818; test crates/patina-db/tests/review_sema_rules.rs::s8_a_trait_s_function_fails_as_the_trait_says; test crates/patina-db/tests/crossmod.rs::t_a_trait_function_that_fails_is_offered_and_its_failure_handled_through_the_thing; test e2e/manifold/tests/block_fails.rs::a_block_types_trait_function_that_fails_crosses_its_failure; ladder examples/scripts/09-freeze-spell/base__freezable.pta; untested a trait refusing state (a var in a trait) and the studio stubbing missing functions -->
+  cell export's `failed`, may offer a trait function that `fails`.) <!-- proof: test crates/patina-db/tests/freeze.rs::a_missing_function_is_asked_for_and_a_default_is_given; error P0425; error P0426; test crates/patina-db/tests/freeze.rs::a_default_uses_only_what_its_trait_promises; error P0435; test crates/patina-db/tests/freeze.rs::a_traits_function_cannot_wait; error P0818; test crates/patina-db/tests/review_sema_rules.rs::s8_a_trait_s_function_fails_as_the_trait_says; test crates/patina-db/tests/crossmod.rs::t_a_trait_function_that_fails_is_offered_and_its_failure_handled_through_the_thing; test e2e/manifold/tests/block_fails.rs::a_block_types_trait_function_that_fails_crosses_its_failure; ladder examples/scripts/09-freeze-spell/base__freezable.pta; test crates/patina-db/tests/proofs_d_crossmod.rs::a_trait_holds_no_state; error P0101; not-built the studio stubbing missing functions -->
 - A trait's function that may change the world is marked `acts`, in the trait and in each
   type that offers it; every other one computes only, for a component and a block type
   as for a struct (P0491 where an offerer's function breaks it), so a score, a condition
   or a target may call it through a thing (H3, FL C16). base's `freeze`, `ignite` and
   `power` say `acts` [provisional, trait-remainders, 2026-11-22; extends the owner's
-  2026-11-16 `acts` from struct functions to every offerer]. <!-- proof: test crates/patina-db/tests/quests_sema.rs::acts_is_as_the_trait_says; test crates/patina-db/tests/quests_sema.rs::acts_only_where_a_trait_acts; error P0444; test crates/patina-db/tests/creatures_check.rs::a_score_calls_a_trait_function_that_isnt_marked_acts; error P0491; test e2e/manifold/tests/base_traits.rs::a_game_lights_and_puts_out_what_any_mod_says_can_burn; ladder examples/scripts/09-freeze-spell/beltworks__conveyor.pta; untested a block type's offered function held to computing only (P0491 at a block offerer) -->
+  2026-11-16 `acts` from struct functions to every offerer]. <!-- proof: test crates/patina-db/tests/quests_sema.rs::acts_is_as_the_trait_says; test crates/patina-db/tests/quests_sema.rs::acts_only_where_a_trait_acts; error P0444; test crates/patina-db/tests/creatures_check.rs::a_score_calls_a_trait_function_that_isnt_marked_acts; error P0491; test e2e/manifold/tests/base_traits.rs::a_game_lights_and_puts_out_what_any_mod_says_can_burn; ladder examples/scripts/09-freeze-spell/beltworks__conveyor.pta; test crates/patina-db/tests/proofs_d_crossmod.rs::a_block_offerers_quiet_function_computes_only -->
 - A trait is used wherever a component works: queries, `with`, `entity.Freezable?`, as a
   type, and its events. Only what it promises can be called, plus `.position` and
   `.entity` / `.block` [X3]. (Built since trait-remainders: `with` a trait in an `if let`
@@ -2852,7 +2854,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   as a component's event's go in `raise`'s, and the trait's shape names their types (an
   event with none keeps the shape it had), so mods built against two shapes of one
   trait don't hear each other's events wrongly. The alternative: a trait's event never
-  carrying values, its hearer asking the thing (`thing.is_powered()`). <!-- proof: test crates/patina-db/tests/x4_compound.rs::b_the_offerer_reads_them_and_raises_its_event_with_its_values; test crates/patina-db/tests/x4_compound.rs::b_the_hearer_reads_a_trait_events_values; test crates/patina-db/tests/x4_compound.rs::b_what_still_cant_cross_is_refused_where_it_is_written; error P0511; test e2e/manifold/tests/base_traits.rs::a_game_switches_what_any_mod_says_runs_on_power; test e2e/manifold/tests/crossmod.rs::a_trait_call_and_its_event_carry_lists_maps_and_things; untested a value-less trait event keeping the shape it had -->
+  carrying values, its hearer asking the thing (`thing.is_powered()`). <!-- proof: test crates/patina-db/tests/x4_compound.rs::b_the_offerer_reads_them_and_raises_its_event_with_its_values; test crates/patina-db/tests/x4_compound.rs::b_the_hearer_reads_a_trait_events_values; test crates/patina-db/tests/x4_compound.rs::b_what_still_cant_cross_is_refused_where_it_is_written; error P0511; test e2e/manifold/tests/base_traits.rs::a_game_switches_what_any_mod_says_runs_on_power; test e2e/manifold/tests/crossmod.rs::a_trait_call_and_its_event_carry_lists_maps_and_things; test crates/patina-db/tests/freeze_backend.rs::an_offerer_declares_what_it_offers -->
 - A glue mod that depends on both can `extend beltworks.Conveyor: Freezable { … }`, using
   only the other mod's pub surface. Each type offers a trait once per server; clashes are
   refused at load [X3]. (Built since crossmod-1: the glue's offer; since the engine's E5
@@ -2911,7 +2913,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   published surface. `with C` and `p.C.f(…)` call them through the engine's mod calls, and
   held amounts move across the call, with a use after the move a compile error
   [decided under the owner's delegation, 2026-11-17]. A `pub let` is read as a `pub var`
-  is, and a `pub block` is on the surface with the traits it offers. <!-- proof: test crates/patina-db/tests/freeze.rs::a_mods_surface_is_what_it_declares_pub; test crates/patina-db/tests/blocks_check.rs::a_pub_block_is_on_the_surface; test crates/patina-syntax/tests/surface_syntax.rs::a_block_may_be_pub; test crates/patina-db/tests/freeze.rs::a_pub_signature_is_pub_all_the_way_down_and_crosses; error P0417; test crates/patina-db/tests/x4_calls.rs::a_dependencys_pub_var_is_read_through_its_function; test crates/patina-db/tests/x4_calls.rs::the_surface_carries_the_amount_and_the_purse; test crates/patina-db/tests/x4_calls.rs::what_is_handed_over_is_gone; test crates/patina-db/tests/surface.rs::another_mods_pub_var_is_changed_only_by_its_own_mod; test crates/patina-db/tests/surface.rs::another_mod_reads_pub_lets_and_vars_only; test crates/patina-syntax/tests/surface_syntax.rs::a_setting_may_be_pub; error P0231; untested the studio listing a mod's public surface -->
+  is, and a `pub block` is on the surface with the traits it offers. The studio's listing of a mod's public surface is not built. <!-- proof: test crates/patina-db/tests/freeze.rs::a_mods_surface_is_what_it_declares_pub; test crates/patina-db/tests/blocks_check.rs::a_pub_block_is_on_the_surface; test crates/patina-syntax/tests/surface_syntax.rs::a_block_may_be_pub; test crates/patina-db/tests/freeze.rs::a_pub_signature_is_pub_all_the_way_down_and_crosses; error P0417; test crates/patina-db/tests/x4_calls.rs::a_dependencys_pub_var_is_read_through_its_function; test crates/patina-db/tests/x4_calls.rs::the_surface_carries_the_amount_and_the_purse; test crates/patina-db/tests/x4_calls.rs::what_is_handed_over_is_gone; test crates/patina-db/tests/surface.rs::another_mods_pub_var_is_changed_only_by_its_own_mod; test crates/patina-db/tests/surface.rs::another_mod_reads_pub_lets_and_vars_only; test crates/patina-syntax/tests/surface_syntax.rs::a_setting_may_be_pub; error P0231; not-built the studio listing a mod's public surface -->
 - A call to another mod's `pub fn` runs as that mod: everything it does is that mod's
   doing, under its permissions. Unique values (amounts, stacks) pass across such calls
   freely. The call runs inside the caller's run and spends its fuel; a failure it reports
@@ -2969,7 +2971,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   as aliases (`was`, the engine's data stage, batch V); `deprecated` on a struct's field and
   a trait's function, warned where a dependent reads or gives the field or calls the
   function, 2026-12-01; a `pub type` alias graded by the type it spells out,
-  2026-12-04.) <!-- proof: test crates/patina/tests/publish_driver.rs::x6_a_release_whose_version_understates_its_change_is_refused; test crates/patina-sema/tests/src/grade_test.rs::a_version_that_understates_its_grade_is_refused; test crates/patina-db/tests/crossmod.rs::i_what_a_dependency_deprecates_is_on_its_surface_and_warned_where_used; error P0449; test crates/patina/tests/publish_driver.rs::x6_a_public_data_key_gone_is_graded_breaking; test crates/patina-db/tests/creatures_asks.rs::a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now; test crates/patina-db/tests/crossmod.rs::x6_a_deprecated_field_and_trait_function_are_warned_where_used; test crates/patina-db/tests/no_overloading.rs::a_function_declared_twice_is_an_error; test crates/patina-db/tests/no_overloading.rs::a_new_form_is_a_parameter_with_a_default; test crates/patina-sema/tests/src/grade_test.rs::a_pub_type_added_is_compatible_and_one_gone_breaks; test crates/patina-sema/tests/src/grade_test.rs::a_pub_type_naming_another_type_breaks_and_one_written_another_way_does_not; ladder conformance/X6; untested servers checking dependents at load and refusing a breaking provider with a clear message, and the studio's grading -->
+  2026-12-04. The studio's grading is not built.) <!-- proof: test crates/patina/tests/publish_driver.rs::x6_a_release_whose_version_understates_its_change_is_refused; test crates/patina-sema/tests/src/grade_test.rs::a_version_that_understates_its_grade_is_refused; test crates/patina-db/tests/crossmod.rs::i_what_a_dependency_deprecates_is_on_its_surface_and_warned_where_used; error P0449; test crates/patina/tests/publish_driver.rs::x6_a_public_data_key_gone_is_graded_breaking; test crates/patina-db/tests/creatures_asks.rs::a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now; test crates/patina-db/tests/crossmod.rs::x6_a_deprecated_field_and_trait_function_are_warned_where_used; test crates/patina-db/tests/no_overloading.rs::a_function_declared_twice_is_an_error; test crates/patina-db/tests/no_overloading.rs::a_new_form_is_a_parameter_with_a_default; test crates/patina-sema/tests/src/grade_test.rs::a_pub_type_added_is_compatible_and_one_gone_breaks; test crates/patina-sema/tests/src/grade_test.rs::a_pub_type_naming_another_type_breaks_and_one_written_another_way_does_not; ladder conformance/X6; untested servers checking dependents at load and refusing a breaking provider with a clear message; not-built the studio's grading -->
 - `internal fn` is one level between a component's own `fn` and `pub fn`: every
   component of its mod calls it, and the engine, and no other mod. Its mod's surface
   names it in a comment and doesn't declare it, so a dependent naming it is told why
@@ -3022,7 +3024,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   (X7) [decided under the owner's delegation, 2026-11-14; built 2026-11-19, lang-core-2].
   A thing as a struct's field or a map's value is built since (lang-core-4). Not built:
   one whose offering mod is no longer loaded still reads as kept, and a call on it fails
-  at the call. <!-- proof: test crates/patina-db/tests/lang_core_2.rs::a_thing_is_kept_in_a_var; test e2e/manifold/tests/lang_core_2.rs::a_thing_kept_in_a_var_survives_a_save_and_a_load; test crates/patina-db/tests/blocks_backend.rs::a_found_block_kept_across_a_wait_is_called_by_its_cell; test crates/patina-db/tests/lang_core_4.rs::a_gone_thing_drops_out_of_a_kept_map; test crates/patina-db/tests/lang_core_4.rs::a_thing_is_a_map_s_value_and_a_struct_s_field; not-built a kept thing whose offering mod is no longer loaded reading as kept, a call on it failing at the call; untested a thing dropping out of a kept list once its entity is gone -->
+  at the call. <!-- proof: test crates/patina-db/tests/lang_core_2.rs::a_thing_is_kept_in_a_var; test e2e/manifold/tests/lang_core_2.rs::a_thing_kept_in_a_var_survives_a_save_and_a_load; test crates/patina-db/tests/blocks_backend.rs::a_found_block_kept_across_a_wait_is_called_by_its_cell; test crates/patina-db/tests/lang_core_4.rs::a_gone_thing_drops_out_of_a_kept_map; test crates/patina-db/tests/lang_core_4.rs::a_thing_is_a_map_s_value_and_a_struct_s_field; not-built a kept thing whose offering mod is no longer loaded reading as kept, a call on it failing at the call; test crates/patina-db/tests/proofs_d_crossmod.rs::a_gone_thing_drops_out_of_a_kept_list -->
 - A kept thing's offer is saved as the offering component's type id (the `fnv1a` of its
   key, the engine's own identity of the key), not the key's text, which would make every
   save longer [decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: untested a kept thing's offer saved as the fnv1a type id of the offering component's key -->
@@ -3233,7 +3235,7 @@ alternative]:
 - **`if mod x` asks the engine once whether `x` loaded** (`calls.is-loaded`, E2, refused
   in predicted code); P0624 is retired, and a required dependency's `if mod` warns
   (P0623) and runs. The alternative: a probe call into the optional mod, a host call per
-  check and an export the optional mod would need. <!-- proof: test crates/patina-db/tests/crossmod.rs::o_an_optional_dependencys_names_exist_only_inside_if_mod; error P0623; test e2e/manifold/tests/crossmod.rs::an_if_mod_block_runs_only_when_the_mod_is_there; untested `if mod` refused in predicted code -->
+  check and an export the optional mod would need. <!-- proof: test crates/patina-db/tests/crossmod.rs::o_an_optional_dependencys_names_exist_only_inside_if_mod; error P0623; test e2e/manifold/tests/crossmod.rs::an_if_mod_block_runs_only_when_the_mod_is_there; test crates/patina-db/tests/proofs_d_crossmod.rs::if_mod_in_predicted_code_goes_in_server; error P0835 -->
 - **A contract mod publishes its interface, packed with no code** (E3,
   `Packer::pack_contract`). <!-- proof: test crates/patina/tests/publish_driver.rs::a_contract_mod_publishes_its_surface_without_code; test e2e/manifold/tests/crossmod.rs::a_contract_mod_publishes_and_a_dependent_loads -->
 - **`entity.Trait?` asks `entity.offering-on`** (E6): the entity's one offering component,
@@ -3245,7 +3247,7 @@ alternative]:
   Trait)` hears it: run on the entity that raised it, given the thing and the values the
   trait's event declares (X4(b), the owner's decision 5 of 2026-12-04; it carried none
   until then); client code can't hear one (P0853). The alternative: a separate `emit` for
-  the trait's event, which an offerer could forget. <!-- proof: test crates/patina-db/tests/x4_compound.rs::b_the_hearer_reads_a_trait_events_values; test crates/patina-db/tests/x4_compound.rs::b_the_offerer_reads_them_and_raises_its_event_with_its_values; test crates/patina-db/tests/crossmod.rs::e1_a_trait_event_is_heard_from_whatever_offers_it; test e2e/manifold/tests/crossmod.rs::a_trait_event_is_heard_from_a_mod_not_depended_on; untested client code refused a trait's event (P0853) -->
+  the trait's event, which an offerer could forget. <!-- proof: test crates/patina-db/tests/x4_compound.rs::b_the_hearer_reads_a_trait_events_values; test crates/patina-db/tests/x4_compound.rs::b_the_offerer_reads_them_and_raises_its_event_with_its_values; test crates/patina-db/tests/crossmod.rs::e1_a_trait_event_is_heard_from_whatever_offers_it; test e2e/manifold/tests/crossmod.rs::a_trait_event_is_heard_from_a_mod_not_depended_on; test crates/patina-db/tests/proofs_d_crossmod.rs::client_code_is_refused_a_traits_event; error P0853 -->
 - **The trait event shares bit 25 with script events** until the engine's wide handler
   mask gives it a bit of its own; a system gets trait-event records only when its scope
   names the key, so older mods never see one. Each new import is gated on its engine
@@ -3288,7 +3290,7 @@ with its alternative]:
   `pub fn` on the same entity through the host, with a mod call's checks; `on
   hinge.opened` hears its `pub event`. Client code and a block can't yet (P0223), nor can
   a wait for such an event (P0820). The alternative: a dependency's component reached
-  only on an entity value, as before (`entity.Hinge.toggle()`). <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_component_needs_a_dependencys_and_hears_its_event; test e2e/manifold/tests/needs_across_mods.rs::a_component_needs_another_mods_and_hears_its_event; test crates/patina-db/tests/x4_calls.rs::client_code_needs_only_its_own_mods; error P0223; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_dependencys_event; error P0820; untested a block refused a dependency's component -->
+  only on an entity value, as before (`entity.Hinge.toggle()`). <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_component_needs_a_dependencys_and_hears_its_event; test e2e/manifold/tests/needs_across_mods.rs::a_component_needs_another_mods_and_hears_its_event; test crates/patina-db/tests/x4_calls.rs::client_code_needs_only_its_own_mods; error P0223; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_dependencys_event; error P0820; test crates/patina-db/tests/proofs_d_crossmod.rs::a_block_is_refused_a_dependencys_component -->
 - **A `pub component` is on its mod's surface with its `pub event`s**, even with no
   `pub fn`, so `with Hinge` names it. <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_pub_component_and_its_pub_events_are_on_the_surface -->
 - **The base library's packs are what the examples build on**: the ladder and the
@@ -3337,7 +3339,7 @@ decided by the owner, 2026-11-20, accepting the provisional call, with its alter
   F's form is kept: the callee answers the host's `failed` with its error's value, rather
   than K2h's status byte inside an ordinary reply.) What it fails with must cross, or the
   function isn't callable from another mod, and the compiler says why. The alternative: a
-  failure across mods failing the caller's run too. <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_dependencys_function_that_can_fail_is_called_and_its_failure_handled; test crates/patina-db/tests/crossmod.rs::f_a_dependencys_function_that_fails_is_handled_as_a_mods_own; test e2e/manifold/tests/base_mail.rs::a_game_withdraws_and_mails_coins_through_base_items; untested the compiler saying why a function whose error can't cross isn't callable from another mod -->
+  failure across mods failing the caller's run too. <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_dependencys_function_that_can_fail_is_called_and_its_failure_handled; test crates/patina-db/tests/crossmod.rs::f_a_dependencys_function_that_fails_is_handled_as_a_mods_own; test e2e/manifold/tests/base_mail.rs::a_game_withdraws_and_mails_coins_through_base_items; test crates/patina-db/tests/proofs_d_crossmod.rs::a_failure_that_cant_cross_is_said_where_the_function_is -->
 - **A parameter's default is a value written out** (`""`, `0s`, `.everyone`; P0409
   otherwise, batch K), filled in at the call, in the mod and in a dependent, whose build reads it
   from the dependency's surface. A call leaves out any labelled parameter with one. The
@@ -3372,13 +3374,13 @@ flags any to change]:
   run as it, the receiver first; only on a value an entity backs, and never one that waits
   (P0215) (K2c, `5ee9494`, `d47ce17`). The alternative: the extend compiled into each
   caller, run as the caller. Built since (X4 batch, 2026-12-01): on a value that crosses
-  as a `pub fn`'s argument does, as its bytes, run on no entity; a player's still isn't. <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_dependencys_extend_function_runs_as_its_mod; test crates/patina-db/tests/x4_compound.rs::d_a_dependencys_extend_of_a_struct_is_called; test crates/patina-db/tests/x4_compound.rs::d_the_dependency_offers_its_extend_as_a_free_function; test crates/patina-db/tests/x4_compound.rs::d_a_players_extend_is_still_refused; error P0215; untested a dependency's extend function that waits refused -->
+  as a `pub fn`'s argument does, as its bytes, run on no entity; a player's still isn't. <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_dependencys_extend_function_runs_as_its_mod; test crates/patina-db/tests/x4_compound.rs::d_a_dependencys_extend_of_a_struct_is_called; test crates/patina-db/tests/x4_compound.rs::d_the_dependency_offers_its_extend_as_a_free_function; test crates/patina-db/tests/x4_compound.rs::d_a_players_extend_is_still_refused; error P0215; test crates/patina-db/tests/proofs_d_crossmod.rs::a_dependencys_extend_function_that_waits_is_refused; error P0815 -->
 - **Predicted code may call a dependency's function on the presser's own body** when the
   dependency's build marks it predictable on its surface (`// predicted`, or `// predicted
   on its first` when only its first parameter is asked of the press), and the declaration
   says so (`FunctionDecl.predicted`); anything else goes in `server { }` (P0836) (K3,
   `5ee9494`; the engine's side is E8). The alternative: every call into another mod from
-  predicted code inside `server { }`. <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_dependencys_extend_function_runs_as_its_mod; test crates/patina-db/tests/x4_calls.rs::a_game_starts_a_dependencys_motion_itself; test e2e/manifold/tests/base_motions.rs::a_game_starts_base_players_dash_itself_predicted; untested P0836 for a dependency's function its surface doesn't mark predictable -->
+  predicted code inside `server { }`. <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_dependencys_extend_function_runs_as_its_mod; test crates/patina-db/tests/x4_calls.rs::a_game_starts_a_dependencys_motion_itself; test e2e/manifold/tests/base_motions.rs::a_game_starts_base_players_dash_itself_predicted; test crates/patina-db/tests/proofs_d_crossmod.rs::a_dependencys_function_its_surface_doesnt_mark_predictable_is_p0836; error P0836 -->
 - **`realm.report(player, …)`** calls `report` on the realm component that declares it, the
   mod's own or a dependency's, in the realm `player` is in; the player is named first
   (P0228). `on realm.happened` hears a dependency's realm component's `pub event` (K7,
@@ -3405,7 +3407,7 @@ flags any to change]:
 - **A `player_joined` handler is sent to the player's realm's carrier and to the
   world's**, each dispatch running only where the carrier carries the component, so a
   library's realm component that a dependent's data lists hears joins (`540a268`). The
-  alternative: joins sent only for components the mod's own data lists. <!-- proof: untested a player_joined handler sent to the player's realm's carrier and to the world's -->
+  alternative: joins sent only for components the mod's own data lists. <!-- proof: test e2e/manifold/tests/base_questbook.rs::a_games_chapter_runs_in_base_questbook -->
 - **What a body crafted, placed and broke is heard on that body** (`on crafted`, `on
   block_placed`, `on block_broken`, the engine's E16), and base-quests' happenings stream
   tells its realm, as it does pickups and kills (`4119975`). The alternative: heard on the
@@ -3420,10 +3422,10 @@ flags any to change]:
 - **A struct, an enum case or a `T?` holding assets and players crosses between mods** as
   an event carries them (`until: .released(@game:grapple)`). `Leap` and `Launch` arc on the
   body's gravity, which a step reads (the engine's E1); their shapes are final [the owner's
-  decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_dependencys_extend_function_runs_as_its_mod; test crates/patina-db/tests/motion_step.rs::a_step_reads_the_bodys_gravity; test e2e/manifold/tests/base_motions.rs::a_game_leaps_a_player_through_base_players_shortcut; test e2e/manifold/tests/base_motions.rs::a_game_launches_a_player_through_base_players_shortcut; untested a struct holding a player crossing between mods -->
+  decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_dependencys_extend_function_runs_as_its_mod; test crates/patina-db/tests/motion_step.rs::a_step_reads_the_bodys_gravity; test e2e/manifold/tests/base_motions.rs::a_game_leaps_a_player_through_base_players_shortcut; test e2e/manifold/tests/base_motions.rs::a_game_launches_a_player_through_base_players_shortcut; test crates/patina-db/tests/proofs_d_crossmod.rs::a_struct_holding_a_player_crosses_between_mods -->
 - **Base `86bd28b`** (base-lib-4, on bulk-17): `Zone` (base-logic), `Sides` (base-teams),
   `Pull`, `Tether`, `Dash`, `Leap` and `Launch` (base-player), `Happenings` and the
-  questbook running a game's chapter (base-quests), `base:flee` (base-creatures). <!-- proof: test e2e/manifold/tests/base_zone.rs::a_game_asks_base_zone_through_a_setting; test e2e/manifold/tests/base_sides.rs::a_game_puts_a_player_on_a_base_side; test e2e/manifold/tests/base_motions.rs::a_game_dashes_a_player_through_base_players_shortcut; test e2e/manifold/tests/base_happenings.rs::a_game_hears_and_reports_to_base_happenings; test e2e/manifold/tests/base_questbook.rs::a_games_chapter_runs_in_base_questbook; test e2e/manifold/tests/base_packs.rs::every_base_pack_boots_and_carries_what_the_examples_name; untested Pull and Tether used across mods -->
+  questbook running a game's chapter (base-quests), `base:flee` (base-creatures). <!-- proof: test e2e/manifold/tests/base_zone.rs::a_game_asks_base_zone_through_a_setting; test e2e/manifold/tests/base_sides.rs::a_game_puts_a_player_on_a_base_side; test e2e/manifold/tests/base_motions.rs::a_game_dashes_a_player_through_base_players_shortcut; test e2e/manifold/tests/base_happenings.rs::a_game_hears_and_reports_to_base_happenings; test e2e/manifold/tests/base_questbook.rs::a_games_chapter_runs_in_base_questbook; test e2e/manifold/tests/base_packs.rs::every_base_pack_boots_and_carries_what_the_examples_name; test e2e/manifold/tests/proofs_d_motions.rs::a_game_pulls_a_player_through_base_players_shortcut; test e2e/manifold/tests/proofs_d_motions.rs::a_game_tethers_a_player_through_base_players_shortcut -->
 
 How rung-18's ladder-on-base follow-ups settled the ladder on base [built 2026-11-22 on the
 slice `30485c3c28`, merged in batch R; the orchestrator's calls where marked, the others
@@ -3436,10 +3438,10 @@ change]:
   a dependency's code reaches back into a mod's components within a call only through a
   trait one of them offers (X3), so in a mod none of whose components offers a trait the
   guard around a dependency's function doesn't write and read back the frames (`772c7ff`).
-  The alternative: every call into a dependency writes its frames. <!-- proof: untested the guard around a dependency's call leaving the caller's frames alone in a mod that offers no trait (only a byte count's comment in rung10_bytes.rs mentions it) -->
+  The alternative: every call into a dependency writes its frames. <!-- proof: test crates/patina-db/tests/proofs_d_crossmod.rs::the_guard_leaves_the_frames_alone_in_a_mod_that_offers_no_trait -->
 - **A `pub var`'s getter skips the entity's lasting id and the needs check**, unless the
   var holds a value kept by that id (an amount, a unique value), judged by the var's own
-  type (`772c7ff`, `840d25f`, `94cbc9b`). The alternative: every getter asks the id. <!-- proof: untested a pub var's getter skipping the lasting id and the needs check unless the var holds a value kept by that id -->
+  type (`772c7ff`, `840d25f`, `94cbc9b`). The alternative: every getter asks the id. <!-- proof: test crates/patina-db/tests/proofs_d_crossmod.rs::a_pub_vars_getter_asks_the_lasting_id_only_for_a_value_kept_by_it -->
 - **The browser gates run the grapple base-free** (its Cooldown and pull the compiler's own
   fixtures, as its native live-edit test is) until the engine hosts a game whose players
   are the installed mods' (engine ask L3: the browser host bakes canary-station, which
@@ -3467,7 +3469,7 @@ change]:
   `world.surface_at(spot)`, which answers in the stroke's columns and gives none outside
   them. A stroke's code runs while hovering for the preview and once more on release;
   `random` is seeded by the stroke, so the preview is the result [E2; the ground as
-  `world.surface_at`, decided under the owner's delegation, 2026-11-18]. <!-- proof: test crates/patina-db/tests/brushes_stroke.rs::scatter_trees_places_trees_on_flat_dry_ground_spaced_apart; test crates/patina-db/tests/brushes_stroke.rs::scatter_trees_skips_water_and_steep_ground; test crates/patina-db/tests/brushes_build.rs::a_draw_is_the_strokes_seed_and_the_place; test e2e/manifold/tests/brushes.rs::the_preview_is_the_result_at_the_strokes_seed; test e2e/manifold/tests/brushes.rs::scatter_trees_previews_what_it_commits_and_skips_water_and_slopes; ladder examples/scripts/10-scatter-brush/scatter_trees.pta; untested world.surface_at giving none outside the stroke's columns -->
+  `world.surface_at`, decided under the owner's delegation, 2026-11-18]. <!-- proof: test crates/patina-db/tests/brushes_stroke.rs::scatter_trees_places_trees_on_flat_dry_ground_spaced_apart; test crates/patina-db/tests/brushes_stroke.rs::scatter_trees_skips_water_and_steep_ground; test crates/patina-db/tests/brushes_build.rs::a_draw_is_the_strokes_seed_and_the_place; test e2e/manifold/tests/brushes.rs::the_preview_is_the_result_at_the_strokes_seed; test e2e/manifold/tests/brushes.rs::scatter_trees_previews_what_it_commits_and_skips_water_and_slopes; ladder examples/scripts/10-scatter-brush/scatter_trees.pta; test crates/patina-db/tests/proofs_d_editor.rs::the_ground_outside_a_strokes_columns_is_none -->
 - A brush with `fn cell(at: BlockPos, now: Block) -> Block?` answers one position (`none`
   leaves it). It computes only, reads the world before the stroke and has a per-position
   seed, so the studio runs it in parallel across worker lanes. `fn mask(at:, now:) -> bool`
@@ -3480,7 +3482,8 @@ change]:
   runs each editor frame; `handle.arc/point/arrow/box(…).drag(sets: setting, snap:)` ties a
   handle to a setting, so dragging is typing in the inspector (undoable, saved, live in a
   development session). Handles set settings only, never state; `draw.` adds lines and
-  labels [E5]. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_selected_hinge_shows_its_arc_and_its_angle; test crates/patina-db/tests/gizmos_build.rs::a_dragged_handle_draws_at_its_value; test crates/patina-db/tests/brushes_check.rs::s3_a_handle_sets_a_setting_never_state; ladder examples/scripts/10-scatter-brush/mistakes/s3.pta; ladder examples/scripts/10-scatter-brush/hinge_gizmo.pta; untested handle.point, arrow and box (only handle.arc is built) and the editor showing gizmos and dragging them (nothing calls the kernel until the Studio) -->
+  labels [E5]. (Not built: `handle.point`, `arrow` and `box`, and an editor that shows
+  gizmos and drags their handles; gizmos wait for the Studio, below.) <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_selected_hinge_shows_its_arc_and_its_angle; test crates/patina-db/tests/gizmos_build.rs::a_dragged_handle_draws_at_its_value; test crates/patina-db/tests/brushes_check.rs::s3_a_handle_sets_a_setting_never_state; ladder examples/scripts/10-scatter-brush/mistakes/s3.pta; ladder examples/scripts/10-scatter-brush/hinge_gizmo.pta; not-built handle.point, arrow and box (only handle.arc is built) and the editor showing gizmos and dragging them (nothing calls the kernel until the Studio) -->
 - Settings are options: a brush's settings become its Tool Options rows, as a
   component's become inspector fields. The type picks the control. A range type
   (`0.0..0.2`, `1..8`, `1m..30m`) gives a slider with those ends and keeps the value
@@ -3492,7 +3495,7 @@ change]:
   player's machine against what it has loaded; the stroke runs on the server, sliced
   across ticks within per-stroke fuel and cell budgets. Over budget or an error refuses
   the stroke with the line and reason, writing nothing. The studio shows each brush's
-  cost per stroke, from the engine's cost ledger, not per cell [E7]. <!-- proof: test e2e/manifold/tests/brushes.rs::a_fault_refuses_the_stroke_with_its_line; test e2e/manifold/tests/brushes.rs::an_over_grant_refuses_the_stroke_and_the_next_still_runs; test e2e/manifold/tests/brushes.rs::a_stroke_runs_on_the_servers_lanes_as_in_the_tick; test crates/patina-db/tests/brushes_stroke.rs::a_stroke_that_fails_says_its_line; untested the editor permission and the studio's cost per stroke -->
+  cost per stroke, from the engine's cost ledger, not per cell [E7] (the studio is not built). <!-- proof: test e2e/manifold/tests/brushes.rs::a_fault_refuses_the_stroke_with_its_line; test e2e/manifold/tests/brushes.rs::an_over_grant_refuses_the_stroke_and_the_next_still_runs; test e2e/manifold/tests/brushes.rs::a_stroke_runs_on_the_servers_lanes_as_in_the_tick; test crates/patina-db/tests/brushes_stroke.rs::a_stroke_that_fails_says_its_line; untested the editor permission; not-built the studio's cost per stroke -->
 
 How rung 16 built these [decided under the owner's delegation, 2026-11-18 and 2026-11-19,
 except where marked]:
@@ -3543,7 +3546,7 @@ marked]:
   kernel, and no `[[extends]]` is written for it, since gizmos wait for the Manifold
   Studio, which will host them [decided by the owner, 2026-11-19]. The game never runs a
   gizmo: it takes no place in the game's frame table, and a mod's game code is the same
-  with a gizmo or without. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_selected_hinge_shows_its_arc_and_its_angle; test crates/patina-db/tests/gizmos_build.rs::the_hinges_gizmo_describes_the_setting_its_handle_ties; test crates/patina-db/tests/gizmos_build.rs::a_gizmo_leaves_the_games_code_as_it_was; untested no [[extends]] written for a gizmo -->
+  with a gizmo or without. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_selected_hinge_shows_its_arc_and_its_angle; test crates/patina-db/tests/gizmos_build.rs::the_hinges_gizmo_describes_the_setting_its_handle_ties; test crates/patina-db/tests/gizmos_build.rs::a_gizmo_leaves_the_games_code_as_it_was; test crates/patina/tests/proofs_d_gizmo_driver.rs::a_gizmo_writes_no_extends -->
 - **What a gizmo may do.** It reads its component's settings and not its vars, which are
   the running game's state and not on the editor's machine (P0959), nor a setting that
   names an asset, whose key its sandbox can't look up (P0969). It calls only what its
@@ -3551,14 +3554,16 @@ marked]:
   `handle.arc(…).drag(sets: …)` (P0968). Only `handle.arc` is built. <!-- proof: test crates/patina-db/tests/gizmos_check.rs::a_gizmo_reads_no_var; error P0959; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_reads_no_asset_setting; error P0969; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_calls_only_what_the_sandbox_has; error P0958; test crates/patina-db/tests/gizmos_check.rs::a_handle_is_tied_where_it_is_drawn; error P0968; test crates/patina-db/tests/brushes_check.rs::a_gizmo_reads_its_components_settings_and_entity_and_draws -->
 - **Directions** (`.up` and the others) are built everywhere, as places a metre that way
   from the origin. <!-- proof: test crates/patina-db/tests/reach_body.rs::feet_become_the_eye_in_one_move; test crates/patina-syntax/tests/format_rules.rs::a_gizmos_handle_and_directions_format -->
-- **`snap: 0`** snaps to the setting's step, or not at all when it has none. <!-- proof: untested `snap: 0` snapping to the setting's step or not at all -->
+- **`snap: 0`** snaps to the setting's step, or not at all when it has none (the kernel
+  ties the handle with a snap of 0 and describes the setting's step; the editor that
+  snaps is not built). <!-- proof: test crates/patina-db/tests/proofs_d_editor.rs::snap_0_leaves_the_step_to_the_setting; not-built the editor snapping a drag to the setting's step -->
 - **An arc's angles are in the entity's frame**: 0 is the entity's facing about the
   arc's axis, so an arc follows a thing placed turned [decided by the owner, 2026-11-20,
-  accepting the provisional call]. <!-- proof: untested an arc's angles in the entity's frame -->
+  accepting the provisional call]. The editor that draws an arc is not built. <!-- proof: not-built an arc's angles in the entity's frame (no editor draws a kernel's arcs) -->
 - **A gizmo draws each editor tick**, not each frame: the editor drags a handle at frame
   rate, a label follows the drag a tick late, and the game sees a drag's value on
   release, where [E5] says each frame [decided by the owner, 2026-11-20, accepting the
-  provisional call]. <!-- proof: untested a gizmo drawing each editor tick (no host calls the kernel yet) -->
+  provisional call]. Not built: no host calls the kernel yet. <!-- proof: not-built a gizmo drawing each editor tick (no host calls the kernel yet) -->
 
 ## Quests
 
@@ -3607,20 +3612,24 @@ marked]:
   kind a setting names (`shared_by: TeamKind? = Party`). On a team's component,
   `sync(owner)` means its members. A new party starts with the founder's progress copied;
   joining shows the party's; leaving returns to your own, kept untouched; nothing is
-  merged. Changing the setting mid-world loses nothing [Q4]. <!-- proof: test crates/patina-db/tests/questbook_run.rs::a_partys_progress_is_the_teams_and_every_member_may_claim; test crates/patina-db/tests/questbook_run.rs::a_partys_founder_brings_their_progress_and_who_joins_later_does_not; test e2e/manifold/tests/questbook.rs::a_partys_progress_is_its_own; test e2e/manifold/tests/quests_stage0.rs::a_team_component_reaches_its_members; test crates/patina-db/tests/quests_sema.rs::a_setting_that_may_be_none_and_a_players_party; untested leaving a party returning to one's own book; untested changing shared_by mid-world losing nothing -->
+  merged. Changing the setting mid-world loses nothing [Q4]. <!-- proof: test crates/patina-db/tests/questbook_run.rs::a_partys_progress_is_the_teams_and_every_member_may_claim; test crates/patina-db/tests/questbook_run.rs::a_partys_founder_brings_their_progress_and_who_joins_later_does_not; test e2e/manifold/tests/questbook.rs::a_partys_progress_is_its_own; test e2e/manifold/tests/quests_stage0.rs::a_team_component_reaches_its_members; test crates/patina-db/tests/quests_sema.rs::a_setting_that_may_be_none_and_a_players_party; test e2e/manifold/tests/questbook.rs::a_partys_progress_is_its_own; untested changing shared_by mid-world losing nothing -->
 - Completion belongs to the holder; each player claims their own rewards from the
   questbook screen (a `request`), giving and marking in one all-or-nothing run. Eligible
   players are the members when the quest completed, offline ones included, so joining a
   finished party can't farm rewards. Reward kinds are structs offering `QuestReward`:
   items mint with the quest as the reason and arrive by `player.receive`; coins use the
   experience's currency; `Choice`, `Loot` and team rewards (given once to the holder) are
-  kinds too. `auto_claim: true` gives small rewards at once to eligible members online [Q5]. <!-- proof: test crates/patina-db/tests/questbook_run.rs::a_player_claims_a_done_quest_once; test e2e/manifold/tests/questbook.rs::a_failed_reward_undoes_the_whole_claim; test e2e/manifold/tests/questbook.rs::a_claim_the_bag_cant_hold_lands_on_the_ground; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_is_minted_into_the_players_purse; test e2e/manifold/tests/questbook.rs::a_partys_progress_is_its_own; test e2e/manifold/tests/base_questbook.rs::the_questbook_screen_opens_and_its_claim_gives_the_reward; untested offline members being eligible; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; untested Choice, Loot and team rewards given at a claim; untested auto_claim giving at once -->
+  kinds too. `auto_claim: true` gives small rewards at once to eligible members online [Q5].
+  (Not built at a claim: `Choice`, `Loot`, team rewards and `auto_claim` check and build
+  as a chapter's data, and the questbook gives none of them yet.) <!-- proof: test crates/patina-db/tests/questbook_run.rs::a_player_claims_a_done_quest_once; test e2e/manifold/tests/questbook.rs::a_failed_reward_undoes_the_whole_claim; test e2e/manifold/tests/questbook.rs::a_claim_the_bag_cant_hold_lands_on_the_ground; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_is_minted_into_the_players_purse; test e2e/manifold/tests/questbook.rs::a_partys_progress_is_its_own; test e2e/manifold/tests/base_questbook.rs::the_questbook_screen_opens_and_its_claim_gives_the_reward; test e2e/manifold/tests/questbook.rs::a_partys_progress_is_its_own; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; not-built Choice, Loot and team rewards given at a claim; not-built auto_claim giving at once -->
 - Dependencies are data: `requires` (all) and `requires_any` (one), across chapters, and
   chapters can wait on quests. `visible` is `Always`, `WhenOpen` or `WhenDone`;
   `optional` quests don't count toward a chapter; `repeat: Every("1d")` resets on real
   time. Special conditions are `Check(…)` tasks. Chapters are checked at load (circles,
   missing quests, quests that can never open, duplicate ids). The quest map draws and
-  edits them; open quests are updated when a quest completes [Q6]. <!-- proof: test crates/patina-db/tests/quests_data.rs::u2_quests_that_require_each_other; test crates/patina-db/tests/quests_data.rs::a_longer_circle_and_one_across_chapters; test crates/patina-db/tests/quests_data.rs::each_mistake_in_a_record_at_its_place; test crates/patina-db/tests/questbook_run.rs::a_player_collects_completes_and_opens_the_next; test crates/patina/tests/quests_driver.rs::u2_stops_the_build_at_its_circle; ladder examples/scripts/11-questbook/mistakes/u2.ron; error P0617; error P0618; error P0619; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; test crates/patina-db/tests/quests_options.rs::a_quest_options_mistakes_are_said_at_their_place; test crates/patina-db/tests/quests_options.rs::a_struct_of_one_field_is_written_with_its_value_alone; test crates/patina-db/tests/quests_options.rs::a_check_names_a_world_components_function; ladder conformance/Q6; untested visible (WhenOpen, WhenDone) and optional quests shown and counted at run time; untested repeat: Every(...) resetting on real time; untested quests that can never open checked at load -->
+  edits them; open quests are updated when a quest completes [Q6]. (Not built at run
+  time: `visible`, `optional` and `repeat` check and build as a chapter's data, and the
+  questbook doesn't act on them yet.) <!-- proof: test crates/patina-db/tests/quests_data.rs::u2_quests_that_require_each_other; test crates/patina-db/tests/quests_data.rs::a_longer_circle_and_one_across_chapters; test crates/patina-db/tests/quests_data.rs::each_mistake_in_a_record_at_its_place; test crates/patina-db/tests/questbook_run.rs::a_player_collects_completes_and_opens_the_next; test crates/patina/tests/quests_driver.rs::u2_stops_the_build_at_its_circle; ladder examples/scripts/11-questbook/mistakes/u2.ron; error P0617; error P0618; error P0619; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; test crates/patina-db/tests/quests_options.rs::a_quest_options_mistakes_are_said_at_their_place; test crates/patina-db/tests/quests_options.rs::a_struct_of_one_field_is_written_with_its_value_alone; test crates/patina-db/tests/quests_options.rs::a_check_names_a_world_components_function; ladder conformance/Q6; not-built visible (WhenOpen, WhenDone) and optional quests shown and counted at run time; not-built repeat: Every(...) resetting on real time; untested quests that can never open checked at load -->
 - Quests, tasks and rewards have stable ids (made once from the title, kept on retitle),
   and progress is saved by id. Retitling, moving and reordering change nothing; a lowered
   goal completes tasks already past it; a raised goal or an added task keeps completed
@@ -3628,7 +3637,8 @@ marked]:
   holder); a removed task's progress is dropped; a changed task kind resets that task; a
   removed quest warns about unclaimed rewards (retiring it keeps them, below); Rename id
   records an alias. The studio previews an edit's effect on known progress before
-  publishing [Q7]. <!-- proof: test crates/patina-db/tests/questbook_run.rs::progress_is_saved_and_read_back_after_a_reload; test crates/patina-db/tests/questbook_run.rs::retitled_moved_and_reordered_quests_keep_their_progress; test crates/patina-db/tests/questbook_run.rs::a_lowered_goal_completes_what_is_past_it; test crates/patina-db/tests/questbook_run.rs::a_raised_goal_or_an_added_task_leaves_a_done_quest_done; test crates/patina-db/tests/questbook_run.rs::a_removed_tasks_count_is_dropped; test crates/patina-db/tests/questbook_run.rs::a_tasks_changed_kind_starts_its_count_again; test crates/patina-db/tests/questbook_run.rs::a_removed_quest_is_dropped_and_its_unclaimed_rewards_warned_about_once; test crates/patina-db/tests/questbook_run.rs::a_renamed_quest_keeps_its_progress_through_was; test e2e/manifold/tests/questbook.rs::a_restart_keeps_the_counts_and_a_lowered_goal_completes; untested ids made once from the title; untested reopen for a release; untested the studio's preview of an edit's effect on progress -->
+  publishing [Q7]. (Not built: ids made from the title, which the quest map would
+  make; `reopen`; the studio's preview.) <!-- proof: test crates/patina-db/tests/questbook_run.rs::progress_is_saved_and_read_back_after_a_reload; test crates/patina-db/tests/questbook_run.rs::retitled_moved_and_reordered_quests_keep_their_progress; test crates/patina-db/tests/questbook_run.rs::a_lowered_goal_completes_what_is_past_it; test crates/patina-db/tests/questbook_run.rs::a_raised_goal_or_an_added_task_leaves_a_done_quest_done; test crates/patina-db/tests/questbook_run.rs::a_removed_tasks_count_is_dropped; test crates/patina-db/tests/questbook_run.rs::a_tasks_changed_kind_starts_its_count_again; test crates/patina-db/tests/questbook_run.rs::a_removed_quest_is_dropped_and_its_unclaimed_rewards_warned_about_once; test crates/patina-db/tests/questbook_run.rs::a_renamed_quest_keeps_its_progress_through_was; test e2e/manifold/tests/questbook.rs::a_restart_keeps_the_counts_and_a_lowered_goal_completes; not-built ids made once from the title; not-built reopen for a release; not-built the studio's preview of an edit's effect on progress -->
 - A quest that may still owe rewards is retired, not removed: `retired: true` in its
   chapter. It never opens again and its open state and counts go, but its completions,
   who may claim it and who has stay, so whoever finished it can still claim. A quest
@@ -3736,13 +3746,13 @@ except where marked]:
     - Patina's spelling at run time, with conversions at each host boundary: two identities,
       which the questbook's data and a creature's recall got wrong.
     - A string schema field holding Patina's spelling (the 14:40 stopgap): loses the
-      engine's load-time check. <!-- proof: test crates/patina-db/tests/quests_data.rs::a_tag_in_data_is_written_by_its_engine_key; test crates/patina-db/tests/tags_and_cues.rs::a_saved_tag_reads_back_as_the_literal_it_was; test crates/patina-db/tests/creatures_asks.rs::a_tag_is_remembered_as_its_id_and_recalled_as_its_key; test e2e/manifold/tests/base_happenings.rs::a_game_hears_and_reports_to_base_happenings; error P0615; untested a struct, map or list var refusing a tag (P0407) -->
+      engine's load-time check. <!-- proof: test crates/patina-db/tests/quests_data.rs::a_tag_in_data_is_written_by_its_engine_key; test crates/patina-db/tests/tags_and_cues.rs::a_saved_tag_reads_back_as_the_literal_it_was; test crates/patina-db/tests/creatures_asks.rs::a_tag_is_remembered_as_its_id_and_recalled_as_its_key; test e2e/manifold/tests/base_happenings.rs::a_game_hears_and_reports_to_base_happenings; error P0615; test crates/patina-db/tests/proofs_d_quests.rs::a_struct_map_or_list_var_refuses_a_tag; error P0407 -->
 
 ## Saved state across versions
 
 - Component vars are saved by name. When a release changes a component, added vars start
   at their starting value, removed vars are dropped (the studio warns), and safe widening
-  (`int` to `float`, `T` to `T?`, a wider range) converts automatically [O5]. <!-- proof: test e2e/manifold/tests/fields.rs::a_synced_var_added_mid_round; test crates/patina-db/tests/fields.rs::edits_a_running_game_cant_take_live_are_reported; test e2e/manifold/tests/reload_rules.rs::changed_types_keep_or_reset_as_the_check_says; error P0972; untested int to float and a wider range widening -->
+  (`int` to `float`, `T` to `T?`, a wider range) converts automatically [O5]. <!-- proof: test e2e/manifold/tests/fields.rs::a_synced_var_added_mid_round; test crates/patina-db/tests/fields.rs::edits_a_running_game_cant_take_live_are_reported; test e2e/manifold/tests/reload_rules.rs::changed_types_keep_or_reset_as_the_check_says; error P0972; test crates/patina-db/tests/proofs_d_versions.rs::an_int_made_a_float_keeps_its_value; test crates/patina-db/tests/src/reload_test.rs::kinds_convert_as_the_engine_converts_them; untested a wider range widening -->
 - A rename is written `var load = 0.0 was items_on_belt`; the studio's Rename adds it.
   Anything else can be handled in `upgrade(old) { … }`, which runs once per saved
   component from an older release, reads old fields as maybe-nothing, only assigns
@@ -3760,7 +3770,7 @@ except where marked]:
   key in bound paths and a block's subject, never in other strings (a text key can look
   like one). The alternatives: refuse a component's rename while it has vars; add `was`
   only to a var a release recorded (the ledger) [decided under the owner's delegation,
-  2026-12-04]. <!-- proof: test crates/patina/tests/lsp_rename.rs::a_var_and_a_component_renamed_follow_into_scripts_and_screens; untested an upgrade's old.<var> keeping the released name -->
+  2026-12-04]. <!-- proof: test crates/patina/tests/lsp_rename.rs::a_var_and_a_component_renamed_follow_into_scripts_and_screens; test crates/patina/tests/proofs_d_rename.rs::an_upgrades_old_var_keeps_the_released_name -->
 - **A renamed component's archetype keys follow**: in the mod's archetype files and its
   patches of archetypes (`data/archetypes/`), the component's key and its parts' keys
   (`game:magpie--settings`, `game:magpie--public`), each where a `components` map's key
@@ -3774,7 +3784,8 @@ except where marked]:
   its starting value, because each audience is saved separately, unless an `upgrade`
   sets it from the copy the other audience saved; the studio warns on the edit and the
   publish screen lists it [O5; agreed with the script-host-access engine spec,
-  2026-11-10; the upgrade's carry 2026-11-22, versioning-2]. <!-- proof: test crates/patina-db/tests/fields.rs::edits_a_running_game_cant_take_live_are_reported; test crates/patina-db/tests/versioning_upgrades.rs::a_moved_var_the_upgrade_doesnt_set_starts_again_and_says_how_to_carry_it; test e2e/manifold/tests/fields.rs::a_var_moved_to_another_part_is_carried_by_the_upgrade; untested the publish screen listing it -->
+  2026-11-10; the upgrade's carry 2026-11-22, versioning-2]. The publish screen is not
+  built. <!-- proof: test crates/patina-db/tests/fields.rs::edits_a_running_game_cant_take_live_are_reported; test crates/patina-db/tests/versioning_upgrades.rs::a_moved_var_the_upgrade_doesnt_set_starts_again_and_says_how_to_carry_it; test e2e/manifold/tests/fields.rs::a_var_moved_to_another_part_is_carried_by_the_upgrade; not-built the publish screen listing it -->
 - A release bumps the engine's persist version of each part whose saved shape changed;
   a build between releases declares that part a draft of the next version (below).
   Newer saves opened by an older release stay offline, unchanged. Before publishing, the
@@ -3782,7 +3793,7 @@ except where marked]:
   rules, with one exception: a block property whose range narrows clamps (age 9 under
   `0..7` becomes 7) rather than resetting; components reset as above [O5; the clamp
   exception agreed with the save-migrations engine spec, 2026-11-08; drafts built
-  2026-11-19]. <!-- proof: test crates/patina-manifold/tests/src/package_test.rs::a_changed_shape_is_a_draft_of_the_next_version_and_the_ledger_is_unchanged; test crates/patina-db/tests/review_driver_versions.rs::d09_a_sessions_saves_share_one_draft_and_a_publish_records_it; untested newer saves staying offline in an older release; untested a block property whose range narrows clamping; untested the studio's release preview -->
+  2026-11-19]. The studio's preview is not built. <!-- proof: test crates/patina-manifold/tests/src/package_test.rs::a_changed_shape_is_a_draft_of_the_next_version_and_the_ledger_is_unchanged; test crates/patina-db/tests/review_driver_versions.rs::d09_a_sessions_saves_share_one_draft_and_a_publish_records_it; untested newer saves staying offline in an older release; untested a block property whose range narrows clamping; not-built the studio's release preview -->
 - A part's persist version rises when the names and types of its fields change, or when
   what the engine is told each field is changes: an enum's cases, a struct's fields, an
   optional. The shape ledger (`.patina/shapes.txt`) records both. The ledger is
@@ -3854,7 +3865,8 @@ except where marked]:
   value saved under an old name as the renamed struct, has nothing to read until a var
   may hold a trait value: it is the shape to build then. A rename changes no persist
   version: a part's shape names no struct [Q7; decided under the owner's delegation,
-  2026-11-21, versioning-1]. <!-- proof: test crates/patina-db/tests/versioning.rs::names_lists_a_structs_names_todays_first; test crates/patina-db/tests/versioning.rs::an_old_struct_name_is_no_struct_now_and_is_given_once; test crates/patina-db/tests/surface.rs::a_was_name_may_be_a_dependencys_struct; test crates/patina-db/tests/questbook_run.rs::a_task_struct_renamed_with_was_keeps_every_count; error P0976; error P0977; untested a struct rename changing no persist version -->
+  2026-11-21, versioning-1]. Not built: the ledger's shape column spells a var's type as
+  written, so a var holding the renamed struct (`last: Collect?`) drafts its part. <!-- proof: test crates/patina-db/tests/versioning.rs::names_lists_a_structs_names_todays_first; test crates/patina-db/tests/versioning.rs::an_old_struct_name_is_no_struct_now_and_is_given_once; test crates/patina-db/tests/surface.rs::a_was_name_may_be_a_dependencys_struct; test crates/patina-db/tests/questbook_run.rs::a_task_struct_renamed_with_was_keeps_every_count; error P0976; error P0977; not-built a struct rename changing no persist version (the ledger's shape column names a struct-typed var's struct) -->
 - Old names are not aliases in data files: the engine checks data against today's
   names and cases. An old case or struct name in data is an error (P0611, P0614) that
   names it now, with a fix. The alternative, the engine's data stage reading old names,
@@ -3878,7 +3890,7 @@ except where marked]:
 - `patina watch` builds a save once its files are still for a poll. A save in which a
   script is empty or gone waits a second. A build that could not read or write a file
   says so once and is tried again each second
-  [decided under the owner's delegation, 2026-11-13]. <!-- proof: test crates/patina/tests/review_driver_settle.rs::r4_a_save_is_built_once_its_files_are_still; test crates/patina/tests/review_driver_settle.rs::r4_a_script_empty_for_a_moment_is_not_the_save; test crates/patina/tests/review_driver_settle.rs::r4_a_script_left_empty_is_built_after_a_second_and_says_what_is_lost; untested a failed read or write said once and retried each second -->
+  [decided under the owner's delegation, 2026-11-13]. <!-- proof: test crates/patina/tests/review_driver_settle.rs::r4_a_save_is_built_once_its_files_are_still; test crates/patina/tests/review_driver_settle.rs::r4_a_script_empty_for_a_moment_is_not_the_save; test crates/patina/tests/review_driver_settle.rs::r4_a_script_left_empty_is_built_after_a_second_and_says_what_is_lost; test crates/patina/tests/review_driver_retry.rs::r6_a_write_that_fails_is_tried_again_and_the_save_is_not_lost; test crates/patina/tests/review_driver_retry.rs::r6_a_script_that_cannot_be_read_is_tried_again -->
 - A var that holds items or coins can't be removed. Removing it, or its component, is a
   build error (P0975) that says what would be lost ("Empty it in one release, remove it
   in the next"), and the refused save is not written. The same holds for an edit whose
@@ -3907,7 +3919,7 @@ except where marked]:
   2026-11-20, accepting items-1's recommendations Q2, Q4, Q5, Q10]. `upgrade` in an item
   upgrades a stack's values saved by an older release, as a component's does (it was to
   be refused until a game needed it, and was built). (Built: items-1; `ItemId` in
-  item-id, below.) <!-- proof: test crates/patina-db/tests/items_behaviour.rs::an_items_state_is_written_as_its_item_components_and_its_kind_carries_them; test e2e/manifold/tests/items_behaviour.rs::an_items_state_is_kept_on_its_stack_and_merges_by_its_rules; test e2e/manifold/tests/items_behaviour.rs::a_split_gives_both_halves_the_stacks_vars_and_they_are_one_item; test e2e/manifold/tests/items_behaviour.rs::a_unique_items_vars_save_and_its_holders_return_runs_on_load; test crates/patina-db/tests/items_behaviour.rs::what_an_item_may_not_have_is_said_where_it_is_written; untested sync(owner) var on an item refused; test crates/patina-db/tests/items_behaviour.rs::an_items_upgrade_is_declared_for_its_parts -->
+  item-id, below.) <!-- proof: test crates/patina-db/tests/items_behaviour.rs::an_items_state_is_written_as_its_item_components_and_its_kind_carries_them; test e2e/manifold/tests/items_behaviour.rs::an_items_state_is_kept_on_its_stack_and_merges_by_its_rules; test e2e/manifold/tests/items_behaviour.rs::a_split_gives_both_halves_the_stacks_vars_and_they_are_one_item; test e2e/manifold/tests/items_behaviour.rs::a_unique_items_vars_save_and_its_holders_return_runs_on_load; test crates/patina-db/tests/items_behaviour.rs::what_an_item_may_not_have_is_said_where_it_is_written; test crates/patina-db/tests/proofs_d_items.rs::an_items_sync_owner_var_is_the_holders; test crates/patina-db/tests/items_behaviour.rs::an_items_upgrade_is_declared_for_its_parts -->
 - **A cooldown per item.** A cooldown is the player's by default: the holder's body keeps
   the group's time, as today. An item can be declared per-item; then the time is that
   item's: each item of a kind keeps its own, and the time follows the item to whoever
@@ -3970,7 +3982,7 @@ except where marked]:
     which doesn't save, may. The alternative, keeping it in saved state, would leave ids
     that name nothing after a reload.
   - It compares with `==`, keys a map and crosses to another mod's `pub fn` (its value);
-    it is no number and has no text. A task whose item is gone reads it as no item's. <!-- proof: test crates/patina-db/tests/items_behaviour.rs::an_items_id_crosses_to_another_mods_function_as_its_value; test crates/patina-db/tests/items_behaviour.rs::an_items_id_is_kept_only_where_a_reload_cannot_outlive_it; error P0407; untested ItemId == and as a map key -->
+    it is no number and has no text. A task whose item is gone reads it as no item's. <!-- proof: test crates/patina-db/tests/items_behaviour.rs::an_items_id_crosses_to_another_mods_function_as_its_value; test crates/patina-db/tests/items_behaviour.rs::an_items_id_is_kept_only_where_a_reload_cannot_outlive_it; error P0407; test crates/patina-db/tests/proofs_d_items.rs::a_client_components_var_keeps_a_map_by_item_ids -->
 - An item's handlers run only while it is active: in an equipment slot its definition
   lists (both hands by default, as the engine's grants; armour, rings, trinkets in slots
   the experience or library declares in data), or anywhere in the holder's inventory if
@@ -4003,7 +4015,7 @@ except where marked]:
   [decided under the owner's delegation, 2026-11-15]. <!-- proof: test e2e/manifold/tests/auction.rs::a_place_that_does_not_fit_after_its_check; test e2e/manifold/tests/auction.rs::a_listing_expires_and_goes_home; test crates/patina-db/tests/x4_stacks.rs::a_dependencys_function_takes_an_item_stack; untested a bag refusing the mod failing the run in words -->
 - `Item.name` is `text` (C11): each reader sees the item's name in their own language
   (since screens-text-1, the engine's `plain` with the kind as an `Item` argument), with no
-  change to any script [decided under the owner's delegation, 2026-11-15]. <!-- proof: untested Item.name as text read in each reader's language -->
+  change to any script [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-db/tests/proofs_d_items.rs::an_items_name_is_the_engines_text_of_its_kind; untested the engine showing it in each reader's language -->
 
 ## Gameplay patterns
 
@@ -4024,9 +4036,9 @@ except where marked]:
   feed), with its file and line; `print.warn(…)` and `print.error(…)` write at those
   levels. In predicted code `print` runs on both machines, and the presser's copy shows
   only in that player's own log. Lines from an undone run still show, marked undone (A2)
-  [agreed with the script-diagnostics engine spec, 2026-11-09]. <!-- proof: test crates/patina-ir/tests/print.rs::print_writes_a_line_at_its_level; untested the file and line on each printed line, print in predicted code, and an undone run's lines marked undone -->
+  [agreed with the script-diagnostics engine spec, 2026-11-09]. <!-- proof: test crates/patina-ir/tests/print.rs::print_writes_a_line_at_its_level; test crates/patina-db/tests/proofs_d_debugging.rs::a_printed_line_names_its_file_and_line; test crates/patina-db/tests/proofs_d_debugging.rs::a_print_in_predicted_code_runs_on_the_pressers_machine; test e2e/manifold/tests/proofs_d_debugging.rs::a_print_says_its_line_an_undone_runs_print_is_marked_and_a_fault_names_its_entity -->
 - A fault while running, such as a value that must be there and isn't, fails the run
-  (A2) and is reported with its line and the entity it was about. <!-- proof: test e2e/manifold/tests/coin.rs::a_refused_op_fails_the_run_at_the_call; test e2e/manifold/tests/freeze.rs::a_shipped_build_fails_with_its_lines; untested the entity the run was about named in the report -->
+  (A2) and is reported with its line and the entity it was about. <!-- proof: test e2e/manifold/tests/coin.rs::a_refused_op_fails_the_run_at_the_call; test e2e/manifold/tests/freeze.rs::a_shipped_build_fails_with_its_lines; test e2e/manifold/tests/proofs_d_debugging.rs::a_print_says_its_line_an_undone_runs_print_is_marked_and_a_fault_names_its_entity -->
 - In a development session, `/scripts hold` holds the world between ticks,
   `/scripts step [n]` runs n ticks (one by default) and holds again, `/scripts resume`
   lets it run, and `/scripts break on` holds after any tick in which a run failed. They
@@ -4036,7 +4048,7 @@ except where marked]:
   edit, save, step is the loop. `/time freeze` is separate and unchanged: an Admin command
   that stops only the world clock. <!-- proof: untested the /scripts hold, step, resume and break on commands (nothing in this repository implements or tests them) -->
 - Costs in the studio are per handler, hook, timer or stroke, never per entity (T6, H7,
-  E7). <!-- proof: untested the studio's costs per handler, hook, timer or stroke -->
+  E7). The studio is not built. <!-- proof: not-built the studio's costs per handler, hook, timer or stroke -->
 - Published releases keep the file names and lines that errors point at (never the
   source); publishing with `--strip-debug` leaves them out [built 2026-11-22,
   versioning-2: it drops the `manifold.debug` section with the names]. <!-- proof: test crates/patina/tests/publish_driver.rs::a_publish_with_strip_debug_ships_no_debug_section; test crates/patina-wasm/tests/src/ship_test.rs::strip_debug_takes_the_debug_section_too; test e2e/manifold/tests/freeze.rs::a_shipped_build_fails_with_its_lines -->
@@ -4060,7 +4072,7 @@ each call below decided under the owner's delegation, with its alternative; numb
   nothing while the engine hands the part whole. <!-- proof: test crates/patina-ir/tests/str_eq.rs::texts_are_equal_exactly_when_their_bytes_are; no-code the map decode cost is accepted as it is -->
 - **The polish list** (C08): a negative literal in a loop's list is a literal; a frame
   cache and words out of the module stay the owner's "not now" and "later"; the byte
-  items are accepted as bytes. <!-- proof: untested a negative literal in a loop list; no-code the rest is deferred -->
+  items are accepted as bytes. <!-- proof: test crates/patina-db/tests/proofs_d_debugging.rs::a_negative_literal_in_a_loops_list_is_a_literal; no-code the rest is deferred -->
 - **The engine's sixteen cost items** (E32-E47) are engine-side, asked. <!-- proof: no-code engine-side items asked of the engine -->
 
 How criterion 4's speed items were measured and gated [perf/criterion-4, built
