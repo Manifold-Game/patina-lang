@@ -3140,18 +3140,29 @@ impl Lw<'_> {
     }
 
     /// A thing is its entity (handle and lasting id), then the component that
-    /// offers. A wide thing is its handle, its offer, then its lasting form, whose
-    /// first value is an entity's lasting id (the engine's `found-lasting::entity`).
+    /// offers. A wide thing is its handle for the tick (what the engine's search
+    /// calls it by, not the entity's), its offer, then its lasting form, whose
+    /// first value is an entity's lasting id (the engine's `found-lasting::entity`):
+    /// the entity is found again by that id, as a wide thing's own component is
+    /// called, or is gone.
     #[inline(never)]
     fn expr_thing_entity(&mut self, e: &TE) -> Vec<Operand> {
         let TK::ThingEntity(thing) = &e.kind else {
             unreachable!("`expr_thing_entity` lowers its own kind")
         };
         let v = self.expr(thing);
-        match wide_things() {
-            true => vec![v[0].clone(), v[2].clone()],
-            false => v[..2].to_vec(),
+        if !wide_things() {
+            return v[..2].to_vec();
         }
+        let id = self.temp(ValTy::I64);
+        self.emit(Inst::Set(id, Expr::Op(v[2].clone())));
+        let handle = self.temp(ValTy::I64);
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::VAR_FOUND.into()),
+            args: vec![Operand::I64(task_rt::GONE), Operand::Local(id)],
+            results: vec![handle],
+        });
+        vec![Operand::Local(handle), Operand::Local(id)]
     }
 
     /// A found block [X5]. `thing.block`: whether a wide thing's lasting form is a
