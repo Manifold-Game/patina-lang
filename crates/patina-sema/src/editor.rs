@@ -172,7 +172,7 @@ pub fn check_brushes(
         let cell = b.fns.iter().find(|f| f.name == "cell");
         let mask = b.fns.iter().find(|f| f.name == "mask");
         // The stroke resolves a list of blueprints, an option; one blueprint isn't.
-        let blueprint = prelude.ty("Blueprint");
+        let blueprint = prelude.host_ty("Blueprint");
         for s in b
             .settings
             .iter()
@@ -247,8 +247,8 @@ pub fn check_brushes(
             )),
             _ => {}
         }
-        let pos = prelude.ty("BlockPos");
-        let block = prelude.ty("Block");
+        let pos = prelude.host_ty("BlockPos");
+        let block = prelude.host_ty("Block");
         let params_ok = |f: &crate::items::FnSig| {
             f.params.len() == 2
                 && f.params
@@ -423,7 +423,7 @@ pub fn check(
                         }
                         // `cell` and `mask` are given their position and the block
                         // there: what is around it isn't read in this compiler [E3].
-                        if cell && receiver.ty == prelude.ty("World").unwrap_or(Ty::Error) {
+                        if cell && receiver.ty == prelude.host_ty("World").unwrap_or(Ty::Error) {
                             refuse(
                                 "P0954",
                                 e.range,
@@ -529,7 +529,7 @@ pub fn check(
                     }
                     // A blueprint is named in a brush's settings, as a list option.
                     ExprKind::Asset(_)
-                        if comp.is_brush() && Some(e.ty) == prelude.ty("Blueprint") =>
+                        if comp.is_brush() && Some(e.ty) == prelude.host_ty("Blueprint") =>
                     {
                         refuse(
                             "P0958",
@@ -541,7 +541,7 @@ pub fn check(
                     }
                     ExprKind::Interp(parts)
                         if comp.is_brush()
-                            && parts.iter().any(|p| matches!(p, crate::thir::InterpPart::Value(v) if Some(v.ty) == prelude.ty("Block") || Some(v.ty) == prelude.ty("Blueprint"))) =>
+                            && parts.iter().any(|p| matches!(p, crate::thir::InterpPart::Value(v) if Some(v.ty) == prelude.host_ty("Block") || Some(v.ty) == prelude.host_ty("Blueprint"))) =>
                     {
                         refuse(
                             "P0958",

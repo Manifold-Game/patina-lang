@@ -908,9 +908,8 @@ impl Backend {
         // place; this holds whatever reaches the backend).
         let motions: Vec<String> = input
             .prelude
-            .traits
-            .iter()
-            .position(|t| t.name == "Motion")
+            .host_trait("Motion")
+            .map(usize::from)
             .map(|t| {
                 input
                     .prelude
@@ -1272,7 +1271,7 @@ impl Backend {
             // The trait's name may hold a `.` (`two.Glow`, held by its mod's name),
             // its function's never [X1].
             let found = name.rsplit_once('.').and_then(|(tname, fname)| {
-                let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
+                let t = usize::from(input.prelude.trait_named(tname)?);
                 let method = input.prelude.traits[t]
                     .fns
                     .iter()
@@ -1304,7 +1303,7 @@ impl Backend {
             // The trait's name may hold a `.` (`two.Glow`, held by its mod's name),
             // its function's never [X1].
             let found = name.rsplit_once('.').and_then(|(tname, fname)| {
-                let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
+                let t = usize::from(input.prelude.trait_named(tname)?);
                 let method = input.prelude.traits[t]
                     .fns
                     .iter()
@@ -2401,7 +2400,7 @@ impl Backend {
             // The trait's name may hold a `.` (`two.Glow`, held by its mod's name),
             // its function's never [X1].
             let found = name.rsplit_once('.').and_then(|(tname, fname)| {
-                let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
+                let t = usize::from(input.prelude.trait_named(tname)?);
                 let method = input.prelude.traits[t]
                     .fns
                     .iter()
@@ -2492,7 +2491,7 @@ impl Backend {
             (region, everywhere)
         };
         let search_of = |name: &str| -> calling::Near {
-            let t = input.prelude.traits.iter().position(|x| x.name == name);
+            let t = input.prelude.trait_named(name).map(usize::from);
             match (t.is_some_and(near), searched(name)) {
                 (true, (true, false)) => calling::Near::Region,
                 (true, (true, true)) => calling::Near::RegionAndEverywhere,
@@ -2615,7 +2614,7 @@ impl Backend {
             .map(|th| th.t)
             .collect();
         for name in &trait_queries {
-            let Some(t) = input.prelude.traits.iter().position(|x| x.name == *name) else {
+            let Some(t) = input.prelude.trait_named(name).map(usize::from) else {
                 return Err(format!("a body asks for `{name}`, which is no trait"));
             };
             let f = if offers::crosses(input.prelude, t as u16) {
@@ -2676,7 +2675,7 @@ impl Backend {
             for h in &c.handlers {
                 if let Some((owner, _)) = &h.script
                     && let Some(name) = patina_sema::items::owner_trait(owner)
-                    && let Some(t) = input.prelude.traits.iter().position(|x| x.name == name)
+                    && let Some(t) = input.prelude.trait_named(name).map(usize::from)
                 {
                     traits_used.push(t as u16);
                 }
@@ -4033,7 +4032,7 @@ impl Backend {
         // its compute-only mode, on both machines.
         let mut motion_kinds: Vec<(String, u64)> = Vec::new();
         let mut motion_entries: Vec<(u64, String)> = Vec::new();
-        if let Some(t) = input.prelude.traits.iter().position(|t| t.name == "Motion") {
+        if let Some(t) = input.prelude.host_trait("Motion").map(usize::from) {
             for s in input
                 .prelude
                 .structs

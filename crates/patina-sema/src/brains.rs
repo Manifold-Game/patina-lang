@@ -712,7 +712,7 @@ fn fits_dep(
         let fine = match given {
             Candidate::None => false,
             Candidate::Entity => p == Ty::Entity,
-            Candidate::Drop => p == Ty::Entity || Some(p) == prelude.ty("ItemDrop"),
+            Candidate::Drop => p == Ty::Entity || Some(p) == prelude.host_ty("ItemDrop"),
         };
         if !fine {
             let why = match given {
@@ -1123,7 +1123,7 @@ fn fits(
         } else {
             place.candidate
         };
-        let drop = prelude.ty("ItemDrop");
+        let drop = prelude.host_ty("ItemDrop");
         let fine = match given {
             Candidate::None => false,
             Candidate::Entity => p.ty == Ty::Entity,

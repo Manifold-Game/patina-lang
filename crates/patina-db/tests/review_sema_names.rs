@@ -110,14 +110,15 @@ component C23 {
     );
 }
 
-/// What stays reserved: the language's own words, and (in this compiler) the names
-/// of the engine's structs and traits. An enum whose cases carry values may take an
-/// engine's name (`enum Step`), as a plain enum may.
+/// What stays reserved: the language's own words. Anything of the engine's may be a
+/// mod's type's name: an enum whose cases carry values (`enum Step`), a struct
+/// (`struct Body`) and a trait (`trait Motion`), as a plain enum may.
 #[test]
 fn s11_the_words_of_the_language_stay_reserved() {
     let Some(o) = probe(
         "enum Entity { a, b }
 struct Body { n: int }
+trait Motion { fn go() -> int }
 enum Step { on, off }
 component C24 {
     var n = 0
@@ -126,20 +127,10 @@ component C24 {
     ) else {
         return;
     };
-    assert_eq!(
-        seen(&o),
-        [
-            ("P0404", 1, "Entity".to_string()),
-            ("P0404", 2, "Body".to_string()),
-        ]
-    );
+    assert_eq!(seen(&o), [("P0404", 1, "Entity".to_string())]);
     assert_eq!(
         o.errors()[0].message,
         "`Entity` is one of the language's own words, so a type can't take its name"
-    );
-    assert_eq!(
-        o.errors()[1].message,
-        "`Body` is one of the engine's structs, and a mod's type can't take such a name in this compiler yet"
     );
 }
 

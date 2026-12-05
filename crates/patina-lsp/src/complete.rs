@@ -1132,7 +1132,7 @@ pub fn sig_named(a: &Analysis, rel: &str, offset: u32, name: &str) -> Option<Sig
     if let Some(m) = a.prelude.globals.iter().find(|m| m.name == name) {
         return Some(host_call_sig(a, format!("fn {}", m.name), m));
     }
-    if let Some(s) = a.prelude.structs.iter().find(|s| s.name == name)
+    if let Some(s) = a.prelude.structs.iter().rev().find(|s| s.name == name)
         && let Ty::Struct(shape) = s.ty
     {
         return Some(sig_of(

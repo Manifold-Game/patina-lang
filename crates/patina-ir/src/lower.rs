@@ -275,8 +275,8 @@ impl Names {
                 .iter()
                 .map(|e| (e.name.clone(), e.cases.clone()))
                 .collect(),
-            block: prelude.ty("Block"),
-            blueprint: prelude.ty("Blueprint"),
+            block: prelude.host_ty("Block"),
+            blueprint: prelude.host_ty("Blueprint"),
             host_types: prelude.types.iter().map(|t| t.name.clone()).collect(),
             components: components.iter().map(|c| c.name.clone()).collect(),
             amounts: amounts.to_vec(),
@@ -3093,6 +3093,25 @@ impl Lw<'_> {
                 self.expr_found_block(e)
             }
             TK::ThingOn(..) => self.expr_thing_on(e),
+            // `self` as a thing of its component: the entity, and its component's
+            // offer (a wide thing: its handle, its offer and its lasting id).
+            TK::OwnThing { entity, offer } => {
+                let v = self.expr(entity);
+                let offer = Operand::I64(*offer as i64);
+                if wide_things() {
+                    let zero = Operand::I64(0);
+                    vec![
+                        v[0].clone(),
+                        offer,
+                        v[1].clone(),
+                        zero.clone(),
+                        zero.clone(),
+                        zero,
+                    ]
+                } else {
+                    vec![v[0].clone(), v[1].clone(), offer]
+                }
+            }
             TK::ComponentOn(..) => self.expr_component_on(e),
             TK::Count(..) => self.expr_count(e),
             TK::ListFn { .. } => self.expr_list_fn(e),
@@ -12703,6 +12722,7 @@ fn map_row_ty(key: Ty, value: Ty) -> Ty {
         name: String::new(),
         fields: vec![("key".into(), key), ("value".into(), value)],
         unique: false,
+        host: false,
     })
 }
 

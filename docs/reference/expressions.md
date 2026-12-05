@@ -32,7 +32,7 @@ globals. The language gives these values:
 |---|---|
 | `entity` | the entity the component is on |
 | `block` | in a `block`'s code, the block the run is about |
-| `self` | in a struct's or an extension's function, the whole value; in a component, the component, to pass on |
+| `self` | in a struct's or an extension's function, the whole value; in a component, the component, to pass on: kept as `entity.Door` is, or handed where a trait it offers is wanted, as the thing of it |
 | `holder` | whoever carries the component: the body it is on |
 | `world` | the world the code's entity or block is in (`world.players`, `world.clock`) |
 | `data` | the mod's data files (`data.all(Chapter)`) |

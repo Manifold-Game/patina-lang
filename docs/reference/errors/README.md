@@ -58,6 +58,7 @@ under.
 | [P0229](p02.md#p0229-name-asks-for-something-other-than-a-component-or-a-pub-traits-thing-on-an-entity) | error | `.Name?` asks for something other than a component or a `pub` trait's thing on an entity | `patina-sema/check.rs` |
 | [P0230](p02.md#p0230-a-mod-calls-a-dependencys-internal-fn) | error | A mod calls a dependency's `internal fn` | `patina-sema/check.rs` |
 | [P0231](p02.md#p0231-another-mod-reads-a-setting-that-isnt-pub) | error | Another mod reads a setting that isn't `pub` | `patina-sema/check.rs` |
+| [P0232](p02.md#p0232-a-name-is-a-mods) | error | A name is a mod's | `patina-sema/items.rs` |
 | [P0301](p03.md#p0301-the-value-is-not-the-type-wanted) | error | The value is not the type wanted | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0302](p03.md#p0302-a-number-or-time-of-day-is-out-of-range) | error | A number or time of day is out of range | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0303](p03.md#p0303-a-let-keeps-a-call-that-gives-nothing) | error | A `let` keeps a call that gives nothing | `patina-sema/check.rs` |

@@ -46,7 +46,9 @@ engine event, a type on one filters: `on use(by: Player)` runs only when a playe
 the thing, and `on touch(other: Player with Purse)` only for players carrying a `Purse`.
 A mod's own events filter the same way: where `died` gives `by: Entity`, `on
 health.died(by: Player)` runs only when `by` is a player's body, and is given the
-player. When several handlers of a component hear one event, the most specific runs,
+player. So does a trait's event: `on Alarm.rang(thing, by: Player, loud)`. Client code
+hears only `sync` events, which never carry an entity, so there is nothing there to
+narrow. When several handlers of a component hear one event, the most specific runs,
 and none runs if none fits. A handler has no `where`: a condition on values is its first line
 (`if … { return }`).
 

@@ -248,8 +248,8 @@ const MASK_SALT: i64 = 0x6D61_736B_2D64_7261_u64 as i64;
 /// in canonical units), a `bool`, an enum's cases, a block, a list of blocks or a
 /// list of blueprints.
 pub fn option_of(s: &patina_sema::SettingSig, prelude: &HostPrelude) -> Option<OptKind> {
-    let block = prelude.ty("Block");
-    let blueprint = prelude.ty("Blueprint");
+    let block = prelude.host_ty("Block");
+    let blueprint = prelude.host_ty("Blueprint");
     let key = |c: &Const| match c {
         Const::Asset(k) => Some(k.clone()),
         _ => None,
@@ -730,8 +730,8 @@ pub fn export(
     brushes: &[Brush<'_>],
     prelude: &HostPrelude,
 ) -> Result<Point, String> {
-    let block = prelude.ty("Block");
-    let trait_ty = prelude.ty("BlockTrait");
+    let block = prelude.host_ty("Block");
+    let trait_ty = prelude.host_ty("BlockTrait");
     let st = State::new(m);
     glue::add_once(m, codec::varint_read());
     glue::add_once(m, codec::varint_write());

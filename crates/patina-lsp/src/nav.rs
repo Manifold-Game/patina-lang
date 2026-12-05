@@ -1409,7 +1409,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
         let public = if t.public { "pub " } else { "" };
         return Some((format!("{public}type {} = {}", t.name, t.written), doc));
     }
-    if let Some(s) = a.prelude.structs.iter().find(|s| s.name == name) {
+    if let Some(s) = a.prelude.structs.iter().rev().find(|s| s.name == name) {
         let fields: Vec<String> = s
             .shape()
             .fields
@@ -1424,7 +1424,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             doc,
         ));
     }
-    if let Some(t) = a.prelude.traits.iter().find(|t| t.name == name) {
+    if let Some(t) = a.prelude.traits.iter().rev().find(|t| t.name == name) {
         let fns: Vec<String> = t.fns.iter().map(|f| format!("    fn {}", f.name)).collect();
         let doc = (!t.file.is_empty())
             .then(|| member_doc(a, &t.file, t.name_range))

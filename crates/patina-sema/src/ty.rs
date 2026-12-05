@@ -47,6 +47,10 @@ pub struct StructTy {
     pub fields: Vec<(String, Ty)>,
     /// `unique struct`: unique whatever its fields hold [A6; lang-core-4].
     pub unique: bool,
+    /// The host's own struct (`Body`): never the same type as a mod's struct of
+    /// its name and fields, which hides it in the mod's code (`engine.Body`) [X1;
+    /// the owner's decisions, 2026-11-14 and 2026-12-04].
+    pub host: bool,
 }
 
 impl StructTy {
@@ -668,8 +672,9 @@ pub trait Names {
     fn trait_name(&self, id: u16) -> String {
         format!("trait {id}")
     }
-    /// Whether `ty` is the host's enum whose cases carry values that the mod's own
-    /// of its name hides (`enum Step`): named "the engine's `Step`".
+    /// Whether `ty` is the host's enum whose cases carry values or struct that the
+    /// mod's own of its name hides (`enum Step`, `struct Body`): named "the
+    /// engine's `Step`".
     fn hidden(&self, _ty: Ty) -> bool {
         false
     }
@@ -690,6 +695,7 @@ impl Ty {
             Ty::Range(t) => format!("range of {}s", t.name(n)),
             Ty::Squared(t) => format!("squared {}", t.name(n)),
             Ty::Payload(p) if n.hidden(self) => crate::diag::engines(&p.name),
+            Ty::Struct(s) if n.hidden(self) => crate::diag::engines(&s.name),
             other => other.to_string(),
         }
     }

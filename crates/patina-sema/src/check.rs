@@ -1173,6 +1173,7 @@ impl Cx<'_> {
     /// small letter [C8].
     fn local_name(&mut self, name: &SyntaxToken) {
         crate::items::lower_name_check(name, &mut self.diags);
+        crate::items::mod_name_check(self.cx.prelude, name, &mut self.diags);
         let member =
             self.component
                 .member_range(&name.text)
@@ -4283,14 +4284,14 @@ impl Cx<'_> {
                 range,
             };
         }
-        let t = prelude.traits.iter().position(|tr| tr.name == name.text);
+        let t = prelude.trait_named(&name.text);
         let what = match (on.ty, t) {
             (Ty::Entity | Ty::Player, Some(t))
                 if prelude.is_foreign(&name.text) || prelude.publics.contains(&name.text) =>
             {
                 return Expr {
-                    kind: ExprKind::ThingOn(Box::new(on), t as u16),
-                    ty: Ty::opt(Ty::Thing(t as u16)),
+                    kind: ExprKind::ThingOn(Box::new(on), t),
+                    ty: Ty::opt(Ty::Thing(t)),
                     range,
                 };
             }
@@ -4326,6 +4327,9 @@ impl Cx<'_> {
         let (Some(b), Some(n)) = (base, name) else {
             return error_expr(range);
         };
+        if self.member_through_self(b, n) {
+            return error_expr(range);
+        }
         // `old.time_left` in an upgrade [O5].
         if let AK::Name(t) = b.kind()
             && self.old.as_deref() == Some(t.text.as_str())
@@ -6289,6 +6293,70 @@ impl Cx<'_> {
         }
     }
 
+    /// `self` in a component's code: the whole component, as `entity.Door` is. It
+    /// is kept (`var kept: Door? = none`, a list of them), and handed where a
+    /// trait the component offers is wanted, as the thing of it on this entity
+    /// (the member entry of docs/decisions.md). Its members are still read by
+    /// their bare names (`self.clicks` is P0204, [`Self::member_through_self`]).
+    #[inline(never)]
+    fn self_value(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
+        if !self.component.is_component()
+            || self.component.client.is_some()
+            || self.component.glue_for.is_some()
+        {
+            let client = self.component.client.is_some();
+            self.report(diag(|| {
+                let d = Diagnostic::error("P0204", t.range, "`self` is a component's own code's");
+                if client {
+                    d.help("client code reads its own members by their bare names, and hands no component on")
+                } else {
+                    d.help("`self` stands for the whole component in a component's code: here there is none")
+                }
+            }));
+            return error_expr(range);
+        }
+        let me = Box::new(Expr {
+            kind: ExprKind::SelfEntity,
+            ty: Ty::Entity,
+            range,
+        });
+        let want = expected.map(|w| w.inner().unwrap_or(w));
+        if let Some(Ty::Thing(tr)) = want
+            && self.component.offers.iter().any(|(o, _)| *o == tr)
+            && let Some(key) = self.cx.prelude.component_keys.get(&self.component.name)
+        {
+            return Expr {
+                kind: ExprKind::OwnThing {
+                    entity: me,
+                    offer: patina_host::fnv1a(key.as_bytes(), patina_host::FNV_OFFSET),
+                },
+                ty: Ty::Thing(tr),
+                range,
+            };
+        }
+        remote_of(me, self.comp_index, range)
+    }
+
+    /// `self.clicks`, read, changed or called: a member is used by its bare name,
+    /// and `self` only hands the whole component on (P0204). True when said.
+    fn member_through_self(&mut self, base: ast::Expr<'_>, member: &SyntaxToken) -> bool {
+        let AK::Name(t) = base.kind() else {
+            return false;
+        };
+        if t.text != "self" || self.lookup("self").is_some() {
+            return false;
+        }
+        let name = member.text.clone();
+        self.report(diag(|| {
+            Diagnostic::error("P0204", t.range, "members are used by their bare name").help(
+                format!(
+                    "write `{name}`, not `self.{name}`: `self` only passes the whole component"
+                ),
+            )
+        }));
+        true
+    }
+
     /// Out of line: inlined, its locals would sit in every expression's frame.
     #[inline(never)]
     fn name(&mut self, t: &SyntaxToken, range: TextRange) -> Expr {
@@ -6600,12 +6668,7 @@ impl Cx<'_> {
             };
         }
         if t.text == "self" {
-            self.report(diag(|| {
-                Diagnostic::error("P0204", t.range, "members are used by their bare name").help(
-                    "write `clicks`, not `self.clicks`: `self` only passes the whole component",
-                )
-            }));
-            return error_expr(range);
+            return self.self_value(t, expected, range);
         }
         // `say_three` where a value goes: a function is called, not handed over.
         if let Some((_, f)) = self.component.func(&t.text) {
@@ -7916,7 +7979,7 @@ impl Cx<'_> {
     fn realm_member(&self, name: &str) -> bool {
         self.cx
             .prelude
-            .ty("Realm")
+            .host_ty("Realm")
             .is_some_and(|r| self.cx.prelude.member(r, name).is_some())
     }
 
@@ -7931,7 +7994,7 @@ impl Cx<'_> {
             && self.cx.prelude.global(r).is_none_or(|g| {
                 // The prelude's own `realm` (`realm.open_world`) leaves the word its
                 // other calls to the realm's components [O8; experience-worlds].
-                Some(g.result) == self.cx.prelude.ty("Realm")
+                Some(g.result) == self.cx.prelude.host_ty("Realm")
             })
     }
 
@@ -8176,11 +8239,8 @@ impl Cx<'_> {
         }
         let prelude = self.cx.prelude;
         prelude
-            .traits
-            .iter()
-            .position(|tr| tr.name == name)
+            .trait_named(name)
             .filter(|_| prelude.is_foreign(name) || prelude.publics.contains(name))
-            .map(|t| t as u16)
     }
 
     /// What code reads a var of the component as: its type, or for one that keeps
@@ -9532,7 +9592,7 @@ impl Cx<'_> {
                 && self
                     .cx
                     .prelude
-                    .strukt(&s.name)
+                    .struct_of(receiver.ty)
                     .is_some_and(|sig| sig.scripts.get(index).copied().unwrap_or(false))
             {
                 return MemberOf::Script(index);
@@ -10486,7 +10546,7 @@ impl Cx<'_> {
         member: Box<crate::prelude::HostMember>,
         args: &[ast::Arg<'_>],
     ) -> Option<Box<crate::prelude::HostMember>> {
-        let brain_ty = self.cx.prelude.ty("Brain");
+        let brain_ty = self.cx.prelude.host_ty("Brain");
         if brain_ty != Some(member.receiver)
             || !matches!(member.name.as_str(), "recall" | "remember" | "forget")
         {
@@ -10550,7 +10610,7 @@ impl Cx<'_> {
             M::Tick => Some(Ty::Time),
             M::EntityList(_) => Some(Ty::list(Ty::Entity)),
             // A tag, by its key: the engine keeps its id [engine E2; creatures-1b].
-            M::Tag => self.cx.prelude.ty("Tag"),
+            M::Tag => self.cx.prelude.host_ty("Tag"),
             M::Unknown(_) => None,
         };
         let Some(value) = value else {
@@ -10625,7 +10685,7 @@ impl Cx<'_> {
         // `stop` ends; elsewhere it gives nothing [P6; owner 2026-11-21; tags-and-cues].
         let ty = match member.target.as_deref() {
             Some(PLAY_CUE) if self.component.client.is_some() => {
-                self.cx.prelude.ty("Cue").unwrap_or(member.result)
+                self.cx.prelude.host_ty("Cue").unwrap_or(member.result)
             }
             _ => member.result,
         };
@@ -12814,7 +12874,8 @@ impl Cx<'_> {
                     format!("`{fname}`'s `{pname}` is a `{tn}`, but {what} doesn't offer it"),
                 )
                 .help(format!(
-                    "pass a struct that offers `{tn}`: `struct Name: {tn} {{ … }}`"
+                    "pass a struct that offers `{tn}`: `struct Name: {} {{ … }}`",
+                    crate::diag::as_code(&tn)
                 ))
             }));
             return out.push(error_expr(e.range));
@@ -12924,6 +12985,9 @@ impl Cx<'_> {
             Callee::Case(base, n) => self.case_call(base, n, args, range),
             Callee::Realm(base, name) => self.realm_call(base.range(), name, args, range, how),
             Callee::Method(base, name) => {
+                if self.member_through_self(base, name) {
+                    return error_expr(range);
+                }
                 if self.cell {
                     self.cell_edit_set(base, name, args, range);
                 }
@@ -12996,6 +13060,12 @@ impl Cx<'_> {
                 base: Some(_),
                 name: Some(n),
             } if let Some(ty @ Ty::Struct(_)) = self.type_expr(callee) => Callee::Struct(n, ty),
+            // `engine.Body(…)`: the engine's struct, which the mod's own of the name
+            // hides [the owner's decision, 2026-12-04].
+            AK::Field {
+                base: Some(_),
+                name: Some(n),
+            } if let Some(ty @ Ty::Struct(_)) = self.engine_type(callee) => Callee::Struct(n, ty),
             // `engine.Loot.roll(…)`: the engine's type, which the mod's own of the
             // name hides [the owner's decision, 2026-12-04].
             AK::Field {
@@ -13320,6 +13390,7 @@ impl Cx<'_> {
                 .map(|n| (n.to_string(), Ty::Int))
                 .collect(),
             unique: false,
+            host: false,
         };
         let sig = crate::prelude::StructSig {
             name: "BlockPos".into(),
@@ -14656,7 +14727,7 @@ impl Cx<'_> {
         member: &crate::prelude::HostMember,
         at: TextRange,
     ) -> bool {
-        if member.reads || Some(member.receiver) != self.cx.prelude.ty("World") {
+        if member.reads || Some(member.receiver) != self.cx.prelude.host_ty("World") {
             return false;
         }
         let block_edit = member
@@ -16662,6 +16733,7 @@ impl Cx<'_> {
                     name: format!("{}.{}", c.name, ev.name),
                     fields: ev.params.clone(),
                     unique: false,
+                    host: false,
                 }),
             };
             (
@@ -16850,7 +16922,7 @@ impl Cx<'_> {
         }
         // `undo: true`: the edit, to revert; written at the call [TIER-2 A6].
         let ty = if self.undoes(&call) {
-            self.cx.prelude.ty("Edit").unwrap_or(Ty::Int)
+            self.cx.prelude.host_ty("Edit").unwrap_or(Ty::Int)
         } else {
             Ty::Int
         };
@@ -17583,6 +17655,7 @@ pub fn held_view(c: &crate::items::ComponentSig) -> Ty {
             .map(|v| (v.name.clone(), v.ty))
             .collect(),
         unique: false,
+        host: false,
     })
 }
 

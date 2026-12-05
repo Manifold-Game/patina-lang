@@ -323,10 +323,10 @@ pub component Board {
 ";
 
 const CLERK: &str = "component Clerk {
-    needs board: Board
+    needs table: Board
 
     on use(by: Player) {
-        board.mark(Mark(who: by, n: 2))
+        table.mark(Mark(who: by, n: 2))
     }
 }
 ";

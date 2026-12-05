@@ -693,6 +693,7 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                     ExprKind::ThingEntity(_)
                     | ExprKind::ThingBlock(_)
                     | ExprKind::ThingOn(..)
+                    | ExprKind::OwnThing { .. }
                     | ExprKind::ComponentOn(..) => Some("asks what an entity offers".to_string()),
                     ExprKind::Has { with, .. } => {
                         Some(format!("asks whether an entity has {}", with.join(", ")))
