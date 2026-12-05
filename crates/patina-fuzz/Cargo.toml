@@ -1,0 +1,24 @@
+[package]
+name = "patina-fuzz"
+description = "Fuzzing and differential testing of the compiler: inputs no stage may crash or hang on, and generated programs whose results the interpreter, the wasm backend and an oracle must agree on. Tests only."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-db = { path = "../patina-db" }
+patina-host = { path = "../patina-host" }
+patina-interp = { path = "../patina-interp" }
+patina-ir = { path = "../patina-ir" }
+patina-lsp = { path = "../patina-lsp" }
+patina-manifold = { path = "../patina-manifold" }
+patina-sema = { path = "../patina-sema" }
+patina-syntax = { path = "../patina-syntax" }
+patina-wasm = { path = "../patina-wasm" }
+serde_json.workspace = true
+# A second, independent reading of the wasm the backend makes: an interpreter that
+# shares no code with `patina-interp` or the engine's wasmtime.
+wasmi.workspace = true
+# The engine's deterministic maths (`manifold-det` pins this version): the oracle's
+# `sin`, `exp`, `pow`…, compared with the compiled runtime bit for bit [P7].
+libm.workspace = true

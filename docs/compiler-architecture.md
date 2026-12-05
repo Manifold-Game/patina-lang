@@ -552,6 +552,11 @@ against it natively, and `crates/patina-depth/probe-wasm.sh` on wasm32. Measured
 
   `patina-corpus` reports, per rung, how many files pass. A rung's count only goes up;
   a drop fails the build. The pass rate across rungs is the compiler's progress.
+- **Fuzzing and differential testing** (`crates/patina-fuzz`, [fuzzing.md](fuzzing.md)):
+  no stage, the language server included, panics, hangs or overflows its stack on random
+  and mutated text; generated programs give the same bits in the interpreter, with the
+  optimiser off, as wasm in a second wasm interpreter, and as an oracle written from the
+  reference. A bounded run is part of the tests; a long run is one variable away.
 - **End to end in the engine.** A test crate outside the compiler's workspace (it pulls
   in the engine) compiles a mod, loads it in a headless server through the engine's mod
   test harness (`manifold-mod-test`, as an outside mod's tests do), and drives it: events

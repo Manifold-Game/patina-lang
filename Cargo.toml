@@ -13,6 +13,7 @@ members = [
     "crates/patina",
     "crates/patina-corpus",
     "crates/patina-depth",
+    "crates/patina-fuzz",
 ]
 # The engine end-to-end tests pull in the engine; they build on their own
 # (e2e/manifold/README.md).
@@ -34,6 +35,11 @@ wit-parser = "0.254.2"
 # pin, exact, as its packer and reader use it (zip 2.6 changed `read::ZipFile`'s
 # generics within 2.x).
 zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
+# The engine's deterministic maths, pinned as `manifold-det` pins it.
+libm = "=0.2.16"
+# The fuzz crate's second wasm runtime (`crates/patina-fuzz`): an interpreter, so
+# the tests build no code generator.
+wasmi = { version = "2.0.5", default-features = false, features = ["std", "validate"] }
 
 # A release of the creator toolchain (`tools/release/`): built as `release`, with thin
 # LTO and no symbols, for the smallest download. Built only by the release scripts.
