@@ -2298,6 +2298,13 @@ impl Lw<'_> {
             }
         }
         vals.extend(carried);
+        // A failing function's `defer`s run too, inside the run its failure undoes,
+        // so the undo covers them [H5, A2].
+        if self.has_defers() {
+            let kept = self.unwind(vals);
+            self.emit(Inst::Return(kept));
+            return;
+        }
         self.end_server_blocks();
         self.emit(Inst::Return(vals));
     }
@@ -7372,6 +7379,15 @@ impl Lw<'_> {
         let mut out = vec![v[0].clone()];
         out.extend(flat(self.ret).into_iter().map(zero_of));
         out.extend(v[1 + n..].iter().cloned());
+        // Its `defer`s run on the way out, as for a `fail` [H5].
+        if self.has_defers() {
+            self.out.push(Vec::new());
+            let kept = self.unwind(out);
+            self.emit(Inst::Return(kept));
+            let then = self.out.pop().expect("the failure's way out");
+            self.emit_if(failed, then, vec![]);
+            return v[1..1 + n].to_vec();
+        }
         self.emit_if(failed, vec![Inst::Return(out)], vec![]);
         v[1..1 + n].to_vec()
     }
@@ -8953,9 +8969,12 @@ impl Lw<'_> {
         }
     }
 
-    /// `return vals`: the `defer`s run first; a resumable function says it returned.
-    fn ret(&mut self, mut vals: Vec<Operand>) {
-        // The values are computed before the defers run: copy them out.
+    /// Leaving the body with `vals`: they are copied out first (the defers run
+    /// after they are computed), then every open block's reached `defer`s run,
+    /// innermost first, each `server { }` block ending after the defers of the
+    /// blocks inside it and before those of the blocks around it, which are
+    /// predicted code's own and run as such [H5, P2]. The values, copied.
+    fn unwind(&mut self, mut vals: Vec<Operand>) -> Vec<Operand> {
         let mut kept = Vec::new();
         for v in vals.drain(..) {
             match v {
@@ -8968,9 +8987,6 @@ impl Lw<'_> {
                 other => kept.push(other),
             }
         }
-        // Leaving through `server { }` blocks: each ends after the defers of the
-        // blocks inside it and before the defers of the blocks around it, which
-        // are predicted code's own and run as such.
         let mut upto = self.defer_blocks.len();
         for mark in self.server_blocks.clone().into_iter().rev() {
             let mark = mark.min(upto);
@@ -8983,6 +8999,17 @@ impl Lw<'_> {
             upto = mark;
         }
         self.run_defers(0, upto);
+        kept
+    }
+
+    /// Whether an open block has reached a `defer` a way out must run.
+    fn has_defers(&self) -> bool {
+        self.defer_blocks.iter().any(|b| !b.is_empty())
+    }
+
+    /// `return vals`: the `defer`s run first; a resumable function says it returned.
+    fn ret(&mut self, vals: Vec<Operand>) {
+        let mut kept = self.unwind(vals);
         if self.fails.is_some() {
             kept.insert(0, Operand::I32(-1));
             // A success carries no failure's values [A3].
