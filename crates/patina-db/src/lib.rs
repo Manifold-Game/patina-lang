@@ -629,6 +629,11 @@ pub struct Analysis {
     /// by path in the mod (`data/archetypes/magpie.ron`): a renamed component's keys
     /// follow into them [the owner's decision, 2026-12-05].
     pub archetypes: Vec<(String, String)>,
+    /// Every `Script("…")` the mod's data files write (a quest's
+    /// `Check(Script("world.Homes.has_bed"))`), by file and where inside its quotes:
+    /// a renamed function, or its component, follows into them, as into brain files
+    /// [Q1; the owner's decision, 2026-12-05].
+    pub scripts: Vec<patina_sema::data::ScriptUse>,
 }
 
 impl Analysis {
@@ -2444,6 +2449,7 @@ impl Db {
                         .filter(|(p, _)| p.starts_with("archetypes/") && p.ends_with(".ron"))
                         .map(|(p, t)| (format!("data/{p}"), t.clone()))
                         .collect(),
+                    scripts: data_scripts,
                 }));
             }
             return Build {

@@ -16,6 +16,13 @@
 //!   renamed component's keys, its parts' too (`game:magpie--settings`,
 //!   `game:magpie--public`), so a creature still carries it; a creature a game saved
 //!   keeps the old key, and the rename warns of it [the owner's decision, 2026-12-05].
+//!   A renamed var's field where they set it (`"game:sign--public": (label: …)`, a
+//!   patch's `["components", "game:sign--public", "label"]`), so the value still
+//!   lands; a saved creature's value follows by the var's `was` [the owner's
+//!   decision, 2026-12-05].
+//! - **The data files** (a quest's `Check(Script("world.Homes.has_bed"))`, Q1): a
+//!   renamed function's name, and a renamed component's, as in the brain files [the
+//!   owner's decision, 2026-12-05].
 //! - **Saved values**: a renamed var gets `was <old name>`, newest first, so a game's
 //!   saved values load into it (dec:3188, "the studio's Rename adds it"). A renamed
 //!   component keeps no saved values yet (the engine's D10): the rename says so.
@@ -126,6 +133,12 @@ pub fn rename(
         screens(a, what, &old, new, &mut out);
     }
     brains(a, what, &old, new, &mut out);
+    data_scripts(a, what, &old, new, &mut out);
+    if let What::Var(ci, vi) = what {
+        for (file, range) in archetype_fields(a, ci, vi) {
+            out.edit(file, range, new);
+        }
+    }
     match what {
         What::Component(ci) => {
             let c = &a.components[ci];
@@ -242,10 +255,10 @@ fn at(
         return Ok(crate::data::screen_binding(a, text, offset));
     }
     if rel.starts_with("data/archetypes/") && rel.ends_with(".ron") {
-        return Ok(archetype_key(a, rel, offset));
+        return Ok(archetype_key(a, rel, offset).or_else(|| archetype_field(a, rel, offset)));
     }
     if rel.ends_with(".ron") {
-        return Ok(brain_slot(a, rel, offset));
+        return Ok(brain_slot(a, rel, offset).or_else(|| data_slot(a, rel, offset)));
     }
     let Some((_, _, parse)) = a.files.iter().find(|(p, ..)| p == rel) else {
         return Ok(None);
@@ -749,4 +762,138 @@ fn archetype_key(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, Wha
             .find(|(file, range, _)| *file == rel && holds(*range, offset))
             .map(|(_, range, _)| (range, What::Component(ci)))
     })
+}
+
+/// The archetype files' field names that set var `vi` of component `ci`: in a value
+/// of the part that holds it (`"game:sign--public": (label: …)`), or a patch's path
+/// step after that part ([`patina_manifold::ron::component_fields`]) [the owner's
+/// decision, 2026-12-05]. A name written with escapes isn't its text: left alone.
+fn archetype_fields(a: &Analysis, ci: usize, vi: usize) -> Vec<(&str, TextRange)> {
+    let c = &a.components[ci];
+    if c.foreign.is_some() || !c.is_component() {
+        return Vec::new();
+    }
+    let ns = a.prelude.key_ns(&a.mod_id);
+    let Some(part) = patina_manifold::decls::parts(c)
+        .into_iter()
+        .find(|p| !p.settings && p.vars.contains(&vi))
+    else {
+        return Vec::new();
+    };
+    let key = part.key(ns);
+    let name = c.vars[vi].name.as_str();
+    let mut out = Vec::new();
+    for (file, text) in &a.archetypes {
+        let toks = patina_manifold::ron::tokens(text);
+        for (k, t) in patina_manifold::ron::component_fields(&toks) {
+            let written = match &t.tok {
+                patina_manifold::ron::Tok::Ident(n) => n.as_str(),
+                _ => t.text().unwrap_or_default(),
+            };
+            if k == key && written == name && text.get(t.start..t.end) == Some(name) {
+                out.push((file.as_str(), TextRange::new(t.start as u32, t.end as u32)));
+            }
+        }
+    }
+    out
+}
+
+/// What the cursor is on in an archetype file: a field that sets a var of one of
+/// the mod's components (`label` in `"game:sign--public": (label: …)`).
+fn archetype_field(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> {
+    a.components.iter().enumerate().find_map(|(ci, c)| {
+        (0..c.vars.len()).find_map(|vi| {
+            archetype_fields(a, ci, vi)
+                .into_iter()
+                .find(|(file, range)| *file == rel && holds(*range, offset))
+                .map(|(_, range)| (range, What::Var(ci, vi)))
+        })
+    })
+}
+
+/// A `Script("world.<Component>.<function>")` a data file writes that names one of
+/// the mod's components [Q1]: its file, the component, and where the component's
+/// name and the function's are in the file, with the function's name. A name
+/// written with escapes isn't its text: left alone.
+struct DataScript<'a> {
+    file: &'a str,
+    ci: usize,
+    component: TextRange,
+    function: (&'a str, TextRange),
+}
+
+fn data_script_names(a: &Analysis) -> Vec<DataScript<'_>> {
+    let mut out = Vec::new();
+    for u in &a.scripts {
+        if u.range.end - u.range.start != u.name.len() as u32 {
+            continue;
+        }
+        let Some((comp, f)) = u
+            .name
+            .strip_prefix("world.")
+            .and_then(|rest| rest.split_once('.'))
+        else {
+            continue;
+        };
+        let Some(ci) = a
+            .components
+            .iter()
+            .position(|c| c.foreign.is_none() && c.is_component() && c.name == comp)
+        else {
+            continue;
+        };
+        let at = u.range.start + "world.".len() as u32;
+        let component = TextRange::new(at, at + comp.len() as u32);
+        let fat = component.end + 1;
+        out.push(DataScript {
+            file: &u.file,
+            ci,
+            component,
+            function: (f, TextRange::new(fat, fat + f.len() as u32)),
+        });
+    }
+    out
+}
+
+/// The function a data file's script names, by index into its component's.
+fn data_script_fn(a: &Analysis, s: &DataScript<'_>) -> Option<usize> {
+    a.components[s.ci]
+        .fns
+        .iter()
+        .position(|f| own_fn(f) && f.name == s.function.0)
+}
+
+/// The data files' `Script("…")` names that go to what is renamed, as the brain
+/// files' do [Q1; the owner's decision, 2026-12-05]: a component's name where one
+/// writes it, a function's where one names it. A var is no `Script`'s.
+fn data_scripts(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
+    for s in data_script_names(a) {
+        match what {
+            What::Component(ci) if s.ci == ci => {
+                out.edit(s.file, s.component, new);
+            }
+            What::Fn(ci, fi)
+                if s.ci == ci && s.function.0 == old && data_script_fn(a, &s) == Some(fi) =>
+            {
+                out.edit(s.file, s.function.1, new);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What the cursor is on in a data file's `Script("world.Homes.has_bed")`: the
+/// component's name, or the function's.
+fn data_slot(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> {
+    let names = data_script_names(a);
+    let s = names
+        .iter()
+        .find(|s| s.file == rel && s.component.start <= offset && offset <= s.function.1.end)?;
+    if holds(s.component, offset) {
+        return Some((s.component, What::Component(s.ci)));
+    }
+    if holds(s.function.1, offset) {
+        return data_script_fn(a, s).map(|fi| (s.function.1, What::Fn(s.ci, fi)));
+    }
+    None
 }

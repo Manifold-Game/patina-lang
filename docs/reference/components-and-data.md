@@ -839,7 +839,12 @@ at their starting values, removed vars are dropped, and a safe widening (`int` t
 starts it again, since each audience is saved separately. A var that holds items or coins
 can't be removed: empty it in one release, remove it in the next.
 
-- `var load = 0.0 was items_on_belt` renames a var and keeps its values.
+- `var load = 0.0 was items_on_belt` renames a var and keeps its values. The editor's
+  Rename writes the `was` for you, and the new name everywhere the mod writes the old
+  one: its scripts, its screens' bindings, its brain files' and data files'
+  `Script("…")`s, and its archetypes' fields that set the var
+  (`"game:belt--public": (load: 2.0)`). Renaming a component renames its keys in the
+  archetypes too, and warns that things a game already saved keep the old key.
 - `rain was drizzle` in an enum renames a case and keeps its saved values, wherever the
   mod's vars hold the enum (in a list, a map, an optional or a struct's field). Several old names go in brackets, newest first: `storm was [gale, squall]`.
 - `struct Plate: Shape was Square` renames a struct. A struct's name is saved only as

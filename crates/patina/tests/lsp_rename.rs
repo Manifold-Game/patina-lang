@@ -330,3 +330,216 @@ fn a_function_renamed_follows_into_the_brain_files_that_name_it() {
     );
     assert_eq!(c.stop(), 0);
 }
+
+/// A var renamed follows into the archetype values that set it, the part that holds
+/// it and no other: a components map's field and a patch's path step after the part;
+/// another component's var of the same name stays. A rename can start from such a
+/// field. A saved creature's value follows by the var's `was`, so no warning [the
+/// owner's decision, 2026-12-05].
+#[test]
+fn a_var_renamed_follows_into_the_archetype_values_that_set_it() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("rename-fields");
+    let m = dir.join("patina-counter");
+    copy_test_mod("patina-counter", &m);
+    write(&m, "scripts/counter.pta", COUNTER);
+    write(
+        &m,
+        "data/archetypes/post.ron",
+        "Archetype(id: \"patina-counter:post\", persistence: Saved,
+    components: {
+        \"manifold-sim:position\": (),
+        \"patina-counter:counter\": (),
+        \"patina-counter:counter--public\": (clicks: 5),
+        \"patina-counter:echo\": (clicks: 2),
+    })
+",
+    );
+    write(
+        &m,
+        "data/archetypes/post.update.ron",
+        "[Patch(target: \"patina-counter:post\", ops: [
+    Set(path: [\"components\", \"patina-counter:counter--public\", \"clicks\"], value: 7),
+    Set(path: [\"components\", \"patina-counter:echo\"], value: (clicks: 3)),
+])]
+",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let script = c.open(&m.join("scripts/counter.pta"));
+    let post = c.open(&m.join("data/archetypes/post.ron"));
+    let patch = c.open(&m.join("data/archetypes/post.update.ron"));
+    // The screen binds `Counter.clicks` too.
+    c.open(&m.join("assets/ui/hud/counter.ui.ron"));
+    no_errors(&mut c, &script);
+
+    // `Counter.clicks` to `taps`, from the script: the part's field in the map and
+    // the patch's path; `Echo.clicks` stays in both.
+    let at = c.pos(&script, "clicks += 1", 0, 2);
+    let r = rename(&mut c, &script, at, "taps");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(
+        c.text(&script)
+            .contains("    sync var taps = 0 was clicks\n")
+    );
+    let data = c.text(&post).to_string();
+    assert!(
+        data.contains("\"patina-counter:counter--public\": (taps: 5),"),
+        "{data}"
+    );
+    assert!(
+        data.contains("\"patina-counter:echo\": (clicks: 2),"),
+        "{data}"
+    );
+    let data = c.text(&patch).to_string();
+    assert!(
+        data.contains("[\"components\", \"patina-counter:counter--public\", \"taps\"]"),
+        "{data}"
+    );
+    assert!(data.contains("value: (clicks: 3)"), "{data}");
+    no_errors(&mut c, &script);
+    no_errors(&mut c, &post);
+
+    // Back to `clicks`, from the archetype's field: the script, the patch.
+    let at = c.pos(&post, "taps: 5", 0, 1);
+    let p = prepare(&mut c, &post, at.clone());
+    assert_eq!(p["result"]["placeholder"], "taps", "{p:#}");
+    assert_eq!(covered(c.text(&post), &p["result"]["range"]), "taps");
+    let r = rename(&mut c, &post, at, "clicks");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(
+        c.text(&script)
+            .contains("    sync var clicks = 0 was taps\n")
+    );
+    assert!(c.text(&post).contains("counter--public\": (clicks: 5),"));
+    assert!(
+        c.text(&patch)
+            .contains("\"patina-counter:counter--public\", \"clicks\"]")
+    );
+    // From `Echo`'s field: `Echo.clicks`, and `Counter`'s stay.
+    let at = c.pos(&post, "clicks: 2", 0, 1);
+    let r = rename(&mut c, &post, at, "beats");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(c.text(&script).contains("    var beats = 0 was clicks\n"));
+    assert!(c.text(&post).contains("echo\": (beats: 2),"));
+    assert!(c.text(&post).contains("counter--public\": (clicks: 5),"));
+    assert!(c.text(&patch).contains("value: (beats: 3)"));
+    no_errors(&mut c, &script);
+    assert_eq!(c.stop(), 0);
+}
+
+/// The quest's types, and the world component whose function its `Check` names
+/// [Q1].
+const QUESTS: &str = "pub data Chapter in \"quests/\"
+
+pub struct Chapter {
+    id: string
+    title: text
+    quests: [Quest]
+}
+
+pub struct Quest {
+    id: string
+    title: text
+    tasks: [TaskEntry] = []
+}
+
+pub struct TaskEntry {
+    id: string
+    kind: QuestTask
+}
+
+pub trait QuestTask {
+    fn goal() -> int => 1
+}
+
+// A one-off condition: a world component's function.
+pub struct Check: QuestTask {
+    condition: Script
+}
+
+component Homes {
+    var visits = 0
+
+    fn has_bed(player: Player) -> bool => visits > 0
+}
+";
+
+/// A function a quest's `Check(Script(\"world.Homes.has_bed\"))` names follows a
+/// rename, and so does its component, as a brain file's names do; a rename can start
+/// from the data file's name [Q1; the owner's decision, 2026-12-05].
+#[test]
+fn a_function_renamed_follows_into_the_data_files_scripts() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("rename-scripts");
+    let m = dir.join("patina-counter");
+    copy_test_mod("patina-counter", &m);
+    write(&m, "scripts/counter.pta", COUNTER);
+    write(&m, "scripts/quests.pta", QUESTS);
+    write(
+        &m,
+        "data/quests/harvest.ron",
+        "Chapter(
+    id: \"patina-counter:harvest\",
+    title: \"The First Harvest\",
+    quests: [
+        (id: \"home\", title: \"A Place to Sleep\",
+         tasks: [(id: \"bed\", kind: Check(Script(\"world.Homes.has_bed\")))]),
+    ],
+)
+",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let script = c.open(&m.join("scripts/quests.pta"));
+    let quest = c.open(&m.join("data/quests/harvest.ron"));
+    no_errors(&mut c, &script);
+    no_errors(&mut c, &quest);
+
+    // `has_bed` to `can_sleep`, from its declaration.
+    let at = c.pos(&script, "fn has_bed", 0, 4);
+    let r = rename(&mut c, &script, at, "can_sleep");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(
+        c.text(&script)
+            .contains("    fn can_sleep(player: Player) -> bool")
+    );
+    let data = c.text(&quest).to_string();
+    assert!(
+        data.contains("Check(Script(\"world.Homes.can_sleep\"))"),
+        "{data}"
+    );
+    no_errors(&mut c, &script);
+    no_errors(&mut c, &quest);
+
+    // The component, from the data file's `Homes`: the script's declaration.
+    let at = c.pos(&quest, "Homes.can_sleep", 0, 2);
+    let p = prepare(&mut c, &quest, at.clone());
+    assert_eq!(p["result"]["placeholder"], "Homes", "{p:#}");
+    assert_eq!(covered(c.text(&quest), &p["result"]["range"]), "Homes");
+    let r = rename(&mut c, &quest, at, "Houses");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(c.text(&script).contains("component Houses {"));
+    assert!(
+        c.text(&quest)
+            .contains("Check(Script(\"world.Houses.can_sleep\"))")
+    );
+    no_errors(&mut c, &script);
+    no_errors(&mut c, &quest);
+
+    // The function, from the data file's name, back to `has_bed`.
+    let at = c.pos(&quest, "can_sleep", 0, 3);
+    let p = prepare(&mut c, &quest, at.clone());
+    assert_eq!(p["result"]["placeholder"], "can_sleep", "{p:#}");
+    let r = rename(&mut c, &quest, at, "has_bed");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(
+        c.text(&script)
+            .contains("    fn has_bed(player: Player) -> bool")
+    );
+    assert!(
+        c.text(&quest)
+            .contains("Check(Script(\"world.Houses.has_bed\"))")
+    );
+    no_errors(&mut c, &script);
+    no_errors(&mut c, &quest);
+    assert_eq!(c.stop(), 0);
+}

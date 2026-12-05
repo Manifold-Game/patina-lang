@@ -204,3 +204,53 @@ fn an_archetypes_component_keys_are_its_maps_keys_and_a_patchs_path() {
         ["game:crow--public", "game:crow"]
     );
 }
+
+/// The field names an archetype writes in its components' values, which a renamed
+/// var follows into [the owner's decision, 2026-12-05]: a field directly in a
+/// component's value (a map's, or an op's whose path ends at the component), or a
+/// path's step after the component; never a field of a nested value, the
+/// archetype's own, or a comment's.
+#[test]
+fn an_archetypes_component_fields_are_its_values_names_and_a_patchs_path() {
+    let fields = |text: &str| -> Vec<(String, String)> {
+        let toks = crate::ron::tokens(text);
+        crate::ron::component_fields(&toks)
+            .iter()
+            .map(|(k, t)| {
+                let name = match &t.tok {
+                    crate::ron::Tok::Ident(n) => n.clone(),
+                    _ => format!("\"{}\"", t.text().unwrap()),
+                };
+                assert_eq!(&text[t.start..t.end], name.trim_matches('"'));
+                (k.to_string(), name)
+            })
+            .collect()
+    };
+    let pairs = |p: &[(&str, &str)]| -> Vec<(String, String)> {
+        p.iter()
+            .map(|(k, f)| (k.to_string(), f.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        fields(
+            "Archetype(id: \"game:sign\", persistence: Saved, components: {\n  \"manifold-sim:position\": (),\n  // \"game:sign--public\": (old: 1),\n  \"game:sign--public\": (label: \"Welcome\", at: (x: 1, y: 2), shown: Some(true)),\n  \"game:sign--settings\": (colour: \"red\"),\n})"
+        ),
+        pairs(&[
+            ("game:sign--public", "label"),
+            ("game:sign--public", "at"),
+            ("game:sign--public", "shown"),
+            ("game:sign--settings", "colour"),
+        ])
+    );
+    assert_eq!(
+        fields(
+            "[Patch(target: \"game:sign\", ops: [\n  Set(path: [\"components\", \"game:sign--public\", \"label\"], value: \"Hi\"),\n  Set(path: [\"components\", \"game:sign\"], value: (count: 3)),\n  Merge(value: (count: 4), path: [\"components\", \"game:sign\"]),\n  Merge(path: [\"components\"], value: { \"game:sign--public\": (label: \"Yo\") }),\n  Set(path: [\"tags\", \"game:x\"], value: (label: 1)),\n  Remove(path: [\"components\", \"game:sign--owner\"]),\n])]"
+        ),
+        pairs(&[
+            ("game:sign--public", "\"label\""),
+            ("game:sign", "count"),
+            ("game:sign", "count"),
+            ("game:sign--public", "label"),
+        ])
+    );
+}
