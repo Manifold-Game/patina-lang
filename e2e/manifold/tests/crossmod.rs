@@ -1963,6 +1963,66 @@ fn an_if_mod_block_runs_only_when_the_mod_is_there() {
     assert_eq!(with, [vec![1]], "the block run with it");
 }
 
+/// X5: an optional dependency installed at a version its range doesn't take is
+/// reported and skipped, not a refused load. The poker takes the pump at `^0.1` and
+/// is built against 0.1.0; with the pump's 0.2.0 installed, the mods boot, the
+/// poker's `if mod` block is skipped as when the pump is missing, and the pump's mod
+/// loads on its own.
+#[test]
+fn x5_an_optional_dependency_installed_outside_its_range_is_skipped() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let pump = tmp.path().join(PUMP);
+    a_mod(
+        &pump,
+        PUMP,
+        "",
+        "pub component Pump {\n    sync var rate = 1\n}\n",
+    );
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{PUMP} = {{ version = \"^0.1\", optional = true }}\n"),
+        "component Poker {
+    sync var uses = 0
+
+    on use(user: Entity) {
+        if mod patina_e2e_pump {
+            uses += 1
+        } else {
+            uses = -1
+        }
+    }
+}
+",
+    );
+    Session::open(&pump, &[]).build().expect("the pump builds");
+    Session::open(&poker, std::slice::from_ref(&pump))
+        .build()
+        .expect("the poker builds against it");
+    let part = format!("{POKER}:poker--public");
+    let poker_parts = [format!("{POKER}:poker"), part.clone()];
+    let parts: Vec<&str> = poker_parts.iter().map(String::as_str).collect();
+    let within = used_once(tmp.path(), &poker, &[&pump], &parts, &[&part]);
+    assert_eq!(within, [vec![1]], "the block runs with the pump at 0.1.0");
+
+    // The pump's next major version, which the poker's range doesn't take.
+    let toml = std::fs::read_to_string(pump.join("mod.toml")).unwrap();
+    write(
+        &pump,
+        "mod.toml",
+        &toml.replace("version = \"0.1.0\"", "version = \"0.2.0\""),
+    );
+    Session::open(&pump, &[]).build().expect("the pump 0.2.0 builds");
+    let outside = used_once(tmp.path(), &poker, &[&pump], &parts, &[&part]);
+    assert_eq!(
+        outside,
+        [vec![-1]],
+        "the block is skipped with the pump at 0.2.0, as without it"
+    );
+}
+
 const SHOP: &str = "patina-e2e-shop";
 
 /// X4 (b) [the owner's decision, 2026-12-04]: a trait's call carries a list, a map and
