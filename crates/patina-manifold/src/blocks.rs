@@ -155,6 +155,17 @@ impl Glue<'_> {
         *self.cell.borrow_mut().get_or_insert_with(|| m.global(0))
     }
 
+    /// How this mod's block edits' refusals are said: [`ACTING_EDIT_WORDS`] when its
+    /// code acts as the run's player, so a refusal may be the player's, else
+    /// [`EDIT_WORDS`]; a mod that never acts pays for no word of it [B6; rung 12].
+    pub(crate) fn edit_words(&self, m: &Module) -> &'static [(&'static str, &'static str)] {
+        if self.acts || edits_as_player(self.fills, m) {
+            &ACTING_EDIT_WORDS
+        } else {
+            &EDIT_WORDS
+        }
+    }
+
     /// The global that holds the address of the run's player record (0 in a run
     /// nobody caused) [B6].
     pub(crate) fn actor_global(&self, m: &mut Module) -> patina_ir::GlobalId {
@@ -451,6 +462,7 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
+        let words = self.edit_words(m);
         self.refuse_saying(
             &mut b,
             m,
@@ -458,7 +470,7 @@ impl Glue<'_> {
             ep,
             &format!("the block's `{name}` was not set"),
             &[],
-            &EDIT_WORDS,
+            words,
         )?;
         b.store(MemTy::I32, l(c), CELL_VALUE, l(new));
         b.ret(vec![]);
@@ -549,15 +561,8 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        self.refuse_saying(
-            &mut b,
-            m,
-            &ret,
-            rp,
-            "`near` was not answered",
-            &[],
-            &EDIT_WORDS,
-        )?;
+        let words = self.edit_words(m);
+        self.refuse_saying(&mut b, m, &ret, rp, "`near` was not answered", &[], words)?;
         let found = b.load(MemTy::I32, l(rp), po + found_off);
         let any = b.bin32(BinOp::Ne, l(found), i32c(0));
         b.ret(vec![l(any)]);
@@ -643,15 +648,8 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        self.refuse_saying(
-            b,
-            m,
-            &ret,
-            rp,
-            "the block's cell was not read",
-            &[],
-            &EDIT_WORDS,
-        )?;
+        let words = self.edit_words(m);
+        self.refuse_saying(b, m, &ret, rp, "the block's cell was not read", &[], words)?;
         let rec = Self::alloc(b, CELL_SIZE.next_multiple_of(8), 8);
         b.store(MemTy::I64, l(rec), CELL_SPACE_HIGH, l(hi));
         b.store(MemTy::I64, l(rec), CELL_SPACE_LOW, l(lo));
@@ -1076,19 +1074,47 @@ pub(crate) fn read_owner_cell(b: &mut FnBuilder, p: Local) -> [Local; 5] {
 }
 
 /// How a block edit's refusals are said (`edit-error`); `protected` and
-/// `not-permitted` carry the engine's own words after these.
+/// `not-permitted` carry the engine's own words after these. These are a mod's
+/// whose code never acts as the run's player; [`ACTING_EDIT_WORDS`] one's whose
+/// code does ([`Glue::edit_words`]) [B6].
 const EDIT_WORDS: [(&str, &str); 7] = [
     ("unloaded", "the block's chunk is not loaded"),
     ("protected", "a protection covers the block"),
     ("busy", "another run changed the block this tick"),
     (
         "not-permitted",
-        "the mod, or the player whose run it acts as, has no permission for it (the mod's `[permissions] uses` in mod.toml, or the player's own)",
+        "the mod has no permission for it (`[permissions] uses` in mod.toml)",
     ),
     ("unknown-space", "the block's world is not open"),
     ("invalid-value", "the game has no such block"),
     ("actor-unknown", "the player is not connected"),
 ];
+
+/// [`EDIT_WORDS`] in a mod whose code acts as the run's player
+/// ([`edits_as_player`]), whose refusals may be the player's: only such a mod
+/// carries these longer words [B6; rung 12].
+const ACTING_EDIT_WORDS: [(&str, &str); 7] = [
+    EDIT_WORDS[0],
+    EDIT_WORDS[1],
+    EDIT_WORDS[2],
+    (
+        "not-permitted",
+        "the mod, or the player whose run it acts as, has no permission for it (the mod's `[permissions] uses` in mod.toml, or the player's own)",
+    ),
+    EDIT_WORDS[4],
+    EDIT_WORDS[5],
+    EDIT_WORDS[6],
+];
+
+/// Whether a mod's code edits as the run's player (`set_block`, `break_block`,
+/// `can_edit`, or a fill or revert): what [`Glue::acts`] says, read from the
+/// module's code once its host calls are lowered [B6].
+pub(crate) fn edits_as_player(fills: bool, m: &Module) -> bool {
+    fills
+        || [SET_BLOCK, BREAK_BLOCK, CAN_EDIT]
+            .iter()
+            .any(|name| m.functions.iter().any(|f| crate::calls(&f.body, name)))
+}
 
 /// `() -> (x, y, z)`: where the run's block is [B6].
 pub const POSITION: &str = "patina.block.position";
@@ -1278,7 +1304,8 @@ impl Glue<'_> {
         let refused = b.bin32(BinOp::And, l(failed), l(read));
         let mut said = Ok(());
         b.if_(l(refused), |b| {
-            said = self.refuse_saying(b, m, &ret, rp, "the block was not read", &[], &EDIT_WORDS);
+            let words = self.edit_words(m);
+            said = self.refuse_saying(b, m, &ret, rp, "the block was not read", &[], words);
         });
         said?;
         let value = b.set(ValTy::I32, Expr::Op(i32c(0)));
@@ -1859,15 +1886,8 @@ impl Glue<'_> {
                 });
             }
         });
-        self.refuse_saying(
-            &mut b,
-            m,
-            &ret,
-            rp,
-            "the block was not set",
-            &[],
-            &EDIT_WORDS,
-        )?;
+        let words = self.edit_words(m);
+        self.refuse_saying(&mut b, m, &ret, rp, "the block was not set", &[], words)?;
         b.ret(vec![i32c(-1), i32c(0), i32c(0)]);
         Ok(b.finish())
     }
@@ -2007,15 +2027,8 @@ impl Glue<'_> {
                 });
             }
         });
-        self.refuse_saying(
-            &mut b,
-            m,
-            &ret,
-            rp,
-            "the block was not broken",
-            &[],
-            &EDIT_WORDS,
-        )?;
+        let words = self.edit_words(m);
+        self.refuse_saying(&mut b, m, &ret, rp, "the block was not broken", &[], words)?;
         b.ret(vec![i32c(-1), i32c(0), i32c(0)]);
         Ok(b.finish())
     }
@@ -2613,6 +2626,7 @@ impl Glue<'_> {
                 args,
                 results: vec![],
             });
+            let words = self.edit_words(m);
             self.refuse_saying(
                 b,
                 m,
@@ -2620,7 +2634,7 @@ impl Glue<'_> {
                 rp,
                 &format!("the block's `{}` was not read from its cell", h.name),
                 &[],
-                &EDIT_WORDS,
+                words,
             )?;
             let (def, def_len) = (
                 Operand::Data(m.data(h.default.clone())),
@@ -2696,6 +2710,7 @@ impl Glue<'_> {
                 args,
                 results: vec![],
             });
+            let words = self.edit_words(m);
             failed = self.refuse_saying(
                 b,
                 m,
@@ -2703,7 +2718,7 @@ impl Glue<'_> {
                 rp,
                 &format!("the block's `{}` was not kept on its cell", h.name),
                 &[],
-                &EDIT_WORDS,
+                words,
             );
         });
         failed

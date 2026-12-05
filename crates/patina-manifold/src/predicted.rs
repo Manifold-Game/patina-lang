@@ -918,8 +918,12 @@ impl Glue<'_> {
         b.store(MemTy::I32, l(s), SERVER_RUN, l(server));
         b.store(MemTy::I32, l(s), BLOCK_DEPTH, i32c(0));
         b.store(MemTy::I32, l(s), FRAMES, i32c(0));
-        b.store(MemTy::I32, l(s), DRAWS, i32c(0));
-        b.store(MemTy::I64, l(s), SEED, l(seed));
+        // Only a mod whose code draws keeps the seed and the count: in another,
+        // nothing reads them [P7; rung 12].
+        if m.function(crate::world::RANDOM).is_some() {
+            b.store(MemTy::I32, l(s), DRAWS, i32c(0));
+            b.store(MemTy::I64, l(s), SEED, l(seed));
+        }
         b.emit(Inst::SetGlobal(pred, l(s)));
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
         self.no_timer_runs(&mut b);

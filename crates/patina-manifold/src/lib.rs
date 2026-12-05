@@ -1780,10 +1780,7 @@ impl Backend {
         glue.lower_host(&mut m)?;
         // Code that edits as the run's player: its player-caused runs keep them, and
         // its started calls carry them [B6].
-        glue.acts = glue.fills
-            || [blocks::SET_BLOCK, blocks::BREAK_BLOCK, blocks::CAN_EDIT]
-                .iter()
-                .any(|name| m.functions.iter().any(|f| calls(&f.body, name)));
+        glue.acts = blocks::edits_as_player(glue.fills, &m);
         // Whose world `world` is [O8; reach].
         if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
             let f = glue.here_set_fn(&mut m);

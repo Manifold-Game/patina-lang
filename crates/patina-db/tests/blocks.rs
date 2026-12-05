@@ -448,9 +448,15 @@ const GATES: &[(&str, i64)] = &[
     // blocks-1: measured against engine `7dca445032`. A timer's cells each run in a
     // nested run of their own since blocks-1 (D06): "a block timer, further" 1,014
     // and "on catch_up" 1,661 (986 and 1,631 before).
-    ("world.can_edit, first", 702),                   // measured 639
+    // r8 (2026-12-05): an edit's refusals say "the mod, or the player whose run it
+    // acts as" (B6) only in a mod whose code acts as the run's player (`set_block`,
+    // `break_block`, `can_edit`, a fill); any other block mod says the mod's words
+    // as before B6. Those longer words, 69 bytes, moved from every block mod (the
+    // handler system's first 3,479 before) into these three rows: `can_edit` 675 and
+    // `break_block` 1,049 before (`set_block`, 2,421 before, is within its gate).
+    ("world.can_edit, first", 818),                   // measured 744
     ("world.can_edit, further", 56),                  // measured 51
-    ("world.break_block, first", 1114),               // measured 1013
+    ("world.break_block, first", 1229),               // measured 1118
     ("world.break_block, further", 52),               // measured 48
     ("a block read as a type, first", 3467),          // measured 3152
     ("a block read as a type, further", 74),          // measured 68

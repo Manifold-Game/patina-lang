@@ -1974,10 +1974,11 @@ fn what_a_mods_bytes_are() {
     // (`patina.var.entity.found`): 311 bytes, 212 shipped.
     // r7/predicted (P7, 2026-12-05; 40,808 and 31,088 before): a predicted entry keeps
     // the call's seed and a count of the run's draws in its state block, for `random`
-    // there: 42 bytes, the same shipped.
+    // there: 42 bytes, the same shipped. r8 (2026-12-05): only a mod whose code draws
+    // keeps them (rung 12); the nova draws nothing, so the 42 are gone again.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (40_850, 31_130),
+        (40_808, 31_088),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).

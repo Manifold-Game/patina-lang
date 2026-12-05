@@ -440,10 +440,11 @@ fn the_cost_of_a_motion_in_code() {
     // wider, 92 bytes, all of it core. (26,702 and 15,616 before both.)
     // r7/predicted (P7, 2026-12-05; 26,749 and 15,663 before): the predicted entry keeps
     // the call's seed and a count of the run's draws in its state block, for `random`
-    // there: 28 bytes, all of it core.
+    // there: 28 bytes, all of it core. r8 (2026-12-05): only a mod whose code draws
+    // keeps them (rung 12); the grapple draws nothing, so the 28 are gone again.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (26_777, 15_691),
+        (26_749, 15_663),
         "the grapple"
     );
     let s1 = sizes(&one.core);
