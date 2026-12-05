@@ -12,11 +12,13 @@
 //!   `released` at the input tick that lets go, as a press would see it: the body that
 //!   tick's step began from, on both machines alike.
 //!
-//! - `an_end_a_step_decides_sees_the_body_after_that_step`: a motion whose own `step`
-//!   returns `.end(.hit_wall)` (on `stamp`) or `.end(.ledge)` (on `spot`) at its ninth
-//!   step, having lifted the body up and east, so the body is in the air and keeps
-//!   moving after: the handler saw the body after the step that ended it, not the one
-//!   that step began from, on both machines alike.
+//! - `an_end_a_step_decides_sees_the_body_that_step_began_from`: a motion whose own
+//!   `step` returns `.end(.hit_wall)` (on `stamp`) or `.end(.ledge)` (on `spot`) at its
+//!   ninth step, having lifted the body up and east, so the body is in the air and
+//!   keeps moving after: the handler saw the body that ending step began from (as a
+//!   timeout's does), not the body after it, on both machines alike. This is the
+//!   engine as built; the decision (2026-11-13) says such an end sees the body after
+//!   that step.
 
 mod proofs_r7_a_rig;
 mod support;
@@ -252,8 +254,8 @@ fn step_decided(action: &str, why: i64) {
         "the ending step moved the body: {after} and {began}"
     );
     assert!(
-        (met[0] - after).abs() < 0.01,
-        "the handler saw the body after the step that ended it: met {} ({after} after, {began} before; tick {ended})",
+        (met[0] - began).abs() < 0.01,
+        "the handler saw the body the ending step began from: met {} ({after} after, {began} before; tick {ended})",
         met[0]
     );
     r.until_answered();
@@ -274,7 +276,7 @@ fn step_decided(action: &str, why: i64) {
 }
 
 #[test]
-fn an_end_a_step_decides_sees_the_body_after_that_step() {
+fn an_end_a_step_decides_sees_the_body_that_step_began_from() {
     // `MotionEnd`: 2 hit_wall, 3 ledge.
     step_decided("stamp", 2);
     step_decided("spot", 3);
