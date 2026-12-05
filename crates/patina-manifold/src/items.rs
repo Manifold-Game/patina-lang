@@ -77,7 +77,7 @@ impl Glue<'_> {
         let (kind_of, kind_sig) = self.import(m, &amounts, "held-kind")?;
         let kind_ret = self.types.result_of(&amounts, "held-kind")?;
         let (kind_po, _, _) = self.types.result_payload(&kind_ret)?;
-        let no_bag = Self::text(m, "the player carries no bag the auction house can reach");
+        let no_bag = Self::text(m, "the player carries no bag this mod can reach");
         let spent = Self::text(m, "the items were already handed on");
 
         let mut b = FnBuilder::new(
