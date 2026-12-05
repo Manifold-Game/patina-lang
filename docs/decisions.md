@@ -611,11 +611,17 @@ confirm, with its alternative]:
   `player.has_screen_open(@…)` complete the set. Like `tell`, `open_screen` works on
   anything that has players: a team, the world, a zone. Opening waits for the run to
   succeed and is dropped if it fails (A2). A mod opens its own screens and any of its
-  dependencies': a screen has no `pub` (items-screens-1, below). (Not built yet: the build doesn't check that `on:` carries what the screen needs, and a zone has no `open_screen`.) <!-- proof: test crates/patina-db/tests/items_screens.rs::a_player_is_shown_a_screen_about_an_entity_and_about_them; test crates/patina-db/tests/items_screens.rs::a_screen_opened_is_written_out_and_takes_what_it_is_about; test e2e/manifold/tests/base_questbook.rs::the_questbook_screen_opens_and_its_claim_gives_the_reward; error P0866; not-built on: checked to carry what the screen needs, and a zone's open_screen (none in the prelude); test e2e/manifold/tests/proofs_e_screens.rs::the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world; test e2e/manifold/tests/proofs_e_teams.rs::a_teams_screen_opens_for_its_members_and_its_close_is_heard_on_the_team -->
+  dependencies': a screen has no `pub` (items-screens-1, below). The build checks that
+  `on:` carries what the screen's document says it is about (`subject: Entity(with:
+  "game:auction_house")`), as a parameter's `with` is checked: P0212 where the value is
+  known not to (built 2026-12-05, r6/client). (Not built yet: a zone has no
+  `open_screen`.) <!-- proof: test crates/patina-db/tests/items_screens.rs::a_player_is_shown_a_screen_about_an_entity_and_about_them; test crates/patina-db/tests/items_screens.rs::a_screen_opened_is_written_out_and_takes_what_it_is_about; test e2e/manifold/tests/base_questbook.rs::the_questbook_screen_opens_and_its_claim_gives_the_reward; error P0866; test crates/patina-db/tests/client_time_screens.rs::on_carries_what_the_screen_needs; error P0212; not-built a zone's open_screen: none in the prelude, and base-logic's `Zone` would take the screen as a value, which P0870 refuses; test e2e/manifold/tests/proofs_e_screens.rs::the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world; test e2e/manifold/tests/proofs_e_teams.rs::a_teams_screen_opens_for_its_members_and_its_close_is_heard_on_the_team -->
 - `on screen_closed(player: Player, screen: Screen)` runs on the subject's components (the
   entity's; the world's or realm's components for their screens; the team's; the player's
-  for `me` screens) whenever a screen the server opened closes, for any reason. Closing is
-  how a chest screen hands back a stack the player was carrying. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_screen_closing_is_heard_on_the_players_body; test e2e/manifold/tests/items_screens.rs::a_press_opens_a_screen_about_the_player_the_next_closes_it_and_it_is_heard; test e2e/manifold/tests/proofs_e_screens.rs::a_request_is_rate_limited_and_reaches_only_a_near_entity_or_one_with_a_screen_open; test e2e/manifold/tests/proofs_e_screens.rs::the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world; test e2e/manifold/tests/proofs_e_teams.rs::a_teams_screen_opens_for_its_members_and_its_close_is_heard_on_the_team; untested a close heard on the realm's components -->
+  for `me` screens and the experience's) whenever a screen the server opened closes, for
+  any reason. A realm's screen is heard on the realm's carrier, the realm the player was
+  in when it opened [the owner's decision, 2026-12-05]. Closing is
+  how a chest screen hands back a stack the player was carrying. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_screen_closing_is_heard_on_the_players_body; test e2e/manifold/tests/items_screens.rs::a_press_opens_a_screen_about_the_player_the_next_closes_it_and_it_is_heard; test e2e/manifold/tests/proofs_e_screens.rs::a_request_is_rate_limited_and_reaches_only_a_near_entity_or_one_with_a_screen_open; test e2e/manifold/tests/proofs_e_screens.rs::the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world; test e2e/manifold/tests/proofs_e_teams.rs::a_teams_screen_opens_for_its_members_and_its_close_is_heard_on_the_team; test e2e/manifold/tests/proofs_e_screens.rs::a_realms_screen_close_is_heard_on_the_realms_carrier; test crates/patina-db/tests/client_time_screens.rs::a_realms_screen_close_needs_an_engine_that_names_the_realms_carrier -->
 - On screen, a `Player` shows as their name, a `Moment` as a date and time in the reader's
   format, an amount as its number, an enum by its case name with its values, and a map as
   key and value rows. <!-- proof: test crates/patina-db/tests/auction_backend.rs::a_map_is_declared_as_rows_with_roles_at_their_paths; test crates/patina-db/tests/review_backend_values.rs::bk3_an_optional_enum_starts_as_none_and_is_declared_as_one; untested an amount shown as its number, an enum's values shown with its case name -->
@@ -679,8 +685,11 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   only the engine opens a block's screen, on use]. <!-- proof: test e2e/manifold/tests/screens_text.rs::a_blocks_use_opens_its_screen_for_the_player; test crates/patina-db/tests/screens_text.rs::a_blocks_screen_opens_on_block_from_its_own_code; test crates/patina-db/tests/screens_text.rs::a_blocks_screen_opened_anywhere_else_is_p0869; error P0869 -->
 - **`on screen_closed(player:, screen:)`** is heard on what the screen is about: an entity's
   or a team's screen by its lasting id, a world's screen on the world's carrier (by the
-  mod's own knowledge of its screens), anything else on the player's body. The
-  alternative: every close heard on the player's body. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_screen_closing_is_heard_on_the_players_body; test e2e/manifold/tests/items_screens.rs::a_press_opens_a_screen_about_the_player_the_next_closes_it_and_it_is_heard; test e2e/manifold/tests/proofs_e_screens.rs::a_request_is_rate_limited_and_reaches_only_a_near_entity_or_one_with_a_screen_open; test e2e/manifold/tests/proofs_e_screens.rs::the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world; test e2e/manifold/tests/proofs_e_teams.rs::a_teams_screen_opens_for_its_members_and_its_close_is_heard_on_the_team -->
+  mod's own knowledge of its screens), a realm's on the realm's carrier (the engine names
+  it as the close's subject, `realm_screen_closed`; a build for an engine that doesn't is
+  refused in words; the owner's decision, 2026-12-05), anything else (a screen about the
+  player or the experience) on the player's body. The alternative: every close heard on
+  the player's body. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_screen_closing_is_heard_on_the_players_body; test e2e/manifold/tests/items_screens.rs::a_press_opens_a_screen_about_the_player_the_next_closes_it_and_it_is_heard; test e2e/manifold/tests/proofs_e_screens.rs::a_request_is_rate_limited_and_reaches_only_a_near_entity_or_one_with_a_screen_open; test e2e/manifold/tests/proofs_e_screens.rs::the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world; test e2e/manifold/tests/proofs_e_teams.rs::a_teams_screen_opens_for_its_members_and_its_close_is_heard_on_the_team; test e2e/manifold/tests/proofs_e_screens.rs::a_realms_screen_close_is_heard_on_the_realms_carrier; test crates/patina-db/tests/client_time_screens.rs::a_realms_screen_close_needs_an_engine_that_names_the_realms_carrier -->
 - **`requests.send(Component.request, values…, on:)`** from client code [A7, P6]: the
   request is the mod's own component's (P0863) and handler's (P0864), named written out
   (P0862); its values go by their names, and `on:` is the entity it is about, this
@@ -1136,7 +1145,8 @@ call below decided within the rules, owner to confirm, with its alternative]:
 - `now()` gives a `Moment`. A Moment plus a time is a Moment, and a Moment minus a Moment is a
   time. Moments are saved as absolute times. The time units include `h` and `d`, but not
   months or years. Moments and times shown to players are formatted per reader. `now()` is
-  fixed for a tick, recorded for replays, and taken from the server's clock. <!-- proof: test crates/patina-db/tests/auction_sema.rs::moments; test crates/patina-ir/tests/fail_values.rs::a_moment_goes_on_by_a_time; test e2e/manifold/tests/proofs_e_waits.rs::moments_are_saved_as_absolute_times_and_now_is_fixed_for_a_run; test e2e/manifold/tests/proofs_e_caps.rs::draws_and_now_replay_the_same -->
+  fixed for a tick, recorded for replays, and taken from the server's clock; in client code
+  it is that machine's clock, read at the call [the owner's decision, 2026-12-05]. <!-- proof: test crates/patina-db/tests/auction_sema.rs::moments; test crates/patina-db/tests/client_time_screens.rs::client_code_reads_this_machines_real_time_where_the_engine_answers_it; test crates/patina-ir/tests/fail_values.rs::a_moment_goes_on_by_a_time; test e2e/manifold/tests/proofs_e_waits.rs::moments_are_saved_as_absolute_times_and_now_is_fixed_for_a_run; test e2e/manifold/tests/proofs_e_caps.rs::draws_and_now_replay_the_same -->
 
 - `wait 7s` pauses only that code. Nothing else runs between two of your lines, so there
   are no races. No `async` is needed: the studio marks functions that wait. Waits use game
@@ -2566,10 +2576,13 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   actions. It may draw for the frame (`draw.rope`, `line`, `ring`, `text`), play sounds
   and local effects, shake the camera, update HUD values and keep local vars; it can't
   change synced state, edit the world, touch items or call server code, and asks the
-  server with a `request`. It may use real time, `random` and `dt` (real time is not built
-  for it yet: `now()` is the server's). Server components
+  server with a `request`. It may use real time, `random` and `dt`: `now()` in client code
+  is that machine's own clock, the one its screens count down against, read at the call
+  (the engine answers `world-time.now-ms` on a player's machine; against an engine that
+  answers it on the server only, `now()` there is P0854) [the owner's decision,
+  2026-12-05]. Server components
   can't need client ones. `on frame(dt:)` is fuel-limited per frame. Data stays the first
-  choice for looks [P6]. <!-- proof: test crates/patina-db/tests/rope.rs::client_code_reads_what_its_machine_has_and_draws; test crates/patina-db/tests/rope.rs::a_client_components_var_is_its_machines_own; test crates/patina-db/tests/rope.rs::what_only_the_server_does_is_refused_at_its_line; test crates/patina-db/tests/rope.rs::a_server_component_cant_need_a_client_one; test crates/patina-db/tests/rope.rs::me_is_client_codes; test crates/patina-db/tests/rope.rs::drawing_is_client_codes; test crates/patina-db/tests/items_screens.rs::client_code_plays_a_sound_and_particles_here_and_shakes_the_camera; test e2e/manifold/tests/client_team.rs::a_hud_shows_a_var_client_code_keeps_on_this_machine; test e2e/manifold/tests/client_team.rs::client_code_s_request_reaches_the_server_s_handler; test e2e/manifold/tests/rope.rs::the_rope_is_drawn_on_the_pressers_machine_while_held; error P0854; error P0858; test crates/patina-db/tests/proofs_c_input.rs::client_code_uses_random_and_dt; not-built real time in client code: `now()` reads the engine's `world-time.now-ms`, which a player's machine doesn't answer, so client code calling it is P0854; untested on frame's per-frame fuel limit -->
+  choice for looks [P6]. <!-- proof: test crates/patina-db/tests/rope.rs::client_code_reads_what_its_machine_has_and_draws; test crates/patina-db/tests/rope.rs::a_client_components_var_is_its_machines_own; test crates/patina-db/tests/rope.rs::what_only_the_server_does_is_refused_at_its_line; test crates/patina-db/tests/rope.rs::a_server_component_cant_need_a_client_one; test crates/patina-db/tests/rope.rs::me_is_client_codes; test crates/patina-db/tests/rope.rs::drawing_is_client_codes; test crates/patina-db/tests/items_screens.rs::client_code_plays_a_sound_and_particles_here_and_shakes_the_camera; test e2e/manifold/tests/client_team.rs::a_hud_shows_a_var_client_code_keeps_on_this_machine; test e2e/manifold/tests/client_team.rs::client_code_s_request_reaches_the_server_s_handler; test e2e/manifold/tests/rope.rs::the_rope_is_drawn_on_the_pressers_machine_while_held; error P0854; error P0858; test crates/patina-db/tests/proofs_c_input.rs::client_code_uses_random_and_dt; test crates/patina-db/tests/client_time_screens.rs::client_code_reads_this_machines_real_time_where_the_engine_answers_it; test crates/patina-db/tests/client_time_screens.rs::the_engine_says_it_answers_real_time_on_a_players_machine; untested on frame's per-frame fuel limit -->
 - How rung 14 built client components [decided under the owner's delegation, 2026-11-17
   and 2026-11-18]:
   - A mod's client components compile into the same module as its server code, as the
@@ -2629,9 +2642,15 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
     (the engine's own track). <!-- proof: test crates/patina/tests/publish_driver.rs::a_publish_builds_to_ship_and_its_archive_is_the_packers; test crates/patina/tests/publish_driver.rs::a_packer_of_another_sdk_or_none_is_refused_before_anything_is_built; test crates/patina/tests/publish_driver.rs::a_packer_that_refuses_publishes_nothing_and_says_why; test crates/patina/tests/publish_driver.rs::the_packers_process_is_asked_as_cargo_runs_it; test e2e/manifold/tests/publish.rs::each_example_mod_publishes_with_its_browser_form; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; test e2e/manifold/tests/browser_dev.rs::a_dev_mod_reaches_a_browser_player; test e2e/manifold/tests/browser_dev.rs::its_saves_reload_in_the_browser; untested a case the gate can't compare failing the publish; test crates/patina-db/tests/proofs_c_input.rs::a_mod_with_no_system_carries_no_system_export -->
 - Client code can open a screen about what its machine already has, with no round trip:
   `me.open_screen(@base:questbook)` opens a screen whose subject is the player, their
-  team, world, realm or experience. It can't open one that needs viewers (an entity's
-  `sync(viewers)` state) [P6; agreed with the screens-from-scripts engine spec]. That
-  refusal is not built yet. <!-- proof: test crates/patina-db/tests/items_screens.rs::client_code_asks_whether_this_machine_has_a_screen_open; test e2e/manifold/tests/screens_text.rs::client_code_asks_whether_its_machine_has_a_screen_open; not-built the refusal: the checker lets client code open any screen about an entity, and the engine's `open-local` takes one -->
+  team, world, realm or experience, or an entity `on:` one. It can't open one that needs
+  viewers (an entity's `sync(viewers)` state) [P6; agreed with the screens-from-scripts
+  engine spec]. The refusal is of a screen whose bindings show a `sync(viewers)` var,
+  which this machine may not have; a screen about an entity that shows only what this
+  machine has opens. The build reads each screen's bindings: client code opening one that
+  shows a `sync(viewers)` var of the mod's components is P0891 at the screen, whose help
+  is to open it from server code [the owner's decision, 2026-12-05]. (Not built yet: a
+  dependency's screen showing its own components' vars is opened unchecked, since a
+  surface names no vars.) <!-- proof: test crates/patina-db/tests/items_screens.rs::client_code_asks_whether_this_machine_has_a_screen_open; test e2e/manifold/tests/screens_text.rs::client_code_asks_whether_its_machine_has_a_screen_open; test crates/patina-db/tests/client_time_screens.rs::client_code_opens_no_screen_that_shows_viewers_state; error P0891; not-built a dependency's screen checked for its own components' sync(viewers) vars: a surface names no vars -->
 - Determinism is enforced. In predicted code `random` is seeded from the world's
   prediction salt (a per-world value every player receives; never the terrain seed), the
   player, the press's input tick and the handler, and then counts its calls; `now()` is
