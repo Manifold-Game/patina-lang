@@ -73,7 +73,7 @@ UiDocument(format_version: 1, root: Screen(
 struct Rig {
     _session: Session,
     server: Server,
-    ada: manifold_mod_test::Client,
+    ada: Viewer,
     bo: Viewer,
     _tmp: tempfile::TempDir,
 }
@@ -189,7 +189,9 @@ memory = \"scratch\"
                 .fill_block(&format!("{PACK}:floor")),
         )
         .expect("a development session");
-    let ada = server.join("ada").expect("ada joins");
+    let ada = server
+        .join_viewer("ada", ViewerOptions { player_model: None })
+        .expect("ada joins");
     let bo = server
         .join_viewer("bo", ViewerOptions { player_model: None })
         .expect("bo joins");
@@ -210,12 +212,13 @@ memory = \"scratch\"
 }
 
 impl Rig {
-    /// `n` ticks, each with a frame on bo's machine after it.
+    /// `n` ticks, each with a frame on both machines after it.
     fn run(&mut self, n: u32) {
         for _ in 0..n {
             self.server
-                .step_with_viewers(&mut [&mut self.ada], &mut [&mut self.bo], 1)
+                .step_with_viewers(&mut [], &mut [&mut self.ada, &mut self.bo], 1)
                 .unwrap();
+            self.ada.frame(DT);
             self.bo.frame(DT);
         }
     }
