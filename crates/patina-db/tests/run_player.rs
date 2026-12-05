@@ -549,10 +549,7 @@ fn q35_a_plain_presss_edit_acts_as_the_presser() {
 
 /// The engine's `plugin-calls#call` of `game::Mason.place` on [`POST`], another
 /// mod's call, with `run-player` answering `carried`.
-fn called(
-    backend: &std::sync::Arc<patina_manifold::Backend>,
-    carried: Option<u64>,
-) -> Vec<Actor> {
+fn called(backend: &std::sync::Arc<patina_manifold::Backend>, carried: Option<u64>) -> Vec<Actor> {
     let linked = linked(build(backend, &[("mason.pta", HANDS)]));
     let (mut h, actors) = host(backend, Some(9));
     let t = patina_wasm::abi::Types::new(&backend.resolve);
@@ -622,7 +619,10 @@ fn q34_a_function_another_mod_calls_edits_as_the_player_the_call_carries() {
     );
     // Q33: the carried player has left (no connection): asked as them, which the
     // engine refuses, never as the mod.
-    assert_eq!(called(&backend, Some(0)), [(0, 0, ID.0 as i64, ID.1 as i64)]);
+    assert_eq!(
+        called(&backend, Some(0)),
+        [(0, 0, ID.0 as i64, ID.1 as i64)]
+    );
 }
 
 #[test]
@@ -642,7 +642,11 @@ fn q34_a_call_into_another_mod_carries_the_run_player_before_it() {
         .to_string(),
     );
     let b = db.build("belts", &Default::default());
-    assert!(b.diagnostics.iter().all(|d| !d.is_error()), "{:#?}", b.diagnostics);
+    assert!(
+        b.diagnostics.iter().all(|d| !d.is_error()),
+        "{:#?}",
+        b.diagnostics
+    );
     let belts = db.interface("belts");
     let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
     db.set_assets(assets());

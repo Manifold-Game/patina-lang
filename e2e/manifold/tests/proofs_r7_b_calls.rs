@@ -409,7 +409,11 @@ fn a_callee_without_the_permission_is_refused_whatever_the_caller_holds() {
             })
         })
         .unwrap();
-    assert_eq!(held, [false, true], "the clerk holds it, the maker no longer");
+    assert_eq!(
+        held,
+        [false, true],
+        "the clerk holds it, the maker no longer"
+    );
     r.use_on(desk);
     let problems = r.problems();
     assert_eq!(pebbles(&mut r), 0, "nothing spawned");
@@ -562,7 +566,10 @@ fn a_chain_comes_back_into_a_mod_at_most_twice() {
     );
     r.use_on(bounce);
     let n = r.notices();
-    assert!(n.is_empty(), "the call on its own entity is answered: {n:#?}");
+    assert!(
+        n.is_empty(),
+        "the call on its own entity is answered: {n:#?}"
+    );
     assert_eq!(r.ints(bounce, &key), [2, 4, 6], "5 + 1, from the relay");
     r.use_on(bounce);
     let problems = r.problems();

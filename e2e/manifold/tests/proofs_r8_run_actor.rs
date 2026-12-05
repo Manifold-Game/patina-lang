@@ -205,9 +205,13 @@ fn a_task_the_callee_starts_keeps_the_player_and_is_refused_once_they_left() {
 
     // Bob stays, so the session runs on; Ada uses the post and leaves at once.
     let mut bob = r.server.join("bob").expect("bob joins");
-    r.server.step_with(&mut [&mut r.player, &mut bob], 10).unwrap();
+    r.server
+        .step_with(&mut [&mut r.player, &mut bob], 10)
+        .unwrap();
     support::use_entity(&mut r.server, r.body, post);
-    r.server.step_with(&mut [&mut r.player, &mut bob], 1).unwrap();
+    r.server
+        .step_with(&mut [&mut r.player, &mut bob], 1)
+        .unwrap();
     let ada = std::mem::replace(&mut r.player, bob);
     ada.leave();
     r.ticks(60);

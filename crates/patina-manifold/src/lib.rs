@@ -5119,7 +5119,9 @@ impl Backend {
         glue.carry_run_player(&mut m)?;
         // A press's run finds its presser among the players [Q35].
         if m.function(glue::FIND_PLAYER).is_none()
-            && m.functions.iter().any(|f| calls(&f.body, glue::FIND_PLAYER))
+            && m.functions
+                .iter()
+                .any(|f| calls(&f.body, glue::FIND_PLAYER))
         {
             let fp = glue.find_player_fn(&mut m)?;
             m.functions.push(fp);
