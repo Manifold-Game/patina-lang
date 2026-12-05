@@ -31,7 +31,7 @@ mod support;
 
 use manifold_world::WorldSpaceId;
 use manifold_world::chunk::BlockPos;
-use proofs_r7_3_rig::{MOD, PACK, Rig, rig_seeded, rig_with};
+use proofs_r7_3_rig::{MOD, Rig, rig_seeded, rig_with};
 
 /// The player's bag: one slot, which any mod may put into.
 const POUCH_LAYOUT: &str = r#"[
@@ -574,7 +574,7 @@ fn a_give_into_a_broken_blocks_container_is_refused_and_one_nobody_hears_spills_
 fn kept(r: &mut Rig, at: [i32; 3]) -> bool {
     r.server
         .with_world(move |world| {
-            manifold_server_state::block_events::broken_records::broken_component_at(
+            manifold_server_state::block_events::broken_component_at(
                 world,
                 WorldSpaceId::DEFAULT,
                 BlockPos::new(at[0], at[1], at[2]),

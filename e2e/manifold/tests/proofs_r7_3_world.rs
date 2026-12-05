@@ -108,7 +108,7 @@ fn an_unloaded_world_reads_none_and_refuses_edits() {
     let ada = r.ada();
     let rate = r.rate();
     let cellarer = r.spawn("cellarer", 2.0);
-    let mut ask = |r: &mut Rig, name: &str, secs: u32| {
+    let ask = |r: &mut Rig, name: &str, secs: u32| {
         r.request(ada, cellarer, "Cellarer", name, vec![], false)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         r.ticks(secs * rate);

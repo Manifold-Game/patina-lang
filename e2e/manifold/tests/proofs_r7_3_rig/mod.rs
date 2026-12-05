@@ -592,6 +592,7 @@ impl Rig {
     /// The player uses the block at `pos`, as the engine queues a use.
     pub fn use_block(&mut self, pos: [i32; 3]) {
         let (peer, body) = (self.peer, self.body);
+        let body = (body, self.durable(body));
         let heard = self
             .server
             .with_world(move |world| {
