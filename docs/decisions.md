@@ -1024,10 +1024,20 @@ call below decided within the rules, owner to confirm, with its alternative]:
     never as a plain `on hit` (T7), and a handler names as many of its three values as
     it wants, in order. A `Hit` kept across a `wait` before this has another shape
     (its region was added), so a frame kept by an older build is not resumed as one.
-  - Not built: base-vitals' `Health` does not re-raise the hit (`on health.hit`); a
-    game hears it on `Vitals` itself. And no Patina call deals an exact hit (one with a
-    region): `entity.damage` is area damage, so a script's own damage raises no hit
-    region; weapons and abilities that trace do. Either is a new form, and the owner's. <!-- proof: test e2e/manifold/tests/hits_spawns.rs::a_traced_hit_names_the_region_of_the_rig_by_its_key; test crates/patina-db/tests/questbook_run.rs::a_hit_is_heard_through_vitals_by_its_regions_key; test crates/patina-db/tests/trace_hits.rs::predicted_code_reads_a_region_and_client_code_is_refused; error P0854; not-built base-vitals Health re-raising the hit and a Patina call that deals an exact hit with a region -->
+  - base-vitals' `Health` re-raises the hit: `pub event hit(region: HitRegion, by:
+    Entity?, killed: bool)`, heard `on health.hit(…)` by a component that needs
+    `Health`, as `died` is (base-vitals 0.1.2, a compatible release) [built 2026-12-05,
+    owner-hits].
+  - A script deals an exact hit with `entity.damage(amount, kind:, by:, region: r)`:
+    given a region it is the engine's exact hit (`EntityOp::DealHit`, the engine's
+    `Entity.hit`: `DealDamage` and the region's key), which the pipeline treats as a
+    traced hit (the region's context tag, `base:region.head`, and its per-region
+    resource apply, and `Vitals.hit` follows `damaged`); a region that is `none` when
+    the call runs (a trace's `hit.region` that met a block) is area damage, and a call
+    that leaves `region:` out is the area damage it always was, byte for byte. The
+    engine carries the key as given, and the region's index in the target's hit set
+    where its model names the region [built 2026-12-05, owner-hits; the form, a
+    `region:` on `entity.damage`, is this build's proposal for the owner to confirm]. <!-- proof: test e2e/manifold/tests/hits_spawns.rs::a_traced_hit_names_the_region_of_the_rig_by_its_key; test crates/patina-db/tests/questbook_run.rs::a_hit_is_heard_through_vitals_by_its_regions_key; test crates/patina-db/tests/trace_hits.rs::predicted_code_reads_a_region_and_client_code_is_refused; error P0854; test e2e/manifold/tests/owner_hits.rs::a_scripts_exact_hit_is_heard_on_its_region; test crates/patina-db/tests/reach_ops.rs::damage_given_a_region_is_an_exact_hit; test crates/patina-db/tests/reach_ops.rs::damage_without_a_region_is_unchanged -->
 
 - **Area shapes and edits** (TIER-2 A6): `Area` gains `sphere(centre, radius:)` and
   `column(base, radius:, height:)` as cases, so a kept area is still one value and
@@ -1207,8 +1217,10 @@ call below decided within the rules, owner to confirm, with its alternative]:
   Patina e2e `player_paused_calls` (batch T)]. <!-- proof: test e2e/manifold/tests/player_paused_calls.rs::a_paused_call_on_a_players_body_survives_a_rejoin; test e2e/manifold/tests/player_paused_calls.rs::a_paused_call_on_a_players_body_survives_a_restart_and_a_rejoin -->
 - `entity.owner` is the engine's own owner of an entity (the world, a player or a mod),
   which the engine records for every entity whether or not a script pays anyone by it
-  [decided by the owner, 2026-11-15; not built: the engine's rows do not carry it out to
-  a mod yet, so it reads `none`]. <!-- proof: test crates/patina-db/tests/tower_backend.rs::an_owner_is_read_only_where_it_is_asked; not-built the engine's rows carrying an entity's owner out to a mod (it reads none) -->
+  [decided by the owner, 2026-11-15]. It is read from the entity's row (`read-entities`
+  with its `owner` field): a player's is that player, here or away; the world's, a
+  mod's and a gone entity's are `none` [built on the engine's rows from `ee4543477`;
+  proven end to end 2026-12-05, owner-hits]. <!-- proof: test crates/patina-db/tests/tower_backend.rs::an_owner_is_read_only_where_it_is_asked; test e2e/manifold/tests/owner_hits.rs::an_entitys_owner_is_the_engines_own; test e2e/manifold/tests/towers.rs::an_enemy_dies_and_pays -->
 - A paused call whose wait changed finishes on the old version, as above; as soon as
   every function it is paused in matches the new code again (its next wait is in a
   function the edit left alone), it carries on in the new code
