@@ -44,3 +44,19 @@ component Hall {
         closes += 1
     }
 }
+
+// A realm component: opens the realm's screen for the player who asks, and hears it
+// close on the realm's carrier, where the player's body hears nothing.
+component Lodge {
+    sync var opens = 0
+    sync var closes = 0
+
+    on request show(player: Player) {
+        player.open_screen(@patina-proofs-e:lodge)
+        opens += 1
+    }
+
+    on screen_closed(player: Player, screen: Screen) {
+        closes += 1
+    }
+}

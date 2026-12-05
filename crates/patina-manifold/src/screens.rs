@@ -828,9 +828,10 @@ impl Glue<'_> {
 
     /// A `HostEvent::ScreenClosed` record at `p`, read field by field, heard by the
     /// mod's components on what the screen was about: the subject (an entity's or a
-    /// team's lasting id), else the world's carrier for a screen the mod knows is the
-    /// world's, else the player's body (a screen about them). A screen about a realm
-    /// or the experience is heard on the player's body too [PROVISIONAL].
+    /// team's lasting id, or a realm's carrier's, `realm_screen_closed`), else the
+    /// world's carrier for a screen the mod knows is the world's, else the player's
+    /// body (a screen about them, or about the experience) [C5; the owner's decision
+    /// for realms, 2026-12-05].
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn closed_record(
         &self,
