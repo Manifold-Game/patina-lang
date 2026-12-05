@@ -1383,3 +1383,71 @@ fn a_game_starts_a_dependencys_motion_itself() {
         "the dependency's kind, then the game's own"
     );
 }
+
+/// What a dependent uses of a dependency's `pub var`, `pub let` and event, the
+/// dependency declares, by the same names (e2e `surface.rs`) [X4].
+#[test]
+fn a_dependencys_pub_let_and_var_getters_are_declared_as_used() {
+    let Some(backend) = backend() else { return };
+    let belts = "pub component Conveyor {
+    pub let speed = 3
+    pub var load = 0
+    pub event loaded
+
+    pub fn tell() {
+        emit loaded
+    }
+}
+
+component Loader {
+    needs belt: Conveyor
+
+    on use(user: Entity) {
+        belt.load += 5
+        belt.tell()
+    }
+}
+";
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/main.pta", belts.to_string());
+    let b = db.build("belts", &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let callee = b.linked.expect("the belts link");
+    let names = |decls: &patina_host::Value, list: &str| -> Vec<String> {
+        items(at(at(decls, "calls"), list))
+            .iter()
+            .map(|f| text(at(f, "name")).to_string())
+            .collect()
+    };
+    let offered = names(&declared(&backend, &callee), "functions");
+    let surface = db.interface("belts");
+    let watch = "import belts.Conveyor as Belt
+
+component Watch {
+    needs belt: Belt
+    sync var seen = 0
+    sync var fast = 0
+
+    on belt.loaded {
+        seen = belt.load
+        fast = belt.speed
+    }
+}
+";
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/main.pta", watch.to_string());
+    db.set_interfaces(vec![surface]);
+    let b = db.build(MOD, &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let caller = b.linked.expect("the watch links");
+    let used = names(&declared(&backend, &caller), "uses");
+    assert!(!used.is_empty());
+    for u in &used {
+        assert!(
+            offered.contains(u),
+            "{u} is used, and belts offers {offered:?}"
+        );
+    }
+}

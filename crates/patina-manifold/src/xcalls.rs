@@ -84,11 +84,13 @@ pub fn signature(prelude: &HostPrelude, f: &FnSig, amount: &dyn Fn(u16) -> Strin
 /// Whether a `pub fn` of a `pub` component is one other mods may call
 /// ([`HostPrelude::not_callable`]).
 pub fn callable(prelude: &HostPrelude, c: &ComponentSig, f: &FnSig) -> bool {
-    // The function made to read a `pub var`: other mods read it so [K2b; the owner,
-    // 2026-11-20]. Another var's stays the mod's.
+    // The function made to read a `pub var` or a `pub let`: other mods read them so
+    // [K2b; the owner, 2026-11-20; X4]. Another var's or setting's stays the mod's,
+    // and so does the one made to change a `pub var` inside its mod [C3].
     let getter_ok = match f.getter {
         None => true,
         Some(patina_sema::items::Got::Var(i)) => c.vars.get(i).is_some_and(|v| v.public),
+        Some(patina_sema::items::Got::Setting(i)) => c.settings.get(i).is_some_and(|s| s.public),
         Some(_) => false,
     };
     // A function that waits is answered from a task of its own, ended with
