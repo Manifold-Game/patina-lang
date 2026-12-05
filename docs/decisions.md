@@ -3619,9 +3619,7 @@ marked]:
   finished party can't farm rewards. Reward kinds are structs offering `QuestReward`:
   items mint with the quest as the reason and arrive by `player.receive`; coins use the
   experience's currency; `Choice`, `Loot` and team rewards (given once to the holder) are
-  kinds too. `auto_claim: true` gives small rewards at once to eligible members online [Q5].
-  (Not built at a claim: `Choice`, `Loot`, team rewards and `auto_claim` check and build
-  as a chapter's data, and the questbook gives none of them yet.) <!-- proof: test crates/patina-db/tests/questbook_run.rs::a_player_claims_a_done_quest_once; test e2e/manifold/tests/questbook.rs::a_failed_reward_undoes_the_whole_claim; test e2e/manifold/tests/questbook.rs::a_claim_the_bag_cant_hold_lands_on_the_ground; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_is_minted_into_the_players_purse; test e2e/manifold/tests/questbook.rs::a_partys_progress_is_its_own; test e2e/manifold/tests/base_questbook.rs::the_questbook_screen_opens_and_its_claim_gives_the_reward; test e2e/manifold/tests/questbook.rs::a_partys_progress_is_its_own; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; not-built Choice, Loot and team rewards given at a claim; not-built auto_claim giving at once -->
+  kinds too. `auto_claim: true` gives small rewards at once to eligible members online [Q5]. <!-- proof: test crates/patina-db/tests/questbook_run.rs::a_player_claims_a_done_quest_once; test e2e/manifold/tests/questbook.rs::a_failed_reward_undoes_the_whole_claim; test e2e/manifold/tests/questbook.rs::a_claim_the_bag_cant_hold_lands_on_the_ground; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_is_minted_into_the_players_purse; test e2e/manifold/tests/questbook.rs::a_partys_progress_is_its_own; test e2e/manifold/tests/base_questbook.rs::the_questbook_screen_opens_and_its_claim_gives_the_reward; test e2e/manifold/tests/questbook.rs::a_partys_progress_is_its_own; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; test crates/patina-db/tests/questbook_run.rs::base_choice_loot_and_team_rewards_are_given_at_a_claim; test crates/patina-db/tests/questbook_run.rs::base_a_team_reward_is_given_once_to_the_partys_team; test e2e/manifold/tests/base_questbook.rs::a_choice_a_loot_roll_and_a_team_reward_are_given_at_a_claim; test crates/patina-db/tests/questbook_run.rs::base_auto_claim_gives_at_once_to_the_eligible_online; test e2e/manifold/tests/base_questbook.rs::an_auto_claim_quest_gives_its_rewards_when_it_completes -->
 - Dependencies are data: `requires` (all) and `requires_any` (one), across chapters, and
   chapters can wait on quests. `visible` is `Always`, `WhenOpen` or `WhenDone`;
   `optional` quests don't count toward a chapter; `repeat: Every("1d")` resets on real
@@ -3637,8 +3635,7 @@ marked]:
   holder); a removed task's progress is dropped; a changed task kind resets that task; a
   removed quest warns about unclaimed rewards (retiring it keeps them, below); Rename id
   records an alias. The studio previews an edit's effect on known progress before
-  publishing [Q7]. (Not built: ids made from the title, which the quest map would
-  make; `reopen`; the studio's preview.) <!-- proof: test crates/patina-db/tests/questbook_run.rs::progress_is_saved_and_read_back_after_a_reload; test crates/patina-db/tests/questbook_run.rs::retitled_moved_and_reordered_quests_keep_their_progress; test crates/patina-db/tests/questbook_run.rs::a_lowered_goal_completes_what_is_past_it; test crates/patina-db/tests/questbook_run.rs::a_raised_goal_or_an_added_task_leaves_a_done_quest_done; test crates/patina-db/tests/questbook_run.rs::a_removed_tasks_count_is_dropped; test crates/patina-db/tests/questbook_run.rs::a_tasks_changed_kind_starts_its_count_again; test crates/patina-db/tests/questbook_run.rs::a_removed_quest_is_dropped_and_its_unclaimed_rewards_warned_about_once; test crates/patina-db/tests/questbook_run.rs::a_renamed_quest_keeps_its_progress_through_was; test e2e/manifold/tests/questbook.rs::a_restart_keeps_the_counts_and_a_lowered_goal_completes; not-built ids made once from the title; not-built reopen for a release; not-built the studio's preview of an edit's effect on progress -->
+  publishing [Q7]. (Not built: the studio's preview, which is the studio's.) <!-- proof: test crates/patina-db/tests/questbook_run.rs::progress_is_saved_and_read_back_after_a_reload; test crates/patina-db/tests/questbook_run.rs::retitled_moved_and_reordered_quests_keep_their_progress; test crates/patina-db/tests/questbook_run.rs::a_lowered_goal_completes_what_is_past_it; test crates/patina-db/tests/questbook_run.rs::a_raised_goal_or_an_added_task_leaves_a_done_quest_done; test crates/patina-db/tests/questbook_run.rs::a_removed_tasks_count_is_dropped; test crates/patina-db/tests/questbook_run.rs::a_tasks_changed_kind_starts_its_count_again; test crates/patina-db/tests/questbook_run.rs::a_removed_quest_is_dropped_and_its_unclaimed_rewards_warned_about_once; test crates/patina-db/tests/questbook_run.rs::a_renamed_quest_keeps_its_progress_through_was; test e2e/manifold/tests/questbook.rs::a_restart_keeps_the_counts_and_a_lowered_goal_completes; test crates/patina-db/tests/quests_data.rs::a_quest_without_an_id_is_given_one_made_from_its_title; test crates/patina-db/tests/quests_data.rs::a_made_id_is_none_of_its_siblings_and_a_task_is_named_by_its_kind; error P0613; test crates/patina-db/tests/questbook_run.rs::base_reopen_opens_a_done_quest_once_for_its_version; test crates/patina-db/tests/questbook_run.rs::base_reopen_leaves_a_book_new_to_the_version_alone; test e2e/manifold/tests/base_questbook.rs::a_release_reopens_a_quest_once_and_its_claim_stays; not-built the studio's preview of an edit's effect on progress -->
 - A quest that may still owe rewards is retired, not removed: `retired: true` in its
   chapter. It never opens again and its open state and counts go, but its completions,
   who may claim it and who has stay, so whoever finished it can still claim. A quest
@@ -3747,6 +3744,36 @@ except where marked]:
       which the questbook's data and a creature's recall got wrong.
     - A string schema field holding Patina's spelling (the 14:40 stopgap): loses the
       engine's load-time check. <!-- proof: test crates/patina-db/tests/quests_data.rs::a_tag_in_data_is_written_by_its_engine_key; test crates/patina-db/tests/tags_and_cues.rs::a_saved_tag_reads_back_as_the_literal_it_was; test crates/patina-db/tests/creatures_asks.rs::a_tag_is_remembered_as_its_id_and_recalled_as_its_key; test e2e/manifold/tests/base_happenings.rs::a_game_hears_and_reports_to_base_happenings; error P0615; test crates/patina-db/tests/proofs_d_quests.rs::a_struct_map_or_list_var_refuses_a_tag; error P0407 -->
+- **Claims, auto_claim and reopen in base's questbook** (Q5, Q7; built 2026-12-05 in
+  base-quests 0.4.1, PROVISIONAL where marked):
+  - **All or none.** `QuestReward` gains two defaulted functions: `takes(choice: int?)
+    -> bool` (true), asked of every reward before any is given, and `give_holder(holder:
+    Holder) acts` (nothing). A claim one reward won't take is refused and marks nothing,
+    so a `Choice` claimed without one of its options (its place in `of`, from 0) is
+    claimed again with one.
+  - **Team rewards.** A kind gives to the holder in `give_holder`, and the questbook
+    calls it once per book, at the first claim from it (the book keeps `given`): the
+    party's team when claimed from the party's book, else the player. Base's
+    `TeamUnlock(name:)` adds the name to the holder's `Unlocks` (`has(name)`).
+    PROVISIONAL: given at the first claim rather than at completion, so a failing team
+    reward undoes a claim, never a completion.
+  - **Loot.** Base's kind is `LootReward(table:)`: a dependency's type named like the
+    engine's is left out of a dependent's names, so a game's chapter couldn't write
+    base's `Loot`, and a game's code keeps the engine's `Loot.roll`.
+  - **auto_claim.** A completing quest marked `auto_claim` is noted in its book; after
+    each happening and arrival the questbook claims it for each of the holder's players
+    online, as their own claim (eligible, once, either book's record refusing). A quest
+    a reward needs a choice for waits for its players' claims.
+  - **reopen.** PROVISIONAL: the chapter's release is `version: int = 0` on `Chapter`,
+    and a quest's mark names it, `reopen: int? = none`. Each book keeps each chapter's
+    version it last followed; when a later one reaches a quest's `reopen`, a done quest
+    is done no more and opens again as any quest opens (crediting what its players
+    hold), once. Who may claim and who has stay, so its rewards aren't given twice. A
+    book's first look (a party's new book) follows the versions it finds.
+  - **Ids from the title.** P0613's fix on a record that leaves out its `id: string`
+    writes one made from its `title`, else from the struct its trait field builds
+    (`collect`), unique in its list; the compiler gives the fix, so the studio's quest
+    map and an editor make the same id. <!-- proof: test crates/patina-db/tests/questbook_run.rs::base_choice_loot_and_team_rewards_are_given_at_a_claim; test crates/patina-db/tests/questbook_run.rs::base_a_team_reward_is_given_once_to_the_partys_team; test crates/patina-db/tests/questbook_run.rs::base_auto_claim_gives_at_once_to_the_eligible_online; test crates/patina-db/tests/questbook_run.rs::base_reopen_opens_a_done_quest_once_for_its_version; test crates/patina-db/tests/questbook_run.rs::base_reopen_leaves_a_book_new_to_the_version_alone; test crates/patina-db/tests/quests_data.rs::a_quest_without_an_id_is_given_one_made_from_its_title; test crates/patina-db/tests/quests_data.rs::a_made_id_is_none_of_its_siblings_and_a_task_is_named_by_its_kind; test e2e/manifold/tests/base_questbook.rs::a_release_reopens_a_quest_once_and_its_claim_stays -->
 
 ## Saved state across versions
 
