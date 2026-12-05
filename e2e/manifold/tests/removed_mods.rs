@@ -265,10 +265,18 @@ fn a_removed_mods_things_are_kept_offline_reported_and_restored() {
         block.contains("unknown"),
         "the widget is the unknown placeholder: {block}"
     );
-    let bag = bags(&mut server);
-    assert_eq!(bag.len(), 1, "{bag:?}");
-    assert_ne!(bag[0].0, TOKEN, "the tokens are a placeholder: {bag:?}");
-    assert_eq!(bag[0].1, 2, "{bag:?}");
+    // Ada's two tokens are kept as saved, a kind this session doesn't know: an
+    // unusable placeholder.
+    assert_eq!(bags(&mut server), [(TOKEN.to_string(), 2)]);
+    let known = server
+        .with_world(|world| {
+            let regs = &world
+                .resource::<manifold_server_state::items::ItemRegs>()
+                .regs;
+            manifold_item::resolve_kind_key(regs.kinds(), TOKEN).is_some()
+        })
+        .unwrap();
+    assert!(!known, "no loaded mod declares the token");
     assert!(waiter(&mut server).is_none(), "the waiter is offline");
     assert!(calls(&mut server).is_empty(), "no call of the game runs");
     server.step_with(&mut [&mut ada], 40).unwrap();

@@ -3,9 +3,10 @@
 //! sound by who declared it.
 //!
 //! Two bells play the stand-ins' `@base:frost_cast` when used. The friend's mod lists
-//! `base-standins` under `[deps]`; the loner's doesn't (it builds with the stand-ins
-//! beside it, as a mod that names a key it found does). Ada uses each: she hears the
-//! friend's and not the loner's.
+//! `base-standins` under `[deps]`. The loner's is built listing it too (the compiler
+//! refuses another mod's key otherwise, P0606) and then loaded without it, as a
+//! component the compiler never checked would be: the host's check is what stands.
+//! Ada uses each: she hears the friend's and not the loner's.
 
 mod support;
 
@@ -76,7 +77,7 @@ fn a_mod_plays_its_own_and_its_dependencies_sounds_and_no_others() {
     let tmp = tempfile::tempdir().unwrap();
     let standins = repo().join("tests/mods/base-standins");
     let loner = tmp.path().join(LONER);
-    bell(&loner, LONER, "");
+    bell(&loner, LONER, "base-standins = \"^0.1\"\n");
     let friend = tmp.path().join(FRIEND);
     bell(&friend, FRIEND, "base-standins = \"^0.1\"\n");
     for dir in [&loner, &friend] {
@@ -84,6 +85,8 @@ fn a_mod_plays_its_own_and_its_dependencies_sounds_and_no_others() {
             .build()
             .unwrap_or_else(|e| panic!("{} builds: {e:#?}", dir.display()));
     }
+    // The loner loads without the dependency its code was built with.
+    bell(&loner, LONER, "");
     let pack = tmp.path().join(PACK);
     player_pack(&pack, PACK, &[], true);
     for (name, id) in [("loner", LONER), ("friend", FRIEND)] {

@@ -332,6 +332,22 @@ fn a_gravity_set_in_a_server_block_is_predicted_and_both_machines_agree() {
         eprintln!("input tick {t}: predicted {p:?}, server {s:?}");
     }
     eprintln!("divergences: {:#?}", r.ada.divergences());
+    let presser_scale = r
+        .ada
+        .world()
+        .hecs_ref()
+        .query::<(
+            &manifold_client_state::components::PredictionTarget,
+            &manifold_ecs::Tracked<manifold_player::components::MovementParams>,
+        )>()
+        .iter()
+        .map(|(_, (_, p))| p.get().gravity_scale)
+        .collect::<Vec<_>>();
+    eprintln!(
+        "presser's scale {presser_scale:?}; presser at {:?}, server at {:?}",
+        r.ada.position(),
+        r.position()
+    );
     for (t, p, s) in &pairs {
         assert!(
             (*p - *s).length() < 1e-4,
