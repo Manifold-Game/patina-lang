@@ -1,5 +1,4 @@
 // M8: two loops, `for … in` and `while`, with `break` and `continue`; the `name: Type` filter works in `for` too. Written out whole from examples/decisions/M8/01-for-in-and-while.decided.pta.
-// docs/decisions.md ("Loops"): the type filter after a loop's name is not built yet.
 // The sketch's `hill.entities` is the hill's own list here: what has touched it.
 
 component Hill {

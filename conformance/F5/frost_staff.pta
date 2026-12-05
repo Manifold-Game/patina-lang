@@ -7,10 +7,8 @@ component FrostStaff {
     let range = 20m
     let slow = @base:effect/slowness
 
-    fn chill(target: Entity, for length: time) {
-        if let it: Entity with Effects = target {
-            it.Effects.apply(slow, for: length)
-        }
+    fn chill(target: Entity with Effects, for length: time) {
+        target.Effects.apply(slow, for: length)
     }
 
     on use(caster: Player) {

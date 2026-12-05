@@ -404,7 +404,9 @@ A `pub` trait may stand in a `with` too (`if let e: Entity with Freezable = it`,
 use(by: Entity with Freezable)`): `e.Freezable` is then the thing on the entity that
 offers it, any mod's, found as `e.Freezable?` is, and the code runs only where there
 is one (an `if let`'s `else` block runs where there isn't; a handler does nothing). A
-function's parameter can't name a trait in its `with` (P0210).
+function's parameter can't name a trait in its `with` (P0210). The engine's parts of
+an entity (`Brain`) stand in a `with` as components do; a build with one waits for the
+engine to say whether an entity has it, and says so.
 
 - A `Player` where an `Entity` is wanted is the player's body.
 - `thing.Health` is the `Health` component on another entity. The thing's type must say

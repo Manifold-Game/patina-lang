@@ -303,6 +303,33 @@ pub struct HostPrelude {
     /// mod's id: its `mod.toml`'s `namespace` (`base-items` keys `base:coins`). The
     /// mod being built's and each dependency's [K1].
     pub key_namespaces: std::collections::BTreeMap<String, String>,
+    /// The mod's type aliases and its dependencies' `pub` ones, each spelled out
+    /// (`pub type Critter = Entity with Stats, Brain`) [F12, F16].
+    pub aliases: Vec<AliasSig>,
+}
+
+/// `pub type Critter = Entity with Stats, Brain`: a name for a type and the
+/// components it carries [F12, F16]. Spelled out wherever it is named: `Critter
+/// with Stone` is an `Entity` with `Stats`, `Brain` and `Stone`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AliasSig {
+    pub name: String,
+    /// The type it names, its `?` included.
+    pub ty: Ty,
+    /// That type's name, every alias spelled out: `Entity` for `StoneCritter`.
+    pub base: String,
+    /// The components it carries, an alias it names first: `Stats, Brain, Stone`.
+    pub with: Vec<String>,
+    /// The components its own `with` names, where it names them: what the build
+    /// checks against the mod's components, at the alias.
+    pub own_with: Vec<(String, TextRange)>,
+    pub public: bool,
+    pub file: String,
+    pub name_range: TextRange,
+    /// The dependency it is from, by its surface; none for the mod's own.
+    pub origin: Option<String>,
+    /// The type as written: `Entity with Stats, Brain`, for hover.
+    pub written: String,
 }
 
 impl HostPrelude {
@@ -496,6 +523,48 @@ impl HostPrelude {
             .iter()
             .position(|t| t.name == name)
             .map(|i| Ty::Trait(i as u16))
+            .or_else(|| self.alias(name).map(|a| a.ty))
+    }
+
+    /// The type alias named `name` [F12].
+    pub fn alias(&self, name: &str) -> Option<&AliasSig> {
+        self.aliases.iter().find(|a| a.name == name)
+    }
+
+    /// The components a written type says its value carries, an alias it names
+    /// spelled out first (`Critter with Stone`: `Stats`, `Brain`, `Stone`), each
+    /// where it is written: an alias's at the alias's name [F12, F16]. Each once.
+    pub fn with_of(&self, t: ast::TypeRef<'_>) -> Vec<(String, TextRange)> {
+        let mut out: Vec<(String, TextRange)> = Vec::new();
+        if let Some(n) = t.name()
+            && let Some(a) = self.alias(&n.text)
+        {
+            out.extend(a.with.iter().map(|w| (w.clone(), n.range)));
+        }
+        for w in t.with() {
+            if !out.iter().any(|(x, _)| *x == w.text) {
+                out.push((w.text.clone(), w.range));
+            }
+        }
+        out
+    }
+
+    /// Whether `name`, among a written type's components at `at`, came from an alias
+    /// the type names: the alias's own declaration is where a wrong one is said.
+    pub fn with_from_alias(&self, t: ast::TypeRef<'_>, name: &str) -> bool {
+        t.name()
+            .and_then(|n| self.alias(&n.text))
+            .is_some_and(|a| a.with.iter().any(|w| w == name))
+            && !t.with().iter().any(|w| w.text == name)
+    }
+
+    /// A written type's own name, an alias spelled out: `Entity` for `Critter`.
+    pub fn written_name(&self, t: ast::TypeRef<'_>) -> Option<String> {
+        let n = t.name()?;
+        Some(match self.alias(&n.text) {
+            Some(a) => a.base.clone(),
+            None => n.text.clone(),
+        })
     }
 
     /// The struct named `name`.
@@ -1174,6 +1243,8 @@ pub fn declare_types_from(
                 .filter_map(|e| e.name())
                 .chain(sf.structs().filter_map(|s| s.name()))
                 .chain(sf.traits().filter_map(|t| t.name()))
+                // A type alias's name is the mod's own too [F12].
+                .chain(sf.type_aliases().filter_map(|a| a.name()))
                 .map(|n| n.text.clone())
                 .collect::<Vec<_>>()
         })
@@ -1945,8 +2016,194 @@ pub fn declare_types_from(
         }
     }
     data_kinds(prelude, files, &origin_of, &out, &mut diags);
+    declare_aliases(prelude, all, &mut diags);
     diags.retain(|(file, _)| origin_of(file).is_none());
     diags
+}
+
+/// The mod's type aliases and its dependencies' `pub` ones [F12, F16], each spelled
+/// out as the type it names, an alias it names first. Declared after every other
+/// type, so an alias may name any of them (a struct's field doesn't name an alias in
+/// this compiler). A name already a type's is P0404; an alias that names itself,
+/// through others or not, names no type (P0201). The mod's own names win over a
+/// dependency's, as a type's do.
+fn declare_aliases(
+    prelude: &mut HostPrelude,
+    all: &[TypeFile<'_>],
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    let mut decls: Vec<(&str, Option<&str>, ast::TypeAlias<'_>)> = Vec::new();
+    for f in all {
+        let Some(sf) = ast::SourceFile::cast(f.tree) else {
+            continue;
+        };
+        for a in sf.type_aliases() {
+            if f.origin.is_none() || a.is_pub() {
+                decls.push((f.path, f.origin, a));
+            }
+        }
+    }
+    // The mod's own first: its names win.
+    decls.sort_by_key(|(_, origin, _)| origin.is_some());
+    let mut keep: Vec<usize> = Vec::new();
+    for (i, (file, origin, a)) in decls.iter().enumerate() {
+        let Some(n) = a.name() else { continue };
+        let earlier = keep
+            .iter()
+            .copied()
+            .find(|&k| decls[k].2.name().is_some_and(|x| x.text == n.text));
+        let taken = Ty::builtin(&n.text).is_some() || prelude.ty(&n.text).is_some();
+        if origin.is_some() {
+            if !taken && earlier.is_none() {
+                keep.push(i);
+            }
+            continue;
+        }
+        if taken {
+            diags.push((
+                file.to_string(),
+                Diagnostic::error(
+                    "P0404",
+                    n.range,
+                    format!(
+                        "`{}` is already a type's name, so a type alias can't take it",
+                        n.text
+                    ),
+                )
+                .help("give the alias another name"),
+            ));
+        } else if let Some(k) = earlier {
+            let (first_file, _, first) = &decls[k];
+            let d = Diagnostic::error("P0404", n.range, format!("`{}` is declared twice", n.text));
+            let at = first.name().map_or(first.syntax().range, |x| x.range);
+            diags.push((
+                file.to_string(),
+                if first_file == file {
+                    d.label(at, "first declared here")
+                } else {
+                    d.help(format!("the first is in {first_file}"))
+                },
+            ));
+        } else {
+            keep.push(i);
+        }
+    }
+    let mut done: Vec<Option<bool>> = vec![None; decls.len()];
+    let mut visiting = Vec::new();
+    for &i in &keep {
+        resolve_alias(prelude, &decls, &keep, i, &mut done, &mut visiting, diags);
+    }
+}
+
+/// Declare alias `i` of `decls`, an alias it names first; whether it names a type.
+fn resolve_alias(
+    prelude: &mut HostPrelude,
+    decls: &[(&str, Option<&str>, ast::TypeAlias<'_>)],
+    keep: &[usize],
+    i: usize,
+    done: &mut Vec<Option<bool>>,
+    visiting: &mut Vec<usize>,
+    diags: &mut Vec<(String, Diagnostic)>,
+) -> bool {
+    if let Some(ok) = done[i] {
+        return ok;
+    }
+    let (file, origin, a) = &decls[i];
+    let (Some(name), Some(t)) = (a.name(), a.ty()) else {
+        // Its syntax error is said.
+        done[i] = Some(false);
+        return false;
+    };
+    if visiting.contains(&i) {
+        if origin.is_none() {
+            diags.push((
+                file.to_string(),
+                Diagnostic::error(
+                    "P0201",
+                    name.range,
+                    format!("`{}` names itself, so it names no type", name.text),
+                )
+                .help("a type alias names a type that is there without it: `type Critter = Entity with Stats`"),
+            ));
+        }
+        done[i] = Some(false);
+        return false;
+    }
+    // An alias it names, declared first.
+    let named = t.name().and_then(|n| {
+        keep.iter()
+            .copied()
+            .find(|&k| decls[k].2.name().is_some_and(|x| x.text == n.text))
+    });
+    if let Some(k) = named {
+        visiting.push(i);
+        let ok = resolve_alias(prelude, decls, keep, k, done, visiting, diags);
+        visiting.pop();
+        if !ok {
+            done[i] = Some(false);
+            return false;
+        }
+    }
+    let mut found = Vec::new();
+    let ty = crate::items::written_type(prelude, &prelude.amount_names.clone(), t, &mut found);
+    if origin.is_none() {
+        diags.extend(found.into_iter().map(|d| (file.to_string(), d)));
+    }
+    let Some(ty) = ty.filter(|ty| !ty.is_error()) else {
+        done[i] = Some(false);
+        return false;
+    };
+    let own_with: Vec<(String, TextRange)> =
+        t.with().iter().map(|w| (w.text.clone(), w.range)).collect();
+    let (base, mut with) = match t.name().and_then(|n| prelude.alias(&n.text)) {
+        Some(inner) => (inner.base.clone(), inner.with.clone()),
+        None => (
+            t.name().map(|n| n.text.clone()).unwrap_or_default(),
+            Vec::new(),
+        ),
+    };
+    for (w, _) in &own_with {
+        if !with.contains(w) {
+            with.push(w.clone());
+        }
+    }
+    let written = t
+        .syntax()
+        .descendant_tokens()
+        .iter()
+        .filter(|t| !t.kind.is_trivia() && t.kind != patina_syntax::SyntaxKind::Newline)
+        .fold(String::new(), |mut out, t| {
+            if !out.is_empty()
+                && !matches!(t.text.as_str(), "," | "?" | "." | "]" | ":")
+                && !out.ends_with(['[', '.'])
+            {
+                out.push(' ');
+            }
+            out.push_str(&t.text);
+            out
+        });
+    prelude.aliases.push(AliasSig {
+        name: name.text.clone(),
+        ty,
+        base,
+        with,
+        own_with,
+        public: a.is_pub(),
+        file: file.to_string(),
+        name_range: name.range,
+        origin: origin.map(str::to_string),
+        written,
+    });
+    if let Some(o) = origin {
+        prelude
+            .origins
+            .entry(name.text.clone())
+            .or_insert_with(|| o.to_string());
+    } else if a.is_pub() {
+        prelude.publics.insert(name.text.clone());
+    }
+    done[i] = Some(true);
+    true
 }
 
 /// A kind of data file the mod declares: `pub data Chapter in "quests/"` [Q2].

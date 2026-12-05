@@ -3620,6 +3620,41 @@ fn needs_and_events(
     components: &[ComponentSig],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
+    // Each component a type alias of the mod's names: one of the mod's or a
+    // dependency's, a part of the engine's an entity may have, or a `pub` trait.
+    // Said at the alias, once, and not where it is used [F12, F16].
+    let public_trait = |name: &str| {
+        prelude.traits.iter().any(|t| t.name == name)
+            && (prelude.is_foreign(name) || prelude.publics.contains(name))
+    };
+    let aliased = |name: &str| {
+        prelude
+            .aliases
+            .iter()
+            .any(|a| a.origin.is_none() && a.own_with.iter().any(|(w, _)| w == name))
+    };
+    for a in prelude.aliases.iter().filter(|a| a.origin.is_none()) {
+        for (name, range) in &a.own_with {
+            if components
+                .iter()
+                .any(|x| x.is_component() && x.name == *name)
+                || host_part(prelude, name)
+                || public_trait(name)
+            {
+                continue;
+            }
+            let known = components
+                .iter()
+                .filter(|c| c.is_component())
+                .map(|c| c.name.as_str());
+            let mut d =
+                Diagnostic::error("P0210", *range, format!("there is no component `{name}`"));
+            if let Some(close) = closest(name, known) {
+                d = d.help(format!("did you mean `{close}`?"));
+            }
+            out.push((a.file.clone(), d));
+        }
+    }
     // The mod's own: a dependency's is named only on another entity [X4].
     let real = |name: &str| {
         components
@@ -3717,6 +3752,7 @@ fn needs_and_events(
                     .iter()
                     .any(|x| x.is_component() && x.name == *name)
                     || host_part(prelude, name)
+                    || (aliased(name) && !public_trait(name))
                 {
                     continue;
                 }
@@ -5510,10 +5546,7 @@ fn setting_sig(
     if declared.is_none() && s.ty().is_some_and(|t| t.is_list()) {
         return None;
     }
-    let with: Vec<(String, TextRange)> = s
-        .ty()
-        .map(|t| t.with().iter().map(|w| (w.text.clone(), w.range)).collect())
-        .unwrap_or_default();
+    let with: Vec<(String, TextRange)> = s.ty().map(|t| cx.prelude.with_of(t)).unwrap_or_default();
     // A setting that points at a placed thing starts unset: the creator picks it in
     // the viewport (`let hill: Zone`) [M1].
     if let Some(ty) = declared
@@ -6660,11 +6693,10 @@ fn fn_sig(
             with: p
                 .ty()
                 .map(|t| {
-                    t.item()
-                        .unwrap_or(t)
-                        .with()
-                        .iter()
-                        .map(|w| w.text.clone())
+                    cx.prelude
+                        .with_of(t.item().unwrap_or(t))
+                        .into_iter()
+                        .map(|(w, _)| w)
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -6672,11 +6704,10 @@ fn fn_sig(
             with_ranges: p
                 .ty()
                 .map(|t| {
-                    t.item()
-                        .unwrap_or(t)
-                        .with()
-                        .iter()
-                        .map(|w| w.range)
+                    cx.prelude
+                        .with_of(t.item().unwrap_or(t))
+                        .into_iter()
+                        .map(|(_, r)| r)
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -7126,12 +7157,12 @@ fn handler_sig(
                 filter: None,
                 with: p
                     .ty()
-                    .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
+                    .map(|t| cx.prelude.with_of(t).into_iter().map(|(w, _)| w).collect())
                     .unwrap_or_default(),
                 with_at: p.ty().map_or(pn.range.end, |t| t.range().end),
                 with_ranges: p
                     .ty()
-                    .map(|t| t.with().iter().map(|w| w.range).collect())
+                    .map(|t| cx.prelude.with_of(t).into_iter().map(|(_, r)| r).collect())
                     .unwrap_or_default(),
                 default: None,
             });
@@ -7302,12 +7333,12 @@ fn handler_sig(
         let base = ep.ty;
         let with: Vec<String> = p
             .ty()
-            .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
+            .map(|t| cx.prelude.with_of(t).into_iter().map(|(w, _)| w).collect())
             .unwrap_or_default();
         let with_at = p.ty().map_or(pname.range.end, |t| t.range().end);
         let with_ranges: Vec<TextRange> = p
             .ty()
-            .map(|t| t.with().iter().map(|w| w.range).collect())
+            .map(|t| cx.prelude.with_of(t).into_iter().map(|(_, r)| r).collect())
             .unwrap_or_default();
         // The type as written, its `?` with it: a value the event may not have is
         // written `T?` (`on killed(kind: Archetype?)`).
@@ -7721,12 +7752,12 @@ fn request_sig(
             filter: None,
             with: p
                 .ty()
-                .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
+                .map(|t| cx.prelude.with_of(t).into_iter().map(|(w, _)| w).collect())
                 .unwrap_or_default(),
             with_at: p.ty().map_or(pn.range.end, |t| t.range().end),
             with_ranges: p
                 .ty()
-                .map(|t| t.with().iter().map(|w| w.range).collect())
+                .map(|t| cx.prelude.with_of(t).into_iter().map(|(_, r)| r).collect())
                 .unwrap_or_default(),
             default,
         });

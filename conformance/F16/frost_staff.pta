@@ -1,5 +1,4 @@
 // F16: up to three components go inline in one `with`, a comma list; a longer combination is named with `type`. Written out whole from examples/decisions/F16/01-inline-up-to-three-then-name-it.decided.pta.
-// `type` aliases are listed as not built in docs/decisions.md (P0101).
 
 // longer: the editor offers "Name this combination"
 type Freezable = Entity with Effects, Health, Temperature, Physics

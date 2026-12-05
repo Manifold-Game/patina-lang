@@ -11,5 +11,5 @@ extend beltworks.Conveyor: Freezable {
 
     // `is_frozen` keeps the trait's default: reading beltworks' var here would be a
     // call into beltworks, which this engine counts as a change in code that computes
-    // only (decisions.md, "A score, a condition or a target may call…").
+    // only (decisions.md, "A score, a condition or a target may callâ€¦").
 }
