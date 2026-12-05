@@ -9773,7 +9773,7 @@ impl Cx<'_> {
                 t => match patina_ir_flat(t) {
                     Some(c) => c,
                     None => {
-                        let shown = t.to_string();
+                        let shown = t.name(&self.cx);
                         self.report(diag(|| {
                             Diagnostic::error(
                                 "P0888",
@@ -13105,6 +13105,24 @@ impl Cx<'_> {
         let inner = match value.ty {
             Ty::Opt(t) => *t,
             Ty::Error => {
+                self.args_alone(call);
+                return error_expr(range);
+            }
+            // `crypt.Waves?.total()` read as a value: another world's component is
+            // called through `?.` only as a statement, a call that gives nothing, as
+            // `?.` on an item's own stack is (P0908) [O8; reach].
+            Ty::Remote(_)
+                if matches!(&value.kind, ExprKind::HostCall { receiver, .. }
+                    if self.cx.prelude.member(receiver.ty, "open_carrier").is_some()) =>
+            {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0908",
+                        name.range,
+                        "another world's component is reached with `?.` only to call a function that gives nothing, as a statement of its own",
+                    )
+                    .help("call a function of it that gives nothing, as a statement: `crypt.Waves?.start()`")
+                }));
                 self.args_alone(call);
                 return error_expr(range);
             }

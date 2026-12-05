@@ -349,7 +349,7 @@ under.
 | [P0905](p09.md#p0905-a-host-function-this-host-doesnt-build-yet-is-called) | warning | A host function this host doesn't build yet is called | `patina-sema/check.rs` |
 | [P0906](p09.md#p0906-a-list-cant-be-made-or-looped-over-like-this) | error | A list can't be made or looped over like this | `patina-sema/check.rs` |
 | [P0907](p09.md#p0907-a-for-loops-over-an-empty-list-written-in-place) | error | A `for` loops over an empty list written in place | `patina-sema/check.rs` |
-| [P0908](p09.md#p0908--on-an-items-own-stack-gives-a-value-or-at_most-limits-a-wait-other-than-wait-until) | error | `?.` on an item's own stack gives a value, or `at_most:` limits a wait other than `wait until` | `patina-sema/check.rs` |
+| [P0908](p09.md#p0908--on-an-items-own-stack-or-another-worlds-component-gives-a-value-or-at_most-limits-a-wait-other-than-wait-until) | error | `?.` on an item's own stack or another world's component gives a value, or `at_most:` limits a wait other than `wait until` | `patina-sema/check.rs` |
 | [P0909](p09.md#p0909-another-mods-component-is-read-in-client-code) | error | Another mod's component is read in client code | `patina-sema/check.rs` |
 | [P0910](p09.md#p0910-with-narrows-the-success-of-a-call-that-can-fail) | error | `with` narrows the success of a call that can fail | `patina-sema/check.rs` |
 | [P0912](p09.md#p0912-a-query-names-no-component-trait-or-kind-of-data) | error | A query names no component, trait or kind of data | `patina-sema/check.rs` |
