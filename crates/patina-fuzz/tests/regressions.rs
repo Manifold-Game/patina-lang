@@ -113,3 +113,24 @@ fn code_far_past_the_nesting_limit() {
         },
     );
 }
+
+/// A program that runs long (a generated one, nested loops and all): `wasmi`'s default
+/// tail-call dispatch, in a debug build, took stack for every instruction run and
+/// overflowed it. The harness's bug, fixed with `portable-dispatch`; the compiler's
+/// wasm was right.
+#[test]
+fn a_long_run_as_wasm() {
+    runs_to(
+        include_str!("regressions/a-long-run-as-wasm.pta"),
+        &[
+            ("oi0", 0),
+            ("oi1", (-i64::MAX) as u64),
+            ("oi2", 0),
+            ("of0", 0),
+            ("of1", 0),
+            ("ob0", 0),
+            ("ot0", (-0.0f64).to_bits()),
+            ("od0", 0),
+        ],
+    );
+}

@@ -1585,7 +1585,13 @@ struct Eval<'p> {
     outs: Vec<(String, V)>,
     scopes: Vec<Vec<(String, V)>>,
     steps: u64,
+    /// A sine, cosine or tangent of an angle past 2^20·π/2 was taken, where Patina's
+    /// are decided not to be libm's bits (`patina_ir::maths`): the oracle cannot say.
+    undecided: bool,
 }
+
+/// Past this many radians `sin`, `cos` and `tan` are not libm's (2^20·π/2).
+const MEDIUM_MOST: f64 = 1_647_099.0;
 
 fn fault<T>(why: &str) -> R<T> {
     Err(Stop::Fault(why.into()))
@@ -1842,6 +1848,9 @@ impl Eval<'_> {
             E::Whole(k, x) => V::I(whole(*k, self.e(x)?.f())),
             E::Maths(f, a) => {
                 let a: Vec<f64> = self.args(a)?.iter().map(V::f).collect();
+                if matches!(*f, "sin" | "cos" | "tan") && a[0].abs() >= MEDIUM_MOST {
+                    self.undecided |= a[0].is_finite();
+                }
                 V::F(maths(f, &a))
             }
             E::Call(i, a) => {
@@ -2239,8 +2248,10 @@ impl Eval<'_> {
 }
 
 impl Program {
-    /// What the program must give: the oracle's run of `go`.
-    pub fn expected(&self) -> Outcome {
+    /// What the program must give: the oracle's run of `go`. `None` when it takes a
+    /// sine, cosine or tangent of an angle past 2^20·π/2, where Patina's are decided
+    /// not to be libm's: then only the paths are held to each other.
+    pub fn expected(&self) -> Option<Outcome> {
         let mut ev = Eval {
             p: self,
             outs: self
@@ -2257,15 +2268,19 @@ impl Program {
                 .collect(),
             scopes: vec![Vec::new()],
             steps: 0,
+            undecided: false,
         };
         let out = self.go.iter().try_for_each(|s| ev.s(s));
-        match out {
+        if ev.undecided {
+            return None;
+        }
+        Some(match out {
             Ok(()) | Err(Stop::Return) => {
                 Outcome::Done(ev.outs.iter().map(|(n, v)| (n.clone(), v.bits())).collect())
             }
             Err(Stop::Fault(why)) => Outcome::Fault(why),
             Err(Stop::Fail(_)) => panic!("a `fail` escaped `go`: the generator's mistake"),
             Err(Stop::Break | Stop::Continue) => panic!("a `break` outside a loop"),
-        }
+        })
     }
 }

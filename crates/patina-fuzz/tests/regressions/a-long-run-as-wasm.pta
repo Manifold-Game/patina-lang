@@ -1,0 +1,140 @@
+enum Kind { p, q, r }
+
+enum Oops { bad, worse }
+
+struct Pt {
+    a: int
+    b: float
+}
+
+component L {
+    var oi0: int = 0
+    var oi1: int = 0
+    var oi2: int = 0
+    var of0: float = 0.0
+    var of1: float = 0.0
+    var ob0: bool = false
+    var ot0: time = 0s
+    var od0: distance = 0m
+
+    fn f0(a1: int, a2: int, a3: int) -> int fails Oops {
+        return ((match Kind.r { .p => oi2
+ .q => (-2)
+ .r => (oi2 - oi2) }) + (if (ot0 != ot0) { (-1000) } else { 9223372036854775807 }))
+    }
+
+    fn f1(a4: float, a5: float) -> int {
+        var l6: float = (((13m / od0) / oi0) - 0.5)
+        return oi0
+    }
+
+    fn f2(a7: float) -> int {
+        var c8 = 0
+        while c8 < 1 {
+            c8 += 1
+            var l9: int? = (-3)
+            if (ob0 && ob0) {
+                continue
+            }
+        }
+        return (((-oi1) * min(oi0, oi0)) + oi0)
+    }
+
+    pub fn go() {
+        ob0 = (true && ((if ob0 { od0 } else { od0 }) > (5m/s * ot0)))
+        var l10: int = (-(f0(floor(of1), a2: (oi1 + oi2), a3: oi0) ?? oi1))
+        if (ot0 < ot0) {
+            match Kind.q {
+                .p => {
+                    var c11 = 0
+                    while c11 < 6 {
+                        c11 += 1
+                        let l12: time = (od0 / 1000000.0m/s)
+                        var l13: int = floor(((of1 - of0) + 2.0))
+                    }
+                }
+                .q => {
+                    let l14: int = (-oi0)
+                }
+                .r => {
+                    var c15 = 0
+                    while c15 < 5 {
+                        c15 += 1
+                        let l16: float = ln((-(of1 / of1)))
+                    }
+                }
+            }
+            for i17 in (-1)..3 {
+                od0 += (f2(1.0) * 7.75m)
+                var c18 = 0
+                while c18 < 2 {
+                    c18 += 1
+                    ob0 = ob0
+                    var l19: float = of0
+                    var l20: time = ot0
+                }
+            }
+            var l21: distance = (((0.1 * od0) / of0) - 0.0m)
+        }
+        ot0 = ot0
+        if (true || (Pt(a: 4, b: 3.125) == Pt(a: 6, b: 0.1))) {
+            let l22: float = (-(of1 + 36))
+            var l23: float = 2.25
+        } else {
+            oi2 += (2 * oi2)
+            let l24: float = (((of1 - 9) + 4) * of0)
+            od0 = (((od0 / ot0) - (0.0m/s - 2.25m/s)) * (ot0 + (1.0 * ot0)))
+        }
+        for i25 in 6..11 {
+            if (!ob0) {
+                oi1 = f2(((if ob0 { of1 } else { of1 }) * (-oi2)))
+            } else {
+                if (if (if (if true { ob0 } else { ob0 }) { (5 == 6) } else { true }) { true } else { ((oi2 % oi2) == oi0) }) {
+                    ob0 = (true && true)
+                    od0 = (od0 - od0)
+                } else {
+                    oi0 = (-452)
+                }
+                var l26: bool = (oi0 in 6..12)
+            }
+        }
+        let l27: Kind = (if (!(od0 != 8m)) { Kind.r } else { (if ob0 { Kind.q } else { (if false { Kind.r } else { Kind.r }) }) })
+        var l28: int? = 9
+        for i29 in 6..11 {
+            for i30 in 0..5 {
+                for i31 in 6..10 {
+                    var l32: Kind = Kind.p
+                    od0 = (od0 * (16 + (-1.5)))
+                }
+            }
+            var c33 = 0
+            while c33 < 2 {
+                c33 += 1
+                var l34: [int] = [1, 11, 5, 12]
+                for i35 in 3..9 {
+                    l34[1] += (match l27 { .p => oi2
+ .q => (f0(f1(2.0, a5: 1.0), a2: ((-1) div oi1), a3: (l34.last ?? l10)) ?? (10 - 5))
+ .r => ((f0(2, a2: c33, a3: l10) ?? oi0) % (match f0((-2), a2: 7, a3: l10) { v36: int => i35
+ .bad => (-1)
+ .worse => oi2 })) })
+                    of1 /= (((i29 * 0.5m) * c33) / od0)
+                    ob0 = ((l34[8] ?? oi0) > (((-502) + oi0) + c33))
+                    oi2 = (if ((if ob0 { ot0 } else { 1000000.0s }) >= (18s - ot0)) { f2((of1 / 2.0)) } else { l34.filter(x37 => (i35 in 0..1)).count })
+                }
+            }
+        }
+        oi2 = ((match f0(oi2, a2: f1(3.125, a5: of0), a3: (-oi2)) { v38: int => (match f0(7, a2: v38, a3: 2) { v39: int => l10
+ .bad => 3
+ .worse => 9 })
+ .bad => 1
+ .worse => (oi1 - 3) }) + oi0)
+        oi0 = oi0
+        oi1 = l10
+        oi2 = f2(((asin(of0) / 1rad) - of1))
+        of0 = of0
+        of1 = of0
+        ob0 = (!((-oi1) >= oi0))
+        ot0 = ((od0 + od0) / (if (ob0 && false) { 10m/s } else { (-1000000.0m/s) }))
+        od0 = (7.75m/s * ((ot0 - ot0) / 10.0))
+    }
+}

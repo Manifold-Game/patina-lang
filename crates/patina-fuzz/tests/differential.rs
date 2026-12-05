@@ -89,7 +89,9 @@ fn check(p: &Program) -> Result<(), String> {
         ("wasm", exec::wasm(&opt, &names)?),
         ("wasm, unoptimised", exec::wasm(&plain, &names)?),
     ];
-    if let Some(d) = differ(p, "the oracle", &expected, runs[0].0, &runs[0].1, false) {
+    if let Some(expected) = &expected
+        && let Some(d) = differ(p, "the oracle", expected, runs[0].0, &runs[0].1, false)
+    {
         return Err(format!("oracle: {d}"));
     }
     for (who, got) in &runs[1..] {

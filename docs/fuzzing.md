@@ -27,7 +27,8 @@ runner on stable Rust, on every platform: no `cargo fuzz`, no nightly.
   with the others. Every answer must be the same bits on all four (any NaN with any
   NaN), and the same as an oracle that evaluates the program in Rust as the language
   reference says, with `libm` (the engine's deterministic maths) for `sin`, `exp`,
-  `pow` and the rest. A run that fails (an overflow, a zero divisor, a write outside a
+  `pow` and the rest (a program that takes the sine of an angle past 2^20·π/2, where
+  Patina's are decided not to be libm's, is held only to itself). A run that fails (an overflow, a zero divisor, a write outside a
   list) must fail on every path, with the same words on the compiled ones.
 - **The maths** (`tests/maths.rs`). Each maths function, compiled from Patina, gives
   `libm`'s exact bits in the interpreter and as wasm on random inputs of every kind
