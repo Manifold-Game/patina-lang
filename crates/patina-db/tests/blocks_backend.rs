@@ -2841,8 +2841,9 @@ fn a_found_block_has_only_its_types_and_position() {
 /// thing that is a block is at its cell's centre, and one on an entity at the
 /// entity's position (`thing.position`); `thing.entity` is the entity by its
 /// lasting id, the engine's `found-lasting::entity`, so it is the keeper itself
-/// [X3, X5]. The search finds the keeper (handle 50, as its lasting id) and a lamp
-/// cell: each plays `m:tick` where it is, and the one that is the keeper `m:rime`.
+/// [X3, X5]. The search finds the keeper (by the search's handle 50, and its
+/// lasting id) and a lamp cell: each plays `m:tick` where it is, and the one that is
+/// the keeper `m:rime`. The keeper is found again by its id (handle 40) to be read.
 #[test]
 fn a_wide_things_position_and_entity_are_where_and_what_it_is() {
     let linked = wide_mod_with(
@@ -2875,6 +2876,32 @@ sound m:rime
         Ok(vec![])
     });
     h.on("manifold:audio/sound-events#emit", |_, _| Ok(vec![]));
+    // Only the keeper's own handle has a row: the search's handle (50) is the
+    // engine's for the tick, so the entity is found again by its lasting id.
+    h.on("manifold:entity/entity#read-entities", |cx, args| {
+        let handles = args[0].i32() as u32;
+        let asked = u64::from_le_bytes(cx.mem.read(handles, 8).unwrap().try_into().unwrap());
+        assert_eq!(
+            asked, KEEPER.0,
+            "the entity read by its handle, not the search's"
+        );
+        let rp = args[3].i32() as u32;
+        let mut rows = Vec::new();
+        rows.extend_from_slice(&1u32.to_le_bytes());
+        rows.extend_from_slice(&1u32.to_le_bytes());
+        rows.extend_from_slice(&[0u8; 16]);
+        rows.extend_from_slice(&KEEPER.0.to_le_bytes());
+        rows.extend_from_slice(&KEEPER.1.to_le_bytes());
+        rows.extend_from_slice(&1u32.to_le_bytes());
+        rows.extend_from_slice(&0u32.to_le_bytes());
+        rows.extend_from_slice(&0u64.to_le_bytes());
+        for c in [5.0f64, 64.0, 0.0] {
+            rows.extend_from_slice(&c.to_le_bytes());
+        }
+        rows.extend_from_slice(&[0u8; 8]);
+        cx.list_at(rp, 0, 4, &rows);
+        Ok(vec![])
+    });
     let mut run = Machine::new(&linked.pir, h);
     let mut args = vec![
         Val::I32(0),
