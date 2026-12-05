@@ -1310,6 +1310,15 @@ impl Db {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        // Those in a dependency's struct: the dependency calls them through the
+        // engine, so the mod offers each [Q1; the owner's decision, 2026-12-05].
+        prelude.scripts_offered = data_scripts
+            .iter()
+            .filter(|u| u.held_by.is_some())
+            .map(|u| u.name.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         // The types every file sees, positions aside: what a file's items read.
         let types_shape = {
             let mut sides = Sides::default();

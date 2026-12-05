@@ -1453,6 +1453,11 @@ fn resolve_event(
 /// `world.Seasons.grazing_factor()` in a score would, handing on the brain's entity
 /// when it takes one. It is named as the brain file writes it, a name no function of
 /// a component can have, and kept with the world component.
+///
+/// And for each `Script` the mod's data names in a dependency's struct
+/// ([`HostPrelude::scripts_offered`]): the same function, which the mod offers for
+/// the dependency's call through the engine (`calls.call-script`) [Q1; the owner's
+/// decision, 2026-12-05].
 pub fn target_getters(
     prelude: &HostPrelude,
     components: &[ComponentSig],
@@ -1528,6 +1533,56 @@ pub fn target_getters(
             }
             made.push(qualified.clone());
             out.push((ci, body(qualified, Vec::new(), Vec::new(), ty, kind)));
+        }
+        for (_, sci, fi) in crate::data::script_targets(&prelude.scripts_offered, components) {
+            if sci != ci {
+                continue;
+            }
+            let at = c.name_range;
+            let qualified = world_hook_name(&c.name, &c.fns[fi].name);
+            if made.contains(&qualified) {
+                continue;
+            }
+            let Some(call) = world_call(prelude, c, ci, fi, at) else {
+                continue;
+            };
+            made.push(qualified.clone());
+            let f = &c.fns[fi];
+            let locals: Vec<Local> = f
+                .params
+                .iter()
+                .map(|p| Local {
+                    name: p.name.clone(),
+                    ty: p.ty,
+                    mutable: false,
+                    range: at,
+                })
+                .collect();
+            let params = (0..locals.len() as u32).map(LocalId).collect();
+            out.push((
+                ci,
+                TypedBody {
+                    qualified,
+                    component: c.name.clone(),
+                    component_index: ci as u16,
+                    kind: BodyKind::Fn,
+                    event: String::new(),
+                    locals,
+                    params,
+                    ret: f.ret,
+                    fails: None,
+                    stmts: vec![Stmt::Return {
+                        value: Some(Expr {
+                            kind: call,
+                            ty: f.ret,
+                            range: at,
+                        }),
+                        range: at,
+                    }],
+                    range: at,
+                    header: at,
+                },
+            ));
         }
     }
     out

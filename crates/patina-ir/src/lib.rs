@@ -594,6 +594,14 @@ pub const DATA_OFFER: &str = "patina.data.offer.";
 /// trait-remainders]. A bare name the mod doesn't know fails the run in words. The
 /// backend makes one for each such call.
 pub const DATA_CALL_STRUCT: &str = "patina.data.call_struct.";
+/// `patina.data.call_script(name, len, entity, id, player…) -> bool`: a `Script`
+/// value none of the mod's own functions answers to, with the run's entity (whose
+/// world the script reads) [Q1; the owner's decision, 2026-12-05]. A
+/// name keyed by another mod (`<mod>::world.Farm.ripe`), as the engine keys a
+/// script its dependent's data wrote, is that mod's function, called through the
+/// host's `calls.call-script`; any other name, and a call the host can't make, is
+/// `false`. The backend makes it.
+pub const DATA_CALL_SCRIPT: &str = "patina.data.call_script";
 /// `patina.data.all.<kind>() -> (items, count)`: every entry of the mod's kind of
 /// data `kind`, decoded, as a list (the backend makes one for each kind read).
 pub const DATA_ALL: &str = "patina.data.all.";

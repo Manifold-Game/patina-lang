@@ -280,6 +280,7 @@ fn data_fns(
                         || n.starts_with(codec::DATA_SKIP)
                         || n.starts_with(codec::DATA_BYTES)
                         || n.starts_with(patina_ir::DATA_CALL_STRUCT)
+                        || n == patina_ir::DATA_CALL_SCRIPT
                         || n.starts_with(patina_ir::TRAIT_NAMES))
                     && !have.contains(n)
                 {
@@ -291,7 +292,12 @@ fn data_fns(
             break;
         }
         for n in wanted {
-            if let Some(k) = n.strip_prefix(patina_ir::DATA_ALL) {
+            if n == patina_ir::DATA_CALL_SCRIPT {
+                // A `Script` another mod's data names, called through the host [Q1;
+                // the owner's decision, 2026-12-05].
+                let f = glue.data_call_script_fn(m)?;
+                m.functions.push(f);
+            } else if let Some(k) = n.strip_prefix(patina_ir::DATA_ALL) {
                 let k: usize = k.parse().map_err(|_| format!("`{n}` names no kind"))?;
                 let kind = prelude
                     .data_kinds
@@ -2423,6 +2429,12 @@ impl Backend {
                 fname,
             ));
         }
+        // A `Script` a dependent's data names, called through `calls.call-script`
+        // [Q1]: declared as the struct calls are, so the host stages what the
+        // script's offer reads.
+        if !calling::called_with_prefix(&m, patina_ir::DATA_CALL_SCRIPT).is_empty() {
+            struct_calls.push(offers::script_shape());
+        }
         method_calls.sort_unstable();
         method_calls.dedup();
         // A trait other mods can name that the mod offers nowhere itself is
@@ -4352,6 +4364,46 @@ impl Backend {
             // The decoders and skip functions what a struct holds asks for.
             data_fns(&mut m, &glue, input.prelude)?;
         }
+        // Each `Script` the mod's data names in a dependency's struct: the world
+        // component's function, offered under the script's key (`<mod>::<name>`)
+        // for the dependency's `calls.call-script`. It computes only, so it declares
+        // no write, and any mod reaches it, as a struct's offer [Q1; the owner's
+        // decision, 2026-12-05].
+        let scripts =
+            patina_sema::data::script_targets(&input.prelude.scripts_offered, input.components);
+        if !scripts.is_empty() && !glue.resolved.script_calls {
+            return Err(format!(
+                "the mod's data names `{}` in a dependency's struct, which the dependency calls through the engine, and this engine can't (`features.script_calls`): build against an engine that has it",
+                scripts[0].0
+            ));
+        }
+        for (written, ci, fi) in &scripts {
+            let c = &input.components[*ci];
+            let getter = patina_sema::brains::world_hook_name(&c.name, &c.fns[*fi].name);
+            let qualified = offers::script_fn_name(written);
+            let id = offers::function_id(input.mod_id, &qualified);
+            if functions.iter().any(|d| d.id == id) {
+                continue;
+            }
+            let f = glue.script_offer_entry(&frames, written, &getter);
+            offer_entries.push((id, f.name.clone()));
+            m.functions.push(f);
+            functions.push(decls::FunctionDecl {
+                id,
+                name: offers::function_name(input.mod_id, &qualified),
+                signature: offers::script_shape(),
+                reads: all_parts.clone(),
+                writes: Vec::new(),
+                predicted: false,
+                callers: None,
+                domains: true,
+            });
+            offer_decls.push(decls::OfferDecl {
+                component: offers::script_offer_id(&format!("{}::{written}", input.mod_id)),
+                method: offers::script_shape(),
+                function: id,
+            });
+        }
         // The `pub fn`s of the mod's own `pub` components: what a dependent's code
         // calls on an entity, through the host, by the function's id [X4; rung 13].
         // One a trait's offer runs already is declared once. An `internal fn` is
@@ -5183,6 +5235,7 @@ impl Backend {
             .chain(data_kinds::file(
                 input.prelude,
                 decls::data_words(&self.bundle),
+                self.resolved.script_calls,
             ))
             .chain(decls::block_component_files(
                 input.key_ns,

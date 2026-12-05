@@ -50,7 +50,12 @@ fn quoted(s: &str) -> String {
 /// `words`: the engine makes a data file's words a message at load, keyed as their
 /// writer's (`data_words`, data-text-keys E1), so a `text` field is `Words`; else
 /// it is `String`, words the reading code shows as written.
-pub fn file(prelude: &HostPrelude, words: bool) -> Option<(String, String)> {
+///
+/// `scripts`: the engine has a data type for a function its writer names
+/// (`script_calls`), which it keys by its writer when that is not the kind's mod, so
+/// a `Script` field is `Script`; else it is a struct of its name alone, which the
+/// mod's own code alone can call [Q1; the owner's decision, 2026-12-05].
+pub fn file(prelude: &HostPrelude, words: bool, scripts: bool) -> Option<(String, String)> {
     let Schema {
         structs,
         enums,
@@ -75,13 +80,22 @@ pub fn file(prelude: &HostPrelude, words: bool) -> Option<(String, String)> {
     for &i in &structs {
         let s = &prelude.structs[i];
         let offered = offers(prelude, s, &traits, &dependency);
-        struct_decl(&mut out, prelude, s, &offered, roots.contains(&i), words);
+        struct_decl(
+            &mut out,
+            prelude,
+            s,
+            &offered,
+            roots.contains(&i),
+            (words, scripts),
+        );
     }
     // A world component's function data names, `Script("world.Homes.has_bed")`: a
-    // struct of its name alone, written with its value alone [Q1, Q6].
-    if structs
-        .iter()
-        .any(|&i| prelude.structs[i].scripts.iter().any(|s| *s))
+    // struct of its name alone, written with its value alone [Q1, Q6], on an engine
+    // without the data type for one.
+    if !scripts
+        && structs
+            .iter()
+            .any(|&i| prelude.structs[i].scripts.iter().any(|s| *s))
     {
         let _ = writeln!(
             out,
@@ -276,7 +290,7 @@ fn struct_decl(
     s: &StructSig,
     offers: &[String],
     root: bool,
-    words: bool,
+    (words, scripts): (bool, bool),
 ) {
     let offers: Vec<String> = offers.iter().map(|o| quoted(o)).collect();
     // By its own name, as a data file writes it, though the mod holds a dependency's
@@ -296,7 +310,7 @@ fn struct_decl(
             continue;
         }
         let ty_text = if s.scripts.get(i).copied().unwrap_or(false) {
-            script_type(*ty)
+            script_type(*ty, scripts)
         } else {
             data_type(prelude, *ty, words)
         };
@@ -396,12 +410,13 @@ fn data_type(prelude: &HostPrelude, ty: Ty, words: bool) -> String {
     }
 }
 
-/// A `Script` field's type: the struct of its name, inside the field's lists and
-/// options [Q1].
-fn script_type(ty: Ty) -> String {
+/// A `Script` field's type, inside the field's lists and options: the engine's
+/// `Script`, or on an engine without it the struct of its name [Q1].
+fn script_type(ty: Ty, scripts: bool) -> String {
     match ty {
-        Ty::Opt(t) => format!("Option({})", script_type(*t)),
-        Ty::List(t) => format!("List({})", script_type(*t)),
+        Ty::Opt(t) => format!("Option({})", script_type(*t, scripts)),
+        Ty::List(t) => format!("List({})", script_type(*t, scripts)),
+        _ if scripts => "Script".to_string(),
         _ => format!("Named({})", quoted(patina_sema::prelude::SCRIPT)),
     }
 }

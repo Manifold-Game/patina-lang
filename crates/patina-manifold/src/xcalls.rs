@@ -317,6 +317,69 @@ impl Glue<'_> {
         self.bundle.description.features.get("data_delimited") == Some(&true)
     }
 
+    /// [`patina_ir::DATA_CALL_SCRIPT`]: `(name, len, entity, id, player…) -> bool`. A
+    /// name keyed by another mod (`<mod>::world.Farm.ripe`, as the engine keys a
+    /// `Script` a dependent's data wrote) is that mod's function, called through
+    /// `calls.call-script` with the run's entity and the player; its `bool` is the
+    /// answer [Q1; the owner's decision, 2026-12-05]. A bare name (one none of the
+    /// mod's own functions is), a call the host can't make (no such offer, or one
+    /// that writes) and an engine without `features.script_calls` give `false`, as a
+    /// name none of the mod's functions is does in the mod's own data.
+    pub fn data_call_script_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let mut params = vec![ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I64];
+        params.extend(flat(Ty::Player));
+        let mut b = FnBuilder::new(patina_ir::DATA_CALL_SCRIPT, params, vec![ValTy::I32]);
+        if !self.resolved.script_calls {
+            b.ret(vec![i32c(0)]);
+            return Ok(b.finish());
+        }
+        let iface = format!("manifold:interop/calls@{}", self.resolved.version);
+        let (call, sig) = self.import(m, &iface, "call-script")?;
+        let ret = self.types.result_of(&iface, "call-script")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let (name, nlen) = (b.param(0), b.param(1));
+        let (entity, id) = (b.param(2), b.param(3));
+        let player: Vec<Local> = (4..9).map(|i| b.param(i)).collect();
+        let other = crate::codec::keyed(&mut b, name, nlen);
+        let bare = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(other));
+        b.if_(l(bare), |b| b.ret(vec![i32c(0)]));
+        // The run's entity, its handle then its lasting id; then the player.
+        let mut texts = Vec::new();
+        let fixed = 16 + wire::sized(&mut b, Ty::Player, &player, &mut 0, &mut texts);
+        let size = b.set(ValTy::I32, Expr::Op(i32c(fixed)));
+        for text in texts {
+            b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(text)));
+        }
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        b.store(MemTy::I64, l(buf), 0, l(entity));
+        b.store(MemTy::I64, l(buf), 8, l(id));
+        let q = b.bin32(BinOp::Add, l(buf), i32c(16));
+        wire::encode(&mut b, Ty::Player, &player, &mut 0, q);
+        let len = b.bin32(BinOp::Sub, l(q), l(buf));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let shape = crate::offers::script_shape();
+        let args = vec![l(name), l(nlen), i64c(shape as i64), l(buf), l(len), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        // Any error is `false`: the name is no script the mod offers for this.
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| b.ret(vec![i32c(0)]));
+        let bytes = b.load(MemTy::I32, l(rp), po);
+        let n = b.load(MemTy::I32, l(rp), po + 4);
+        let out = b.local(ValTy::I32);
+        decode_answer(&mut b, Ty::Bool, None, bytes, n, &[out]);
+        b.ret(vec![l(out)]);
+        Ok(b.finish())
+    }
+
     /// [`patina_ir::DATA_CALL_STRUCT`] for function `method` of trait `t`:
     /// `(name, len, bytes, n, args…) -> result`. A value keyed by another mod's
     /// namespace holds that struct's fields after their length (E19): they go to

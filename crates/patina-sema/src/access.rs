@@ -246,7 +246,7 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
                     a.reaches = true;
                     remote.insert((*component, *func));
                 }
-                ExprKind::TraitCall { .. } => {
+                ExprKind::TraitCall { .. } | ExprKind::ScriptCall { .. } => {
                     a.reaches = true;
                     a.elsewhere_any = true;
                 }

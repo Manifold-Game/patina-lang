@@ -652,6 +652,19 @@ impl Pass<'_> {
                 w.stmt,
             ),
             ExprKind::Query { .. } => (w.found)(Op::Query, at, w.in_server, w.stmt),
+            // A `Script` another mod's data names runs in that mod, which offers it
+            // to the server's calls only [Q1; the owner's decision, 2026-12-05].
+            ExprKind::ScriptCall { .. } => (w.found)(
+                Op::Host {
+                    name: "a `Script` another mod's data names".into(),
+                    class: Predicted::Server,
+                    target: None,
+                    key: None,
+                },
+                at,
+                w.in_server,
+                w.stmt,
+            ),
             ExprKind::TraitCall { name, .. } => {
                 (w.found)(Op::Trait(name.clone()), at, w.in_server, w.stmt)
             }

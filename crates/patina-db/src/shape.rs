@@ -458,6 +458,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         imports: _,
         dep_components: _,
         data_scripts: _,
+        scripts_offered: _,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
@@ -505,6 +506,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         imports,
         dep_components,
         data_scripts,
+        scripts_offered,
     } = prelude;
     // Whose the mod is, what it depends on, and whose each type is: a body's check
     // names them and resolves by them. And the screens it knows: where a close is
@@ -523,7 +525,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         component_keys,
         screens,
         key_namespaces,
-        (imports, dep_components, data_scripts),
+        (imports, dep_components, data_scripts, scripts_offered),
     ));
     // The mod's table of its dependencies' types held by their mod's name, and which
     // file is whose surface [X1].

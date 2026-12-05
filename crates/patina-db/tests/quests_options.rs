@@ -298,13 +298,26 @@ fn a_check_names_a_world_components_function() {
     };
     o.clean();
     let schema = schema(&o);
-    for line in [
-        "Struct(name: \"Check\", offers: [\"QuestTask\"], fields: [",
-        "(name: \"condition\", ty: Named(\"Script\")),",
-        "Struct(name: \"Script\", fields: [\n            (name: \"name\", ty: String),",
-    ] {
+    // An engine with `features.script_calls` has a `Script` type, which it keys by
+    // the mod that wrote it [Q1; the owner's decision, 2026-12-05]; to one without,
+    // it is a struct of one field.
+    let typed = schema.contains("(name: \"condition\", ty: Script),");
+    let lines: &[&str] = match typed {
+        true => &["Struct(name: \"Check\", offers: [\"QuestTask\"], fields: ["],
+        false => &[
+            "Struct(name: \"Check\", offers: [\"QuestTask\"], fields: [",
+            "(name: \"condition\", ty: Named(\"Script\")),",
+            "Struct(name: \"Script\", fields: [\n            (name: \"name\", ty: String),",
+        ],
+    };
+    for line in lines {
         assert!(schema.contains(line), "{line}\n---\n{schema}");
     }
+    assert_eq!(
+        schema.contains("Struct(name: \"Script\""),
+        !typed,
+        "a `Script` is a type or a struct, not both\n---\n{schema}"
+    );
 }
 
 #[test]
@@ -457,6 +470,35 @@ fn a_script_is_called_with_a_player_for_a_bool() {
         ] {
             assert!(pir.contains(part), "{f}: {part}\n{pir}");
         }
+    }
+}
+
+/// A name none of the mod's own functions is goes to the engine: the chain the
+/// call makes ends in `patina.data.call_script`, given the run's entity and the
+/// player, which calls the function a dependent's data named (`<mod>::…`) through
+/// `calls.call-script`, and is `false` for any other [Q1; the owner's decision,
+/// 2026-12-05].
+#[test]
+fn a_name_none_of_the_mods_functions_is_goes_to_the_engine() {
+    let Some(o) = build_types(
+        &calling(
+            "fn met(player: Player) -> bool => condition(player)",
+            READER,
+        ),
+        &with(
+            "(id: \"home\", title: \"A Place to Sleep\", at: (x: 2, y: 0),
+         tasks: [(id: \"bed\", kind: Check(Script(\"world.Homes.has_bed\")))]),",
+        ),
+    ) else {
+        return;
+    };
+    o.clean();
+    for f in ["Check.met", "Board.holds"] {
+        let pir = o.pir(f);
+        assert!(
+            pir.contains("call patina.data.call_script("),
+            "{f}: the engine's call\n{pir}"
+        );
     }
 }
 
