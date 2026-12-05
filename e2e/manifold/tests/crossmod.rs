@@ -2509,3 +2509,225 @@ pub component Shelf {
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();
 }
+/// A mod with a `pub block Rail` (its definition under `assets/`) and no code on it:
+/// the type a glue offers a trait for.
+const RAILS: &str = "patina-e2e-rails";
+/// The trait's mod: `pub trait Shiny`, and a finder that searches by it.
+const FINDER: &str = "patina-e2e-finder";
+
+fn rails(dir: &std::path::Path) {
+    write(
+        dir,
+        "mod.toml",
+        &format!(
+            "[package]
+id = \"{RAILS}\"
+name = \"{RAILS}\"
+display_name = \"{RAILS}\"
+version = \"0.1.0\"
+sdk = \"0.2\"
+side = \"both\"
+kind = \"game-module\"
+wasm = \"{}.component.wasm\"
+data_format = 1
+
+[assets]
+dir = \"assets\"
+
+[runtime]
+memory = \"scratch\"
+",
+            RAILS.replace('-', "_")
+        ),
+    );
+    write(
+        dir,
+        "assets/blocks/rail.ron",
+        &format!(
+            "Block(
+    name: \"{RAILS}:rail\",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All(\"{RAILS}:block/rail\"),
+    properties: [(name: \"worn\", kind: Bool, default: false)],
+)
+"
+        ),
+    );
+    write(
+        dir,
+        "data/declarations/blocks.ron",
+        "[\n    \"blocks/rail.ron\",\n]\n",
+    );
+    write(dir, "scripts/main.pta", "pub block Rail {\n}\n");
+}
+
+/// A glue mod `id` offering `Shiny` for the rails' block type, its `shine` the
+/// block's centre's height doubled, plus `plus`.
+fn rail_glue(dir: &std::path::Path, id: &str, plus: i64) {
+    a_mod(
+        dir,
+        id,
+        &format!("{RAILS} = \"^0.1\"\n{FINDER} = \"^0.1\"\n"),
+        &format!(
+            "extend patina_e2e_rails.Rail: Shiny {{
+    fn shine() -> int {{
+        if let rail = self.Rail {{
+            return round(rail.position.y / 1m * 2) + {plus}
+        }}
+        return -1
+    }}
+}}
+"
+        ),
+    );
+}
+
+/// The finder used once, with a rail two cells from it, and each glue in `glues`
+/// loaded after the rails and the finder: what the finder found and summed, and the
+/// problems told.
+fn rails_shone(tmp: &std::path::Path, glues: &[&std::path::Path]) -> (Vec<i64>, i64, Vec<String>) {
+    let rails_dir = tmp.join(RAILS);
+    rails(&rails_dir);
+    let finder = tmp.join(FINDER);
+    a_mod(
+        &finder,
+        FINDER,
+        "",
+        "pub trait Shiny {
+    fn shine() -> int
+}
+
+component Finder {
+    sync var found = 0
+    sync var total = 0
+
+    on use(user: Entity) {
+        for s in world.all(Shiny, within: 8m, of: entity.position) {
+            found += 1
+            total += s.shine()
+        }
+    }
+}
+",
+    );
+    Session::open(&rails_dir, &[])
+        .build()
+        .expect("the rails build");
+    Session::open(&finder, &[])
+        .build()
+        .expect("the finder builds");
+    for g in glues {
+        Session::open(g, &[rails_dir.clone(), finder.clone()])
+            .build()
+            .expect("the glue builds against both");
+    }
+    let players = tmp.join(PACK);
+    player_pack(&players, PACK, &[], true);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{FINDER}:finder\": (),
+        \"{FINDER}:finder--public\": (),
+    }})
+"
+        ),
+    );
+    let mut test = ModTest::at(&finder).with_dev_mod(&rails_dir);
+    for g in glues {
+        test = test.with_dev_mod(g);
+    }
+    let booted = test.with_dev_mod(&players).boot().expect("the mods boot");
+    let mut server = booted
+        .serve_with(
+            ServeOptions::default()
+                .development()
+                .fill_block(format!("{PACK}:floor")),
+        )
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let near = [
+        at.x.floor() as i32 + 2,
+        at.y.floor() as i32,
+        at.z.floor() as i32,
+    ];
+    let rail = format!("{RAILS}:rail");
+    server.set_block(near, &rail).unwrap();
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    assert_eq!(
+        server.block_at(near).unwrap().as_deref(),
+        Some(rail.as_str())
+    );
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    let got = ints(&support::part(
+        &mut server,
+        rig,
+        &format!("{FINDER}:finder--public"),
+    ));
+    let problems = support::notices(&mut server);
+    server.shutdown().unwrap();
+    (got, i64::from(near[1]) * 2 + 1, problems)
+}
+
+/// A glue mod offers a trait for another mod's block type (X3; the owner's decision,
+/// 2026-12-05): a search by the trait finds the rail, which offers nothing itself,
+/// and the call runs the glue's function on it, `self` the rail where it is.
+#[test]
+fn a_glue_mod_offers_a_trait_for_another_mods_block_type() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let glue = tmp.path().join(GLUE);
+    rail_glue(&glue, GLUE, 1000);
+    let (got, centre, problems) = rails_shone(tmp.path(), &[&glue]);
+    assert_eq!(
+        got,
+        [1, centre + 1000],
+        "the rail found by the trait and shone by the glue: {problems:#?}"
+    );
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+}
+
+/// Two glue mods offering one trait for one block type (X3: "each type offers a
+/// trait once per server; clashes are refused at load", the engine's E5): the mod
+/// later in load order is refused, named with the other, and the first offer keeps
+/// working.
+#[test]
+fn a_second_glue_mods_clashing_offer_for_a_block_type_is_refused_at_load() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let glue = tmp.path().join(GLUE);
+    rail_glue(&glue, GLUE, 1000);
+    const GLUE_TOO: &str = "patina-e2e-glue-too";
+    let glue_too = tmp.path().join(GLUE_TOO);
+    rail_glue(&glue_too, GLUE_TOO, 2000);
+    let (got, centre, problems) = rails_shone(tmp.path(), &[&glue, &glue_too]);
+    assert_eq!(got[0], 1, "the rail found once: {problems:#?}");
+    assert!(
+        got[1] == centre + 1000 || got[1] == centre + 2000,
+        "one glue's offer ran on the rail, not both: {got:?} {problems:#?}"
+    );
+    assert!(
+        problems.iter().any(|p| p.contains("offered by both")
+            && p.contains(&format!("`{GLUE}`"))
+            && p.contains(&format!("`{GLUE_TOO}`"))),
+        "the clash refused at load, both mods named: {problems:#?}"
+    );
+}
