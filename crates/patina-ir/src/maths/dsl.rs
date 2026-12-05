@@ -80,7 +80,7 @@ impl Neg for V {
 }
 
 /// `e` as an operand: a local or a constant as it is, anything else worked out.
-fn op(b: &mut FnBuilder, e: F) -> Operand {
+pub(super) fn op(b: &mut FnBuilder, e: F) -> Operand {
     match e {
         F::Local(x) => l(x),
         F::Const(c) => Operand::F64(c.to_bits()),
