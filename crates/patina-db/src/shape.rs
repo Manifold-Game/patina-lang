@@ -455,6 +455,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         text_per_reader,
         imports: _,
         dep_components: _,
+        data_scripts: _,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
@@ -499,6 +500,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         text_per_reader: _,
         imports,
         dep_components,
+        data_scripts,
     } = prelude;
     // Whose the mod is, what it depends on, and whose each type is: a body's check
     // names them and resolves by them. And the screens it knows: where a close is
@@ -517,7 +519,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         component_keys,
         screens,
         key_namespaces,
-        (imports, dep_components),
+        (imports, dep_components, data_scripts),
     ));
     // A mod's files add only enums, structs, traits and enums with values; the rest
     // is the host's, hashed once. Their lengths say so if that ever changes.

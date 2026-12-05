@@ -199,6 +199,11 @@ impl Assets {
         self.brains.values()
     }
 
+    /// The mod's own brain `key`, as its file writes it.
+    pub fn brain(&self, key: &str) -> Option<&crate::brains::BrainDef> {
+        self.brains.get(key)
+    }
+
     /// The mod's own state trees, in key order.
     pub fn trees(&self) -> impl Iterator<Item = &crate::brains::TreeDef> {
         self.trees.values()

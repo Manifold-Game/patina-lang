@@ -46,6 +46,8 @@ pub fn kind_of_folder(folder: &str) -> Option<&'static str> {
 const BOOKKEEPING: &[&str] = &[
     "player_archetype",
     "archetype_component",
+    patina_sema::brains::ARCHETYPE_BRAIN,
+    patina_sema::brains::ARCHETYPE_BRAIN_PATCH,
     "player_component",
     "action_local",
     "action_button",
@@ -85,6 +87,16 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
         if let Some(owner) = owner {
             for c in component_keys(&toks) {
                 assets.add("archetype_component", format!("{owner}#{c}"));
+            }
+            // The brain it runs: a brain's names are checked against what each
+            // archetype that runs it carries [H2]. A patch's wins.
+            if let Some(brain) = brain_of(&toks) {
+                let kind = if path.ends_with(".update.ron") {
+                    patina_sema::brains::ARCHETYPE_BRAIN_PATCH
+                } else {
+                    patina_sema::brains::ARCHETYPE_BRAIN
+                };
+                assets.add(kind, format!("{owner}#{brain}"));
             }
         }
         if path.ends_with(".update.ron") {
@@ -258,6 +270,23 @@ fn entry_ids(toks: &[ron::Token]) -> Vec<String> {
         .filter(|t| ron::in_entry(t))
         .filter_map(|t| t.text().map(str::to_string))
         .collect()
+}
+
+/// The brain an archetype runs: its `"manifold-ai:brain": (def: "<brain>")` entry.
+fn brain_of(toks: &[ron::Token]) -> Option<String> {
+    let at = toks
+        .iter()
+        .position(|t| t.text() == Some("manifold-ai:brain"))?;
+    if !toks.get(at + 1)?.punct(':') || !toks.get(at + 2)?.punct('(') {
+        return None;
+    }
+    let depth = toks[at + 2].depth + 1;
+    toks[at + 3..]
+        .windows(3)
+        .take_while(|w| w[0].depth >= depth)
+        .find(|w| w[0].depth == depth && w[0].ident("def") && w[1].punct(':'))
+        .and_then(|w| w[2].text())
+        .map(str::to_string)
 }
 
 /// The keys of the component entries in an archetype: each string `"mod:name"`

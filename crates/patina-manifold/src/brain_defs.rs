@@ -119,6 +119,7 @@ fn range(t: &Token) -> TextRange {
 }
 
 /// One open bracket, as the walk sees it.
+#[derive(Clone)]
 struct Frame {
     /// The name written before it: `MoveTo`, `Some`, `Event`; none for a tuple, a
     /// list or a map.
@@ -129,8 +130,60 @@ struct Frame {
     field: Option<String>,
 }
 
-/// Every `Script("…")` in `toks[span]`, with its shape and its name's token.
-fn scripts(toks: &[Token], span: std::ops::Range<usize>, slots: &Slots) -> Vec<(usize, SlotShape)> {
+/// Where a `Script` stands in its brain: the brain's field, its kind's field and
+/// its activity's field, as [`Slot`] keeps them.
+#[derive(Default)]
+struct At {
+    field: String,
+    kind_field: Option<String>,
+    activity_field: Option<String>,
+}
+
+/// Where the brackets open around a `Script` put it, `stack[0]` being the brain's
+/// own record: the field of the brain it is in; when that is `kind`, the field of
+/// the kind's record (through `Some(…)`); and when that is `activities`, the field
+/// of its activity's record.
+fn at_of(stack: &[Frame]) -> At {
+    let Some(top) = stack.first() else {
+        return At::default();
+    };
+    let field = top.field.clone().unwrap_or_default();
+    if field != "kind" {
+        return At {
+            field,
+            ..At::default()
+        };
+    }
+    let Some(k) = stack
+        .iter()
+        .skip(1)
+        .position(|f| f.ctor.as_deref() != Some("Some"))
+        .map(|i| i + 1)
+    else {
+        return At {
+            field,
+            ..At::default()
+        };
+    };
+    let kind_field = stack[k].field.clone();
+    // `activities: [ (id: …, considerations: […]) ]`: the list, then the record.
+    let activity_field = (kind_field.as_deref() == Some("activities"))
+        .then(|| stack.get(k + 2).and_then(|f| f.field.clone()))
+        .flatten();
+    At {
+        field,
+        kind_field,
+        activity_field,
+    }
+}
+
+/// Every `Script("…")` in `toks[span]`, with its shape, its name's token and where
+/// it stands.
+fn scripts(
+    toks: &[Token],
+    span: std::ops::Range<usize>,
+    slots: &Slots,
+) -> Vec<(usize, SlotShape, At)> {
     let mut out = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
     let mut i = span.start;
@@ -171,7 +224,7 @@ fn scripts(toks: &[Token], span: std::ops::Range<usize>, slots: &Slots) -> Vec<(
                     && toks.get(i + 2).is_some_and(|n| n.text().is_some()) =>
             {
                 if let Some(shape) = shape_here(&stack, slots) {
-                    out.push((i + 2, shape));
+                    out.push((i + 2, shape, at_of(&stack)));
                 }
             }
             _ => {}
@@ -315,7 +368,7 @@ pub fn read(file: &str, text: &str, places: &Slots) -> BrainData {
             "StateTree" => {
                 let slots = scripts(&toks, open..end, places)
                     .into_iter()
-                    .map(|(i, shape)| slot(&toks, i, shape, None))
+                    .map(|(i, shape, _)| slot(&toks, i, shape, None, At::default()))
                     .collect();
                 data.trees.push(TreeDef {
                     key,
@@ -373,7 +426,13 @@ pub fn read(file: &str, text: &str, places: &Slots) -> BrainData {
     data
 }
 
-fn slot(toks: &[Token], name_at: usize, shape: SlotShape, activity: Option<String>) -> Slot {
+fn slot(
+    toks: &[Token],
+    name_at: usize,
+    shape: SlotShape,
+    activity: Option<String>,
+    at: At,
+) -> Slot {
     let t = &toks[name_at];
     Slot {
         name: t.text().unwrap_or_default().to_string(),
@@ -381,6 +440,36 @@ fn slot(toks: &[Token], name_at: usize, shape: SlotShape, activity: Option<Strin
         range: range(t),
         activity,
         line: 0,
+        field: at.field,
+        kind_field: at.kind_field,
+        activity_field: at.activity_field,
+    }
+}
+
+/// The names of the fields written directly in the bracket opened at `open`.
+fn fields_in(toks: &[Token], open: usize, end: usize) -> Vec<String> {
+    let depth = toks[open].depth + 1;
+    (open + 1..end.saturating_sub(1))
+        .filter(|&i| {
+            toks[i].depth == depth
+                && toks.get(i + 1).is_some_and(|n| n.punct(':'))
+                && !toks.get(i + 2).is_some_and(|n| n.punct(':'))
+        })
+        .filter_map(|i| match &toks[i].tok {
+            Tok::Ident(n) => Some(n.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The value at `at`, through a `Some(…)` around it.
+fn unwrap_some(toks: &[Token], at: usize) -> usize {
+    if toks.get(at).is_some_and(|t| t.ident("Some"))
+        && toks.get(at + 1).is_some_and(|t| t.punct('('))
+    {
+        at + 2
+    } else {
+        at
     }
 }
 
@@ -410,6 +499,7 @@ fn brain(
     }
     // The activities, wherever the brain's kind holds them.
     let mut activities = Vec::new();
+    let mut removed_activities = Vec::new();
     let mut spans: Vec<(usize, usize, String)> = Vec::new();
     let mut search = open;
     while let Some(at) = field_anywhere(toks, search, end, "activities") {
@@ -450,20 +540,57 @@ fn brain(
                 },
             };
             spans.push((i, stop, id.clone()));
-            activities.push(ActivityDef { id, tree, targets });
+            activities.push(ActivityDef {
+                id,
+                tree,
+                targets,
+                fields: fields_in(toks, i, stop),
+            });
+        }
+        // An activity of its parent's it removes: `"-game:roost"`.
+        for (i, _) in list_items(toks, at) {
+            if let Some(gone) = toks[i].text().and_then(|t| t.strip_prefix('-')) {
+                removed_activities.push(gone.to_string());
+            }
         }
         search = close_of(toks, at);
     }
     let slots = scripts(toks, open..end, places)
         .into_iter()
-        .map(|(i, shape)| {
+        .map(|(i, shape, at)| {
             let activity = spans
                 .iter()
                 .find(|(a, b, _)| *a <= i && i < *b)
                 .map(|(_, _, id)| id.clone());
-            slot(toks, i, shape, activity)
+            slot(toks, i, shape, activity, at)
         })
         .collect();
+    // The brain it extends, and whether it is run only through one that extends it
+    // (the engine's inheritance step, `manifold-ai`'s data).
+    let parent = field_at(toks, open, end, "parent")
+        .map(|i| unwrap_some(toks, i))
+        .and_then(|i| {
+            let t = toks.get(i)?;
+            Some((t.text()?.to_string(), range(t)))
+        });
+    let is_abstract = field_at(toks, open, end, "abstract")
+        .and_then(|i| toks.get(i))
+        .is_some_and(|t| t.ident("true"));
+    // Its kind's variant and the fields that kind writes: `kind: Some(Full(…))`.
+    let (kind, kind_fields) = match field_at(toks, open, end, "kind").map(|i| unwrap_some(toks, i))
+    {
+        Some(k)
+            if matches!(&toks[k].tok, Tok::Ident(n) if n != "None")
+                && toks.get(k + 1).is_some_and(|t| t.punct('(')) =>
+        {
+            let Tok::Ident(name) = &toks[k].tok else {
+                unreachable!("matched above")
+            };
+            let stop = close_of(toks, k + 1);
+            (Some(name.clone()), fields_in(toks, k + 1, stop))
+        }
+        _ => (None, Vec::new()),
+    };
     BrainDef {
         key,
         file: file.to_string(),
@@ -472,6 +599,12 @@ fn brain(
         drop_memories,
         activities,
         slots,
+        parent,
+        is_abstract,
+        fields: fields_in(toks, open, end),
+        kind,
+        kind_fields,
+        removed_activities,
     }
 }
 
