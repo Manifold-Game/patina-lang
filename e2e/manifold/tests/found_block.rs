@@ -3,9 +3,9 @@
 //! (`.position`, its cell's centre) [X3, X5].
 //!
 //! Two mods, built from rung 11's (`beltworks.rs`): `tests/mods/patina-beltworks`
-//! as it is, and `tests/mods/patina-nova`, which depends on Beltworks here, its
-//! census asking each `Freezable` thing near the caster whether it is a block,
-//! whether that block is a conveyor, and where the conveyor is.
+//! with its conveyor `pub block`, and `tests/mods/patina-nova`, which depends on
+//! Beltworks here, its census asking each `Freezable` thing near the caster whether
+//! it is a block, whether that block is a conveyor, and where the conveyor is.
 //!
 //! - `a_found_conveyor_is_asked_its_type_and_where_it_is`: a conveyor two blocks
 //!   from the caster is found, is a block and a conveyor, and its centre is its
@@ -60,10 +60,17 @@ component Census {
 }
 ";
 
-/// Beltworks as it is, and the nova depending on it with the census above.
+/// Beltworks with its conveyor `pub`, and the nova depending on it with the census
+/// above.
 fn sources(tmp: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let belt = tmp.join(BELT_MOD);
     copy_sources(BELT_MOD, &belt);
+    // Its conveyor `pub`: a dependent names only a dependency's `pub block` [X5].
+    let conveyor = belt.join("scripts/conveyor.pta");
+    let text = std::fs::read_to_string(&conveyor).unwrap();
+    let public = text.replacen("\nblock Conveyor", "\npub block Conveyor", 1);
+    assert_ne!(text, public, "beltworks' conveyor is a block");
+    std::fs::write(&conveyor, public).unwrap();
     let nova = tmp.join(NOVA_MOD);
     copy_sources(NOVA_MOD, &nova);
     std::fs::remove_file(nova.join("scripts/puddle.pta")).unwrap();
