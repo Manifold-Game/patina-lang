@@ -1442,10 +1442,14 @@ fn a_broken_chest_gives_its_first_slot_and_spills_the_rest() {
         3,
         "the first slot's stack, in the bag: {broke:#?}"
     );
-    let landed: Vec<&String> = broke.iter().filter(|e| e.contains("Ground")).collect();
-    assert_eq!(landed.len(), 1, "one stack on the ground: {broke:#?}");
+    // The chest's own drop is its break's loot; what it held is moved, not made.
+    let landed: Vec<&String> = broke
+        .iter()
+        .filter(|e| e.starts_with("Transfer") && e.contains("Ground"))
+        .collect();
+    assert_eq!(landed.len(), 1, "one stack spilled: {broke:#?}");
     assert!(
-        landed[0].contains(DEW) && landed[0].contains("count: 2"),
+        landed[0].contains(DEW) && landed[0].contains("count: 2") && landed[0].contains("spill"),
         "the two dew: {}",
         landed[0]
     );
