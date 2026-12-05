@@ -3743,7 +3743,8 @@ except where marked]:
   them, and the editor places them by the entity's position and facing, which the
   request doesn't carry [decided under the owner's delegation, 2026-12-05, following
   A2's entity frame; the alternative: the kernel given the entity's place and facing
-  and answering in the world]. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_point_and_a_box_are_drawn_at_their_settings_in_the_entitys_frame; not-built an editor placing a kernel's point or box by the entity's position and facing -->
+  and answering in the world]. (Not built yet: an editor placing a point or a box by the
+  entity's position and facing.) <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_point_and_a_box_are_drawn_at_their_settings_in_the_entitys_frame; not-built an editor placing a kernel's point or box by the entity's position and facing -->
 - **The kernel's wire is 1.2**: a handle's case `2` (a point: its place) and `3` (a box:
   its centre, then its size), three `f64`s each; a place setting's kind is `3` in
   `describe`, and a dragged place is three `f64`s in the request. A gizmo that ties no
