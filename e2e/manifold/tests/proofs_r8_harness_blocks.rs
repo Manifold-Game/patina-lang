@@ -110,48 +110,48 @@ fn a_block_timer_stands_still_while_its_chunk_is_unloaded() {
 
 /// An edit that would wake water is refused at its call as busy while the world's
 /// water intake is full this tick (`fill_water_intake`: work far from every player,
-/// up to `WATER_EDIT_PENDING_LIMIT`); with room, the same edit goes through.
+/// up to `WATER_EDIT_PENDING_LIMIT`); with room, the same edit goes through. Each
+/// spring puts water above it every 10 ticks.
 #[test]
 fn an_edit_that_would_wake_water_is_busy_while_the_intake_is_full() {
     let mut r = rig();
     let (a, b) = (r.cell_at(3, 0), r.cell_at(6, 0));
     r.put(a, "spring");
-    r.put(b, "spring");
-    r.use_block(a);
-    r.ticks(2);
-    assert_eq!(r.world_log()[LOG_BUSY..=LOG_OTHER], [0, 1], "with room it goes");
+    r.ticks(12);
+    let log = r.world_log();
+    assert_eq!(log[LOG_BUSY], 0, "with room nothing is busy: {log:?}");
+    assert!(log[LOG_OTHER] >= 1, "with room it goes: {log:?}");
     assert_eq!(r.block(above(a)), Some(key("water")), "water above the first");
     let headroom = r.server.fill_water_intake(DEFAULT).unwrap();
     assert_eq!(headroom, 0, "the intake is full");
-    r.use_block(b);
-    r.ticks(2);
-    assert_eq!(
-        r.world_log()[LOG_BUSY..=LOG_OTHER],
-        [1, 1],
-        "the second spring's edit was busy"
-    );
+    r.put(b, "spring");
+    r.ticks(12);
+    let log = r.world_log();
+    eprintln!("log {log:?}");
+    assert!(log[LOG_BUSY] >= 1, "the second spring's edit was busy: {log:?}");
     assert_ne!(r.block(above(b)), Some(key("water")), "no water above it");
     r.no_problems();
     r.server.shutdown().unwrap();
 }
 
 /// An edit of a cell another run holds (a run that has not finished: `hold_cells`)
-/// is refused at its call as busy; once that run lets go, the same edit goes through.
+/// is refused at its call as busy; once that run lets go, the same edit goes
+/// through. The prod puts stone above it every 10 ticks.
 #[test]
 fn an_edit_of_a_cell_a_run_holds_is_busy_until_it_lets_go() {
     let mut r = rig();
     let prod = r.cell_at(3, 0);
-    r.put(prod, "prod");
     let held = r.server.hold_cells(DEFAULT, &[above(prod)]).unwrap();
-    r.use_block(prod);
-    r.ticks(2);
-    assert_eq!(r.world_log()[LOG_BUSY..=LOG_OTHER], [1, 0], "busy while held");
+    r.put(prod, "prod");
+    r.ticks(12);
+    let log = r.world_log();
+    assert!(log[LOG_BUSY] >= 1, "busy while held: {log:?}");
+    assert_eq!(log[LOG_OTHER], 0, "and nothing else: {log:?}");
     assert_ne!(r.block(above(prod)), Some(key("stone")));
     r.server.release_cells(held).unwrap();
-    r.ticks(1);
-    r.use_block(prod);
-    r.ticks(2);
-    assert_eq!(r.world_log()[LOG_BUSY..=LOG_OTHER], [1, 1], "it goes once let go");
+    r.ticks(12);
+    let log = r.world_log();
+    assert!(log[LOG_OTHER] >= 1, "it goes once let go: {log:?}");
     assert_eq!(r.block(above(prod)), Some(key("stone")));
     r.no_problems();
     r.server.shutdown().unwrap();

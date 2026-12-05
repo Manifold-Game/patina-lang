@@ -37,9 +37,10 @@ block Slow {
     }
 }
 
-// Water above it at a use: busy while the world's water intake is full.
+// Water above it, every 10 ticks: busy while the world's water intake is full. (A
+// timer, not a use: a run a player caused would act as the player.)
 block Spring {
-    on use(player: Player) {
+    on every 10t, chance: 1.0 {
         match world.set_block(block.position.above, to: @patina-r8-harness:water) {
             .busy => { world.Log.busy_seen() }
             else => { world.Log.other_seen() }
@@ -47,9 +48,9 @@ block Spring {
     }
 }
 
-// Stone above it at a use: busy while another run holds that cell.
+// Stone above it, every 10 ticks: busy while another run holds that cell.
 block Prod {
-    on use(player: Player) {
+    on every 10t, chance: 1.0 {
         match world.set_block(block.position.above, to: @patina-r8-harness:stone) {
             .busy => { world.Log.busy_seen() }
             else => { world.Log.other_seen() }
@@ -103,7 +104,7 @@ block Jar {
     }
 
     on broken(by: Player?) {
-        world.Log.read_jar(stash.coins.value == 7, stash.coins.value == 10)
+        world.Log.read_jar(is_later: stash.coins == 7, is_first: stash.coins == 10)
     }
 }
 
