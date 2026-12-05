@@ -426,14 +426,18 @@ const GATES: &[(&str, i64)] = &[
     // r5/blocks, 2026-12-05: a timer opening with a check of the world alone has
     // the check made a function of its own, asked once for each world in a record
     // before the cells run (Blocks' engine note, docs/decisions.md): 347 bytes more than
-    // the check read in each cell's code alone (435, gate 478 before).
-    ("world.clock.is_night, first", 860),        // measured 782
-    ("world.clock.is_night, further", 19),       // measured 18
-    ("random(in:), first", 572),                 // measured 520
-    ("random(in:), further", 75),                // measured 69
-    ("random_offset", 602),                      // measured 548
+    // the check read in each cell's code alone (435, gate 478 before). r6/block-pause,
+    // 2026-12-05: the engine holds the timer in a world where the check returns
+    // (`block-ticks.pause-in`), and the check is asked again when the held timer
+    // would have run (`BlockTimerHeld`; `resume-in`): 1,321 bytes more (782, gate
+    // 860 before).
+    ("world.clock.is_night, first", 2314), // measured 2103
+    ("world.clock.is_night, further", 19), // measured 18
+    ("random(in:), first", 572),           // measured 520
+    ("random(in:), further", 75),          // measured 69
+    ("random_offset", 602),                // measured 548
     ("ItemStack.mint and player.receive", 1837), // measured 1670
-    ("a block offering a trait", 4082),          // measured 3711
+    ("a block offering a trait", 4082),    // measured 3711
     // N06 (batch A, 2026-11-19): a block's task claims the payload shapes it reads,
     // `block-task-spawn`, `due-block-tasks`, `due-tasks`, `task-pause` and
     // `task-spawn` (255 bytes, 8,769 before them; gate 8,906 before).

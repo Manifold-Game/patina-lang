@@ -221,6 +221,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Amount.mint_stack` | `ItemStack.mint(kind, count:, reason:)`. |
 | `Amount.roll_loot` | `Loot.roll(@table)`, a loop's list or a local's (`let drops = …`), each stack read with `held_kind` and `held_value` [B7; blocks-1b]. |
 | `Amount.place` | `inventory.give(stack)`, `container.put`, `put_or_drop`, `world.drop`. |
+| `Block.pause_timer_in`, `resume_timer_in` | A block's `on every` whose code opens with a check of the world: held in a world where the check returns, and let go there once the check, asked again, goes on (feature `block_timer_guards`; owner, 2026-12-05) [B4]. |
 | `Block.default_value` | `world.set_block(at, to: @…)` [B6]. |
 | `Block.prop`, `prop_slot`, `with_prop` | Reading and writing a block's properties: `block.lit`, `block.lit = true` [B1]. |
 | `Block.raise` | `emit` inside a block's code [B3]. |
@@ -291,6 +292,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | Event | What reaches it |
 |---|---|
 | `Block.event`, `timer_runs`, `catch_ups`, `script_event` | A block's `on use`, `placed`, `broken`, `neighbour_changed`, `on every`, `on catch_up` and its own events, in their whole-id shapes [B3, B4, B5]. |
+| `Block.timer_held` | A held block timer would have run in a world: its check is asked again there (feature `block_timer_guards`) [B4]. |
 | `Entity.motion_ended` | `predicted on entity.motion.ended(why:)`, a predicted handler's trigger [P4]. |
 | `Entity.equipped`, `unequipped` | An item's `on equipped`, `on unequipped` and `on load`: the bits of its item scope, whose records are `EntityEvent::ItemActive` [O6; items-1]. |
 | `Entity.request`, `Screen.request` | A component's `request` handler, from client code or a screen [A7]. |

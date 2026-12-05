@@ -148,6 +148,13 @@ fn bloom_host() -> Scripted {
         Ok(vec![])
     });
     h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    // Block-timer guards: a timer held in one world, or let go there.
+    h.on("manifold:world/block-ticks#pause-in", |_, _| {
+        Ok(vec![Val::I32(1)])
+    });
+    h.on("manifold:world/block-ticks#resume-in", |_, _| {
+        Ok(vec![Val::I32(1)])
+    });
     h.on("manifold:core/host-events#handled-parts", |_, _| Ok(vec![]));
     h.on("manifold:storage/kind-settings#of", |cx, args| {
         let rp = args[4].i32() as u32;

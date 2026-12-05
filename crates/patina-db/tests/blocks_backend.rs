@@ -1106,6 +1106,13 @@ fn bloom_host(stage: u32) -> Scripted {
         Ok(vec![])
     });
     h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    // Block-timer guards: a timer held in one world, or let go there.
+    h.on("manifold:world/block-ticks#pause-in", |_, _| {
+        Ok(vec![Val::I32(1)])
+    });
+    h.on("manifold:world/block-ticks#resume-in", |_, _| {
+        Ok(vec![Val::I32(1)])
+    });
     // A timer's or catch-up's cells marked as they commit (D06).
     h.on("manifold:core/host-events#handled-parts", |_, _| Ok(vec![]));
     // The bloom's kind settings: `[("grow_time", "480.0")]`, as RON text.
@@ -2247,6 +2254,158 @@ fn a_world_check_is_asked_once_for_each_world_in_a_record() {
     let night = bloom_in_two_worlds(true);
     assert_eq!(set(&night).len(), 3);
     assert_eq!(asked(&night, "sun-of").len(), 2 + 3);
+}
+
+/// Block-timer guards (owner, 2026-12-05): where the check returns, the block
+/// system holds the timer in that world (`block-ticks.pause-in`), once for each
+/// world the record asked it in; where it goes on, nothing is held.
+#[test]
+fn a_world_check_holds_the_timer_in_a_world_where_it_returns() {
+    let day = bloom_in_two_worlds(false);
+    let held: Vec<(String, i64, i64)> = asked(&day, "pause-in")
+        .iter()
+        .map(|a| (text_at(&day, a[0], a[1]), a[2].i64(), a[3].i64()))
+        .collect();
+    let name = "Bloom.every ~grow_time".to_string();
+    assert_eq!(
+        held,
+        [(name.clone(), 0x1111, 0x2222), (name, 1, 7)],
+        "held in each world where it returned, by the timer's name"
+    );
+    let night = bloom_in_two_worlds(true);
+    assert!(
+        asked(&night, "pause-in").is_empty(),
+        "nothing held at night"
+    );
+    assert!(asked(&night, "resume-in").is_empty());
+}
+
+/// The text a run handed the host at `(ptr, len)`.
+fn text_at(run: &Machine<'_, Scripted>, ptr: Val, len: Val) -> String {
+    String::from_utf8_lossy(
+        run.mem
+            .read(ptr.i32() as u32, len.i32() as u32)
+            .unwrap_or(&[]),
+    )
+    .into_owned()
+}
+
+/// Every host kind the mod's handlers declare, together.
+fn host_kinds(linked: &patina_manifold::Linked) -> u128 {
+    let backend = engine::backend().expect("an engine");
+    let shape = &backend
+        .bundle
+        .schemas
+        .payloads
+        .get("mod-declarations")
+        .expect("the payload")
+        .shape;
+    let decls = patina_host::value::decode(&backend.bundle.schemas, shape, &linked.declarations)
+        .expect("the declarations decode");
+    let field = |v: &patina_host::Value, name: &str| -> patina_host::Value {
+        let v = match v {
+            patina_host::Value::Option(Some(inner)) => inner.as_ref(),
+            v => v,
+        };
+        v.field(name)
+            .unwrap_or_else(|| panic!("no `{name}`"))
+            .clone()
+    };
+    let patina_host::Value::List(handlers) = field(&field(&decls, "script"), "handlers") else {
+        panic!("a list of handlers")
+    };
+    handlers
+        .iter()
+        .map(|h| match field(h, "kinds") {
+            patina_host::Value::Uint(k) => u128::from(k),
+            other => panic!("kinds: {other:?}"),
+        })
+        .fold(0, |a, k| a | k)
+}
+
+/// The bloom's held timer would have run in world (1, 7) (`BlockTimerHeld`, 34),
+/// heard where `sun-of` says night (`night`) or day.
+fn bloom_held_in(night: bool) -> Machine<'static, Scripted> {
+    let linked: &'static patina_manifold::Linked = Box::leak(Box::new(bloom_handlers()));
+    let event = [
+        varint(34),
+        text_bytes(TIMER_KEY),
+        1u64.to_be_bytes().to_vec(),
+        7u64.to_be_bytes().to_vec(),
+    ]
+    .concat();
+    let mut h = bloom_host(2);
+    h.on("manifold:world/world-time#sun-of", move |cx, args| {
+        let rp = args[2].i32() as u32;
+        cx.u8(rp, 1);
+        cx.u8(rp + 8, u8::from(night));
+        Ok(vec![])
+    });
+    let records = [varint(1), varint(1), event].concat();
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&records);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, records.len() as u32);
+        Ok(vec![])
+    });
+    let mut run = Machine::new(&linked.pir, h);
+    run.call(patina_manifold::blocks::SYSTEM_BLOCKS_FN, &[Val::I32(1)])
+        .unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    run
+}
+
+/// A held timer's mod is asked its check again in the world the engine names,
+/// reading no block there: once it goes on, the timer runs there again
+/// (`block-ticks.resume-in`); while it still returns, it stays held. No cell's
+/// code runs either way.
+#[test]
+fn a_held_timer_runs_again_once_its_check_goes_on() {
+    let night = bloom_held_in(true);
+    let worlds: Vec<(i64, i64)> = asked(&night, "sun-of")
+        .iter()
+        .map(|a| (a[0].i64(), a[1].i64()))
+        .collect();
+    assert_eq!(worlds, [(1, 7)], "asked once, in the held world");
+    let resumed: Vec<(String, i64, i64)> = asked(&night, "resume-in")
+        .iter()
+        .map(|a| (text_at(&night, a[0], a[1]), a[2].i64(), a[3].i64()))
+        .collect();
+    assert_eq!(resumed, [("Bloom.every ~grow_time".to_string(), 1, 7)]);
+    assert!(asked(&night, "block-at").is_empty(), "no block is read");
+    assert!(set(&night).is_empty(), "no cell's code runs");
+    let day = bloom_held_in(false);
+    assert_eq!(asked(&day, "sun-of").len(), 1);
+    assert!(asked(&day, "resume-in").is_empty(), "still held by day");
+    assert!(asked(&day, "pause-in").is_empty());
+}
+
+/// The block system hears the held timers' records (host bit 34) only when a
+/// timer has a check the engine can hold; a range timer keeps a due per block and
+/// is asked for each record instead, and an engine without block-timer guards
+/// holds nothing.
+#[test]
+fn only_a_checked_timer_that_is_not_a_range_is_held() {
+    let heard = |src: &str| {
+        let linked = bloom_mod(src);
+        let imports: Vec<&str> = linked.pir.imports.iter().map(|i| i.name.as_str()).collect();
+        let held = host_kinds(&linked) & (1 << 34) != 0;
+        (
+            held,
+            imports.contains(&"pause-in"),
+            imports.contains(&"resume-in"),
+        )
+    };
+    assert_eq!(heard(BLOOM_HANDLERS), (true, true, true));
+    let range = BLOOM_HANDLERS.replace("on every ~grow_time", "on every 4min..8min");
+    assert_eq!(heard(&range), (false, false, false), "a range timer");
+    let unchecked = BLOOM_HANDLERS.replace(
+        "if !world.clock.is_night { return }
+",
+        "",
+    );
+    assert_eq!(heard(&unchecked), (false, false, false), "no check");
 }
 
 /// What counts as a check that reads only the world: the code's first statement, an
