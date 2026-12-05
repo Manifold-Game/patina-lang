@@ -1345,9 +1345,12 @@ call below decided within the rules, owner to confirm, with its alternative]:
 - A struct may have functions that compute from its fields, never ones that change it: if it
   acts, it's a component. The one exception is a trait function declared `acts`
   (`fn give(to: Player, choice: int?) acts`), which may change the world. It runs inside the
-  caller's run, as the caller's mod, and is undone with it. Calling one from code that
-  computes only is a change. Every other struct function still computes only
-  [decided by the owner, 2026-11-16; amends A4 for trait functions marked `acts`]. <!-- proof: test crates/patina-db/tests/quests_sema.rs::a_struct_function_reads_anything_and_changes_nothing; test crates/patina-db/tests/quests_sema.rs::an_unmarked_struct_function_that_changes_something; test crates/patina-db/tests/quests_sema.rs::calling_one_that_acts_from_code_that_computes_only_is_a_change; error P0491; test e2e/manifold/tests/proofs_e_world.rs::an_acts_function_is_undone_with_its_callers_run; untested an acts function running as the caller's mod (across mods) -->
+  caller's run and is undone with it. Called from its own mod, it runs as that mod; called
+  from another mod, it runs under its own mod's permissions, as every call into another
+  mod's function does, and the player whose run it is follows the call (X4) [the owner's
+  Q34 and Q38, 2026-12-05]. Calling one from code that computes only is a change. Every
+  other struct function still computes only [decided by the owner, 2026-11-16; amends A4
+  for trait functions marked `acts`]. <!-- proof: test crates/patina-db/tests/quests_sema.rs::a_struct_function_reads_anything_and_changes_nothing; test crates/patina-db/tests/quests_sema.rs::an_unmarked_struct_function_that_changes_something; test crates/patina-db/tests/quests_sema.rs::calling_one_that_acts_from_code_that_computes_only_is_a_change; error P0491; test e2e/manifold/tests/proofs_e_world.rs::an_acts_function_is_undone_with_its_callers_run; untested another mod's struct's acts function running under its own mod's permissions with the player following (the entries it is called through take the player, as proved for a component's pub fn, but no test calls a struct's acts function across mods) -->
 - A struct is a shape known when you write the code. A map is a collection whose keys come
   from the game. <!-- proof: no-code a description of when to use a struct and when a map -->
 - A struct's functions read its fields by their bare names, and the whole value as `self`;
@@ -2011,7 +2014,21 @@ owner, 2026-11-20, accepting the provisional call]:
   act as them, and a player who has left since is asked for by no connection, which
   the engine refuses, never as the mod. The build asks for `build.act-as-player`, and
   `build.edit` for an edit that changes cells (lent to the player), at the first edit a
-  player's run can reach (P0445). <!-- proof: test crates/patina-db/tests/blocks_backend.rs::set_block_acts_as_whoever_caused_the_run; test e2e/manifold/tests/crops.rs::a_spread_into_a_claim_is_left_alone; test crates/patina-db/tests/run_player.rs::a_requests_edit_acts_as_its_sender; test crates/patina-db/tests/run_player.rs::a_call_a_use_starts_keeps_its_player_and_edits_as_them_found_again; test crates/patina-db/tests/run_player.rs::a_call_a_request_starts_keeps_its_sender_and_one_that_keeps_nobody_acts_as_the_mod; test e2e/manifold/tests/proofs_f_fills.rs::a_requests_own_edit_acts_as_its_player; test crates/patina-db/tests/permissions.rs::an_edit_a_players_run_reaches_asks_to_act_as_them; test crates/patina-db/tests/permissions.rs::a_call_a_players_run_starts_asks_too_and_a_timers_edit_doesnt -->
+  player's run can reach (P0445). Decided by the owner (Q33 to Q36, 2026-12-05) and built
+  (r8/run-actor): a paused task of a player who has left still acts as them, and the
+  engine refuses its edits (`actor-unknown`); it never falls back to the mod [Q33]. A
+  call into another mod's function (a `pub fn`, a trait's function, an item's, a
+  struct's `acts` function, or one on each thing of a list) runs under the callee mod's
+  permissions, and the player whose run it is follows the call: the caller carries them
+  to the engine (`calls.carry-player`) and the callee's entries take them
+  (`calls.run-player`), so its edits are checked as that player, lent by the callee and
+  bounded by its own grant [Q34, Q38]. A function another mod can call is a player's run
+  for P0445. A touch's run is the toucher's, a gift's the giver's, and a press's (plain
+  or predicted, a component's or an item's) the presser's [Q35]. Once a release of a
+  mod declares the player's frame (its shape ledger's `-patina-run-player` row, which
+  `patina publish` records), every later release keeps declaring it and reading it off
+  a paused task's stack, one that dropped its edits too, so no paused task is lost
+  [Q36]. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::set_block_acts_as_whoever_caused_the_run; test e2e/manifold/tests/crops.rs::a_spread_into_a_claim_is_left_alone; test crates/patina-db/tests/run_player.rs::a_requests_edit_acts_as_its_sender; test crates/patina-db/tests/run_player.rs::a_call_a_use_starts_keeps_its_player_and_edits_as_them_found_again; test crates/patina-db/tests/run_player.rs::a_call_a_request_starts_keeps_its_sender_and_one_that_keeps_nobody_acts_as_the_mod; test e2e/manifold/tests/proofs_f_fills.rs::a_requests_own_edit_acts_as_its_player; test crates/patina-db/tests/permissions.rs::an_edit_a_players_run_reaches_asks_to_act_as_them; test crates/patina-db/tests/permissions.rs::a_call_a_players_run_starts_asks_too_and_a_timers_edit_doesnt; test crates/patina-db/tests/run_player.rs::q34_a_function_another_mod_calls_edits_as_the_player_the_call_carries; test crates/patina-db/tests/run_player.rs::q34_a_call_into_another_mod_carries_the_run_player_before_it; test e2e/manifold/tests/proofs_r8_run_actor.rs::a_callees_edit_acts_as_the_player_whose_run_called_it; test e2e/manifold/tests/proofs_r8_run_actor.rs::a_task_the_callee_starts_keeps_the_player_and_is_refused_once_they_left; test crates/patina-db/tests/run_player.rs::q35_a_touchs_edit_acts_as_the_player_who_touched; test crates/patina-db/tests/run_player.rs::q35_a_gifts_edit_acts_as_the_player_who_gave; test crates/patina-db/tests/run_player.rs::q35_a_plain_presss_edit_acts_as_the_presser; test crates/patina-db/tests/run_player.rs::q35_a_predicted_presss_server_edit_acts_as_the_presser; test crates/patina-db/tests/run_player.rs::q36_a_release_that_drops_its_edits_keeps_declaring_the_player_frame; test crates/patina-db/tests/items_behaviour.rs::a_plain_item_presss_edit_acts_as_the_presser -->
 - **Superseded in part on 2026-11-16 (the entry's end says how).** Engine changes for B6: everything the engine knows natively (permission nodes, protections,
   residency, locks) answers script edits at the call, and script edits apply first at the
   edit step. A refusal from a custom reviewer mod can arrive a tick late, as a refused
@@ -3109,9 +3126,16 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   undoes only that call (A2), while a crash undoes the caller's whole run and counts
   against the callee's function, not the caller's. Calls nest at most 32 deep, and a
   chain may come back into a mod already in it at most twice; past either limit the call
-  is refused and the caller's run fails with a message naming the callee. Trait calls go
+  is refused and the caller's run fails with a message naming the callee. The engine
+  checks the callee's own grant as it is when the call runs, never the caller's: a
+  callee refused a node its caller holds is refused (r8/run-actor found r7/proofs-4's
+  test had stripped the node from a `mod.toml` after the build, which bakes the
+  permissions into the module, so the grant never changed). A re-entered mod runs on a
+  spare instance that knows its functions as the first does (a spare had none, so a
+  trait's function called on one could not name its entity to another mod; fixed in the
+  engine, r8/run-actor). Trait calls go
   to whichever mod offers the trait for that component (X3) [X4; agreed with the
-  mod-calls and script-host-access engine specs, 2026-11-09 and 2026-11-10]. <!-- proof: test crates/patina-db/tests/crossmod.rs::f_a_dependencys_function_that_fails_is_handled_as_a_mods_own; test e2e/manifold/tests/crossmod.rs::a_call_between_mods_fails_carries_lists_and_its_trait_event_is_heard; test e2e/manifold/tests/freeze.rs::an_offerer_that_crashes_undoes_the_cast; test crates/patina-db/tests/x4_stacks.rs::a_dependencys_function_takes_an_item_stack; test e2e/manifold/tests/freeze.rs::a_nova_freezes_what_any_mod_offers; test e2e/manifold/tests/r7_call_depth.rs::a_call_past_32_deep_is_refused_naming_the_callee; test e2e/manifold/tests/proofs_r7_b_calls.rs::a_call_runs_under_the_callees_permissions; test e2e/manifold/tests/proofs_r7_b_calls.rs::a_crash_is_counted_against_the_callees_function; test e2e/manifold/tests/proofs_r7_b_calls.rs::calls_nest_at_most_32_deep; untested the re-entry limit (built in the engine, a `scratch` mod's two spare instances, but r7/proofs-4's test through two traits failed before reaching it, its trait call into the other mod refused for an entity with no lasting id) and a callee refused a node its caller holds (r7/proofs-4's test, the callee's mod.toml stripped of entity.spawn after its build, saw the spawn go through: whether the engine lent the caller's node or kept the callee's grant from its build is not found) -->
+  mod-calls and script-host-access engine specs, 2026-11-09 and 2026-11-10]. <!-- proof: test crates/patina-db/tests/crossmod.rs::f_a_dependencys_function_that_fails_is_handled_as_a_mods_own; test e2e/manifold/tests/crossmod.rs::a_call_between_mods_fails_carries_lists_and_its_trait_event_is_heard; test e2e/manifold/tests/freeze.rs::an_offerer_that_crashes_undoes_the_cast; test crates/patina-db/tests/x4_stacks.rs::a_dependencys_function_takes_an_item_stack; test e2e/manifold/tests/freeze.rs::a_nova_freezes_what_any_mod_offers; test e2e/manifold/tests/r7_call_depth.rs::a_call_past_32_deep_is_refused_naming_the_callee; test e2e/manifold/tests/proofs_r7_b_calls.rs::a_call_runs_under_the_callees_permissions; test e2e/manifold/tests/proofs_r7_b_calls.rs::a_crash_is_counted_against_the_callees_function; test e2e/manifold/tests/proofs_r7_b_calls.rs::calls_nest_at_most_32_deep; test e2e/manifold/tests/proofs_r7_b_calls.rs::a_chain_comes_back_into_a_mod_at_most_twice; test e2e/manifold/tests/proofs_r7_b_calls.rs::a_callee_without_the_permission_is_refused_whatever_the_caller_holds -->
 - Opening worlds, changing teams and sending messages need the engine's `world.manage`,
   `team.manage` and `message.send` permissions. An experience's own game mods hold them
   by default; any other mod needs the server operator to grant them and lists them in its

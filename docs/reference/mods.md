@@ -78,7 +78,9 @@ built while it was `pub` can't call it either. Its mod's surface names it in a c
 (`// internal fn tell`) and doesn't declare it.
 
 - **Calls.** `by.Purse.add(1)` calls another mod's `pub fn` on a `pub` component. The call
-  runs as that mod, under its permissions, inside the caller's run and on its fuel. A
+  runs as that mod, under its permissions, inside the caller's run and on its fuel. When
+  a player caused the run (a use, a request, a press), the player follows the call: the
+  callee's edits are checked as them, within what the callee may do itself. A
   `fails` function's failure undoes only that call and is the caller's to handle, as a
   mod's own is (`p.Purse.withdraw(5) ?? return`); a crash undoes the caller's whole run
   and counts against the callee. Calls nest at most 32 deep, and a chain may come back into a

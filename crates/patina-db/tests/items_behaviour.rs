@@ -484,6 +484,15 @@ type Pressed = (Vec<(String, String)>, Writes, Cooldowns);
 
 /// [`press_torch`] of the torch `src`, with the cooldown calls it made.
 fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
+    press_torch_hosted(server, src, |_, _| {})
+}
+
+/// [`press_torch_with`], the host given more answers by `more` first.
+fn press_torch_hosted(
+    server: bool,
+    src: &str,
+    more: impl FnOnce(&mut Scripted, &patina_manifold::Backend),
+) -> Option<Pressed> {
     let backend = backend()?;
     let features = &backend.bundle.description.features;
     if features.get("item_predicted") != Some(&true)
@@ -494,6 +503,7 @@ fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
     let linked = linked(build(&backend, &[("torch.pta", src)]));
     let mut h = Scripted::new();
     h.server = server;
+    more(&mut h, &backend);
     h.on("manifold:core/diagnostics#enter", |_, _| Ok(vec![]));
     h.on("manifold:core/diagnostics#leave", |_, _| Ok(vec![]));
     h.on("manifold:entity/entity#ref-of", |cx, args| {
@@ -693,6 +703,68 @@ fn a_plain_item_press_runs_on_the_server_in_its_reaction() {
                 Bytes::default().float(9.0).done()
             ),
         ]
+    );
+}
+
+/// B6, the owner's Q35 (2026-12-05): an item's plain press is its presser's run, so its
+/// edit acts as them, by their connection and durable id, not as the mod.
+#[test]
+fn a_plain_item_presss_edit_acts_as_the_presser() {
+    const EDITS: &str = "item Torch: Carried {
+    sync var fuel = 10.0
+    var lit = 0
+    on press(@game:cast) {
+        world.set_block(BlockPos(x: 1, y: 2, z: 3), to: @base:stone) ?? return
+        lit += 1
+    }
+}
+";
+    type Actor = (i32, i64, i64, i64);
+    let actors: Rc<RefCell<Vec<Actor>>> = Rc::default();
+    let seen = Rc::clone(&actors);
+    let Some((_, writes, _)) = press_torch_hosted(true, EDITS, move |h, backend| {
+        players_mocks(h, backend, || {
+            vec![Connected {
+                peer: 9,
+                high: 0x0101,
+                low: 0x0202,
+                body: Some((4, 40)),
+            }]
+        });
+        h.on("manifold:entity/entity#asset-id", |cx, args| {
+            let rp = args[4].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u8(rp + 4, 1);
+            cx.u32(rp + 8, 7);
+            Ok(vec![])
+        });
+        h.on("manifold:world/block-values#default-value", |cx, args| {
+            let rp = args[1].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 4, 700);
+            Ok(vec![])
+        });
+        h.on("manifold:world/world-edit#set-block", move |cx, args| {
+            seen.borrow_mut()
+                .push((args[0].i32(), args[1].i64(), args[2].i64(), args[3].i64()));
+            cx.u8(args[args.len() - 1].i32() as u32, 0);
+            Ok(vec![])
+        });
+    }) else {
+        return;
+    };
+    assert_eq!(
+        actors.borrow().as_slice(),
+        [(0, 9, 0x0101, 0x0202)],
+        "as the player who pressed, not the mod"
+    );
+    assert!(
+        writes
+            .borrow()
+            .iter()
+            .any(|(k, b)| k == "game:torch" && *b == Bytes::default().int(1).done()),
+        "{:?}",
+        writes.borrow()
     );
 }
 

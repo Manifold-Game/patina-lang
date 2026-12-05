@@ -434,7 +434,7 @@ fn a_players_task_keeps_them_as_one_of_the_engines_32_frames() {
 
 /// A mason whose touch, gift and plain press each edit, and a `pub fn` another mod
 /// calls that edits.
-const HANDS: &str = "component Mason {
+const HANDS: &str = "pub component Mason {
     sync var count = 0
 
     on touch(other: Player) {
@@ -442,7 +442,7 @@ const HANDS: &str = "component Mason {
         count = 1
     }
 
-    on given(stack: ItemStack, by: Player) {
+    on given {
         world.set_block(BlockPos(x: 1, y: 2, z: 3), to: @base:stone) ?? return
         count = 2
     }
@@ -571,6 +571,14 @@ fn called(
             cx.u64(rp + po + id_off + hi_off, ID.0);
             cx.u64(rp + po + id_off + lo_off, ID.1);
         }
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#ref-of", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, 1);
+        cx.u64(rp + 16, args[0].i64() as u64);
+        cx.u64(rp + 24, POST.1);
         Ok(vec![])
     });
     let mut run = Run::new(&linked, h);
@@ -753,4 +761,46 @@ fn q36_a_release_that_drops_its_edits_keeps_declaring_the_player_frame() {
     assert_eq!(count(&mut run), Bytes::default().int(10).done());
     let (kept, _) = frames(&paused.borrow(), 0);
     assert_eq!(kept[0], player_frame(), "and keeps the player again");
+}
+
+const PRESSER: &str = "component Presser {
+    sync var shown = 0
+    var n = 0
+
+    predicted on press(@game:grapple) {
+        server {
+            world.set_block(BlockPos(x: 1, y: 2, z: 3), to: @base:stone) ?? return
+            n += 1
+        }
+    }
+}
+";
+
+#[test]
+fn q35_a_predicted_presss_server_edit_acts_as_the_presser() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("presser.pta", PRESSER)]));
+    let (mut h, actors) = host(&backend, Some(9));
+    h.parts
+        .insert((USER.0, part("presser")), Bytes::default().int(0).done());
+    h.parts.insert(
+        (USER.0, part("presser--public")),
+        Bytes::default().int(0).done(),
+    );
+    h.on("manifold:entity/entity#ref-of", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, 1);
+        cx.u64(rp + 16, args[0].i64() as u64);
+        cx.u64(rp + 24, USER.1);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.predicted("Presser.press@game:grapple", USER.0, Trigger::Press)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        actors.borrow().as_slice(),
+        [(0, 9, ID.0 as i64, ID.1 as i64)],
+        "as the player who pressed, not the mod"
+    );
 }
