@@ -362,6 +362,18 @@ pub fn is_fill_wait(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)))
 }
 
+/// Whether `e` is a wait, or a call that waits, whose value a `??` right after it
+/// handles: `wait arrow.landed ?? return`, `slow() ?? 0`. `??` after a wait applies
+/// to what the wait gives, in every form [decided by the owner, 2026-11-20].
+pub fn is_handled_wait(e: &Expr) -> bool {
+    matches!(
+        &e.kind,
+        ExprKind::Wait(_)
+            | ExprKind::Call { waits: Some(_), .. }
+            | ExprKind::RemoteCall { waits: Some(_), .. }
+    )
+}
+
 /// Where a wait may stand: at the top of a statement (`wait 1s`, `count_down()`,
 /// `let x = wait first {…}`, `total += slow()`, `return slow()`), in a block, or
 /// at the top of an arm of a `match` or a `wait first` that is itself at the top of
@@ -383,6 +395,16 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
             | ExprKind::OrExit { value: x, .. }
             | ExprKind::Match { scrutinee: x, .. }
                 if is_fill_wait(x) =>
+            {
+                fill_top(e)
+            }
+            // `wait x ?? d`, `wait x ?? return`, `slow() ?? d`: the wait at the top,
+            // then the `??` on what it gives, with no wait of its own.
+            ExprKind::OrElse { value: x, .. }
+            | ExprKind::OrExit { value: x, .. }
+            | ExprKind::OptOr { value: x, .. }
+            | ExprKind::OptExit { value: x, .. }
+                if is_handled_wait(x) =>
             {
                 fill_top(e)
             }
@@ -429,8 +451,10 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
     #[inline(never)]
     fn fill_top(e: &Expr) -> Option<TextRange> {
         match &e.kind {
-            ExprKind::OrElse { value, default } => top(value).or_else(|| first_site(default)),
-            ExprKind::OrExit { value, exit } => {
+            ExprKind::OrElse { value, default } | ExprKind::OptOr { value, default } => {
+                top(value).or_else(|| first_site(default))
+            }
+            ExprKind::OrExit { value, exit } | ExprKind::OptExit { value, exit } => {
                 top(value).or_else(|| misplaced_site(std::slice::from_ref(&**exit)))
             }
             ExprKind::Match { scrutinee, arms } => top(scrutinee).or_else(|| {

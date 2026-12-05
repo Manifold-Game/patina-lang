@@ -3448,6 +3448,27 @@ impl Cx<'_> {
                 }
                 Some((Place::BlockProp(i), x.ty, format!("block.{}", field.text)))
             }
+            // `self.times += 1` in a component: the member by its bare name (P0204,
+            // independent audit, 2026-12-05, finding 20).
+            AK::Field {
+                base: Some(base),
+                name: Some(field),
+            } if matches!(base.kind(), AK::Name(t) if t.text == "self")
+                && self.lookup("self").is_none()
+                && self.component.member_range(&field.text).is_some() =>
+            {
+                let AK::Name(t) = base.kind() else {
+                    return None;
+                };
+                let name = field.text.clone();
+                self.report(diag(|| {
+                    Diagnostic::error("P0204", t.range, "members are used by their bare name")
+                        .help(format!(
+                            "write `{name}`, not `self.{name}`: `self` only passes the whole component"
+                        ))
+                }));
+                None
+            }
             _ => {
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -4274,7 +4295,24 @@ impl Cx<'_> {
         {
             return self.mod_member_opt_field(inner, m, id, b, n, range);
         }
+        let before = self.diags.len();
         let receiver = self.receiver(b);
+        // `pumps.Element.frost` where `pumps` is nothing: a type of a mod this one
+        // doesn't depend on (P0608, independent audit, 2026-12-05, finding 20).
+        if let AK::Field {
+            base: Some(bb),
+            name: Some(tn),
+        } = b.kind()
+            && tn.text.starts_with(|c: char| c.is_ascii_uppercase())
+            && let AK::Name(q) = bb.kind()
+            && self.cx.prelude.mods_written(&q.text).is_empty()
+        {
+            for d in &mut self.diags[before..] {
+                if d.code == "P0203" && d.range == q.range {
+                    *d = crate::items::no_dependency(self.cx.prelude, q);
+                }
+            }
+        }
         let said = self.diags.len();
         let out = self.chained(b, receiver, n, None, range, How::default());
         if out.ty.is_error() && self.diags.len() == said + 1 {
@@ -8129,6 +8167,19 @@ impl Cx<'_> {
         if let Some(what) = other {
             return Diagnostic::error("P0210", at, format!("`{name}` is {what}, not a component"))
                 .help("`with` names components: what an entity carries");
+        }
+        // A trait the mod keeps to itself: only a `pub` trait's offers are found on
+        // an entity, any mod's, since only those reach the host [X3; independent
+        // audit, 2026-12-05, finding 14].
+        if self.cx.prelude.traits.iter().any(|tr| tr.name == name) {
+            return Diagnostic::error(
+                "P0210",
+                at,
+                format!("`{name}` is a trait that isn't `pub`, and a `with` names only a `pub` trait"),
+            )
+            .help(format!(
+                "write `pub trait {name}`: the thing that offers it is found on the entity, any mod's"
+            ));
         }
         let known = self
             .cx
@@ -12400,8 +12451,8 @@ impl Cx<'_> {
         checked
     }
 
-    /// Which argument each parameter is given [C12]: the first by its place (it may
-    /// say its name), a labelled one by its label, so one with a default may be left
+    /// Which argument each parameter is given [C12]: a labelled one by its label (the
+    /// first, written bare, by its place), so one with a default may be left
     /// out before a later one is given (`P(a: 1, c: 5)`), and one with no label by
     /// its place (P0315 says it wants one). A label no parameter has is P0316: at a
     /// place no other argument takes, it is that parameter's (and the error says
@@ -12417,9 +12468,13 @@ impl Cx<'_> {
         let mut extra = Vec::new();
         let mut unknown = Vec::new();
         for (k, a) in args.iter().enumerate() {
-            let at = match a.label().filter(|_| k > 0) {
+            // The first argument binds by its label too, when it names a parameter:
+            // `reset(to: 3)` leaves out `hard`, which has a default [D61.5]. Under a
+            // label no parameter has, it is the first parameter's (P0314 says so).
+            let at = match a.label() {
                 Some(l) => match params.iter().position(|(p, _)| *p == l.text) {
                     Some(at) => at,
+                    None if k == 0 => 0,
                     None => {
                         unknown.push(k);
                         continue;
@@ -12469,7 +12524,7 @@ impl Cx<'_> {
         args: &[ast::Arg<'_>],
     ) -> bool {
         let mut last: Option<(usize, &SyntaxToken)> = None;
-        for a in args.iter().skip(1) {
+        for a in args.iter() {
             let Some(l) = a.label() else { continue };
             let Some(at) = params.iter().position(|(p, _)| *p == l.text) else {
                 continue;
@@ -16473,7 +16528,8 @@ impl Cx<'_> {
             if statement {
                 value_ty = None;
             }
-            let value = self.arm_body(arm.body(), &mut value_ty, &mut stmts, false);
+            // A block arm gives its last expression, as a `match`'s does [O2, O4].
+            let value = self.arm_body(arm.body(), &mut value_ty, &mut stmts, !statement);
             out.push(RaceArm {
                 trigger,
                 stmts,
@@ -17810,6 +17866,11 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
                 | ExprKind::Need(_)
                 | ExprKind::BodyOf(_)
                 | ExprKind::PlacedEntity(_) => (e.range, "reach the entity"),
+                // What is in the world, and its seed, are the world's [O5].
+                ExprKind::Query { .. } => (e.range, "reach the world"),
+                ExprKind::Random { .. } | ExprKind::RandomIn(_) | ExprKind::ListDraw { .. } => {
+                    (e.range, "draw from the world's seed")
+                }
                 _ => return true,
             },
             Node::Stmt(s) => match s {

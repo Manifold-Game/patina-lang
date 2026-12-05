@@ -27,6 +27,9 @@ pub const NOT_PATINA: &str = "P0101";
 /// The code of code nested more than [`MAX_NESTING`] levels deep.
 pub const TOO_DEEP: &str = "P0102";
 
+/// The code of a number glued to a word that is no unit (`30x`, `5%`) [P0902].
+pub const UNKNOWN_UNIT: &str = "P0902";
+
 /// A parsed file: its tree and its syntax errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Parse {
@@ -493,6 +496,34 @@ impl Parser {
             range,
             message: message.into(),
             code: NOT_PATINA,
+        });
+    }
+
+    /// An error of its own code at the next token, said once as [`Self::error_here`]
+    /// says one.
+    fn error_coded(&mut self, code: &'static str, message: String) {
+        let range = match self.peek() {
+            Some(t) => t.range,
+            None => TextRange::empty(self.end),
+        };
+        self.error_coded_at(code, range, message);
+    }
+
+    fn error_coded_at(&mut self, code: &'static str, range: TextRange, message: String) {
+        if self.too_deep || self.quiet_line {
+            return;
+        }
+        if self
+            .errors
+            .last()
+            .is_some_and(|e| e.range.start == range.start)
+        {
+            return;
+        }
+        self.errors.push(SyntaxError {
+            range,
+            message,
+            code,
         });
     }
 
@@ -1709,6 +1740,18 @@ impl Parser {
                 self.start(K::WithClause);
                 self.bump();
                 loop {
+                    // `with beltworks.Conveyor`: the mod, then the component [X1].
+                    let qualified = self.at_kind(K::Ident)
+                        && self
+                            .peek_nth(1)
+                            .is_some_and(|t| t.kind == K::Punct && t.text == ".")
+                        && self.peek_nth(2).is_some_and(|t| t.kind == K::Ident);
+                    if qualified {
+                        self.start(K::ModQualifier);
+                        self.bump();
+                        self.bump();
+                        self.finish();
+                    }
                     self.name();
                     if !self.with_continues() {
                         break;
@@ -2407,12 +2450,50 @@ impl Parser {
                 self.finish();
                 true
             }
+            // `30x`: a number glued to a word that is no unit (P0902, independent
+            // audit, 2026-12-05, finding 12). A hexadecimal number or an exponent
+            // (`0xFF`, `1e5`) is no unit: there are none, and it is P0101.
+            K::ErrorToken if glued_unit(&t.text).is_some() => {
+                let unit = glued_unit(&t.text).unwrap_or_default();
+                let message = format!(
+                    "`{}`: `{unit}` isn't a unit this compiler knows: times are `ms`, `s`, `min`, `h` and `d`, turns `deg`, `rad` and `turn`, lengths `m` and `cm`",
+                    t.text
+                );
+                self.error_coded(UNKNOWN_UNIT, message);
+                false
+            }
             _ => {
+                // `5%`: a number and `%` with nothing after it, which reads as a
+                // unit and is none (P0902).
+                if let Some((n, pct)) = self.last_two()
+                    && pct.text == "%"
+                    && matches!(n.kind, K::Int | K::Float)
+                    && n.range.end == pct.range.start
+                {
+                    let message = format!(
+                        "`{}%` isn't a quantity: `%` is the remainder of a division, and no unit; write a fraction (`0.05`)",
+                        n.text
+                    );
+                    let at = pct.range;
+                    self.error_coded_at(UNKNOWN_UNIT, at, message);
+                    return false;
+                }
                 let found = self.found();
                 self.error_here(format!("expected an expression, found {found}"));
                 false
             }
         }
+    }
+
+    /// The last two tokens taken that aren't trivia, in order.
+    fn last_two(&self) -> Option<(SyntaxToken, SyntaxToken)> {
+        let mut it = self.tokens[..self.emitted]
+            .iter()
+            .rev()
+            .filter(|t| !t.kind.is_trivia() && t.kind != K::Newline);
+        let b = it.next()?.clone();
+        let a = it.next()?.clone();
+        Some((a, b))
     }
 
     /// `match x { pattern => value … }`; an arm's value is an expression or a block.
@@ -2690,3 +2771,22 @@ mod tests;
 #[cfg(test)]
 #[path = "../tests/src/grammar_corpus_test.rs"]
 mod corpus;
+
+/// The word a number is glued to (`x` of `30x`), where it reads as a unit: not a
+/// hexadecimal number's (`0xFF`, `0b1`, `0o7`) or an exponent's (`1e5`).
+fn glued_unit(text: &str) -> Option<&str> {
+    if !text.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '_' || c == '.');
+    let mut chars = unit.chars();
+    let first = chars.next()?;
+    let second = chars.next();
+    let numeric = matches!(first, 'e' | 'E')
+        && second.is_some_and(|c| c.is_ascii_digit() || c == '+' || c == '-');
+    let based = text.starts_with('0')
+        && text.len() > 1
+        && unit.len() == text.len() - 1
+        && matches!(first, 'x' | 'X' | 'b' | 'B' | 'o' | 'O');
+    (!numeric && !based).then_some(unit)
+}

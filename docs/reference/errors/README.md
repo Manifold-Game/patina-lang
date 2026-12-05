@@ -98,8 +98,8 @@ under.
 | [P0405](p04.md#p0405-a-values-name-starts-with-a-capital-letter) | error | A value's name starts with a capital letter | `patina-sema/items.rs` |
 | [P0406](p04.md#p0406-a-sync-asks-for-what-players-machines-cant-have) | error | A `sync` asks for what players' machines can't have | `patina-sema/items.rs` |
 | [P0407](p04.md#p0407-a-component-vars-type-cant-be-kept) | error | A component var's type can't be kept | `patina-sema/items.rs` |
-| [P0408](p04.md#p0408-a-var-has-neither-a-type-nor-a-starting-value) | error | A var has neither a type nor a starting value | `patina-sema/items.rs` |
-| [P0409](p04.md#p0409-a-starting-value-or-default-isnt-written-out) | error | A starting value or default isn't written out | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
+| [P0408](p04.md#p0408-a-var-has-neither-a-type-nor-a-starting-value) | error | A var has neither a type nor a starting value | `patina-db/lib.rs`, `patina-sema/items.rs` |
+| [P0409](p04.md#p0409-a-starting-value-or-default-isnt-written-out) | error | A starting value or default isn't written out | `patina-db/lib.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0410](p04.md#p0410-a-setting-has-no-default) | error | A setting has no default | `patina-sema/items.rs` |
 | [P0411](p04.md#p0411-a-parameter-has-no-type) | error | A parameter has no type | `patina-sema/items.rs` |
 | [P0412](p04.md#p0412-a-value-that-starts-as-none-doesnt-say-its-type) | error | A value that starts as `none` doesn't say its type | `patina-sema/check.rs`, `patina-sema/items.rs` |
@@ -109,7 +109,7 @@ under.
 | [P0416](p04.md#p0416-a-function-is-named-like-an-event-its-component-handles) | error | A function is named like an event its component handles | `patina-sema/items.rs` |
 | [P0417](p04.md#p0417-a-pub-declaration-names-a-type-that-isnt-pub) | error | A `pub` declaration names a type that isn't `pub` | `patina-sema/prelude.rs` |
 | [P0418](p04.md#p0418-a-list-setting-holds-what-cant-be-written-out) | error | A list setting holds what can't be written out | `patina-sema/items.rs` |
-| [P0419](p04.md#p0419-a-function-or-constant-at-the-top-of-a-file-is-one-that-isnt-built-there) | error | A function or constant at the top of a file is one that isn't built there | `patina-sema/items.rs` |
+| [P0419](p04.md#p0419-a-function-or-constant-at-the-top-of-a-file-is-one-that-isnt-built-there) | error | A function or constant at the top of a file is one that isn't built there | `patina-db/lib.rs`, `patina-sema/items.rs` |
 | [P0420](p04.md#p0420-a-name-at-the-top-of-a-file-is-taken) | error | A name at the top of a file is taken | `patina-sema/items.rs` |
 | [P0421](p04.md#p0421-a-component-or-struct-offers-a-trait-that-doesnt-exist) | error | A component or struct offers a trait that doesn't exist | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0422](p04.md#p0422-a-structs-function-has-no-body) | error | A struct's function has no body | `patina-sema/items.rs` |
@@ -276,7 +276,7 @@ under.
 | [P0815](p08.md#p0815-a-structs-function-or-one-added-with-extend-waits) | error | A struct's function, or one added with `extend`, waits | `patina-sema/check.rs` |
 | [P0816](p08.md#p0816-a-defer-tries-to-leave-its-block-or-decide-the-result) | error | A `defer` tries to leave its block or decide the result | `patina-sema/check.rs` |
 | [P0817](p08.md#p0817-two-waiting-functions-or-two-waits-got-one-id) | error | Two waiting functions, or two waits, got one id | `patina-db/lib.rs` |
-| [P0818](p08.md#p0818-a-traits-function-waits) | error | A trait's function waits | `patina-sema/items.rs` |
+| [P0818](p08.md#p0818-a-traits-function-waits) | error | A trait's function waits | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0819](p08.md#p0819-a-loop-over-entities-or-a-map-waits-inside-it) | error | A loop over entities or a map waits inside it | `patina-sema/check.rs` |
 | [P0820](p08.md#p0820-a-wait-for-an-event-this-compiler-doesnt-wait-for) | error | A wait for an event this compiler doesn't wait for | `patina-sema/check.rs` |
 | [P0821](p08.md#p0821-a-loop-never-waits-and-never-ends) | error | A loop never waits and never ends | `patina-sema/check.rs` |
@@ -342,7 +342,7 @@ under.
 | [P0887](p08.md#p0887-an-events-field-has-no-key-or-has-it-twice) | error | an event's field has no key, or has it twice | `patina-sema/check.rs` |
 | [P0888](p08.md#p0888-an-events-field-isnt-a-scalar) | error | an event's field isn't a scalar | `patina-sema/check.rs` |
 | [P0889](p08.md#p0889-undo-isnt-written-at-the-call) | error | `undo:` isn't written at the call | `patina-sema/check.rs` |
-| [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs` |
+| [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs`, `patina-syntax/grammar.rs` |
 | [P0903](p09.md#p0903-values-of-this-kind-cant-be-compared-or-matched) | error | Values of this kind can't be compared or matched | `patina-sema/check.rs` |
 | [P0904](p09.md#p0904-only-a-function-named-by-its-name-can-be-called) | error | Only a function named by its name can be called | `patina-sema/check.rs` |
 | [P0905](p09.md#p0905-a-host-function-this-host-doesnt-build-yet-is-called) | warning | A host function this host doesn't build yet is called | `patina-sema/check.rs` |

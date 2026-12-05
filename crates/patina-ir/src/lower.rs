@@ -4859,10 +4859,19 @@ impl Lw<'_> {
     }
 
     fn expr_opt_or(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::OptOr { value, default } = &e.kind else {
+        let TK::OptOr { value, .. } = &e.kind else {
             unreachable!("`expr_opt_or` lowers its own kind")
         };
         let v = self.expr(value);
+        self.opt_or_given(e, v)
+    }
+
+    /// [`Self::expr_opt_or`] on the value's operands `v`, already worked out (a
+    /// wait's, by its site).
+    fn opt_or_given(&mut self, e: &TE, v: Vec<Operand>) -> Vec<Operand> {
+        let TK::OptOr { value, default } = &e.kind else {
+            unreachable!("`opt_or_given` lowers a `??` over a `T?`")
+        };
         let some = self.is_some(value.ty, &v);
         let inner = self.unwrap_opt(value.ty, v);
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
@@ -4882,10 +4891,19 @@ impl Lw<'_> {
     }
 
     fn expr_opt_exit(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::OptExit { value, exit } = &e.kind else {
+        let TK::OptExit { value, .. } = &e.kind else {
             unreachable!("`expr_opt_exit` lowers its own kind")
         };
         let v = self.expr(value);
+        self.opt_exit_given(e, v)
+    }
+
+    /// [`Self::expr_opt_exit`] on the value's operands `v`, already worked out (a
+    /// wait's, by its site).
+    fn opt_exit_given(&mut self, e: &TE, v: Vec<Operand>) -> Vec<Operand> {
+        let TK::OptExit { value, exit } = &e.kind else {
+            unreachable!("`opt_exit_given` lowers a `?? return` over a `T?`")
+        };
         let some = self.is_some(value.ty, &v);
         let inner = self.unwrap_opt(value.ty, v);
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
@@ -10374,6 +10392,14 @@ impl Lw<'_> {
             {
                 self.site_fill_handled(e)
             }
+            TK::OrElse { value: x, .. }
+            | TK::OrExit { value: x, .. }
+            | TK::OptOr { value: x, .. }
+            | TK::OptExit { value: x, .. }
+                if suspend::is_handled_wait(x) =>
+            {
+                self.site_handled(e)
+            }
             TK::Wait(..) => self.site_wait(e),
             TK::Call {
                 qualified: _,
@@ -10472,6 +10498,27 @@ impl Lw<'_> {
             TK::OrElse { .. } => self.fill_or_else(e, v),
             TK::OrExit { .. } => self.fill_or_exit(e, v),
             _ => self.fill_match(e, v),
+        }
+    }
+
+    /// `wait x ?? d`, `wait x ?? return` and `slow() ?? d`: the wait's site, then
+    /// the `??` on what it gives, as on any value [decided by the owner,
+    /// 2026-11-20]. Out of line (call K).
+    #[inline(never)]
+    fn site_handled(&mut self, e: &TE) -> Vec<Operand> {
+        let (TK::OrElse { value: x, .. }
+        | TK::OrExit { value: x, .. }
+        | TK::OptOr { value: x, .. }
+        | TK::OptExit { value: x, .. }) = &e.kind
+        else {
+            unreachable!("`site_handled` lowers a wait's `??`")
+        };
+        let v = self.site_expr(x);
+        match &e.kind {
+            TK::OrElse { .. } => self.fill_or_else(e, v),
+            TK::OrExit { .. } => self.fill_or_exit(e, v),
+            TK::OptOr { .. } => self.opt_or_given(e, v),
+            _ => self.opt_exit_given(e, v),
         }
     }
 

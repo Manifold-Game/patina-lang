@@ -1178,6 +1178,27 @@ impl<'a> TypeRef<'a> {
         self.0.node(K::RefMark).is_some()
     }
     /// The components a `with` clause names: `Player with CoinPurse`.
+    /// The `with` list's components, each with the mod that qualifies it:
+    /// `(Some(beltworks), Conveyor)` of `with beltworks.Conveyor` [X1].
+    pub fn with_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        let mut out = Vec::new();
+        let Some(w) = self.0.node(K::WithClause) else {
+            return out;
+        };
+        let mut module = None;
+        for n in w.nodes() {
+            match n.kind {
+                K::ModQualifier => module = n.token_kind(K::Ident),
+                K::Name => {
+                    if let Some(t) = n.token_kind(K::Ident) {
+                        out.push((module.take(), t));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
     pub fn with(self) -> Vec<&'a SyntaxToken> {
         self.0
             .node(K::WithClause)

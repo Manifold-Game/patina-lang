@@ -1663,17 +1663,27 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
             let Some(e) = ast::Expr::cast(node) else {
                 continue;
             };
-            let ExprKind::Field {
+            // `foe.Health.current`, and through an optional chain:
+            // `foes.first?.Health.current`, `foe?.Health?.current`.
+            let (ExprKind::Field {
                 base: Some(base),
                 name: Some(var),
-            } = e.kind()
+            }
+            | ExprKind::OptField {
+                base: Some(base),
+                name: Some(var),
+            }) = e.kind()
             else {
                 continue;
             };
-            let ExprKind::Field {
+            let (ExprKind::Field {
                 name: Some(component),
                 ..
-            } = base.kind()
+            }
+            | ExprKind::OptField {
+                name: Some(component),
+                ..
+            }) = base.kind()
             else {
                 continue;
             };
@@ -3539,7 +3549,23 @@ fn top_level(
             );
             continue;
         }
-        let Some(s) = setting_sig(*l, cx, diags) else {
+        // A value that isn't written out is this place's mistake: a constant at the
+        // top of a file is a value written out (P0419), not a setting's default.
+        let mut said = Vec::new();
+        let s = setting_sig(*l, cx, &mut said);
+        diags.extend(said.into_iter().map(|d| match d.code {
+            "P0409" => Diagnostic::error(
+                "P0419",
+                d.range,
+                format!(
+                    "`{}` is a constant at the top of a file, and its value must be written out: a number with its unit, a word, a yes or no, an asset or an enum case",
+                    name.text
+                ),
+            )
+            .help("work the value out where it is read, or write it out here"),
+            _ => d,
+        }));
+        let Some(s) = s else {
             continue;
         };
         if s.named.is_some()
@@ -4652,51 +4678,129 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                     Holder::Struct(ty) | Holder::Extend(ty) => Some(("self".to_string(), ty)),
                     _ => None,
                 };
-                c.fns.push(FnSig {
-                    predictable: Predictable::No,
-                    name: tf.name.clone(),
-                    name_range: at,
-                    public: false,
-                    internal: false,
-                    params: me
-                        .into_iter()
-                        .chain(tf.params.iter().cloned())
-                        .map(|(n, ty)| HandlerParam {
-                            name: n,
-                            name_range: at,
-                            label: None,
-                            ty,
-                            filter: None,
-                            with: Vec::new(),
-                            with_at: at.end,
-                            with_ranges: Vec::new(),
-                            default: None,
-                        })
-                        .collect(),
-                    ret: tf.ret,
-                    acts: tf.acts,
-                    fails: tf.fails,
-                    mints: None,
-                    qualified,
-                    member_index: usize::MAX,
-                    waits: false,
-                    waits_itself: false,
-                    calls: Vec::new(),
-                    of_handler: None,
-                    ret_range: at,
-                    wait_at: None,
-                    default_of: Some(DefaultOf {
-                        file: tr.file.clone(),
-                        trait_name: tr.name.clone(),
-                    }),
-                    timer: None,
-                    getter: None,
-                    held: None,
-                    rest: false,
-                });
+                c.fns.push(trait_fn_sig(tr, tf, at, qualified, me));
             }
         }
     }
+}
+
+/// Trait `tr`'s function `tf` as a function of an offerer that leaves it out (its
+/// default) or of a holder that stands for every offerer: its own code is the trait's.
+fn trait_fn_sig(
+    tr: &crate::prelude::TraitSig,
+    tf: &crate::prelude::TraitFn,
+    at: TextRange,
+    qualified: String,
+    me: Option<(String, Ty)>,
+) -> FnSig {
+    FnSig {
+        predictable: Predictable::No,
+        name: tf.name.clone(),
+        name_range: at,
+        public: false,
+        internal: false,
+        params: me
+            .into_iter()
+            .chain(tf.params.iter().cloned())
+            .map(|(n, ty)| HandlerParam {
+                name: n,
+                name_range: at,
+                label: None,
+                ty,
+                filter: None,
+                with: Vec::new(),
+                with_at: at.end,
+                with_ranges: Vec::new(),
+                default: None,
+            })
+            .collect(),
+        ret: tf.ret,
+        acts: tf.acts,
+        fails: tf.fails,
+        mints: None,
+        qualified,
+        member_index: usize::MAX,
+        waits: false,
+        waits_itself: false,
+        calls: Vec::new(),
+        of_handler: None,
+        ret_range: at,
+        wait_at: None,
+        default_of: Some(DefaultOf {
+            file: tr.file.clone(),
+            trait_name: tr.name.clone(),
+        }),
+        timer: None,
+        getter: None,
+        held: None,
+        rest: false,
+    }
+}
+
+/// A holder for each of the mod's own traits with a default that nothing of the mod
+/// offers: its defaults copied in, as an offering component's are, so their code is
+/// checked though nothing runs it yet [X3]. A holder of its own, checked beside the
+/// mod's components and never built.
+pub fn unoffered_trait_holders(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+) -> Vec<ComponentSig> {
+    let mut out = Vec::new();
+    for (t, tr) in prelude.traits.iter().enumerate() {
+        let t = t as u16;
+        if tr.file.is_empty()
+            || crate::interface::Interface::is_surface(&tr.file)
+            || prelude.is_foreign(&tr.name)
+            || !tr.fns.iter().any(|f| f.has_default)
+        {
+            continue;
+        }
+        let offered = components
+            .iter()
+            .any(|c| c.offers.iter().any(|(o, _)| *o == t))
+            || prelude.structs.iter().any(|s| s.traits.contains(&t));
+        if offered {
+            continue;
+        }
+        let mut sig = ComponentSig {
+            // A name no type or value can have, as a gizmo's.
+            name: format!("{} as offered", tr.name),
+            name_range: tr.name_range,
+            file: tr.file.clone(),
+            vars: Vec::new(),
+            settings: Vec::new(),
+            needs: Vec::new(),
+            events: Vec::new(),
+            fns: Vec::new(),
+            handlers: Vec::new(),
+            upgrade: None,
+            holder: Holder::Component,
+            client: None,
+            offers: vec![(t, tr.name_range)],
+            unknown_offers: false,
+            block: None,
+            item: None,
+            brains: Vec::new(),
+            hooks: Vec::new(),
+            brain_events: Vec::new(),
+            public: false,
+            foreign: None,
+            internal_fns: Vec::new(),
+            gizmo_for: None,
+            glue_for: None,
+            consts: Vec::new(),
+        };
+        offered_defaults(prelude, std::slice::from_mut(&mut sig));
+        // The trait's other functions, which every offerer has and a default calls.
+        for tf in tr.fns.iter().filter(|f| !f.has_default) {
+            let qualified = format!("{}.{}", sig.name, tf.name);
+            let mut f = trait_fn_sig(tr, tf, tr.name_range, qualified, None);
+            f.default_of = None;
+            sig.fns.push(f);
+        }
+        out.push(sig);
+    }
+    out
 }
 
 /// A trait's function can't `wait` [X3]: whoever calls it through the trait is in
@@ -4868,7 +4972,32 @@ fn client_hears(range: TextRange, event: &str) -> Diagnostic {
 
 /// A var's signature. `client`: the component is a `client component`, whose vars
 /// are each machine's own (a cue may be kept in one) [P6; tags-and-cues].
+/// Whether a declaration holds a syntax error, which the parser has said: what else
+/// is wrong with it follows from that, and is not said again (one mistake, said
+/// once; docs/compiler-architecture.md, "Error reporting").
+fn broken(node: &SyntaxNode) -> bool {
+    node.descendants()
+        .into_iter()
+        .any(|n| n.kind == SyntaxKind::Error)
+        || node
+            .descendant_tokens()
+            .iter()
+            .any(|t| t.kind == SyntaxKind::ErrorToken)
+}
+
 fn var_sig(
+    v: ast::VarMember<'_>,
+    cx: &ItemCx<'_>,
+    client: bool,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<VarSig> {
+    if broken(v.syntax()) {
+        return var_sig_in(v, cx, client, &mut Vec::new());
+    }
+    var_sig_in(v, cx, client, diags)
+}
+
+fn var_sig_in(
     v: ast::VarMember<'_>,
     cx: &ItemCx<'_>,
     client: bool,
@@ -5624,10 +5753,36 @@ pub(crate) fn written(
             base: Some(base),
             name: Some(case),
         } => {
-            let ExprKind::Name(en) = base.kind() else {
-                return Written::Not;
+            // `Style.loud`, `engine.Style.hint` and `beltworks.Speed.fast`: the enum
+            // named bare or by its mod [X1; the owner's decision, 2026-12-04].
+            let (en, found) = match base.kind() {
+                ExprKind::Name(en) => (en, prelude.ty(&en.text)),
+                ExprKind::Field {
+                    base: Some(q),
+                    name: Some(en),
+                } => {
+                    let ExprKind::Name(q) = q.kind() else {
+                        return Written::Not;
+                    };
+                    if q.text == crate::prelude::ENGINE && prelude.mods_written(&q.text).is_empty()
+                    {
+                        (en, prelude.host_ty(&en.text))
+                    } else {
+                        match prelude.mod_named(q) {
+                            Ok(id) => {
+                                let held = prelude.type_of_mod(id, &en.text);
+                                (en, prelude.ty(held).filter(|_| prelude.mod_of(held) == id))
+                            }
+                            Err(d) => {
+                                diags.push(*d);
+                                return Written::Reported;
+                            }
+                        }
+                    }
+                }
+                _ => return Written::Not,
             };
-            match prelude.ty(&en.text) {
+            match found {
                 Some(Ty::Enum(id)) => {
                     let cases = &prelude.enums[id as usize].cases;
                     match cases.iter().position(|c| *c == case.text) {
@@ -5859,6 +6014,17 @@ fn list_value(
 }
 
 fn setting_sig(
+    s: ast::SettingMember<'_>,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<SettingSig> {
+    if broken(s.syntax()) {
+        return setting_sig_in(s, cx, &mut Vec::new());
+    }
+    setting_sig_in(s, cx, diags)
+}
+
+fn setting_sig_in(
     s: ast::SettingMember<'_>,
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,

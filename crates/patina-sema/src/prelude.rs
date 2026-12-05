@@ -604,12 +604,25 @@ impl HostPrelude {
         {
             out.extend(a.with.iter().map(|w| (w.clone(), n.range)));
         }
-        for w in t.with() {
-            if !out.iter().any(|(x, _)| *x == w.text) {
-                out.push((w.text.clone(), w.range));
+        for (name, range) in self.with_held(t) {
+            if !out.iter().any(|(x, _)| *x == name) {
+                out.push((name, range));
             }
         }
         out
+    }
+
+    /// The components a written type's own `with` list names, by the name the mod
+    /// holds each under: a qualified one (`with beltworks.Conveyor`) by its mod's
+    /// [X1].
+    pub fn with_held(&self, t: ast::TypeRef<'_>) -> Vec<(String, TextRange)> {
+        t.with_qualified()
+            .into_iter()
+            .map(|(module, w)| match module {
+                Some(m) => (self.component_name("", Some(&m.text), &w.text), w.range),
+                None => (w.text.clone(), w.range),
+            })
+            .collect()
     }
 
     /// Whether `name`, among a written type's components at `at`, came from an alias
@@ -618,7 +631,7 @@ impl HostPrelude {
         t.name()
             .and_then(|n| self.alias(&n.text))
             .is_some_and(|a| a.with.iter().any(|w| w == name))
-            && !t.with().iter().any(|w| w.text == name)
+            && !self.with_held(t).iter().any(|(w, _)| w == name)
     }
 
     /// A written type's own name, an alias spelled out: `Entity` for `Critter`.
@@ -2224,9 +2237,16 @@ pub fn declare_types_from(
             if t.name().is_none_or(|n| out(file, n)) {
                 continue;
             }
-            let mut fns = Vec::new();
+            let mut fns: Vec<TraitFn> = Vec::new();
             for f in t.fns() {
                 let Some(name) = f.name() else { continue };
+                // One name, one function: the second is an error and is left out.
+                if fns.iter().any(|x| x.name == name.text) {
+                    if let Some(tn) = t.name() {
+                        diags.push((file.to_string(), twice(name, &tn.text)));
+                    }
+                    continue;
+                }
                 let params = f
                     .params()
                     .filter_map(|prm| {
@@ -2329,14 +2349,11 @@ pub fn declare_types_from(
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
         };
-        let mut private = |owner: &str, what: &str, types: Vec<Option<ast::TypeRef<'_>>>| {
-            let mut names = Vec::new();
-            for t in types {
-                type_names(t, &mut names);
-            }
-            for n in names {
-                if own_names.contains(&n.text) && !prelude.publics.contains(&n.text) {
-                    diags.push((
+        let mut private_named =
+            |owner: &str, what: &str, names: Vec<&patina_syntax::SyntaxToken>| {
+                for n in names {
+                    if own_names.contains(&n.text) && !prelude.publics.contains(&n.text) {
+                        diags.push((
                         file.to_string(),
                         Diagnostic::error(
                             "P0417",
@@ -2351,25 +2368,26 @@ pub fn declare_types_from(
                             n.text
                         )),
                     ));
+                    }
                 }
-            }
-        };
+            };
         for s in sf.structs().filter(|s| s.is_pub()) {
             let Some(name) = s.name().filter(|n| !out(file, n)) else {
                 continue;
             };
-            private(&name.text, "it holds", s.fields().map(|f| f.ty()).collect());
+            private_named(&name.text, "it holds", names_of(s.fields().map(|f| f.ty())));
         }
         for e in sf.enums().filter(|e| e.is_pub()) {
             let Some(name) = e.name().filter(|n| !out(file, n)) else {
                 continue;
             };
-            private(
+            private_named(
                 &name.text,
                 "its cases carry",
-                e.cases()
-                    .flat_map(|c| c.params().map(|p| p.ty()).collect::<Vec<_>>())
-                    .collect(),
+                names_of(
+                    e.cases()
+                        .flat_map(|c| c.params().map(|p| p.ty()).collect::<Vec<_>>()),
+                ),
             );
         }
         for t in sf.traits().filter(|t| t.is_pub()) {
@@ -2380,7 +2398,49 @@ pub fn declare_types_from(
                 let fname = f.name().map(|n| n.text.clone()).unwrap_or_default();
                 let mut types: Vec<Option<ast::TypeRef<'_>>> = f.params().map(|p| p.ty()).collect();
                 types.push(f.ret());
-                private(&name.text, &format!("`{fname}` takes and gives"), types);
+                private_named(
+                    &name.text,
+                    &format!("`{fname}` takes and gives"),
+                    names_of(types),
+                );
+            }
+        }
+        // A `pub` component's `pub fn`s, `pub event`s, `pub var`s and `pub let`s are
+        // on the surface too, so what they take, give, carry and hold is `pub` [X4]. A
+        // var with no type written is what its starting value names
+        // (`pub var mood = Mood.glad`).
+        for c in sf.components().filter(|c| c.is_pub()) {
+            let Some(cname) = c.name() else { continue };
+            for m in c.members() {
+                let (member, what, names) = match m {
+                    ast::Member::Fn(f) if f.is_pub() => {
+                        let mut types: Vec<Option<ast::TypeRef<'_>>> =
+                            f.params().map(|p| p.ty()).collect();
+                        types.push(f.ret());
+                        types.push(f.fails());
+                        (f.name(), "it takes and gives", names_of(types))
+                    }
+                    ast::Member::Event(e) if e.is_pub() => {
+                        (e.name(), "it carries", names_of(e.params().map(|p| p.ty())))
+                    }
+                    ast::Member::Var(v) if v.is_pub() => {
+                        let mut names = names_of([v.ty()]);
+                        if v.ty().is_none() {
+                            names.extend(init_type_name(v.init()));
+                        }
+                        (v.name(), "it holds", names)
+                    }
+                    ast::Member::Setting(s) if s.is_pub() => {
+                        let mut names = names_of([s.ty()]);
+                        if s.ty().is_none() {
+                            names.extend(init_type_name(s.init()));
+                        }
+                        (s.name(), "it holds", names)
+                    }
+                    _ => continue,
+                };
+                let member = member.map(|n| n.text.as_str()).unwrap_or_default();
+                private_named(&format!("{}.{member}", cname.text), what, names);
             }
         }
         // A `pub type` is on the surface [F12]: the types it names and the components
@@ -2391,7 +2451,7 @@ pub fn declare_types_from(
             let Some(name) = a.name().filter(|n| !out(file, n)) else {
                 continue;
             };
-            private(&name.text, "it names", vec![a.ty()]);
+            private_named(&name.text, "it names", names_of([a.ty()]));
             aliases.push((name, a.ty()));
         }
         for (name, t) in aliases {
@@ -2496,7 +2556,67 @@ pub fn declare_types_from(
         .collect();
     declare_aliases(prelude, &alias_decls, &stuck, &mut diags);
     diags.retain(|(file, _)| origin_of(file).is_none());
+    diags.extend(private_on_surfaces(prelude, files, origin_of));
     diags
+}
+
+/// A dependency's surface whose `pub` component names a type it doesn't make `pub`
+/// (a dependency that doesn't compile as it is): refused, where the dependent would
+/// otherwise take the call's value as nothing [X4]. Kept apart from the
+/// dependency's other mistakes, which are its own and left out.
+fn private_on_surfaces<'a>(
+    prelude: &HostPrelude,
+    files: &[(&str, &patina_syntax::SyntaxNode)],
+    origin_of: impl Fn(&str) -> Option<&'a str>,
+) -> Vec<(String, Diagnostic)> {
+    let mut surface_diags: Vec<(String, Diagnostic)> = Vec::new();
+    for (file, tree) in files {
+        let Some(module) = origin_of(file) else {
+            continue;
+        };
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        for c in sf.components().filter(|c| c.is_pub()) {
+            let Some(cname) = c.name() else { continue };
+            for m in c.members() {
+                let (member, types): (_, Vec<Option<ast::TypeRef<'_>>>) = match m {
+                    ast::Member::Fn(f) if f.is_pub() => {
+                        let mut types: Vec<_> = f.params().map(|p| p.ty()).collect();
+                        types.push(f.ret());
+                        (f.name(), types)
+                    }
+                    ast::Member::Event(e) if e.is_pub() => {
+                        (e.name(), e.params().map(|p| p.ty()).collect())
+                    }
+                    ast::Member::Var(v) if v.is_pub() => (v.name(), vec![v.ty()]),
+                    _ => continue,
+                };
+                let member = member.map(|n| n.text.as_str()).unwrap_or_default();
+                for t in types.into_iter().flatten() {
+                    if !signature_type(prelude, file, Some(t)).is_error() {
+                        continue;
+                    }
+                    let written = t.syntax().text().trim().to_string();
+                    surface_diags.push((
+                        file.to_string(),
+                        Diagnostic::error(
+                            "P0417",
+                            t.range(),
+                            format!(
+                                "`{module}`'s `{}.{member}` is `pub`, and `{written}` isn't `pub` in `{module}`: this mod couldn't say what it is",
+                                cname.text
+                            ),
+                        )
+                        .help(format!(
+                            "`{module}` doesn't compile as it is: what is public is public all the way down, so it makes `{written}` `pub` too"
+                        )),
+                    ));
+                }
+            }
+        }
+    }
+    surface_diags
 }
 
 /// A type alias's declaration: its file, the dependency it is from (none for the
@@ -2727,8 +2847,7 @@ fn resolve_alias(
         done[i] = Some(false);
         return false;
     };
-    let own_with: Vec<(String, TextRange)> =
-        t.with().iter().map(|w| (w.text.clone(), w.range)).collect();
+    let own_with: Vec<(String, TextRange)> = prelude.with_held(t);
     let (base, mut with) = match t.name().and_then(|n| prelude.alias(&n.text)) {
         Some(inner) => (inner.base.clone(), inner.with.clone()),
         None => (
@@ -2991,6 +3110,41 @@ fn type_names<'a>(t: Option<ast::TypeRef<'a>>, out: &mut Vec<&'a patina_syntax::
     }
 }
 
+/// The type names written types name, each list's and map's items' included.
+fn names_of<'a>(
+    types: impl IntoIterator<Item = Option<ast::TypeRef<'a>>>,
+) -> Vec<&'a patina_syntax::SyntaxToken> {
+    let mut names = Vec::new();
+    for t in types {
+        type_names(t, &mut names);
+    }
+    names
+}
+
+/// The type a starting value names when it is written by its type: `Mood` of
+/// `Mood.glad`, `Secret(n: 1)` and `Shape.circle(r: 1m)`.
+fn init_type_name(init: Option<ast::Expr<'_>>) -> Option<&patina_syntax::SyntaxToken> {
+    use patina_syntax::ast::ExprKind as E;
+    let init = init?;
+    let named = match init.kind() {
+        E::Call {
+            callee: Some(callee),
+            ..
+        } => callee,
+        _ => init,
+    };
+    match named.kind() {
+        E::Name(n) => Some(n),
+        E::Field {
+            base: Some(base), ..
+        } => match base.kind() {
+            E::Name(n) => Some(n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The components a written type's `with` clauses name, a list's and a map's items'
 /// included: `Stats` and `Brain` of `[Entity with Stats, Brain]`.
 fn type_withs<'a>(t: Option<ast::TypeRef<'a>>, out: &mut Vec<&'a patina_syntax::SyntaxToken>) {
@@ -3067,6 +3221,29 @@ fn default_uses(
                 first = false;
             }
         }
+    }
+    // A trait's function can't wait, its default included, offered or not [X3]:
+    // whoever calls it through the trait is in the middle of its own run. (A default
+    // calls only the trait's functions, which can't wait either.)
+    if let Some(w) = code
+        .descendants()
+        .into_iter()
+        .find(|n| n.kind == K::WaitExpr)
+    {
+        let fname = f.name().map(|n| n.text.clone()).unwrap_or_default();
+        let at = w
+            .tokens()
+            .find(|t| t.text == "wait")
+            .map_or(w.range, |t| t.range);
+        diags.push((
+            file.to_string(),
+            Diagnostic::error(
+                "P0818",
+                at,
+                format!("`{fname}` is one of `{trait_name}`'s functions, and a trait's function can't `wait`."),
+            )
+            .help("Put the waiting part in its own function and `start` it."),
+        ));
     }
     let mut found = Vec::new();
     walk(code, false, &own, &promised, &mut found);

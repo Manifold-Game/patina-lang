@@ -5,7 +5,7 @@
 // own component is `CritterParty`. A `pub type` names only `pub` components (P0417, the
 // owner's decision of 2026-12-04), so the components the aliases name are `pub`.
 
-enum Element { stone, fire, water }
+pub enum Element { stone, fire, water }
 
 pub type Critter = Entity with Stats, Brain
 pub type StoneCritter = Critter with Stone
