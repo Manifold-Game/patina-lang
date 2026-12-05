@@ -1485,7 +1485,7 @@ fn a_type_alias_hovers_as_declared() {
     write(
         &m,
         "scripts/critters.pta",
-        "pub type Critter = Entity with Stats\n\ncomponent Stats {\n    pub var health = 100\n}\n\ncomponent Trainer {\n    on use(user: Player) {\n        if let foe: Critter = user.entity_within(8m) {\n            user.tell(\"{foe.Stats.health}\")\n        }\n    }\n}\n",
+        "pub type Critter = Entity with Stats\n\npub component Stats {\n    pub var health = 100\n}\n\ncomponent Trainer {\n    on use(user: Player) {\n        if let foe: Critter = user.entity_within(8m) {\n            user.tell(\"{foe.Stats.health}\")\n        }\n    }\n}\n",
     );
     let mut c = Client::start(Some(&engine), json!({}));
     let critters = c.open(&m.join("scripts/critters.pta"));

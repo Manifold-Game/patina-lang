@@ -22,7 +22,7 @@ pub type Critter = Entity with Stats, Mood
 type StoneCritter = Critter with Stone
 type MaybeCritter = Critter?
 
-component Stats {
+pub component Stats {
     pub var element = Element.stone
     pub var health = 100
 
@@ -31,7 +31,7 @@ component Stats {
     }
 }
 
-component Mood {
+pub component Mood {
     pub var calm = true
 }
 
@@ -170,6 +170,55 @@ component Uses {
                 "Nothing".to_string(),
                 "there is no component `Nothing`".to_string()
             ),
+        ]
+    );
+}
+
+#[test]
+fn a_pub_alias_names_only_what_is_pub() {
+    // A `pub type` is on the surface: what it names is `pub` all the way down, as a
+    // `pub struct`'s fields are (P0417) [F12, X4; the owner's decision, 2026-12-04].
+    // A part of the engine's (`Brain`) is no component of the mod's, and a private
+    // alias names what it likes.
+    let Some(o) = probe(
+        "struct Tag {
+    n: int
+}
+
+pub type Critter = Entity with Stats, Mood, Brain
+pub type Tagged = [Tag]
+pub type Listed = [Entity with Mood]
+type Mine = Entity with Mood
+
+pub component Stats {
+    pub var health = 100
+}
+
+component Mood {
+    pub var calm = true
+}
+",
+    ) else {
+        return;
+    };
+    let mut e = seen(&o);
+    e.sort_by_key(|x| x.1);
+    let private = |line, name: &str, owner: &str| {
+        (
+            "P0417",
+            line,
+            name.to_string(),
+            format!(
+                "`{owner}` is `pub`, and `{name}` isn't: another mod couldn't say what it names"
+            ),
+        )
+    };
+    assert_eq!(
+        e,
+        [
+            private(5, "Mood", "Critter"),
+            private(6, "Tag", "Tagged"),
+            private(7, "Mood", "Listed"),
         ]
     );
 }

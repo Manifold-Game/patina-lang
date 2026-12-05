@@ -322,7 +322,7 @@ filter, a struct's field, an enum case's value. An alias may build on another (`
 StoneCritter = Critter with Stone`), may be optional (`type Maybe = Critter?`) and may
 name a struct whose fields name aliases, in any order in any file. Its `with` list is checked once, where it
 is declared. `pub type` puts it on the mod's surface, and a dependent names it like a
-dependency's struct. An alias names no value filter: `where` goes on a match arm
+dependency's struct; what it names is `pub` too, its components included (P0417). An alias names no value filter: `where` goes on a match arm
 (P0101 at a `where` in an alias).
 
 ```patina

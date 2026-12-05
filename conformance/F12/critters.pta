@@ -2,7 +2,8 @@
 // Type aliases are built (2026-12-04); `with Brain` checks, and the build waits for the
 // engine to answer whether an entity has a brain (an engine ask). The sketch's `Player with Party` named a party component
 // on the player; the base library's `Party` is now a team kind (M6), so the trainer's
-// own component is `CritterParty`.
+// own component is `CritterParty`. A `pub type` names only `pub` components (P0417, the
+// owner's decision of 2026-12-04), so the components the aliases name are `pub`.
 
 enum Element { stone, fire, water }
 
@@ -10,7 +11,7 @@ pub type Critter = Entity with Stats, Brain
 pub type StoneCritter = Critter with Stone
 pub type Trainer = Player with CritterParty
 
-component Stats {
+pub component Stats {
     pub var element = Element.stone
     pub var health = 100
 
@@ -19,11 +20,11 @@ component Stats {
     }
 }
 
-component Stone {
+pub component Stone {
     pub var hardness = 3
 }
 
-component CritterParty {
+pub component CritterParty {
     pub var caught = 0
 
     on use(trainer: Trainer) {

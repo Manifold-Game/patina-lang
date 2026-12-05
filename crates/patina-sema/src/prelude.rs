@@ -2083,6 +2083,19 @@ pub fn declare_types_from(
             }
         }
     }
+    // The mod's own components that aren't `pub`: a `pub type` can't name one
+    // [F12, X4; the owner's decision, 2026-12-04].
+    let private_components: Vec<String> = files
+        .iter()
+        .filter(|(file, _)| !file.is_empty() && origin_of(file).is_none())
+        .filter_map(|(_, tree)| ast::SourceFile::cast(tree))
+        .flat_map(|sf| {
+            sf.components()
+                .filter(|c| !c.is_pub())
+                .filter_map(|c| c.name().map(|n| n.text.clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
     // What is `pub` is `pub` all the way down [X4], and a `pub` trait's functions
     // take and give only what this compiler can hand to another mod.
     for (file, tree) in files {
@@ -2144,6 +2157,41 @@ pub fn declare_types_from(
                 let mut types: Vec<Option<ast::TypeRef<'_>>> = f.params().map(|p| p.ty()).collect();
                 types.push(f.ret());
                 private(&name.text, &format!("`{fname}` takes and gives"), types);
+            }
+        }
+        // A `pub type` is on the surface [F12]: the types it names and the components
+        // its `with` names are `pub` too, as a `pub struct`'s fields' are [the
+        // owner's decision, 2026-12-04].
+        let mut aliases = Vec::new();
+        for a in sf.type_aliases().filter(|a| a.is_pub()) {
+            let Some(name) = a.name().filter(|n| !out(file, n)) else {
+                continue;
+            };
+            private(&name.text, "it names", vec![a.ty()]);
+            aliases.push((name, a.ty()));
+        }
+        for (name, t) in aliases {
+            let mut withs = Vec::new();
+            type_withs(t, &mut withs);
+            for w in withs
+                .into_iter()
+                .filter(|w| private_components.contains(&w.text))
+            {
+                diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0417",
+                        w.range,
+                        format!(
+                            "`{}` is `pub`, and `{}` isn't: another mod couldn't say what it names",
+                            name.text, w.text
+                        ),
+                    )
+                    .help(format!(
+                        "make `{}` `pub` too: what is public is public all the way down",
+                        w.text
+                    )),
+                ));
             }
         }
         for t in sf.traits().filter(|t| t.is_pub()) {
@@ -2706,6 +2754,18 @@ fn type_names<'a>(t: Option<ast::TypeRef<'a>>, out: &mut Vec<&'a patina_syntax::
         && let Some(n) = t.name()
     {
         out.push(n);
+    }
+}
+
+/// The components a written type's `with` clauses name, a list's and a map's items'
+/// included: `Stats` and `Brain` of `[Entity with Stats, Brain]`.
+fn type_withs<'a>(t: Option<ast::TypeRef<'a>>, out: &mut Vec<&'a patina_syntax::SyntaxToken>) {
+    let Some(t) = t else { return };
+    if let Some(item) = t.item() {
+        type_withs(Some(item), out);
+        type_withs(t.map_value(), out);
+    } else {
+        out.extend(t.with());
     }
 }
 
