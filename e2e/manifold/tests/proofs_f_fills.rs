@@ -1,20 +1,22 @@
 //! Decided rules of `world.fill`, which only a running engine shows (decision-proofs,
 //! unit r6/proofs-1), on the test mod `tests/mods/patina-proofs-f`
-//! (`scripts/fills.pta`; the mod uses `build.edit` but not `build.act-as-player`):
+//! (`scripts/fills.pta`; the mod uses `build.act-as-player` and `build.edit`):
 //!
 //! - `a_fill_acts_as_the_mod_in_a_call_nobody_caused`: a block's fill in a call its
-//!   placing by nobody started acts as the mod and fills the cells; so does one in a
-//!   call a player's use started (a fill is waited, so always in a started call, and
-//!   a started call's runs are caused by nobody), though the mod may not act as a
-//!   player; and an entity's, in a call a player's request started.
+//!   placing by nobody started acts as the mod and fills the cells, and so does an
+//!   entity's in a call its timer started, though the player who armed it may not
+//!   build.
+//! - `a_fill_acts_as_the_player_who_caused_the_run`: a fill in a call a player's use
+//!   started, or a player's request started, acts as that player: refused while they
+//!   may not build (`not-permitted: build.edit`), filled once they may (r7/run-actor).
 //! - `a_refusal_at_the_call_doesnt_pause`: a fill refused at the call fails its wait
 //!   without the call ever pausing; one the engine takes pauses until it is done.
 //! - `a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name`:
 //!   `protected` says the protection's own words, `other` its code after the case's
 //!   name, `unloaded` (which carries nothing) its name.
-//! - `a_requests_own_edit_acts_as_the_mod`: a request's run, though a player caused
-//!   it, sets a block as the mod (the decided rule, as that player, is not built for
-//!   an entity's code).
+//! - `a_requests_own_edit_acts_as_its_player`: a request's run sets a block as the
+//!   player who asked: refused (the run fails) while they may not build, set once
+//!   they may (r7/run-actor).
 
 mod proofs_f_rig;
 mod support;
@@ -106,9 +108,46 @@ fn waits_on_an_event(tasks: &[(u64, manifold_server_state::guest_tasks::TaskReco
 
 const TROWEL: &str = "patina-proofs-f:trowel";
 
+/// Make ada a plain player, who may build only when `edit` (as a server grants
+/// `build.edit`): a local host joins as an admin, who holds every node.
+fn plain(r: &mut Rig, edit: bool) {
+    use manifold_engine::PermissionLevel;
+    use manifold_server_state::connection_permission::ConnectionPermission;
+    let peer = r.peer;
+    let changed = r
+        .server
+        .with_world(move |world| {
+            let mut table = world.resource_mut::<ConnectionPermission>();
+            let Some(mut grant) = table.grant_of(peer).cloned() else {
+                return false;
+            };
+            grant.level = PermissionLevel::Player;
+            grant.local_host = false;
+            grant.grant.retain(|n| n != "build.edit");
+            if edit {
+                grant.grant.push("build.edit".into());
+            }
+            table.insert_connection(peer, grant);
+            table.has_node(peer, "build.edit") == edit
+        })
+        .unwrap();
+    assert!(changed, "ada is a plain player, building: {edit}");
+}
+
+/// Clear `cells` to air.
+fn clear(r: &mut Rig, cells: &[[i32; 3]]) {
+    for c in cells {
+        r.server
+            .set_block(*c, manifold_world::block::AIR_NAME)
+            .unwrap();
+    }
+}
+
 #[test]
 fn a_fill_acts_as_the_mod_in_a_call_nobody_caused() {
     let mut r = rig();
+    // Ada may not build: nothing here acts as her.
+    plain(&mut r, false);
     // Placed by nobody: the mod's call fills.
     let at = cell(&mut r, 3);
     r.server.set_block(at, TROWEL).unwrap();
@@ -125,29 +164,90 @@ fn a_fill_acts_as_the_mod_in_a_call_nobody_caused() {
             "at {c:?}"
         );
     }
+    assert_eq!(said_all(&mut r), ["filled: 2"]);
 
-    // Used by ada: the call her use started fills as the mod too (as her, it would be
-    // refused: the mod may not act as a player).
-    use_block(&mut r, at);
-    r.ticks(10);
-    let log: Vec<String> = r.log().into_iter().map(|(_, w)| w).collect();
-    assert_eq!(
-        log,
-        ["filled: 2", "filled: 0"],
-        "both filled, nothing refused"
-    );
-
-    // An entity's code acts as the mod, a call a request started included.
+    // Armed by ada's request, filled by the mason's timer: the call the timer's run
+    // started is nobody's, so it fills as the mod.
     let m = r.spawn("mason", 1.0);
     r.ticks(4);
-    let ada = r.ada();
-    r.request(ada, m, "mason", "pave", int(1), false).unwrap();
-    r.ticks(10);
+    as_the_mod(&mut r, m, 1);
     assert_eq!(
         r.ints(m, "mason--public"),
         [1, 2],
         "the mason's fill as the mod"
     );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// Every line the mod printed.
+fn said_all(r: &mut Rig) -> Vec<String> {
+    r.log().into_iter().map(|(_, w)| w).collect()
+}
+
+#[test]
+fn a_fill_acts_as_the_player_who_caused_the_run() {
+    let mut r = rig();
+    let at = cell(&mut r, 3);
+    r.server.set_block(at, TROWEL).unwrap();
+    r.ticks(10);
+    assert_eq!(
+        said_all(&mut r),
+        ["filled: 2"],
+        "placed by nobody: as the mod"
+    );
+    let cells = over(at);
+    clear(&mut r, &cells);
+
+    // Ada may not build: the call her use started fills as her, and is refused.
+    plain(&mut r, false);
+    use_block(&mut r, at);
+    r.ticks(10);
+    assert_eq!(
+        said_all(&mut r),
+        ["filled: 2", "refused: not-permitted: build.edit"],
+        "as ada, who may not build"
+    );
+    for c in &cells {
+        assert_ne!(
+            r.server.block_at(*c).unwrap().as_deref(),
+            Some(SLAB),
+            "nothing filled at {c:?}"
+        );
+    }
+    // Once she may, it fills.
+    plain(&mut r, true);
+    use_block(&mut r, at);
+    r.ticks(10);
+    assert_eq!(
+        said_all(&mut r),
+        [
+            "filled: 2",
+            "refused: not-permitted: build.edit",
+            "filled: 2"
+        ],
+        "as ada, who may build"
+    );
+
+    // An entity's call her request started: the same.
+    plain(&mut r, false);
+    let m = r.spawn("mason", 1.0);
+    r.ticks(4);
+    let ada = r.ada();
+    r.request(ada, m, "mason", "pave", int(1), false).unwrap();
+    r.ticks(10);
+    assert_eq!(r.ints(m, "mason--public")[0], 2, "refused as ada");
+    assert!(
+        said(&mut r)
+            .last()
+            .is_some_and(|w| w.ends_with("refused: not-permitted: build.edit")),
+        "{:#?}",
+        said(&mut r)
+    );
+    plain(&mut r, true);
+    r.request(ada, m, "mason", "pave", int(1), false).unwrap();
+    r.ticks(10);
+    assert_eq!(r.ints(m, "mason--public"), [1, 2], "filled as ada");
     r.no_problems();
     r.server.shutdown().unwrap();
 }
@@ -266,10 +366,10 @@ fn a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name() {
 }
 
 /// A request's run is a run a player caused; its own `set_block` (not in a started
-/// call) shows whom it acts as: as the player, the mod (which may not act as a player)
-/// would be refused and the block not set.
+/// call) acts as that player: refused while they may not build, which fails the run
+/// (`not-permitted` is no case of `EditError`), set once they may.
 #[test]
-fn a_requests_own_edit_acts_as_the_mod() {
+fn a_requests_own_edit_acts_as_its_player() {
     let mut r = rig();
     let m = r.spawn("mason", 1.0);
     r.ticks(4);
@@ -279,13 +379,29 @@ fn a_requests_own_edit_acts_as_the_mod() {
         h.y.floor() as i32 + 5,
         h.z.floor() as i32,
     ];
+    plain(&mut r, false);
     let ada = r.ada();
     r.request(ada, m, "mason", "place", vec![], false).unwrap();
     r.ticks(6);
-    let placed = r.server.block_at(at).unwrap();
-    eprintln!("placed {placed:?}, mason {:?}", r.ints(m, "mason--public"));
-    assert_eq!(placed.as_deref(), Some(SLAB), "set as the mod");
+    assert_ne!(
+        r.server.block_at(at).unwrap().as_deref(),
+        Some(SLAB),
+        "not set as ada, who may not build"
+    );
+    assert_eq!(r.ints(m, "mason--public")[1], 0, "the run failed");
+    let failed = r.failures();
+    assert!(
+        failed.iter().any(|(n, _)| n.contains("build.edit")),
+        "the run failed in the engine's words: {failed:#?}"
+    );
+    plain(&mut r, true);
+    r.request(ada, m, "mason", "place", vec![], false).unwrap();
+    r.ticks(6);
+    assert_eq!(
+        r.server.block_at(at).unwrap().as_deref(),
+        Some(SLAB),
+        "set as ada, who may build"
+    );
     assert_eq!(r.ints(m, "mason--public")[1], 9);
-    r.no_problems();
     r.server.shutdown().unwrap();
 }
