@@ -346,6 +346,10 @@ map is read from its var. Struct, `float`, `text` and `bool` keys are refused.
 in a struct's field or another map's value, and across a `wait`. `==` on a map, or on a
 struct holding one, is refused.
 
+A run whose maps, lists or text grow past the memory a run may have fails at the line
+it was on, and its words say so: in a mod with a map, that its maps hold too much to
+read and write in one run.
+
 ```patina
 component Tally {
     var hits: [Player: int] = [:]
