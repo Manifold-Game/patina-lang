@@ -273,6 +273,16 @@ pub struct HostPrelude {
     /// A name two dependencies both declare, with the two mods: neither is in
     /// scope, and using the name is an error where it is used [X1].
     pub clashes: Vec<(String, String, String)>,
+    /// The mod's type table for its dependencies' types whose bare name is not
+    /// theirs in the mod's code, because another dependency or the mod itself has a
+    /// type of the name: the dependency and the type's name, and the name the type is
+    /// held under (`beltworks.Speed`). Code names one qualified (`beltworks.Speed`)
+    /// or through an `import`; the dependency's own surface names it bare [X1; the
+    /// owner's decision, 2026-12-04].
+    pub held_types: std::collections::BTreeMap<(String, String), String>,
+    /// Each dependency's surface file, by its path, and the dependency: a type it
+    /// names bare is its own first ([`Self::type_name_in`]) [X1].
+    pub type_files: std::collections::BTreeMap<String, String>,
     /// The names of the host's types and enums that the mod's own types took: in
     /// the mod's code the name is the mod's, and the host's values keep their type
     /// (`entity.aim` is still the engine's `Aim`). A name the prelude gains later
@@ -614,6 +624,13 @@ impl HostPrelude {
             .map_or_else(|| "?".into(), |t| t.name.clone())
     }
 
+    /// A type's name as its own mod declares it: `Speed` of the held
+    /// `beltworks.Speed` ([`Self::held_types`]). What keys and signatures spell, so
+    /// both sides of a call spell the type alike [X1].
+    pub fn bare(name: &str) -> &str {
+        name.rsplit_once('.').map_or(name, |(_, n)| n)
+    }
+
     /// The mod a type named `name` belongs to: a dependency's id, or the mod
     /// being built for one of its own (and for the host's, which are everyone's).
     pub fn mod_of(&self, name: &str) -> &str {
@@ -648,10 +665,15 @@ impl HostPrelude {
     /// with `_` and one with `-` there are both nameable (`base_logic` and
     /// `base-logic`), and code can't say which.
     pub fn mods_written(&self, written: &str) -> Vec<&str> {
-        let mut out: Vec<&str> = self
-            .nameable_mods()
-            .filter(|m| *m == written || m.replace('-', "_") == written)
-            .collect();
+        // `base-logic` is written `base_logic`: byte for byte, `_` standing for `-`.
+        let written_as = |id: &str| {
+            id.len() == written.len()
+                && id
+                    .bytes()
+                    .zip(written.bytes())
+                    .all(|(a, b)| a == b || (a == b'-' && b == b'_'))
+        };
+        let mut out: Vec<&str> = self.nameable_mods().filter(|m| written_as(m)).collect();
         out.dedup();
         out
     }
@@ -725,13 +747,42 @@ impl HostPrelude {
         }
     }
 
-    /// The type a file means by `written`: what it imports under that name, else the
-    /// name itself [X1].
+    /// The name the mod holds a type under, as file `file` writes it bare: what the
+    /// file imports under that name; in a dependency's surface, that dependency's
+    /// own type of the name; else the name itself [X1].
     pub fn type_name_in<'a>(&'a self, file: &str, written: &'a str) -> &'a str {
-        match self.imported(file, written) {
-            Some(i) if self.mod_of(&i.name) == i.module => &i.name,
-            _ => written,
+        if let Some(i) = self.imported(file, written) {
+            let held = self.type_of_mod(&i.module, &i.name);
+            if self.mod_of(held) == i.module {
+                return held;
+            }
         }
+        if let Some(module) = self.type_files.get(file)
+            && let Some(held) = self.held_types.get(&(module.clone(), written.to_string()))
+        {
+            return held;
+        }
+        written
+    }
+
+    /// The name the mod holds dependency `module`'s type `name` under:
+    /// `beltworks.Speed` when the bare name is another's ([`Self::held_types`]),
+    /// else `name` [X1].
+    pub fn type_of_mod<'a>(&'a self, module: &str, name: &'a str) -> &'a str {
+        self.held_types
+            .get(&(module.to_string(), name.to_string()))
+            .map_or(name, String::as_str)
+    }
+
+    /// The name the mod holds the type written `t` under, in file `file`: by its
+    /// mod when qualified (`beltworks.Speed`, a `-` of the id written `_`), else as
+    /// the file names it bare ([`Self::type_name_in`]) [X1].
+    pub fn type_written<'a>(&'a self, file: &str, t: ast::TypeRef<'a>) -> Option<&'a str> {
+        let n = t.name()?;
+        Some(match t.qualifier() {
+            Some(q) => self.type_of_mod(self.mod_id(&q.text), &n.text),
+            None => self.type_name_in(file, &n.text),
+        })
     }
 
     /// Why no component is called `name`, when two dependencies both have one [X1].
@@ -1000,10 +1051,10 @@ pub(crate) const EVENT_CARRIES: &str = "An event carries plain values, places, e
 /// event's value), as a component's function would read it: a list, a map, an
 /// optional, a thing or a struct's trait value too [X4 (b)]. What names no type is
 /// [`Ty::Error`], said where it is written.
-fn signature_type(prelude: &HostPrelude, t: Option<ast::TypeRef<'_>>) -> Ty {
+fn signature_type(prelude: &HostPrelude, file: &str, t: Option<ast::TypeRef<'_>>) -> Ty {
     let Some(t) = t else { return Ty::Error };
     let amounts = prelude.amount_names.clone();
-    crate::items::written_type(prelude, &amounts, t, &mut Vec::new()).unwrap_or(Ty::Error)
+    crate::items::written_type_in(prelude, file, &amounts, t, &mut Vec::new()).unwrap_or(Ty::Error)
 }
 
 /// The `//` comment lines just above `range` in `src`, joined.
@@ -1407,6 +1458,48 @@ pub fn declare_types_from(
                 .collect::<Vec<_>>()
         })
         .collect();
+    // The mod's type table [X1; the owner's decision, 2026-12-04]: a dependency's
+    // type whose bare name another dependency or the mod itself also declares is held
+    // under its mod's name (`beltworks.Speed`). The mod's code names it qualified or
+    // through an `import`, and its own surface names it bare. One the host's name
+    // keeps out stays out, as before.
+    let mut dep_types: Vec<(&str, String)> = Vec::new();
+    for f in all {
+        let (Some(origin), Some(sf)) = (f.origin, ast::SourceFile::cast(f.tree)) else {
+            continue;
+        };
+        prelude
+            .type_files
+            .insert(f.path.to_string(), origin.to_string());
+        for n in sf
+            .enums()
+            .filter_map(|e| e.name())
+            .chain(sf.structs().filter_map(|s| s.name()))
+            .chain(sf.traits().filter_map(|t| t.name()))
+        {
+            if !dep_types.iter().any(|(o, x)| *o == origin && *x == n.text) {
+                dep_types.push((origin, n.text.clone()));
+            }
+        }
+    }
+    for (origin, name) in &dep_types {
+        let shared =
+            own_names.contains(name) || dep_types.iter().any(|(o, x)| x == name && o != origin);
+        if shared && prelude.ty(name).is_none() {
+            prelude.held_types.insert(
+                (origin.to_string(), name.clone()),
+                format!("{origin}.{name}"),
+            );
+        }
+    }
+    let held_types = prelude.held_types.clone();
+    // The name a file's type is declared under: held, or its own.
+    let declared_as = |file: &str, name: &str| -> String {
+        origin_of(file)
+            .and_then(|o| held_types.get(&(o.to_string(), name.to_string())))
+            .cloned()
+            .unwrap_or_else(|| name.to_string())
+    };
     // A type's name is its own: not one the host already has (until imports exist
     // [X1], a mod's type that took one was never looked at, without a word), and
     // declared once in the mod. A declaration under a name already taken is
@@ -1430,7 +1523,19 @@ pub fn declare_types_from(
                     .iter()
                     .find(|(t, _, _)| *t == n.text.as_str())
                     .map(|(_, f, r)| (*f, *r));
-                if own_names.contains(&n.text) || prelude.ty(&n.text).is_some() {
+                if held_types.contains_key(&(origin.to_string(), n.text.clone())) {
+                    // Held under its mod's name; two dependencies with the name, and
+                    // the bare name is neither's.
+                    let mut of = dep_types.iter().filter(|(_, x)| *x == n.text);
+                    if let (Some((a, _)), Some((b, _))) = (of.next(), of.next())
+                        && !own_names.contains(&n.text)
+                        && prelude.clash(&n.text).is_none()
+                    {
+                        prelude
+                            .clashes
+                            .push((n.text.clone(), a.to_string(), b.to_string()));
+                    }
+                } else if own_names.contains(&n.text) || prelude.ty(&n.text).is_some() {
                     left_out.push((file, n.range));
                 } else if let Some((first_file, first)) = earlier {
                     left_out.push((file, n.range));
@@ -1551,11 +1656,12 @@ pub fn declare_types_from(
                     cases.push(c.text.clone());
                 }
             }
-            for d in case_renames(prelude, &name.text, &cases, e.cases()) {
+            let held = declared_as(file, &name.text);
+            for d in case_renames(prelude, &held, &cases, e.cases()) {
                 diags.push((file.to_string(), d));
             }
             prelude.enums.push(EnumSig {
-                name: name.text.clone(),
+                name: held,
                 cases,
                 public: e.is_pub(),
             });
@@ -1573,7 +1679,7 @@ pub fn declare_types_from(
                 continue;
             }
             prelude.traits.push(TraitSig {
-                name: name.text.clone(),
+                name: declared_as(file, &name.text),
                 fns: Vec::new(),
                 events: Vec::new(),
                 public: t.is_pub(),
@@ -1600,10 +1706,14 @@ pub fn declare_types_from(
         .flat_map(|s| s.traits.iter())
         .filter_map(|t| prelude.traits.get(*t as usize).map(|t| t.name.clone()))
         .collect();
-    for (_, tree) in files {
+    for (file, tree) in files {
         if let Some(sf) = ast::SourceFile::cast(tree) {
             for s in sf.structs() {
-                struct_offered.extend(s.traits().iter().map(|t| t.text.clone()));
+                struct_offered.extend(
+                    s.traits()
+                        .iter()
+                        .map(|t| prelude.type_name_in(file, &t.text).to_string()),
+                );
             }
         }
     }
@@ -1637,8 +1747,10 @@ pub fn declare_types_from(
     }
     // A struct's field may also be a list, a trait (any struct offering it, from
     // data) or a `ref` (a record's id); a field naming a type not yet known waits.
+    #[allow(clippy::too_many_arguments)]
     fn resolve_field(
         p: &HostPrelude,
+        file: &str,
         offered: &std::collections::BTreeSet<String>,
         script: bool,
         aliases: &AliasTypes<'_>,
@@ -1647,7 +1759,7 @@ pub fn declare_types_from(
     ) -> Option<(Ty, Option<String>, bool)> {
         let t = t?;
         let wrap = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
-        let field = |t| resolve_field(p, offered, script, aliases, depth, t);
+        let field = |t| resolve_field(p, file, offered, script, aliases, depth, t);
         // A map whose keys a map takes and whose values hold nothing unique
         // [A5; lang-core-2].
         if t.is_map() {
@@ -1677,7 +1789,8 @@ pub fn declare_types_from(
             if depth >= aliases.len() {
                 return None;
             }
-            let (ty, r, sc) = resolve_field(p, offered, script, aliases, depth + 1, Some(at))?;
+            let (ty, r, sc) =
+                resolve_field(p, file, offered, script, aliases, depth + 1, Some(at))?;
             if t.optional() && matches!(ty, Ty::Trait(_)) {
                 return None;
             }
@@ -1700,9 +1813,12 @@ pub fn declare_types_from(
         {
             return Some((wrap(Ty::Amount(i as u16)), None, false));
         }
-        match p.ty(&n.text)? {
+        // The type as the mod holds it: by its mod when qualified, a dependency's
+        // own in its surface [X1].
+        let named = p.type_written(file, t)?;
+        match p.ty(named)? {
             // A thing found in the world, kept by its lasting form [lang-core-4].
-            Ty::Trait(i) if !offered.contains(&n.text) => Some((wrap(Ty::Thing(i)), None, false)),
+            Ty::Trait(i) if !offered.contains(named) => Some((wrap(Ty::Thing(i)), None, false)),
             Ty::Trait(i) if !t.optional() => Some((Ty::Trait(i), None, false)),
             Ty::Trait(_) => None,
             ty => Some((wrap(ty), None, false)),
@@ -1710,6 +1826,7 @@ pub fn declare_types_from(
     }
     fn resolve(
         p: &HostPrelude,
+        file: &str,
         aliases: &AliasTypes<'_>,
         depth: usize,
         t: Option<ast::TypeRef<'_>>,
@@ -1721,13 +1838,13 @@ pub fn declare_types_from(
             if depth >= aliases.len() {
                 return None;
             }
-            let ty = resolve(p, aliases, depth + 1, Some(at))?;
+            let ty = resolve(p, file, aliases, depth + 1, Some(at))?;
             return Some(if t.optional() { Ty::opt(ty) } else { ty });
         }
         let found = if p.engine_qualified(t) {
             p.host_ty(&n.text)
         } else {
-            p.ty(&n.text)
+            p.ty(p.type_written(file, t)?)
         };
         match found? {
             Ty::Trait(_) => None,
@@ -1761,7 +1878,7 @@ pub fn declare_types_from(
                         let mut summed: Option<(u16, &patina_syntax::SyntaxToken)> = None;
                         for prm in c.params() {
                             let Some(pn) = prm.name() else { continue };
-                            match resolve(prelude, &alias_types, 0, prm.ty()) {
+                            match resolve(prelude, file, &alias_types, 0, prm.ty()) {
                                 Some(ty) => {
                                     given.push(prm.default().and_then(|d| {
                                         field_default(d, &pn.text, ty, prelude, &mut found)
@@ -1799,13 +1916,11 @@ pub fn declare_types_from(
                     match (ok, e.name()) {
                         (true, Some(n)) => {
                             let names: Vec<String> = cases.iter().map(|(c, _)| c.clone()).collect();
-                            for d in case_renames(prelude, &n.text, &names, e.cases()) {
+                            let held = declared_as(file, &n.text);
+                            for d in case_renames(prelude, &held, &names, e.cases()) {
                                 diags.push((file.to_string(), d));
                             }
-                            let ty = Ty::payload(PayloadTy {
-                                name: n.text.clone(),
-                                cases,
-                            });
+                            let ty = Ty::payload(PayloadTy { name: held, cases });
                             prelude.payloads.push(ty);
                             for (case, given) in defaults {
                                 prelude.case_defaults.push((ty, case, given));
@@ -1841,6 +1956,7 @@ pub fn declare_types_from(
                         }
                         match resolve_field(
                             prelude,
+                            file,
                             &struct_offered,
                             script_builtin,
                             &alias_types,
@@ -1866,17 +1982,18 @@ pub fn declare_types_from(
                     }
                     match (ok, s.name()) {
                         (true, Some(n)) => {
+                            let held = declared_as(file, &n.text);
                             let ty = Ty::strukt(StructTy {
-                                name: n.text.clone(),
+                                name: held.clone(),
                                 fields,
                                 unique: s.is_unique(),
                             });
                             let was = s.was();
                             if !was.is_empty() {
-                                renamed_structs.push((file.to_string(), n.text.clone(), was));
+                                renamed_structs.push((file.to_string(), held.clone(), was));
                             }
                             prelude.structs.push(StructSig {
-                                name: n.text.clone(),
+                                name: held,
                                 ty,
                                 defaults,
                                 broken,
@@ -2045,7 +2162,8 @@ pub fn declare_types_from(
             }
             let mut offered = Vec::new();
             for t in s.traits() {
-                match prelude.traits.iter().position(|x| x.name == t.text) {
+                let named = prelude.type_name_in(file, &t.text);
+                match prelude.traits.iter().position(|x| x.name == named) {
                     Some(i) => offered.push(i as u16),
                     // A dependency's struct offering a trait of a mod this one doesn't
                     // depend on: it offers nothing this mod can name (K1c).
@@ -2060,7 +2178,8 @@ pub fn declare_types_from(
                     )),
                 }
             }
-            if let Some(sig) = prelude.structs.iter_mut().find(|x| x.name == name.text) {
+            let held = declared_as(file, &name.text);
+            if let Some(sig) = prelude.structs.iter_mut().find(|x| x.name == held) {
                 sig.traits = offered;
             }
         }
@@ -2082,12 +2201,12 @@ pub fn declare_types_from(
                     .params()
                     .filter_map(|prm| {
                         let pn = prm.name()?;
-                        Some((pn.text.clone(), signature_type(prelude, prm.ty())))
+                        Some((pn.text.clone(), signature_type(prelude, file, prm.ty())))
                     })
                     .collect();
                 let ret = match f.ret() {
                     None => Ty::Unit,
-                    Some(r) => signature_type(prelude, Some(r)),
+                    Some(r) => signature_type(prelude, file, Some(r)),
                 };
                 fns.push(TraitFn {
                     name: name.text.clone(),
@@ -2095,7 +2214,7 @@ pub fn declare_types_from(
                     ret,
                     fails: f
                         .fails()
-                        .and_then(|t| resolve(prelude, &alias_types, 0, Some(t))),
+                        .and_then(|t| resolve(prelude, file, &alias_types, 0, Some(t))),
                     has_default: f.body().is_some() || f.arrow_value().is_some(),
                     acts: f.acts(),
                     doc: ast::doc_before(t.0, f.0),
@@ -2109,7 +2228,7 @@ pub fn declare_types_from(
                         .params()
                         .filter_map(|p| {
                             let pn = p.name()?;
-                            Some((pn.text.clone(), signature_type(prelude, p.ty())))
+                            Some((pn.text.clone(), signature_type(prelude, file, p.ty())))
                         })
                         .collect();
                     Some(TraitEvent { name, params })
@@ -2147,7 +2266,9 @@ pub fn declare_types_from(
             }
             match origin {
                 Some(o) => {
-                    prelude.origins.insert(n.text.clone(), o.to_string());
+                    prelude
+                        .origins
+                        .insert(declared_as(file, &n.text), o.to_string());
                 }
                 None if public && !file.is_empty() => {
                     prelude.publics.insert(n.text.clone());
@@ -2230,7 +2351,7 @@ pub fn declare_types_from(
                     // its lasting id, an asset as its key, and either may be missing
                     // (`T?`) [X4, rung 13]; a list, a map, a thing and a struct's trait
                     // value as a call to a `pub fn` carries them [X4 (b)].
-                    let found = signature_type(prelude, Some(ty));
+                    let found = signature_type(prelude, file, Some(ty));
                     if found.is_error() || prelude.trait_call_carries(found) {
                         continue;
                     }
@@ -2257,7 +2378,7 @@ pub fn declare_types_from(
             }
             for e in t.events() {
                 for ty in e.params().filter_map(|p| p.ty()) {
-                    let found = signature_type(prelude, Some(ty));
+                    let found = signature_type(prelude, file, Some(ty));
                     if found.is_error() || (prelude.carries(found) && found != Ty::Unit) {
                         continue;
                     }

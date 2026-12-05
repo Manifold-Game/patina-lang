@@ -388,3 +388,270 @@ fn a_value_that_carries_no_qualification_is_still_the_clash() {
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert_eq!(errs[0].0, "P0609");
 }
+
+// ---- A type two dependencies share: a type table per mod ----------------------------
+
+const ONE: &str = "pub enum Mood { calm, cross }
+pub struct Pos { x: int, y: int }
+pub trait Glow {
+    fn glow() acts
+}
+
+pub component Heart: Glow {
+    pub var felt = 0
+
+    pub fn feel(m: Mood) {
+        if m == .cross { felt += 1 }
+    }
+
+    pub fn at() -> Pos {
+        return Pos(x: felt, y: 0)
+    }
+
+    fn glow() acts {
+        felt = 0
+    }
+}
+";
+
+const TWO: &str = "pub enum Mood { glad, sad, mad }
+pub struct Pos { x: int, y: int, z: int }
+pub trait Glow {
+    fn glow() acts
+}
+
+pub component Soul: Glow {
+    pub var felt = 0
+
+    pub fn feel(m: Mood) {
+        if m == .mad { felt += 1 }
+    }
+
+    fn glow() acts {
+        felt = 2
+    }
+}
+";
+
+fn two_moods(backend: &Arc<Backend>) -> Vec<patina_sema::Interface> {
+    vec![
+        provider(backend, "one", None, &[("one.pta", ONE)], Vec::new()),
+        provider(backend, "two", None, &[("two.pta", TWO)], Vec::new()),
+    ]
+}
+
+#[test]
+fn a_type_two_dependencies_share_is_named_by_its_mod_or_an_import() {
+    let Some(backend) = backend() else { return };
+    let b = dependent(
+        &backend,
+        "import two.Mood as Feeling
+
+component Moody {
+    needs heart: Heart
+    needs soul: Soul
+    sync var seen = 0
+
+    fn rank(m: one.Mood) -> int {
+        return match m {
+            .calm => 0
+            .cross => 1
+            else => 2
+        }
+    }
+
+    on use(by: Player) {
+        heart.feel(one.Mood.cross)
+        heart.feel(.calm)
+        soul.feel(.glad)
+        let f: Feeling = Feeling.sad
+        soul.feel(f)
+        let p = one.Pos(x: 1, y: 2)
+        let q: two.Pos = two.Pos(x: 1, y: 2, z: 3)
+        seen = rank(.cross) + p.x + q.z + heart.at().x
+        seen += world.count(one.Glow)
+        for g in world.all(two.Glow) {
+            g.glow()
+        }
+    }
+}
+",
+        two_moods(&backend),
+        &[],
+    );
+    assert_eq!(errors(&b), vec![]);
+    linked(b);
+}
+
+#[test]
+fn a_type_two_dependencies_share_written_bare_is_p0609_where_used() {
+    let Some(backend) = backend() else { return };
+    for (src, at) in [
+        ("component C {\n    fn f(m: Mood) { }\n}\n", "Mood"),
+        (
+            "component C {\n    on use(by: Player) {\n        let m = Mood.calm\n    }\n}\n",
+            "Mood",
+        ),
+        (
+            "component C {\n    on use(by: Player) {\n        let p = Pos(x: 1, y: 2)\n    }\n}\n",
+            "Pos",
+        ),
+    ] {
+        let b = dependent(&backend, src, two_moods(&backend), &[]);
+        let errs: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errs.len(), 1, "{src}\n{errs:#?}");
+        assert_eq!(errs[0].code, "P0609", "{src}\n{errs:#?}");
+        assert!(
+            errs[0]
+                .message
+                .contains(&format!("`{at}` is a type of both `one` and `two`")),
+            "{errs:#?}"
+        );
+        assert!(
+            errs[0]
+                .help
+                .as_deref()
+                .is_some_and(|h| h.contains(&format!("`one.{at}`"))),
+            "{errs:#?}"
+        );
+    }
+}
+
+/// A dependency's surface names its own types bare, whatever the mod being built
+/// calls its own: the mod's `Mood` is its own in its code, and `one`'s `feel` still
+/// takes `one`'s.
+#[test]
+fn a_dependencys_surface_names_its_own_types_whatever_the_mod_calls_its_own() {
+    let Some(backend) = backend() else { return };
+    let one = provider(&backend, "one", None, &[("one.pta", ONE)], Vec::new());
+    let b = dependent(
+        &backend,
+        "enum Mood { happy, blue }
+
+component Moody {
+    needs heart: Heart
+    sync var seen = 0
+
+    on use(by: Player) {
+        heart.feel(.cross)
+        heart.feel(one.Mood.calm)
+        let mine = Mood.blue
+        if mine == .blue { seen += 1 }
+    }
+}
+",
+        vec![one],
+        &[],
+    );
+    assert_eq!(errors(&b), vec![]);
+    linked(b);
+}
+
+/// The mod holds `one`'s `Mood` as `one.Mood`, and a call between the mods still
+/// spells it as `one` does: caller and callee agree on the function's signature.
+#[test]
+fn a_held_type_is_spelled_as_its_own_mod_spells_it() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/one.pta", ONE.to_string());
+    let callee = db
+        .build("one", &Default::default())
+        .linked
+        .expect("one links");
+    let offered = declared(&backend, &callee);
+    let feel = items(at(&offered, "calls.functions"))
+        .iter()
+        .find(|f| text(at(f, "name")) == "one::Heart.feel")
+        .cloned()
+        .expect("one offers feel");
+    let caller = linked(dependent(
+        &backend,
+        "component Moody {
+    needs heart: Heart
+
+    on use(by: Player) {
+        heart.feel(one.Mood.cross)
+    }
+}
+",
+        two_moods(&backend),
+        &[],
+    ));
+    let used = declared(&backend, &caller);
+    let uses = items(at(&used, "calls.uses"));
+    let call = uses
+        .iter()
+        .find(|u| text(at(u, "name")) == "one::Heart.feel")
+        .unwrap_or_else(|| panic!("the caller uses feel: {uses:?}"));
+    assert_eq!(uint(at(call, "signature")), uint(at(&feel, "signature")));
+}
+
+/// The scripts of e2e/manifold/tests/qualified_names.rs, built here as they are
+/// there: two mods with a `Mood` each, and a game that names each by its mod's id
+/// with `_` for `-`, or through an import.
+#[test]
+fn the_e2e_scripts_build() {
+    let Some(backend) = backend() else { return };
+    let one = provider(
+        &backend,
+        "patina-e2e-moods-one",
+        None,
+        &[(
+            "main.pta",
+            "pub enum Mood { calm, cross }
+
+pub component Heart {
+    sync var felt = 0
+
+    pub fn feel(m: Mood) {
+        if m == .cross { felt += 10 } else { felt += 1 }
+    }
+}
+",
+        )],
+        Vec::new(),
+    );
+    let two = provider(
+        &backend,
+        "patina-e2e-moods-two",
+        None,
+        &[(
+            "main.pta",
+            "pub enum Mood { glad, sad, mad }
+
+pub component Soul {
+    sync var felt = 0
+
+    pub fn feel(m: Mood) {
+        if m == .mad { felt += 100 } else { felt += 1 }
+    }
+}
+",
+        )],
+        Vec::new(),
+    );
+    let b = dependent(
+        &backend,
+        "import patina_e2e_moods_two.Mood as Feeling
+
+component Moody {
+    needs heart: Heart
+    needs soul: Soul
+    sync var uses = 0
+
+    on use(user: Entity) {
+        uses += 1
+        heart.feel(patina_e2e_moods_one.Mood.cross)
+        heart.feel(.calm)
+        let f: Feeling = Feeling.mad
+        soul.feel(f)
+    }
+}
+",
+        vec![one, two],
+        &[],
+    );
+    assert_eq!(errors(&b), vec![]);
+    linked(b);
+}

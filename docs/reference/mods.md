@@ -26,9 +26,11 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
   (`import base_logic.Zone`, `base_logic.Zone`, `if mod base_logic`), since `-` is
   subtraction in code. Two mods it could be, one with `_` there and one with `-`, are an
   error where named (P0609).
-- A name two dependencies share is in scope from neither, and using it bare is an error
-  where it is used (P0609). Say which by its mod (`needs belt: beltworks.Conveyor`,
-  `world.all(minecarts.Conveyor)`), or rename one for a file. A value a qualified query
+- A name two dependencies share, a component's or a type's, is in scope from neither,
+  and using it bare is an error where it is used (P0609). Say which by its mod (`needs
+  belt: beltworks.Conveyor`, `world.all(minecarts.Conveyor)`, `beltworks.Speed.fast`,
+  `beltworks.Pos(x: 1)`), or rename one for a file. Each dependency's own surface still
+  names its types bare: `beltworks`' `fn set(s: Speed)` takes beltworks' `Speed`. A value a qualified query
   found carries the qualification: in `for belt in world.all(beltworks.Conveyor)`,
   `belt.Conveyor` is beltworks', as long as the value is known to carry only one
   `Conveyor`.

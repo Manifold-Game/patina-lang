@@ -1253,7 +1253,9 @@ impl Backend {
         // are gathered: each calls its trait's entry for the mod's own things
         // [lists-seams S6].
         for name in calling::called_with_prefix(&m, "patina.each.") {
-            let found = name.split_once('.').and_then(|(tname, fname)| {
+            // The trait's name may hold a `.` (`two.Glow`, held by its mod's name),
+            // its function's never [X1].
+            let found = name.rsplit_once('.').and_then(|(tname, fname)| {
                 let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
                 let method = input.prelude.traits[t]
                     .fns
@@ -1283,7 +1285,9 @@ impl Backend {
         }
         let mut thunks: Vec<Thunk> = Vec::new();
         for name in calling::called_with_prefix(&m, "patina.trait.") {
-            let found = name.split_once('.').and_then(|(tname, fname)| {
+            // The trait's name may hold a `.` (`two.Glow`, held by its mod's name),
+            // its function's never [X1].
+            let found = name.rsplit_once('.').and_then(|(tname, fname)| {
                 let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
                 let method = input.prelude.traits[t]
                     .fns
@@ -2366,7 +2370,9 @@ impl Backend {
         // The trait functions the mod's items call on their own stacks, through
         // `calls.call-on-item` [items-1, R12.5].
         for name in calling::called_with_prefix(&m, "patina.item_trait.") {
-            let found = name.split_once('.').and_then(|(tname, fname)| {
+            // The trait's name may hold a `.` (`two.Glow`, held by its mod's name),
+            // its function's never [X1].
+            let found = name.rsplit_once('.').and_then(|(tname, fname)| {
                 let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
                 let method = input.prelude.traits[t]
                     .fns

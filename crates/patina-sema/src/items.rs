@@ -6780,10 +6780,9 @@ pub fn written_type_in(
         return Some(Ty::Error);
     }
     let tn = t.name()?;
-    let named = match t.qualifier() {
-        Some(_) => tn.text.as_str(),
-        None => prelude.type_name_in(file, &tn.text),
-    };
+    // As the mod holds it: by its mod when qualified, as the file names it bare
+    // otherwise [X1].
+    let named = prelude.type_written(file, t).unwrap_or(&tn.text);
     let found = if prelude.engine_qualified(t) {
         // `engine.Aim` [the owner's decision, 2026-12-04].
         prelude.host_ty(named)
@@ -6901,7 +6900,8 @@ pub fn imports_of(
             .dep_components
             .iter()
             .any(|(dm, dn, _)| *dm == id && *dn == n.text);
-        let ty = prelude.ty(&n.text).is_some() && prelude.mod_of(&n.text) == id;
+        let held = prelude.type_of_mod(&id, &n.text);
+        let ty = prelude.ty(held).is_some() && prelude.mod_of(held) == id;
         if !component && !ty {
             // A type of its that the mod's own, the engine's or another dependency's
             // name keeps out of scope, or a block or an amount.
@@ -6939,7 +6939,10 @@ pub fn clash_error(name: &str, kind: &str, a: &str, b: &str, at: TextRange) -> D
         format!("`{name}` is a {kind} of both `{a}` and `{b}`, so this can't say which."),
     )
     .help(format!(
-        "Say which: `{a}.{name}`, or name one for this file with `import {a}.{name} as …` at its top."
+        "Say which: `{0}.{name}`, or name one for this file with `import {0}.{name} as …` at its top.",
+        // As code writes the mod's id: a `-` of it as `_` [the owner's decision,
+        // 2026-12-04].
+        a.replace('-', "_")
     ))
 }
 
@@ -6955,7 +6958,11 @@ pub fn no_type(prelude: &HostPrelude, name: &SyntaxToken) -> Diagnostic {
                 name.text
             ),
         )
-        .help("Two of this mod's dependencies use the name. Saying which one is meant isn't built in this compiler yet."),
+        .help(format!(
+            "Say which: `{1}.{0}`, or name one for this file with `import {1}.{0} as …` at its top.",
+            name.text,
+            a.replace('-', "_")
+        )),
         None => Diagnostic::error(
             "P0201",
             name.range,
@@ -6994,8 +7001,9 @@ pub fn mod_known(prelude: &HostPrelude, t: ast::TypeRef<'_>, diags: &mut Vec<Dia
         }
     };
     if let Some(n) = t.name()
-        && prelude.ty(&n.text).is_some()
-        && prelude.mod_of(&n.text) != id
+        && let held = prelude.type_of_mod(id, &n.text)
+        && prelude.ty(held).is_some()
+        && prelude.mod_of(held) != id
     {
         diags.push(Diagnostic::error(
             "P0201",
