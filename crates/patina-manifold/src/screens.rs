@@ -97,6 +97,201 @@ fn var_keyword(script: &str, name: TextRange) -> Option<u32> {
     whole.then_some(at as u32)
 }
 
+/// The block components the mod's blocks keep on their cells, by the engine's key
+/// (`game:jar--public`): what a screen about a block shows [screens-text-1].
+fn held<'c>(mod_id: &str, components: &'c [ComponentSig]) -> Vec<(String, &'c ComponentSig)> {
+    components
+        .iter()
+        .filter(|c| c.is_component() && c.foreign.is_none())
+        .filter(|c| {
+            components
+                .iter()
+                .any(|b| b.is_block() && b.needs.iter().any(|n| n.component == c.name))
+        })
+        .filter_map(|c| Some((crate::decls::held_part(c)?.key(mod_id), c)))
+        .collect()
+}
+
+/// A bound path in the mod's own namespace, taken apart.
+struct Named {
+    /// The path up to its fields, its subject included (`me/game:counter.count`).
+    component_path: String,
+    /// The component's name after the namespace: its snake-case name, or a block's
+    /// component's engine key (`jar--public`).
+    comp: String,
+    /// The var it reads, if any.
+    var: Option<String>,
+    /// A list source (`all(game:score, …)`): only the component must exist.
+    list: bool,
+}
+
+/// `bound` taken apart, if it names a component of the namespace `prefix`
+/// (`game:`).
+fn named(bound: &str, prefix: &str) -> Option<Named> {
+    // `all(game:score, by: …)`: the component must exist.
+    let (component_path, list) = match bound.strip_prefix("all(") {
+        Some(rest) => (
+            rest.split([',', ')'])
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string(),
+            true,
+        ),
+        None => (bound.to_string(), false),
+    };
+    let after_subject = component_path.rsplit('/').next().unwrap_or(&component_path);
+    let local = after_subject.strip_prefix(prefix)?;
+    let mut chain = local.split('.');
+    let comp = chain.next().unwrap_or("").to_string();
+    let var = chain.next().map(str::to_string);
+    Some(Named {
+        component_path,
+        comp,
+        var,
+        list,
+    })
+}
+
+/// The component a binding names by `comp`: by its snake-case name, or a block's
+/// component by its engine key (`jar--public`).
+fn component_named<'c>(
+    comp: &str,
+    prefix: &str,
+    components: &'c [ComponentSig],
+    held: &[(String, &'c ComponentSig)],
+) -> Option<&'c ComponentSig> {
+    let block_key = format!("{prefix}{comp}");
+    components
+        .iter()
+        .find(|c| c.is_component() && snake(&c.name) == comp)
+        .or_else(|| held.iter().find(|(k, _)| *k == block_key).map(|(_, c)| *c))
+}
+
+/// A var of the mod's own component that a screen file shows: a binding the check
+/// passes, of a `sync` var or a client component's ([`shown`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// The screen file.
+    pub screen: String,
+    /// The component's name, as the script writes it, and the var's.
+    pub component: String,
+    pub var: String,
+}
+
+/// Every var of the mod's own components that the screen file `path` shows: what
+/// [`gone`] holds the next build to [C5].
+pub fn shown(path: &str, text: &str, mod_id: &str, components: &[ComponentSig]) -> Vec<Shown> {
+    let prefix = format!("{mod_id}:");
+    let held = held(mod_id, components);
+    let mut out: Vec<Shown> = Vec::new();
+    for (bound, _) in bound_paths(text) {
+        let Some(n) = named(&bound, &prefix) else {
+            continue;
+        };
+        let (false, Some(var)) = (n.list, n.var) else {
+            continue;
+        };
+        let Some(c) = component_named(&n.comp, &prefix, components, &held) else {
+            continue;
+        };
+        let showable = c
+            .var(&var)
+            .is_some_and(|(_, v)| v.audience != Audience::Server || c.client.is_some());
+        let s = Shown {
+            screen: path.to_string(),
+            component: c.name.clone(),
+            var,
+        };
+        if showable && !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// The screens checked both ways [C5]: each var the last build's screens showed
+/// (`was`, from [`shown`]) that a screen still binds, and that the script has since
+/// taken away or made no longer `sync`, is the script's error too (P0630), at the
+/// component or at the var, beside the screen file's own (P0602, P0603). `screens`
+/// gives a screen file's text by its path, `scripts` a script's. With the errors, the
+/// vars they stand for, which the next build holds to again: an error stays until
+/// the var is back or the screen no longer binds it.
+pub fn gone<'t>(
+    was: &[Shown],
+    mod_id: &str,
+    components: &[ComponentSig],
+    screens: &dyn Fn(&str) -> Option<&'t str>,
+    scripts: &dyn Fn(&str) -> Option<&'t str>,
+) -> (Vec<Diagnostic>, Vec<Shown>) {
+    let prefix = format!("{mod_id}:");
+    let held = held(mod_id, components);
+    let mut out = Vec::new();
+    let mut standing = Vec::new();
+    for s in was {
+        let Some(text) = screens(&s.screen) else {
+            continue;
+        };
+        // Where the screen still binds it, by the component it is now.
+        let Some(at) = bound_paths(text).into_iter().find_map(|(bound, range)| {
+            let n = named(&bound, &prefix)?;
+            let c = component_named(&n.comp, &prefix, components, &held)?;
+            (!n.list && c.name == s.component && n.var.as_deref() == Some(s.var.as_str()))
+                .then_some(range)
+        }) else {
+            continue;
+        };
+        let Some(c) = components
+            .iter()
+            .find(|c| c.is_component() && c.name == s.component)
+        else {
+            continue;
+        };
+        let line = text[..at.start as usize].matches('\n').count() + 1;
+        let screen = s.screen.rsplit('/').next().unwrap_or(&s.screen);
+        match c.var(&s.var) {
+            None => out.push(
+                Diagnostic::error(
+                    "P0630",
+                    c.name_range,
+                    format!(
+                        "`{}` is shown by {screen} (line {line}): removing it leaves that binding with nothing to show",
+                        s.var
+                    ),
+                )
+                .help("put it back, or change the screen's binding")
+                .in_file(&c.file),
+            ),
+            Some((_, v)) if v.audience == Audience::Server && c.client.is_none() => {
+                let mut d = Diagnostic::error(
+                    "P0630",
+                    v.name_range,
+                    format!(
+                        "`{}.{}` is shown by {screen} (line {line}): without `sync` no screen can show it",
+                        c.name, s.var
+                    ),
+                )
+                .help("put `sync` back, or take the binding out of the screen")
+                .in_file(&c.file);
+                if let Some(at) = scripts(&c.file).and_then(|t| var_keyword(t, v.name_range)) {
+                    d = d.fix_edits(
+                        format!("Add `sync` to `{}.{}`", c.name, s.var),
+                        vec![Edit {
+                            range: TextRange::empty(at),
+                            insert: "sync ".into(),
+                            file: Some(c.file.clone()),
+                        }],
+                    );
+                }
+                out.push(d);
+            }
+            Some(_) => continue,
+        }
+        standing.push(s.clone());
+    }
+    (out, standing)
+}
+
 /// Check `text` (the file `path`) against `components` of mod `mod_id`. `scripts`
 /// gives a script's text by its path in the mod: a fix that adds `sync` edits the
 /// var's declaration there [C5].
@@ -109,18 +304,7 @@ pub fn check<'t>(
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let prefix = format!("{mod_id}:");
-    // The block components the mod's blocks keep on their cells, by the engine's key
-    // (`game:jar--public`): what a screen about a block shows [screens-text-1].
-    let held: Vec<(String, &ComponentSig)> = components
-        .iter()
-        .filter(|c| c.is_component() && c.foreign.is_none())
-        .filter(|c| {
-            components
-                .iter()
-                .any(|b| b.is_block() && b.needs.iter().any(|n| n.component == c.name))
-        })
-        .filter_map(|c| Some((crate::decls::held_part(c)?.key(mod_id), c)))
-        .collect();
+    let held = held(mod_id, components);
     if let Some((with, at)) = block_subject(text)
         && with.starts_with(&prefix)
         && !held.iter().any(|(k, _)| *k == with)
@@ -145,32 +329,17 @@ pub fn check<'t>(
     }
     let until = until_paths(text);
     for (bound, range) in bound_paths(text) {
-        // `all(game:score, by: …)`: the component must exist.
-        let (component_path, list) = match bound.strip_prefix("all(") {
-            Some(rest) => (
-                rest.split([',', ')'])
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_string(),
-                true,
-            ),
-            None => (bound.clone(), false),
-        };
-        let after_subject = component_path.rsplit('/').next().unwrap_or(&component_path);
-        let Some(local) = after_subject.strip_prefix(&prefix) else {
+        let Some(Named {
+            component_path,
+            comp,
+            var,
+            list,
+        }) = named(&bound, &prefix)
+        else {
             continue;
         };
-        let mut chain = local.split('.');
-        let comp = chain.next().unwrap_or("");
-        let var = chain.next();
-        // A block's component is named by its engine key (`jar--public`).
-        let block_key = format!("{prefix}{comp}");
-        let Some(c) = components
-            .iter()
-            .find(|c| c.is_component() && snake(&c.name) == comp)
-            .or_else(|| held.iter().find(|(k, _)| *k == block_key).map(|(_, c)| *c))
-        else {
+        let var = var.as_deref();
+        let Some(c) = component_named(&comp, &prefix, components, &held) else {
             out.push(
                 Diagnostic::error(
                     "P0601",

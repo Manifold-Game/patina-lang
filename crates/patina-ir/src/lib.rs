@@ -622,6 +622,11 @@ pub const ASSET_ID_MARK: i32 = i32::MIN;
 /// `patina.print.<level>(text, len, site)`: a line in the script log, at level 0
 /// (info), 1 (warn) or 2 (error), with the print's site.
 pub const PRINT: &str = "patina.print.";
+/// `patina.print_text.<level>(message, len, site)`: [`PRINT`] of text for each
+/// reader, the host's message (its key and arguments, in the host's wire form). The
+/// host backend writes it to the log as its key and arguments where the host takes
+/// text, else as its key [C11; screens-text-1 E5].
+pub const PRINT_TEXT: &str = "patina.print_text.";
 /// `patina.client.owners.<c>(ctx)`: client code is about to read a `sync(owner)` var
 /// of the needed component `c` (by index), which only its owner's machine is sent.
 /// The host backend provides it, since it knows what the run's table says of the

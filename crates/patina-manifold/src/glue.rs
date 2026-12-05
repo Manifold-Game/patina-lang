@@ -2617,6 +2617,69 @@ impl<'a> Glue<'a> {
         Ok(b.finish())
     }
 
+    /// [`patina_ir::PRINT_TEXT`] at `level`: a message (text for each reader) to
+    /// `diagnostics.log-text`, which writes its key and arguments (screens-text-1
+    /// E5); on a host without it, the message's key to `diagnostics.log`.
+    pub fn print_text_fn(&self, m: &mut Module, level: u8) -> Result<Function, String> {
+        let iface = self.iface("manifold:core/diagnostics");
+        if abi::import_sig(self.types.resolve, &iface, "log-text").is_err() {
+            // The log takes words only: the message's key, then `print`.
+            let words = format!("{}{level}", patina_ir::PRINT);
+            if m.function(&words).is_none() {
+                let f = self.print_fn(m, level)?;
+                m.functions.push(f);
+            }
+            let mut b = FnBuilder::new(
+                format!("{}{level}", patina_ir::PRINT_TEXT),
+                vec![ValTy::I32, ValTy::I32, ValTy::I32],
+                vec![],
+            );
+            let (ptr, len, site) = (b.param(0), b.param(1), b.param(2));
+            let key = b.call_fn(
+                patina_ir::text::KEY,
+                vec![l(ptr), l(len)],
+                &[ValTy::I32, ValTy::I32],
+            );
+            b.call_fn(&words, vec![l(key[0]), l(key[1]), l(site)], &[]);
+            b.ret(vec![]);
+            return Ok(b.finish());
+        }
+        let (callee, sig) = self.import(m, &iface, "log-text")?;
+        let levels = self.types.param_of(&iface, "log-text", "level")?;
+        let case = self.types.case(
+            &levels,
+            ["info", "warn", "error"][usize::from(level.min(2))],
+        )?;
+        let at = self.types.param_of(&iface, "log-text", "at")?;
+        let mapped = self.types.case(&at, "mapped")?;
+        let mut b = FnBuilder::new(
+            format!("{}{level}", patina_ir::PRINT_TEXT),
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![],
+        );
+        // level; text; at: mapped(site).
+        let mut args = vec![
+            i32c(case as i32),
+            l(b.param(0)),
+            l(b.param(1)),
+            i32c(mapped as i32),
+            l(b.param(2)),
+        ];
+        args.extend(
+            sig.params[args.len().min(sig.params.len())..]
+                .iter()
+                .map(|t| zero(*t)),
+        );
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
     /// `find_player(body) -> (found, peer, hi, lo)`: the connected player whose body
     /// is `body`.
     fn find_player(&self, m: &mut Module) -> Result<Function, String> {

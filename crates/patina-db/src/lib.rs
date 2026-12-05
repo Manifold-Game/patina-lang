@@ -707,6 +707,9 @@ pub struct Db {
     /// written: the component and member it was, its place's shape, and its line
     /// [H2]. An edit that takes the member away is also the script's error.
     brain_names: BTreeMap<(String, String), BrainName>,
+    /// What the last build's screen files showed of the mod's vars [C5]: an edit
+    /// that takes one away, or makes it no longer `sync`, is also the script's error.
+    screen_vars: Vec<screens::Shown>,
     /// Keep what a check-only build knows ([`Db::set_keep_analysis`]).
     keep_analysis: bool,
     /// Build a release: no part declares a draft ([`Db::set_release`]).
@@ -759,6 +762,7 @@ impl Db {
             contract: false,
             check_only: false,
             brain_names: BTreeMap::new(),
+            screen_vars: Vec::new(),
             keep_analysis: false,
             release: false,
             adopted_kinds: BTreeMap::new(),
@@ -2313,6 +2317,32 @@ impl Db {
                 &scripts,
             ));
         }
+        // Both ways [C5]: a var the last build's screens showed, taken away or made
+        // no longer `sync` since (in `patina watch` and the studio, which hold the
+        // last build), is the script's error too, at its component or its var.
+        let standing = {
+            let scripts = |file: &str| self.files.get(file).map(String::as_str);
+            let screen_text = |file: &str| self.screens.get(file).map(String::as_str);
+            let (said, standing) = screens::gone(
+                &self.screen_vars,
+                prelude.key_ns(mod_id),
+                &components,
+                &screen_text,
+                &scripts,
+            );
+            diagnostics.extend(said);
+            standing
+        };
+        // What the next build holds to: what this one's screens show, and the vars
+        // still in error, until they are back or no screen binds them.
+        self.screen_vars = self
+            .screens
+            .iter()
+            .flat_map(|(path, text)| {
+                screens::shown(path, text, prelude.key_ns(mod_id), &components)
+            })
+            .chain(standing)
+            .collect();
 
         // What the mod's calls need of the platform, against what its `mod.toml`
         // asks for in `uses` [FL C09]: in a build that read one (a mod folder's, the
