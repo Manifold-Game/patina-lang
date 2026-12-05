@@ -1,0 +1,6 @@
+# Written by `patina build`.
+*.component.wasm
+contract.toml
+*.patina-tmp
+# The catalog of the mod's text, written by `patina build` (screens-text-1).
+patina-text.ftl

@@ -1,0 +1,5 @@
+// The blocks the mod declares, as asset paths under assets/.
+[
+    "blocks/slab.ron",
+    "blocks/trowel.ron",
+]

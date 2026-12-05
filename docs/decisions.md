@@ -107,7 +107,7 @@ not listed here is still open.
 - A component is declared with an explicit block: `component Name { … }`. One file may
   hold several components and shared helpers. <!-- proof: test e2e/manifold/tests/worlds.rs::a_lever_opens_a_crypt_sends_its_user_and_closes_it; ladder examples/scripts/03-minigame/king_of_the_hill.pta -->
 - `let` is a setting: you tune it per entity in the inspector, and code can read it but
-  not change it. `var` is state: it changes while the game runs and is saved. <!-- proof: test crates/patina-db/tests/review_driver_reuse.rs::a_label_on_a_setting_follows_it_when_the_body_moves; error P0323; test e2e/manifold/tests/counter.rs::the_click_counter_end_to_end; untested tuning a setting per entity in the inspector -->
+  not change it. `var` is state: it changes while the game runs and is saved. (Not built yet: the studio's inspector; a setting is tuned per entity in archetype data today.) <!-- proof: test crates/patina-db/tests/review_driver_reuse.rs::a_label_on_a_setting_follows_it_when_the_body_moves; error P0323; test e2e/manifold/tests/counter.rs::the_click_counter_end_to_end; not-built the inspector tuning a setting per entity -->
 - A setting may point at a thing placed in the world (`let spawn_point: Marker`,
   `let road: Path`, `let start_button: Button`): it is the thing's lasting id, as `Zone`
   is, and a handler may hear its events (`on start_button.pressed`).
@@ -124,7 +124,7 @@ not listed here is still open.
   cleared reference, not which settings changed [built 2026-11-20 (lang-core-3); decided by
   the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-db/tests/lang_core_3.rs::settings_changed_is_heard_as_the_entity_s_event; test e2e/manifold/tests/lang_core_3.rs::settings_changed_hears_an_editor_s_change; test e2e/manifold/tests/door.rs::the_locked_door_end_to_end; test crates/patina-db/tests/timer_system.rs::a_due_timer_runs_and_says_its_interval; test e2e/manifold/tests/proofs_e_world.rs::settings_hear_a_new_default_and_an_unset_read_fails_the_run; test e2e/manifold/tests/proofs_e_world.rs::a_pointed_at_thing_is_not_despawned_by_code_and_destroyed_clears_the_setting -->
 - `needs hinge: Hinge` declares a sibling component. The studio adds it for you, and you
-  reach it by the name you gave it. <!-- proof: ladder examples/scripts/01-door/locked_door.pta; test e2e/manifold/tests/door.rs::the_locked_door_end_to_end; untested the studio adding a needed component -->
+  reach it by the name you gave it. (Not built yet: the studio's adding it; data lists it today.) <!-- proof: ladder examples/scripts/01-door/locked_door.pta; test e2e/manifold/tests/door.rs::the_locked_door_end_to_end; not-built the studio adding a needed component -->
 - A member is used by its bare name. A local or parameter may not reuse a member's name,
   so there is never any ambiguity; neither may a loop's name or an `if let` name
   [the last two decided under the owner's delegation, 2026-11-13]. `self` only passes the
@@ -139,7 +139,7 @@ not listed here is still open.
   script component is named once, by its key, and means every part of it; a part named
   beside it merges into it, and a var no part has is the engine's error at the value.
   The build no longer checks an archetype's parts (replaces "an archetype that lists a
-  component without all its parts is an error") [second engine wave, 2026-11-14]. <!-- proof: test crates/patina-db/tests/review_backend_values.rs::bk7_a_part_the_entity_lacks_reads_its_declared_values; test crates/patina-db/tests/review_backend_values.rs::bk7_a_change_to_a_part_the_entity_lacks_inserts_it; test crates/patina/tests/review_driver_inputs.rs::an_archetype_that_names_a_component_without_listing_its_parts_builds; test e2e/manifold/tests/probes_server.rs::a_component_named_once_in_an_archetype_is_all_of_it; untested a part named beside it merging and the engine's error for a var no part has -->
+  component without all its parts is an error") [second engine wave, 2026-11-14]. <!-- proof: test crates/patina-db/tests/review_backend_values.rs::bk7_a_part_the_entity_lacks_reads_its_declared_values; test crates/patina-db/tests/review_backend_values.rs::bk7_a_change_to_a_part_the_entity_lacks_inserts_it; test crates/patina/tests/review_driver_inputs.rs::an_archetype_that_names_a_component_without_listing_its_parts_builds; test e2e/manifold/tests/probes_server.rs::a_component_named_once_in_an_archetype_is_all_of_it; test e2e/manifold/tests/proofs_f_things.rs::a_part_named_beside_its_component_merges_into_it; test e2e/manifold/tests/proofs_f_things.rs::a_var_no_part_has_is_the_engines_error_at_the_value -->
 - The entity a component sits on is reached through `entity.`: `entity.despawn()`,
   `entity.position`, `entity.model.part("hinge")` [C7]. <!-- proof: ladder examples/scripts/02-coin/coin.pta; ladder examples/scripts/01-door/hinge.pta; test e2e/manifold/tests/coin.rs::the_coin_end_to_end -->
 - Another entity's component is `thing.ComponentName`: `player.CoinPurse.add(1)`, or
@@ -154,7 +154,7 @@ not listed here is still open.
   surface batch, and another mod reads a `pub var` since base-lib-2, below.) <!-- proof: test crates/patina-db/tests/tower_defense.rs::another_entitys_var_is_read; error P0213; test crates/patina-db/tests/x4_calls.rs::a_dependencys_pub_var_is_read_through_its_function; test crates/patina-db/tests/surface.rs::a_needed_components_vars_and_settings_are_read; test crates/patina-db/tests/review_sema_rules.rs::s12_reading_a_needed_component_s_var_builds; test crates/patina-db/tests/surface.rs::a_pub_var_is_changed_anywhere_in_its_own_mod -->
 - A component goes on the thing whose state it holds. Player data goes on the player
   archetype (Studio › Experience › Player components) [C1]. Logic that belongs to a whole
-  world is a world component, reached as `world.KingOfTheHill` [M1]. <!-- proof: test e2e/manifold/tests/koth.rs::the_round_end_to_end; ladder examples/scripts/04-tower-defense/enemy.pta; ladder examples/scripts/02-coin/coin_purse.pta; untested the studio's Player components page -->
+  world is a world component, reached as `world.KingOfTheHill` [M1]. (Not built yet: the studio's page; the player archetype's data lists them today.) <!-- proof: test e2e/manifold/tests/koth.rs::the_round_end_to_end; ladder examples/scripts/04-tower-defense/enemy.pta; ladder examples/scripts/02-coin/coin_purse.pta; not-built the studio's Player components page -->
 - Three levels: a world component is one per world (`world.KingOfTheHill`); a realm
   component is one per realm, a named group of worlds declared in the experience
   (`realm.Questbook`); an experience component is one overall (`experience.Leaderboard`).
@@ -171,7 +171,7 @@ not listed here is still open.
   › World components); in a mod's data that is `data/scope_components/<name>.ron`
   (`ScopeComponents(scope: World, components: [...])`), and the engine puts them on
   every world. A component that handles `player_joined` or `player_left` hears them on
-  the world it sits on [decided under the owner's delegation, 2026-11-11]. <!-- proof: test e2e/manifold/tests/koth.rs::the_round_end_to_end; untested the studio's World components page -->
+  the world it sits on [decided under the owner's delegation, 2026-11-11]. (Not built yet: the studio's page.) <!-- proof: test e2e/manifold/tests/koth.rs::the_round_end_to_end; not-built the studio's World components page -->
 - Settings can point at placed things, chosen in the viewport (`let hill: Zone`). The
   studio flags them until they're set, and the engine won't let code despawn a placed
   thing a setting points at. A setting's type stays `Zone`, never `Zone?`: reading one
@@ -181,7 +181,7 @@ not listed here is still open.
   script-host-access engine spec, 2026-11-10]. A var holding one (`var hill: Zone? = none`,
   the mod's component or a dependency's) is kept as an `Entity?` is, by the entity's
   lasting id, and read as the component on it; a `Prefab with Zone` setting may name a
-  dependency's component (built in gaps-optionals). <!-- proof: ladder conformance/M1; test crates/patina-db/tests/crossmod.rs::m1_a_prefab_and_a_var_name_a_dependencys_component; test crates/patina-ir/tests/optional_chains.rs::a_var_keeps_a_component_only_as_an_optional_of_a_component_there_is; test crates/patina-db/tests/review_sema_rules.rs::s12_what_is_not_built_says_so_where_it_is_written; error P0414; test crates/patina-db/tests/tower_defense.rs::settings_point_at_placed_things_and_prefabs; test e2e/manifold/tests/base_zone.rs::a_game_asks_base_zone_through_a_setting; test e2e/manifold/tests/proofs_e_world.rs::settings_hear_a_new_default_and_an_unset_read_fails_the_run; test e2e/manifold/tests/proofs_e_world.rs::a_pointed_at_thing_is_not_despawned_by_code_and_destroyed_clears_the_setting; untested studio flagging unset settings -->
+  dependency's component (built in gaps-optionals). (Not built yet: the studio's flag; an unset read fails the run in words.) <!-- proof: ladder conformance/M1; test crates/patina-db/tests/crossmod.rs::m1_a_prefab_and_a_var_name_a_dependencys_component; test crates/patina-ir/tests/optional_chains.rs::a_var_keeps_a_component_only_as_an_optional_of_a_component_there_is; test crates/patina-db/tests/review_sema_rules.rs::s12_what_is_not_built_says_so_where_it_is_written; error P0414; test crates/patina-db/tests/tower_defense.rs::settings_point_at_placed_things_and_prefabs; test e2e/manifold/tests/base_zone.rs::a_game_asks_base_zone_through_a_setting; test e2e/manifold/tests/proofs_e_world.rs::settings_hear_a_new_default_and_an_unset_read_fails_the_run; test e2e/manifold/tests/proofs_e_world.rs::a_pointed_at_thing_is_not_despawned_by_code_and_destroyed_clears_the_setting; not-built the studio flagging unset settings -->
 - Reusable behaviour (Hinge, Cooldown, Scoreboard, Zone) lives in base library
   components written in Patina. <!-- proof: test e2e/manifold/tests/base_logic.rs::a_game_uses_base_logics_hinge_button_and_cooldown; test e2e/manifold/tests/base_zone.rs::a_game_asks_base_zone_through_a_setting; test e2e/manifold/tests/base_teams.rs::a_game_scores_its_teams_on_base_teams_scoreboard -->
 
@@ -201,12 +201,12 @@ not listed here is still open.
   component that needs the emitter, or `on opened` in the emitter itself), and handlers
   in other mods only when it is a `pub event`, since across mods only `pub` things
   exist (X4) [decided under the owner's delegation, 2026-11-10]. <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_pub_component_and_its_pub_events_are_on_the_surface; test e2e/manifold/tests/door.rs::the_locked_door_end_to_end; test e2e/manifold/tests/needs_across_mods.rs::a_component_needs_another_mods_and_hears_its_event -->
-- `pub fn` can be called by other scripts and by the wiring panel. <!-- proof: test e2e/manifold/tests/needs_across_mods.rs::a_component_needs_another_mods_and_hears_its_event; test crates/patina-db/tests/internal_fn.rs::a_private_fn_is_still_its_components_alone; untested the wiring panel -->
+- `pub fn` can be called by other scripts and by the wiring panel. (Not built yet: the wiring panel.) <!-- proof: test e2e/manifold/tests/needs_across_mods.rs::a_component_needs_another_mods_and_hears_its_event; test crates/patina-db/tests/internal_fn.rs::a_private_fn_is_still_its_components_alone; not-built the wiring panel -->
 - Your own entity's events are plain: `on use`. An event from something you hold is reached
   through its name: a needed component (`on health.died(by: Entity)`) or a setting that
   points at a placed thing (`on start_button.pressed`). `var` references aren't included,
   because they change at runtime; for spawned things, use `wait`. Anything else is
-  connected in the wiring panel, which also lists connections made in code [T7]. <!-- proof: test crates/patina-db/tests/tower_defense.rs::settings_point_at_placed_things_and_prefabs; test e2e/manifold/tests/door.rs::the_locked_door_end_to_end; test crates/patina-db/tests/proofs_a_rules.rs::a_var_references_events_are_refused; error P0501; untested the wiring panel -->
+  connected in the wiring panel, which also lists connections made in code [T7]. (Not built yet: the wiring panel.) <!-- proof: test crates/patina-db/tests/tower_defense.rs::settings_point_at_placed_things_and_prefabs; test e2e/manifold/tests/door.rs::the_locked_door_end_to_end; test crates/patina-db/tests/proofs_a_rules.rs::a_var_references_events_are_refused; error P0501; not-built the wiring panel -->
 - Event parameters are matched by position. The name is the creator's; an optional type
   filters (`on use(player: Player)` runs only for players). The most specific handler runs,
   and none runs if nothing fits. A value of the mod's own events narrows as an engine
@@ -338,7 +338,7 @@ not listed here is still open.
   2026-11-19, lang-core-1]; an upgrade's `old` doesn't read an optional var's older copy
   [lang-core-1; decided by the owner, 2026-11-20, accepting the provisional call]. A var
   that may be `none` of an enum is, to the engine, the enum or nothing [decided under
-  the owner's delegation, 2026-11-13]. <!-- proof: test crates/patina-ir/tests/optional_vars.rs::optional_vars_are_written_and_read; test crates/patina-db/tests/lang_core_1.rs::optional_vars_of_any_type_are_saved_and_read_back; test crates/patina-db/tests/review_backend_values.rs::bk3_an_optional_enum_starts_as_none_and_is_declared_as_one; test e2e/manifold/tests/lang_core_1.rs::optional_vars_and_struct_defaults_through_a_save_and_a_load; untested an upgrade's old not reading an optional var's older copy -->
+  the owner's delegation, 2026-11-13]. <!-- proof: test crates/patina-ir/tests/optional_vars.rs::optional_vars_are_written_and_read; test crates/patina-db/tests/lang_core_1.rs::optional_vars_of_any_type_are_saved_and_read_back; test crates/patina-db/tests/review_backend_values.rs::bk3_an_optional_enum_starts_as_none_and_is_declared_as_one; test e2e/manifold/tests/lang_core_1.rs::optional_vars_and_struct_defaults_through_a_save_and_a_load; test crates/patina-db/tests/lang_core_1.rs::an_upgrade_cant_read_an_optional_vars_older_copy -->
 - `match` uses `=>`, `none =>` and `else =>`. Matching on a name narrows it in each arm.
   `match` can produce a value. The formatter aligns arrows, and if any arm needs braces,
   every arm gets them. A run of arms aligns its arrows, `else =>` included; an arm much
@@ -365,7 +365,7 @@ not listed here is still open.
   `.item(@base:iron_sword, count: 3)`. A match gives the values in order, under names you
   choose: `.too_poor(need) =>`. `_` skips a value. Cases without values compare with `==`,
   beside cases that carry values too (`reason == .gone`).
-  In the inspector, an enum setting is a dropdown with fields for the chosen case [A3]. <!-- proof: test crates/patina-ir/tests/fail_values.rs::a_cases_values_reach_the_arm_that_names_them; test crates/patina-ir/tests/match_full.rs::patterns_inside_a_cases_values_test_and_name_them; test crates/patina-db/tests/auction_sema.rs::failing_with_values; test crates/patina-ir/tests/optional_chains.rs::a_case_without_values_compares_beside_cases_with_values; test crates/patina-ir/tests/optional_chains.rs::a_case_with_values_and_two_values_still_do_not_compare; ladder conformance/A3; untested an enum setting's inspector dropdown with fields -->
+  In the inspector, an enum setting is a dropdown with fields for the chosen case [A3]. (Not built yet: the inspector's dropdown.) <!-- proof: test crates/patina-ir/tests/fail_values.rs::a_cases_values_reach_the_arm_that_names_them; test crates/patina-ir/tests/match_full.rs::patterns_inside_a_cases_values_test_and_name_them; test crates/patina-db/tests/auction_sema.rs::failing_with_values; test crates/patina-ir/tests/optional_chains.rs::a_case_without_values_compares_beside_cases_with_values; test crates/patina-ir/tests/optional_chains.rs::a_case_with_values_and_two_values_still_do_not_compare; ladder conformance/A3; not-built the inspector's dropdown with fields for an enum setting -->
 - `match` takes a case's values apart by position (`.go(steps, fast) => …`, `_` for one
   not wanted, a label where one is written), and matches an entity by what it is
   (`Player =>`, `who: Player =>`, with `else` required). An arm may add `where`, take a
@@ -453,7 +453,7 @@ not listed here is still open.
   in the same tick unless the task system has rerun eight times (`journal.rs:112`); held
   by the engine's
   `a_failed_resume_cancels_its_task_and_a_second_failure_drops_it` and the compiler's
-  `a_refused_pause_is_one_failed_resume_and_the_task_cleans_up`]. <!-- proof: test crates/patina-ir/tests/handled_failure.rs::a_failed_put_undoes_the_take_in_its_argument; test crates/patina-ir/tests/handled_failure.rs::a_failed_call_undoes_what_its_arguments_changed; test e2e/manifold/tests/probes_server.rs::a_refused_pause_is_one_failed_resume_and_the_task_cleans_up; test e2e/manifold/tests/counter.rs::the_click_counter_end_to_end; test e2e/manifold/tests/proofs_e_caps.rs::a_line_printed_by_a_run_that_fails_stays_in_the_log_marked_undone; untested fuel metering undoing back to the last wait and a second failed resume dropped -->
+  `a_refused_pause_is_one_failed_resume_and_the_task_cleans_up`]. <!-- proof: test crates/patina-ir/tests/handled_failure.rs::a_failed_put_undoes_the_take_in_its_argument; test crates/patina-ir/tests/handled_failure.rs::a_failed_call_undoes_what_its_arguments_changed; test e2e/manifold/tests/probes_server.rs::a_refused_pause_is_one_failed_resume_and_the_task_cleans_up; test e2e/manifold/tests/counter.rs::the_click_counter_end_to_end; test e2e/manifold/tests/proofs_e_caps.rs::a_line_printed_by_a_run_that_fails_stays_in_the_log_marked_undone; test e2e/manifold/tests/proofs_f_runs.rs::a_stretch_out_of_fuel_is_undone_to_its_wait_and_cancelled_there; test e2e/manifold/tests/proofs_f_runs.rs::a_cancel_that_runs_out_of_fuel_too_is_dropped -->
 - A predicted run (P2) follows the same rule on both machines. When it fails on the
   server, nothing it did happens and the presser's copy is undone; when it fails only on
   the presser's machine, nothing shows until the server's answer. No `defer` runs in
@@ -570,7 +570,7 @@ confirm, with its alternative]:
   `mod.toml` as the engine's own mods declare them, and the build bakes them into the
   component's declarations, where the engine reads them; a node or limit written as
   text that the mod neither declares nor lists is P0442, since asking would always
-  answer no [decided under the owner's delegation, 2026-12-02]. <!-- proof: test e2e/manifold/tests/perms.rs::a_player_may_or_may_not_and_an_admin_may; test crates/patina-db/tests/limit_names.rs::a_limit_is_named_as_the_engine_names_limits; error P0442; test e2e/manifold/tests/proofs_e_teams.rs::a_made_team_is_seen_from_the_next_run_and_keeps_its_offline_members; untested client code faulting when asked about another player -->
+  answer no [decided under the owner's delegation, 2026-12-02]. <!-- proof: test e2e/manifold/tests/perms.rs::a_player_may_or_may_not_and_an_admin_may; test crates/patina-db/tests/limit_names.rs::a_limit_is_named_as_the_engine_names_limits; error P0442; test e2e/manifold/tests/proofs_e_teams.rs::a_made_team_is_seen_from_the_next_run_and_keeps_its_offline_members; test crates/patina-db/tests/proofs_f_client.rs::client_code_faults_when_asked_about_another_player -->
 
 ## Networking and UI
 
@@ -585,7 +585,7 @@ confirm, with its alternative]:
   kept by the owner's decision, 2026-12-04]. <!-- proof: test e2e/manifold/tests/lang_core_2.rs::a_synced_entity_var_names_its_entity_on_a_players_machine; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; test crates/patina-db/tests/screen_rows.rs::the_owners_part_is_sent_and_the_servers_is_not; test crates/patina-db/tests/sync_audiences.rs::a_viewers_var_is_a_part_of_its_own; test crates/patina-db/tests/sync_audiences.rs::client_code_reads_neither; test crates/patina-db/tests/sync_audiences.rs::an_item_has_neither; ladder conformance/C4/stall.pta; test e2e/manifold/tests/gaps_engine.rs::a_viewers_var_reaches_the_player_with_the_screen_open -->
 - Synced values notify clients when they change. Events stay on the server unless they
   are marked `sync` [C9]. <!-- proof: test e2e/manifold/tests/lang_core_2.rs::a_synced_entity_var_names_its_entity_on_a_players_machine; test crates/patina-db/tests/lang_core_3.rs::a_sync_event_is_declared_and_sent_to_players_machines_too; test crates/patina-db/tests/lang_core_3.rs::client_code_hears_only_sync_events; error P0853 -->
-- The UI binds to state; scripts never push to the UI [C5]. <!-- proof: test crates/patina-manifold/tests/src/screens_test.rs::a_synced_var_binds; test e2e/manifold/tests/screens_text.rs::a_block_screen_draws_its_record; untested that no script call pushes to the UI (an absence) -->
+- The UI binds to state; scripts never push to the UI [C5]. <!-- proof: test crates/patina-manifold/tests/src/screens_test.rs::a_synced_var_binds; test e2e/manifold/tests/screens_text.rs::a_block_screen_draws_its_record; test crates/patina-db/tests/proofs_f_rules.rs::no_script_call_pushes_to_a_screen -->
 - Screens are data: a `.ui.ron` file under `ui/screens/`, named like an asset
   (`@game:auction_screen`). A screen binds to synced state by a path that says whose state
   it is: `me`, the screen's subject, `world`, `realm`, `experience`, `team(Party)`, or an
@@ -594,7 +594,7 @@ confirm, with its alternative]:
   that has the state: the questbook binds `team(Party)|me/QuestProgress.open`, the party's
   progress if the player has one, else their own. Only `sync` state reaches a screen, so
   binding a plain `var` is impossible. The studio's UI editor offers bindings from a list
-  [C5; screens agreed with the screens-from-scripts engine spec, 2026-11-09]. <!-- proof: test crates/patina-manifold/tests/src/screens_test.rs::an_owners_var_under_another_subject_is_a_warning; test crates/patina-manifold/tests/src/screens_test.rs::a_synced_var_binds; test crates/patina-manifold/tests/src/screens_test.rs::an_unsynced_var_cannot_be_shown; test e2e/manifold/tests/screen_rows.rs::a_screen_repeats_a_row_per_synced_struct; error P0603; untested all() with by: and desc, a team's members as a list, the studio's UI editor offering bindings -->
+  [C5; screens agreed with the screens-from-scripts engine spec, 2026-11-09]. (Not built yet: the studio's UI editor.) <!-- proof: test crates/patina-manifold/tests/src/screens_test.rs::an_owners_var_under_another_subject_is_a_warning; test crates/patina-manifold/tests/src/screens_test.rs::a_synced_var_binds; test crates/patina-manifold/tests/src/screens_test.rs::an_unsynced_var_cannot_be_shown; test e2e/manifold/tests/screen_rows.rs::a_screen_repeats_a_row_per_synced_struct; error P0603; untested all() with by: and desc, a team's members as a list; not-built the studio's UI editor offering bindings -->
 - The compiler checks screens both ways, as it does brain files (H2) and data files (Q2):
   a wrong component or var name is an error in the screen file at its line and column;
   binding a var that isn't `sync` is an error whose quick fix adds `sync`; binding a
@@ -618,7 +618,7 @@ confirm, with its alternative]:
   how a chest screen hands back a stack the player was carrying. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_screen_closing_is_heard_on_the_players_body; test e2e/manifold/tests/items_screens.rs::a_press_opens_a_screen_about_the_player_the_next_closes_it_and_it_is_heard; test e2e/manifold/tests/proofs_e_screens.rs::a_request_is_rate_limited_and_reaches_only_a_near_entity_or_one_with_a_screen_open; test e2e/manifold/tests/proofs_e_screens.rs::the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world; test e2e/manifold/tests/proofs_e_teams.rs::a_teams_screen_opens_for_its_members_and_its_close_is_heard_on_the_team; untested a close heard on the realm's components -->
 - On screen, a `Player` shows as their name, a `Moment` as a date and time in the reader's
   format, an amount as its number, an enum by its case name with its values, and a map as
-  key and value rows. <!-- proof: test crates/patina-db/tests/auction_backend.rs::a_map_is_declared_as_rows_with_roles_at_their_paths; test crates/patina-db/tests/review_backend_values.rs::bk3_an_optional_enum_starts_as_none_and_is_declared_as_one; untested an amount shown as its number, an enum's values shown with its case name -->
+  key and value rows. (Not built yet: a component's var can't be an enum whose cases carry values (P0407), so no screen shows one.) <!-- proof: test crates/patina-db/tests/auction_backend.rs::a_map_is_declared_as_rows_with_roles_at_their_paths; test crates/patina-db/tests/review_backend_values.rs::bk3_an_optional_enum_starts_as_none_and_is_declared_as_one; test crates/patina-db/tests/proofs_f_rules.rs::an_amount_is_shown_as_its_number; not-built an enum's values shown with its case name -->
 - A player's screen reaches the server only through `on request name(player: Player, …)`
   handlers. The engine fills in `player` with the real sender, drops values of the wrong
   type, rate-limits each request (5 a second by default, adjustable), and delivers requests
@@ -628,7 +628,7 @@ confirm, with its alternative]:
   (`AuctionHouse.buy`; in the screen file, `Request("game:auction_house.buy", args: [..])`).
   A `pub fn` is never reachable from a screen. Values a player chose are marked "from a
   player's screen" until checked. Requests return nothing; answers come back through
-  `tell` or synced state [A7; screens agreed with the screens-from-scripts engine spec]. <!-- proof: test crates/patina-db/tests/auction_sema.rs::requests; test crates/patina-db/tests/auction_sema.rs::what_a_request_is_not; test crates/patina-db/tests/auction_backend.rs::a_request_is_declared_and_its_values_decoded_in_either_form; test e2e/manifold/tests/auction.rs::a_tampered_sell_changes_nothing; test e2e/manifold/tests/screen_rows.rs::a_rows_press_asks_for_its_own_value; error P0513; error P0512; test e2e/manifold/tests/proofs_e_screens.rs::a_request_is_rate_limited_and_reaches_only_a_near_entity_or_one_with_a_screen_open; untested values marked from a player's screen -->
+  `tell` or synced state [A7; screens agreed with the screens-from-scripts engine spec]. (Not built yet: the mark.) <!-- proof: test crates/patina-db/tests/auction_sema.rs::requests; test crates/patina-db/tests/auction_sema.rs::what_a_request_is_not; test crates/patina-db/tests/auction_backend.rs::a_request_is_declared_and_its_values_decoded_in_either_form; test e2e/manifold/tests/auction.rs::a_tampered_sell_changes_nothing; test e2e/manifold/tests/screen_rows.rs::a_rows_press_asks_for_its_own_value; error P0513; error P0512; test e2e/manifold/tests/proofs_e_screens.rs::a_request_is_rate_limited_and_reaches_only_a_near_entity_or_one_with_a_screen_open; not-built values marked as from a player's screen until checked (no such mark in the checker or the editor) -->
 - Screens and `client component` code send requests into one queue, so an `on request`
   handler serves both alike, with the player taken from the connection and the same
   checks. Client code sends one with `requests.send(…)` [A7, P6; agreed with the
@@ -656,7 +656,7 @@ confirm, with its alternative]:
   sends none [M7]. (Built since screens-text-1: a message is the engine's, a key and its
   arguments, formatted on each reader's machine. A time of day reads `HH:MM` for everyone
   and a quantity as its number and unit; a bool never goes in text, P0328: the owner's
-  decisions of 2026-12-04, built at text-areas.) <!-- proof: test crates/patina-db/tests/text_per_reader.rs::text_is_its_message_and_the_build_writes_its_catalog; test crates/patina-db/tests/text_per_reader.rs::an_action_in_text_is_the_readers_binding; test crates/patina-db/tests/text_per_reader.rs::a_quantity_reads_as_its_number_then_its_unit; test crates/patina-db/tests/text_per_reader.rs::a_time_of_day_in_text_is_the_same_for_every_reader; test crates/patina-db/tests/text_per_reader.rs::a_bool_never_goes_into_text; test e2e/manifold/tests/text_forms.rs::a_quantity_and_a_time_of_day_read_for_each_reader; test e2e/manifold/tests/screens_text.rs::a_tell_reaches_the_player_as_the_mods_message; error P0328; test crates/patina-db/tests/tell_everyone.rs::a_team_the_world_and_a_player_are_told; test crates/patina-db/tests/tell_everyone.rs::each_tell_is_its_recipients; test crates/patina-db/tests/tell_everyone.rs::as_takes_a_style_and_for_a_time; test crates/patina-db/tests/tell_everyone.rs::a_zone_tells_the_players_in_it_in_a_style; ladder conformance/M7/hill.pta; test e2e/manifold/tests/gaps_engine.rs::a_team_and_a_player_are_told_in_a_style; test e2e/manifold/tests/proofs_a_failed_runs.rs::a_failed_run_raises_spawns_and_tells_nothing; untested styles an experience adds -->
+  decisions of 2026-12-04, built at text-areas.) (Not built yet: a style an experience adds.) <!-- proof: test crates/patina-db/tests/text_per_reader.rs::text_is_its_message_and_the_build_writes_its_catalog; test crates/patina-db/tests/text_per_reader.rs::an_action_in_text_is_the_readers_binding; test crates/patina-db/tests/text_per_reader.rs::a_quantity_reads_as_its_number_then_its_unit; test crates/patina-db/tests/text_per_reader.rs::a_time_of_day_in_text_is_the_same_for_every_reader; test crates/patina-db/tests/text_per_reader.rs::a_bool_never_goes_into_text; test e2e/manifold/tests/text_forms.rs::a_quantity_and_a_time_of_day_read_for_each_reader; test e2e/manifold/tests/screens_text.rs::a_tell_reaches_the_player_as_the_mods_message; error P0328; test crates/patina-db/tests/tell_everyone.rs::a_team_the_world_and_a_player_are_told; test crates/patina-db/tests/tell_everyone.rs::each_tell_is_its_recipients; test crates/patina-db/tests/tell_everyone.rs::as_takes_a_style_and_for_a_time; test crates/patina-db/tests/tell_everyone.rs::a_zone_tells_the_players_in_it_in_a_style; ladder conformance/M7/hill.pta; test e2e/manifold/tests/gaps_engine.rs::a_team_and_a_player_are_told_in_a_style; test e2e/manifold/tests/proofs_a_failed_runs.rs::a_failed_run_raises_spawns_and_tells_nothing; not-built a style an experience adds (`Style` is the prelude's closed enum: chat, title, subtitle, hint) -->
 
 How items-screens-1 built screens, requests and client code's looks [built 2026-11-20;
 each call below PROVISIONAL, owner to confirm, with its alternative]:
@@ -668,7 +668,7 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   screen about a team opens only on the team (P0868), never from client code; a screen
   about a block isn't opened from scripts (P0869). A dependency's screen needs no `pub`.
   `close_screen` gives nothing back. The alternatives: a screen chosen at run time and
-  checked by the engine; `pub` on screens; `close_screen` saying whether one was open. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_screen_opened_is_written_out_and_takes_what_it_is_about; test crates/patina-db/tests/items_screens.rs::a_player_is_shown_a_screen_about_an_entity_and_about_them; test crates/patina-db/tests/items_screens.rs::client_code_asks_whether_this_machine_has_a_screen_open; test e2e/manifold/tests/base_questbook.rs::the_questbook_screen_opens_and_its_claim_gives_the_reward; error P0866; error P0867; error P0868; error P0869; error P0870; test e2e/manifold/tests/proofs_e_screens.rs::the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world; test e2e/manifold/tests/proofs_e_teams.rs::a_teams_screen_opens_for_its_members_and_its_close_is_heard_on_the_team; untested a team's screen refused from client code -->
+  checked by the engine; `pub` on screens; `close_screen` saying whether one was open. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_screen_opened_is_written_out_and_takes_what_it_is_about; test crates/patina-db/tests/items_screens.rs::a_player_is_shown_a_screen_about_an_entity_and_about_them; test crates/patina-db/tests/items_screens.rs::client_code_asks_whether_this_machine_has_a_screen_open; test e2e/manifold/tests/base_questbook.rs::the_questbook_screen_opens_and_its_claim_gives_the_reward; error P0866; error P0867; error P0868; error P0869; error P0870; test e2e/manifold/tests/proofs_e_screens.rs::the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world; test e2e/manifold/tests/proofs_e_teams.rs::a_teams_screen_opens_for_its_members_and_its_close_is_heard_on_the_team; test crates/patina-db/tests/proofs_f_rules.rs::a_teams_screen_is_refused_from_client_code -->
 - **A screen about a block** (a chest's own block component) is the block's: the engine
   opens it when a player uses the block, and a script will open it `on:` the block, as
   one about an entity `on:` the entity (built since screens-text-1, below; P0869
@@ -685,7 +685,7 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   request is the mod's own component's (P0863) and handler's (P0864), named written out
   (P0862); its values go by their names, and `on:` is the entity it is about, this
   component's own when left out. A record of a kind of data isn't sent from client code
-  yet (P0865). The alternative: the request named by a string. <!-- proof: test crates/patina-db/tests/items_screens.rs::client_code_sends_a_request_its_handler_reads; test crates/patina-db/tests/items_screens.rs::a_request_sent_is_named_written_out_and_is_the_mods_own; test e2e/manifold/tests/client_team.rs::client_code_s_request_reaches_the_server_s_handler; error P0862; error P0863; error P0864; test crates/patina-db/tests/error_codes.rs::p0865_client_code_sends_a_record; error P0865; untested on: naming another entity -->
+  yet (P0865). The alternative: the request named by a string. <!-- proof: test crates/patina-db/tests/items_screens.rs::client_code_sends_a_request_its_handler_reads; test crates/patina-db/tests/items_screens.rs::a_request_sent_is_named_written_out_and_is_the_mods_own; test e2e/manifold/tests/client_team.rs::client_code_s_request_reaches_the_server_s_handler; error P0862; error P0863; error P0864; test crates/patina-db/tests/error_codes.rs::p0865_client_code_sends_a_record; error P0865; test crates/patina-db/tests/items_screens.rs::a_request_sent_on_another_entity_is_about_it -->
 - **A dropped request** is said in the mod's script log, one warning text at its handler,
   not a reported problem. The alternative: a `report`ed problem. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_request_whose_values_are_not_its_handlers_is_dropped_in_words -->
 - **A server `on release`'s `held`** comes through the press's relay, a tick after the
@@ -897,7 +897,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
 - **The move happens at the call and stays**: the engine's effect is `kept`, so a
   later failure in the run doesn't undo it (limits.md says to move a player last).
   The alternative: queue the move to the run's success, which could give back no
-  place and no `TeleportError`. <!-- proof: test crates/patina-db/tests/reach_body.rs::feet_become_the_eye_in_one_move; untested a later failure of the run leaving the move in place -->
+  place and no `TeleportError`. <!-- proof: test crates/patina-db/tests/reach_body.rs::feet_become_the_eye_in_one_move; test e2e/manifold/tests/proofs_f_runs.rs::a_move_stays_when_the_run_fails_after_it -->
 - **`needs "entity.teleport"`**: the node that moves any connected player, held at the
   build (P0445). The alternative: accept `entity.teleport.self` too and leave the
   refusal to the engine. <!-- proof: test crates/patina-db/tests/reach_body.rs::a_move_needs_entity_teleport_in_the_mods_uses; error P0445 -->
@@ -957,7 +957,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   different one adds), not by a handle the script keeps. Spheres and columns go to the
   engine as boxes (runs along `z`, merged up `y`). The engine gained `protections-of`,
   and the bytes pair `protections-of-bytes`/`set-protections-bytes` so a reason is a
-  `text` [decided under the owner's delegation, 2026-12-02]. <!-- proof: test e2e/manifold/tests/protect.rs::an_area_is_protected_from_players_without_the_node_and_let_go; test crates/patina-db/tests/protect.rs::an_area_is_protected_by_a_node_the_mod_knows; untested a protection of a different area added beside one kept and a column reaching the engine as boxes -->
+  `text` [decided under the owner's delegation, 2026-12-02]. <!-- proof: test e2e/manifold/tests/protect.rs::an_area_is_protected_from_players_without_the_node_and_let_go; test crates/patina-db/tests/protect.rs::an_area_is_protected_by_a_node_the_mod_knows; test e2e/manifold/tests/proofs_f_world.rs::protections_are_keyed_by_their_area_and_a_column_reaches_the_engine_as_boxes -->
 - **Protections outlive a restart** (TIER-2 A7): the engine saves them with the world
   and restores them when it loads; `world.protect(…, until_restart: true)` keeps one only
   while the server runs, for one tied to something a restart ends. Saved is the default,
@@ -965,7 +965,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   lets go of the seal itself. They are kept by the engine, not by Patina:
   Patina has no saved place of a mod's own short of a world component, and every mod,
   in any language, gets it [owner, 2026-12-04]. The alternative: the compiler adding a
-  hidden world component to keep them and protect again when a world opens. <!-- proof: test e2e/manifold/tests/protect.rs::a_protection_is_saved_unless_it_lasts_until_the_restart; untested a round's seal whose paused call is saved and lets the seal go after a restart -->
+  hidden world component to keep them and protect again when a world opens. <!-- proof: test e2e/manifold/tests/protect.rs::a_protection_is_saved_unless_it_lasts_until_the_restart; test e2e/manifold/tests/proofs_f_world.rs::a_seals_paused_call_lets_it_go_after_a_restart -->
 
 - **The calls criterion 2 waited on** (reach): each is the engine's call as it stands,
   named as a script reads it. `entity.remove_effect(effect)` ends every instance of the
@@ -998,7 +998,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   `world-spaces` import and one lookup, `patina.host.here.space`) and a call per world
   read; block code is in its cell's world and keeps none, and a mod with only blocks'
   and client code asks no one. The byte gates it crossed are re-set at measured plus a
-  tenth [decided under the owner's delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/reach.rs::world_is_the_world_the_code_is_in_and_a_closed_world_is_none; test crates/patina-db/tests/reach_waiting.rs::another_worlds_component_is_called_only_while_it_is_open; test crates/patina-db/tests/reach_waiting.rs::this_world_is_always_open_so_its_question_mark_is_refused; error P0327; test crates/patina-db/tests/proofs_a_rules.rs::another_worlds_component_read_as_a_value_is_p0908_and_its_carrier_is_bound; untested client code's and predicted code's world staying the default world -->
+  tenth [decided under the owner's delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/reach.rs::world_is_the_world_the_code_is_in_and_a_closed_world_is_none; test crates/patina-db/tests/reach_waiting.rs::another_worlds_component_is_called_only_while_it_is_open; test crates/patina-db/tests/reach_waiting.rs::this_world_is_always_open_so_its_question_mark_is_refused; error P0327; test crates/patina-db/tests/proofs_a_rules.rs::another_worlds_component_read_as_a_value_is_p0908_and_its_carrier_is_bound; test crates/patina-db/tests/proofs_f_rules.rs::predicted_code_keeps_the_default_world_on_both_machines -->
 
 - **A spawn's first values** (TIER-2 D6): `world.spawn(kind, at: place, with:
   Bug(speed: 2.0))`. What follows `with:` is the component's name and its vars by
@@ -1014,7 +1014,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   owner's call (the owner chose the list, 2026-12-04: the entry below). The engine gained `EntityOp::SpawnWith` (index 21): spawn-as with a list
   of starting values, each a component key and its whole bytes, laid over the
   template as its instance patch, and checked as the mod's own novel components
-  [decided under the owner's delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/reach.rs::a_body_ends_its_effect_reads_its_stat_and_spawns_a_bug_with_values; test crates/patina-db/tests/reach_waiting.rs::a_spawn_gives_its_things_first_values; test crates/patina-db/tests/reach_waiting.rs::with_names_this_mods_component_and_its_vars; error P0332; error P0333; test crates/patina-db/tests/proofs_a_spawns.rs::a_dependencys_or_client_component_is_no_with; untested the given vars laid over the prefab data's values for the component -->
+  [decided under the owner's delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/reach.rs::a_body_ends_its_effect_reads_its_stat_and_spawns_a_bug_with_values; test crates/patina-db/tests/reach_waiting.rs::a_spawn_gives_its_things_first_values; test crates/patina-db/tests/reach_waiting.rs::with_names_this_mods_component_and_its_vars; error P0332; error P0333; test crates/patina-db/tests/proofs_a_spawns.rs::a_dependencys_or_client_component_is_no_with; test e2e/manifold/tests/proofs_f_things.rs::a_spawns_values_are_laid_over_the_prefabs -->
 
 - **A spawn with several components' first values** [TIER-2 D6; the owner's decision,
   2026-12-04]: `world.spawn(kind, at: place, with: [Bug(speed: 2.0),
@@ -1080,7 +1080,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   without them a plain box fill still links onto `fill`. `world.place(@blueprint)` is
   left out: blueprints are the editor's data, and the engine has no blueprint asset
   it can place; that needs the owner's call [decided under the owner's delegation,
-  2026-12-02]. <!-- proof: test crates/patina-db/tests/area_shapes.rs::a_sphere_and_a_column_hold_their_cells; test crates/patina-db/tests/area_shapes.rs::a_shapes_sizes_are_whole_numbers; test crates/patina-db/tests/area_shapes.rs::a_shape_past_the_cap_fails_the_run; test crates/patina-db/tests/area_edits.rs::an_edit_is_waited_and_its_failure_handled; error P0889; test crates/patina-db/tests/area_edits.rs::edits_link_onto_the_engines_edit_of_areas; test e2e/manifold/tests/area_edits.rs::an_area_is_filled_replaced_and_undone; untested a kept sphere or column saved by case -->
+  2026-12-02]. <!-- proof: test crates/patina-db/tests/area_shapes.rs::a_sphere_and_a_column_hold_their_cells; test crates/patina-db/tests/area_shapes.rs::a_shapes_sizes_are_whole_numbers; test crates/patina-db/tests/area_shapes.rs::a_shape_past_the_cap_fails_the_run; test crates/patina-db/tests/area_edits.rs::an_edit_is_waited_and_its_failure_handled; error P0889; test crates/patina-db/tests/area_edits.rs::edits_link_onto_the_engines_edit_of_areas; test e2e/manifold/tests/area_edits.rs::an_area_is_filled_replaced_and_undone; test e2e/manifold/tests/proofs_f_world.rs::a_kept_sphere_and_column_come_back_by_case -->
 
 - **The day** (TIER-2 A5): `world.clock.day` counts from 0, as the engine's `/time`
   does, not from 1; a game that shows "Day 1" adds one. `day_length` is the planet's
@@ -1096,7 +1096,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   engine's 96 characters, so a mod id of up to 31 still fits. A unit's number is sent
   as a decimal in its base unit; an enum is not a field (its case's name, as a string,
   is). An event is best effort: a refusal is dropped, not a fault, since analytics must
-  never break a game [decided under the owner's delegation, 2026-12-02]. <!-- proof: test crates/patina-db/tests/analytics.rs::an_events_name_and_fields_are_checked_at_build; error P0886; error P0887; error P0888; test e2e/manifold/tests/analytics.rs::an_event_from_server_and_client_code_is_recorded; test crates/patina-db/tests/proofs_a_rules.rs::an_analytics_name_takes_64_characters_and_an_enum_is_no_field; untested a refusal dropped rather than a fault -->
+  never break a game [decided under the owner's delegation, 2026-12-02]. <!-- proof: test crates/patina-db/tests/analytics.rs::an_events_name_and_fields_are_checked_at_build; error P0886; error P0887; error P0888; test e2e/manifold/tests/analytics.rs::an_event_from_server_and_client_code_is_recorded; test crates/patina-db/tests/proofs_a_rules.rs::an_analytics_name_takes_64_characters_and_an_enum_is_no_field; test crates/patina-db/tests/proofs_f_client.rs::a_refused_analytics_event_is_dropped_and_the_run_goes_on -->
 
 - **A screen compares numbers** (TIER-2 D7, engine): a screen's conditions gain `Ne`,
   `Lt`, `Le`, `Gt` and `Ge` beside `Eq`, each written as `Eq` is, a binding on the left
@@ -1160,7 +1160,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   (`guest_tasks.rs:1347-1349`), timers keep their place (`entity_timers.rs:31-36`,
   `keep_place` in `manifold-mod-types/src/timers.rs:140-150`); a wait's next due tick is
   now plus its time (`patina-ir/src/lower.rs` `site_wait`); held by the engine's block
-  task test that loads a cell back after its due tick (`block_tasks/tests.rs:262-288`)]. <!-- proof: test e2e/manifold/tests/player_paused_calls.rs::a_paused_call_on_a_players_body_survives_a_rejoin; untested on every keeping its place and an event raised while away not seen (engine's tests) -->
+  task test that loads a cell back after its due tick (`block_tasks/tests.rs:262-288`)]. <!-- proof: test e2e/manifold/tests/player_paused_calls.rs::a_paused_call_on_a_players_body_survives_a_rejoin; test e2e/manifold/tests/proofs_f_world.rs::an_every_keeps_its_place_while_its_player_is_away; untested an event raised while away not seen (engine's tests) -->
 - A `wait first` that wakes late finds every time arm whose time passed has happened, and
   the first written of them wins, as any tie does (O4), not the one due first [decided
   2026-11-20 as built (`patina-ir/src/lower.rs` `race_check`, "among arms that have
@@ -1238,7 +1238,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   synced entity reference (a `sync var`, or one in a synced list or thing) reads as that
   machine's own entity, and `none` when the machine has none [decided under the owner's
   delegation, 2026-11-14; the machine's own entity built 2026-11-20 (engine E1,
-  lang-core-2)]. <!-- proof: test e2e/manifold/tests/kept.rs::an_entity_kept_across_a_wait_survives_a_restart; test crates/patina-db/tests/tower_backend.rs::an_entity_in_a_var_is_found_again; test crates/patina-db/tests/lang_core_2.rs::a_gone_entity_drops_out_of_a_kept_list; test e2e/manifold/tests/lang_core_2.rs::a_synced_entity_var_names_its_entity_on_a_players_machine; test e2e/manifold/tests/lang_core_2.rs::a_thing_kept_in_a_var_survives_a_save_and_a_load; test e2e/manifold/tests/proofs_e_teams.rs::a_made_team_is_seen_from_the_next_run_and_keeps_its_offline_members; untested a gone reference failing at its line -->
+  lang-core-2)]. <!-- proof: test e2e/manifold/tests/kept.rs::an_entity_kept_across_a_wait_survives_a_restart; test crates/patina-db/tests/tower_backend.rs::an_entity_in_a_var_is_found_again; test crates/patina-db/tests/lang_core_2.rs::a_gone_entity_drops_out_of_a_kept_list; test e2e/manifold/tests/lang_core_2.rs::a_synced_entity_var_names_its_entity_on_a_players_machine; test e2e/manifold/tests/lang_core_2.rs::a_thing_kept_in_a_var_survives_a_save_and_a_load; test e2e/manifold/tests/proofs_e_teams.rs::a_made_team_is_seen_from_the_next_run_and_keeps_its_offline_members; test e2e/manifold/tests/proofs_f_runs.rs::a_gone_reference_fails_the_run_at_its_line -->
 - A paused call on a player's body survives a rejoin and a restart, as one on any other
   entity does [decided by the owner, 2026-11-15; built on the engine's bulk-19, whose
   player record keeps it (lane-5; in draft PR #591, not yet in `next`), and proven by the
@@ -1320,7 +1320,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
 - A unique value can't vanish either. It must be given, stored, mailed, or destroyed with
   `destroy()`, so it is conserved unless code says otherwise. Leaving one unspent at the
   end of a run is a compile error; as a backstop, the engine fails and undoes a run that
-  ends still holding an amount or stack it never put anywhere. <!-- proof: test crates/patina-db/tests/auction_unique.rs::each_rule; test crates/patina-ir/tests/lang_core_4_maps.rs::a_unique_struct_is_held_as_coins_are; error P0706; untested the engine's backstop that fails a run ending still holding an amount or stack -->
+  ends still holding an amount or stack it never put anywhere. <!-- proof: test crates/patina-db/tests/auction_unique.rs::each_rule; test crates/patina-ir/tests/lang_core_4_maps.rs::a_unique_struct_is_held_as_coins_are; error P0706; no-code the backstop is the engine's, and no Patina build reaches it: a run that could end holding one doesn't build (P0706) -->
 - Reading parts of a unique value is always fine. Reading one out of a list or map gives a
   read-only look; `remove` takes it out so it can be handed over. <!-- proof: test crates/patina-db/tests/auction_unique.rs::each_rule; test crates/patina-db/tests/auction_unique.rs::a1_a2_a3_word_for_word; error P0720 -->
 - A value given away in only one branch counts as "might be gone" afterwards. The editor
@@ -1475,7 +1475,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   cell holds less than its row shows fails the run that takes it out, in its own words.
   An entity holds at most 256 cells (each amount it holds, each map entry's item or
   coins); the 257th put fails the run at the line, in words that name map entries
-  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/auction_lower.rs::an_entrys_coins_are_in_its_cell; test crates/patina-ir/tests/lang_core_4_maps.rs::each_amount_of_an_entry_is_in_its_own_cell; test crates/patina-ir/tests/auction_lower.rs::putting_an_entry_where_one_holds_coins_fails_the_run; test e2e/manifold/tests/auction.rs::the_house_under_load_and_its_257th_listing; test crates/patina-db/tests/proofs_b_cells.rs::a_map_entrys_row_shows_coins_as_0; untested the row showing a stack's kind and count; test crates/patina-db/tests/proofs_b_cells.rs::an_entry_whose_cell_holds_less_fails_the_run_that_takes_it_out; test crates/patina-db/tests/proofs_b_cells.rs::the_257th_puts_words_name_map_entries -->
+  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/auction_lower.rs::an_entrys_coins_are_in_its_cell; test crates/patina-ir/tests/lang_core_4_maps.rs::each_amount_of_an_entry_is_in_its_own_cell; test crates/patina-ir/tests/auction_lower.rs::putting_an_entry_where_one_holds_coins_fails_the_run; test e2e/manifold/tests/auction.rs::the_house_under_load_and_its_257th_listing; test crates/patina-db/tests/proofs_b_cells.rs::a_map_entrys_row_shows_coins_as_0; test crates/patina-db/tests/proofs_f_rules.rs::a_stack_in_a_maps_row_shows_its_kind_and_count; test crates/patina-db/tests/proofs_b_cells.rs::an_entry_whose_cell_holds_less_fails_the_run_that_takes_it_out; test crates/patina-db/tests/proofs_b_cells.rs::the_257th_puts_words_name_map_entries -->
 - `remove(k)` may stand alone as a statement. A run that runs out of memory over its
   maps says so in words, at the line the run was on; a mod with no maps pays nothing for that
   [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/maps.rs::a_loop_reads_the_map_it_began_with; test crates/patina-db/tests/auction_backend.rs::a_map_written_back_keeps_the_rows_a_run_did_not_change; test crates/patina-db/tests/maps_out_of_memory.rs::a_run_out_of_memory_over_its_maps_says_so_in_words; test crates/patina-db/tests/maps_out_of_memory.rs::a_run_out_of_memory_without_maps_says_so_without_them; test crates/patina-db/tests/maps_out_of_memory.rs::the_maps_words_are_in_the_allocator_and_not_in_cabi_realloc; test crates/patina-db/tests/proofs_b_maps.rs::only_a_mod_with_maps_carries_the_map_functions; test crates/patina-db/tests/proofs_b_maps.rs::only_a_mod_with_maps_carries_the_faster_map_part_reader -->
@@ -1810,7 +1810,7 @@ owner, 2026-11-20, accepting the provisional call]:
   quick fix adds the property to the definition. The engine allows 256 values per property
   and 4,096 combinations per block type [B2]. A state's model, light and loot table switch
   on its properties too, in the definition (the engine's E6, in bulk-12; the compiler
-  checks their `when`s since blocks-e6, below). <!-- proof: test crates/patina-db/tests/blocks_check.rs::a_var_in_a_block_belongs_in_its_definition; error P0455; ladder examples/scripts/06-crops/mistakes/b2.pta; test crates/patina-db/tests/blocks_backend.rs::a_property_is_read_and_set_through_its_slot; test crates/patina-db/tests/blocks_check.rs::a_write_that_could_leave_the_range_is_said_there; untested the engine's 256 values per property and 4,096 combinations per type -->
+  checks their `when`s since blocks-e6, below). <!-- proof: test crates/patina-db/tests/blocks_check.rs::a_var_in_a_block_belongs_in_its_definition; error P0455; ladder examples/scripts/06-crops/mistakes/b2.pta; test crates/patina-db/tests/blocks_backend.rs::a_property_is_read_and_set_through_its_slot; test crates/patina-db/tests/blocks_check.rs::a_write_that_could_leave_the_range_is_said_there; test e2e/manifold/tests/proofs_f_blocks.rs::a_property_takes_256_values_at_most; test e2e/manifold/tests/proofs_f_blocks.rs::a_type_takes_4096_combinations_at_most -->
 - The compiler reads four fields of a block's definition: `name`, `properties`,
   `settings` and `traits`, and of `states` and the model's parts only each `when` and a
   state's loot table (blocks-e6). Every other field is the engine's to check. The definition is
@@ -1850,7 +1850,7 @@ owner, 2026-11-20, accepting the provisional call]:
     follows from that (half the waits under 0.7 of the average, 1 in 20 over 3 times it).
   - `on every 20t, chance: 0.05`: the same thing counted in steps.
   - `on every 6min..10min`: a random wait in a range. It stores a due time per block, and
-    the studio shows that cost on blocks. <!-- proof: test crates/patina-syntax/tests/blocks_syntax.rs::every_takes_the_four_forms_of_b4; test crates/patina-ir/tests/blocks_lower.rs::a_block_timer_is_worked_out_from_its_numbers_and_settings; test e2e/manifold/tests/crops.rs::a_bloom_grows_at_night_near_water; untested the engine's scheduling of each form (an exact timer's position-hash offset, the spread of a ~ timer, a range's due time per block) and the studio's cost on blocks -->
+    the studio shows that cost on blocks. (Not built yet: the studio.) <!-- proof: test crates/patina-syntax/tests/blocks_syntax.rs::every_takes_the_four_forms_of_b4; test crates/patina-ir/tests/blocks_lower.rs::a_block_timer_is_worked_out_from_its_numbers_and_settings; test e2e/manifold/tests/crops.rs::a_bloom_grows_at_night_near_water; untested the engine's scheduling of each form (an exact timer's position-hash offset, the spread of a ~ timer, a range's due time per block); not-built the studio showing a range timer's cost on blocks -->
 - Because a `~` or `chance:` timer's chance never changes, a chunk's blocks of one type
   share one timer: the engine draws the group's next moment ahead, sleeps until it, runs
   one random block and draws again (placing or breaking a block redraws). Nothing is spent
@@ -1934,7 +1934,7 @@ owner, 2026-11-20, accepting the provisional call]:
   blocks-for-rung-11 engine spec, 2026-11-15 and 2026-11-16]. <!-- proof: test e2e/manifold/tests/crops.rs::a_pick_and_a_growth_in_one_tick; untested what busy means and that a cell going A to B to A in one tick makes no event -->
 - A run a player caused (`use`, `request`) is checked as that player, so a script can't
   launder an edit past a claim. Runs nobody caused are checked as the experience, and
-  protections can treat them separately [B6]. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::set_block_acts_as_whoever_caused_the_run; test e2e/manifold/tests/crops.rs::a_spread_into_a_claim_is_left_alone; untested a request's run checked as its player -->
+  protections can treat them separately [B6]. (Not built yet for requests: an entity's code acts as the mod, a request's run included, as e2e/manifold/tests/proofs_f_fills.rs::a_requests_own_edit_acts_as_the_mod shows; the compiler's run actor is the block cell's alone.) <!-- proof: test crates/patina-db/tests/blocks_backend.rs::set_block_acts_as_whoever_caused_the_run; test e2e/manifold/tests/crops.rs::a_spread_into_a_claim_is_left_alone; not-built a request's run checked as its player -->
 - **Superseded in part on 2026-11-16 (the entry's end says how).** Engine changes for B6: everything the engine knows natively (permission nodes, protections,
   residency, locks) answers script edits at the call, and script edits apply first at the
   edit step. A refusal from a custom reviewer mod can arrive a tick late, as a refused
@@ -1943,7 +1943,7 @@ owner, 2026-11-20, accepting the provisional call]:
   2026-11-08 with the world-queries engine spec, to avoid re-entrant calls into other
   mods; the diagnostic agreed with the script-host-access engine spec]. Superseded
   2026-11-16: a run's own edits and item ops are not queued, so no reviewer sees them and
-  no late refusal arrives. Every *queued* transaction is still reviewed (the bullet above). <!-- proof: test crates/patina-db/tests/blocks_backend.rs::break_block_breaks_as_the_run_and_its_refusals_reach_the_script; untested a custom reviewer mod reviewing queued transactions (the engine's) -->
+  no late refusal arrives. Every *queued* transaction is still reviewed (the bullet above). <!-- proof: test crates/patina-db/tests/blocks_backend.rs::break_block_breaks_as_the_run_and_its_refusals_reach_the_script; no-code a reviewer mod is the engine's: nothing in the compiler reviews, and a Patina mod can't be one -->
 - Making items rides on the engine's items system (named sources and sinks, balanced
   transactions, the ledger, drop policies) [B7]:
   - `ItemStack.mint(kind, count:, reason:)` is the rule source, keyed by the experience
@@ -2071,15 +2071,15 @@ the provisional call, with its alternative]:
   would first need that rule changed. <!-- proof: test crates/patina-db/tests/world_fill.rs::a_fill_is_waited_and_its_failure_handled; error P0807; test e2e/manifold/tests/crops.rs::a_fill_is_waited_for_and_gives_its_count -->
 - **A refusal at the call is `refused`**, the same failure as one when the fill validates,
   and the call doesn't pause. The alternative: failing the run at the call, as `world.drop`
-  does. <!-- proof: test e2e/manifold/tests/crops.rs::a_refused_fill_fails_its_wait; untested that a refusal at the call doesn't pause -->
+  does. <!-- proof: test e2e/manifold/tests/crops.rs::a_refused_fill_fails_its_wait; test e2e/manifold/tests/proofs_f_fills.rs::a_refusal_at_the_call_doesnt_pause -->
 - **`refused`'s words:** `protected` says the protection's own words; another case with a
   code says `case: code` (`other: too-large`, `not-permitted: build.edit`); a case with
   nothing says its name. The alternative: a case of `FillError` per engine refusal, tying
-  the language to the engine's list. <!-- proof: untested the words refused carries (the protection's own, case: code, or a case's name) -->
+  the language to the engine's list. <!-- proof: test e2e/manifold/tests/proofs_f_fills.rs::a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name -->
 - **A fill acts as `set_block` does**: the player who caused the run, else the mod, in the
-  run's world; the block is its type's default value. The alternative: always as the mod. <!-- proof: untested a fill acting as the player who caused the run, else the mod -->
+  run's world; the block is its type's default value. The alternative: always as the mod. (Not built yet: a fill is waited, so it is always in a started call, and a started call's runs are nobody's: a fill a player's use started acts as the mod.) <!-- proof: test e2e/manifold/tests/proofs_f_fills.rs::a_fill_acts_as_the_mod_in_a_call_nobody_caused; not-built a fill acting as the player who caused the run -->
 - **A shape the engine can't fill is refused at the call in words.** No such shape exists
-  yet. The alternative: refused by the checker. <!-- proof: untested a shape the engine can't fill refused at the call (no such shape exists) -->
+  yet. The alternative: refused by the checker. <!-- proof: no-code no shape the engine can't fill exists yet: every case of Area (box, sphere, column) is one it fills -->
 - Built (areas, 2026-12-01): a var keeps an `Area?` and a `BlockPos?`, saved and synced,
   and with them any enum whose cases carry plain values or places, as one that may be
   missing, as it keeps a `Vec3?`. `==` on two areas compares the cells they hold (a box
@@ -2314,7 +2314,7 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   checked; a count that left out what isn't loaded would be wrong without saying so.
   `world.count` with an `in:` is the block count; without one it counts things, as
   before. `place.block` rounds each number down and `cell.centre` adds half a block on
-  each axis [decided under the owner's delegation, 2026-12-02]. <!-- proof: test e2e/manifold/tests/area_reads.rs::an_area_is_counted_and_searched_for_a_type_of_block; test e2e/manifold/tests/proofs_e_blocks.rs::an_area_too_big_or_not_loaded_fails_the_run; untested a type the game lacks failing the run -->
+  each axis [decided under the owner's delegation, 2026-12-02]. <!-- proof: test e2e/manifold/tests/area_reads.rs::an_area_is_counted_and_searched_for_a_type_of_block; test e2e/manifold/tests/proofs_e_blocks.rs::an_area_too_big_or_not_loaded_fails_the_run; test crates/patina-db/tests/blocks_backend.rs::counting_a_type_the_game_lacks_fails_the_run -->
 
 ## Creatures
 

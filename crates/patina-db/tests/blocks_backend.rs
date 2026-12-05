@@ -3060,3 +3060,49 @@ sound m:rime
         "the keeper where the engine says it is, and as the keeper; the lamp at its centre, not read as an entity"
     );
 }
+
+/// `world.count(@kind, in:)` of a type the game lacks (the engine has no id for its
+/// key) fails the run in words, rather than counting none: an area is read whole or not
+/// at all [TIER-2 A1] (decision-proofs, r6/proofs-1).
+#[test]
+fn counting_a_type_the_game_lacks_fails_the_run() {
+    let linked = bloom_mod(
+        "block Bloom {
+    let grow_time = 8min
+
+    on use(player: Player) {
+        let n = world.count(@m:water, in: Area.box(block.position, to: block.position.above))
+        block.stage = min(max(n, 0), 4)
+    }
+}
+",
+    );
+    let used = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1000),
+        varint(3),
+        varint(9),
+        [0x0Au8; 16].to_vec(),
+        varint(70),
+        varint(700),
+    ]
+    .concat();
+    let mut h = bloom_host(0);
+    h.on("manifold:entity/entity#asset-id", |cx, args| {
+        let rp = args[4].i32() as u32;
+        let id = match cx.text(args[2], args[3]).as_str() {
+            "m:bloom" => Some(BLOOM),
+            _ => None,
+        };
+        cx.u8(rp, 0);
+        cx.u8(rp + 4, u8::from(id.is_some()));
+        cx.u32(rp + 8, id.unwrap_or(0));
+        Ok(vec![])
+    });
+    let words = heard_failing(&linked, h, used);
+    assert!(
+        words.contains("the game has no block of the type `count` names"),
+        "{words}"
+    );
+}

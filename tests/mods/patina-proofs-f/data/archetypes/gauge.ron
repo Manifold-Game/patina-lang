@@ -1,0 +1,8 @@
+// `Gauge` named once, by its key, and its synced part named beside it: what is
+// written beside merges into it.
+Archetype(id: "patina-proofs-f:gauge", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "patina-proofs-f:gauge": (level: 4, hidden: 5),
+        "patina-proofs-f:gauge--public": (tint: 2),
+    })

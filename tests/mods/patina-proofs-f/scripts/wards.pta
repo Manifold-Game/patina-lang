@@ -1,0 +1,66 @@
+// Protections kept by the engine (proofs_f_world.rs).
+
+// Each step protects one area, in a run of its own; the last protects two in one run.
+component Warden {
+    sync var steps = 0
+
+    fn up() -> BlockPos {
+        let here = entity.position.block
+        return BlockPos(x: here.x, y: here.y + 5, z: here.z)
+    }
+
+    fn pair() -> Area {
+        let u = up()
+        return Area.box(u, to: BlockPos(x: u.x + 1, y: u.y, z: u.z))
+    }
+
+    on request ward(player: Player, step: int) {
+        let u = up()
+        if step == 1 {
+            world.protect(pair(), unless: "patina-proofs-f.build", reason: "A box")
+        }
+        if step == 2 {
+            let base = BlockPos(x: u.x + 10, y: u.y, z: u.z)
+            world.protect(Area.column(base, radius: 1, height: 3), unless: "patina-proofs-f.build", reason: "A column")
+        }
+        if step == 3 {
+            world.protect(pair(), unless: "patina-proofs-f.build", reason: "The box again")
+        }
+        if step == 4 {
+            let a = BlockPos(x: u.x, y: u.y, z: u.z + 20)
+            let b = BlockPos(x: u.x, y: u.y, z: u.z + 30)
+            world.protect(Area.box(a, to: a), unless: "patina-proofs-f.build", reason: "One of two")
+            world.protect(Area.box(b, to: b), unless: "patina-proofs-f.build", reason: "Two of two")
+        }
+        steps += 1
+    }
+}
+
+// A round's seal: protected, then let go by the same call four seconds later, through
+// a restart.
+component Seal {
+    sync var phase = 0
+
+    on request seal(player: Player) {
+        start hold()
+    }
+
+    fn hold() {
+        let here = entity.position.block
+        let a = Area.box(BlockPos(x: here.x, y: here.y + 5, z: here.z), to: BlockPos(x: here.x + 1, y: here.y + 6, z: here.z + 1))
+        world.protect(a, unless: "patina-proofs-f.build", reason: "Sealed for the round")
+        phase = 1
+        wait 4s
+        world.unprotect(a)
+        phase = 2
+    }
+}
+
+// On every player's body: a timer that keeps its place while its player is away.
+component Pulse {
+    sync var beats = 0
+
+    on every 1s {
+        beats += 1
+    }
+}
