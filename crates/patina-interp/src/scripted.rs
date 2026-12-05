@@ -324,6 +324,15 @@ impl Scripted {
                 vec![]
             }
             "manifold:interop/calls#carry-player" => vec![],
+            // No player's body: a run that looks for the player who caused it finds
+            // none (a test with players answers itself) [B6].
+            "manifold:entity/entity#player-of" => {
+                let rp = args[args.len() - 1].i32() as u32;
+                for k in 0..4 {
+                    cx.u64(rp + 8 * k, 0);
+                }
+                vec![]
+            }
             // The world an entity is in: none named, so the code's `world` is the
             // default world, as before O8 (a test that moves things answers itself).
             "manifold:world/world-spaces#space-of" => {

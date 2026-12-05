@@ -66,9 +66,29 @@ pub fn engine_carries(features: &std::collections::BTreeMap<String, bool>) -> bo
     features.get("call_run_player") == Some(&true)
 }
 
+/// The calls through a trait: the trait's name follows the prefix.
+const TRAIT_PREFIXES: [&str; 4] = [
+    "patina.each.",
+    "patina.trait.",
+    "patina.guard.trait.",
+    "patina.item_trait.",
+];
+
 /// Whether a mod's code calls another mod's functions: then its runs' player is
-/// kept so it can follow the call [Q34].
-pub fn calls_other_mods(m: &Module) -> bool {
+/// kept so it can follow the call [Q34]. A call through a trait only another mod
+/// could offer (its own `pub` one or a dependency's) counts; one through a trait
+/// only the mod can name stays in the mod.
+pub fn calls_other_mods(m: &Module, prelude: &patina_sema::HostPrelude) -> bool {
+    let crosses = |name: &str| {
+        if let Some(rest) = TRAIT_PREFIXES.iter().find_map(|p| name.strip_prefix(p)) {
+            let t = rest.split('.').next().unwrap_or(rest);
+            return prelude
+                .traits
+                .iter()
+                .any(|x| x.name == t && (x.public || prelude.is_foreign(&x.name)));
+        }
+        CROSS_MOD_PREFIXES.iter().any(|p| name.starts_with(p))
+    };
     m.functions.iter().any(|f| {
         let mut found = false;
         crate::each_inst(&f.body, &mut |i| {
@@ -76,7 +96,7 @@ pub fn calls_other_mods(m: &Module) -> bool {
                 callee: Callee::Func(name),
                 ..
             } = i
-                && CROSS_MOD_PREFIXES.iter().any(|p| name.starts_with(p))
+                && crosses(name)
             {
                 found = true;
             }

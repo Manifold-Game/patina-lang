@@ -95,8 +95,11 @@ const GATES: &[(&str, i64, i64)] = &[
     ("an optional setting", 71, 68),
     // 472 / 444
     ("a realm event handler", 519, 488),
-    // 1,509 / 169
-    ("`realm.report` and its raise", 1_659, 185),
+    // 1,509 / 169. r8/run-actor (B6, the owner's Q34, 2026-12-05): 1,718 / 169: a
+    // call through the engine's calls carries the run's player (`calls.carry-player`)
+    // and the mod keeps that player for its runs (`player-of` in the use's run); re-gated
+    // at the measure and a tenth.
+    ("`realm.report` and its raise", 1_889, 185),
     // 859 / 110
     ("`Holder` and `player.team`", 944, 121),
     // 2,450 / 1,708: from perf-opt-1 a map of 8 rows or more is found through an
@@ -360,9 +363,12 @@ const DATA_GATES: &[(&str, i64, i64)] = &[
     // each offered function's that runs the mod's code (37 bytes), and a further struct
     // offering the trait is a further offered function carrying it (11 bytes). The
     // further one re-gated at the measure and a tenth.
+    // r8/run-actor (B6, the owner's Q34, 2026-12-05): 1,789: a call through a `pub`
+    // trait may reach another mod, so it carries the run's player, and the mod keeps
+    // that player for its runs; re-gated at the measure and a tenth.
     (
         "a trait field's switch (a further case: a struct offering it)",
-        1290,
+        1967,
         49,
     ),
     // 779
