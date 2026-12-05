@@ -2,9 +2,10 @@
 //! follows into every script use that goes to it (text's `{…}` too, not another
 //! component's var of the same name), into the screens that bind it, and gets
 //! `was <old>` so a game's saved values load into it (dec:3188); a component renamed
-//! follows into the screens' keys and says its saved values don't follow. A
-//! function renamed follows into the brain files that name it (H2). Anything else is
-//! refused with why.
+//! follows into the screens' keys and the archetypes' keys, its parts' too, and says
+//! its saved values don't follow and a saved creature keeps the old key [the owner's
+//! decision, 2026-12-05]. A function renamed follows into the brain files that name
+//! it (H2). Anything else is refused with why.
 
 mod lsp_support;
 use lsp_support::*;
@@ -70,6 +71,7 @@ fn a_var_and_a_component_renamed_follow_into_scripts_and_screens() {
     let mut c = Client::start(Some(&engine), json!({}));
     let script = c.open(&m.join("scripts/counter.pta"));
     let screen = c.open(&m.join("assets/ui/hud/counter.ui.ron"));
+    let post = c.open(&m.join("data/archetypes/post.ron"));
     no_errors(&mut c, &script);
 
     // What can be renamed: the var under the cursor, by its name.
@@ -154,8 +156,10 @@ fn a_var_and_a_component_renamed_follow_into_scripts_and_screens() {
         "{r:#}"
     );
 
-    // The component, from its binding in the screen: its declaration and both of the
-    // screen's keys, and a word that its saved values don't follow.
+    // The component, from its binding in the screen: its declaration, both of the
+    // screen's keys and the archetype's keys of its parts, and a word that its saved
+    // values don't follow and that a saved post keeps the old keys [the owner's
+    // decision, 2026-12-05]. The archetype's own id and the action's key stay.
     let at = c.pos(&screen, "patina-counter:counter,", 0, 16);
     let r = rename(&mut c, &screen, at, "Tally");
     assert!(r["error"].is_null(), "{r:#}");
@@ -168,8 +172,44 @@ fn a_var_and_a_component_renamed_follow_into_scripts_and_screens() {
     assert!(ui.contains("\"e/patina-counter:tally.clicks\""), "{ui}");
     let said = c.shown_with("saved values");
     assert!(said.starts_with("`Counter` is now `Tally`"), "{said}");
+    let data = c.text(&post).to_string();
+    assert!(
+        data.contains(
+            "        \"patina-counter:tally\": (),\n        \"patina-counter:tally--public\": (),\n"
+        ),
+        "{data}"
+    );
+    assert!(
+        data.contains("Archetype(id: \"patina-counter:post\""),
+        "{data}"
+    );
+    assert!(data.contains("(action: \"patina-counter:use\""), "{data}");
+    let said = c.shown_with("keep the old key");
+    assert!(
+        said.contains("`patina-counter:counter`, `patina-counter:counter--public`"),
+        "{said}"
+    );
     no_errors(&mut c, &script);
     no_errors(&mut c, &screen);
+    no_errors(&mut c, &post);
+
+    // From the archetype's key of a part: the component, back to `Counter`.
+    let at = c.pos(&post, "patina-counter:tally--public", 0, 16);
+    let p = prepare(&mut c, &post, at.clone());
+    assert_eq!(p["result"]["placeholder"], "Tally", "{p:#}");
+    assert_eq!(covered(c.text(&post), &p["result"]["range"]), "tally");
+    let r = rename(&mut c, &post, at, "Counter");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(c.text(&script).contains("component Counter {"));
+    assert!(
+        c.text(&post)
+            .contains("\"patina-counter:counter--public\": ()")
+    );
+    assert!(
+        c.text(&screen)
+            .contains("\"e/patina-counter:counter.clicks\"")
+    );
+    no_errors(&mut c, &post);
     assert_eq!(c.stop(), 0);
 }
 
@@ -188,6 +228,7 @@ fn a_function_renamed_follows_into_the_brain_files_that_name_it() {
     let brain = c.open(&m.join("data/brains/magpie.ron"));
     let tree = c.open(&m.join("data/state_trees/magpie.ron"));
     let log = c.open(&m.join("scripts/magpie_log.pta"));
+    let archetype = c.open(&m.join("data/archetypes/magpie.ron"));
     no_errors(&mut c, &script);
 
     // `hide_treasure`, a task the state tree names, from its declaration.
@@ -236,7 +277,9 @@ fn a_function_renamed_follows_into_the_brain_files_that_name_it() {
     no_errors(&mut c, &brain);
 
     // The component, from the brain file's `Magpie.`: its name in the brain file
-    // follows, and the script's declaration and `needs`.
+    // follows, the script's declaration and `needs`, and the archetype's keys of it
+    // and its settings, so the creature that runs the brain still carries it [the
+    // owner's decision, 2026-12-05].
     let at = c.pos(&brain, "Magpie.nuggets", 0, 2);
     let r = rename(&mut c, &brain, at, "Pie");
     assert!(r["error"].is_null(), "{r:#}");
@@ -246,25 +289,25 @@ fn a_function_renamed_follows_into_the_brain_files_that_name_it() {
         "    needs magpie: Pie
 "
     ));
-    no_errors(&mut c, &script);
-    // The archetype still carries the component by its old key, and a brain's names
-    // are checked against each creature that runs it [H2; the owner's decision,
-    // 2026-12-04]: the brain file says so until the archetype carries the new key.
-    let lacks = |d: &[Value]| {
-        errors(d).iter().any(|e| {
-            e["message"].as_str().is_some_and(|m| {
-                m.contains("`patina-magpie:magpie` runs this brain and doesn't carry `Pie`")
-            })
-        })
-    };
-    let d = c.diagnostics_until(&brain, lacks);
-    assert!(lacks(&d), "{d:#?}");
-    let archetype = c.open(&m.join("data/archetypes/magpie.ron"));
-    let carried = c.text(&archetype).replace(
-        "\"patina-magpie:magpie\": (),",
-        "\"patina-magpie:pie\": (),",
+    let data = c.text(&archetype).to_string();
+    assert!(
+        data.contains(
+            "        \"patina-magpie:pie\": (),\n        \"patina-magpie:pie--settings\": (),\n        \"patina-magpie:magpie_log\": (),\n"
+        ),
+        "{data}"
     );
-    c.change(&archetype, &carried);
+    assert!(
+        data.contains("Archetype(id: \"patina-magpie:magpie\""),
+        "{data}"
+    );
+    assert!(data.contains("(def: \"patina-magpie:magpie\")"), "{data}");
+    let said = c.shown_with("keep the old key");
+    assert!(
+        said.contains("`patina-magpie:magpie`, `patina-magpie:magpie--settings`"),
+        "{said}"
+    );
+    no_errors(&mut c, &script);
+    no_errors(&mut c, &archetype);
     no_errors(&mut c, &brain);
 
     // A name of the wrong case, or one the component has, is refused.

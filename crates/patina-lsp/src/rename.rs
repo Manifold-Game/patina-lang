@@ -12,6 +12,10 @@
 //!   function, bare, `Magpie.shininess` or `world.Seasons.grazing_factor`, and the
 //!   component's name in the last two. A bare name the new name would make two
 //!   components' is written with its component (`Magpie.glint`).
+//! - **The archetypes** (`data/archetypes/*.ron`, and patches of archetypes): a
+//!   renamed component's keys, its parts' too (`game:magpie--settings`,
+//!   `game:magpie--public`), so a creature still carries it; a creature a game saved
+//!   keeps the old key, and the rename warns of it [the owner's decision, 2026-12-05].
 //! - **Saved values**: a renamed var gets `was <old name>`, newest first, so a game's
 //!   saved values load into it (dec:3188, "the studio's Rename adds it"). A renamed
 //!   component keeps no saved values yet (the engine's D10): the rename says so.
@@ -125,6 +129,17 @@ pub fn rename(
     match what {
         What::Component(ci) => {
             let c = &a.components[ci];
+            let keys = archetypes(a, ci, new, &mut out);
+            if !keys.is_empty() {
+                out.notes.push(format!(
+                    "`{old}` is now `{new}` in the archetypes that carry it: creatures and things a game already saved keep the old key{} {}, so they don't carry `{new}` until they're made again",
+                    if keys.len() == 1 { "" } else { "s" },
+                    keys.iter()
+                        .map(|k| format!("`{k}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
             if !c.vars.is_empty() {
                 out.notes.push(format!(
                     "`{old}` is now `{new}`: a game's saved values of `{old}` don't follow a renamed component yet (the engine keeps them by its name), so its vars start again at their starting values"
@@ -225,6 +240,9 @@ fn at(
 ) -> Result<Option<(TextRange, What)>, String> {
     if rel.ends_with(".ui.ron") {
         return Ok(crate::data::screen_binding(a, text, offset));
+    }
+    if rel.starts_with("data/archetypes/") && rel.ends_with(".ron") {
+        return Ok(archetype_key(a, rel, offset));
     }
     if rel.ends_with(".ron") {
         return Ok(brain_slot(a, rel, offset));
@@ -670,4 +688,65 @@ fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
             }
         }
     }
+}
+
+/// The archetype files' keys that name component `ci` of the mod, each with where
+/// its component's name is in it: its own key and its parts'
+/// (`game:magpie--settings`), as a map's key or a patch's path names them
+/// ([`patina_manifold::ron::component_keys`]). A key written with escapes isn't its
+/// text: left alone.
+fn archetype_keys(a: &Analysis, ci: usize) -> Vec<(&str, TextRange, &str)> {
+    let c = &a.components[ci];
+    if c.foreign.is_some() || !c.is_component() {
+        return Vec::new();
+    }
+    let ns = a.prelude.key_ns(&a.mod_id);
+    let snake = patina_sema::predict::snake(&c.name);
+    let mut out = Vec::new();
+    for (file, text) in &a.archetypes {
+        let toks = patina_manifold::ron::tokens(text);
+        for t in patina_manifold::ron::component_keys(&toks) {
+            let key = t.text().unwrap_or_default();
+            let Some(local) = key.strip_prefix(ns).and_then(|k| k.strip_prefix(':')) else {
+                continue;
+            };
+            let is_part = local
+                .strip_prefix(snake.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with("--"));
+            if !is_part || text.get(t.start..t.end) != Some(key) {
+                continue;
+            }
+            let s = (t.start + ns.len() + 1) as u32;
+            let range = TextRange::new(s, s + snake.len() as u32);
+            let key = &text[t.start..t.end];
+            out.push((file.as_str(), range, key));
+        }
+    }
+    out
+}
+
+/// The archetypes' keys that name the renamed component, renamed with it [the
+/// owner's decision, 2026-12-05]: the keys it had, for the warning that a saved
+/// creature keeps them.
+fn archetypes(a: &Analysis, ci: usize, new: &str, out: &mut Renamed) -> Vec<String> {
+    let new_snake = patina_sema::predict::snake(new);
+    let mut keys: Vec<String> = Vec::new();
+    for (file, range, key) in archetype_keys(a, ci) {
+        out.edit(file, range, &new_snake);
+        if !keys.iter().any(|k| k == key) {
+            keys.push(key.to_string());
+        }
+    }
+    keys
+}
+
+/// What the cursor is on in an archetype file: the component's name in a key of
+/// one of the mod's components (`game:magpie--settings`).
+fn archetype_key(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> {
+    (0..a.components.len()).find_map(|ci| {
+        archetype_keys(a, ci)
+            .into_iter()
+            .find(|(file, range, _)| *file == rel && holds(*range, offset))
+            .map(|(_, range, _)| (range, What::Component(ci)))
+    })
 }
