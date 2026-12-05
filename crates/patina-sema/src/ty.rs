@@ -287,7 +287,7 @@ pub enum Ty {
     /// 2026-12-01].
     Acceleration,
     /// A rate of angle (`180deg/s`, `0.5turn/s`), in radians per second: an angle
-    /// over a time [D10]. No type name is written for one yet: a value infers it.
+    /// over a time, written `spin` [D10; the owner's decision, 2026-12-04].
     Spin,
     /// How often (`2/s`), a second [T5]. One over a rate is a time.
     Rate,
@@ -362,6 +362,7 @@ impl Ty {
             "distance" => Ty::Distance,
             "speed" => Ty::Speed,
             "acceleration" => Ty::Acceleration,
+            "spin" => Ty::Spin,
             "rate" => Ty::Rate,
             "Moment" => Ty::Moment,
             "TimeOfDay" => Ty::TimeOfDay,

@@ -103,3 +103,52 @@ fn a_spin_in_text_is_made_a_number_first() {
     let (code, _) = first_error(&b);
     assert_eq!(code, "P0328");
 }
+
+/// `spin` is the type's written name: a var, a parameter, a result and a struct's field
+/// say it, and a spin is what each holds [D10; the owner's decision, 2026-12-04]. An
+/// angle where a spin is wanted is refused.
+const TURNTABLE: &str = "struct Wheel {
+    rate: spin
+}
+
+component Turntable {
+    var rate: spin = 0
+    var out = 0.0
+
+    fn faster(by: spin) -> spin => rate + by
+
+    on use(other) {
+        let w = Wheel(rate: 90deg/s)
+        rate = faster(by: w.rate)
+        let half: spin = rate / 2
+        out = half * 2s / 1deg
+    }
+}
+";
+
+#[test]
+fn a_spin_is_written_spin() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("mod.pta", TURNTABLE)]));
+    let mut h = Scripted::new();
+    h.parts.insert(
+        (4, part("turntable")),
+        Bytes::default().float(0.0).float(0.0).done(),
+    );
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Turntable", "use", (4, 40), (5, 50)).unwrap();
+    let got = run.host().parts[&(4, part("turntable"))].clone();
+    let rate = f64::from_le_bytes(got[..8].try_into().unwrap());
+    let out = f64::from_le_bytes(got[8..16].try_into().unwrap());
+    assert!((rate - std::f64::consts::FRAC_PI_2).abs() < 1e-12, "{rate}");
+    assert!((out - 90.0).abs() < 1e-9, "{out}");
+    let b = build(
+        &backend,
+        &[(
+            "mod.pta",
+            "component Bad {\n    var rate: spin = 0\n    on use(other) { rate = 90deg }\n}\n",
+        )],
+    );
+    let (_, words) = first_error(&b);
+    assert!(words.contains("spin"), "{words}");
+}

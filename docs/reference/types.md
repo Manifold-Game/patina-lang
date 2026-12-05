@@ -10,7 +10,7 @@ value turns into another type unless a rule below says so.
 | `int` | whole numbers, 64-bit | `3`, `-1`, `3_600` |
 | `float` | numbers, 64-bit | `0.5`, `-2.25` |
 | `bool` | `true`, `false` | |
-| `time`, `angle`, `distance`, `speed`, `acceleration`, `rate` | quantities | `2s`, `90deg`, `20m`, `18m/s`, `9.8m/s/s`, `2/s` |
+| `time`, `angle`, `distance`, `speed`, `acceleration`, `spin`, `rate` | quantities | `2s`, `90deg`, `20m`, `18m/s`, `9.8m/s/s`, `180deg/s`, `2/s` |
 | `Moment` | a point in real-world time | `now()` |
 | `TimeOfDay` | a time of the world's day | `20:00` |
 | `string` | internal text, never translated | `"key"` |
@@ -57,9 +57,8 @@ carry through arithmetic:
 - a quantity over the same kind is a plain `float` (`30s / 10s` is `3.0`);
 - a distance over a time is a `speed`, and a speed for a time is a `distance`;
 - a speed over a time is an `acceleration`, and an acceleration for a time is a `speed`;
-- an angle over a time is a spin (`180deg/s`), a spin for a time is an `angle`, and an
-  angle over a spin is a `time`. A spin has no type name to write yet: a value gives
-  it, as `let spin = 180deg/s` does, and text shows it once it is a plain number
+- an angle over a time is a `spin` (`180deg/s`), a spin for a time is an `angle`, and an
+  angle over a spin is a `time`; text shows a spin once it is a plain number
   (`{round(s / 1deg/s)}`);
 - a number over a time is a `rate` (`2/s`), a number over a rate is a `time`, and a rate
   times a time is a plain number;

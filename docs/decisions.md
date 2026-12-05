@@ -229,12 +229,12 @@ not listed here is still open.
 - Operators are symbols: `!`, `&&`, `||`. <!-- proof: test crates/patina-syntax/tests/tower_syntax.rs::arithmetic_and_comparisons_read_as_before; ladder examples/scripts/04-tower-defense/waves.pta -->
 - Units are part of numbers: time `ms s min h d` and `t` (ticks), angle `deg rad turn`,
   distance `m cm`, and rates by division (`m/s`; an angle over a time, `180deg/s` or
-  `0.5turn/s`, is a spin, kept in radians a second, built 2026-12-04: it has no type
-  name to write yet). A bare `0` works for any unit. Game time
+  `0.5turn/s`, is a spin, kept in radians a second, built 2026-12-04, and written `spin`
+  as a type [the owner's decision, 2026-12-04]). A bare `0` works for any unit. Game time
   is an API, not a unit (`on dawn`, `world.clock.now > 20:00`) [`h` and `d` listed to
   match the compiler, 2026-11-20]. A block timer's interval counts in ticks (`on every
   20t`, blocks-1b, below). (Not built yet: a time or a rate counted in ticks anywhere else,
-  `wait 20t` or `2/t`, P0902: how long a tick lasts is the world's.) <!-- proof: test crates/patina-db/tests/blocks_1b.rs::a_block_timer_in_ticks_is_the_engines_count_of_ticks; test crates/patina-db/tests/spin.rs::a_spin_is_kept_in_radians_a_second; test crates/patina-db/tests/spin.rs::a_spin_for_a_time_is_an_angle; test crates/patina-db/tests/spin.rs::a_spin_and_an_angle_do_not_add; ladder conformance/D10; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_plain_number_where_a_quantity_is_wanted_is_offered_its_own_unit; test crates/patina-syntax/tests/src/lex_test.rs::quantities_and_errors; ladder examples/scripts/03-minigame/mistakes/m2.pta; not-built a time or rate counted in ticks outside a block timer (P0902) -->
+  `wait 20t` or `2/t`, P0902: how long a tick lasts is the world's.) <!-- proof: test crates/patina-db/tests/blocks_1b.rs::a_block_timer_in_ticks_is_the_engines_count_of_ticks; test crates/patina-db/tests/spin.rs::a_spin_is_kept_in_radians_a_second; test crates/patina-db/tests/spin.rs::a_spin_for_a_time_is_an_angle; test crates/patina-db/tests/spin.rs::a_spin_and_an_angle_do_not_add; test crates/patina-db/tests/spin.rs::a_spin_is_written_spin; ladder conformance/D10; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_plain_number_where_a_quantity_is_wanted_is_offered_its_own_unit; test crates/patina-syntax/tests/src/lex_test.rs::quantities_and_errors; ladder examples/scripts/03-minigame/mistakes/m2.pta; not-built a time or rate counted in ticks outside a block timer (P0902) -->
 - `2/s` is a rate: a number over a time is a rate, a number over a rate is a time, and a
   rate times a time is a number [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-db/tests/tower_defense.rs::a_rate_and_a_time; ladder examples/scripts/04-tower-defense/mistakes/t1.pta -->
 - `+=`, `-=`, `*=` and `/=` exist; `++` and `--` don't [C6]. <!-- proof: test crates/patina-sema/tests/check.rs::the_counter_checks; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_quantity_is_scaled_by_a_plain_number; test crates/patina-syntax/tests/src/lib_test.rs::rejected_syntax_is_refused -->
