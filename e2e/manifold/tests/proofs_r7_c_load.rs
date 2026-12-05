@@ -433,7 +433,9 @@ fn a_provider_edit_swaps_alone_or_with_its_dependents_or_is_refused() {
     ledger
         .save("main.pta", &ledger_src("n: int, m: int = 0", true, ""))
         .unwrap_or_else(|e| panic!("{e:#?}"));
-    let (answer, _) = reload::answer(&mut w.server, LEDGER, |s| s.step(1).unwrap());
+    let (answer, _) = reload::answer(&mut w.server, LEDGER, |s| {
+        s.step(1).unwrap();
+    });
     assert_eq!(answer, reload::Answer::Refused, "{:#?}", w.warnings());
     assert_eq!(reload::code_of(&mut w.server, LEDGER), ledger_code);
     assert_eq!(use_rig(&mut w), Some(USED.to_vec()), "the last code runs");
