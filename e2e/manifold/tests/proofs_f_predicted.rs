@@ -225,7 +225,7 @@ fn a_predicted_part_runs_out_of_its_own_fuel_on_the_pressers_machine() {
 /// One mod holds at most 32 running cooldowns on one entity; a predicted start past
 /// that fails the run on both machines [second engine wave, 2026-11-14].
 #[test]
-#[ignore = "the engine's server lets a predicted 33rd start through (r6/proofs-2,             on the laptop's gaps-engine): the presser refuses it, the server keeps it"]
+#[ignore = "the server lets a predicted 33rd cooldown start through: the presser refuses it"]
 fn a_predicted_cooldown_start_past_32_fails_on_both_machines() {
     let Rig {
         mut server,

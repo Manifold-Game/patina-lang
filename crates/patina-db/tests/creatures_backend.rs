@@ -1190,7 +1190,7 @@ fn a_pub_score_taking_a_drop_is_offered_to_other_mods() {
     let decls = declared(&backend, &linked);
     let names: Vec<String> = items(at(&decls, "script.brain_hooks"))
         .iter()
-        .map(|r| text(at(r, "name")))
+        .map(|r| text(at(r, "name")).to_string())
         .collect();
     for offered in ["keen", "Taste.keen", "near", "Taste.near"] {
         assert!(names.iter().any(|n| n == offered), "{offered}: {names:?}");
