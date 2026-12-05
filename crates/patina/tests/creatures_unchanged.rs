@@ -375,13 +375,17 @@ fn mods_without_creatures_are_what_main_builds() {
 /// unset, or whose thing is gone, fails the run naming it: the towers, whose waves
 /// read a marker, a road and a lever, 370 bytes more (370 shipped; 71,135 / 57,880
 /// before). Every other mod is byte for byte as it was.
+///
+/// r7/proofs-4 (2026-12-05): a take from a player with no reachable bag says "this mod"
+/// where it said "the auction house", for any mod: the auction 9 bytes fewer (9
+/// shipped; 46,913 / 36,405 before). Every other mod is byte for byte as it was.
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (39_330, 30_028)),
     ("patina-belt", (29_351, 21_719)),
     ("patina-grapple", (25_994, 19_773)),
     ("patina-towers", (71_505, 58_250)),
     ("patina-coin", (33_697, 25_166)),
-    ("patina-auction", (46_913, 36_405)),
+    ("patina-auction", (46_904, 36_396)),
     ("patina-beltworks", (35_528, 27_019)),
 ];
 

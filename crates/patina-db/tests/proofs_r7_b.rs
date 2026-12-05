@@ -47,7 +47,7 @@ component Warden {
 }
 ";
 
-fn errors(o: &Out) -> Vec<(&'static str, u32, String)> {
+fn errors_of(o: &Out) -> Vec<(&'static str, u32, String)> {
     o.errors()
         .into_iter()
         .map(|e| (e.code, e.line, e.message))
@@ -66,7 +66,7 @@ fn a_game_mod_opens_worlds_makes_teams_and_tells_without_asking() {
         let Some(o) = build(SCRIPT, manifest) else {
             return;
         };
-        let errors = errors(&o);
+        let errors = errors_of(&o);
         assert!(errors.is_empty(), "it builds, asking nothing: {errors:#?}");
     }
 }
@@ -83,7 +83,7 @@ fn another_kind_of_mod_lists_world_manage_and_world_set_time() {
         ) else {
             return;
         };
-        let errors = errors(&o);
+        let errors = errors_of(&o);
         let asked: Vec<(&str, u32)> = errors
             .iter()
             .filter(|(c, _, _)| *c == "P0445")
@@ -112,7 +112,7 @@ fn another_kind_of_mod_lists_world_manage_and_world_set_time() {
         ) else {
             return;
         };
-        let errors = errors(&o);
+        let errors = errors_of(&o);
         assert!(
             errors.iter().all(|(c, _, _)| *c != "P0445"),
             "{kind} listing them: {errors:#?}"
