@@ -55,7 +55,8 @@ path         = word { ( '/' | '.' ) word } ;
 ## Files and items
 
 ```ebnf
-file         = { item } ;
+file         = { import | item } ;
+import       = 'import' name '.' Name [ 'as' Name ] NL ;           (* D6, X1 *)
 item         = deprecated? ( component | block | item_kind | brush | gizmo | struct
              | enum | trait | extend | data_kind | amount | type_alias | function
              | constant ) ;
@@ -90,7 +91,7 @@ properties) and no `on tick`; a brush has settings, `on stroke` and `fn cell`; a
 ```ebnf
 member       = deprecated? ( setting | state | needs | event | function | handler | upgrade ) ;
 
-setting      = 'let' name [ ':' type ] [ '=' expr ] NL ;
+setting      = 'pub'? 'let' name [ ':' type ] [ '=' expr ] NL ;
 state        = 'pub'? sync? 'var' name [ ':' type ] [ '=' expr ] [ 'was' name { ',' name } ] NL ;
 sync         = 'sync' [ '(' name ')' ] ;                          (* owner, viewers *)
 needs        = 'needs' name ':' type NL ;
@@ -245,11 +246,8 @@ of a string is never data) and checks them against the scripts:
 
 ## Decided, not in the grammar yet
 
-These are decided in [decisions.md](decisions.md) and the parser does not take them:
-
-```ebnf
-import       = 'import' name '.' Name [ 'as' Name ] NL ;           (* X1 *)
-```
+None today: every construct decided in [decisions.md](decisions.md) is in the grammar
+above.
 
 ## Open
 

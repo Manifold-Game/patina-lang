@@ -138,8 +138,9 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         named,
         carries,
         range,
+        public,
     } = x;
-    s.what(&(name, ty, init, init_text, plain_number, tooltip));
+    s.what(&(name, ty, init, init_text, plain_number, tooltip, public));
     s.what(&range.as_ref().map(|r| (&r.low, &r.high, &r.step, &r.text)));
     s.what(&(
         with.iter().map(|w| &w.0).collect::<Vec<_>>(),
@@ -452,6 +453,8 @@ pub fn host(prelude: &HostPrelude) -> Key {
         key_namespaces: _,
         aliases: _,
         text_per_reader,
+        imports: _,
+        dep_components: _,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
@@ -494,6 +497,8 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         key_namespaces,
         aliases,
         text_per_reader: _,
+        imports,
+        dep_components,
     } = prelude;
     // Whose the mod is, what it depends on, and whose each type is: a body's check
     // names them and resolves by them. And the screens it knows: where a close is
@@ -512,6 +517,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         component_keys,
         screens,
         key_namespaces,
+        (imports, dep_components),
     ));
     // A mod's files add only enums, structs, traits and enums with values; the rest
     // is the host's, hashed once. Their lengths say so if that ever changes.

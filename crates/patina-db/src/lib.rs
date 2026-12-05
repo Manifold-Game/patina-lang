@@ -221,12 +221,69 @@ fn held(
     })
 }
 
+/// What each dependency's surface declares `pub`, by mod: what an `import` may name
+/// [D6, X1].
+fn surface_names(
+    surfaces: &[(String, String, String, Arc<Parse>)],
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (_, module, _, parse) in surfaces {
+        let names = out.entry(module.clone()).or_default();
+        if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
+            names.extend(
+                sf.components()
+                    .filter_map(|c| c.name())
+                    .chain(sf.blocks().filter_map(|b| b.name()))
+                    .chain(sf.enums().filter_map(|e| e.name()))
+                    .chain(sf.structs().filter_map(|x| x.name()))
+                    .chain(sf.traits().filter_map(|t| t.name()))
+                    .chain(sf.amounts().filter_map(|a| a.name()))
+                    .map(|n| n.text.clone()),
+            );
+        }
+    }
+    out
+}
+
 /// The body of the function that reads a var for another entity's code
 /// ([`patina_sema::FnSig::getter`]): it gives the var back.
 fn getter(ci: usize, comp: &ComponentSig, fi: usize, got: patina_sema::Got) -> TypedBody {
-    use patina_sema::thir::{AmountOp, BodyKind, Expr, ExprKind, Stmt};
+    use patina_sema::thir::{AmountOp, BodyKind, Expr, ExprKind, Local, LocalId, Place, Stmt};
     let f = &comp.fns[fi];
     let range = patina_syntax::TextRange::empty(f.name_range.start);
+    // The function that changes a `pub var` for another component of its mod: the
+    // var, changed by its one value as an assignment in its own code would [C3].
+    if let patina_sema::Got::Set(var, op) = got {
+        let ty = f.params.first().map_or(patina_sema::Ty::Error, |p| p.ty);
+        return TypedBody {
+            qualified: f.qualified.clone(),
+            component: comp.name.clone(),
+            component_index: ci as u16,
+            kind: BodyKind::Fn,
+            event: String::new(),
+            locals: vec![Local {
+                name: "value".into(),
+                ty,
+                mutable: false,
+                range,
+            }],
+            params: vec![LocalId(0)],
+            ret: patina_sema::Ty::Unit,
+            fails: None,
+            stmts: vec![Stmt::Assign {
+                place: Place::Var(var),
+                op,
+                value: Expr {
+                    kind: ExprKind::Local(LocalId(0)),
+                    ty,
+                    range,
+                },
+                range,
+            }],
+            range,
+            header: range,
+        };
+    }
     let kind = match got {
         // An amount is read as how much its cell holds [O7].
         patina_sema::Got::Var(i) if matches!(comp.vars[i].ty, patina_sema::Ty::Amount(_)) => {
@@ -237,7 +294,7 @@ fn getter(ci: usize, comp: &ComponentSig, fi: usize, got: patina_sema::Got) -> T
                 args: Vec::new(),
             }
         }
-        patina_sema::Got::Var(i) => ExprKind::Var(i),
+        patina_sema::Got::Var(i) | patina_sema::Got::Set(i, _) => ExprKind::Var(i),
         patina_sema::Got::Setting(i) => ExprKind::Setting(i),
     };
     TypedBody {
@@ -1016,6 +1073,7 @@ impl Db {
                 assets: &self.assets,
                 src: text,
                 amounts,
+                file: path,
             },
         ));
         self.items.insert(key, Arc::clone(&i), self.builds);
@@ -1137,6 +1195,50 @@ impl Db {
         // The files of the kinds of data the scripts declare, checked against the
         // mod's structs [Q2, Q6].
         let namespace = self.namespace.clone().unwrap_or_else(|| mod_id.to_string());
+        // Each dependency's `pub` component, and the name it is held under: one the
+        // mod's own components or another dependency's also have is held qualified
+        // (`beltworks.Conveyor`), and named so or through an `import` [X1].
+        let mut own_names: BTreeSet<String> = BTreeSet::new();
+        {
+            let mut own: BTreeSet<String> = BTreeSet::new();
+            for (_, _, parse) in &parses {
+                if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
+                    own.extend(
+                        sf.components()
+                            .filter_map(|c| c.name())
+                            .chain(sf.blocks().filter_map(|b| b.name()))
+                            .chain(sf.item_kinds().filter_map(|i| i.name()))
+                            .map(|n| n.text.clone()),
+                    );
+                    own_names.extend(
+                        sf.enums()
+                            .filter_map(|e| e.name())
+                            .chain(sf.structs().filter_map(|x| x.name()))
+                            .chain(sf.traits().filter_map(|t| t.name()))
+                            .chain(sf.amounts().filter_map(|a| a.name()))
+                            .map(|n| n.text.clone()),
+                    );
+                }
+            }
+            own_names.extend(own.iter().cloned());
+            let mut theirs: Vec<(String, String)> = Vec::new();
+            for (_, module, _, parse) in &surfaces {
+                if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
+                    for n in sf.components().filter_map(|c| c.name()) {
+                        theirs.push((module.clone(), n.text.clone()));
+                    }
+                }
+            }
+            for (m, n) in &theirs {
+                let shared = own.contains(n) || theirs.iter().any(|(m2, n2)| n2 == n && m2 != m);
+                let held = if shared {
+                    format!("{m}.{n}")
+                } else {
+                    n.clone()
+                };
+                prelude.dep_components.push((m.clone(), n.clone(), held));
+            }
+        }
         // Each component's key, in its mod's key namespace: a team kind's entry is
         // keyed like its component [M6; rung 13].
         for (_, module, _, parse) in &surfaces {
@@ -1148,10 +1250,25 @@ impl Db {
                             prelude.key_ns(module),
                             patina_sema::predict::snake(&n.text)
                         );
-                        prelude.component_keys.insert(n.text.clone(), key);
+                        let held = prelude.component_name("", Some(module), &n.text);
+                        prelude.component_keys.insert(held, key);
                     }
                 }
             }
+        }
+        // Each file's `import`s, checked against the dependencies' surfaces [D6, X1].
+        for (path, _, parse) in &parses {
+            let found = patina_sema::items::imports_of(
+                &prelude,
+                path,
+                &parse.tree,
+                &surface_names(&surfaces),
+                &own_names,
+            );
+            for d in found.diagnostics {
+                diagnostics.push(d.in_file(path));
+            }
+            prelude.imports.extend(found.imports);
         }
         for (_, _, parse) in &parses {
             if let Some(sf) = patina_syntax::ast::SourceFile::cast(&parse.tree) {
@@ -1236,10 +1353,12 @@ impl Db {
                 .iter()
                 .filter(|c| c.is_component() && c.public)
             {
+                // Held under its own name, or qualified where another has it [X1].
+                let held = prelude.component_name("", Some(module), &c.name);
                 // A glue mod's holder for it shares its name [crossmod-1 G].
                 if components
                     .iter()
-                    .any(|x| x.name == c.name && x.glue_for.is_none())
+                    .any(|x| x.name == held && x.glue_for.is_none())
                 {
                     continue;
                 }
@@ -1268,6 +1387,7 @@ impl Db {
                     f.predictable =
                         patina_sema::interface::predictable_mark(text, &holder, &f.name);
                 }
+                c.name = held;
                 components.push(c);
             }
             // Its `extend` blocks' `pub` functions: called on the dependent's own

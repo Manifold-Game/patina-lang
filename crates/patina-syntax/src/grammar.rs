@@ -819,6 +819,20 @@ impl Parser {
                 self.finish();
             } else if self.at_type_alias() {
                 self.type_alias();
+            } else if self.at("import") {
+                // `import beltworks.Conveyor as Belt` [D6, X1]: the mod, its name, and
+                // the name this file gives it.
+                self.start(K::ImportItem);
+                self.bump();
+                self.name();
+                if self.expect(".") {
+                    self.name();
+                }
+                if self.eat("as") {
+                    self.declared_name();
+                }
+                self.end_of_statement();
+                self.finish();
             } else if self.at("amount")
                 || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "amount"))
             {
@@ -1110,7 +1124,10 @@ impl Parser {
         if ((self.at("sync") || self.at("var")) && !self.sync_event_ahead()) || self.pub_var_ahead()
         {
             self.var_member();
-        } else if self.at("let") {
+        } else if self.at("let")
+            || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "let"))
+        {
+            // `pub let speed = 2m/s`: a setting other mods read [X4].
             self.setting();
         } else if self.at("on")
             || (self.at("predicted") && self.peek_nth(1).is_some_and(|t| t.text == "on"))
@@ -1444,6 +1461,7 @@ impl Parser {
 
     fn setting(&mut self) {
         self.start(K::SettingMember);
+        self.eat("pub");
         self.bump();
         self.declared_name();
         if self.eat(":") {

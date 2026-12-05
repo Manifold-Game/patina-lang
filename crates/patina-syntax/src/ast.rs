@@ -53,6 +53,7 @@ view!(EmitStmt, EmitStmt);
 view!(IfExpr, IfExpr);
 view!(HostItem, HostItem);
 view!(AmountItem, AmountItem);
+view!(ImportItem, ImportItem);
 view!(DataItem, DataItem);
 view!(TypeAlias, TypeAlias);
 view!(MatchExpr, MatchExpr);
@@ -149,6 +150,10 @@ impl<'a> SourceFile<'a> {
     }
     pub fn amounts(self) -> impl Iterator<Item = AmountItem<'a>> {
         self.0.nodes().filter_map(AmountItem::cast)
+    }
+    /// `import beltworks.Conveyor as Belt` [D6, X1].
+    pub fn imports(self) -> impl Iterator<Item = ImportItem<'a>> {
+        self.0.nodes().filter_map(ImportItem::cast)
     }
     /// `pub data Chapter in "quests/"` [Q2].
     pub fn data_kinds(self) -> impl Iterator<Item = DataItem<'a>> {
@@ -270,6 +275,36 @@ impl<'a> ExtendItem<'a> {
     }
     pub fn members(self) -> impl Iterator<Item = Member<'a>> {
         fn_members(self.0)
+    }
+}
+
+impl<'a> ImportItem<'a> {
+    /// The words written after `import`: the mod, then its name.
+    fn words(self) -> Vec<&'a SyntaxToken> {
+        self.0
+            .nodes()
+            .filter(|n| n.kind == K::Name)
+            .filter_map(|n| n.token_kind(K::Ident))
+            .collect()
+    }
+    /// `beltworks` of `import beltworks.Conveyor`.
+    pub fn module(self) -> Option<&'a SyntaxToken> {
+        self.words().first().copied()
+    }
+    /// `Conveyor` of `import beltworks.Conveyor`.
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        (self.0.token_text(".").is_some())
+            .then(|| self.words().get(1).copied())
+            .flatten()
+    }
+    /// `Belt` of `import beltworks.Conveyor as Belt`.
+    pub fn alias(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("as")?;
+        self.words().last().copied()
+    }
+    /// What this file calls it: the alias, else its name.
+    pub fn called(self) -> Option<&'a SyntaxToken> {
+        self.alias().or_else(|| self.name())
     }
 }
 
@@ -794,6 +829,10 @@ impl<'a> BlockItem<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
     }
+    /// `pub block Conveyor`: other mods can name it [X5].
+    pub fn is_pub(self) -> bool {
+        has_pub(self.0)
+    }
     /// The `block` word, where what is said of the item as a whole points.
     pub fn keyword(self) -> Option<&'a SyntaxToken> {
         self.0.token_text("block")
@@ -978,6 +1017,10 @@ impl<'a> UpgradeMember<'a> {
 impl<'a> SettingMember<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
+    }
+    /// `pub let speed = 2m/s`: other mods read it [X4].
+    pub fn is_pub(self) -> bool {
+        has_pub(self.0)
     }
     pub fn ty(self) -> Option<TypeRef<'a>> {
         self.0.nodes().find_map(TypeRef::cast)

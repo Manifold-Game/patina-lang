@@ -275,11 +275,15 @@ fn what_a_block_cant_have() {
 
 #[test]
 fn modifiers_and_definitions() {
-    let src = "pub block Bloom {\n}\n";
+    let src = "client block Bloom {\n}\n";
     let d = diagnostics(&[("bloom.pta", src)], &[("bloom.ron", BLOOM_DEF)]);
     let p = d.iter().find(|d| d.code == "P0452").unwrap();
-    assert_eq!(at(src, p), "pub");
-    assert_eq!(p.fixes[0].title, "Remove `pub`");
+    assert_eq!(at(src, p), "client");
+    assert_eq!(p.fixes[0].title, "Remove `client`");
+    // `pub block`: other mods can name it [X5].
+    let src = "pub block Belt {\n}\n";
+    let d = diagnostics(&[("belt.pta", src)], &[("belt.ron", BELT_DEF)]);
+    assert!(errors(&d).is_empty(), "{d:#?}");
     // No definition, and two.
     let d = diagnostics(
         &[("x.pta", "block Rock {\n}\n")],
@@ -295,6 +299,36 @@ fn modifiers_and_definitions() {
         &[("a.ron", BLOOM_DEF), ("b.ron", &other)],
     );
     assert!(errors(&d).iter().any(|(c, _)| *c == "P0454"), "{d:#?}");
+}
+
+/// A `pub block` is on its mod's surface with the traits it offers, and a block
+/// that isn't `pub` is not [X5].
+#[test]
+fn a_pub_block_is_on_the_surface() {
+    let backend =
+        backend().expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let src = "pub trait Freezable {
+    fn freeze() acts
+}
+pub block Belt: Freezable {
+    fn freeze() acts {
+        block.frozen = true
+    }
+}
+block Bloom {
+    let grow_time = 480.0
+}
+";
+    let mut db = db(
+        &backend,
+        &[("belt.pta", src)],
+        &[("belt.ron", BELT_DEF), ("bloom.ron", BLOOM_DEF)],
+    );
+    let d = db.build("m", &Default::default()).diagnostics;
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let text = db.interface("m").text;
+    assert!(text.contains("pub block Belt: Freezable {"), "{text}");
+    assert!(!text.contains("Bloom"), "{text}");
 }
 
 #[test]

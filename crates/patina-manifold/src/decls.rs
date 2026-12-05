@@ -14,7 +14,10 @@ use patina_host::{HostBundle, Value};
 use patina_sema::{Audience, ComponentSig, Const, HostPrelude, Repr, Ty};
 
 /// `CoinPurse` → `coin_purse`.
+/// A dependency's component held under its mod's name (`beltworks.Conveyor`, X1)
+/// is keyed by its own name.
 pub fn snake(name: &str) -> String {
+    let name = name.rsplit('.').next().unwrap_or(name);
     let mut out = String::new();
     for (i, c) in name.chars().enumerate() {
         if c.is_ascii_uppercase() {

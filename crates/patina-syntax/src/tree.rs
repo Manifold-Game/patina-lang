@@ -175,6 +175,9 @@ pub enum SyntaxKind {
     HostItem,
     /// `pub amount Coins`: a conserved amount type [O7].
     AmountItem,
+    /// `import beltworks.Conveyor` or `import beltworks.Conveyor as Belt`: a
+    /// dependency's `pub` name, named in this file by the last word [D6, X1].
+    ImportItem,
     /// `pub data Chapter in "quests/"`: a kind of data file, every file in the
     /// folder one `Chapter` [Q2].
     DataItem,

@@ -821,9 +821,10 @@ fn d61_a_default_not_written_out_is_p0409() {
 }
 
 #[test]
-fn s12_reading_a_needed_component_s_var_says_it_is_not_built() {
+fn s12_reading_a_needed_component_s_var_builds() {
     // It said "another component's state is changed only through its functions"
-    // of a read, which changes nothing (C3 lets vars be read).
+    // of a read, which changes nothing (C3 lets vars be read), then P0909 (not
+    // built) until the gaps' surface unit built it.
     let Some(o) = probe(
         "component C26 {
     needs lib: Lib
@@ -834,12 +835,7 @@ fn s12_reading_a_needed_component_s_var_says_it_is_not_built() {
     ) else {
         return;
     };
-    let e = o.only();
-    assert_eq!((e.code, e.line, e.token.as_str()), ("P0909", 4, "total"));
-    assert_eq!(
-        e.message,
-        "reading another component's var isn't built in this compiler yet"
-    );
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
 }
 
 #[test]

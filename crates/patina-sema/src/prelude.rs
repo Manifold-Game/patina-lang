@@ -314,6 +314,13 @@ pub struct HostPrelude {
     /// The mod's type aliases and its dependencies' `pub` ones, each spelled out
     /// (`pub type Critter = Entity with Stats, Brain`) [F12, F16].
     pub aliases: Vec<AliasSig>,
+    /// Each file's `import`s [D6, X1].
+    pub imports: Vec<Import>,
+    /// Each dependency's `pub` component: its mod, its name, and the name the mod
+    /// being built holds it under. That is its own name, unless the mod or another
+    /// dependency has a component of that name: then `beltworks.Conveyor`, which code
+    /// names by qualifying it or through an `import` [X1].
+    pub dep_components: Vec<(String, String, String)>,
 }
 
 /// `pub type Critter = Entity with Stats, Brain`: a name for a type and the
@@ -338,6 +345,16 @@ pub struct AliasSig {
     pub origin: Option<String>,
     /// The type as written: `Entity with Stats, Brain`, for hover.
     pub written: String,
+}
+
+/// `import beltworks.Conveyor as Belt` in a file: what the file calls it, and the
+/// mod and the name it has there [D6, X1].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Import {
+    pub file: String,
+    pub called: String,
+    pub module: String,
+    pub name: String,
 }
 
 impl HostPrelude {
@@ -619,6 +636,56 @@ impl HostPrelude {
     /// Whether the type named `name` came from a dependency.
     pub fn is_foreign(&self, name: &str) -> bool {
         self.origins.contains_key(name)
+    }
+
+    /// What file `file` imports as `called` [D6, X1].
+    pub fn imported(&self, file: &str, called: &str) -> Option<&Import> {
+        self.imports
+            .iter()
+            .find(|i| i.file == file && i.called == called)
+    }
+
+    /// The name the mod holds a component under, as file `file` writes it: `written`
+    /// itself, a dependency's component the file imports under that name, or one
+    /// qualified by its mod (`beltworks.Conveyor`) [X1]. A name two dependencies
+    /// share, written bare, is held by neither: no component has it.
+    pub fn component_name(&self, file: &str, module: Option<&str>, written: &str) -> String {
+        match module {
+            Some(m) if m == self.module => written.to_string(),
+            Some(m) => self
+                .dep_components
+                .iter()
+                .find(|(dm, n, _)| dm == m && n == written)
+                .map_or_else(|| format!("{m}.{written}"), |(.., held)| held.clone()),
+            None => match self.imported(file, written) {
+                Some(i) => {
+                    let (module, name) = (i.module.clone(), i.name.clone());
+                    self.component_name("", Some(&module), &name)
+                }
+                None => written.to_string(),
+            },
+        }
+    }
+
+    /// The type a file means by `written`: what it imports under that name, else the
+    /// name itself [X1].
+    pub fn type_name_in<'a>(&'a self, file: &str, written: &'a str) -> &'a str {
+        match self.imported(file, written) {
+            Some(i) if self.mod_of(&i.name) == i.module => &i.name,
+            _ => written,
+        }
+    }
+
+    /// Why no component is called `name`, when two dependencies both have one [X1].
+    pub fn component_clash(&self, name: &str) -> Option<(&str, &str)> {
+        let mut of = self
+            .dep_components
+            .iter()
+            .filter(|(_, n, held)| n == name && *held != *n)
+            .map(|(m, ..)| m.as_str());
+        let a = of.next()?;
+        let b = of.next()?;
+        Some((a, b))
     }
 
     /// Why no type is called `name`, when two dependencies both have one [X1].
@@ -1257,6 +1324,19 @@ pub fn declare_types_from(
                 .collect::<Vec<_>>()
         })
         .collect();
+    // The mod's own structs: an old name can't be one of these [Q7]. A dependency's
+    // struct of the name is no matter: the mod's own names win [X1].
+    let own_structs: Vec<String> = all
+        .iter()
+        .filter(|f| f.origin.is_none())
+        .filter_map(|f| ast::SourceFile::cast(f.tree))
+        .flat_map(|sf| {
+            sf.structs()
+                .filter_map(|s| s.name())
+                .map(|n| n.text.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect();
     // A type's name is its own: not one the host already has (until imports exist
     // [X1], a mod's type that took one was never looked at, without a word), and
     // declared once in the mod. A declaration under a name already taken is
@@ -1703,7 +1783,7 @@ pub fn declare_types_from(
     for (file, name, was) in renamed_structs {
         let mut kept = Vec::new();
         for old in was {
-            let d = if prelude.structs.iter().any(|s| s.name == old.text) {
+            let d = if own_structs.contains(&old.text) {
                 Some(was_is_a_name(
                     old,
                     &format!("a struct is named `{}` now", old.text),

@@ -19,6 +19,7 @@ fn tooltips(src: &str) -> Option<Vec<(String, Option<String>)>> {
             assets: &assets,
             src,
             amounts: &[],
+            file: "",
         },
     );
     Some(

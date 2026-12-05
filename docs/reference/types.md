@@ -414,8 +414,8 @@ engine to say whether an entity has it, and says so.
   runs only for players who carry one), and `if let x: Player with Health = thing`
   narrows. Without a `with`, it might be missing: `thing.Health?` is the component or
   `none`, and so are `thing.Health?.heal(1.0)` and `if let h = thing.Health { … }`. A call
-  on another entity's component calls its `pub fn`s; reading another component's var is
-  not built.
+  on another entity's component calls its `pub fn`s, and its vars and settings are read
+  (`thing.Health.current`).
 - A var keeps a component on a thing as `var hill: Zone? = none` (the mod's component or
   a dependency's): it is kept as an `Entity?` is, by the entity's lasting id, and is
   `none` once the entity is gone.

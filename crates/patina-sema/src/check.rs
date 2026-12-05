@@ -1097,6 +1097,15 @@ fn node_text(e: ast::Expr<'_>) -> String {
     e.0.text().trim().to_string()
 }
 
+/// Where an assignment to a `pub var` of another component of the mod goes: the
+/// entity it is on (none for a needed component, on this one), the component, and
+/// the var [C3].
+struct Through {
+    entity: Option<Box<Expr>>,
+    component: u16,
+    var: String,
+}
+
 fn error_expr(range: TextRange) -> Expr {
     Expr {
         kind: ExprKind::Error,
@@ -1414,10 +1423,22 @@ impl Cx<'_> {
         if let Some(st) = self.host_set(place_expr, op_tok, a.value(), range) {
             return st;
         }
-        if let Some(st) = self.foreign_assign(place_expr, a.value(), range) {
-            return st;
-        }
-        let (place, place_ty, place_name) = self.place(place_expr)?;
+        // A `pub var` of another component of the mod: changed through the function
+        // made for it [C3].
+        let mut through = None;
+        let (place, place_ty, place_name) = match self.pub_var_target(place_expr) {
+            Some(Some((t, ty, name))) => {
+                through = Some(t);
+                (Place::Var(usize::MAX), ty, name)
+            }
+            Some(None) => return None,
+            None => {
+                if let Some(st) = self.foreign_assign(place_expr, a.value(), range) {
+                    return st;
+                }
+                self.place(place_expr)?
+            }
+        };
         if let Ty::Amount(am) = place_ty {
             let coins = self.cx.amounts[am as usize].to_ascii_lowercase();
             self.report(diag(|| Diagnostic::error(
@@ -1463,12 +1484,7 @@ impl Cx<'_> {
             }
             Some(_) if scales => {
                 let value = self.scale(Box::new(value), &place_name, op_tok);
-                return Some(Stmt::Assign {
-                    place,
-                    op,
-                    value: *value,
-                    range,
-                });
+                return Some(self.assigned(through, place, op, *value, range));
             }
             Some(_) if place_ty.is_floating() => {
                 let mut value = value;
@@ -1513,12 +1529,7 @@ impl Cx<'_> {
                         }));
                     }
                 }
-                return Some(Stmt::Assign {
-                    place,
-                    op,
-                    value,
-                    range,
-                });
+                return Some(self.assigned(through, place, op, value, range));
             }
             Some(_) => {
                 if !place_ty.is_error() && place_ty != Ty::Int {
@@ -1547,12 +1558,109 @@ impl Cx<'_> {
                 }
             }
         }
-        Some(Stmt::Assign {
-            place,
-            op,
-            value,
+        Some(self.assigned(through, place, op, value, range))
+    }
+
+    /// The statement an assignment is: to its place, or, for a `pub var` of another
+    /// component of the mod, a call of the function made to change it that way
+    /// ([`crate::items::setter_name`]) [C3].
+    fn assigned(
+        &mut self,
+        through: Option<Through>,
+        place: Place,
+        op: Option<BinOp>,
+        value: Expr,
+        range: TextRange,
+    ) -> Stmt {
+        let Some(t) = through else {
+            return Stmt::Assign {
+                place,
+                op,
+                value,
+                range,
+            };
+        };
+        let comp = &self.cx.components[t.component as usize];
+        let Some((func, f)) = comp.func(&crate::items::setter_name(&t.var, op)) else {
+            // Made for every change the mod's code writes; one it couldn't make (a
+            // var whose type has a mistake) was reported there.
+            return Stmt::Expr(error_expr(range));
+        };
+        let qualified = f.qualified.clone();
+        let args = vec![value];
+        let kind = match t.entity {
+            Some(entity) => ExprKind::RemoteCall {
+                entity,
+                component: t.component,
+                func,
+                qualified,
+                args,
+                fails: None,
+                waits: None,
+            },
+            None => ExprKind::Call {
+                component: t.component,
+                func,
+                qualified,
+                args,
+                fails: None,
+                waits: None,
+            },
+        };
+        Stmt::Expr(Expr {
+            kind,
+            ty: Ty::Unit,
             range,
         })
+    }
+
+    /// `player.Wallet.coins` or `wallet.coins` (a needed component's) assigned to,
+    /// where the var is a `pub var` of the mod's own component: what changes it, its
+    /// type and how it is written [C3]. `Some(None)` when the entity's side has a
+    /// mistake (reported); `None` for any other place.
+    fn pub_var_target(&mut self, place: ast::Expr<'_>) -> Option<Option<(Through, Ty, String)>> {
+        let AK::Field {
+            base: Some(base),
+            name: Some(var),
+        } = place.kind()
+        else {
+            return None;
+        };
+        let (ci, needed) = match base.kind() {
+            AK::Name(t) if self.lookup(&t.text).is_none() => {
+                let (_, need) = self.component.need(&t.text)?;
+                (self.component_named(&need.component)?, true)
+            }
+            AK::Field {
+                name: Some(c),
+                base: Some(_),
+            } => (self.component_named(&c.text)?, false),
+            _ => return None,
+        };
+        let comp = &self.cx.components[ci];
+        if comp.foreign.is_some() || self.component.client.is_some() {
+            return None;
+        }
+        let (_, v) = comp.var(&var.text)?;
+        if !v.public || matches!(v.ty, Ty::Amount(_)) {
+            return None;
+        }
+        let ty = v.ty;
+        let entity = if needed {
+            None
+        } else {
+            let r = self.expr(base, None);
+            if r.ty != Ty::Remote(ci as u16) {
+                return Some(None);
+            }
+            Some(Box::new(r))
+        };
+        let t = Through {
+            entity,
+            component: ci as u16,
+            var: var.text.clone(),
+        };
+        Some(Some((t, ty, node_text(place))))
     }
 
     fn emit_stmt(&mut self, e: ast::EmitStmt<'_>, range: TextRange) -> Option<Stmt> {
@@ -1655,11 +1763,7 @@ impl Cx<'_> {
                 base: Some(source),
                 name: Some(component),
             } = through.kind()
-            && let Some(ci) = self
-                .cx
-                .components
-                .iter()
-                .position(|c| c.name == component.text && c.is_component())
+            && let Some(ci) = self.component_named(&component.text)
         {
             let range = statement_range(e.syntax());
             return Some(self.opt_component_call(source, component, ci as u16, f, &args, range));
@@ -1678,11 +1782,7 @@ impl Cx<'_> {
                 base: Some(source),
                 name: Some(component),
             } = through.kind()
-            && let Some(ci) = self
-                .cx
-                .components
-                .iter()
-                .position(|c| c.name == component.text && c.is_component())
+            && let Some(ci) = self.component_named(&component.text)
         {
             let range = statement_range(e.syntax());
             return Some(self.opt_world_call(source, component, ci as u16, f, &args, range));
@@ -2820,8 +2920,8 @@ impl Cx<'_> {
             for (w, at) in self.cx.prelude.with_of(t) {
                 match self.component_named(&w) {
                     Some(_) => {
-                        with_names.push(w.clone());
-                        with.push(w);
+                        with_names.push(self.held(&w));
+                        with.push(self.held(&w));
                     }
                     // A part of the engine's an entity may have (`Brain`): tested as
                     // a component is, and reached as one [F12].
@@ -3073,7 +3173,13 @@ impl Cx<'_> {
 
     fn type_ref(&mut self, t: ast::TypeRef<'_>) -> Option<Ty> {
         let mut said = Vec::new();
-        let ty = crate::items::written_type(self.cx.prelude, self.cx.amounts, t, &mut said);
+        let ty = crate::items::written_type_in(
+            self.cx.prelude,
+            &self.component.file,
+            self.cx.amounts,
+            t,
+            &mut said,
+        );
         for d in said {
             self.report(Box::new(d));
         }
@@ -3755,6 +3861,7 @@ impl Cx<'_> {
             assets: self.cx.assets,
             src: "",
             amounts: self.cx.amounts,
+            file: &self.component.file,
         };
         match asset(t, expected, &icx, &mut self.diags) {
             Some((Const::Asset(key), ty)) => Expr {
@@ -6810,11 +6917,7 @@ impl Cx<'_> {
             );
         };
         let prelude = self.cx.prelude;
-        let found = self
-            .cx
-            .components
-            .iter()
-            .position(|c| c.is_component() && c.name == t.text);
+        let found = self.component_named(&t.text);
         let ci = match found {
             Some(ci)
                 if !prelude.is_foreign(&t.text) && self.cx.components[ci].foreign.is_none() =>
@@ -7025,17 +7128,32 @@ impl Cx<'_> {
                     self.report(diag(|| crate::items::no_dependency(prelude, q)));
                     return None;
                 }
-                if prelude.ty(&name.text).is_some() && prelude.mod_of(&name.text) != q.text {
-                    self.report(diag(|| {
-                        Diagnostic::error(
-                            "P0201",
-                            name.range,
-                            format!("`{}` has no type `{}`", q.text, name.text),
-                        )
-                    }));
-                    return None;
+                // A dependency's component, as the mod holds it [X1].
+                let held = prelude.component_name("", Some(&q.text), &name.text);
+                if let Some(c) = self
+                    .cx
+                    .components
+                    .iter()
+                    .position(|c| c.is_component() && c.name == held)
+                {
+                    return Some(QueryOf::Component(c as u16));
                 }
-                name
+                if let Some(t) = prelude
+                    .traits
+                    .iter()
+                    .position(|x| x.name == name.text)
+                    .filter(|_| prelude.mod_of(&name.text) == q.text)
+                {
+                    return Some(QueryOf::Trait(t as u16));
+                }
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0912",
+                        name.range,
+                        format!("`{}` has no component or trait `{}`", q.text, name.text),
+                    )
+                }));
+                return None;
             }
             _ => {
                 let text = node_text(first);
@@ -7043,26 +7161,29 @@ impl Cx<'_> {
                 return None;
             }
         };
+        let trait_name = self
+            .cx
+            .prelude
+            .type_name_in(&self.component.file, &name.text);
         if let Some(t) = self
             .cx
             .prelude
             .traits
             .iter()
-            .position(|x| x.name == name.text)
+            .position(|x| x.name == trait_name)
         {
             return Some(QueryOf::Trait(t as u16));
         }
         // The mod's own component, or a dependency's `pub` one: the engine finds what
         // carries it by its part, whichever mod placed it [ladder-on-base C3].
-        if let Some(c) = self
-            .cx
-            .components
-            .iter()
-            .position(|c| c.name == name.text && c.is_component())
-        {
+        if let Some(c) = self.component_named(&name.text) {
             return Some(QueryOf::Component(c as u16));
         }
         let prelude = self.cx.prelude;
+        if let Some(d) = self.component_clash(&name.text, name.range) {
+            self.report(Box::new(d));
+            return None;
+        }
         self.report(diag(|| {
             if prelude.ty(&name.text).is_some() || self.lookup(&name.text).is_some() {
                 neither(&name.text)
@@ -7578,15 +7699,33 @@ impl Cx<'_> {
     }
 
     fn component_named(&self, name: &str) -> Option<usize> {
+        let held = self.held(name);
         self.cx
             .components
             .iter()
-            .position(|c| c.is_component() && c.name == name)
+            .position(|c| c.is_component() && c.name == held)
+    }
+
+    /// The name the mod holds a component under, as this body's file writes it:
+    /// what its `import`s rename is the dependency's [X1].
+    fn held(&self, written: &str) -> String {
+        self.cx
+            .prelude
+            .component_name(&self.component.file, None, written)
+    }
+
+    /// P0609 for a component's name two dependencies share, written bare [X1].
+    fn component_clash(&self, name: &str, at: TextRange) -> Option<Diagnostic> {
+        let (a, b) = self.cx.prelude.component_clash(name)?;
+        Some(crate::items::clash_error(name, "component", a, b, at))
     }
 
     /// P0210 for `name`, which no component has: what it is instead, or the
     /// closest component's name.
     fn no_component(&self, name: &str, at: TextRange) -> Diagnostic {
+        if let Some(d) = self.component_clash(name, at) {
+            return d;
+        }
         let other = self
             .cx
             .components
@@ -8848,11 +8987,7 @@ impl Cx<'_> {
         if !called
             && matches!(receiver.ty, Ty::Host(_))
             && self.cx.prelude.member(receiver.ty, "carrier").is_some()
-            && let Some(ci) = self
-                .cx
-                .components
-                .iter()
-                .position(|c| c.name == n.text && c.is_component())
+            && let Some(ci) = self.component_named(&n.text)
         {
             return MemberOf::WorldComponent(ci as u16);
         }
@@ -8941,8 +9076,17 @@ impl Cx<'_> {
             && !called
             && let Some(ci) = self.component_named(&n.text)
         {
-            self.require_with(receiver, &n.text);
+            let held = self.cx.components[ci].name.clone();
+            self.require_with(receiver, &held);
             return MemberOf::EntityComponent(ci as u16);
+        }
+        // A component's name two dependencies share: which is meant? [X1]
+        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+            && !called
+            && let Some(d) = self.component_clash(&n.text, n.range)
+        {
+            self.report(Box::new(d));
+            return MemberOf::Refused;
         }
         // An amount: `balance.merge(coins)`, `coins.value` [O7].
         if let Ty::Amount(_) = receiver.ty {
@@ -11023,22 +11167,48 @@ impl Cx<'_> {
         else {
             return None;
         };
-        let AK::Field {
-            base: Some(owner),
-            name: Some(comp_name),
-        } = base.kind()
-        else {
-            return None;
+        // `other.Conveyor.load`, or `belt.load` of a needed component.
+        let (ci, owner_text) = match base.kind() {
+            AK::Field {
+                base: Some(owner),
+                name: Some(comp_name),
+            } => {
+                let ci = self.component_named(&comp_name.text)?;
+                let on = format!("{}.{}", node_text(owner), self.cx.components[ci].name);
+                (ci, on)
+            }
+            // Client code's own word for that is P0850 (`place`).
+            AK::Name(t) if self.lookup(&t.text).is_none() && self.component.client.is_none() => {
+                let (_, need) = self.component.need(&t.text)?;
+                (self.component_named(&need.component)?, t.text.clone())
+            }
+            _ => return None,
         };
-        let ci = self
-            .cx
-            .components
-            .iter()
-            .position(|c| c.name == comp_name.text)?;
         let comp = &self.cx.components[ci];
-        let owner_text = node_text(owner);
         let value_text = value.map(node_text).unwrap_or_default();
         let (_, v) = comp.var(&var.text)?;
+        // Another mod's `pub var` is read, and changed only by its own mod [X4].
+        if let Some(module) = comp.foreign.clone()
+            && v.public
+            && !matches!(v.ty, Ty::Amount(_))
+        {
+            let c = comp.name.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0213",
+                    var.range,
+                    format!(
+                        "`{}` is `{module}`'s: another mod reads a `pub var`, and only its own mod changes it",
+                        var.text
+                    ),
+                )
+                .help(format!("call one of `{c}`'s functions that changes it"))
+            }));
+            if let Some(v) = value {
+                self.expr(v, None);
+            }
+            return Some(None);
+        }
         let mut d = match v.ty {
             Ty::Amount(am) => {
                 let coins = self.cx.amounts[am as usize].to_ascii_lowercase();
@@ -11072,7 +11242,7 @@ impl Cx<'_> {
                 .skip(1)
                 .map(|p| format!(", {}: \"…\"", p.name))
                 .collect();
-            let call = format!("{owner_text}.{}.{}({value_text}{rest})", comp.name, f.name);
+            let call = format!("{owner_text}.{}({value_text}{rest})", f.name);
             d = d
                 .help(format!(
                     "Call `{call}`: it mints the {} with a reason for the economy report.",
@@ -11250,8 +11420,49 @@ impl Cx<'_> {
                 range,
             }));
         }
-        // C3 lets any code read it; only a client component's reads are built.
-        if call.is_none() && comp.var(&n.text).is_some() {
+        // C3 lets any code read a var, and a setting: a needed component's is read
+        // through the function made to read it ([`crate::items::remote_reads`]). A
+        // dependency's setting is read only when it is `pub let` [X4].
+        if call.is_none()
+            && let Some((func, f)) = comp
+                .func(&crate::items::getter_name(&n.text))
+                .filter(|(_, f)| f.getter.is_some())
+        {
+            return Lookup::Done(Box::new(Expr {
+                kind: ExprKind::Call {
+                    component: ci,
+                    func,
+                    qualified: f.qualified.clone(),
+                    args: Vec::new(),
+                    fails: None,
+                    waits: None,
+                },
+                ty: f.ret,
+                range,
+            }));
+        }
+        if call.is_none()
+            && let Some(module) = comp.foreign.clone()
+            && comp.setting(&n.text).is_some()
+        {
+            let c = comp.name.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0231",
+                    n.range,
+                    format!(
+                        "`{}` is a setting of `{module}`'s `{c}` that isn't `pub`: another mod reads only its `pub let`s",
+                        n.text
+                    ),
+                )
+                .help(format!(
+                    "ask `{module}` to make it `pub let {}`, or for a `pub fn` that gives it",
+                    n.text
+                ))
+            }));
+            return Lookup::Done(Box::new(error_expr(range)));
+        }
+        if call.is_none() && (comp.var(&n.text).is_some() || comp.setting(&n.text).is_some()) {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0909",

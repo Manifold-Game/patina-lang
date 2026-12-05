@@ -53,7 +53,8 @@ pub fn block_sig(
     diags: &mut Vec<Diagnostic>,
 ) -> BlockSig {
     let keyword = b.keyword().map_or(b.range(), |t| t.range);
-    if let Some(m) = b.modifier() {
+    // `pub block Conveyor`: other mods can name it [X5]. `client` can't stand there.
+    if let Some(m) = b.modifier().filter(|m| m.text != "pub") {
         diags.push(
             Diagnostic::error(
                 "P0452",
@@ -61,10 +62,7 @@ pub fn block_sig(
                 if m.text == "client" {
                     "a block's code is the server's: `client` is for components".to_string()
                 } else {
-                    format!(
-                        "`{}` can't stand before `block`: other mods reach a block through the traits it offers",
-                        m.text
-                    )
+                    format!("`{}` can't stand before `block`", m.text)
                 },
             )
             .fix(format!("Remove `{}`", m.text), m.range, ""),
