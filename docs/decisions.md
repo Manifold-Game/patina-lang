@@ -4332,7 +4332,7 @@ in [performance.md](performance.md), "Hot reload, compile tiers and calls betwee
   14 ms off a save, a second compile path to test), or the 500 ms poll. <!-- proof: test e2e/manifold/tests/compile_tiers.rs::what_compiling_each_example_costs; test e2e/manifold/tests/reload_load.rs::the_largest_example_is_live_within_a_second_of_a_save -->
 - **Calls between mods are measured in the browser through a trait**, since browser
   singleplayer never tells baked server mods of the player's join; the direct way is
-  measured natively. The bench page is canary-web with the mods baked. <!-- proof: test e2e/manifold/tests/call_costs.rs::what_a_call_between_mods_costs_natively; untested the browser cost of a call through a trait -->
+  measured natively. The bench page is canary-web with the mods baked. <!-- proof: test e2e/manifold/tests/call_costs.rs::what_a_call_between_mods_costs_natively; test e2e/manifold/tests/proofs_r7_e_browser_calls.rs::what_a_call_through_a_trait_costs_in_the_browser -->
 
 ## Still open
 
