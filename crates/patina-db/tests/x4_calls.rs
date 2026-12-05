@@ -580,7 +580,9 @@ fn what_a_call_between_mods_costs_in_bytes() {
     // Measured 1,110, 186 and 2,716 (2026-11-17, engine 13a6cd5f48).
     for (what, measured, gate) in [
         ("the caller's first call between mods", first, 1_221),
-        ("a second function called", second, 204),
+        // r8/quests (Q37): each call asks first whether the entity carries the
+        // component, 6 bytes more a function (210), gated at that and a tenth.
+        ("a second function called", second, 231),
         ("a component's three `pub fn`s offered", offer, 2_987),
     ] {
         eprintln!("gate: {what}: {measured} (gate {gate})");
@@ -1451,4 +1453,39 @@ component Watch {
             "{u} is used, and belts offers {offered:?}"
         );
     }
+}
+
+/// Q37: a call to a dependency's component asks first whether the entity carries it
+/// (a read of the component's base part) and fails the run in the engine's words when
+/// it doesn't. The engine refuses a call to a component the entity doesn't carry only
+/// once the caller's run has read that component; a player a game gave no purse would
+/// otherwise be called anyway (base-quests' `CoinReward`, e2e
+/// `base_questbook/runtime.rs`).
+#[test]
+fn a_call_to_a_dependencys_component_asks_first_whether_the_entity_carries_it() {
+    let Some(backend) = backend() else { return };
+    let caller = linked(payer(
+        &backend,
+        "component Payer {\n    on use(user: Entity with CoinPurse) {\n        user.CoinPurse.tip(1)\n    }\n}\n",
+        &[],
+    ));
+    let entry = patina_ir::remote_entry("cash::CoinPurse.tip");
+    let printed =
+        patina_ir::print::function(caller.pir.function(&entry).expect("the call's entry"));
+    let has = patina_ir::lower::has_component("CoinPurse");
+    let asked = printed.find(&has).unwrap_or_else(|| panic!("{printed}"));
+    let failed = printed
+        .find("patina.host.fail_here")
+        .unwrap_or_else(|| panic!("{printed}"));
+    let called = printed
+        .find("patina.host.xcall")
+        .unwrap_or_else(|| panic!("{printed}"));
+    assert!(
+        asked < failed && failed < called,
+        "asked, then the call: {printed}"
+    );
+    assert!(
+        caller.pir.function(&has).is_some(),
+        "the read of the purse's base part"
+    );
 }

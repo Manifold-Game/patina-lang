@@ -494,3 +494,23 @@ fn a_blocks_key_is_graded() {
     assert_eq!(grade(unkeyed, &a).grade, Grade::Compatible);
     assert_eq!(grade(&a, unkeyed).grade, Grade::Breaking);
 }
+
+/// Q39: a list of refs marked `any` is a way out of a circle, so a dependent's data
+/// that built still builds: the mark gained is compatible, and lost is breaking.
+#[test]
+fn a_field_gaining_any_is_compatible_and_losing_it_breaks() {
+    let unmarked = "pub struct Quest {\n    id: string\n    after: [ref Quest] = []\n}\n";
+    // A comment written with the mark changes nothing a dependent built against.
+    let marked =
+        "pub struct Quest {\n    id: string\n    any after: [ref Quest] = []  // one done\n}\n";
+    let gained = grade(unmarked, marked);
+    assert_eq!(gained.grade, Grade::Compatible, "{gained:?}");
+    assert_eq!(
+        gained.why.as_deref(),
+        Some("`Quest`'s `after` gained `any`")
+    );
+    assert_eq!(understated("0.4.3", "0.4.4", &gained), None);
+    let lost = grade(marked, unmarked);
+    assert_eq!(lost.grade, Grade::Breaking, "{lost:?}");
+    assert_eq!(lost.why.as_deref(), Some("`Quest`'s `after` changed"));
+}

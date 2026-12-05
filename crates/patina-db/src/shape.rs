@@ -404,9 +404,10 @@ fn strukt(x: &StructSig, s: &mut Sides) {
         name_range,
         refs,
         scripts,
+        any_of,
     } = x;
     s.what(&(
-        name, ty, defaults, broken, traits, public, file, refs, scripts,
+        name, ty, defaults, broken, traits, public, file, refs, scripts, any_of,
     ));
     s.place(&(field_ranges, name_range));
 }

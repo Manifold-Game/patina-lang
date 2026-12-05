@@ -270,6 +270,11 @@ impl<'a> FieldMember<'a> {
     pub fn default(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
     }
+    /// `any` before its name: a list of `ref`s of which one is enough
+    /// (`any requires_any: [ref Quest]`) [Q39].
+    pub fn any(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("any")
+    }
 }
 
 impl<'a> TraitItem<'a> {

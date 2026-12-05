@@ -664,6 +664,8 @@ struct RefUse {
     target: String,
     id: String,
     range: TextRange,
+    /// Written in a field marked `any`: one of the field's records is enough [Q39].
+    any: bool,
 }
 
 struct Cx<'a> {
@@ -689,6 +691,8 @@ struct Cx<'a> {
     /// The ids written in each list being read, innermost last: an id a missing
     /// one's fix makes is none of its siblings' [Q7].
     taken: Vec<Vec<String>>,
+    /// Whether the field being read is marked `any` [Q39].
+    any: bool,
 }
 
 /// The kinds a data file of the mod may be: its own, then its dependencies'
@@ -849,6 +853,7 @@ pub fn check(
                 scripts: Vec::new(),
                 depth: 0,
                 taken: Vec::new(),
+                any: false,
             };
             if let Some(key) = cx.root(&node, root) {
                 cx.entry = key.clone();
@@ -1128,7 +1133,10 @@ impl Cx<'_> {
                 continue;
             }
             let target = sig.refs.get(i).cloned().flatten();
+            let any = sig.any_of.get(i).copied().unwrap_or(false);
+            let outer = std::mem::replace(&mut self.any, any);
             self.value(v, ty, fname, target.as_deref(), sig);
+            self.any = outer;
         }
         for (i, (fname, ty)) in shape.fields.iter().enumerate() {
             if seen.contains(&fname.as_str()) || (root && fname == "id") {
@@ -1256,6 +1264,7 @@ impl Cx<'_> {
                             target: t.to_string(),
                             id: s.clone(),
                             range: v.inner(),
+                            any: self.any,
                         });
                     }
                 }
@@ -1993,6 +2002,69 @@ fn circles(
         }
         edges.push((node(&r.entry, &r.from_ty, from), to, i));
     }
+    // A field marked `any` waits on one of its records, not all [Q39]: a record can
+    // come first once every other `ref` of it can and one of each `any` field's.
+    // Those that never can are stuck, and only the edges that hold them (every
+    // other `ref` to a stuck record, and an `any` field's whose records are all
+    // stuck) can make a circle; a circle with a way out is none. With no `any`
+    // field the stuck records are those in a circle or waiting on one, and the
+    // circles found are the same.
+    let group = |i: usize| refs[i].any.then(|| refs[i].field.as_str());
+    let froms: BTreeSet<Rec> = edges.iter().map(|(f, _, _)| f.clone()).collect();
+    // Records that can come first: at the start, those that wait on nothing.
+    let mut can: BTreeSet<Rec> = edges
+        .iter()
+        .map(|(_, t, _)| t)
+        .filter(|t| !froms.contains(*t))
+        .cloned()
+        .collect();
+    // Each record's `ref`s: the record each names, and its `any` field, if marked.
+    let mut out: BTreeMap<&Rec, Vec<(&Rec, Option<&str>)>> = BTreeMap::new();
+    for (f, t, i) in &edges {
+        out.entry(f).or_default().push((t, group(*i)));
+    }
+    loop {
+        let ready: Vec<Rec> = out
+            .iter()
+            .filter(|(from, _)| !can.contains(**from))
+            .filter(|(_, named)| {
+                let all_of = named
+                    .iter()
+                    .filter(|(_, g)| g.is_none())
+                    .all(|(t, _)| can.contains(*t));
+                let one_of = named
+                    .iter()
+                    .filter_map(|(_, g)| *g)
+                    .all(|g| named.iter().any(|(t, h)| *h == Some(g) && can.contains(*t)));
+                all_of && one_of
+            })
+            .map(|(from, _)| (*from).clone())
+            .collect();
+        if ready.is_empty() {
+            break;
+        }
+        can.extend(ready);
+    }
+    drop(out);
+    let stuck = |r: &Rec| !can.contains(r);
+    let holding: Vec<bool> = edges
+        .iter()
+        .map(|(f, t, i)| {
+            stuck(f)
+                && match group(*i) {
+                    None => stuck(t),
+                    Some(g) => edges
+                        .iter()
+                        .filter(|(f2, _, i2)| f2 == f && group(*i2) == Some(g))
+                        .all(|(_, t2, _)| stuck(t2)),
+                }
+        })
+        .collect();
+    let edges: Vec<(Rec, Rec, usize)> = edges
+        .into_iter()
+        .zip(holding)
+        .filter_map(|(e, h)| h.then_some(e))
+        .collect();
     // The path from `a` to `b` along the edges, earliest edges first: the refs taken.
     let path = |a: &Rec, b: &Rec| -> Option<Vec<usize>> {
         let mut prev: BTreeMap<Rec, usize> = BTreeMap::new();

@@ -648,6 +648,11 @@ each file against it, with errors at line and column; code reads them with
   load, at the file and field (a data pack's, which no build checked).
 - A `ref T` field names a record of the same kind by its `id`; a reference to nothing, a
   duplicate id, or a circle of references is an error at the reference.
+- A list of `ref`s marked `any` before its name (`any requires_any: [ref Quest] = []`)
+  is one-of: a record comes first once each of its other references can and one of each
+  `any` list can, so a circle through an `any` list with a way out is no error, and one
+  without is (P0619). `any` on a field that isn't a list of `ref`s is P0631. Marking a
+  field `any` in a release is compatible, and taking it off breaking.
 - A record whose struct has an `id: string` and leaves it out is an error (P0613) whose
   fix writes one, made once from the record's `title` (`"Seeds of Change"` is
   `seeds_of_change`), else from the struct it builds in a trait's field (a task's

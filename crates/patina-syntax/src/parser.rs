@@ -415,6 +415,14 @@ impl<'t> Parser<'t> {
                     if self.at("fn") {
                         self.function(false)?;
                     } else {
+                        // `any requires_any: [ref Quest]`: one of them is enough [Q39].
+                        if self.at("any")
+                            && self.peek_at(1).kind == Kind::Word
+                            && self.peek_at(2).is(":")
+                        {
+                            self.bump();
+                            self.feature("struct.any_field");
+                        }
                         self.word()?;
                         self.expect(":")?;
                         self.ty()?;

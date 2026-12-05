@@ -21,6 +21,10 @@
 
 mod prey;
 mod support;
+// base-quests 0.4.4 at run time: a claim without a purse, what the screen lists, and
+// quests that repeat (Patina round 8: Q37, Q6).
+#[path = "base_questbook/runtime.rs"]
+mod runtime;
 
 use std::path::{Path, PathBuf};
 
@@ -82,6 +86,12 @@ struct Book {
     /// The picker's rows (base-quests 0.4.3): each done quest's `Choice` options, its
     /// full id, the option's place and its label.
     options: Vec<(String, i64, String)>,
+    /// What the screen lists of the quests not done (base-quests 0.4.4, Q6): each
+    /// one's full id, `open` or `waiting`, and `optional` or "".
+    shown: Vec<(String, String, String)>,
+    /// Each chapter's key, how many of its quests that count are done, and how many
+    /// count (its optional ones not).
+    chapters: Vec<(String, i64, i64)>,
 }
 
 /// [`book`], and then who has claimed (`claimed: [string: Moment]`, keyed
@@ -108,6 +118,20 @@ fn whole_book(bytes: &[u8]) -> Book {
             (quest, choice, text_at(bytes, &mut at))
         })
         .collect();
+    let shown = (0..varint(bytes, &mut at))
+        .map(|_| {
+            let quest = text_at(bytes, &mut at);
+            let state = text_at(bytes, &mut at);
+            (quest, state, text_at(bytes, &mut at))
+        })
+        .collect();
+    let chapters = (0..varint(bytes, &mut at))
+        .map(|_| {
+            let chapter = text_at(bytes, &mut at);
+            let done = int_at(bytes, &mut at);
+            (chapter, done, int_at(bytes, &mut at))
+        })
+        .collect();
     Book {
         open,
         counts,
@@ -115,6 +139,8 @@ fn whole_book(bytes: &[u8]) -> Book {
         eligible,
         claimed,
         options,
+        shown,
+        chapters,
     }
 }
 

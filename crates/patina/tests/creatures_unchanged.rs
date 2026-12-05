@@ -379,13 +379,19 @@ fn mods_without_creatures_are_what_main_builds() {
 /// r7/proofs-4 (2026-12-05): a take from a player with no reachable bag says "this mod"
 /// where it said "the auction house", for any mod: the auction 9 bytes fewer (9
 /// shipped; 46,913 / 36,405 before). Every other mod is byte for byte as it was.
+///
+/// r8/quests (Q37, 2026-12-05): a call to a dependency's component asks first whether
+/// the entity carries it, and fails the run in the engine's words when it doesn't (the
+/// engine refuses one only once the run has read the component): nova 229 bytes more
+/// (208 shipped), grapple 230 (208), towers 181 (181), auction 395 (354), the mods that
+/// call another mod's component. Every other mod is byte for byte as it was.
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (39_330, 30_028)),
+    ("patina-nova", (39_559, 30_236)),
     ("patina-belt", (29_351, 21_719)),
-    ("patina-grapple", (25_994, 19_773)),
-    ("patina-towers", (71_505, 58_250)),
+    ("patina-grapple", (26_224, 19_981)),
+    ("patina-towers", (71_686, 58_431)),
     ("patina-coin", (33_697, 25_166)),
-    ("patina-auction", (46_904, 36_396)),
+    ("patina-auction", (47_299, 36_750)),
     ("patina-beltworks", (35_528, 27_019)),
 ];
 

@@ -127,3 +127,46 @@ fn u2_stops_the_build_at_its_circle() {
     );
     assert_eq!(said.matches("error").count(), 1, "{said}");
 }
+
+/// Q37 (the owner's decision, 2026-12-05): base-quests' patch of base-player's body
+/// (`data/archetypes/player.update.ron`) gives every player base-items' `CoinPurse`, so
+/// the pack's `CoinReward` reaches it on any player (`to.CoinPurse.earn`) and builds; a
+/// player without one fails the claim at that line, in the engine's words (the e2e's
+/// `base_questbook::runtime::a_coin_reward_for_a_player_without_a_purse_fails_the_claim`). Without
+/// the patch's purse the same code is P0212 at the reward's `to`: nothing else says the
+/// player carries it. Read from the base checkout.
+#[test]
+fn base_quests_patch_tells_its_code_every_player_carries_a_purse() {
+    let Some(backend) = backend() else { return };
+    let with = review_driver_support::base_with(&["base-quests"]);
+    let with: Vec<&str> = with
+        .iter()
+        .map(String::as_str)
+        .filter(|w| *w != "base-quests")
+        .collect();
+    let (disk, mut s) = review_driver_support::open(&backend, "base-quests", &with);
+    let rewards = disk.text("mod/scripts/rewards.pta").unwrap();
+    assert!(
+        rewards.contains("        to.CoinPurse.earn(amount, from: \"quest reward\")\n"),
+        "{rewards}"
+    );
+    let out = s.build(false, false).unwrap();
+    assert!(out.built, "{:#?}", out.diagnostics);
+    let patch = "mod/data/archetypes/player.update.ron";
+    let text = disk.text(patch).unwrap();
+    assert!(text.contains("\"base:coin_purse\": (),"), "{text}");
+    disk.put(patch, text.replace("\"base:coin_purse\": (),", ""));
+    let out = s.build(false, false).unwrap();
+    assert!(!out.built);
+    // The pack's one warning (P0890, a loop in progress.pta) stays; the one error is
+    // the reward's.
+    let codes: Vec<_> = out.codes().into_iter().filter(|c| *c != "P0890").collect();
+    assert_eq!(codes, ["P0212"], "{:#?}", out.diagnostics);
+    assert!(
+        out.diagnostics
+            .iter()
+            .any(|d| d.contains("`to` might not have a CoinPurse") && d.contains("rewards.pta")),
+        "{:#?}",
+        out.diagnostics
+    );
+}

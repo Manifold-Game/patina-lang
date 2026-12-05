@@ -2338,7 +2338,7 @@ impl Backend {
                         }
                         continue;
                     }
-                    let e = glue.foreign_entry(c, f)?;
+                    let e = glue.foreign_entry(&mut m, c, f)?;
                     m.functions.push(e);
                     // When it may come back into this mod, the run's frames go to
                     // the host around it.

@@ -74,7 +74,8 @@ traits       = ':' Name { ',' Name } ;
 
 struct       = 'pub'? 'unique'? 'struct' Name traits? [ 'was' Name { ',' Name } ]
                '{' { field | function } '}' ;                       (* unique: A6 *)
-field        = deprecated? name ':' type [ '=' expr ] ( ',' | NL ) ;  (* A4 *)
+field        = deprecated? 'any'? name ':' type [ '=' expr ] ( ',' | NL ) ;
+                                         (* A4; any: a one-of list of refs, Q39 *)
 enum         = 'pub'? 'enum' Name '{' { case ( ',' | NL ) } '}' ;
 case         = name [ '(' params ')' ] ;
 trait        = 'pub'? 'trait' Name '{' { deprecated? ( function | event ) } '}' ;

@@ -3076,6 +3076,8 @@ enum R {
     Choice(Vec<R>),
     Loot(&'static str),
     Unlock(&'static str),
+    /// base's `CoinReward(amount:)`: coins earned into the player's purse.
+    Coins(i64),
 }
 
 fn reward_bytes(b: Bytes, r: &R) -> Bytes {
@@ -3090,22 +3092,31 @@ fn reward_bytes(b: Bytes, r: &R) -> Bytes {
         }
         R::Loot(table) => b.text("LootReward").text(table),
         R::Unlock(name) => b.text("TeamUnlock").text(name),
+        R::Coins(n) => b.text("CoinReward").int(*n),
     }
 }
 
-/// A quest of base's `Quest`: its `Collect` tasks (id, item, count), its rewards and
-/// its options.
+/// A quest of base's `Quest`: its `Collect` tasks (id, item, count) and `Kill` tasks
+/// (id, creature, count), its rewards and its options: what it requires (all, and one
+/// of), its `visible` (the case's place: 0 `always`, 1 `when_open`, 2 `when_done`),
+/// `optional` and `repeat` (its `Every`'s period).
 #[derive(Clone, Default)]
 struct Bq {
     id: &'static str,
     tasks: Vec<(&'static str, &'static str, i64)>,
+    kills: Vec<(&'static str, &'static str, i64)>,
     rewards: Vec<(&'static str, R)>,
     auto_claim: bool,
     reopen: Option<i64>,
+    requires: Vec<&'static str>,
+    requires_any: Vec<&'static str>,
+    visible: u64,
+    optional: bool,
+    repeat: Option<&'static str>,
 }
 
 /// base's `Chapter` at `version`, as the engine's data stage freezes it: no `was`,
-/// every quest at `(0, 0)`, requiring nothing, visible, not optional, not retired.
+/// every quest at `(0, 0)`, not retired.
 fn base_chapter(version: i64, quests: &[Bq]) -> Vec<u8> {
     let mut b = Bytes::default()
         .text("The First Harvest")
@@ -3115,9 +3126,21 @@ fn base_chapter(version: i64, quests: &[Bq]) -> Vec<u8> {
         .uint(quests.len() as u64);
     for q in quests {
         b = b.text(q.id).uint(0).text(q.id).int(0).int(0);
-        b = b.uint(0).uint(0).uint(0).byte(0).uint(q.tasks.len() as u64);
+        for list in [&q.requires, &q.requires_any] {
+            b = b.uint(list.len() as u64);
+            for r in list {
+                b = b.text(r);
+            }
+        }
+        b = b
+            .uint(q.visible)
+            .byte(u8::from(q.optional))
+            .uint((q.tasks.len() + q.kills.len()) as u64);
         for (id, item, n) in &q.tasks {
             b = b.text(id).text("Collect").text(item).int(*n);
+        }
+        for (id, creature, n) in &q.kills {
+            b = b.text(id).text("Kill").text(creature).int(*n);
         }
         b = b.uint(q.rewards.len() as u64);
         for (id, r) in &q.rewards {
@@ -3129,6 +3152,10 @@ fn base_chapter(version: i64, quests: &[Bq]) -> Vec<u8> {
             Some(v) => b.byte(1).int(v),
         };
         b = b.byte(0);
+        b = match q.repeat {
+            None => b.byte(0),
+            Some(period) => b.byte(1).text(period),
+        };
     }
     b.done()
 }
@@ -3146,6 +3173,12 @@ struct Book {
     /// `Choice` options, its full id, the option's place and its label. None in a book
     /// that has no such var.
     options: Vec<(String, i64, String)>,
+    /// What the questbook screen lists of the quests not done (Q6), after `options`:
+    /// each one's full id, `open` or `waiting`, and `optional` or empty.
+    shown: Vec<(String, String, String)>,
+    /// Each chapter's count, after `shown`: its key, its done quests that count and how
+    /// many count.
+    chapters: Vec<(String, i64, i64)>,
 }
 
 fn book_of(bytes: &[u8]) -> Book {
@@ -3204,6 +3237,19 @@ fn book_of(bytes: &[u8]) -> Book {
             options.push((quest, choice, text(bytes, &mut at)));
         }
     }
+    let (mut shown, mut chapters) = (Vec::new(), Vec::new());
+    if at < bytes.len() {
+        for _ in 0..uint(bytes, &mut at) {
+            let quest = text(bytes, &mut at);
+            let state = text(bytes, &mut at);
+            shown.push((quest, state, text(bytes, &mut at)));
+        }
+        for _ in 0..uint(bytes, &mut at) {
+            let chapter = text(bytes, &mut at);
+            let done = int(bytes, &mut at);
+            chapters.push((chapter, done, int(bytes, &mut at)));
+        }
+    }
     assert_eq!(at, bytes.len(), "the book read whole");
     Book {
         open,
@@ -3212,6 +3258,8 @@ fn book_of(bytes: &[u8]) -> Book {
         eligible,
         claimed,
         options,
+        shown,
+        chapters,
     }
 }
 
@@ -3991,4 +4039,229 @@ fn base_a_visit_counts_entering_a_zone_of_its_archetype() {
     assert_eq!(r.book(ANNE.body).counts, [format!("{wells}/visits=1")]);
     happened(&mut r.run, &world, ANNE, Seen::Entered("game:well", 1));
     assert_eq!(r.book(ANNE.body).done, [wells]);
+}
+
+// ---- base-quests 0.4.4: a purse on every player, visibility, optional, repeat ------
+
+/// `claim(quest)` from `p`'s client, its run's answer as it is: a run that fails is
+/// the engine's to report, at its line.
+fn try_claim(run: &mut Run<'_>, p: Player, quest: &str) -> Result<Vec<Val>, patina_interp::Trap> {
+    let bytes = Bytes::default().text(quest).done();
+    const AT: u32 = 3 << 20;
+    run.m.mem.ensure(AT + bytes.len() as u32 + 8);
+    run.m.mem.write(AT, &bytes).unwrap();
+    run.call(
+        "patina.request.Questbook.claim",
+        &[
+            Val::I32(1),
+            Val::I64(CARRIER.0 as i64),
+            Val::I64(CARRIER.1 as i64),
+            Val::I64(p.peer as i64),
+            Val::I64(p.high as i64),
+            Val::I64(p.low as i64),
+            Val::I32(AT as i32),
+            Val::I32(bytes.len() as i32),
+            Val::I32(0),
+        ],
+    )
+}
+
+/// The line, from 1, of base-quests' file `file` that holds `text`.
+fn base_line(file: &str, text: &str) -> u32 {
+    read_base(&format!("base-quests/scripts/{file}"))
+        .lines()
+        .position(|l| l.contains(text))
+        .unwrap_or_else(|| panic!("`{text}` in {file}")) as u32
+        + 1
+}
+
+/// Q37 (the owner's decision, 2026-12-05): base-quests' `CoinReward` reaches the purse
+/// every player carries (base-quests' patch puts base-items' there), with no check of
+/// its own: a player without one fails the claim at the reward's line, so nothing of
+/// it is given and it isn't marked; with one, the coins are earned into it.
+#[test]
+fn base_a_coin_reward_for_a_player_without_a_purse_fails_the_claim() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quest = Bq {
+        id: "harvest",
+        tasks: vec![("seeds", "base:wheat_seeds", 1)],
+        rewards: vec![("coins", R::Coins(5)), ("bread", R::Items("base:bread", 1))],
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[quest]),
+        vec![ANNE],
+        &[],
+    );
+    let world = Rc::clone(&r.world);
+    happened(
+        &mut r.run,
+        &world,
+        ANNE,
+        Seen::Picked("base:wheat_seeds", 1),
+    );
+    assert_eq!(r.book(ANNE.body).done, [HARVEST]);
+    let failed = try_claim(&mut r.run, ANNE, HARVEST);
+    let line = base_line("rewards.pta", "to.CoinPurse.earn(amount");
+    assert!(
+        matches!(failed, Err(patina_interp::Trap::Unreachable { line: at }) if at == line),
+        "the claim fails at the reward's line {line}: {failed:?}"
+    );
+    assert!(world.borrow().coined.is_empty(), "no coins");
+    assert!(world.borrow().minted.is_empty(), "nor the bread after them");
+
+    // With a purse, as every player's body has it: the coins, then the bread.
+    let decls = declared(&backend, &linked);
+    give(r.run.host(), &decls, ANNE.body, "coin_purse");
+    claim(&mut r.run, ANNE, HARVEST);
+    assert_eq!(
+        world.borrow().coined,
+        [("game:coins".to_string(), 5, "quest reward".to_string())]
+    );
+    assert_eq!(world.borrow().minted.len(), 1);
+    assert_eq!(
+        r.book(ANNE.body).claimed,
+        [format!("{HARVEST}/{}", ANNE.id())]
+    );
+}
+
+const PREY: &str = "game:prey";
+
+/// Q6, `visible` and `optional` at run time: the book lists for the questbook screen
+/// each quest not done that its `visible` shows, and counts each chapter without its
+/// optional quests. `a` (always) is open; `b` (always) waits on `a` and is listed so;
+/// `c` (when_open) waits on `a` unlisted; `d` (when_done) is open but a secret; `e` is
+/// optional. A kill completes `a` and `d`: `d` is now with the done, `b` and `c` open.
+/// A second completes `b` and `c`, and the chapter's four that count are done though
+/// `e` isn't.
+#[test]
+fn base_visible_quests_are_listed_and_optional_ones_not_counted() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let kill = vec![("kill", PREY, 1)];
+    let q = |id, requires: Vec<&'static str>, visible, optional| Bq {
+        id,
+        kills: if optional { vec![] } else { kill.clone() },
+        tasks: if optional {
+            vec![("apple", "game:apple", 1)]
+        } else {
+            vec![]
+        },
+        requires,
+        visible,
+        optional,
+        ..Bq::default()
+    };
+    let quests = [
+        q("a", vec![], 0, false),
+        q("b", vec!["a"], 0, false),
+        q("c", vec!["a"], 1, false),
+        q("d", vec![], 2, false),
+        q("e", vec![], 0, true),
+    ];
+    let mut r = base_rig(&backend, &linked, base_chapter(0, &quests), vec![ANNE], &[]);
+    let world = Rc::clone(&r.world);
+    let id = |q: &str| format!("game:harvest/{q}");
+    let row = |q: &str, state: &str, note: &str| (id(q), state.to_string(), note.to_string());
+    let chapter = |done| vec![("game:harvest".to_string(), done, 4)];
+    nudge(&mut r.run, &world);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.open, [id("a"), id("d"), id("e")]);
+    assert_eq!(
+        book.shown,
+        [
+            row("a", "open", ""),
+            row("b", "waiting", ""),
+            row("e", "open", "optional")
+        ],
+        "c waits unlisted, and d is a secret while open"
+    );
+    assert_eq!(book.chapters, chapter(0));
+
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    let book = r.book(ANNE.body);
+    assert_eq!(book.done, [id("a"), id("d")]);
+    assert_eq!(
+        book.shown,
+        [
+            row("b", "open", ""),
+            row("c", "open", ""),
+            row("e", "open", "optional")
+        ]
+    );
+    assert_eq!(book.chapters, chapter(2));
+
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    let book = r.book(ANNE.body);
+    assert_eq!(book.shown, [row("e", "open", "optional")]);
+    assert_eq!(book.chapters, chapter(4), "done without the optional `e`");
+}
+
+/// Q6, `repeat: Every(...)` on real time (the engine's clock, `now()`): `daily`, done
+/// and claimed at 1 s, is still done a moment before its hour is up. At the hour the
+/// book's next look resets it: open again (listed so), who may claim it and who has
+/// gone with the round, so a claim gives nothing until Anne does it again, and then
+/// gives again. `odd`, whose period is no whole number and unit (`1x`), never resets.
+#[test]
+fn base_a_repeating_quest_resets_on_real_time_and_is_claimed_again() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quest = |id, period| Bq {
+        id,
+        kills: vec![("kill", PREY, 1)],
+        rewards: vec![("bread", R::Items("base:bread", 1))],
+        repeat: Some(period),
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[quest("daily", "1h"), quest("odd", "1x")]),
+        vec![ANNE],
+        &[],
+    );
+    let world = Rc::clone(&r.world);
+    let daily = "game:harvest/daily";
+    let odd = "game:harvest/odd";
+    let claim_key = format!("{daily}/{}", ANNE.id());
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    claim(&mut r.run, ANNE, daily);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.done, [daily, odd]);
+    assert_eq!(book.claimed, std::slice::from_ref(&claim_key));
+    assert_eq!(world.borrow().minted.len(), 1);
+
+    // A moment before the hour: still done.
+    world.borrow_mut().now_ms = 1_000 + 3_600_000 - 1;
+    nudge(&mut r.run, &world);
+    assert_eq!(r.book(ANNE.body).done, [daily, odd]);
+
+    // The hour: done no more, open again, its round's claims gone.
+    world.borrow_mut().now_ms = 1_000 + 3_600_000;
+    nudge(&mut r.run, &world);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.open, [daily]);
+    assert_eq!(book.done, [odd], "`1x` is no period: odd stays done");
+    assert!(book.claimed.is_empty(), "{book:?}");
+    assert!(
+        book.eligible.iter().all(|k| !k.starts_with(daily)),
+        "{book:?}"
+    );
+    assert_eq!(
+        book.shown,
+        [(daily.to_string(), "open".to_string(), String::new())]
+    );
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(world.borrow().minted.len(), 1, "not done: nothing to claim");
+
+    // Done again, and claimed again.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    claim(&mut r.run, ANNE, daily);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.done, [daily, odd]);
+    assert_eq!(book.claimed, [claim_key]);
+    assert_eq!(world.borrow().minted.len(), 2);
 }

@@ -216,3 +216,26 @@ fn a_for_loop_filters_by_a_type() {
         Some(ast::ExprKind::Name(n)) if n.text == "entities"
     ));
 }
+
+/// Q39: a struct field marked `any`, a list of refs of which one is enough; `any`
+/// stays a name elsewhere, a field named `any` too.
+#[test]
+fn a_struct_field_is_marked_any() {
+    let p = clean(
+        "pub struct Quest {\n    any requires_any: [ref Quest] = []\n    requires: [ref Quest] = []\n    any: int = 0\n}\n",
+    );
+    let sf = ast::SourceFile::cast(&p.tree).unwrap();
+    let s = sf.structs().next().unwrap();
+    let fields: Vec<(String, bool)> = s
+        .fields()
+        .map(|f| (f.name().unwrap().text.clone(), f.any().is_some()))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("requires_any".to_string(), true),
+            ("requires".to_string(), false),
+            ("any".to_string(), false),
+        ]
+    );
+}

@@ -159,6 +159,9 @@ pub struct StructSig {
     /// function that computes only, which data names `Script("world.Homes.has_bed")`;
     /// in a run the field is the name, a `string` [Q1].
     pub scripts: Vec<bool>,
+    /// Each field marked `any` (`any requires_any: [ref Quest]`): a list of `ref`s of
+    /// which one is enough, so the circle check takes it as a way out [Q39].
+    pub any_of: Vec<bool>,
 }
 
 impl StructSig {
@@ -2027,6 +2030,7 @@ pub fn declare_types_from(
                     let mut field_ranges = Vec::new();
                     let mut refs = Vec::new();
                     let mut scripts = Vec::new();
+                    let mut any_of = Vec::new();
                     let mut ok = true;
                     // Kept until the struct is declared: it may be read again once
                     // a type it names is known.
@@ -2057,6 +2061,26 @@ pub fn declare_types_from(
                                 broken.push(f.default().is_some() && default.is_none());
                                 defaults.push(default);
                                 field_ranges.push(f.ty().map_or(fname.range, |t| t.range()));
+                                // `any` marks a list of `ref`s, of which one is
+                                // enough [Q39].
+                                if let Some(word) = f.any()
+                                    && (r.is_none() || !matches!(ty, Ty::List(_)))
+                                {
+                                    found.push(
+                                        Diagnostic::error(
+                                            "P0631",
+                                            word.range,
+                                            format!(
+                                                "`any` marks a list of `ref`s, and `{}` isn't one",
+                                                fname.text
+                                            ),
+                                        )
+                                        .help(
+                                            "`any requires_any: [ref Quest]`: one of the records it names is enough",
+                                        ),
+                                    );
+                                }
+                                any_of.push(f.any().is_some() && r.is_some());
                                 fields.push((fname.text.clone(), ty));
                                 refs.push(r);
                                 scripts.push(sc);
@@ -2092,6 +2116,7 @@ pub fn declare_types_from(
                                 name_range: n.range,
                                 refs,
                                 scripts,
+                                any_of,
                             });
                         }
                         (true, None) => {}
