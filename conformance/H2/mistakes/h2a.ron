@@ -1,6 +1,5 @@
 // H2 mistake: the brain file names a script function that isn't there (`is_hungy`); the
 // brain file is checked against the script both ways, so this is an error in the brain file.
-// (This copy leaves out the world component's score, which this compiler doesn't build yet.)
 
 Brain(
     id: "game:magpie",
@@ -16,6 +15,7 @@ Brain(
          targets: Memory("game:shiny_drop"),
          considerations: [
              (input: Script("shininess"), max: 1.0, curve: Preset("manifold:linear")),    // a score: compute-only, -> number
+             (input: Script("world.Seasons.grazing_factor"), max: 1.0, curve: Preset("manifold:linear")),   // a world component
          ]),
         (id: "game:follow_friend", tree: "base:follow", rank: Fixed(1),
          targets: Memory("game:friend")),

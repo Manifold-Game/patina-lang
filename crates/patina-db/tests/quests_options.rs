@@ -1,0 +1,411 @@
+//! A quest's options and its one-off checks, in a chapter's data [Q1, Q5, Q6]:
+//! `visible`, `optional`, `repeat: Every("1d")`, `auto_claim`, the `Choice` and `Loot`
+//! kinds of reward, each checked and built; a struct of one field written with its
+//! value alone (`Every("1d")`); and a `Check(Script("world.Homes.has_bed"))` task,
+//! whose function is checked against the mod's world components both ways.
+
+mod review_sema_support;
+use review_sema_support::{Out, Seen, assets, backend};
+
+use patina_db::Db;
+
+/// A questbook's data structs, with every option a quest has, the reward kinds
+/// `Items`, `Choice` and `Loot`, and the task kinds `Collect` and `Check`.
+const TYPES: &str = "pub data Chapter in \"quests/\"
+
+pub struct Chapter {
+    id: string
+    title: text
+    quests: [Quest]
+}
+
+pub struct MapAt {
+    x: int
+    y: int
+}
+
+pub enum Visible { always, when_open, when_done }
+
+// Dailies, on real time.
+pub struct Every {
+    period: string
+}
+
+pub struct Quest {
+    id: string
+    title: text
+    at: MapAt
+    requires: [ref Quest] = []
+    visible: Visible = .always
+    optional: bool = false
+    repeat: Every? = none
+    auto_claim: bool = false
+    tasks: [TaskEntry] = []
+    rewards: [Reward] = []
+}
+
+pub struct TaskEntry {
+    id: string
+    kind: QuestTask
+}
+
+pub struct Reward {
+    id: string
+    kind: QuestReward
+}
+
+pub trait QuestTask {
+    fn goal() -> int => 1
+}
+
+pub trait QuestReward {
+    fn worth() -> int => 1
+}
+
+pub struct Collect: QuestTask {
+    item: Item
+    count: int = 1
+}
+
+// A one-off condition: a world component's function.
+pub struct Check: QuestTask {
+    condition: Script
+}
+
+pub struct Items: QuestReward {
+    item: Item
+    count: int = 1
+}
+
+// One of several rewards, the one the player chose.
+pub struct Choice: QuestReward {
+    of: [QuestReward]
+}
+
+// A roll of a loot table.
+pub struct Loot: QuestReward {
+    table: LootTable
+}
+
+component Homes {
+    let bed = @base:bread
+    var visits = 0
+
+    fn has_bed(player: Player) -> bool => player.inventory.count(bed) > 0
+
+    fn tidy(player: Player) -> bool {
+        visits += 1
+        return true
+    }
+}
+";
+
+fn build(data: &str) -> Option<Out> {
+    build_types(TYPES, data)
+}
+
+fn build_types(types: &str, data: &str) -> Option<Out> {
+    let backend = backend()?;
+    let mut db = Db::new(backend);
+    db.set_assets(assets());
+    db.set_file("scripts/quests.pta", types.to_string());
+    db.set_data("quests/harvest.ron", data.to_string());
+    let build = db.build("game", &Default::default());
+    Some(Out { db, build })
+}
+
+/// A chapter of one quest, `QUEST` replaced.
+const ONE: &str = "Chapter(
+    id: \"game:harvest\",
+    title: \"The First Harvest\",
+    quests: [
+        (id: \"a\", title: \"A\", at: (x: 0, y: 0)),
+        QUEST
+    ],
+)
+";
+
+fn with(quest: &str) -> String {
+    ONE.replace("QUEST", quest)
+}
+
+fn errors(o: &Out) -> Vec<(u32, String, &'static str, String)> {
+    o.errors()
+        .into_iter()
+        .map(|e: Seen| (e.line, e.token, e.code, e.message))
+        .collect()
+}
+
+/// The schema the build wrote for the engine.
+fn schema(o: &Out) -> String {
+    o.build
+        .linked
+        .as_ref()
+        .expect("it links")
+        .data_files
+        .iter()
+        .find(|(p, _)| p == "data/declarations/data_kinds.ron")
+        .expect("the schema is written")
+        .1
+        .clone()
+}
+
+#[test]
+fn every_option_of_a_quest_checks_and_builds() {
+    let Some(o) = build(
+        "Chapter(
+    id: \"game:harvest\",
+    title: \"The First Harvest\",
+    quests: [
+        (id: \"seeds\", title: \"Seeds\", at: (x: 0, y: 0)),
+        (id: \"fished\", title: \"Gone Fishing\", at: (x: 0, y: 1), optional: true,
+         visible: when_open),
+        (id: \"secret\", title: \"Night Gardener\", at: (x: 2, y: 0), visible: when_done,
+         requires: [\"seeds\"]),
+        (id: \"water\", title: \"Water the Rows\", at: (x: 3, y: 0), repeat: Every(\"1d\"),
+         auto_claim: true,
+         rewards: [(id: \"bread\", kind: Items(item: \"base:bread\"))]),
+        (id: \"weekly\", title: \"Weekly\", at: (x: 4, y: 0), repeat: Some(Every(period: \"7d\"))),
+        (id: \"pick\", title: \"Pick One\", at: (x: 5, y: 0),
+         rewards: [
+             (id: \"choose\", kind: Choice(of: [Items(item: \"base:diamond\"), Loot(table: \"game:nightbloom_ripe\")])),
+             (id: \"roll\", kind: Loot(table: \"game:nightbloom_ripe\")),
+         ]),
+    ],
+)
+",
+    ) else {
+        return;
+    };
+    o.clean();
+    let schema = schema(&o);
+    for line in [
+        "(name: \"visible\", ty: Named(\"Visible\"), default: Some(\"always\")),",
+        "(name: \"optional\", ty: Bool, default: Some(\"false\")),",
+        "(name: \"repeat\", ty: Option(Named(\"Every\"))",
+        "(name: \"auto_claim\", ty: Bool, default: Some(\"false\")),",
+        "Struct(name: \"Every\", fields: [",
+        "Struct(name: \"Choice\", offers: [\"QuestReward\"], fields: [",
+        "(name: \"of\", ty: List(Trait(\"QuestReward\"))),",
+        "Struct(name: \"Loot\", offers: [\"QuestReward\"], fields: [",
+        "(name: \"table\", ty: Key(\"manifold:loot-table\")),",
+    ] {
+        assert!(schema.contains(line), "{line}\n---\n{schema}");
+    }
+}
+
+#[test]
+fn a_quest_options_mistakes_are_said_at_their_place() {
+    for (quest, want) in [
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), visible: secret),",
+            (6, "secret", "P0611", "`Visible` has no case `secret`"),
+        ),
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), optional: 1),",
+            (6, "1", "P0611", "`optional` is `true` or `false`"),
+        ),
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), auto_claim: \"yes\"),",
+            (6, "\"yes\"", "P0611", "`auto_claim` is `true` or `false`"),
+        ),
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), rewards: [(id: \"r\", kind: Loot(table: \"game:nope\"))]),",
+            (
+                6,
+                "game:nope",
+                "P0615",
+                "there is no loot_table `game:nope`",
+            ),
+        ),
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), rewards: [(id: \"r\", kind: Choice(of: [Collect(item: \"base:bread\")]))]),",
+            (
+                6,
+                "Collect",
+                "P0614",
+                "`Collect` doesn't offer `QuestReward`",
+            ),
+        ),
+    ] {
+        let Some(o) = build(&with(quest)) else { return };
+        let e = errors(&o);
+        assert_eq!(
+            e.first()
+                .map(|(l, t, c, m)| (*l, t.as_str(), *c, m.as_str())),
+            Some(want),
+            "{quest}\n{e:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_struct_of_one_field_is_written_with_its_value_alone() {
+    // `Every("1d")` is `Every(period: "1d")` [Q6].
+    let Some(o) = build(&with(
+        "(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every(\"1d\")),",
+    )) else {
+        return;
+    };
+    o.clean();
+    for (quest, want) in [
+        // Its one value is checked as the field's.
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every(1)),",
+            (6, "1", "P0611", "`period` is text, as a string".to_string()),
+        ),
+        // A struct of two fields is written by name.
+        (
+            "(id: \"b\", title: \"B\", at: MapAt(1), repeat: Every(\"1d\")),",
+            (
+                6,
+                "MapAt(1)",
+                "P0611",
+                "`MapAt` has 2 fields: write each by name, `MapAt(x: …, y: …)`".to_string(),
+            ),
+        ),
+        // One field takes one value.
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every(\"1d\", \"2d\")),",
+            (
+                6,
+                "Every(\"1d\", \"2d\")",
+                "P0611",
+                "`Every` has 1 fields: write each by name, `Every(period: …)`".to_string(),
+            ),
+        ),
+    ] {
+        let Some(o) = build(&with(quest)) else { return };
+        let e = errors(&o);
+        assert_eq!(
+            e.first()
+                .map(|(l, t, c, m)| (*l, t.as_str(), *c, m.clone())),
+            Some((want.0, want.1, want.2, want.3)),
+            "{quest}\n{e:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_check_names_a_world_components_function() {
+    // `Check(Script(…))`: a task of one field written with its value alone, naming a
+    // world component's function that computes only [Q1].
+    let Some(o) = build(&with(
+        "(id: \"home\", title: \"A Place to Sleep\", at: (x: 2, y: 0),
+         tasks: [(id: \"bed\", kind: Check(Script(\"world.Homes.has_bed\")))]),",
+    )) else {
+        return;
+    };
+    o.clean();
+    let schema = schema(&o);
+    for line in [
+        "Struct(name: \"Check\", offers: [\"QuestTask\"], fields: [",
+        "(name: \"condition\", ty: Named(\"Script\")),",
+        "Struct(name: \"Script\", fields: [\n            (name: \"name\", ty: String),",
+    ] {
+        assert!(schema.contains(line), "{line}\n---\n{schema}");
+    }
+}
+
+#[test]
+fn a_checks_function_is_checked_both_ways() {
+    let task = |written: &str| {
+        with(&format!(
+            "(id: \"home\", title: \"Home\", at: (x: 2, y: 0), tasks: [(id: \"bed\", kind: Check({written}))]),"
+        ))
+    };
+    for (written, want, fix) in [
+        (
+            "Script(\"world.Homes.has_bead\")",
+            (
+                "world.Homes.has_bead",
+                "P0624",
+                "`Homes` has no function `has_bead`",
+            ),
+            Some("world.Homes.has_bed"),
+        ),
+        (
+            "Script(\"world.Home.has_bed\")",
+            (
+                "world.Home.has_bed",
+                "P0624",
+                "this mod has no component `Home`",
+            ),
+            Some("world.Homes.has_bed"),
+        ),
+        (
+            "Script(\"has_bed\")",
+            (
+                "has_bed",
+                "P0624",
+                "`has_bed` isn't a world component's function: data names one `world.<Component>.<function>`",
+            ),
+            Some("world.Homes.has_bed"),
+        ),
+        (
+            "Script(\"world.Homes.tidy\")",
+            (
+                "world.Homes.tidy",
+                "P0624",
+                "`Homes.tidy` changes something, and a function data names may only work things out",
+            ),
+            None,
+        ),
+        (
+            "\"world.Homes.has_bed\"",
+            (
+                "\"world.Homes.has_bed\"",
+                "P0611",
+                "`condition` is a world component's function, written `Script(\"world.<Component>.<function>\")`",
+            ),
+            None,
+        ),
+        (
+            "Script(3)",
+            (
+                "3",
+                "P0611",
+                "`Script(…)` names a function in a string: `Script(\"world.Homes.has_bed\")`",
+            ),
+            None,
+        ),
+    ] {
+        let Some(o) = build(&task(written)) else {
+            return;
+        };
+        let e = o.errors();
+        let first = e
+            .first()
+            .unwrap_or_else(|| panic!("an error for {written}"));
+        assert_eq!(
+            (first.token.as_str(), first.code, first.message.as_str()),
+            want,
+            "{written}"
+        );
+        assert_eq!(first.line, 6, "{written}");
+        if let Some(fix) = fix {
+            assert!(first.fix.contains(fix), "{written}: {}", first.fix);
+        }
+    }
+}
+
+#[test]
+fn a_mods_own_struct_named_script_is_that_struct() {
+    let types = format!("{TYPES}\npub struct Script {{\n    name: string\n    at: int\n}}\n");
+    let Some(o) = build_types(
+        &types,
+        &with(
+            "(id: \"home\", title: \"Home\", at: (x: 2, y: 0), tasks: [(id: \"bed\", kind: Check(condition: Script(name: \"anything\", at: 3)))]),",
+        ),
+    ) else {
+        return;
+    };
+    o.clean();
+    // The mod's struct, with both its fields.
+    let schema = schema(&o);
+    let script = schema
+        .split("Struct(name: \"Script\"")
+        .nth(1)
+        .unwrap_or_default();
+    assert!(script.contains("(name: \"at\", ty: Int)"), "{schema}");
+}

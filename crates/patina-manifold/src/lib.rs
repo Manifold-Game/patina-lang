@@ -4476,7 +4476,13 @@ impl Backend {
             .ok_or("the host's fail codes have no `other`")? as u16;
         for h in &hooks {
             let access = input.access.get(&(h.component, h.body));
-            let hreach = reach(input.components, h.component);
+            // A world component's hook touches nothing of the creature: it calls its
+            // function on the world's carrier [H2].
+            let hreach = if h.world {
+                Vec::new()
+            } else {
+                reach(input.components, h.component)
+            };
             let touch = match access {
                 Some(a) => frames::Touch::of(&frames, a),
                 None => frames::Touch::all(&frames),
@@ -4544,8 +4550,10 @@ impl Backend {
                         .then(|| h.function_id(input.mod_id, hooks::Part::Stop)),
                     // Its component's base part, which an archetype carries when
                     // it has the component (D15).
+                    // A world component's: none, so any creature links it.
                     component: decls::parts(h.comp)
                         .first()
+                        .filter(|_| !h.world)
                         .map_or(0, |base| decls::type_id(&base.key(input.key_ns))),
                     sites: if h.shape == patina_sema::brains::SlotShape::Task {
                         hook_waits.clone()

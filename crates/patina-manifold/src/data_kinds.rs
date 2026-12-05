@@ -72,10 +72,24 @@ pub fn file(prelude: &HostPrelude, words: bool) -> Option<(String, String)> {
         );
     }
     out.push_str("    ],\n    types: [\n");
-    for i in structs {
+    for &i in &structs {
         let s = &prelude.structs[i];
         let offered = offers(prelude, s, &traits, &dependency);
         struct_decl(&mut out, prelude, s, &offered, roots.contains(&i), words);
+    }
+    // A world component's function data names, `Script("world.Homes.has_bed")`: a
+    // struct of its name alone, written with its value alone [Q1, Q6].
+    if structs
+        .iter()
+        .any(|&i| prelude.structs[i].scripts.iter().any(|s| *s))
+    {
+        let _ = writeln!(
+            out,
+            "        Struct(name: {}, fields: [
+            (name: \"name\", ty: String),
+        ]),",
+            quoted(patina_sema::prelude::SCRIPT)
+        );
     }
     for e in enums {
         enum_decl(&mut out, prelude, e, words);
@@ -267,12 +281,12 @@ fn struct_decl(
         if root && name == "id" {
             continue;
         }
-        let _ = write!(
-            out,
-            "            (name: {}, ty: {}",
-            quoted(name),
+        let ty_text = if s.scripts.get(i).copied().unwrap_or(false) {
+            script_type(*ty)
+        } else {
             data_type(prelude, *ty, words)
-        );
+        };
+        let _ = write!(out, "            (name: {}, ty: {ty_text}", quoted(name),);
         if let Some(Some(d)) = s.defaults.get(i) {
             let _ = write!(
                 out,
@@ -362,6 +376,16 @@ fn data_type(prelude: &HostPrelude, ty: Ty, words: bool) -> String {
         Ty::Trait(t) => format!("Trait({})", quoted(&trait_name(prelude, t))),
         // The checker refuses every other type in a data struct.
         _ => "String".into(),
+    }
+}
+
+/// A `Script` field's type: the struct of its name, inside the field's lists and
+/// options [Q1].
+fn script_type(ty: Ty) -> String {
+    match ty {
+        Ty::Opt(t) => format!("Option({})", script_type(*t)),
+        Ty::List(t) => format!("List({})", script_type(*t)),
+        _ => format!("Named({})", quoted(patina_sema::prelude::SCRIPT)),
     }
 }
 

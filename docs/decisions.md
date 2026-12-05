@@ -2164,16 +2164,21 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   asset key is. The alternative: the engine's data stage, at load. <!-- proof: test crates/patina-db/tests/block_states.rs::a_states_loot_is_a_table_the_mod_knows; error P0615 -->
 - **The rest of a state stays the engine's**: light values, models, textures, the
   shape-kind rule. The alternative: the loader's rules mirrored, two copies that drift. <!-- proof: test crates/patina-db/tests/block_states.rs::a_definitions_states_are_read_and_a_good_one_passes -->
-- **The hover on a property lists the states and parts that switch on it.** The
-  alternative: a hover inside the definition, which the language server doesn't read
-  (no declared data kind); not built. <!-- proof: test crates/patina/tests/lsp_protocol.rs::a_block_property_hovers_with_its_states; not-built a hover inside the block definition (the language server reads only .ui.ron screens and declared data kinds) -->
+- **The hover on a property lists the states and parts that switch on it**, in the
+  script and inside the definition, where a property is declared and where a `when`
+  names it. <!-- proof: test crates/patina/tests/lsp_protocol.rs::a_block_property_hovers_with_its_states; test crates/patina/tests/lsp_protocol.rs::a_block_definition_hovers_and_completes -->
 - **The corpus's `nightbloom.block.ron` is in the engine's form** (a cross per stage,
   light and a loot table at 4), not the design's (`models`, `light`, `drops`). <!-- proof: test crates/patina-manifold/tests/src/block_defs_test.rs::the_examples_definition_is_read; ladder examples/scripts/06-crops/nightbloom.pta -->
 - **The e2e is a test-only glowcap in `patina-crops`**, broken grown as a hit breaks
   (`submit_cell_break`); its script's own break was an ignored test until the engine
   planned a script break's yield (bulk-15; it runs since screens-text-1 `044d30c`). The
   alternative: a test mod of its own, a second rig. <!-- proof: test e2e/manifold/tests/crops.rs::a_scripts_break_rolls_the_states_loot_table; test e2e/manifold/tests/crops.rs::a_break_rolls_the_states_loot_table -->
-- Not built: a hover or completion inside a block definition. <!-- proof: not-built a hover or completion inside a block definition -->
+- **Inside a block definition the language server reads what the checker reads**: a
+  property hovers as above; the key with the script typed from it; a `settings` key
+  with the script's setting it gives a value (its definition goes there); a state's
+  loot table with whether the catalog has it. Completion, inside a string, offers a
+  `when`'s properties and then their values, the script's settings the definition
+  doesn't give yet, and the loot tables [built 2026-12-04, gaps/data-brains]. <!-- proof: test crates/patina/tests/lsp_protocol.rs::a_block_definition_hovers_and_completes; test crates/patina-lsp/tests/src/data_test.rs::where_a_string_in_a_block_definition_stands -->
 
 - **Asking about an area** (TIER-2 A1): `world.count(@kind, in: area)` and
   `world.find(@kind, in: area, at_most: n)` read an area's cells one by one through the
@@ -2200,21 +2205,21 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   component with `world.`. Each slot expects a shape: a consideration's `input` a
   compute-only function returning a number, a task a function returning `Outcome`, a
   target a setting, `var` or compute-only function giving an entity or position, a
-  condition a compute-only function returning `bool`, an impulse an `event` [H2]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_name_two_components_have_is_written_with_its_component; test crates/patina-db/tests/creatures_check.rs::each_place_takes_its_shape; test crates/patina-db/tests/creatures_check.rs::a_hooks_signature_is_the_scripts_error; test crates/patina-db/tests/creatures_check.rs::a_world_hook_is_left_out_with_words_and_an_event_is_heard; error P0481; error P0482; untested a world component's hook named with world. (the compiler refuses it with P0484 as not built) -->
+  condition a compute-only function returning `bool`, an impulse an `event` [H2]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_name_two_components_have_is_written_with_its_component; test crates/patina-db/tests/creatures_check.rs::each_place_takes_its_shape; test crates/patina-db/tests/creatures_check.rs::a_hooks_signature_is_the_scripts_error; test crates/patina-db/tests/creatures_check.rs::an_event_is_heard; error P0481; error P0482; test crates/patina-db/tests/creatures_check.rs::a_world_components_function_is_a_hook; test crates/patina-db/tests/creatures_check.rs::a_world_hook_is_checked_both_ways; test crates/patina-db/tests/creatures_backend.rs::a_world_components_function_is_a_hook_on_no_component; ladder conformance/H2; untested a world hook running in the engine (its call on the world's carrier) -->
 - The compiler reads brain files and checks both ways: wrong names and shapes are errors
-  in the brain file, deleting a used function is an error in the script, renaming a var or
-  a component updates both (renaming a function is not built yet into brain files: the
-  next entry). Shared and parent brains are checked per creature. Data passes no arguments;
+  in the brain file, deleting a used function is an error in the script, renaming a var,
+  a function or a component updates both (the language server's rename). Shared and parent brains are checked per creature. Data passes no arguments;
   reuse comes from components. No global keys: hook names are kept per mod, so a brain
   file names its own mod's code as above and another mod's with that mod's name
   (`Script("base-logic:flee_score")`). Code in the brain's own mod needs no `pub`; a hook
   another mod's brain names must be `pub` (X4), and it runs as its own mod [H2; hooks
-  from other mods agreed with the script-host-access engine spec, 2026-11-10]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_name_no_script_has_is_the_brain_files_error; test crates/patina-db/tests/creatures_check.rs::removing_a_named_function_while_watching_is_the_scripts_error_too; test crates/patina-db/tests/creatures_check.rs::a_brain_names_another_mods_function_by_its_surface; error P0480; error P0490; not-built renaming a function into brain files; untested shared and parent brains checked per creature; untested a hook another mod's brain names running as its own mod -->
+  from other mods agreed with the script-host-access engine spec, 2026-11-10]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_name_no_script_has_is_the_brain_files_error; test crates/patina-db/tests/creatures_check.rs::removing_a_named_function_while_watching_is_the_scripts_error_too; test crates/patina-db/tests/creatures_check.rs::a_brain_names_another_mods_function_by_its_surface; error P0480; error P0490; test crates/patina/tests/lsp_rename.rs::a_function_renamed_follows_into_the_brain_files_that_name_it; not-built shared and parent brains checked per creature (the compiler reads no brain's parent and no archetype, and checks each name against all the mod's components); untested a hook another mod's brain names running as its own mod -->
 - Another mod's `Script("mod:name")` is checked against that dependency's published
   surface, which lists each `pub` component's `pub` functions with whether they compute
-  only. A mod that isn't a dependency is an error naming the fix. Renaming a function does
-  not yet update the brain files that name it: the build says what broke (a studio
-  refactor, not built) [decided under the owner's delegation, 2026-11-16]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_surface_lists_its_pub_functions_and_which_compute_only; test crates/patina-db/tests/creatures_check.rs::a_brain_names_another_mods_function_by_its_surface; test crates/patina-db/tests/creatures_check.rs::another_mods_function_needs_the_dependency; test crates/patina/tests/creatures_driver.rs::a_dependencys_verdict_reaches_the_brain_that_names_it; error P0483; not-built renaming a function updating the brain files that name it -->
+  only. A mod that isn't a dependency is an error naming the fix. Renaming a function updates
+  the brain files of its own mod that name it (the language server's rename); another
+  mod's brain files that name a `pub` one break, and the build says what broke [decided
+  under the owner's delegation, 2026-11-16]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_surface_lists_its_pub_functions_and_which_compute_only; test crates/patina-db/tests/creatures_check.rs::a_brain_names_another_mods_function_by_its_surface; test crates/patina-db/tests/creatures_check.rs::another_mods_function_needs_the_dependency; test crates/patina/tests/creatures_driver.rs::a_dependencys_verdict_reaches_the_brain_that_names_it; error P0483; test crates/patina/tests/lsp_rename.rs::a_function_renamed_follows_into_the_brain_files_that_name_it -->
 - A score (consideration) takes the candidate target, typed from the brain file, or nothing,
   and returns a plain number in its natural scale; the brain file maps it with `min`,
   `max` and a curve. Values with units are made plain first (`distance / 1m`) [H3]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_hooks_signature_is_the_scripts_error; test crates/patina-db/tests/creatures_check.rs::a_bird_whose_hooks_fit_checks; error P0485; error P0486 -->
@@ -2333,7 +2338,7 @@ How creatures-1 built these [built 2026-11-20; each call below decided by the ow
 - **`Event([Script("name")])`** names an event a component of the creature declares, and
   `emit` of it raises the brain's signal on the emitting entity. The event's values don't
   reach the brain. A brain hears its own mod's events only: another mod's or a world
-  component's is P0484. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_world_hook_is_left_out_with_words_and_an_event_is_heard; test e2e/manifold/tests/magpie.rs::a_gift_is_remembered_as_its_kinds_say; error P0484; untested another mod's event refused with P0484; untested the event's values not reaching the brain -->
+  component's is P0484. <!-- proof: test crates/patina-db/tests/creatures_check.rs::an_event_is_heard; test crates/patina-db/tests/creatures_check.rs::a_world_task_and_a_world_setting_are_not_built; test e2e/manifold/tests/magpie.rs::a_gift_is_remembered_as_its_kinds_say; error P0484; untested another mod's event refused with P0484; untested the event's values not reaching the brain -->
 - **`Brain.hold_look` is left out** ([host-api.md](host-api.md)): a script's look is
   `entity.look_at`. `Brain.pause_path`, first left out too, is reached since: a follower's
   `pause()` (reach). <!-- proof: test crates/patina-db/tests/reach_path.rs::a_follower_is_given_a_speed_and_paused_and_goes_on; untested Brain.hold_look being left out -->
@@ -3427,7 +3432,7 @@ marked]:
   `text`. Code defines what each kind of task and reward means, once, and the base
   library's questbook can be used, extended or replaced. The studio's quest map edits the
   file. A generic `Check(Script(…))` task names a compute-only world-component function
-  for one-off conditions [Q1]. <!-- proof: test crates/patina-db/tests/quests_data.rs::the_harvest_chapter_checks_and_its_kind_is_declared; test e2e/manifold/tests/questbook.rs::a_player_collects_kills_and_claims; test e2e/manifold/tests/base_questbook.rs::a_games_own_task_and_reward_run_in_base_questbook_and_are_claimed_once; test e2e/manifold/tests/data_text_keys.rs::a_games_chapter_title_reads_in_a_second_language; ladder examples/scripts/11-questbook; untested a Check(Script(...)) task naming a world component's function (no data file takes Script) -->
+  for one-off conditions [Q1]. <!-- proof: test crates/patina-db/tests/quests_data.rs::the_harvest_chapter_checks_and_its_kind_is_declared; test e2e/manifold/tests/questbook.rs::a_player_collects_kills_and_claims; test e2e/manifold/tests/base_questbook.rs::a_games_own_task_and_reward_run_in_base_questbook_and_are_claimed_once; test e2e/manifold/tests/data_text_keys.rs::a_games_chapter_title_reads_in_a_second_language; ladder examples/scripts/11-questbook; test crates/patina-db/tests/quests_options.rs::a_check_names_a_world_components_function; test crates/patina-db/tests/quests_options.rs::a_checks_function_is_checked_both_ways; error P0624; ladder conformance/Q1; untested a Check(Script(...)) task loaded by the engine (its data stage refuses a one-field struct written with its value alone) -->
 - `pub data Chapter in "quests/"` declares a kind of data file (every file there is a
   `Chapter`); code reads them with `data.all(Chapter)`. Data files build pub structs by
   name (`Collect(item: "base:wheat_seeds", count: 16)`); a trait-typed field takes any pub
@@ -3452,13 +3457,13 @@ marked]:
   finished party can't farm rewards. Reward kinds are structs offering `QuestReward`:
   items mint with the quest as the reason and arrive by `player.receive`; coins use the
   experience's currency; `Choice`, `Loot` and team rewards (given once to the holder) are
-  kinds too. `auto_claim: true` gives small rewards at once to eligible members online [Q5]. <!-- proof: test crates/patina-db/tests/questbook_run.rs::a_player_claims_a_done_quest_once; test e2e/manifold/tests/questbook.rs::a_failed_reward_undoes_the_whole_claim; test e2e/manifold/tests/questbook.rs::a_claim_the_bag_cant_hold_lands_on_the_ground; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_is_minted_into_the_players_purse; test e2e/manifold/tests/questbook.rs::a_partys_progress_is_its_own; test e2e/manifold/tests/base_questbook.rs::the_questbook_screen_opens_and_its_claim_gives_the_reward; untested offline members being eligible; untested Choice, Loot and team reward kinds; untested auto_claim -->
+  kinds too. `auto_claim: true` gives small rewards at once to eligible members online [Q5]. <!-- proof: test crates/patina-db/tests/questbook_run.rs::a_player_claims_a_done_quest_once; test e2e/manifold/tests/questbook.rs::a_failed_reward_undoes_the_whole_claim; test e2e/manifold/tests/questbook.rs::a_claim_the_bag_cant_hold_lands_on_the_ground; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_is_minted_into_the_players_purse; test e2e/manifold/tests/questbook.rs::a_partys_progress_is_its_own; test e2e/manifold/tests/base_questbook.rs::the_questbook_screen_opens_and_its_claim_gives_the_reward; untested offline members being eligible; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; untested Choice, Loot and team rewards given at a claim; untested auto_claim giving at once -->
 - Dependencies are data: `requires` (all) and `requires_any` (one), across chapters, and
   chapters can wait on quests. `visible` is `Always`, `WhenOpen` or `WhenDone`;
   `optional` quests don't count toward a chapter; `repeat: Every("1d")` resets on real
   time. Special conditions are `Check(…)` tasks. Chapters are checked at load (circles,
   missing quests, quests that can never open, duplicate ids). The quest map draws and
-  edits them; open quests are updated when a quest completes [Q6]. <!-- proof: test crates/patina-db/tests/quests_data.rs::u2_quests_that_require_each_other; test crates/patina-db/tests/quests_data.rs::a_longer_circle_and_one_across_chapters; test crates/patina-db/tests/quests_data.rs::each_mistake_in_a_record_at_its_place; test crates/patina-db/tests/questbook_run.rs::a_player_collects_completes_and_opens_the_next; test crates/patina/tests/quests_driver.rs::u2_stops_the_build_at_its_circle; ladder examples/scripts/11-questbook/mistakes/u2.ron; error P0617; error P0618; error P0619; untested visible (WhenOpen, WhenDone) and optional quests; untested repeat: Every(...) resetting on real time; untested quests that can never open checked at load; untested Check(...) tasks (no data file takes Script) -->
+  edits them; open quests are updated when a quest completes [Q6]. <!-- proof: test crates/patina-db/tests/quests_data.rs::u2_quests_that_require_each_other; test crates/patina-db/tests/quests_data.rs::a_longer_circle_and_one_across_chapters; test crates/patina-db/tests/quests_data.rs::each_mistake_in_a_record_at_its_place; test crates/patina-db/tests/questbook_run.rs::a_player_collects_completes_and_opens_the_next; test crates/patina/tests/quests_driver.rs::u2_stops_the_build_at_its_circle; ladder examples/scripts/11-questbook/mistakes/u2.ron; error P0617; error P0618; error P0619; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; test crates/patina-db/tests/quests_options.rs::a_quest_options_mistakes_are_said_at_their_place; test crates/patina-db/tests/quests_options.rs::a_struct_of_one_field_is_written_with_its_value_alone; test crates/patina-db/tests/quests_options.rs::a_check_names_a_world_components_function; ladder conformance/Q6; untested visible (WhenOpen, WhenDone) and optional quests shown and counted at run time; untested repeat: Every(...) resetting on real time; untested quests that can never open checked at load -->
 - Quests, tasks and rewards have stable ids (made once from the title, kept on retitle),
   and progress is saved by id. Retitling, moving and reordering change nothing; a lowered
   goal completes tasks already past it; a raised goal or an added task keeps completed

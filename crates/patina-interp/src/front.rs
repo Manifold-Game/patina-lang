@@ -348,7 +348,7 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
     }
     // What the compiler makes for a target a brain names that is a setting or a
     // `var` [H2].
-    for (ci, body) in patina_sema::brains::target_getters(&components) {
+    for (ci, body) in patina_sema::brains::target_getters(&prelude, &components) {
         bodies.push((ci, body, false));
     }
     Typed {

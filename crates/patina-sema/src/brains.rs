@@ -205,6 +205,10 @@ pub struct HookUse {
     pub candidate: Candidate,
     /// Its line in the brain file.
     pub line: u32,
+    /// A world component's function, named `world.Seasons.grazing_factor`: the
+    /// brain's hook runs on the creature and calls it on the world's carrier, as
+    /// `world.Seasons.grazing_factor()` would [H2].
+    pub world: bool,
 }
 
 impl HookUse {
@@ -290,6 +294,9 @@ fn shape_of_result(ret: Ty, outcome: Option<Ty>) -> Option<SlotShape> {
 enum Found {
     /// A member of the mod's component `ci`.
     Member(usize, HookMember),
+    /// A function of the mod's component `ci`, named with `world.`: called on the
+    /// world's carrier [H2].
+    World(usize, usize),
     /// A dependency's function, by its index among the surfaces' ([`DepFn`]).
     Dep(usize),
     /// An error, said already.
@@ -518,14 +525,9 @@ fn resolve(
     let written = place.slot.name.as_str();
     let at = place.slot.range;
     let mut say = |d: Diagnostic| out.push((place.file.to_string(), d.in_file(place.file)));
-    if written.starts_with("world.") {
-        say(Diagnostic::error(
-            "P0484",
-            at,
-            format!("a world component's hook (`{written}`) isn't built in this compiler yet"),
-        )
-        .help("name a function of one of this mod's components"));
-        return Found::Reported;
+    // A world component's function: `world.Seasons.grazing_factor` [H2].
+    if let Some(rest) = written.strip_prefix("world.") {
+        return resolve_world(place, rest, components, comps, out);
     }
     // Another mod's function, against its surface [X4].
     if let Some((module, name)) = written.split_once(':') {
@@ -658,6 +660,82 @@ fn resolve(
                 ),
             )
             .fix(format!("Use {a}.{written}"), at, format!("{a}.{written}")));
+            Found::Reported
+        }
+    }
+}
+
+/// `world.Seasons.grazing_factor`'s `Seasons.grazing_factor`: a function of one of
+/// the mod's components, which the hook calls on the world's carrier [H2]. A world
+/// component's setting or `var`, and a task on one, are refused as not built: a
+/// hook reads another entity's vars only through a function, and a world task
+/// would wait on the world's carrier, not the creature.
+fn resolve_world(
+    place: &Place<'_>,
+    rest: &str,
+    components: &[ComponentSig],
+    comps: &[usize],
+    out: &mut Vec<(String, Diagnostic)>,
+) -> Found {
+    let written = place.slot.name.as_str();
+    let at = place.slot.range;
+    let mut say = |d: Diagnostic| out.push((place.file.to_string(), d.in_file(place.file)));
+    let Some((comp, name)) = rest.split_once('.') else {
+        say(Diagnostic::error(
+            "P0480",
+            at,
+            format!("`{written}` names no function: a world component's is `world.<Component>.<function>`"),
+        )
+        .help(BOTH_WAYS));
+        return Found::Reported;
+    };
+    let Some(&ci) = comps.iter().find(|&&ci| components[ci].name == comp) else {
+        let close = closest(comp, comps.iter().map(|&ci| components[ci].name.as_str()));
+        let d = Diagnostic::error("P0480", at, format!("this mod has no component `{comp}`"));
+        say(match close {
+            Some(c) => d.help(format!("Did you mean `{c}`? {BOTH_WAYS}")).fix(
+                format!("Use world.{c}.{name}"),
+                at,
+                format!("world.{c}.{name}"),
+            ),
+            None => d.help(BOTH_WAYS),
+        });
+        return Found::Reported;
+    };
+    let c = &components[ci];
+    match member_of(c, name) {
+        Some(HookMember::Fn(fi)) => {
+            if place.slot.shape == SlotShape::Task {
+                say(Diagnostic::error(
+                    "P0484",
+                    at,
+                    format!("a world component's task (`{written}`) isn't built in this compiler yet"),
+                )
+                .help("a task runs on the creature: name a function of one of the creature's components"));
+                return Found::Reported;
+            }
+            Found::World(ci, fi)
+        }
+        Some(HookMember::Setting(_) | HookMember::Var(_)) => {
+            say(Diagnostic::error(
+                "P0484",
+                at,
+                format!("a world component's setting or `var` (`{written}`) isn't built as a hook in this compiler yet"),
+            )
+            .help(format!("give it from a function of `{comp}` and name that function")));
+            Found::Reported
+        }
+        None => {
+            let fns = c.fns.iter().filter(|f| own_fn(f)).map(|f| f.name.as_str());
+            let d = Diagnostic::error("P0480", at, format!("`{comp}` has no function `{name}`"));
+            say(match closest(name, fns) {
+                Some(close) => d.help(format!("Did you mean `{close}`? {BOTH_WAYS}")).fix(
+                    format!("Use world.{comp}.{close}"),
+                    at,
+                    format!("world.{comp}.{close}"),
+                ),
+                None => d.help(BOTH_WAYS),
+            });
             Found::Reported
         }
     }
@@ -868,8 +946,9 @@ pub fn check_mod(
             }
             continue;
         }
-        let (ci, m) = match resolve(place, prelude, components, &comps, deps, &mut out) {
-            Found::Member(ci, m) => (ci, m),
+        let (ci, m, world) = match resolve(place, prelude, components, &comps, deps, &mut out) {
+            Found::Member(ci, m) => (ci, m, false),
+            Found::World(ci, fi) => (ci, HookMember::Fn(fi), true),
             Found::Dep(i) => {
                 fits_dep(place, &deps[i], prelude, &mut out);
                 continue;
@@ -887,6 +966,7 @@ pub fn check_mod(
                     brain: place.brains.first().cloned(),
                     candidate: place.candidate,
                     line: place.slot.line,
+                    world,
                 },
                 place.brains.clone(),
             ));
@@ -894,7 +974,9 @@ pub fn check_mod(
     }
     for (ci, hook, brains) in found {
         let c = &mut components[ci];
-        for b in brains {
+        // A world component is the world's, not the creature's: its brains are
+        // those of the creatures it is on.
+        for b in brains.into_iter().filter(|_| !hook.world) {
             if !c.brains.contains(&b) {
                 c.brains.push(b);
             }
@@ -1024,12 +1106,70 @@ fn resolve_event(
 /// when the brain asks. Each is component `ci`'s, named as a function of it would be
 /// (`Magpie.nest`: a component's members have one name each), takes nothing, and
 /// gives the member's value.
-pub fn target_getters(components: &[ComponentSig]) -> Vec<(usize, crate::thir::TypedBody)> {
-    use crate::thir::{BodyKind, Expr, ExprKind, Stmt, TypedBody};
+///
+/// And for a world component's function a brain names (`world.Seasons.grazing_factor`)
+/// [H2]: a function that calls it on the world's carrier, as
+/// `world.Seasons.grazing_factor()` in a score would, handing on the brain's entity
+/// when it takes one. It is named as the brain file writes it, a name no function of
+/// a component can have, and kept with the world component.
+pub fn target_getters(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+) -> Vec<(usize, crate::thir::TypedBody)> {
+    use crate::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt, TypedBody};
     let mut out = Vec::new();
     for (ci, c) in components.iter().enumerate() {
-        let mut made: Vec<&str> = Vec::new();
+        let mut made: Vec<String> = Vec::new();
         for h in &c.hooks {
+            let at = c.name_range;
+            let body = |qualified: String, locals, params, ty, kind| TypedBody {
+                qualified,
+                component: c.name.clone(),
+                component_index: ci as u16,
+                kind: BodyKind::Fn,
+                event: String::new(),
+                locals,
+                params,
+                ret: ty,
+                fails: None,
+                stmts: vec![Stmt::Return {
+                    value: Some(Expr {
+                        kind,
+                        ty,
+                        range: at,
+                    }),
+                    range: at,
+                }],
+                range: at,
+                header: at,
+            };
+            if h.world {
+                let HookMember::Fn(fi) = h.member else {
+                    continue;
+                };
+                let qualified = world_hook_name(&c.name, &c.fns[fi].name);
+                if made.contains(&qualified) {
+                    continue;
+                }
+                let Some(call) = world_call(prelude, c, ci, fi, at) else {
+                    continue;
+                };
+                made.push(qualified.clone());
+                let f = &c.fns[fi];
+                let locals: Vec<Local> = f
+                    .params
+                    .iter()
+                    .map(|p| Local {
+                        name: p.name.clone(),
+                        ty: p.ty,
+                        mutable: false,
+                        range: at,
+                    })
+                    .collect();
+                let params = (0..locals.len() as u32).map(LocalId).collect();
+                out.push((ci, body(qualified, locals, params, f.ret, call)));
+                continue;
+            }
             let (name, ty, kind) = match h.member {
                 HookMember::Setting(si) => {
                     let s = &c.settings[si];
@@ -1041,36 +1181,78 @@ pub fn target_getters(components: &[ComponentSig]) -> Vec<(usize, crate::thir::T
                 }
                 HookMember::Fn(_) => continue,
             };
-            if made.contains(&name) {
+            let qualified = format!("{}.{name}", c.name);
+            if made.contains(&qualified) {
                 continue;
             }
-            made.push(name);
-            let at = c.name_range;
-            out.push((
-                ci,
-                TypedBody {
-                    qualified: format!("{}.{name}", c.name),
-                    component: c.name.clone(),
-                    component_index: ci as u16,
-                    kind: BodyKind::Fn,
-                    event: String::new(),
-                    locals: Vec::new(),
-                    params: Vec::new(),
-                    ret: ty,
-                    fails: None,
-                    stmts: vec![Stmt::Return {
-                        value: Some(Expr {
-                            kind,
-                            ty,
-                            range: at,
-                        }),
-                        range: at,
-                    }],
-                    range: at,
-                    header: at,
-                },
-            ));
+            made.push(qualified.clone());
+            out.push((ci, body(qualified, Vec::new(), Vec::new(), ty, kind)));
         }
     }
     out
+}
+
+/// The name of the function the compiler makes for a world component's function a
+/// brain names: `world.Seasons.grazing_factor`, as the brain file writes it [H2].
+pub fn world_hook_name(component: &str, function: &str) -> String {
+    format!("world.{component}.{function}")
+}
+
+/// `world.<c>.<fi>(…)` with the made function's parameters, as code writes it: the
+/// component on the world's carrier (`world.carrier`), called as any component's
+/// function on another entity is. None on a host whose world has no carrier.
+fn world_call(
+    prelude: &HostPrelude,
+    c: &ComponentSig,
+    ci: usize,
+    fi: usize,
+    at: TextRange,
+) -> Option<crate::thir::ExprKind> {
+    use crate::thir::{Expr, ExprKind, LocalId};
+    let world = prelude.global("world")?;
+    let carrier = prelude.member(world.result, "carrier")?;
+    let world = Expr {
+        kind: ExprKind::HostCall {
+            binding: world.id,
+            receiver: Box::new(Expr {
+                kind: ExprKind::Error,
+                ty: Ty::Unit,
+                range: at,
+            }),
+            args: Vec::new(),
+            missing: None,
+        },
+        ty: world.result,
+        range: at,
+    };
+    let on = Expr {
+        kind: ExprKind::HostCall {
+            binding: carrier.id,
+            receiver: Box::new(world),
+            args: Vec::new(),
+            missing: None,
+        },
+        ty: Ty::Entity,
+        range: at,
+    };
+    let f = &c.fns[fi];
+    let args = f
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| Expr {
+            kind: ExprKind::Local(LocalId(i as u32)),
+            ty: p.ty,
+            range: at,
+        })
+        .collect();
+    Some(ExprKind::RemoteCall {
+        entity: Box::new(on),
+        component: ci as u16,
+        func: fi,
+        qualified: f.qualified.clone(),
+        args,
+        fails: f.fails,
+        waits: None,
+    })
 }
