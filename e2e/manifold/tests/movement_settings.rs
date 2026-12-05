@@ -329,6 +329,10 @@ fn a_gravity_set_in_a_server_block_is_predicted_and_both_machines_agree() {
         pairs.len()
     );
     for (t, p, s) in &pairs {
+        eprintln!("input tick {t}: predicted {p:?}, server {s:?}");
+    }
+    eprintln!("divergences: {:#?}", r.ada.divergences());
+    for (t, p, s) in &pairs {
         assert!(
             (*p - *s).length() < 1e-4,
             "input tick {t}: the presser predicted {p:?}, the server played {s:?}"

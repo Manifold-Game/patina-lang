@@ -1035,6 +1035,46 @@ fn the_hook_cost_is_the_ai_budgets() {
     r.no_problems();
 }
 
+/// H7: `/ai budget` prints a line per hook under the classes' totals, each hook's calls
+/// and work units that tick by its name, as the hooks class's report has them.
+#[test]
+fn ai_budget_prints_a_line_per_hook() {
+    support::home();
+    let mut r = rig();
+    let (_magpie, _nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let _pebble = r.drop_at(PEBBLE, 1, v(7.0, 0.0), None);
+    let peer = r.ada.client.player_id().expect("ada's id");
+    r.server
+        .with_world(move |world| {
+            world
+                .resource_mut::<manifold_server_state::ConnectionPermission>()
+                .set_level(peer, manifold_engine::PermissionLevel::Admin);
+        })
+        .unwrap();
+    let mut line = None;
+    for _ in 0..200 {
+        r.ada.client.send_console("/ai budget");
+        r.step(1);
+        line = r
+            .ada
+            .client
+            .console()
+            .iter()
+            .filter_map(|f| f.plain.clone())
+            .flat_map(|text| text.lines().map(str::to_string).collect::<Vec<_>>())
+            .find(|l| l.trim_start().starts_with("hook ") && l.contains("shininess"));
+        if line.is_some() {
+            break;
+        }
+    }
+    let line = line.expect("a reply with the shininess hook's line");
+    assert!(
+        line.contains(" call(s), ") && line.ends_with(" WU"),
+        "its calls and work units: {line}"
+    );
+    r.no_problems();
+}
+
 #[test]
 fn a_skipped_score_is_zero() {
     support::home();
