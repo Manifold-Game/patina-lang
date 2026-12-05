@@ -1215,9 +1215,10 @@ call below decided within the rules, owner to confirm, with its alternative]:
 
 ## Records
 
-- `struct Listing { seller: Player … }` is plain data attached to nothing. Fields go one
-  per line and may have defaults [A4]. A default is a value written out (P0409)
-  [lang-core-1; decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-sema/tests/review_items.rs::s4_a_field_s_default_is_checked_where_it_is_written; error P0409; test crates/patina-db/tests/lang_core_1.rs::struct_defaults_are_the_records_element_defaults; test e2e/manifold/tests/lang_core_1.rs::optional_vars_and_struct_defaults_through_a_save_and_a_load -->
+- `struct Listing { seller: Player … }` is plain data attached to nothing. A `,` or the end
+  of the line parts fields, as it parts enum cases: `struct Pos { x: int, y: int }` [A4;
+  the owner's decision, 2026-12-04]. Fields may have defaults [A4]. A default is a value written out (P0409)
+  [lang-core-1; decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-syntax/tests/names_syntax.rs::struct_fields_on_one_line_are_parted_by_commas; ladder conformance/Q2; test crates/patina-sema/tests/review_items.rs::s4_a_field_s_default_is_checked_where_it_is_written; error P0409; test crates/patina-db/tests/lang_core_1.rs::struct_defaults_are_the_records_element_defaults; test e2e/manifold/tests/lang_core_1.rs::optional_vars_and_struct_defaults_through_a_save_and_a_load -->
 - A struct is built by labelling every field: `Listing(seller: player, item, price, …)`. A
   variable with the field's name is written once. This is a deliberate exception to the label
   rule, because look-alike fields would otherwise swap silently. <!-- proof: test crates/patina-db/tests/review_sema_rules.rs::s12_a_struct_value_that_names_no_field_is_one_error; error P0430; ladder examples/scripts/05-auction-house/auction_house.pta -->

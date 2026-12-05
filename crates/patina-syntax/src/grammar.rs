@@ -1001,7 +1001,11 @@ impl Parser {
                     if self.eat("=") {
                         self.expr();
                     }
-                    self.end_of_statement();
+                    // A `,` or the end of the line parts fields, as it parts enum
+                    // cases: `struct Pos { x: int, y: int }` [A4].
+                    if !self.eat(",") {
+                        self.end_of_statement();
+                    }
                     self.finish();
                 } else {
                     let found = self.found();

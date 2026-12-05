@@ -188,8 +188,9 @@ function that can fail can't wait.
 
 ## Structs
 
-A struct is plain data: named fields, one per line, each with a type and, optionally, a
-default. It is built by labelling every field (`Listing(seller: by, price: 5)`), and a
+A struct is plain data: named fields, each with a type and, optionally, a default. A `,`
+or the end of the line parts them, as it parts an enum's cases, so a short struct fits on
+one line (`struct Pos { x: int, y: int }`). It is built by labelling every field (`Listing(seller: by, price: 5)`), and a
 local with a field's name is written once (`Listing(seller, price)`). A struct is a
 value, compared field by field with `==`.
 
@@ -198,6 +199,8 @@ names (`self` is the whole value), and change nothing. A struct offers traits af
 `:`, with each function the trait promises.
 
 ```patina
+struct Pos { x: int, y: int }
+
 struct Listing {
     seller: Player
     price: int
