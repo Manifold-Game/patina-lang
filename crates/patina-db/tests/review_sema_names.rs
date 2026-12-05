@@ -111,7 +111,8 @@ component C23 {
 }
 
 /// What stays reserved: the language's own words, and (in this compiler) the names
-/// of the engine's structs, traits and enums whose cases carry values.
+/// of the engine's structs and traits. An enum whose cases carry values may take an
+/// engine's name (`enum Step`), as a plain enum may.
 #[test]
 fn s11_the_words_of_the_language_stay_reserved() {
     let Some(o) = probe(
@@ -130,7 +131,6 @@ component C24 {
         [
             ("P0404", 1, "Entity".to_string()),
             ("P0404", 2, "Body".to_string()),
-            ("P0404", 3, "Step".to_string()),
         ]
     );
     assert_eq!(

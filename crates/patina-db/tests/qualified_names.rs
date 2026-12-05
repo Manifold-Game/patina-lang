@@ -293,6 +293,68 @@ component Herald {
     assert_eq!(errors(&b), vec![]);
 }
 
+/// A mod's enum whose cases carry values may take the name of the engine's (`Step`,
+/// whose cases carry a velocity and a reason): the bare name is the mod's, with its
+/// cases and values; `engine.Step` is the engine's, which a motion's `step` gives
+/// [the owner's decision, 2026-11-14; P0404].
+const STEPS: &str = "enum Step { pace(count: int), rest }
+
+pub struct Stay: Motion {
+    fn step(body: Body, input: StepInput) -> engine.Step {
+        if input.step > 2 {
+            return .end(.arrived)
+        }
+        return .keep(body.velocity)
+    }
+}
+
+component Walker {
+    var paces = 0
+
+    fn walked(s: Step) -> int => match s {
+        .pace(n) => n
+        .rest => 0
+    }
+
+    on use(by: Player) {
+        paces += walked(.pace(count: 3))
+        paces += walked(Step.rest)
+        let ended: engine.Step = .end(why: .stopped)
+        match ended {
+            .end(why) => { if why == .stopped { paces += 1 } }
+            .keep(_) => {}
+        }
+        entity.motion.start(Stay())
+    }
+}
+";
+
+#[test]
+fn a_mods_enum_with_values_takes_an_engine_enums_name() {
+    let Some(backend) = backend() else { return };
+    let b = build(&backend, &[("walker.pta", STEPS)]);
+    assert_eq!(errors(&b), vec![]);
+    let linked = b.linked.expect("a component");
+    assert!(
+        linked.pir.function("Stay.step").is_some(),
+        "the motion's step"
+    );
+}
+
+/// Where the two meet in one message, the engine's is "the engine's Step".
+#[test]
+fn a_message_names_the_engines_enum_the_mods_own_hides() {
+    let Some(backend) = backend() else { return };
+    let src = STEPS.replace(
+        "        entity.motion.start(Stay())\n",
+        "        let mine: Step = ended\n        entity.motion.start(Stay())\n",
+    );
+    let b = build(&backend, &[("walker.pta", &src)]);
+    let errs = errors(&b);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert!(errs[0].1.contains("the engine's Step"), "{errs:#?}");
+}
+
 #[test]
 fn engine_names_no_type_the_engine_does_not_have() {
     let Some(backend) = backend() else { return };

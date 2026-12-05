@@ -444,6 +444,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         type_files: _,
         shadowed: _,
         host_enums: _,
+        host_payloads: _,
         // Hashed with the payloads they belong to ([`types`]).
         case_defaults: _,
         case_sums: _,
@@ -493,6 +494,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         type_files,
         shadowed,
         host_enums: _,
+        host_payloads: _,
         case_defaults,
         case_sums,
         data_kinds,

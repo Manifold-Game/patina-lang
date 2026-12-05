@@ -4979,7 +4979,18 @@ impl<'a> Glue<'a> {
         // A player's event goes to the handler for players; anything else's, or a
         // player's when there is none (or it doesn't fit), to the handler for
         // anything [D21].
-        if let Some((h, label)) = d.player {
+        let script = matches!(d.event, DispatchEvent::Script(_) | DispatchEvent::From(..));
+        if let (Some((h, label)), true) = (d.player, script) {
+            // A value of the mod's own event that a `Player` filters: the entity it
+            // names is looked for among the players, and the handler runs when each
+            // such value is one's body; else the handler for anything does
+            // [T7; P0503].
+            let (args, found) = self.script_values(m, &mut b, d, h, raiser, user, from);
+            match found {
+                Some(found) => b.if_(l(found), |b| run(b, h, label, args)),
+                None => run(&mut b, h, label, args),
+            }
+        } else if let Some((h, label)) = d.player {
             // A gift's handler that names no giver is handed none.
             let names_giver = !given || h.params.len() >= 2;
             let r = b.call_fn(
@@ -5050,33 +5061,7 @@ impl<'a> Glue<'a> {
                 // they are), each into its flat values, in the handler's order. The
                 // raiser of a placed thing's event goes first.
                 DispatchEvent::Script(_) | DispatchEvent::From(..) => {
-                    let mut args: Vec<Operand> = raiser.iter().map(|r| l(*r)).collect();
-                    let values = &h.params[usize::from(from)..];
-                    if !values.is_empty() {
-                        let p = b.un(UnOp::Wrap, ValTy::I64, l(user));
-                        for param in values {
-                            let outs: Vec<Local> = patina_ir::lower::flat(param.ty)
-                                .into_iter()
-                                .map(|t| b.local(t))
-                                .collect();
-                            // A summed record's total stands for its summed value.
-                            let summing = self.sums_of(param.ty).filter(|_| {
-                                d.event.key().is_some_and(|k| self.summed_keys.contains(k))
-                            });
-                            match summing {
-                                Some(sums) => {
-                                    let g = self.sum_global(m);
-                                    let at = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
-                                    crate::wire::decode_summed(
-                                        &mut b, param.ty, &outs, &mut 0, p, &sums, at,
-                                    );
-                                }
-                                None => crate::wire::decode(&mut b, param.ty, &outs, &mut 0, p),
-                            }
-                            args.extend(outs.into_iter().map(l));
-                        }
-                    }
-                    args
+                    self.script_values(m, &mut b, d, h, raiser, user, from).0
                 }
                 DispatchEvent::Arrived => vec![],
                 // The thing that raised a trait's event: the entity, as its
@@ -5121,6 +5106,67 @@ impl<'a> Glue<'a> {
         }
         b.ret(vec![]);
         Ok(b.finish())
+    }
+
+    /// A script event's values for handler `h`: read from their bytes (`user` is
+    /// where they are), each into its flat values, in the handler's order, the
+    /// raiser of a placed thing's event first. A value a `Player` filters is read
+    /// as the entity the event gives and handed on as the player whose body it is;
+    /// with any such value, the local that says whether each was a player's body
+    /// [T7; P0503].
+    #[allow(clippy::too_many_arguments)]
+    fn script_values(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        d: &UseDispatch<'_>,
+        h: &HandlerSig,
+        raiser: Option<Local>,
+        user: Local,
+        from: bool,
+    ) -> (Vec<Operand>, Option<Local>) {
+        let mut args: Vec<Operand> = raiser.iter().map(|r| l(*r)).collect();
+        let mut found: Option<Local> = None;
+        let values = &h.params[usize::from(from)..];
+        if values.is_empty() {
+            return (args, found);
+        }
+        let p = b.un(UnOp::Wrap, ValTy::I64, l(user));
+        for param in values {
+            let filtered = param.filter == Some(Ty::Player);
+            let ty = if filtered { Ty::Entity } else { param.ty };
+            let outs: Vec<Local> = patina_ir::lower::flat(ty)
+                .into_iter()
+                .map(|t| b.local(t))
+                .collect();
+            // A summed record's total stands for its summed value.
+            let summing = self
+                .sums_of(ty)
+                .filter(|_| d.event.key().is_some_and(|k| self.summed_keys.contains(k)));
+            match summing {
+                Some(sums) => {
+                    let g = self.sum_global(m);
+                    let at = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+                    crate::wire::decode_summed(b, ty, &outs, &mut 0, p, &sums, at);
+                }
+                None => crate::wire::decode(b, ty, &outs, &mut 0, p),
+            }
+            if filtered {
+                let r = b.call_fn(
+                    FIND_PLAYER,
+                    vec![l(outs[0])],
+                    &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64],
+                );
+                found = Some(match found {
+                    Some(f) => b.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, l(f), l(r[0]))),
+                    None => r[0],
+                });
+                args.extend([l(r[1]), l(r[2]), l(r[3]), l(outs[0]), l(outs[1])]);
+            } else {
+                args.extend(outs.into_iter().map(l));
+            }
+        }
+        (args, found)
     }
 
     /// `patina.remote.<Component>.<fn>(target, target_id, params…)`: a function of a

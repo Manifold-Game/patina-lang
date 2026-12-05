@@ -650,9 +650,11 @@ impl HandlerSig {
         }
     }
 
-    /// The handler's filter: the narrower type its first parameter names.
+    /// The handler's filter: the narrower type a parameter names (an engine
+    /// event's first value, a gift's giver, or a value of one of the mod's own
+    /// events, P0503).
     pub fn filter(&self) -> Option<Ty> {
-        self.params.first().and_then(|p| p.filter)
+        self.params.iter().find_map(|p| p.filter)
     }
 }
 
@@ -1957,18 +1959,41 @@ pub fn event_values(
                     p.ty = Ty::Error;
                     continue;
                 };
+                // A `Player` where the event gives an `Entity` filters: the handler
+                // runs for a player's body, given the player, and the most specific
+                // handler runs [T7; P0503]. Client code takes the event's values as
+                // they come.
+                if p.ty == Ty::Player && *ty == Ty::Entity && of_trait.is_none() && !client {
+                    p.filter = Some(Ty::Player);
+                    continue;
+                }
+                p.filter = None;
                 if p.ty != Ty::None && p.ty != *ty && !p.ty.is_error() && !ty.is_error() {
+                    let narrowing = p.ty == Ty::Player && *ty == Ty::Entity;
+                    let help = match (narrowing, of_trait.is_some()) {
+                        (true, true) => Some(
+                            "a trait's event gives its values as it declares them: write `Entity`, and match the value for a player",
+                        ),
+                        (true, false) => Some(
+                            "client code takes a `sync` event's values as the event gives them: write `Entity`, and match the value for a player",
+                        ),
+                        (false, _) => None,
+                    };
+                    let d = Diagnostic::error(
+                        "P0503",
+                        p.name_range,
+                        format!(
+                            "`{event_name}`'s {value} is {}, so it can't be {}",
+                            ty.a(),
+                            p.ty.a()
+                        ),
+                    );
                     out.push((
                         file.clone(),
-                        Diagnostic::error(
-                            "P0503",
-                            p.name_range,
-                            format!(
-                                "`{event_name}`'s {value} is {}, so it can't be {}",
-                                ty.a(),
-                                p.ty.a()
-                            ),
-                        ),
+                        match help {
+                            Some(h) => d.help(h),
+                            None => d,
+                        },
                     ));
                     p.ty = Ty::Error;
                     continue;
@@ -2001,6 +2026,29 @@ pub fn event_values(
                 if f.timer.is_none() {
                     f.params = params.clone();
                 }
+            }
+        }
+        // Two handlers of one of the mod's events that filter alike, now that the
+        // event says which `Player` filters (`on died(by: Player)` beside `on
+        // died(by)` where `by` is a `Player`): the second would never run.
+        for (hi, h) in c.handlers.iter().enumerate() {
+            if h.script.is_none() {
+                continue;
+            }
+            if let Some(first) = c.handlers[..hi]
+                .iter()
+                .find(|x| x.script == h.script && x.filter() == h.filter() && x.action == h.action)
+            {
+                out.push((
+                    file.clone(),
+                    Diagnostic::error(
+                        "P0403",
+                        h.event_range,
+                        format!("`{}` already handles `{}`", c.name, h.event),
+                    )
+                    .label(first.event_range, "handled here first")
+                    .help("put both in one handler; the most specific handler runs, so a second one for the same filter would never run"),
+                ));
             }
         }
     }
@@ -4700,6 +4748,9 @@ pub(crate) fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
         }
         fn trait_name(&self, id: u16) -> String {
             self.0.trait_name(id)
+        }
+        fn hidden(&self, ty: Ty) -> bool {
+            self.0.hidden_payload(ty)
         }
     }
     ty.name(&N(prelude))
@@ -7683,7 +7734,11 @@ fn handler_sig(
     });
     if let Some(script) = script {
         // The names it gives the event's values, each with the type it wrote, if it
-        // wrote one: the event says what they are ([`event_values`]).
+        // wrote one: the event says what they are ([`event_values`]). A `Player`
+        // written for one of the mod's own events' values filters, as it does an
+        // engine event's (`on health.died(by: Player)`): [`event_values`] keeps it
+        // where the event's value is an `Entity` [T7; P0503].
+        let own_event = owner_trait(&script.0).is_none();
         let mut params = Vec::new();
         for p in h.params() {
             let Some(pn) = p.name() else { continue };
@@ -7695,7 +7750,7 @@ fn handler_sig(
                 name_range: pn.range,
                 label: None,
                 ty: written.unwrap_or(Ty::None),
-                filter: None,
+                filter: (own_event && written == Some(Ty::Player)).then_some(Ty::Player),
                 with: p
                     .ty()
                     .map(|t| cx.prelude.with_of(t).into_iter().map(|(w, _)| w).collect())

@@ -654,7 +654,7 @@ fn fits_dep(
     let at = place.slot.range;
     let brain_file = file_name(place.file);
     let mut say = |d: Diagnostic| out.push((place.file.to_string(), d.in_file(place.file)));
-    let outcome = prelude.ty("Outcome");
+    let outcome = prelude.host_ty("Outcome");
     let (where_, need) = place_words(shape, place.gives_candidates);
     let ok = match shape {
         SlotShape::Score => matches!(f.ret, Ty::Int | Ty::Float) || f.ret.is_quantity(),
@@ -1026,7 +1026,7 @@ fn fits(
 ) -> bool {
     let shape = place.slot.shape;
     let written = place.slot.name.as_str();
-    let outcome = prelude.ty("Outcome");
+    let outcome = prelude.host_ty("Outcome");
     let (where_, need) = place_words(shape, place.gives_candidates);
     let wrong = |is: String, out: &mut Vec<(String, Diagnostic)>| {
         out.push((
