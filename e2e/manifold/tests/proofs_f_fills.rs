@@ -12,6 +12,9 @@
 //! - `a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name`:
 //!   `protected` says the protection's own words, `other` its code after the case's
 //!   name, `unloaded` (which carries nothing) its name.
+//! - `a_requests_own_edit_acts_as_the_mod`: a request's run, though a player caused
+//!   it, sets a block as the mod (the decided rule, as that player, is not built for
+//!   an entity's code).
 
 mod proofs_f_rig;
 mod support;

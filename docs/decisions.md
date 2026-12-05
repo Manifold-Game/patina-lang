@@ -1934,7 +1934,7 @@ owner, 2026-11-20, accepting the provisional call]:
   blocks-for-rung-11 engine spec, 2026-11-15 and 2026-11-16]. <!-- proof: test e2e/manifold/tests/crops.rs::a_pick_and_a_growth_in_one_tick; untested what busy means and that a cell going A to B to A in one tick makes no event -->
 - A run a player caused (`use`, `request`) is checked as that player, so a script can't
   launder an edit past a claim. Runs nobody caused are checked as the experience, and
-  protections can treat them separately [B6]. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::set_block_acts_as_whoever_caused_the_run; test e2e/manifold/tests/crops.rs::a_spread_into_a_claim_is_left_alone; untested a request's run checked as its player -->
+  protections can treat them separately [B6]. (Not built yet for requests: an entity's code acts as the mod, a request's run included, as e2e/manifold/tests/proofs_f_fills.rs::a_requests_own_edit_acts_as_the_mod shows; the compiler's run actor is the block cell's alone.) <!-- proof: test crates/patina-db/tests/blocks_backend.rs::set_block_acts_as_whoever_caused_the_run; test e2e/manifold/tests/crops.rs::a_spread_into_a_claim_is_left_alone; not-built a request's run checked as its player -->
 - **Superseded in part on 2026-11-16 (the entry's end says how).** Engine changes for B6: everything the engine knows natively (permission nodes, protections,
   residency, locks) answers script edits at the call, and script edits apply first at the
   edit step. A refusal from a custom reviewer mod can arrive a tick late, as a refused
