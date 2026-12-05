@@ -76,7 +76,10 @@ fn a_run_out_of_memory_over_its_maps_says_so_in_words() {
         matches!(got, Err(Trap::Unreachable { line: l }) if l == line),
         "{got:?} {failing:?}"
     );
-    assert_eq!(failing.last().map(String::as_str), Some(patina_manifold::OUT_OF_MEMORY));
+    assert_eq!(
+        failing.last().map(String::as_str),
+        Some(patina_manifold::OUT_OF_MEMORY)
+    );
     assert!(patina_manifold::OUT_OF_MEMORY.contains("its maps hold too much"));
 }
 
@@ -88,7 +91,10 @@ fn a_run_out_of_memory_without_maps_says_so_without_them() {
         return;
     }
     let (got, failing) = run_out(PLAIN);
-    assert!(matches!(got, Err(Trap::Unreachable { .. })), "{got:?} {failing:?}");
+    assert!(
+        matches!(got, Err(Trap::Unreachable { .. })),
+        "{got:?} {failing:?}"
+    );
     assert_eq!(
         failing.last().map(String::as_str),
         Some(patina_manifold::OUT_OF_MEMORY_PLAIN)
