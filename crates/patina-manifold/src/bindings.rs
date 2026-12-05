@@ -942,7 +942,8 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
 /// Which op of the gameplay pipeline a [`Lowering::Gameplay`] submits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gameplay {
-    /// `entity.damage(amount, kind:, by:)`: `EntityOp::DealDamage`.
+    /// `entity.damage(amount, kind:, by:)`: `EntityOp::DealDamage`; with a
+    /// `region:`, `EntityOp::DealHit` [P5; owner-hits].
     Damage,
     /// `entity.heal(amount, by:)`: `EntityOp::Heal`.
     Heal,
@@ -971,6 +972,10 @@ pub struct GameplayOp {
     pub registry: String,
     /// `world-time.tick-rate`, for an effect's time in ticks.
     pub tick_rate: (String, String),
+    /// `EntityOp::DealHit`'s variant, for damage given a region (an exact hit, the
+    /// engine's `Entity.hit`): `DealDamage`'s fields, then the region's key. None for
+    /// the other ops, and on an engine without it [P5; owner-hits].
+    pub exact: Option<u32>,
 }
 
 /// The gameplay op `target` (`Entity.damage`, `heal`, `apply_effect`) submits,
@@ -1116,7 +1121,53 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
         target_stable: s.variant("Target", "Stable")?.index,
         registry,
         tick_rate: split_function("manifold:world/world-time#tick-rate", version)?,
+        exact: match what {
+            Gameplay::Damage => exact_hit(bundle)?,
+            _ => None,
+        },
     })
+}
+
+/// The engine's exact hit, `Entity.hit` (`EntityOp::DealHit`): its variant, after
+/// checking it carries `DealDamage` and the region's key as this compiler writes
+/// them. None on an engine without it (a mod that gives a region is refused there
+/// when it is built) [P5; owner-hits].
+fn exact_hit(bundle: &HostBundle) -> Result<Option<u32>, String> {
+    use patina_host::schema::{Prim, Ty as S};
+    let Ok(m) = bundle.description.member("Entity", "hit") else {
+        return Ok(None);
+    };
+    if m.record != "EntityOp::DealHit" {
+        return Err(format!(
+            "`Entity.hit` is `{}`, not `EntityOp::DealHit`",
+            m.record
+        ));
+    }
+    let v = bundle.schemas.variant("EntityOp", "DealHit")?;
+    if !matches!(&v.payload, patina_host::schema::Payload::Tuple(t) if t == &[S::Ref("DealHit".into())])
+    {
+        return Err(format!(
+            "the engine's `EntityOp::DealHit` carries {:?}, not `DealHit`",
+            v.payload
+        ));
+    }
+    let have = bundle.schemas.fields("DealHit")?;
+    let want = [
+        ("damage", S::Ref("DealDamage".into())),
+        ("region", S::Prim(Prim::String)),
+    ];
+    let same = have.len() == want.len()
+        && have
+            .iter()
+            .zip(&want)
+            .all(|(h, (n, t))| h.name == *n && h.ty == *t);
+    if !same {
+        return Err(format!(
+            "the engine's `DealHit` is {:?}, which this compiler does not write",
+            have.iter().map(|f| &f.name).collect::<Vec<_>>()
+        ));
+    }
+    Ok(Some(v.index))
 }
 
 fn split_function(function: &str, version: &str) -> Result<(String, String), String> {
