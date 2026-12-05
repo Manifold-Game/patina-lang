@@ -30,3 +30,11 @@ block Rerun {
         if block.count < 15 { block.count += 1 } else { block.count = 0 }
     }
 }
+
+// Counts on the world's log every 4 ticks, so a test sees whether it runs while its
+// chunk is away.
+block Tally {
+    on every 4t {
+        world.Log.tally()
+    }
+}

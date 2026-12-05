@@ -688,7 +688,7 @@ impl Rig {
         let carrier = self.world_carrier();
         let b = self.bytes(carrier, "log");
         if b.is_empty() {
-            return vec![0; 9];
+            return vec![0; 10];
         }
         support::ints(&b)
     }

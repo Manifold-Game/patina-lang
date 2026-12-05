@@ -85,13 +85,12 @@ component Cellarer {
         reread = w.WorldWatch.count()
     }
 
-    // Both closes pass at the call (the world is open then); the second is
-    // refused when it applies, after the first closed it.
-    on request shut_twice(player: Player) {
+    // The send passes at the call, which doesn't look at the world; the engine
+    // refuses it when it applies, the cellar being closed.
+    on request send_in(player: Player) {
         let w = cellar ?? return
         world.Log.vanish()
-        w.close()
-        w.close()
+        player.send_to(w)
     }
 }
 

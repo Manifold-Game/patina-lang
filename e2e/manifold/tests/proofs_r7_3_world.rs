@@ -10,9 +10,9 @@
 //!   unloaded) is asked for nothing through `?.`, and a plain call on it fails the run;
 //!   reopened, its watch holds the one mark made while it was open.
 //! - `a_refusal_seen_only_at_the_apply_is_a_warning_and_undoes_nothing` (A2): one run
-//!   closes the open cellar twice; both closes pass at the call, and the second is
+//!   sends its player into the closed cellar; the send passes at the call and is
 //!   refused when it applies, after the run committed: a warning, the run's other
-//!   change kept.
+//!   change kept, the player where they were.
 //! - `the_engine_refuses_a_team_change_by_a_mod_that_is_not_a_game_module` (M6): the
 //!   mod taken off the game modules, its run that makes a team fails at the call and no
 //!   team is made; back on them, the same run makes one.
@@ -150,10 +150,15 @@ fn a_refusal_seen_only_at_the_apply_is_a_warning_and_undoes_nothing() {
     r.request(ada, cellarer, "cellarer", "open", vec![], false)
         .expect("asked");
     r.ticks(2 * rate);
+    r.request(ada, cellarer, "cellarer", "close", vec![], false)
+        .expect("asked");
+    r.ticks(40 * rate);
     r.no_problems();
-    r.request(ada, cellarer, "cellarer", "shut_twice", vec![], false)
+    let body = r.body;
+    r.request(ada, cellarer, "cellarer", "send_in", vec![], false)
         .expect("asked");
     r.ticks(6);
+    assert!(r.alive(body), "the player's body stayed where it was");
     assert_eq!(r.world_log()[2], 1, "the run's other change was kept");
     let said = r.notices();
     eprintln!("{said:#?}");

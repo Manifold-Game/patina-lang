@@ -1,0 +1,7 @@
+// Every 4 ticks it counts on the world log (scripts/tasks.pta).
+Block(
+    name: "patina-r7-proofs-3:tally",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-r7-proofs-3:block/plain"),
+)

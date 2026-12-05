@@ -15,3 +15,18 @@ block Napper {
         wait 600s
     }
 }
+
+// Placed, it holds an 8 KiB string across a ten-minute wait: about 127 of them fill
+// a chunk's 1 MiB of paused calls.
+block Glutton {
+    on placed(by: Player?) {
+        var s = "x"
+        for _ in 0 until 13 {
+            s = "{s}{s}"
+        }
+        wait 600s
+        if s == "" {
+            world.Log.fire()
+        }
+    }
+}

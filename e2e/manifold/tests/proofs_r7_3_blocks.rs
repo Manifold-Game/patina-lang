@@ -6,7 +6,8 @@
 //! - Timers [B4]: `an_exact_timer_runs_each_block_on_its_positions_phase`,
 //!   `a_tilde_timer_is_one_shared_timer_whose_waits_spread_as_a_chance_each_tick`,
 //!   `a_range_timer_draws_each_blocks_wait_in_its_range`,
-//!   `a_blocks_timer_phase_comes_from_the_world_seed`.
+//!   `a_blocks_timer_phase_comes_from_the_world_seed`,
+//!   `a_blocks_timer_runs_only_while_its_chunk_is_loaded`.
 //! - `a_records_cells_past_eight_reruns_run_in_the_next_tick` (blocks-1): of 14 cells
 //!   in one record, 12 fail; the two that don't still run, at both ends of the record.
 //! - Edits [B6]: `a_cell_going_a_to_b_to_a_in_one_tick_makes_no_event`,
@@ -15,7 +16,8 @@
 //!   `a_catch_ups_edit_into_an_unloaded_cell_fails_cleanly_and_server_off_time_is_capped`.
 //! - Tasks: `a_blocks_task_is_saved_with_its_chunk`,
 //!   `a_blocks_task_is_cancelled_when_its_cell_changes_type`,
-//!   `a_chunk_keeps_at_most_256_block_tasks`.
+//!   `a_chunk_keeps_at_most_256_block_tasks`,
+//!   `a_chunk_keeps_at_most_1_mib_of_block_tasks`.
 //! - Cells [B3]: `the_same_cells_component_on_an_entity_keeps_its_cells_there`,
 //!   `a_blocks_cells_record_is_made_at_the_first_put_kept_emptied_and_dropped_with_its_type`,
 //!   `a_put_into_a_broken_blocks_cells_is_refused`,
@@ -222,6 +224,62 @@ fn a_blocks_timer_phase_comes_from_the_world_seed() {
     eprintln!("seed 7 {a:?}, again {b:?}, seed 8 {c:?}");
     assert_eq!(a, b, "the same seed, the same phases");
     assert_ne!(a, c, "another seed, others");
+}
+
+/// Whether the default world holds the chunk of `at`.
+fn loaded(r: &mut Rig, at: [i32; 3]) -> bool {
+    r.server
+        .with_world(move |world| {
+            let coord = BlockPos::new(at[0], at[1], at[2]).to_chunk_coord();
+            world
+                .resource::<manifold_world::WorldSpaces>()
+                .space(WorldSpaceId::DEFAULT)
+                .is_some_and(|s| s.is_chunk_loaded(coord))
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_blocks_timer_runs_only_while_its_chunk_is_loaded() {
+    let mut r = plain();
+    let rate = r.rate();
+    let at = r.cell_at(3, 3);
+    r.put(at, "tally");
+    r.ticks(2 * rate);
+    let tallies = |r: &mut Rig| r.world_log()[9];
+    let ran = tallies(&mut r);
+    assert!(ran > 0, "it runs while loaded");
+    // The player walks far off: the chunk leaves.
+    let home = r.at;
+    let body = r.body;
+    support::place(&mut r.server, body, home + glam::Vec3::new(3000.0, 0.0, 0.0));
+    let mut gone = false;
+    for _ in 0..(60 * rate) {
+        r.ticks(1);
+        if !loaded(&mut r, at) {
+            gone = true;
+            break;
+        }
+    }
+    assert!(gone, "the chunk unloaded with the player away");
+    let left = tallies(&mut r);
+    r.ticks(4 * rate);
+    assert_eq!(tallies(&mut r), left, "no runs while the chunk is away");
+    // Back: it loads and runs again.
+    support::place(&mut r.server, body, home);
+    let mut back = false;
+    for _ in 0..(60 * rate) {
+        r.ticks(1);
+        if loaded(&mut r, at) {
+            back = true;
+            break;
+        }
+    }
+    assert!(back, "the chunk loaded with the player back");
+    let again = tallies(&mut r);
+    r.ticks(2 * rate);
+    assert!(tallies(&mut r) > again, "it runs again once loaded");
+    r.server.shutdown().unwrap();
 }
 
 #[test]
@@ -438,6 +496,43 @@ fn a_chunk_keeps_at_most_256_block_tasks() {
         "the 257th start failed its run: {failed:#?}"
     );
     assert!(failed[0].0.contains("256"), "in words: {}", failed[0].0);
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_chunk_keeps_at_most_1_mib_of_block_tasks() {
+    let mut r = plain();
+    let c = r.chunk_corner();
+    let mut n = 0;
+    'fill: for y in [c[1] + 3, c[1] + 4] {
+        for x in 0..16 {
+            for z in 0..16 {
+                r.server
+                    .set_block([c[0] + x, y, c[2] + z], &format!("{MOD}:glutton"))
+                    .unwrap();
+                n += 1;
+                if n == 160 {
+                    break 'fill;
+                }
+            }
+        }
+    }
+    r.ticks(6);
+    let kept = block_tasks(&mut r);
+    let failed = r.failures();
+    eprintln!("kept {kept}: {failed:#?}");
+    // Each holds an 8 KiB string: about 127 fit in 1 MiB, far under 256 tasks.
+    assert!((100..160).contains(&kept), "the bytes cap, not the count: {kept}");
+    assert_eq!(
+        failed.iter().map(|f| f.1).sum::<u32>() as usize,
+        160 - kept,
+        "every start past the cap failed its run: {failed:#?}"
+    );
+    assert!(
+        failed[0].0.contains("bytes"),
+        "in words: {}",
+        failed[0].0
+    );
     r.server.shutdown().unwrap();
 }
 
