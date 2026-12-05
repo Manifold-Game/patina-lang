@@ -1011,10 +1011,12 @@ fn a_blocks_own_code_plays_a_cue_at_a_place() {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
     let mut db = Db::new(Arc::clone(&backend));
-    let mut assets = Assets::parse("block m:water
+    let mut assets = Assets::parse(
+        "block m:water
 item m:petal
 sound m:pop
-");
+",
+    );
     assets.add_block(
         patina_manifold::block_defs::read("bloom.ron", BLOOM_HANDLERS_DEF).expect("a definition"),
     );

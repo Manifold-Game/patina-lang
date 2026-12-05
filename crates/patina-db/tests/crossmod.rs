@@ -1884,7 +1884,10 @@ extend Conveyor: Flares {
     assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
     let linked = b.linked.expect("it links");
     let pir = format!("{:?}", linked.pir);
-    assert!(pir.contains("patina.host.play_cue"), "the world's sound at a place");
+    assert!(
+        pir.contains("patina.host.play_cue"),
+        "the world's sound at a place"
+    );
     assert!(
         linked.contract_toml.contains("name = \"play-sound\"")
             || linked.contract_toml.contains("play_sound")
