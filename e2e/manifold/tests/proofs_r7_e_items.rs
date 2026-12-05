@@ -6,7 +6,8 @@
 //! - `a_ring_is_active_only_in_the_slot_its_data_lists`: the ring's kind lists the
 //!   mod's ring slot (`manifold:equippable`), a slot the mod declares in data
 //!   (`data/equipment_slots/`) and the bag's layout places: in the bag it is inert; put
-//!   in the ring slot it hears `on equipped` with `.equipment("…:ring")`.
+//!   in the ring slot it hears `on equipped` with `.equipment("…:ring")`; moved back
+//!   into the bag it hears `on unequipped` on its stack where it is now (Q46).
 //! - `a_second_mod_offering_a_trait_on_one_kind_is_refused_at_load`: a second mod
 //!   offers the lamp mod's `Glowing` on its own item, and its data lists that item on
 //!   the lamp's kind: the kind's stacks would have two callees for `glow`, so the
@@ -15,10 +16,16 @@
 //! - `a_bag_that_refuses_the_mod_fails_a_take_in_words`: with the `sealed` bag, the
 //!   picker's take fails the run, in words naming the bag's access list; with the
 //!   `open` bag, the take and the give work.
+//! - `a_bag_that_refuses_the_mod_fails_a_give_in_words`: with the `sealed` bag, the
+//!   picker's give fails the run, in words naming the bag's access list, not as a full
+//!   bag (`BagFull`); the bag is as it was.
 //! - `an_items_name_goes_out_as_its_kind_for_each_reader`: the picker tells its
 //!   player a gem's `name` (`text`): it arrives as the engine's plain text with the
 //!   gem's kind as its `Item` argument, which each reader's machine names from the
 //!   mod's catalogs (`locales/en`, `locales/fr`).
+//! - `an_items_name_reads_in_each_readers_language`: that text, formatted as a
+//!   reader's machine formats it (`manifold-l10n`'s `Localizer`) with the mod's
+//!   catalogs, reads "Gem" to an English reader and "Gemme" to a French one.
 
 mod support;
 
@@ -277,6 +284,7 @@ fn a_ring_is_active_only_in_the_slot_its_data_lists() {
     assert_eq!((at[0].0, at[0].1), (0, 0), "in the bag");
     let before = at[0].3.clone();
     let worn_before = before.first().copied().unwrap_or(0);
+    let off_before = before.get(2).copied().unwrap_or(0);
 
     // In the bag it is inert: a few more ticks hear nothing.
     r.ticks(20);
@@ -288,8 +296,19 @@ fn a_ring_is_active_only_in_the_slot_its_data_lists() {
     assert_eq!((worn[0].0, worn[0].1), (1, 0), "in the ring slot");
     assert_eq!(
         worn[0].3,
-        vec![worn_before + 1, 1],
+        vec![worn_before + 1, 1, off_before],
         "equipped once, in the mod's ring slot"
+    );
+
+    // Back into the bag: it stops being active, and its `on unequipped` runs on the
+    // stack where it is now, not on the ring slot it left (Q46).
+    r.move_within((1, 0), (0, 2));
+    let off = r.stacks(RING);
+    assert_eq!((off[0].0, off[0].1), (0, 2), "back in the bag");
+    assert_eq!(
+        off[0].3,
+        vec![worn_before + 1, 0, off_before + 1],
+        "unequipped once, on its stack in the bag"
     );
     let n = r.notices();
     assert!(n.is_empty(), "no script problems: {n:#?}");
@@ -420,5 +439,55 @@ fn an_items_name_goes_out_as_its_kind_for_each_reader() {
             .arg("text", manifold_l10n_types::LocArg::Item(GEM.into())),
         "the engine's plain text, the gem's kind its argument"
     );
+    r.server.shutdown().unwrap();
+}
+
+/// [decided under the owner's delegation, 2026-11-15] A bag that refuses the mod
+/// fails the run in words: its give, as its take does, never as a full bag.
+#[test]
+fn a_bag_that_refuses_the_mod_fails_a_give_in_words() {
+    let mut r = rig("sealed");
+    r.give(GEM, 3);
+    r.ask("give_one");
+    let gave = r.notices();
+    assert_eq!(gave.len(), 1, "the give failed its run: {gave:#?}");
+    assert!(
+        gave[0].contains("doesn't let this mod put items in it") && gave[0].contains("access list"),
+        "in words naming the bag's access list: {}",
+        gave[0]
+    );
+    assert_eq!(r.picker(), [0, 0], "the run kept nothing");
+    let held: u32 = r.stacks(GEM).iter().map(|s| s.2).sum();
+    assert_eq!(held, 3, "the bag as it was");
+    r.server.shutdown().unwrap();
+}
+
+/// [C11; decided under the owner's delegation, 2026-11-15] Each reader reads an
+/// item's name in their own language: the plain text whose whole message is the
+/// item, formatted as a reader's machine formats it, is the kind's name from the
+/// mod's catalogs in that reader's language.
+#[test]
+fn an_items_name_reads_in_each_readers_language() {
+    use manifold_l10n::{CatalogFile, Catalogs, Localizer};
+    let mut r = rig("open");
+    r.ask("name");
+    r.ticks(20);
+    let told = r.player.told().to_vec();
+    assert_eq!(told.len(), 1, "told once: {told:#?}");
+    let locales = support::repo().join("tests/mods").join(MOD).join("locales");
+    let mut catalogs = Catalogs::with_engine();
+    catalogs.add_mod(
+        MOD,
+        "en",
+        ["en", "fr"].map(|lang| CatalogFile {
+            locale: lang.into(),
+            name: "items.ftl".into(),
+            source: std::fs::read_to_string(locales.join(lang).join("items.ftl"))
+                .expect("the mod's catalog"),
+        }),
+    );
+    let read = |lang: &str| Localizer::new(&catalogs, lang, true).format(&told[0]);
+    assert_eq!(read("en"), "Gem", "an English reader");
+    assert_eq!(read("fr"), "Gemme", "a French reader");
     r.server.shutdown().unwrap();
 }

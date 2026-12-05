@@ -8661,8 +8661,10 @@ fn handler_sig(
         }
         // A press or a release of an action is heard by the item it is pressed for:
         // a predicted handler on both machines, a plain one on the server, in the
-        // press's own reaction [items-1, R8].
-        if !matches!(heard.as_str(), "press" | "release")
+        // press's own reaction [items-1, R8]. The end of a motion is heard, as a
+        // predicted handler, by the item whose reaction started the motion, for
+        // that item alone (owner, 2026-12-05, Q42).
+        if !matches!(heard.as_str(), "press" | "release" | "entity.motion.ended")
             && prelude.event(&format!("Item.{heard}")).is_none()
         {
             let known: Vec<&str> = prelude
@@ -8983,7 +8985,12 @@ fn handler_sig(
     // never hears a block's.
     let found = if sig.is_block() {
         prelude.event(&format!("Block.{event_name}"))
-    } else if sig.is_item() && !matches!(event_name.as_str(), "press" | "release") {
+    } else if sig.is_item()
+        && !matches!(
+            event_name.as_str(),
+            "press" | "release" | "entity.motion.ended"
+        )
+    {
         prelude.event(&format!("Item.{event_name}"))
     } else if event_name.starts_with("Block.") || event_name.starts_with("Item.") {
         None

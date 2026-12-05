@@ -9,6 +9,7 @@ mod review_backend_support;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use patina_host::Value;
 use patina_interp::Val;
 use patina_interp::scripted::Scripted;
 use patina_manifold::decls::type_id;
@@ -426,7 +427,13 @@ const TORCH: &str = "item Torch: Carried {
 
 /// A `ReactionCallWire` for body `entity` naming the `ordinal`th active item.
 fn item_press(server: bool, entity: u64, ordinal: u8) -> Vec<u8> {
-    let mut out = reaction(server, entity, Trigger::Press);
+    item_reaction(server, entity, ordinal, Trigger::Press)
+}
+
+/// A `ReactionCallWire` of `trigger` for body `entity` naming the `ordinal`th active
+/// item.
+fn item_reaction(server: bool, entity: u64, ordinal: u8, trigger: Trigger) -> Vec<u8> {
+    let mut out = reaction(server, entity, trigger);
     // `item: Option<u8>` follows input_tick, seq, server, player and entity, each
     // a varint or a byte; `reaction` writes none there.
     let mut at = 0;
@@ -484,6 +491,17 @@ type Pressed = (Vec<(String, String)>, Writes, Cooldowns);
 
 /// [`press_torch`] of the torch `src`, with the cooldown calls it made.
 fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
+    run_torch(
+        server,
+        src,
+        "patina.predicted.Torch.press@game:cast",
+        item_press(server, 4, 0),
+    )
+}
+
+/// A predicted torch handler's run, `entry` called with the reaction `bytes`, on the
+/// machine `server` names: as [`press_torch_with`].
+fn run_torch(server: bool, src: &str, entry: &str, bytes: Vec<u8>) -> Option<Pressed> {
     let backend = backend()?;
     let features = &backend.bundle.description.features;
     if features.get("item_predicted") != Some(&true)
@@ -577,13 +595,12 @@ fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
         );
     }
     let mut run = Run::new(&linked, h);
-    let bytes = item_press(server, 4, 0);
     let input = 3u32 << 20;
     run.m.mem.ensure(input + bytes.len() as u32 + 8);
     run.m.mem.write(input, &bytes).unwrap();
     run.m.host.predicted = true;
     run.call(
-        "patina.predicted.Torch.press@game:cast",
+        entry,
         &[
             Val::I32(1),
             Val::I32(input as i32),
@@ -595,6 +612,75 @@ fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
     assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
     let reads = reads.borrow().clone();
     Some((reads, writes, cooldowns))
+}
+
+/// Q42 (owner, 2026-12-05): an item's code may hear the end of a motion, as a
+/// predicted handler. Its build declares the handler on the item's kind, heard on a
+/// motion's end (the engine hands an end to the item whose reaction started the
+/// motion, for that item alone), and its run is the stack's, as a press's is: it is
+/// told why, and reads and writes the stack's synced state on both machines.
+#[test]
+fn an_item_hears_the_end_of_a_motion_its_reaction_started() {
+    let Some(backend) = backend() else { return };
+    if !item_engine(&backend) {
+        return;
+    }
+    let src = "struct Zip: Motion {
+    speed: speed
+
+    fn step(body: Body, input: StepInput) -> Step {
+        let east: Vec3 = .east
+        return .keep(east * speed)
+    }
+}
+
+item Torch: Carried {
+    sync var fuel = 10.0
+    predicted on press(@game:cast) {
+        holder.motion.start(Zip(speed: 1m/s), until: .after(1s))
+    }
+    predicted on entity.motion.ended(why: MotionEnd) {
+        if why == .timed_out {
+            fuel -= 2.0
+        }
+    }
+}
+";
+    let linked = linked(build(&backend, &[("torch.pta", src)]));
+    let decls = declared(&backend, &linked);
+    let handlers = items(at(at(&decls, "script"), "predicted_handlers"));
+    let ended: Vec<&Value> = handlers
+        .iter()
+        .filter(|h| at(h, "trigger") == &Value::unit("MotionEnded"))
+        .collect();
+    assert_eq!(ended.len(), 1, "{handlers:#?}");
+    assert_eq!(
+        at(ended[0], "target"),
+        &Value::variant("Item", Value::str("game:torch")),
+        "heard for the item's stacks"
+    );
+    assert_eq!(text(at(ended[0], "name")), "Torch.on entity.motion.ended");
+    // The end, timed out (6), for the presser's first active torch: its synced
+    // fuel is written on both machines.
+    for server in [false, true] {
+        let Some((_, writes, _)) = run_torch(
+            server,
+            src,
+            "patina.predicted.Torch.entity.motion.ended",
+            item_reaction(server, 4, 0, Trigger::MotionEnded { reason: 6 }),
+        ) else {
+            return;
+        };
+        assert_eq!(
+            writes
+                .borrow()
+                .iter()
+                .find(|(k, _)| k == "game:torch--public")
+                .map(|(_, v)| v.clone()),
+            Some(Bytes::default().float(8.0).done()),
+            "server {server}"
+        );
+    }
 }
 
 /// R12.4: a predicted press reads the item's synced state as each machine shows it,

@@ -466,6 +466,10 @@ item Lantern: Carried {
   it or takes it back. Its plain vars are read and changed only inside `server { }`.
   A plain `on press` is server code: it runs on the server, in the press's own
   reaction, for that stack.
+- Its predicted code may start a motion on its holder (`holder.motion.start(…)`), and
+  its `predicted on entity.motion.ended(why:)` hears the end of a motion its own
+  handlers started, for the stack that started it alone: not its holder's own motions,
+  nor another item's.
 - It offers traits as a component does (`item Lamp: Carried, Glowing { … }`). Another
   mod's call runs the function on one stack, as `item`, inside the caller's run: it
   reads and changes that stack's vars. Inside an item's code, `item.Glowing?.glow()`

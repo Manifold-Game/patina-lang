@@ -2956,24 +2956,24 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   struct's bytes as the dependency reads them (its fields, from its surface). <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_game_starts_a_dependencys_motion_itself; test e2e/manifold/tests/base_motions.rs::a_game_starts_base_players_dash_itself; test e2e/manifold/tests/base_motions.rs::a_game_starts_base_players_dash_itself_predicted -->
 - `on entity.motion.ended` runs only as a predicted handler in this compiler: the end of
   a motion predicted code started, chained to its press on both machines [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-db/tests/reference.rs::every_example_in_the_reference_compiles; test e2e/manifold/tests/grapple.rs::the_end_handler_is_told_why -->
-- Which body an end's handler sees: an end the step decides at a wall or a ledge sees
-  the body after that step; an end decided before the step (the motion's time ran out)
-  sees the body the step began from; an end decided by input (a stop, a replacement)
-  sees the body of its input frame, as a press does
-  [decided under the owner's delegation, 2026-11-13]. (Not built: an end the step
-  decides at a wall or a ledge seeing the body after that step; the engine hands it the
-  body the step began from, as it does a timeout.) <!-- proof: test e2e/manifold/tests/proofs_r7_a_ends.rs::an_end_by_time_sees_the_body_its_step_began_from; test e2e/manifold/tests/proofs_r7_a_ends.rs::an_end_by_input_sees_the_body_of_its_input_frame; not-built an end the step decides seeing the body after that step (the engine gives the body the step began from: proofs_r7_a_ends.rs::an_end_a_step_decides_sees_the_body_that_step_began_from) -->
+- Which body an end's handler sees: an end its step decides (`.end(.hit_wall)`,
+  `.end(.ledge)`) sees the body that step began from, as an end decided before the step
+  (the motion's time ran out) does: an ending step moves the body no further by its own
+  say. An end decided by input (a stop, a replacement) sees the body of its input
+  frame, as a press does [decided under the owner's delegation, 2026-11-13; the step's
+  end reworded by the owner, 2026-12-05 (Q43), to match the engine, where it had seen
+  the body after that step]. <!-- proof: test e2e/manifold/tests/proofs_r7_a_ends.rs::an_end_by_time_sees_the_body_its_step_began_from; test e2e/manifold/tests/proofs_r7_a_ends.rs::an_end_by_input_sees_the_body_of_its_input_frame; test e2e/manifold/tests/proofs_r7_a_ends.rs::an_end_a_step_decides_sees_the_body_that_step_began_from -->
 - Every component on the body with a `predicted on entity.motion.ended` handler hears
   the end of a predicted motion, not only the component whose code started it. Each
   hearer is its own reaction: predicted, answered and undone by itself, and all of them
   are undone when the reaction that started the motion is. A hearer cannot yet tell
   which motion ended, so it hears every predicted motion's end on its body
   [decided by the owner, 2026-11-13; built in the second engine wave, 2026-11-14]. An
-  item component whose reaction started the motion hears the end for that item alone.
-  A motion started before a code reload has its end handled after it by the same rule.
-  (Not built: an item component hearing the end, since an item's handlers can't name
-  `entity.motion.ended` (P0873); the engine already sends the end to the item that
-  started the motion.) <!-- proof: test e2e/manifold/tests/grapple.rs::another_component_hears_the_motions_end; not-built an item component hearing the end for its item alone (P0873 refuses the handler on an item); test e2e/manifold/tests/proofs_r7_a_reload.rs::a_motion_started_before_a_reload_is_handled_after_it_by_the_same_rule -->
+  item hears only the ends of the motions its own handlers started, for the item that
+  started it alone: its `predicted on entity.motion.ended` hears neither its holder's
+  own motions nor another item's [decided by the owner, 2026-12-05 (Q42)]. A motion
+  started before a code reload has its end handled after it by the same rule, a body
+  component's and an item's alike. <!-- proof: test e2e/manifold/tests/grapple.rs::another_component_hears_the_motions_end; test crates/patina-db/tests/items_behaviour.rs::an_item_hears_the_end_of_a_motion_its_reaction_started; test e2e/manifold/tests/motions_items.rs::an_item_hears_only_the_ends_of_its_own_motions; test e2e/manifold/tests/proofs_r7_a_reload.rs::a_motion_started_before_a_reload_is_handled_after_it_by_the_same_rule; test e2e/manifold/tests/motions_items.rs::an_items_motion_started_before_a_reload_is_handled_after_it_by_the_same_rule -->
 - Places and speeds: `Vec3` (the place type, `hit.point`'s) has `x`, `y`, `z`
   (distances), `length` and `normal`, adds and takes away, and scales by a number or a
   quantity; `18m/s` is a `speed`, a speed for a time is a distance and a distance over a
@@ -4409,13 +4409,10 @@ except where marked]:
   `BagFull` when the engine says it does not fit, with the stack kept by the run. It has
   no room check of its own: `has_room_for(stack)` sees this tick's earlier runs, so the
   two agree within a tick. A bag that refuses the mod fails the run in words
-  [decided under the owner's delegation, 2026-11-15]. (Not built: a give into a bag that
-  refuses the mod reads as `BagFull` until the engine's place says the refusal.) <!-- proof: test e2e/manifold/tests/auction.rs::a_place_that_does_not_fit_after_its_check; test e2e/manifold/tests/auction.rs::a_listing_expires_and_goes_home; test crates/patina-db/tests/x4_stacks.rs::a_dependencys_function_takes_an_item_stack; test e2e/manifold/tests/proofs_r7_e_items.rs::a_bag_that_refuses_the_mod_fails_a_take_in_words; not-built a give into a bag that refuses the mod reads as no room (BagFull), not a refusal in words (engine: manifold-item place_container) -->
+  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test e2e/manifold/tests/auction.rs::a_place_that_does_not_fit_after_its_check; test e2e/manifold/tests/auction.rs::a_listing_expires_and_goes_home; test crates/patina-db/tests/x4_stacks.rs::a_dependencys_function_takes_an_item_stack; test e2e/manifold/tests/proofs_r7_e_items.rs::a_bag_that_refuses_the_mod_fails_a_take_in_words; test e2e/manifold/tests/proofs_r7_e_items.rs::a_bag_that_refuses_the_mod_fails_a_give_in_words -->
 - `Item.name` is `text` (C11): each reader sees the item's name in their own language
   (since screens-text-1, the engine's `plain` with the kind as an `Item` argument), with no
-  change to any script [decided under the owner's delegation, 2026-11-15]. (Not built:
-  the engine's `plain` shows a lone `Item` argument empty for every reader, until
-  manifold-l10n names it.) <!-- proof: test crates/patina-db/tests/proofs_d_items.rs::an_items_name_is_the_engines_text_of_its_kind; test e2e/manifold/tests/proofs_r7_e_items.rs::an_items_name_goes_out_as_its_kind_for_each_reader; not-built the engine's plain text naming a lone Item argument in each reader's language (manifold-l10n Localizer::format) -->
+  change to any script [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-db/tests/proofs_d_items.rs::an_items_name_is_the_engines_text_of_its_kind; test e2e/manifold/tests/proofs_r7_e_items.rs::an_items_name_goes_out_as_its_kind_for_each_reader; test e2e/manifold/tests/proofs_r7_e_items.rs::an_items_name_reads_in_each_readers_language -->
 
 ## Gameplay patterns
 
