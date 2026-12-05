@@ -496,6 +496,15 @@ engine to say whether an entity has it, and says so.
   `mod.toml`, and the move is not undone if the run fails after it.
   `player.walk_speed`, `sprint_speed` and `sneak_speed` are the speeds their body moves
   at now, `none` when they have no body.
+- A player's body has movement settings, the lever beside motions [P4]:
+  `entity.movement.gravity` is the gravity it falls under as a multiple of its world's
+  (`1` the world's own, `0` floats), `none` for a body no player controls. Server code
+  sets it from 0 to 4 (`entity.movement.gravity = 0.25`; in predicted code, in
+  `server { }`): it takes effect when the run succeeds, from the player's next press on
+  both machines (the player's machine predicts with it, so nothing jumps), and a motion
+  running then steps with it (`input.gravity`). It lasts until set again or the player
+  leaves, and isn't saved. A value outside 0 to 4, or a body no player controls, fails
+  the run; the mod lists `entity.movement` in its `mod.toml`.
 - In client code, `me.would_use` is a `Use?`, the struct `Use { prompt: string, action:
   Action, needs_hold: bool, hold: float? }` of what the crosshair would use now;
   `me.device` is a `Device` (`.keyboard_and_mouse`, `.gamepad`, `.touch`) and

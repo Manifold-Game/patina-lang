@@ -1637,3 +1637,22 @@ host fn Handles.arrow(from: Vec3, along: Vec3, length: distance) -> ArrowHandle 
 // Tie the arrow to a distance setting of the gizmo's component: dragging its tip
 // sets it, snapping to `snap`. Undoable and saved, as typing it in the inspector is.
 host fn ArrowHandle.drag(sets: distance, snap: distance = 0m) = "guest:handle.drag"
+
+// ---- Movement settings [P4's second lever; r7/engine-levers] ----
+// (Last, so every binding above keeps its place.)
+// A player's body's movement settings (`entity.movement`): the lever beside motions,
+// for what a whole body does for a while, as a motion is for one move [P4].
+host type Movement: entity
+host let Entity.movement: Movement = "guest:movement"
+// The gravity the body falls under, as a multiple of its world's: 1 is the world's
+// own, 0.5 falls half as fast, 0 floats. None for a body no player controls (a
+// creature has no movement settings). Server code's.
+host let Movement.gravity: float? = "Entity.movement_gravity"
+// Set it, from 0 to 4 (`entity.movement.gravity = 0.5`). It takes effect when the run
+// succeeds, from the player's next press, on both machines: the player's machine
+// predicts its steps with it, so nothing jumps. A motion running at the time steps
+// with it too (`input.gravity`). It lasts until set again or the player leaves; it
+// isn't saved. Server code's: predicted code sets it in `server { }`. A value outside
+// 0 to 4, or a body no player controls, fails the run. The mod lists
+// `entity.movement` under `[permissions] uses` (setting it back to 1 needs nothing).
+host set Movement.gravity: float needs "entity.movement" = "Entity.set_movement_gravity"
