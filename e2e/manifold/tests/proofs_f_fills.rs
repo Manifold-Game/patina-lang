@@ -2,16 +2,16 @@
 //! unit r6/proofs-1), on the test mod `tests/mods/patina-proofs-f`
 //! (`scripts/fills.pta`; the mod uses `build.edit` but not `build.act-as-player`):
 //!
-//! - `a_fill_acts_as_the_player_who_caused_the_run_else_the_mod`: a block's fill in
-//!   the run of a player's use acts as the player, which the mod may not do, so it is
-//!   refused naming `build.act-as-player`; the same fill in the run of its placing by
-//!   nobody acts as the mod and fills the cells. (An entity's code acts as the mod,
-//!   as its `set_block` does: the mason's fill asked by a player's request fills.)
+//! - `a_fill_acts_as_the_mod_in_a_call_nobody_caused`: a block's fill in a call its
+//!   placing by nobody started acts as the mod and fills the cells; so does one in a
+//!   call a player's use started (a fill is waited, so always in a started call, and
+//!   a started call's runs are caused by nobody), though the mod may not act as a
+//!   player; and an entity's, in a call a player's request started.
 //! - `a_refusal_at_the_call_doesnt_pause`: a fill refused at the call fails its wait
 //!   without the call ever pausing; one the engine takes pauses until it is done.
 //! - `a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name`:
-//!   `protected` says the protection's own words, `not-permitted` its node after the
-//!   case's name, `unloaded` (which carries nothing) its name.
+//!   `protected` says the protection's own words, `other` its code after the case's
+//!   name, `unloaded` (which carries nothing) its name.
 
 mod proofs_f_rig;
 mod support;
@@ -98,9 +98,9 @@ fn waits_on_an_event(tasks: &[(u64, manifold_server_state::guest_tasks::TaskReco
 const TROWEL: &str = "patina-proofs-f:trowel";
 
 #[test]
-fn a_fill_acts_as_the_player_who_caused_the_run_else_the_mod() {
+fn a_fill_acts_as_the_mod_in_a_call_nobody_caused() {
     let mut r = rig();
-    // Placed by nobody: the mod's run fills.
+    // Placed by nobody: the mod's call fills.
     let at = cell(&mut r, 3);
     r.server.set_block(at, TROWEL).unwrap();
     r.ticks(10);
@@ -108,22 +108,15 @@ fn a_fill_acts_as_the_player_who_caused_the_run_else_the_mod() {
     for c in over(at) {
         assert_eq!(r.server.block_at(c).unwrap().as_deref(), Some(SLAB), "at {c:?}");
     }
-    assert!(said(&mut r).is_empty());
-    eprintln!("placed: {:#?}", r.log());
 
-    // Used by ada: her run's fill acts as her, which the mod may not do.
+    // Used by ada: the call her use started fills as the mod too (as her, it would be
+    // refused: the mod may not act as a player).
     use_block(&mut r, at);
     r.ticks(10);
-    let words = said(&mut r);
-    let (log, n) = (r.log(), r.notices());
-    assert!(
-        words
-            .last()
-            .is_some_and(|w| w.ends_with("refused: not-permitted: build.act-as-player")),
-        "the mod may not act as her: {words:#?} {log:#?} {n:#?}"
-    );
+    let log: Vec<String> = r.log().into_iter().map(|(_, w)| w).collect();
+    assert_eq!(log, ["filled: 2", "filled: 0"], "both filled, nothing refused");
 
-    // An entity's code acts as the mod, a request's included.
+    // An entity's code acts as the mod, a call a request started included.
     let m = r.spawn("mason", 1.0);
     r.ticks(4);
     let ada = r.ada();
@@ -220,16 +213,11 @@ fn a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name() {
         "protected: the protection's own words: {words:#?}"
     );
 
-    let at = cell(&mut r, -3);
-    r.server.set_block(at, TROWEL).unwrap();
-    r.ticks(10);
-    use_block(&mut r, at);
-    r.ticks(10);
+    as_the_mod(&mut r, m, 3);
+    assert_eq!(r.ints(m, "mason--public")[0], 2, "refused");
     let words = said(&mut r);
     assert!(
-        words
-            .last()
-            .is_some_and(|w| w.ends_with("refused: not-permitted: build.act-as-player")),
+        words.last().is_some_and(|w| w.ends_with("refused: other: too-large")),
         "a case with a code: the case, then the code: {words:#?}"
     );
 
