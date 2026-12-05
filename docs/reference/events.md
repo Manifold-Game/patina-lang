@@ -380,7 +380,15 @@ request.
   is the machine's that played it, so no server component's var keeps one (P0407) and
   server code stops none (P0860). A cue that never played (another mod's sound, past 32
   a frame) is `none`.
-- `me.open_screen(@s)` and `me.close_screen(@s)` open and close a screen on this machine.
+- `me.open_screen(@s)` and `me.close_screen(@s)` open and close a screen on this machine,
+  about what this machine already has: the player, their world, realm or experience, or
+  an entity `on:` one. A screen about an entity that shows a `sync(viewers)` var is
+  refused (P0891): only the players the server opened a screen for have that var, so
+  open it from server code. A screen about a team, or a block, is the server's to open.
+- `now()` is real time on this machine: its own clock, the one its screens count down
+  against, read at the call. A `Moment` the server set compares with it as long as the
+  two clocks agree; an engine that answers real time on the server only refuses it in
+  client code (P0854).
 - It hears this machine's own presses: `on press(@game:zoom)` and `on release(@game:zoom)`
   run once per input tick on the player's own body, Local actions and Simulation ones
   alike, and are given nothing (P0517) and never predicted (P0516). Like a `sync` event's

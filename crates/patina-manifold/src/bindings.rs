@@ -1317,6 +1317,12 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:realm.carrier"
                 | "guest:experience.carrier",
             ) => true,
+            // Real time, where the host answers `world-time.now-ms` on a player's
+            // machine too: that machine's clock [P6; the owner's decision,
+            // 2026-12-05].
+            Some("guest:now") => d
+                .member("World", "now")
+                .is_ok_and(|x| x.sides == "client" || x.sides == "both"),
             Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => true,
             Some(t) if t.starts_with("guest:") => false,
             Some(t) => match t.split_once('.') {
