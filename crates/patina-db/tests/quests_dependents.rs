@@ -818,3 +818,63 @@ fn the_e2e_script_dependents_mods_build() {
         offers(&backend, &linked)
     );
 }
+
+/// Q11 [the owner's decision, 2026-12-05]: a call of a `Script` a data entry names
+/// counts as server-only in predicted code: outside `server { }` it is refused at the
+/// call, as a host call only the server answers is, and inside it builds.
+#[test]
+fn a_script_call_is_the_servers_in_predicted_code() {
+    let Some(backend) = backend() else { return };
+    let lib = |body: &str| {
+        format!(
+            "pub data Rule in \"rules/\"
+
+pub struct Rule {{
+    id: string
+    check: Script
+}}
+
+component Badge {{
+    var met = 0
+    sync var presses = 0
+
+    predicted on press(@game:go) {{
+        presses += 1
+        {body}
+    }}
+}}
+"
+        )
+    };
+    let build = |src: String| {
+        let mut db = Db::new(Arc::clone(&backend));
+        let mut a = assets();
+        a.add("action", "game:go".to_string());
+        db.set_assets(a);
+        db.set_file("scripts/rules.pta", src);
+        db.build(MOD, &Default::default())
+    };
+    let outside = build(lib("for p in entity.players {
+            for r in data.all(Rule) {
+                if r.check(p) { presses += 1 }
+            }
+        }"));
+    let errs = errors(&outside);
+    assert!(
+        errs.iter()
+            .any(|(_, _, m)| m.contains("a `Script` another mod's data names")),
+        "{errs:#?}"
+    );
+    let inside = build(lib("server {
+            for p in entity.players {
+                for r in data.all(Rule) {
+                    if r.check(p) { met += 1 }
+                }
+            }
+        }"));
+    assert_eq!(
+        errors(&inside),
+        [],
+        "inside `server {{ }}` it is the server's"
+    );
+}

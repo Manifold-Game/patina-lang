@@ -547,6 +547,8 @@ const ANNE: Player = Player {
 enum Seen<'a> {
     Picked(&'a str, i64),
     Killed(&'a str),
+    /// base's `Happened.entered(zone, amount)`: a zone of this archetype entered.
+    Entered(&'a str, i64),
 }
 
 /// `happened(player, what)` heard by the questbook on the carrier. A pickup is in
@@ -570,6 +572,7 @@ fn happened(run: &mut Run<'_>, world: &Rc<RefCell<World>>, p: Player, what: Seen
     let b = match what {
         Seen::Picked(kind, amount) => b.uint(0).text(kind).int(amount),
         Seen::Killed(kind) => b.uint(1).text(kind),
+        Seen::Entered(zone, amount) => b.uint(6).text(zone).int(amount),
     };
     let bytes = b.done();
     const AT: u32 = 3 << 20;
@@ -3711,4 +3714,207 @@ fn base_reopen_leaves_a_book_new_to_the_version_alone() {
     assert_eq!(r.book(PARTY.0).done, [HARVEST], "the party's book, adopted");
     assert!(r.book(PARTY.0).open.is_empty());
     assert_eq!(r.book(ANNE.body).done, [HARVEST]);
+}
+
+// ---- decision proofs, round 6 (r6/proofs-2) -------------------------------------
+
+/// Opening [Q3]: after it opens, a quest counts only happenings after that. The golem
+/// Anne kills before Night Gardener opens isn't counted for it (a kill is nothing she
+/// holds, so no credit brings it in); the one after is.
+#[test]
+fn a_quest_counts_only_happenings_after_it_opened() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    arrive(&mut run, &world, &backend);
+    happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    let first = format!("{FIRST}/{}", ANNE.id());
+    let opened = |tally: &[(&str, i64, &str)]| {
+        let want = rows(Bytes::default(), &[(NEXT, 3)]);
+        let want = tallies(want, tally);
+        let want = rows(want, &[(FIRST, 1_000)]);
+        let want = rows(want, &[(first.as_str(), 1_000)]);
+        rows(want, &[]).done()
+    };
+    assert_eq!(
+        progress(&mut run, ANNE.body),
+        opened(&[]),
+        "the golem killed before it opened isn't counted"
+    );
+    happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    assert_eq!(
+        progress(&mut run, ANNE.body),
+        opened(&[("game:harvest/night_gardener/golem", 1, "Kill")]),
+        "the one after it opened is"
+    );
+}
+
+/// Rewards [Q5]: a `CoinReward` claimed by a player without a purse fails the claim
+/// in the engine's words (the experience's setup error), so nothing of it is kept.
+#[test]
+fn a_coins_reward_for_a_player_without_a_purse_fails_the_claim() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        now_ms: 1_000,
+        revision: 3,
+        chapters: vec![("game:harvest".into(), chapter_bytes())],
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
+        ..World::default()
+    }));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    give(&mut h, &decls, CARRIER.0, "questbook");
+    give(&mut h, &decls, ANNE.body, "quest_progress");
+    let raised = Rc::new(RefCell::new(Vec::new()));
+    realm(&mut h, &backend, Rc::clone(&raised));
+    let mut run = Run::new(&linked, h);
+    let next = "game:harvest/night_gardener";
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("game:night_petal", 8));
+    happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+    // The claim's run fails at the reward's line (`to.CoinPurse` of a player who has
+    // none), so the engine applies nothing it did and reports it at that line.
+    let bytes = Bytes::default().text(next).done();
+    const AT: u32 = 3 << 20;
+    run.m.mem.ensure(AT + bytes.len() as u32 + 8);
+    run.m.mem.write(AT, &bytes).unwrap();
+    let failed = run.call(
+        "patina.request.Questbook.claim",
+        &[
+            Val::I32(1),
+            Val::I64(CARRIER.0 as i64),
+            Val::I64(CARRIER.1 as i64),
+            Val::I64(ANNE.peer as i64),
+            Val::I64(ANNE.high as i64),
+            Val::I64(ANNE.low as i64),
+            Val::I32(AT as i32),
+            Val::I32(bytes.len() as i32),
+            Val::I32(0),
+        ],
+    );
+    let reward = read("examples/scripts/11-questbook/rewards.pta")
+        .lines()
+        .position(|l| l.contains("to.CoinPurse.earn"))
+        .unwrap() as u32
+        + 1;
+    assert!(
+        matches!(failed, Err(patina_interp::Trap::Unreachable { line }) if line == reward),
+        "the claim fails at the reward's line {reward}: {failed:?}"
+    );
+    assert!(world.borrow().put.is_empty(), "{:?}", world.borrow().put);
+}
+
+/// Progress [Q4]: changing `shared_by` mid-world loses nothing. Anne's party's
+/// progress stays on its team while the questbook keeps each player's own, and
+/// Anne's own, kept untouched meanwhile, is hers again.
+#[test]
+fn changing_shared_by_mid_world_loses_nothing() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        now_ms: 1_000,
+        revision: 3,
+        chapters: vec![("game:harvest".into(), chapter_bytes())],
+        players: vec![ANNE],
+        handles: [
+            (ANNE.body_id, ANNE.body),
+            (CARRIER.1, CARRIER.0),
+            (PARTY.1, PARTY.0),
+        ]
+        .into(),
+        teams: [(PARTY.1, vec![(ANNE.high, ANNE.low), (BOB.high, BOB.low)])].into(),
+        team_of: [((ANNE.high, ANNE.low, "game:party".to_string()), PARTY.1)].into(),
+        ..World::default()
+    }));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    give(&mut h, &decls, CARRIER.0, "questbook");
+    give(&mut h, &decls, ANNE.body, "quest_progress");
+    give(&mut h, &decls, PARTY.0, "party");
+    let mut run = Run::new(&linked, h);
+    let settings = part("questbook--settings");
+    let party = run.host().parts[&(CARRIER.0, settings)].clone();
+
+    // Shared by the party: the seeds are the party's.
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 10));
+    let party_then = progress(&mut run, PARTY.0);
+    let anne_then = progress(&mut run, ANNE.body);
+    assert_ne!(party_then, anne_then);
+
+    // Everyone on their own: Anne's own book counts, the party's is kept as it was.
+    run.host()
+        .parts
+        .insert((CARRIER.0, settings), Bytes::default().byte(0).done());
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 3));
+    assert_eq!(progress(&mut run, PARTY.0), party_then, "the party's kept");
+    let anne_alone = progress(&mut run, ANNE.body);
+    assert_ne!(anne_alone, anne_then, "Anne's own counted");
+
+    // Shared again: the party's carries on from where it was, Anne's own kept.
+    run.host().parts.insert((CARRIER.0, settings), party);
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 6));
+    assert_eq!(progress(&mut run, ANNE.body), anne_alone, "Anne's own kept");
+    let first = "game:harvest/first_seeds";
+    let next = "game:harvest/night_gardener";
+    let anne = format!("{first}/{}", ANNE.id());
+    let bob = format!("{first}/{}", BOB.id());
+    // 10 then 6: the party's sixteen complete its first quest.
+    let want = rows(Bytes::default(), &[(next, 3)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(first, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000), (bob.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, PARTY.0), want);
+}
+
+/// The stream's zones [Patina 1.0 item 657]: base-quests' `Visit(zone:, count:)` names a
+/// zone by its archetype, and counts the entries of a zone of that archetype only.
+#[test]
+fn base_a_visit_counts_entering_a_zone_of_its_archetype() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    // One quest of one `Visit` task: twice into a well.
+    let chapter = Bytes::default()
+        .text("The First Harvest")
+        .text("game:wheat")
+        .int(0)
+        .int(0)
+        .uint(1)
+        .text("wells")
+        .uint(0)
+        .text("wells")
+        .int(0)
+        .int(0)
+        .uint(0)
+        .uint(0)
+        .uint(0)
+        .byte(0)
+        .uint(1)
+        .text("visits")
+        .text("Visit")
+        .text("game:well")
+        .int(2)
+        .uint(0)
+        .byte(0)
+        .byte(0)
+        .byte(0)
+        .done();
+    let mut r = base_rig(&backend, &linked, chapter, vec![ANNE], &[]);
+    let world = Rc::clone(&r.world);
+    let wells = "game:harvest/wells";
+    happened(&mut r.run, &world, ANNE, Seen::Entered("game:well", 1));
+    assert_eq!(r.book(ANNE.body).open, [wells]);
+    assert_eq!(r.book(ANNE.body).counts, [format!("{wells}/visits=1")]);
+    // A zone of another archetype counts nothing.
+    happened(&mut r.run, &world, ANNE, Seen::Entered("game:mill", 1));
+    assert_eq!(r.book(ANNE.body).counts, [format!("{wells}/visits=1")]);
+    happened(&mut r.run, &world, ANNE, Seen::Entered("game:well", 1));
+    assert_eq!(r.book(ANNE.body).done, [wells]);
 }

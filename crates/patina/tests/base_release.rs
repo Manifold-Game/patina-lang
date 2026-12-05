@@ -176,3 +176,56 @@ fn release_the_base_packs_that_hold_code() {
     eprintln!("released: {released:?}");
     assert!(!released.is_empty(), "no base pack holds code");
 }
+
+/// Base `c9614c4`: each base pack that holds code carries its shape ledger,
+/// `.patina/shapes.txt`, a row per part and released version (D09), and base-vitals,
+/// whose `Health.hurt` deals damage to things others placed, lists the engine's
+/// `gameplay.damage` node in its `uses`. Read from the linked base checkout; without
+/// one the test has nothing to read and passes.
+#[test]
+fn each_base_code_pack_carries_its_ledger_and_vitals_its_damage_node() {
+    let base = std::env::var_os("PATINA_MANIFOLD_BASE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("base"));
+    let Ok(entries) = std::fs::read_dir(&base) else {
+        return;
+    };
+    let mut with_code = Vec::new();
+    for e in entries.flatten() {
+        let id = e.file_name().to_string_lossy().into_owned();
+        let dir = e.path();
+        if !id.starts_with("base-") || !dir.join("scripts").is_dir() {
+            continue;
+        }
+        let ledger = std::fs::read_to_string(dir.join(".patina/shapes.txt"))
+            .unwrap_or_else(|e| panic!("{id}: no .patina/shapes.txt: {e}"));
+        let rows: Vec<&str> = ledger
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .collect();
+        assert!(!rows.is_empty(), "{id}: an empty ledger");
+        for row in rows {
+            let mut words = row.split(' ');
+            let (part, version) = (words.next(), words.next());
+            assert!(
+                part.is_some_and(|p| !p.is_empty())
+                    && version.is_some_and(|v| v.parse::<u32>().is_ok()),
+                "{id}: a row is a part and its released version: {row:?}"
+            );
+        }
+        with_code.push(id);
+    }
+    if with_code.is_empty() {
+        return;
+    }
+    assert!(
+        with_code.iter().any(|p| p == "base-vitals"),
+        "{with_code:?}"
+    );
+    let toml = std::fs::read_to_string(base.join("base-vitals/mod.toml")).unwrap();
+    let uses = toml
+        .lines()
+        .find(|l| l.trim_start().starts_with("uses"))
+        .expect("base-vitals lists what it uses");
+    assert!(uses.contains("\"gameplay.damage\""), "{uses}");
+}
