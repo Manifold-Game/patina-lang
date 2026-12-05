@@ -154,10 +154,25 @@ impl Rig {
                 let component = regs
                     .component_id(WAND_PART)
                     .expect("the wand's synced part");
-                let id = manifold_engine::entity_identity::durable_id(
-                    world,
-                    manifold_ecs::Entity::from_bits(body).expect("an entity"),
-                );
+                let entity = manifold_ecs::Entity::from_bits(body).expect("an entity");
+                // A wand is unique: the write names the uid it expects.
+                let uid = world
+                    .hecs_ref()
+                    .get::<&manifold_item::container::HostContainer>(entity.0)
+                    .expect("a bag")
+                    .0
+                    .sections
+                    .iter()
+                    .find_map(|section| match &section.data {
+                        manifold_item::container::SectionDataWire::Slots(slots) => slots
+                            .iter()
+                            .find(|(i, st)| *i == 1 && st.kind == WAND)
+                            .map(|(_, st)| st.uid),
+                        _ => None,
+                    })
+                    .expect("the second wand")
+                    .and_then(manifold_item::ItemUid::new);
+                let id = manifold_engine::entity_identity::durable_id(world, entity);
                 submit_item_txn(
                     world,
                     ItemTxn {
@@ -165,7 +180,7 @@ impl Rig {
                         ops: vec![ItemOp::SetState {
                             at: SlotRef::index(ContainerRef::root(HostRef::Entity(id)), 0, 1),
                             expect_kind: kind,
-                            expect_uid: None,
+                            expect_uid: uid,
                             component,
                             value: [zigzag(1), zigzag(0)].concat(),
                         }],
