@@ -1,0 +1,136 @@
+//! Every bug the fuzz tests found, minimised, as a plain test (`docs/fuzzing.md`).
+
+use patina_fuzz::exec;
+use patina_fuzz::programs::Outcome;
+
+/// `src`'s component `L`'s `go`, run in the interpreter (optimised and not) and as
+/// wasm: each answer of `want` the same on every path.
+fn runs_to(src: &str, want: &[(&str, u64)]) {
+    let names: Vec<String> = want.iter().map(|(n, _)| n.to_string()).collect();
+    let expected = Outcome::Done(want.iter().map(|(n, v)| (n.to_string(), *v)).collect());
+    let checked = patina_interp::front::check(src);
+    let Some(opt) = checked.compiled else {
+        panic!(
+            "does not check:\n{}",
+            patina_interp::front::render(src, &checked.diagnostics)
+        );
+    };
+    let plain = patina_ir::opt::without(|| patina_interp::front::compile(src));
+    assert_eq!(
+        exec::interp(&opt, &names).unwrap(),
+        expected,
+        "the interpreter"
+    );
+    assert_eq!(
+        exec::interp(&plain, &names).unwrap(),
+        expected,
+        "unoptimised"
+    );
+    assert_eq!(exec::wasm(&opt, &names).unwrap(), expected, "wasm");
+    assert_eq!(
+        exec::wasm(&plain, &names).unwrap(),
+        expected,
+        "wasm, unoptimised"
+    );
+}
+
+/// A whole-number literal beside an exact division (`1 + a / b`) was refused with
+/// P0304 ("on ints use `div`"): the literal asked the right side for an int.
+#[test]
+fn a_literal_beside_an_exact_division() {
+    runs_to(
+        "component L {
+    var of0 = 0.0
+    var of1 = 0.0
+
+    pub fn go() {
+        let a = 7
+        let b = 2
+        of0 = 23 + (a / b)
+        of1 = 1 - a / b
+    }
+}
+",
+        &[("of0", 26.5f64.to_bits()), ("of1", (-2.5f64).to_bits())],
+    );
+}
+
+/// `f(text)` on a thread with `stack` bytes of stack.
+fn on_stack(stack: usize, text: String, f: fn(&str) -> Result<(), String>) {
+    std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(move || f(&text).unwrap())
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// The recogniser (`patina_syntax::parse`) went one call deeper for each `else if`:
+/// a chain of 16 374 overflowed the compiler's stack.
+#[test]
+fn a_long_else_if_chain() {
+    let chain = format!("if a {{ }}{}", " else if a { }".repeat(20_000));
+    on_stack(
+        patina_syntax::COMPILER_STACK,
+        chain,
+        patina_fuzz::stages::parse,
+    );
+}
+
+/// Code far deeper than the nesting limit, in every shape the fuzz tests nest: the
+/// recogniser (`patina_syntax::parse`, as a fragment) had no limit and overflowed the
+/// compiler's stack on 20 000 `(`; now it refuses it as the tree parser does. (The
+/// recogniser's deepest, 784 levels of `x => `, needs more than a stage's 4 MiB in a
+/// debug build: it is the corpus tool's, not a stage of the compiler.)
+#[test]
+fn code_far_past_the_nesting_limit() {
+    for (open, fill, close) in [
+        ("(", "1", ")"),
+        ("[", "1", "]"),
+        ("-", "1", ""),
+        ("if true { ", "x", " }"),
+        ("{ ", "", " }"),
+        ("x => ", "x", ""),
+        ("f(", "", ")"),
+        ("match x { _ => ", "1", " }"),
+    ] {
+        let k = 20_000;
+        let text = format!("{}{fill}{}", open.repeat(k), close.repeat(k));
+        on_stack(
+            patina_syntax::COMPILER_STACK,
+            text,
+            patina_fuzz::stages::parse,
+        );
+    }
+    let parens = format!("{}1{}", "(".repeat(20_000), ")".repeat(20_000));
+    on_stack(
+        patina_syntax::COMPILER_STACK,
+        parens,
+        |text| match patina_syntax::parse(text, patina_syntax::Mode::Fragment) {
+            Err(e) if e.message.contains("levels deep") => Ok(()),
+            Err(e) => Err(format!("the recogniser: {}", e.message)),
+            Ok(_) => Err("the recogniser takes 20 000 `(`".into()),
+        },
+    );
+}
+
+/// A program that runs long (a generated one, nested loops and all): `wasmi`'s default
+/// tail-call dispatch, in a debug build, took stack for every instruction run and
+/// overflowed it. The harness's bug, fixed with `portable-dispatch`; the compiler's
+/// wasm was right.
+#[test]
+fn a_long_run_as_wasm() {
+    runs_to(
+        include_str!("regressions/a-long-run-as-wasm.pta"),
+        &[
+            ("oi0", 0),
+            ("oi1", (-i64::MAX) as u64),
+            ("oi2", 0),
+            ("of0", 0),
+            ("of1", 0),
+            ("ob0", 0),
+            ("ot0", (-0.0f64).to_bits()),
+            ("od0", 0),
+        ],
+    );
+}

@@ -15495,8 +15495,20 @@ impl Cx<'_> {
             let b = Box::new(self.expr(rhs, None));
             (Box::new(self.expr(lhs, Some(b.ty))), b)
         } else {
+            // A whole-number literal on the left takes a float on the right (B8,
+            // call G: `1 + 7 / 2` is 4.5), so it asks nothing of the right side: an
+            // int wanted there would make the right's `/` an error (P0304).
+            let literal_left = a_literal_int(lhs)
+                && matches!(
+                    op,
+                    BinOp::Add | BinOp::Sub | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+                );
             let a = Box::new(self.expr(lhs, left_wants(op)));
-            let want = self.right_wants(op, a.ty);
+            let want = if literal_left && a.ty == Ty::Int {
+                None
+            } else {
+                self.right_wants(op, a.ty)
+            };
             (a, Box::new(self.expr(rhs, want)))
         };
         match op {
@@ -17395,6 +17407,11 @@ fn to_float(e: Box<Expr>) -> Box<Expr> {
 }
 
 /// The type the left side of `op` is checked against.
+/// Whether `e` is a whole-number literal as written (`7`, `3_600`).
+fn a_literal_int(e: ast::Expr<'_>) -> bool {
+    matches!(e.kind(), AK::Literal(t) if t.kind == SyntaxKind::Int)
+}
+
 fn left_wants(op: BinOp) -> Option<Ty> {
     matches!(op, BinOp::And | BinOp::Or).then_some(Ty::Bool)
 }

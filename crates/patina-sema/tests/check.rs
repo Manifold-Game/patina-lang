@@ -134,6 +134,19 @@ fn exact_division_is_not_whole_number_division() {
     assert_eq!(all[0].fixes[0].edits[0].insert, "div");
 }
 
+/// A whole-number literal beside a float takes it (B8, call G), and the float may be
+/// an exact division: `1 + clicks / 2` is a float, not a `/` that should be `div`
+/// (found by the fuzzer, `crates/patina-fuzz`).
+#[test]
+fn a_literal_int_beside_an_exact_division_is_a_float() {
+    let (d, _) = check(&COUNTER.replace(
+        "clicks += 1",
+        "if 1 + clicks / 2 > 3.0 { clicks += 1 }
+        if 2 - clicks / 4 < 0.5 { clicks += 1 }",
+    ));
+    assert!(d.is_empty(), "{d:?}");
+}
+
 #[test]
 fn conditions_are_bools() {
     let (d, _) = check(&COUNTER.replace("if lap {", "if clicks {"));

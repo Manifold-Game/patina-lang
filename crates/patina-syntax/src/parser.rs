@@ -5,6 +5,7 @@
 //! yet: that comes with the checker.
 
 use crate::lexer::{Kind, Token};
+use crate::tree::{MAX_NESTING, MAX_TREE_DEPTH};
 
 #[derive(Clone, Debug)]
 pub struct ParseError {
@@ -30,6 +31,9 @@ pub struct Parser<'t> {
     pub features: Vec<&'static str>,
     /// The error that got furthest, for fragment backtracking.
     furthest: Option<ParseError>,
+    /// How many of [`Parser::deeper`]'s levels are open: at most [`MAX_TREE_DEPTH`],
+    /// so code nested past the limit is an error, not a stack overflow.
+    depth: usize,
 }
 
 type R<T = ()> = Result<T, ParseError>;
@@ -111,7 +115,37 @@ impl<'t> Parser<'t> {
             mode,
             features: Vec::new(),
             furthest: None,
+            depth: 0,
         }
+    }
+
+    /// `f` one level deeper. Every cycle of this recursive descent passes through a
+    /// level (an expression's `unary`, a `block`, a `ty`, a `pattern`), and each level
+    /// is at least one level of the tree the tree parser builds, so the code it
+    /// refuses as too deep is all this one refuses.
+    fn deeper(&mut self, f: fn(&mut Self) -> R) -> R {
+        if self.depth >= MAX_TREE_DEPTH {
+            let t = self.peek().clone();
+            let e = ParseError {
+                line: t.line,
+                col: t.col,
+                message: format!(
+                    "this is nested more than {MAX_NESTING} levels deep: split it up, for example with a `let`"
+                ),
+            };
+            if self
+                .furthest
+                .as_ref()
+                .is_none_or(|f| (e.line, e.col) > (f.line, f.col))
+            {
+                self.furthest = Some(e.clone());
+            }
+            return Err(e);
+        }
+        self.depth += 1;
+        let r = f(self);
+        self.depth -= 1;
+        r
     }
 
     // ---- token helpers ----------------------------------------------------------------
@@ -721,6 +755,10 @@ impl<'t> Parser<'t> {
     // ---- types ---------------------------------------------------------------------------
 
     fn ty(&mut self) -> R {
+        self.deeper(Self::ty_here)
+    }
+
+    fn ty_here(&mut self) -> R {
         if self.ellipsis() {
             return Ok(());
         }
@@ -786,6 +824,10 @@ impl<'t> Parser<'t> {
     // ---- statements ----------------------------------------------------------------------
 
     fn block(&mut self) -> R {
+        self.deeper(Self::block_here)
+    }
+
+    fn block_here(&mut self) -> R {
         self.expect("{")?;
         loop {
             self.skip_newlines();
@@ -954,6 +996,10 @@ impl<'t> Parser<'t> {
     }
 
     fn unary(&mut self) -> R {
+        self.deeper(Self::unary_here)
+    }
+
+    fn unary_here(&mut self) -> R {
         if self.at("!") || self.at("-") || self.at("~") {
             self.bump();
             self.feature("expr.unary");
@@ -1140,29 +1186,36 @@ impl<'t> Parser<'t> {
         }
     }
 
+    /// An `if` and its `else if`s, in a loop: a chain of any length takes no more
+    /// stack than one `if` (a recursion for each `else if` overflowed the compiler's
+    /// stack on a chain of thousands).
     fn if_expr(&mut self) -> R {
-        self.expect("if")?;
-        self.feature("stmt.if");
-        if self.eat("let") {
-            self.feature("stmt.if_let");
-            self.pattern()?;
-            self.expect("=")?;
-            self.expr()?;
-        } else if self.at("mod") && self.peek_at(1).kind == Kind::Word && self.peek_at(2).is("{") {
-            self.bump();
-            self.bump();
-            self.feature("stmt.if_mod");
-        } else {
-            self.expr()?;
-        }
-        self.block()?;
-        if self.eat("else") {
-            if self.at("if") {
-                return self.if_expr();
+        loop {
+            self.expect("if")?;
+            self.feature("stmt.if");
+            if self.eat("let") {
+                self.feature("stmt.if_let");
+                self.pattern()?;
+                self.expect("=")?;
+                self.expr()?;
+            } else if self.at("mod")
+                && self.peek_at(1).kind == Kind::Word
+                && self.peek_at(2).is("{")
+            {
+                self.bump();
+                self.bump();
+                self.feature("stmt.if_mod");
+            } else {
+                self.expr()?;
             }
             self.block()?;
+            if !self.eat("else") {
+                return Ok(());
+            }
+            if !self.at("if") {
+                return self.block();
+            }
         }
-        Ok(())
     }
 
     fn match_expr(&mut self) -> R {
@@ -1207,6 +1260,10 @@ impl<'t> Parser<'t> {
     }
 
     fn pattern(&mut self) -> R {
+        self.deeper(Self::pattern_here)
+    }
+
+    fn pattern_here(&mut self) -> R {
         if self.ellipsis() {
             return Ok(());
         }
