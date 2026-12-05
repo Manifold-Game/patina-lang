@@ -12,9 +12,11 @@
 //!   `released` at the input tick that lets go, as a press would see it: the body that
 //!   tick's step began from, on both machines alike.
 //!
-//! An end a step decides at a wall or a ledge is not reachable from Patina: it needs a
-//! motion that asks the engine to stop it there (its stop mask), which Patina's
-//! `motion.start` never sets.
+//! - `an_end_a_step_decides_sees_the_body_after_that_step`: a motion whose own `step`
+//!   returns `.end(.hit_wall)` (on `stamp`) or `.end(.ledge)` (on `spot`) at its ninth
+//!   step, having lifted the body up and east, so the body is in the air and keeps
+//!   moving after: the handler saw the body after the step that ended it, not the one
+//!   that step began from, on both machines alike.
 
 mod proofs_r7_a_rig;
 mod support;
@@ -72,7 +74,11 @@ fn east_by(r: &Rig, t: u64) -> f32 {
 }
 
 fn ready() -> (Rig, f32) {
-    let mut r = rig(&[], &["hook"], true);
+    ready_with(&[], &["hook"])
+}
+
+fn ready_with(scripts: &[(&str, &str)], components: &[&str]) -> (Rig, f32) {
+    let mut r = rig(scripts, components, true);
     // Looking down to the east.
     r.presser.look(-std::f32::consts::FRAC_PI_2, PITCH);
     r.step(10);
@@ -170,4 +176,106 @@ fn an_end_by_input_sees_the_body_of_its_input_frame() {
     support::quiet(&mut r.presser);
     assert!(r.notices().is_empty(), "{:#?}", r.notices());
     r.server.shutdown().unwrap();
+}
+
+/// A motion that lifts the body up and east and ends itself, at its ninth step, the
+/// way its own `step` says: at a wall (`stamp`) or a ledge (`spot`).
+const STOPS: &str = "// Test-only (proofs_r7_a_ends.rs): ends a step decides.
+struct Stopper: Motion {
+    speed: speed
+    steps: int
+    ledge: bool
+
+    fn step(body: Body, input: StepInput) -> Step {
+        if input.step >= steps {
+            if ledge {
+                return .end(.ledge)
+            }
+            return .end(.hit_wall)
+        }
+        let east: Vec3 = .east
+        let up: Vec3 = .up
+        return .keep(east * speed + up * speed)
+    }
+}
+
+component Stops {
+    sync var starts = 0
+
+    predicted on press(@patina-r7-proofs-4-a:stamp) {
+        starts += 1
+        entity.motion.start(Stopper(speed: 4m/s, steps: 8, ledge: false))
+    }
+
+    predicted on press(@patina-r7-proofs-4-a:spot) {
+        starts += 1
+        entity.motion.start(Stopper(speed: 4m/s, steps: 8, ledge: true))
+    }
+}
+";
+
+/// Where the handler's aim (down to the east) meets the floor from the body that
+/// input tick `t`'s step left: the eye's height over the floor, ahead.
+fn met_from(r: &Rig, floor: f32, t: u64) -> f64 {
+    let p = r.presser.predicted_at(t).unwrap();
+    f64::from(p.x) + f64::from(p.y - floor + EYE) / f64::from(-PITCH).tan()
+}
+
+fn step_decided(action: &str, why: i64) {
+    let (mut r, step) = ready_with(&[("scripts/stops.pta", STOPS)], &["hook", "stops"]);
+    let before = r.presser.next_input_tick() - 1;
+    let floor = r.presser.predicted_at(before).unwrap().y;
+    let pressed = r.presser.press(&key(action)).unwrap();
+    r.step(40);
+    let last = r.presser.next_input_tick() - 1;
+    let (_, met, seen_why) = hook_of(&r.shown("hook"));
+    assert_eq!(seen_why, Some(why), "the step's own end");
+    let met = met.expect("the end's handler met the floor");
+    // The motion's first step: the first tick that moved the body east.
+    let first = (pressed..=last)
+        .find(|t| (east_by(&r, *t) - step).abs() < 1e-4)
+        .expect("the motion moved the body");
+    // Its steps 0..8 kept moving; step 8 (input tick first + 8) ended it.
+    let ended = first + 8;
+    for t in first..ended {
+        let p = r.presser.predicted_at(t).unwrap();
+        let q = r.presser.predicted_at(t - 1).unwrap();
+        assert!(
+            (p.x - q.x - step).abs() < 1e-4 && (p.y - q.y - step).abs() < 1e-4,
+            "tick {t} was a step of the motion"
+        );
+    }
+    let after = met_from(&r, floor, ended);
+    let began = met_from(&r, floor, ended - 1);
+    assert!(
+        (after - began).abs() > 0.01,
+        "the ending step moved the body: {after} and {began}"
+    );
+    assert!(
+        (met[0] - after).abs() < 0.01,
+        "the handler saw the body after the step that ended it: met {} ({after} after, {began} before; tick {ended})",
+        met[0]
+    );
+    r.until_answered();
+    r.step(2 * proofs_r7_a_rig::LATENCY + 4);
+    let (_, s_met, s_why) = hook_of(&r.held("hook"));
+    assert_eq!(s_why, Some(why));
+    let s_met = s_met.expect("the server's handler met the floor");
+    for i in 0..3 {
+        assert!(
+            (s_met[i] - met[i]).abs() < 1e-4,
+            "both machines' handlers saw one body: {met:?} and {s_met:?}"
+        );
+    }
+    assert!(r.presser.take_undone().is_empty(), "nothing undone");
+    support::quiet(&mut r.presser);
+    assert!(r.notices().is_empty(), "{:#?}", r.notices());
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn an_end_a_step_decides_sees_the_body_after_that_step() {
+    // `MotionEnd`: 2 hit_wall, 3 ledge.
+    step_decided("stamp", 2);
+    step_decided("spot", 3);
 }
