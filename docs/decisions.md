@@ -1320,7 +1320,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
 - A unique value can't vanish either. It must be given, stored, mailed, or destroyed with
   `destroy()`, so it is conserved unless code says otherwise. Leaving one unspent at the
   end of a run is a compile error; as a backstop, the engine fails and undoes a run that
-  ends still holding an amount or stack it never put anywhere. <!-- proof: test crates/patina-db/tests/auction_unique.rs::each_rule; test crates/patina-ir/tests/lang_core_4_maps.rs::a_unique_struct_is_held_as_coins_are; error P0706; untested the engine's backstop that fails a run ending still holding an amount or stack -->
+  ends still holding an amount or stack it never put anywhere. <!-- proof: test crates/patina-db/tests/auction_unique.rs::each_rule; test crates/patina-ir/tests/lang_core_4_maps.rs::a_unique_struct_is_held_as_coins_are; error P0706; no-code the backstop is the engine's, and no Patina build reaches it: a run that could end holding one doesn't build (P0706) -->
 - Reading parts of a unique value is always fine. Reading one out of a list or map gives a
   read-only look; `remove` takes it out so it can be handed over. <!-- proof: test crates/patina-db/tests/auction_unique.rs::each_rule; test crates/patina-db/tests/auction_unique.rs::a1_a2_a3_word_for_word; error P0720 -->
 - A value given away in only one branch counts as "might be gone" afterwards. The editor
@@ -1943,7 +1943,7 @@ owner, 2026-11-20, accepting the provisional call]:
   2026-11-08 with the world-queries engine spec, to avoid re-entrant calls into other
   mods; the diagnostic agreed with the script-host-access engine spec]. Superseded
   2026-11-16: a run's own edits and item ops are not queued, so no reviewer sees them and
-  no late refusal arrives. Every *queued* transaction is still reviewed (the bullet above). <!-- proof: test crates/patina-db/tests/blocks_backend.rs::break_block_breaks_as_the_run_and_its_refusals_reach_the_script; untested a custom reviewer mod reviewing queued transactions (the engine's) -->
+  no late refusal arrives. Every *queued* transaction is still reviewed (the bullet above). <!-- proof: test crates/patina-db/tests/blocks_backend.rs::break_block_breaks_as_the_run_and_its_refusals_reach_the_script; no-code a reviewer mod is the engine's: nothing in the compiler reviews, and a Patina mod can't be one -->
 - Making items rides on the engine's items system (named sources and sinks, balanced
   transactions, the ledger, drop policies) [B7]:
   - `ItemStack.mint(kind, count:, reason:)` is the rule source, keyed by the experience
@@ -2079,7 +2079,7 @@ the provisional call, with its alternative]:
 - **A fill acts as `set_block` does**: the player who caused the run, else the mod, in the
   run's world; the block is its type's default value. The alternative: always as the mod. (Not built yet: a fill is waited, so it is always in a started call, and a started call's runs are nobody's: a fill a player's use started acts as the mod.) <!-- proof: test e2e/manifold/tests/proofs_f_fills.rs::a_fill_acts_as_the_mod_in_a_call_nobody_caused; not-built a fill acting as the player who caused the run -->
 - **A shape the engine can't fill is refused at the call in words.** No such shape exists
-  yet. The alternative: refused by the checker. <!-- proof: untested a shape the engine can't fill refused at the call (no such shape exists) -->
+  yet. The alternative: refused by the checker. <!-- proof: no-code no shape the engine can't fill exists yet: every case of Area (box, sphere, column) is one it fills -->
 - Built (areas, 2026-12-01): a var keeps an `Area?` and a `BlockPos?`, saved and synced,
   and with them any enum whose cases carry plain values or places, as one that may be
   missing, as it keeps a `Vec3?`. `==` on two areas compares the cells they hold (a box
