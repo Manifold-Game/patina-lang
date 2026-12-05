@@ -76,6 +76,7 @@ fn prop(r: &mut Rig, pos: [i32; 3], name: &'static str) -> Option<String> {
 /// The player uses the block at `pos`, as the engine queues a use.
 fn use_block(r: &mut Rig, pos: [i32; 3]) {
     let (peer, body) = (r.peer, r.body);
+    let body = (body, r.durable(body));
     let heard = r
         .server
         .with_world(move |world| {

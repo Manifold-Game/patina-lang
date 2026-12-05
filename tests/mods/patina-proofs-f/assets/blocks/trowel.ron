@@ -9,4 +9,5 @@ Block(
         (name: "filled", kind: Bool, default: false),
         (name: "refused", kind: Bool, default: false),
     ],
+    traits: { "manifold:usable": true },
 )
