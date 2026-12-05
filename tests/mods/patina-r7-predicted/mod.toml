@@ -1,0 +1,18 @@
+# Test-only: `random` in predicted code (P7, unit r7/predicted; its e2e test is
+# e2e/manifold/tests/r7_predicted.rs). The component sits on the presser's body when
+# the test's player pack lists it.
+[package]
+id = "patina-r7-predicted"
+name = "patina-r7-predicted"
+display_name = "Patina R7 Predicted"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_r7_predicted.component.wasm"
+data_format = 1
+
+# Patina modules keep nothing in their own memory between calls (and a mod with
+# predicted handlers must not).
+[runtime]
+memory = "scratch"
