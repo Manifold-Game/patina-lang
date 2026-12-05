@@ -3989,8 +3989,17 @@ except where marked]:
   field of the same name (another component's var) stays. A creature or thing a game
   already saved keeps its value through the var's `was`, which the rename writes, so
   this rename has no warning of its own; a rename can start from such a field. A
-  setting (`--settings`) can't be renamed yet, so its fields don't arise [the owner's
+  setting's fields (`--settings`) follow its rename the same way (below) [the owner's
   decision, 2026-12-05]. <!-- proof: test crates/patina/tests/lsp_rename.rs::a_var_renamed_follows_into_the_archetype_values_that_set_it; test crates/patina-manifold/tests/src/assets_test.rs::an_archetypes_component_fields_are_its_values_names_and_a_patchs_path -->
+- **A setting has a `was`, and the rename follows it**: `let reach = 4m was range`
+  names a setting's old names, newest first, as a var's `was` does; they go in the
+  settings part's saved shape, so a placed thing's saved value of `range` loads into
+  `reach`. An old name is free (no member has it now, P0961) and given once across the
+  component's vars and settings (P0962). The language server's rename renames a setting
+  as it does a var: its uses, `was <old>` at the head of its list, and the archetypes'
+  fields of the settings part (`"game:lamp--settings": (reach: 6m)`, a patch's path
+  step after that part); a rename can start from such a field [A1; decided by the
+  owner, 2026-12-05]. <!-- proof: test crates/patina/tests/lsp_rename.rs::a_setting_renamed_gets_was_and_follows_into_the_archetype_values_that_set_it; test crates/patina-db/tests/fields.rs::a_settings_was_names_reach_the_settings_parts_declaration; test e2e/manifold/tests/fields.rs::a_setting_renamed_with_was_keeps_a_placed_things_value; error P0961; error P0962 -->
 - **A function a data file's `Script("…")` names follows a rename**, as a brain file's
   names do: a quest's `Check(Script("world.Homes.has_bed"))`, or any data kind's
   `Script` field, takes the function's new name, and a renamed component's name where

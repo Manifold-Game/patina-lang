@@ -1183,16 +1183,16 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   player's body (a screen about them, the realm or the experience: those two are
   heard there too, PROVISIONAL). A handler runs whichever mod opened the screen. A
   block's screen is heard by the block (below).
-- **Rename** (the language server's): a component, a component's var or a component's
+- **Rename** (the language server's): a component, a component's var, setting or
   function, from a script, from a screen's binding or from a brain file's
   `Script("…")`. It follows into the mod's own scripts, its screens' bound paths (and a
   block's `subject: Block(with: …)`) and its brain files' and state trees' `Script("…")`
   names (a bare name the new name would make two components' is written with its
-  component), and adds `was <old>` to a renamed var. It doesn't follow into other mods,
+  component), and adds `was <old>` to a renamed var or setting. It doesn't follow into other mods,
   a data file's `Script("world.…")` or component key, or a name written with escapes in
   its string; a renamed component's saved values start again (the engine keeps them by
-  its name). Settings, events, locals and other types can't be renamed yet: the editor
-  is told so.
+  its name). Events, locals and other types can't be renamed yet: the editor is told
+  so.
 
 ## Client code (rung 14)
 

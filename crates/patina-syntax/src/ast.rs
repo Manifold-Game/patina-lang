@@ -1087,6 +1087,11 @@ impl<'a> SettingMember<'a> {
     pub fn init(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
     }
+    /// Its old names, newest first: `let reach = 4m was range` [A1; the owner's
+    /// decision, 2026-12-05].
+    pub fn was(self) -> Vec<&'a SyntaxToken> {
+        was_names(self.0)
+    }
 }
 
 impl<'a> Handler<'a> {

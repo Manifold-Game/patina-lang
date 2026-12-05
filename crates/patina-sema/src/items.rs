@@ -428,6 +428,9 @@ pub struct SettingSig {
     /// `Reference`, which protects what it points at from code's despawns and is
     /// cleared when the thing is destroyed. Read unset, it fails the run naming it.
     pub placed: bool,
+    /// Its old names, newest first: `let reach = 4m was range`, so a placed thing's
+    /// saved value of it carries over [A1; the owner's decision, 2026-12-05].
+    pub was: Vec<String>,
 }
 
 /// A setting's range [E6]: inclusive ends and the notches values snap to, counted
@@ -2834,6 +2837,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         range: None,
                         public: s.is_pub(),
                         placed: false,
+                        was: s.was().iter().map(|t| t.text.clone()).collect(),
                     })),
                 },
                 Member::Needs(n) => {
@@ -3178,13 +3182,15 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 _ => {}
             }
         }
-        // Old names [O5]: a var's old name is free, and given once.
+        // Old names [O5]: a var's or a setting's old name is free, and given once
+        // [A1; the owner's decision, 2026-12-05].
         let mut olds: Vec<(String, TextRange)> = Vec::new();
-        for member in members.iter().filter_map(|m| match m {
-            Member::Var(v) => Some(v),
+        for was in members.iter().filter_map(|m| match m {
+            Member::Var(v) => Some(v.was()),
+            Member::Setting(s) => Some(s.was()),
             _ => None,
         }) {
-            for t in member.was() {
+            for t in was {
                 if let Some(r) = sig.member_range(&t.text) {
                     out.diagnostics.push(
                         Diagnostic::error(
@@ -3193,14 +3199,14 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             format!("`{}` is still a member of `{}`, so it can't be an old name", t.text, sig.name),
                         )
                         .label(r, "declared here")
-                        .help("`was` names what a var was called before; a var of that name now would take its saved value"),
+                        .help("`was` names what a var or a setting was called before; a member of that name now would take its saved value"),
                     );
                 } else if let Some((_, first)) = olds.iter().find(|(n, _)| *n == t.text) {
                     out.diagnostics.push(
                         Diagnostic::error(
                             "P0962",
                             t.range,
-                            format!("`{}` is already an old name of another var", t.text),
+                            format!("`{}` is already an old name of another member", t.text),
                         )
                         .label(*first, "here"),
                     );
@@ -6443,6 +6449,7 @@ fn setting_sig_in(
             // places a team.
             placed: !matches!(ty, Ty::Host(h)
                 if cx.prelude.types.get(h.id as usize).is_some_and(|t| t.name == "Team")),
+            was: s.was().iter().map(|t| t.text.clone()).collect(),
         });
     }
     let Some(e) = s.init() else {
@@ -6518,6 +6525,7 @@ fn setting_sig_in(
         range,
         public: s.is_pub(),
         placed: false,
+        was: s.was().iter().map(|t| t.text.clone()).collect(),
     })
 }
 

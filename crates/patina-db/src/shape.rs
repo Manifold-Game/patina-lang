@@ -147,6 +147,7 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         range,
         public,
         placed,
+        was,
     } = x;
     s.what(&(
         name,
@@ -157,6 +158,7 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         tooltip,
         public,
         placed,
+        was,
     ));
     s.what(&range.as_ref().map(|r| (&r.low, &r.high, &r.step, &r.text)));
     s.what(&(

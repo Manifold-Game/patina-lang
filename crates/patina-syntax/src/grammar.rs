@@ -1531,6 +1531,17 @@ impl Parser {
         if self.eat("=") {
             self.expr();
         }
+        // `was range`: its old names, newest first, as a var's [A1; the owner's
+        // decision, 2026-12-05].
+        if self.at("was") {
+            self.start(K::WasClause);
+            self.bump();
+            self.name();
+            while self.eat(",") {
+                self.name();
+            }
+            self.finish();
+        }
         self.end_of_statement();
         self.finish();
     }

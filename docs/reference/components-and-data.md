@@ -877,6 +877,9 @@ can't be removed: empty it in one release, remove it in the next.
   `Script("…")`s, and its archetypes' fields that set the var
   (`"game:belt--public": (load: 2.0)`). Renaming a component renames its keys in the
   archetypes too, and warns that things a game already saved keep the old key.
+- `let reach = 4m was range` renames a setting the same way: a placed thing's saved
+  value of `range` loads into `reach`. The editor's Rename writes it, and the new name
+  in the archetypes' fields of the settings part (`"game:lamp--settings": (reach: 6m)`).
 - `rain was drizzle` in an enum renames a case and keeps its saved values, wherever the
   mod's vars hold the enum (in a list, a map, an optional or a struct's field). Several old names go in brackets, newest first: `storm was [gale, squall]`.
 - `struct Plate: Shape was Square` renames a struct. A struct's name is saved only as

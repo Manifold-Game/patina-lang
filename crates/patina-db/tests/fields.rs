@@ -173,6 +173,96 @@ fn was_names_and_the_upgrade_reach_the_declarations() {
     assert!(b.diagnostics.is_empty(), "{:?}", b.diagnostics);
 }
 
+/// A setting's old names reach its settings part's persist declaration, as a var's
+/// reach its part's, so a placed thing's saved value of it carries over [A1; the
+/// owner's decision, 2026-12-05]; an old name a member still has, or one given twice
+/// across a var and a setting, is refused.
+#[test]
+fn a_settings_was_names_reach_the_settings_parts_declaration() {
+    let Some(backend) = backend() else { return };
+    let mut w = Watch::new(&backend);
+    let renamed = koth().replace("points_to_win", "goal").replace(
+        "    let goal = 100",
+        "    let goal = 100 was points_to_win, win_at",
+    );
+    let b = w.save(&renamed);
+    assert!(b.diagnostics.is_empty(), "{:?}", b.diagnostics);
+    let linked = b.linked.unwrap();
+    let schemas = &backend.bundle.schemas;
+    let decl = patina_host::value::decode(
+        schemas,
+        &schemas.payloads["mod-declarations"].shape,
+        &linked.declarations,
+    )
+    .expect("the declarations decode");
+    let some = |v: &patina_host::Value| match v {
+        patina_host::Value::Option(Some(inner)) => inner.as_ref().clone(),
+        v => v.clone(),
+    };
+    let Some(patina_host::Value::List(server)) = decl.field("server") else {
+        panic!("server")
+    };
+    let Some(patina_host::Value::List(parts)) = server[0].field("components") else {
+        panic!("components")
+    };
+    let part = |id: &str| {
+        parts
+            .iter()
+            .find(|p| p.field("local_id") == Some(&patina_host::Value::str(id)))
+            .unwrap_or_else(|| panic!("no part `{id}`"))
+    };
+    let settings = part("king_of_the_hill--settings");
+    let persist = some(settings.field("persist").expect("persist"));
+    let Some(patina_host::Value::List(was)) = persist.field("was") else {
+        panic!("was: {persist:?}")
+    };
+    assert_eq!(
+        was,
+        &vec![patina_host::Value::record([
+            ("path", patina_host::Value::str("goal")),
+            (
+                "names",
+                patina_host::Value::list([
+                    patina_host::Value::str("points_to_win"),
+                    patina_host::Value::str("win_at"),
+                ]),
+            ),
+        ])]
+    );
+    // The base part's `was` stays the vars' own.
+    let base = part("king_of_the_hill");
+    let persist = some(base.field("persist").expect("persist"));
+    assert_eq!(persist.field("was"), Some(&patina_host::Value::list([])));
+
+    // A member's name now, and a name given twice: refused.
+    let mut w = Watch::new(&backend);
+    let b = w.save(&koth().replace(
+        "    let points_to_win = 100",
+        "    let points_to_win = 100 was round_length",
+    ));
+    let d = b
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error())
+        .expect("an error");
+    assert_eq!(d.code, "P0961", "{d:?}");
+    let b = w.save(&koth().replace(
+        "    let points_to_win = 100",
+        "    let points_to_win = 100 was target
+    sync var aim = 0 was target",
+    ));
+    let d = b
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error())
+        .expect("an error");
+    assert_eq!(d.code, "P0962", "{d:?}");
+    assert_eq!(
+        d.message,
+        "`target` is already an old name of another member"
+    );
+}
+
 #[test]
 fn on_load_joins_the_task_system() {
     let Some(backend) = backend() else { return };
@@ -326,7 +416,7 @@ fn a_was_name_must_be_free() {
             16,
             "phase".into(),
             "`phase` is still a member of `KingOfTheHill`, so it can't be an old name".into(),
-            "`was` names what a var was called before; a var of that name now would take its saved value".into(),
+            "`was` names what a var or a setting was called before; a member of that name now would take its saved value".into(),
             String::new()
         )
     );

@@ -394,7 +394,7 @@ under.
 | [P0959](p09.md#p0959-a-gizmo-reads-its-components-var) | error | A gizmo reads its component's var | `patina-sema/editor.rs` |
 | [P0960](p09.md#p0960-a-component-has-two-upgrades) | error | A component has two upgrades | `patina-sema/items.rs` |
 | [P0961](p09.md#p0961-was-names-a-member-the-component-still-has) | error | `was` names a member the component still has | `patina-sema/items.rs` |
-| [P0962](p09.md#p0962-two-vars-give-the-same-old-name) | error | Two vars give the same old name | `patina-sema/items.rs` |
+| [P0962](p09.md#p0962-two-members-give-the-same-old-name) | error | Two members give the same old name | `patina-sema/items.rs` |
 | [P0963](p09.md#p0963-old-is-asked-for-a-var-no-earlier-release-saved) | error | `old` is asked for a var no earlier release saved | `patina-sema/check.rs` |
 | [P0964](p09.md#p0964-an-older-copys-var-is-read-as-if-it-is-always-there) | error | An older copy's var is read as if it is always there | `patina-sema/check.rs` |
 | [P0965](p09.md#p0965-old-is-used-as-a-value) | error | `old` is used as a value | `patina-sema/check.rs` |
