@@ -139,7 +139,7 @@ not listed here is still open.
   script component is named once, by its key, and means every part of it; a part named
   beside it merges into it, and a var no part has is the engine's error at the value.
   The build no longer checks an archetype's parts (replaces "an archetype that lists a
-  component without all its parts is an error") [second engine wave, 2026-11-14]. <!-- proof: test crates/patina-db/tests/review_backend_values.rs::bk7_a_part_the_entity_lacks_reads_its_declared_values; test crates/patina-db/tests/review_backend_values.rs::bk7_a_change_to_a_part_the_entity_lacks_inserts_it; test crates/patina/tests/review_driver_inputs.rs::an_archetype_that_names_a_component_without_listing_its_parts_builds; test e2e/manifold/tests/probes_server.rs::a_component_named_once_in_an_archetype_is_all_of_it; untested a part named beside it merging and the engine's error for a var no part has -->
+  component without all its parts is an error") [second engine wave, 2026-11-14]. <!-- proof: test crates/patina-db/tests/review_backend_values.rs::bk7_a_part_the_entity_lacks_reads_its_declared_values; test crates/patina-db/tests/review_backend_values.rs::bk7_a_change_to_a_part_the_entity_lacks_inserts_it; test crates/patina/tests/review_driver_inputs.rs::an_archetype_that_names_a_component_without_listing_its_parts_builds; test e2e/manifold/tests/probes_server.rs::a_component_named_once_in_an_archetype_is_all_of_it; test e2e/manifold/tests/proofs_f_things.rs::a_part_named_beside_its_component_merges_into_it; test e2e/manifold/tests/proofs_f_things.rs::a_var_no_part_has_is_the_engines_error_at_the_value -->
 - The entity a component sits on is reached through `entity.`: `entity.despawn()`,
   `entity.position`, `entity.model.part("hinge")` [C7]. <!-- proof: ladder examples/scripts/02-coin/coin.pta; ladder examples/scripts/01-door/hinge.pta; test e2e/manifold/tests/coin.rs::the_coin_end_to_end -->
 - Another entity's component is `thing.ComponentName`: `player.CoinPurse.add(1)`, or
@@ -453,7 +453,7 @@ not listed here is still open.
   in the same tick unless the task system has rerun eight times (`journal.rs:112`); held
   by the engine's
   `a_failed_resume_cancels_its_task_and_a_second_failure_drops_it` and the compiler's
-  `a_refused_pause_is_one_failed_resume_and_the_task_cleans_up`]. <!-- proof: test crates/patina-ir/tests/handled_failure.rs::a_failed_put_undoes_the_take_in_its_argument; test crates/patina-ir/tests/handled_failure.rs::a_failed_call_undoes_what_its_arguments_changed; test e2e/manifold/tests/probes_server.rs::a_refused_pause_is_one_failed_resume_and_the_task_cleans_up; test e2e/manifold/tests/counter.rs::the_click_counter_end_to_end; test e2e/manifold/tests/proofs_e_caps.rs::a_line_printed_by_a_run_that_fails_stays_in_the_log_marked_undone; untested fuel metering undoing back to the last wait and a second failed resume dropped -->
+  `a_refused_pause_is_one_failed_resume_and_the_task_cleans_up`]. <!-- proof: test crates/patina-ir/tests/handled_failure.rs::a_failed_put_undoes_the_take_in_its_argument; test crates/patina-ir/tests/handled_failure.rs::a_failed_call_undoes_what_its_arguments_changed; test e2e/manifold/tests/probes_server.rs::a_refused_pause_is_one_failed_resume_and_the_task_cleans_up; test e2e/manifold/tests/counter.rs::the_click_counter_end_to_end; test e2e/manifold/tests/proofs_e_caps.rs::a_line_printed_by_a_run_that_fails_stays_in_the_log_marked_undone; test e2e/manifold/tests/proofs_f_runs.rs::a_stretch_out_of_fuel_is_undone_to_its_wait_and_cancelled_there; test e2e/manifold/tests/proofs_f_runs.rs::a_cancel_that_runs_out_of_fuel_too_is_dropped -->
 - A predicted run (P2) follows the same rule on both machines. When it fails on the
   server, nothing it did happens and the presser's copy is undone; when it fails only on
   the presser's machine, nothing shows until the server's answer. No `defer` runs in
@@ -897,7 +897,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
 - **The move happens at the call and stays**: the engine's effect is `kept`, so a
   later failure in the run doesn't undo it (limits.md says to move a player last).
   The alternative: queue the move to the run's success, which could give back no
-  place and no `TeleportError`. <!-- proof: test crates/patina-db/tests/reach_body.rs::feet_become_the_eye_in_one_move; untested a later failure of the run leaving the move in place -->
+  place and no `TeleportError`. <!-- proof: test crates/patina-db/tests/reach_body.rs::feet_become_the_eye_in_one_move; test e2e/manifold/tests/proofs_f_runs.rs::a_move_stays_when_the_run_fails_after_it -->
 - **`needs "entity.teleport"`**: the node that moves any connected player, held at the
   build (P0445). The alternative: accept `entity.teleport.self` too and leave the
   refusal to the engine. <!-- proof: test crates/patina-db/tests/reach_body.rs::a_move_needs_entity_teleport_in_the_mods_uses; error P0445 -->
@@ -957,7 +957,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   different one adds), not by a handle the script keeps. Spheres and columns go to the
   engine as boxes (runs along `z`, merged up `y`). The engine gained `protections-of`,
   and the bytes pair `protections-of-bytes`/`set-protections-bytes` so a reason is a
-  `text` [decided under the owner's delegation, 2026-12-02]. <!-- proof: test e2e/manifold/tests/protect.rs::an_area_is_protected_from_players_without_the_node_and_let_go; test crates/patina-db/tests/protect.rs::an_area_is_protected_by_a_node_the_mod_knows; untested a protection of a different area added beside one kept and a column reaching the engine as boxes -->
+  `text` [decided under the owner's delegation, 2026-12-02]. <!-- proof: test e2e/manifold/tests/protect.rs::an_area_is_protected_from_players_without_the_node_and_let_go; test crates/patina-db/tests/protect.rs::an_area_is_protected_by_a_node_the_mod_knows; test e2e/manifold/tests/proofs_f_world.rs::protections_are_keyed_by_their_area_and_a_column_reaches_the_engine_as_boxes -->
 - **Protections outlive a restart** (TIER-2 A7): the engine saves them with the world
   and restores them when it loads; `world.protect(…, until_restart: true)` keeps one only
   while the server runs, for one tied to something a restart ends. Saved is the default,
@@ -965,7 +965,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   lets go of the seal itself. They are kept by the engine, not by Patina:
   Patina has no saved place of a mod's own short of a world component, and every mod,
   in any language, gets it [owner, 2026-12-04]. The alternative: the compiler adding a
-  hidden world component to keep them and protect again when a world opens. <!-- proof: test e2e/manifold/tests/protect.rs::a_protection_is_saved_unless_it_lasts_until_the_restart; untested a round's seal whose paused call is saved and lets the seal go after a restart -->
+  hidden world component to keep them and protect again when a world opens. <!-- proof: test e2e/manifold/tests/protect.rs::a_protection_is_saved_unless_it_lasts_until_the_restart; test e2e/manifold/tests/proofs_f_world.rs::a_seals_paused_call_lets_it_go_after_a_restart -->
 
 - **The calls criterion 2 waited on** (reach): each is the engine's call as it stands,
   named as a script reads it. `entity.remove_effect(effect)` ends every instance of the
@@ -1014,7 +1014,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   owner's call (the owner chose the list, 2026-12-04: the entry below). The engine gained `EntityOp::SpawnWith` (index 21): spawn-as with a list
   of starting values, each a component key and its whole bytes, laid over the
   template as its instance patch, and checked as the mod's own novel components
-  [decided under the owner's delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/reach.rs::a_body_ends_its_effect_reads_its_stat_and_spawns_a_bug_with_values; test crates/patina-db/tests/reach_waiting.rs::a_spawn_gives_its_things_first_values; test crates/patina-db/tests/reach_waiting.rs::with_names_this_mods_component_and_its_vars; error P0332; error P0333; test crates/patina-db/tests/proofs_a_spawns.rs::a_dependencys_or_client_component_is_no_with; untested the given vars laid over the prefab data's values for the component -->
+  [decided under the owner's delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/reach.rs::a_body_ends_its_effect_reads_its_stat_and_spawns_a_bug_with_values; test crates/patina-db/tests/reach_waiting.rs::a_spawn_gives_its_things_first_values; test crates/patina-db/tests/reach_waiting.rs::with_names_this_mods_component_and_its_vars; error P0332; error P0333; test crates/patina-db/tests/proofs_a_spawns.rs::a_dependencys_or_client_component_is_no_with; test e2e/manifold/tests/proofs_f_things.rs::a_spawns_values_are_laid_over_the_prefabs -->
 
 - **A spawn with several components' first values** [TIER-2 D6; the owner's decision,
   2026-12-04]: `world.spawn(kind, at: place, with: [Bug(speed: 2.0),
@@ -1160,7 +1160,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   (`guest_tasks.rs:1347-1349`), timers keep their place (`entity_timers.rs:31-36`,
   `keep_place` in `manifold-mod-types/src/timers.rs:140-150`); a wait's next due tick is
   now plus its time (`patina-ir/src/lower.rs` `site_wait`); held by the engine's block
-  task test that loads a cell back after its due tick (`block_tasks/tests.rs:262-288`)]. <!-- proof: test e2e/manifold/tests/player_paused_calls.rs::a_paused_call_on_a_players_body_survives_a_rejoin; untested on every keeping its place and an event raised while away not seen (engine's tests) -->
+  task test that loads a cell back after its due tick (`block_tasks/tests.rs:262-288`)]. <!-- proof: test e2e/manifold/tests/player_paused_calls.rs::a_paused_call_on_a_players_body_survives_a_rejoin; test e2e/manifold/tests/proofs_f_world.rs::an_every_keeps_its_place_while_its_player_is_away; untested an event raised while away not seen (engine's tests) -->
 - A `wait first` that wakes late finds every time arm whose time passed has happened, and
   the first written of them wins, as any tie does (O4), not the one due first [decided
   2026-11-20 as built (`patina-ir/src/lower.rs` `race_check`, "among arms that have
@@ -1238,7 +1238,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   synced entity reference (a `sync var`, or one in a synced list or thing) reads as that
   machine's own entity, and `none` when the machine has none [decided under the owner's
   delegation, 2026-11-14; the machine's own entity built 2026-11-20 (engine E1,
-  lang-core-2)]. <!-- proof: test e2e/manifold/tests/kept.rs::an_entity_kept_across_a_wait_survives_a_restart; test crates/patina-db/tests/tower_backend.rs::an_entity_in_a_var_is_found_again; test crates/patina-db/tests/lang_core_2.rs::a_gone_entity_drops_out_of_a_kept_list; test e2e/manifold/tests/lang_core_2.rs::a_synced_entity_var_names_its_entity_on_a_players_machine; test e2e/manifold/tests/lang_core_2.rs::a_thing_kept_in_a_var_survives_a_save_and_a_load; test e2e/manifold/tests/proofs_e_teams.rs::a_made_team_is_seen_from_the_next_run_and_keeps_its_offline_members; untested a gone reference failing at its line -->
+  lang-core-2)]. <!-- proof: test e2e/manifold/tests/kept.rs::an_entity_kept_across_a_wait_survives_a_restart; test crates/patina-db/tests/tower_backend.rs::an_entity_in_a_var_is_found_again; test crates/patina-db/tests/lang_core_2.rs::a_gone_entity_drops_out_of_a_kept_list; test e2e/manifold/tests/lang_core_2.rs::a_synced_entity_var_names_its_entity_on_a_players_machine; test e2e/manifold/tests/lang_core_2.rs::a_thing_kept_in_a_var_survives_a_save_and_a_load; test e2e/manifold/tests/proofs_e_teams.rs::a_made_team_is_seen_from_the_next_run_and_keeps_its_offline_members; test e2e/manifold/tests/proofs_f_runs.rs::a_gone_reference_fails_the_run_at_its_line -->
 - A paused call on a player's body survives a rejoin and a restart, as one on any other
   entity does [decided by the owner, 2026-11-15; built on the engine's bulk-19, whose
   player record keeps it (lane-5; in draft PR #591, not yet in `next`), and proven by the
