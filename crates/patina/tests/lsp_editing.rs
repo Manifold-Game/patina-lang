@@ -1092,7 +1092,8 @@ fn screens_traces_damage_and_client_looks_complete_and_hover() {
     }
     let damage = items.iter().find(|i| i["label"] == "damage").unwrap();
     assert_eq!(
-        damage["detail"], "fn Entity.damage(amount: float, kind: DamageType, by: Entity? = none)",
+        damage["detail"],
+        "fn Entity.damage(amount: float, kind: DamageType, by: Entity? = none, region: HitRegion? = none)",
         "{damage:#}"
     );
 

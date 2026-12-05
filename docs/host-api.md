@@ -243,6 +243,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.emit` | `emit` of a `sync` event [C9]. |
 | `Entity.face` | `entity.look_at(at)` [H6]. |
 | `Entity.frame_of` | `entity.socket(@…)` in client code [P6]. |
+| `Entity.hit` | `entity.damage(amount, kind:, by:, region: r)` with a region: an exact hit on that region of the entity's rig, `DealDamage` and the region's key (`EntityOp::DealHit`); its tag and per-region resource apply and the entity's `Vitals.hit` follows its `damaged`. A region that is `none` when the call runs is area damage, and a call that leaves `region:` out is the area damage it always was, byte for byte [P5; owner-hits, 2026-12-05]. |
 | `Entity.input_held`, `input_value` | `entity.input.held(@a)` and `entity.input.value(@a)` (and `player.input`'s) in server and predicted code; client code's reads are this machine's own action states [P1, D5; client-team]. |
 | `Entity.offering`, `offering_near` | `world.all(Component)`, `world.all(Trait, within:, of:)` [dec:1459-1461]. |
 | `Entity.play` | `entity.play_animation(@…)` [H6]. |

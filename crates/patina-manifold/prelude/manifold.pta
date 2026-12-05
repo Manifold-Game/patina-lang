@@ -903,8 +903,11 @@ host type DamageType: asset(damage_type)
 
 // Deal `amount` damage of `kind` to the entity through the engine's damage pipeline:
 // its resistances apply, and it can die of it. `by` is who dealt it, named as the
-// killer; none is the world's.
-host fn Entity.damage(amount: float, kind: DamageType, by: Entity? = none) = "Entity.damage"
+// killer; none is the world's. With a `region` it is an exact hit on that region of
+// the entity's rig (`region: @base:head`, or a trace's `hit.region`), as a traced
+// shot lands: the region's own damage rules apply and the entity hears `Vitals.hit`
+// after `damaged`. Without one (or `none`) it is area damage, which strikes no region.
+host fn Entity.damage(amount: float, kind: DamageType, by: Entity? = none, region: HitRegion? = none) = "Entity.damage"
 
 // Heal the entity by `amount`, up to its most; a dead one isn't healed. `by` is who
 // healed it.

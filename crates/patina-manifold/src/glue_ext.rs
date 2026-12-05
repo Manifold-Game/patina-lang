@@ -138,6 +138,10 @@ pub const DESPAWN: &str = "patina.host.entity.despawn";
 pub const STAT: &str = "patina.host.entity.stat";
 /// `damage(handle, id, amount, kind, len, has_by, by_handle, by_id)` [reach-1].
 pub const DAMAGE: &str = "patina.host.entity.damage";
+/// `damage_at(handle, id, amount, kind, len, has_by, by_handle, by_id, has_region,
+/// region, len)`: [`DAMAGE`] given a region, an exact hit (`EntityOp::DealHit`)
+/// when there is one, area damage when it is `none` [P5; owner-hits].
+pub const DAMAGE_AT: &str = "patina.host.entity.damage_at";
 /// `heal(handle, id, amount, has_by, by_handle, by_id)` [reach-1].
 pub const HEAL: &str = "patina.host.entity.heal";
 /// `apply_effect(handle, id, effect, len, has_for, for, has_by, by_handle, by_id)`
@@ -626,26 +630,40 @@ impl Glue<'_> {
     /// applies) and the asset's dense id (`entity.asset-id` under the op's
     /// registry), checked and submitted as the mod [reach-1]. An effect given a time
     /// is `ApplyEffectFor`, its time in ticks at the world's rate, at least one.
+    /// `exact` is [`DAMAGE_AT`]: damage with a `HitRegion?` after its values, an
+    /// exact hit on the region when there is one [P5; owner-hits].
     pub fn gameplay(
         &self,
         m: &mut Module,
         g: &crate::bindings::GameplayOp,
+        exact: bool,
     ) -> Result<Function, String> {
         use crate::bindings::Gameplay;
+        let damage = vec![
+            ValTy::I64,
+            ValTy::I64,
+            ValTy::F64,
+            ValTy::I32,
+            ValTy::I32,
+            ValTy::I32,
+            ValTy::I64,
+            ValTy::I64,
+        ];
+        let hit_op = match (exact, g.exact) {
+            (false, _) => None,
+            (true, Some(op)) => Some(op),
+            (true, None) => {
+                return Err("this engine deals no exact hit (`Entity.hit`): damage given a                             `region:` needs a newer engine"
+                    .into());
+            }
+        };
         let (name, params) = match g.what {
-            Gameplay::Damage => (
-                DAMAGE,
-                vec![
-                    ValTy::I64,
-                    ValTy::I64,
-                    ValTy::F64,
-                    ValTy::I32,
-                    ValTy::I32,
-                    ValTy::I32,
-                    ValTy::I64,
-                    ValTy::I64,
-                ],
-            ),
+            Gameplay::Damage if exact => (DAMAGE_AT, {
+                let mut p = damage;
+                p.extend([ValTy::I32, ValTy::I32, ValTy::I32]);
+                p
+            }),
+            Gameplay::Damage => (DAMAGE, damage),
             Gameplay::Heal => (
                 HEAL,
                 vec![
@@ -740,8 +758,20 @@ impl Glue<'_> {
             }
             None => None,
         };
-        // `[u32 length][postcard EntityOp]`: no field is longer than 10 bytes.
-        let buf = Self::alloc(&mut b, 64, 4);
+        // `[u32 length][postcard EntityOp]`: no field is longer than 10 bytes, and
+        // an exact hit's region is its key's length and bytes after them.
+        let buf = match hit_op {
+            Some(_) => {
+                let len = b.param(10);
+                let size = b.bin32(BinOp::Add, l(len), i32c(64 + 10));
+                b.call_fn(
+                    patina_ir::runtime::ALLOC,
+                    vec![l(size), i32c(4)],
+                    &[ValTy::I32],
+                )[0]
+            }
+            None => Self::alloc(&mut b, 64, 4),
+        };
         let p = b.bin32(BinOp::Add, l(buf), i32c(4));
         let varint = |b: &mut FnBuilder, v: Operand| {
             let next = b.call_fn(codec::VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
@@ -778,11 +808,36 @@ impl Glue<'_> {
         match g.what {
             Gameplay::Damage => {
                 let amount = b.param(2);
-                varint(&mut b, i64c(i64::from(g.op)));
+                // An exact hit when a region is given: `DealHit`, whose first
+                // field is the `DealDamage` written here.
+                match hit_op {
+                    Some(hit) => {
+                        let has = b.param(8);
+                        let op = b.set(ValTy::I64, Expr::Op(i64c(i64::from(g.op))));
+                        b.if_(l(has), |b| b.assign(op, Expr::Op(i64c(i64::from(hit)))));
+                        varint(&mut b, l(op));
+                    }
+                    None => varint(&mut b, i64c(i64::from(g.op))),
+                }
                 target(&mut b);
                 by_field(&mut b);
                 varint(&mut b, l(id.expect("a damage type")));
                 f32_(&mut b, l(amount));
+                // The region's key: its length, then its bytes.
+                if hit_op.is_some() {
+                    let (has, key, len) = (b.param(8), b.param(9), b.param(10));
+                    b.if_(l(has), |b| {
+                        let wide = b.un(UnOp::ExtendU, ValTy::I32, l(len));
+                        let next =
+                            b.call_fn(codec::VARINT_WRITE, vec![l(p), l(wide)], &[ValTy::I32])[0];
+                        b.emit(Inst::Copy {
+                            dst: l(next),
+                            src: l(key),
+                            len: l(len),
+                        });
+                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(next), l(len)));
+                    });
+                }
             }
             Gameplay::Heal => {
                 let amount = b.param(2);

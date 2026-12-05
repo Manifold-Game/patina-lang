@@ -947,9 +947,23 @@ impl<'a> Glue<'a> {
                     used.submit = true;
                     self.despawn(*op, *target_entity)
                 }
+                // Damage given a region is an exact hit [P5; owner-hits]: one
+                // function for each form a mod calls.
+                Lowering::Gameplay(g) if g.what == crate::bindings::Gameplay::Damage => {
+                    used.submit = true;
+                    let called = |m: &Module, name: &str| {
+                        m.functions.iter().any(|f| crate::calls(&f.body, name))
+                    };
+                    let exact = called(m, crate::glue_ext::DAMAGE_AT);
+                    if exact && called(m, crate::glue_ext::DAMAGE) {
+                        let plain = self.gameplay(m, g, false)?;
+                        add(m, plain);
+                    }
+                    self.gameplay(m, g, exact)?
+                }
                 Lowering::Gameplay(g) => {
                     used.submit = true;
-                    self.gameplay(m, g)?
+                    self.gameplay(m, g, false)?
                 }
                 Lowering::NowMs { func } => self.now_ms(m, &func.0, &func.1)?,
                 Lowering::StackMint => {
@@ -1571,6 +1585,24 @@ impl<'a> Glue<'a> {
                         Lowering::ZoneArea { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::zones::ZONE_AREA, args, results));
+                        }
+                        // Damage given a region (its flag not a written `none`)
+                        // is an exact hit; without one, the area damage it always
+                        // was, byte for byte [P5; owner-hits].
+                        Lowering::Gameplay(g)
+                            if g.what == crate::bindings::Gameplay::Damage
+                                && matches!(args.get(8), Some(flag) if *flag != Operand::I32(0)) =>
+                        {
+                            needed.insert(binding);
+                            out.push(call(crate::glue_ext::DAMAGE_AT, args, results));
+                        }
+                        Lowering::Gameplay(g) if g.what == crate::bindings::Gameplay::Damage => {
+                            needed.insert(binding);
+                            out.push(call(
+                                crate::glue_ext::DAMAGE,
+                                args[..8.min(args.len())].to_vec(),
+                                results,
+                            ));
                         }
                         Lowering::Gameplay(g) => {
                             needed.insert(binding);
