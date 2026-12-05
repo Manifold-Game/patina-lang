@@ -382,3 +382,49 @@ Repository: E:/manifold-worktrees/patina-combined (read only). 108 entries.
   3268, 3277, 3381, 3382, 3385)
 
 </details>
+
+## Questions the gap build left for the owner (2026-12-04, evening)
+
+Each is something the build needed that nothing decides. The recommendation is the
+builder's; nothing below is built until decided.
+
+1. **Struct fields on one line** (`Pos(x: int, y: int)` style, Q2's sketch) against A4's
+   one field per line. Recommended: a `,` or a newline between fields, as enum cases
+   take; amend A4.
+2. **A `pub type` naming components that aren't `pub`** (F12). Allowed today.
+   Recommended: refused, as a `pub struct` with a non-`pub` field type is (P0417).
+3. **A trait in a `for` filter** (`for f: Freezable in …`): P0906 today. Recommended:
+   allowed, as `if let x: Freezable` is.
+4. **`thing.block?` on a thing a trait query found** (X5's `frost_nova.pta`).
+   Recommended: the block it is, `none` for an entity.
+5. **How code names a mod whose id has a `-`** (`import base-logic.Zone`, `if mod`,
+   `base-logic.Zone`). Nothing parses it today. Recommended: the id with `_` for `-`
+   (`base_logic.Zone`).
+6. **Reaching the engine's type when the mod's own type hides it** (Q5: `Loot.roll`
+   under `struct Loot`). Recommended: an `engine.` qualifier (`engine.Loot.roll`).
+7. **A bare name after a qualified query** (`world.all(beltworks.Conveyor)`, then
+   `belt.Conveyor`): P0609 today. Recommended: the query's qualification carries.
+8. **Another component's settings read directly**, as its vars now are (the 2026-12-02
+   entry said through its functions). Built that way; confirm.
+9. **How code calls a quest's `Script` value**: read as a `string` today. Recommended:
+   a host call, `(Player) -> bool`.
+10. **The angle-rate type's name** (`180deg/s`). Recommended: `spin`.
+11. **Which maths functions besides `sin`.** Recommended: `cos`, `tan`, `asin`, `acos`,
+    `atan`, `atan2`, `exp`, `ln`, `pow`, `sqrt`, each a port of the engine's libm.
+12. **`sin` above about 1.6 million radians**: the same on every host, but not libm's
+    bits (its large-argument reduction isn't ported). Recommended: leave it.
+13. **Adding a defaulted parameter** (X6's `reset(hard: bool = false)`) grades as
+    breaking, since a dependent's compiled call passes every argument. Recommended:
+    breaking until the compiler keeps an entry of the old arity.
+14. **A block's container** (B3): the engine's containers take entity hosts only, and a
+    block's `manifold:container_layout` spills its items before `on broken` runs.
+    Recommended: the block definition names its layout, the checker requires one when a
+    block `needs` an `Inventory`, the engine holds the items for `on broken`, and
+    `drop_all()` spills (engine work).
+15. **Client code reading a `sync(Party)` var**: refused today. Recommended: keep it
+    refused.
+
+Decided, not built yet (no question): shared and parent brains checked per creature (each
+slot resolved against every archetype that runs the brain), and a type two dependencies
+share named bare (needs a type table per mod).
+
