@@ -1,0 +1,13 @@
+// X1: a clash between two dependencies, said where an entity's component is named: by its mod, `by.beltworks.Conveyor`, as P0609's fix says [the owner's decision, 2026-12-05].
+
+component BeltPoke {
+    var kept: minecarts.Conveyor? = none
+
+    on use(by: Entity with beltworks.Conveyor) {
+        by.beltworks.Conveyor.slow()                  // beltworks' on the entity
+        if let cart = by.minecarts.Conveyor? {        // minecarts', when it has one
+            cart.slow()
+            kept = cart
+        }
+    }
+}
