@@ -197,13 +197,17 @@ memory = \"scratch\"
     let mut seen = Vec::new();
     for (post, bytes) in &posts {
         let owner = owner_of(&mut server, *post);
-        let [reads, owned, online, nobody, ..] = ints(bytes)[..] else {
+        let values = ints(bytes);
+        let [reads, owned, online, nobody, ..] = values[..] else {
             panic!("four values: {bytes:?}");
         };
         assert!(reads >= 3, "{owner:?}: read {reads} times");
         match owner {
             Some(Owner::Player(id)) => {
-                assert_eq!(id, player, "the post spawned as ada's is hers in the engine");
+                assert_eq!(
+                    id, player,
+                    "the post spawned as ada's is hers in the engine"
+                );
                 assert_eq!(
                     (owned, online, nobody),
                     (reads, reads, 0),
@@ -344,7 +348,13 @@ memory = \"scratch\"
     let at = support::position(&mut server, body);
     let dummy = support::spawn(&mut server, &format!("{ARENA_PACK}:dummy"), at);
     server.step_with(&mut [&mut ada], 2).unwrap();
-    let public = |server: &mut Server| ints(&support::part(server, dummy, &format!("{ARENA}:dummy--public")));
+    let public = |server: &mut Server| {
+        ints(&support::part(
+            server,
+            dummy,
+            &format!("{ARENA}:dummy--public"),
+        ))
+    };
 
     // [uses, heads, torsos, by_user, by_world, kills, damaged]
     let mut got = Vec::new();
