@@ -198,6 +198,8 @@ component Till {
     let gold = &schema.iter().find(|(n, _)| n == "gold").unwrap().1;
     assert_eq!(kind(gold), "U64");
 
+    // Owner answer A9 (2026-12-05): an enum var whose cases carry values is kept
+    // (the engine shows it as {case, values}); it no longer refuses with P0407.
     let src = "enum Why { ok, too_poor(need: int) }
 
 component Till {
@@ -210,7 +212,7 @@ component Till {
         .filter(|d| d.is_error())
         .map(|d| d.code)
         .collect();
-    assert_eq!(errors, ["P0407"]);
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 /// A field kind as the engine's schema writes it, shortly.
