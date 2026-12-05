@@ -55,7 +55,7 @@ not listed here is still open.
   making the deep passes iterative (the checker, lowering and the backend's passes
   rewritten as loops over explicit stacks: a large rewrite that every later feature
   would pay for, with the depth already bounded) [decided under the owner's delegation,
-  2026-11-21, `specs/compiler-depth.md`; the stack was 1 MiB, call K, until then]. (Not built yet: a wasm build of the compiler linked with that stack; no host builds one.) <!-- proof: test crates/patina-depth/tests/every_stage.rs::every_stage_fits_its_share_of_the_stack_at_the_limit; test crates/patina/tests/review_driver_depth.rs::the_build_thread_has_the_stack_the_stages_are_measured_against; test crates/patina/tests/proofs_a_lsp.rs::the_language_server_checks_the_deepest_code_on_the_compilers_stack; not-built a wasm build of the compiler linked with the 16 MiB stack -->
+  2026-11-21, `specs/compiler-depth.md`; the stack was 1 MiB, call K, until then]. The compiler's wasm build waits for the Studio, which will host it [decided by the owner, 2026-12-05 (A11)]. (Not built yet: a wasm build of the compiler linked with that stack; no host builds one.) <!-- proof: test crates/patina-depth/tests/every_stage.rs::every_stage_fits_its_share_of_the_stack_at_the_limit; test crates/patina/tests/review_driver_depth.rs::the_build_thread_has_the_stack_the_stages_are_measured_against; test crates/patina/tests/proofs_a_lsp.rs::the_language_server_checks_the_deepest_code_on_the_compilers_stack; not-built a wasm build of the compiler linked with the 16 MiB stack -->
 - A line that starts with `.` or `?.` continues the line above. When `x.case` fails on a
   line that began with `.`, the error says so and offers `Enum.case`
   [decided by the owner, 2026-11-11]. <!-- proof: test crates/patina-syntax/tests/src/lex_test.rs::newlines_end_statements_unless_the_line_continues; test crates/patina-syntax/tests/review_slips.rs::sy11_an_optional_chain_may_start_a_line; test crates/patina-db/tests/review_sema_text.rs::sy6_a_case_on_a_line_of_its_own_says_it_was_read_with_the_line_above -->
@@ -643,7 +643,17 @@ confirm, with its alternative]:
   how a chest screen hands back a stack the player was carrying. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_screen_closing_is_heard_on_the_players_body; test e2e/manifold/tests/items_screens.rs::a_press_opens_a_screen_about_the_player_the_next_closes_it_and_it_is_heard; test e2e/manifold/tests/proofs_e_screens.rs::a_request_is_rate_limited_and_reaches_only_a_near_entity_or_one_with_a_screen_open; test e2e/manifold/tests/proofs_e_screens.rs::the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world; test e2e/manifold/tests/proofs_e_teams.rs::a_teams_screen_opens_for_its_members_and_its_close_is_heard_on_the_team; test e2e/manifold/tests/proofs_e_screens.rs::a_realms_screen_close_is_heard_on_the_realms_carrier; test crates/patina-db/tests/client_time_screens.rs::a_realms_screen_close_needs_an_engine_that_names_the_realms_carrier -->
 - On screen, a `Player` shows as their name, a `Moment` as a date and time in the reader's
   format, an amount as its number, an enum by its case name with its values, and a map as
-  key and value rows. (Not built yet: a component's var can't be an enum whose cases carry values (P0407), so no screen shows one.) <!-- proof: test crates/patina-db/tests/auction_backend.rs::a_map_is_declared_as_rows_with_roles_at_their_paths; test crates/patina-db/tests/review_backend_values.rs::bk3_an_optional_enum_starts_as_none_and_is_declared_as_one; test crates/patina-db/tests/proofs_f_rules.rs::an_amount_is_shown_as_its_number; not-built an enum's values shown with its case name -->
+  key and value rows. A component var may hold an enum whose cases carry values, saved and
+  synced as its case and that case's values; a screen binds it as its case's name
+  (`….phase.case`) and its values by their names (`….phase.left`) [A9; the owner's
+  decision, 2026-12-05]. <!-- proof: test crates/patina-db/tests/auction_backend.rs::a_map_is_declared_as_rows_with_roles_at_their_paths; test crates/patina-db/tests/review_backend_values.rs::bk3_an_optional_enum_starts_as_none_and_is_declared_as_one; test crates/patina-db/tests/proofs_f_rules.rs::an_amount_is_shown_as_its_number; test crates/patina-db/tests/payload_vars.rs::an_enum_with_values_is_kept_in_a_var_as_its_case_and_values; test crates/patina-db/tests/payload_vars.rs::the_engine_knows_it_as_an_enum_of_its_cases_values_starting_at_its_case; test e2e/manifold/tests/r7_answers.rs::a_screen_shows_an_enum_var_by_its_case_and_values_and_a_reload_keeps_it -->
+- **A var of an enum whose cases carry values starts at a case that carries nothing**:
+  written out (`var phase = Phase.idle`), or its first case when no starting value is
+  written and that case carries nothing (P0434 otherwise); a case's values are what a
+  saved record's field may be, or a block's place (P0407 otherwise), as for one that may
+  be missing [decided under the owner's delegation, 2026-12-05; the alternative: a
+  starting value written as a case with its values, `Phase.running(left: 3)`, which no
+  starting value builds yet (P0409)]. <!-- proof: test crates/patina-db/tests/payload_vars.rs::a_var_of_an_enum_with_values_starts_at_a_case_that_carries_nothing; test crates/patina-db/tests/areas.rs::a_var_keeps_an_area_or_a_place_only_as_one_that_may_be_missing; error P0434 -->
 - A player's screen reaches the server only through `on request name(player: Player, …)`
   handlers. The engine fills in `player` with the real sender, drops values of the wrong
   type, rate-limits each request (5 a second by default, adjustable), and delivers requests
@@ -681,7 +691,9 @@ confirm, with its alternative]:
   sends none [M7]. (Built since screens-text-1: a message is the engine's, a key and its
   arguments, formatted on each reader's machine. A time of day reads `HH:MM` for everyone
   and a quantity as its number and unit; a bool never goes in text, P0328: the owner's
-  decisions of 2026-12-04, built at text-areas.) (Not built yet: a style an experience adds.) <!-- proof: test crates/patina-db/tests/text_per_reader.rs::text_is_its_message_and_the_build_writes_its_catalog; test crates/patina-db/tests/text_per_reader.rs::an_action_in_text_is_the_readers_binding; test crates/patina-db/tests/text_per_reader.rs::a_quantity_reads_as_its_number_then_its_unit; test crates/patina-db/tests/text_per_reader.rs::a_time_of_day_in_text_is_the_same_for_every_reader; test crates/patina-db/tests/text_per_reader.rs::a_bool_never_goes_into_text; test e2e/manifold/tests/text_forms.rs::a_quantity_and_a_time_of_day_read_for_each_reader; test e2e/manifold/tests/screens_text.rs::a_tell_reaches_the_player_as_the_mods_message; error P0328; test crates/patina-db/tests/tell_everyone.rs::a_team_the_world_and_a_player_are_told; test crates/patina-db/tests/tell_everyone.rs::each_tell_is_its_recipients; test crates/patina-db/tests/tell_everyone.rs::as_takes_a_style_and_for_a_time; test crates/patina-db/tests/tell_everyone.rs::a_zone_tells_the_players_in_it_in_a_style; ladder conformance/M7/hill.pta; test e2e/manifold/tests/gaps_engine.rs::a_team_and_a_player_are_told_in_a_style; test e2e/manifold/tests/proofs_a_failed_runs.rs::a_failed_run_raises_spawns_and_tells_nothing; not-built a style an experience adds (`Style` is the prelude's closed enum: chat, title, subtitle, hint) -->
+  decisions of 2026-12-04, built at text-areas.) `Style` stays the prelude's closed enum
+  (chat, title, subtitle, hint) for 1.0: an experience adds no style of its own [decided
+  by the owner, 2026-12-05 (A10)]. <!-- proof: test crates/patina-db/tests/text_per_reader.rs::text_is_its_message_and_the_build_writes_its_catalog; test crates/patina-db/tests/text_per_reader.rs::an_action_in_text_is_the_readers_binding; test crates/patina-db/tests/text_per_reader.rs::a_quantity_reads_as_its_number_then_its_unit; test crates/patina-db/tests/text_per_reader.rs::a_time_of_day_in_text_is_the_same_for_every_reader; test crates/patina-db/tests/text_per_reader.rs::a_bool_never_goes_into_text; test e2e/manifold/tests/text_forms.rs::a_quantity_and_a_time_of_day_read_for_each_reader; test e2e/manifold/tests/screens_text.rs::a_tell_reaches_the_player_as_the_mods_message; error P0328; test crates/patina-db/tests/tell_everyone.rs::a_team_the_world_and_a_player_are_told; test crates/patina-db/tests/tell_everyone.rs::each_tell_is_its_recipients; test crates/patina-db/tests/tell_everyone.rs::as_takes_a_style_and_for_a_time; test crates/patina-db/tests/tell_everyone.rs::a_zone_tells_the_players_in_it_in_a_style; ladder conformance/M7/hill.pta; test e2e/manifold/tests/gaps_engine.rs::a_team_and_a_player_are_told_in_a_style; test e2e/manifold/tests/proofs_a_failed_runs.rs::a_failed_run_raises_spawns_and_tells_nothing -->
 
 How items-screens-1 built screens, requests and client code's looks [built 2026-11-20;
 each call below PROVISIONAL, owner to confirm, with its alternative]:
@@ -3608,9 +3620,8 @@ change]:
   runs each editor frame; `handle.arc/point/arrow/box(…).drag(sets: setting, snap:)` ties a
   handle to a setting, so dragging is typing in the inspector (undoable, saved, live in a
   development session). Handles set settings only, never state; `draw.` adds lines and
-  labels [E5]. (Not built: `handle.point` and `box`, which wait for a setting that holds
-  a place (r6/editor, below), and an editor that shows gizmos and drags their handles;
-  gizmos wait for the Studio, below.) <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_selected_hinge_shows_its_arc_and_its_angle; test crates/patina-db/tests/gizmos_build.rs::a_dragged_handle_draws_at_its_value; test crates/patina-db/tests/gizmos_build.rs::an_arrow_is_drawn_from_its_place_along_its_direction_as_long_as_its_setting; test crates/patina-db/tests/gizmos_build.rs::a_gizmo_draws_arcs_and_arrows_in_its_order; test crates/patina-db/tests/brushes_check.rs::s3_a_handle_sets_a_setting_never_state; test crates/patina-db/tests/gizmos_check.rs::an_arrow_sets_a_setting_never_state; ladder examples/scripts/10-scatter-brush/mistakes/s3.pta; ladder examples/scripts/10-scatter-brush/hinge_gizmo.pta; not-built handle.point and box (a setting holding a place or a size is undecided) and the editor showing gizmos and dragging them (nothing calls the kernel until the Studio) -->
+  labels [E5]. (Not built: an editor that shows gizmos and drags their handles; gizmos
+  wait for the Studio, below.) <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_selected_hinge_shows_its_arc_and_its_angle; test crates/patina-db/tests/gizmos_build.rs::a_point_and_a_box_are_drawn_at_their_settings_in_the_entitys_frame; test crates/patina-db/tests/gizmos_build.rs::a_dragged_point_or_box_draws_at_its_value; test crates/patina-db/tests/gizmos_build.rs::a_dragged_handle_draws_at_its_value; test crates/patina-db/tests/gizmos_build.rs::an_arrow_is_drawn_from_its_place_along_its_direction_as_long_as_its_setting; test crates/patina-db/tests/gizmos_build.rs::a_gizmo_draws_arcs_and_arrows_in_its_order; test crates/patina-db/tests/brushes_check.rs::s3_a_handle_sets_a_setting_never_state; test crates/patina-db/tests/gizmos_check.rs::an_arrow_sets_a_setting_never_state; ladder examples/scripts/10-scatter-brush/mistakes/s3.pta; ladder examples/scripts/10-scatter-brush/hinge_gizmo.pta; not-built the editor showing gizmos and dragging them (nothing calls the kernel until the Studio) -->
 - Settings are options: a brush's settings become its Tool Options rows, as a
   component's become inspector fields. The type picks the control. A range type
   (`0.0..0.2`, `1..8`, `1m..30m`) gives a slider with those ends and keeps the value
@@ -3678,8 +3689,8 @@ marked]:
   the running game's state and not on the editor's machine (P0959), nor a setting that
   names an asset, whose key its sandbox can't look up (P0969). It calls only what its
   sandbox has (P0958). A handle is tied where it is drawn,
-  `handle.arc(…).drag(sets: …)` (P0968). `handle.arc` and `handle.arrow` are built
-  (r6/editor, below). <!-- proof: test crates/patina-db/tests/gizmos_check.rs::an_arrow_is_tied_where_it_is_drawn; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_reads_no_var; error P0959; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_reads_no_asset_setting; error P0969; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_calls_only_what_the_sandbox_has; error P0958; test crates/patina-db/tests/gizmos_check.rs::a_handle_is_tied_where_it_is_drawn; error P0968; test crates/patina-db/tests/brushes_check.rs::a_gizmo_reads_its_components_settings_and_entity_and_draws -->
+  `handle.arc(…).drag(sets: …)` (P0968). `handle.arc`, `handle.arrow`, `handle.point`
+  and `handle.box` are built (r6/editor and r7/answers, below). <!-- proof: test crates/patina-db/tests/gizmos_check.rs::an_arrow_is_tied_where_it_is_drawn; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_reads_no_var; error P0959; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_reads_no_asset_setting; error P0969; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_calls_only_what_the_sandbox_has; error P0958; test crates/patina-db/tests/gizmos_check.rs::a_handle_is_tied_where_it_is_drawn; error P0968; test crates/patina-db/tests/brushes_check.rs::a_gizmo_reads_its_components_settings_and_entity_and_draws -->
 - **Directions** (`.up` and the others) are built everywhere, as places a metre that way
   from the origin. <!-- proof: test crates/patina-db/tests/reach_body.rs::feet_become_the_eye_in_one_move; test crates/patina-syntax/tests/format_rules.rs::a_gizmos_handle_and_directions_format -->
 - **`snap: 0`** snaps to the setting's step, or not at all when it has none (the kernel
@@ -3698,25 +3709,41 @@ marked]:
   call, so the editor may call it each tick. Not built: no host calls the kernel yet,
   each tick or otherwise, nor sets a drag's value on release. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::each_call_draws_its_rows_alone_so_the_editor_calls_it_each_tick; not-built an editor calling the kernel each editor tick and setting a drag on release (no host calls the kernel yet) -->
 
-How r6/editor built the arrow [2026-12-05; the arrow's form is a provisional call
-awaiting the owner, each with its alternative]:
+How r6/editor built the arrow [2026-12-05; the arrow's form as built is decided by the
+owner, 2026-12-05 (A3)]:
 - **`handle.arrow(from: place, along: direction, length: distance)`** draws an arrow from
   a place along a direction, `length` long; `.drag(sets: setting, snap:)` ties it to a
   distance setting of the component, which dragging its tip along the direction sets, as
   the studio editing design (2026-11-08, proposed) maps an arrow: a distance along an
   axis. An arc ties an angle and an arrow a distance; another kind is a type error at
-  `sets:`. The alternatives: `at:`/`axis:` after the arc's words, or an arrow setting a
-  plain number too. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::an_arrow_ties_a_distance_and_says_its_range_and_step; test crates/patina-db/tests/gizmos_check.rs::an_arrow_builds_tied_to_a_distance_setting; test crates/patina-db/tests/gizmos_check.rs::an_arrow_sets_a_distance_not_an_angle -->
+  `sets:`. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::an_arrow_ties_a_distance_and_says_its_range_and_step; test crates/patina-db/tests/gizmos_check.rs::an_arrow_builds_tied_to_a_distance_setting; test crates/patina-db/tests/gizmos_check.rs::an_arrow_sets_a_distance_not_an_angle -->
 - **An arrow's direction is as written**, in the world, as `.up` and `.north` are
-  everywhere and a part's `position` is; only an arc's angles are the entity's. The
-  alternative: the editor turning an arrow by the entity's facing, as it turns an arc. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_gizmo_draws_arcs_and_arrows_in_its_order -->
+  everywhere and a part's `position` is; only an arc's angles are the entity's. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_gizmo_draws_arcs_and_arrows_in_its_order -->
 - **The kernel's wire is 1.1**: a handle in a reply is its case (`0` an arc, `1` an
   arrow) then its numbers (an arrow's: where it starts, its direction, its length), then
   its tie; a reply that draws no arrow reads as 1.0's. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::an_arrow_is_drawn_from_its_place_along_its_direction_as_long_as_its_setting; test crates/patina-db/tests/gizmos_build.rs::the_hinges_gizmo_describes_the_setting_its_handle_ties -->
-- **`handle.point` and `handle.box` are not built**: a point sets a place and a box a
-  size (the studio editing design's `Vector { Distance }`), and no setting holds a place
-  or a size yet: which a setting may hold, written how, and whether in the entity's frame,
-  is the owner's question. <!-- proof: not-built handle.point and handle.box (a setting holding a place or a size is undecided) -->
+How r7/answers built the point and the box [the owner's decisions, 2026-12-05 (A2),
+except where marked]:
+- **A place setting** is written `let spawn_at = Vec3(x: 0m, y: 1m, z: 2m)`, each axis
+  labelled and a distance, all three given (P0433; P0430, P0431, P0432 as a struct's
+  fields), in the entity's frame. The engine keeps it as a record of three distances in
+  metres, its default the written-out place; code reads it as written, an offset from
+  the entity. (`Vec3(…)` is a place setting's default only: no expression builds a
+  `Vec3` from its axes, which no decision asks for. Not built: turning a place setting
+  into the world by the entity's facing in game code.) <!-- proof: test crates/patina-db/tests/place_settings.rs::a_place_setting_is_declared_as_three_distances_with_its_written_default; test crates/patina-db/tests/place_settings.rs::a_place_setting_the_entity_lacks_reads_its_declared_default; test crates/patina-db/tests/place_settings.rs::a_place_setting_reads_what_the_entity_holds; test crates/patina-db/tests/place_settings.rs::a_place_settings_default_writes_each_axis_as_a_distance; error P0433; not-built turning a place setting into the world by the entity's facing in game code -->
+- **`handle.point(at:)` and `handle.box(at:, size:)`** each `.drag(sets: place, snap:)`:
+  a point sets a place, a box its size, centred on its place; another kind is a type
+  error at `sets:`. A snap is a distance, for each axis. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_point_and_a_box_are_drawn_at_their_settings_in_the_entitys_frame; test crates/patina-db/tests/gizmos_check.rs::a_point_or_a_box_sets_a_place_not_an_angle -->
+- **A point's place and a box's centre and size are in the entity's frame**, as the
+  place setting is, and unlike an arrow's: the kernel answers them as the code wrote
+  them, and the editor places them by the entity's position and facing, which the
+  request doesn't carry [decided under the owner's delegation, 2026-12-05, following
+  A2's entity frame; the alternative: the kernel given the entity's place and facing
+  and answering in the world]. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_point_and_a_box_are_drawn_at_their_settings_in_the_entitys_frame; not-built an editor placing a kernel's point or box by the entity's position and facing -->
+- **The kernel's wire is 1.2**: a handle's case `2` (a point: its place) and `3` (a box:
+  its centre, then its size), three `f64`s each; a place setting's kind is `3` in
+  `describe`, and a dragged place is three `f64`s in the request. A gizmo that ties no
+  place reads as 1.1's apart from the version. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_place_setting_a_handle_ties_is_described_as_a_place; test crates/patina-db/tests/gizmos_build.rs::a_dragged_point_or_box_draws_at_its_value -->
 
 ## Quests
 

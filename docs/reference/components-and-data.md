@@ -41,6 +41,7 @@ type picks the inspector's control:
 | `let hill: Zone`, `let spawn: Marker` | a thing placed in the world, chosen in the viewport |
 | `let ids: [int] = [1, 2]` | a list of written-out values |
 | `let rule: Rule = Rule(count: 3, delay: 2s)` | a struct, field by field |
+| `let spawn_at = Vec3(x: 0m, y: 1m, z: 2m)` | a place in the entity's frame |
 
 A setting with no value points at a placed thing. The studio flags it until it is set,
 and the engine won't let code despawn a thing a setting points at. Its type stays `Zone`,
@@ -57,6 +58,12 @@ given (P0433). A struct holding anything else, such as a place or an asset, isn'
 setting (P0418), and a struct setting is never `none` (P0414). The engine keeps it as a
 record of its fields, which data sets like any setting; the inspector's form for one
 comes with the Studio.
+
+A setting may be a place: `let spawn_at = Vec3(x: 0m, y: 1m, z: 2m)`, each axis
+labelled and a distance, all three given (P0433). It is in the entity's frame: x east, y
+up and z south of the entity as it was placed, turned with it. Code reads it as written,
+an offset from the entity. The engine keeps it as a record of three distances in metres;
+a gizmo's `handle.point` and `handle.box` drag one ([The editor](editor.md#gizmos)).
 
 ```patina
 struct Wave {

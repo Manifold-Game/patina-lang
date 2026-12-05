@@ -68,6 +68,8 @@ pub const GIZMO_TARGETS: &[&str] = &[
     "guest:handle",
     "guest:handle.arc",
     "guest:handle.arrow",
+    "guest:handle.point",
+    "guest:handle.box",
     "guest:handle.drag",
     "guest:part.position",
     "guest:draw.label",

@@ -1637,3 +1637,21 @@ host fn Handles.arrow(from: Vec3, along: Vec3, length: distance) -> ArrowHandle 
 // Tie the arrow to a distance setting of the gizmo's component: dragging its tip
 // sets it, snapping to `snap`. Undoable and saved, as typing it in the inspector is.
 host fn ArrowHandle.drag(sets: distance, snap: distance = 0m) = "guest:handle.drag"
+
+// ---- A gizmo's point and box [E5; A2, the owner's decision, 2026-12-05] ----
+// (Last, so every binding above keeps its place.)
+host type PointHandle: unit
+// A point at a place in the entity's frame, as a `Vec3` setting holds it: the point
+// is dragged anywhere.
+host fn Handles.point(at: Vec3) -> PointHandle = "guest:handle.point"
+// Tie the point to a `Vec3` setting of the gizmo's component: dragging it sets the
+// place, each axis snapping to `snap`. Undoable and saved, as typing it in the
+// inspector is.
+host fn PointHandle.drag(sets: Vec3, snap: distance = 0m) = "guest:handle.drag"
+host type BoxHandle: unit
+// A box of a size centred on a place, both in the entity's frame: its faces are
+// dragged, each opposite face moving with it.
+host fn Handles.box(at: Vec3, size: Vec3) -> BoxHandle = "guest:handle.box"
+// Tie the box to a `Vec3` setting of the gizmo's component that holds its size:
+// dragging a face sets it, each axis snapping to `snap`.
+host fn BoxHandle.drag(sets: Vec3, snap: distance = 0m) = "guest:handle.drag"

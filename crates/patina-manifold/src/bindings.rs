@@ -222,6 +222,10 @@ pub enum EditorMember {
     Arc,
     /// `handle.arrow(from:, along:, length:)` [r6/editor].
     Arrow,
+    /// `handle.point(at:)` [A2].
+    Point,
+    /// `handle.box(at:, size:)` [A2].
+    Box,
     /// `….drag(sets:, snap:)`: the setting's index, and the snap.
     Drag,
     /// A part's `position`, as the editor draws the model.
@@ -245,6 +249,8 @@ impl EditorMember {
             "guest:handle" => Self::Handle,
             "guest:handle.arc" => Self::Arc,
             "guest:handle.arrow" => Self::Arrow,
+            "guest:handle.point" => Self::Point,
+            "guest:handle.box" => Self::Box,
             "guest:handle.drag" => Self::Drag,
             "guest:part.position" => Self::PartPosition,
             "guest:draw.label" => Self::Label,
@@ -256,7 +262,14 @@ impl EditorMember {
     pub fn brush(self) -> bool {
         !matches!(
             self,
-            Self::Handle | Self::Arc | Self::Arrow | Self::Drag | Self::PartPosition | Self::Label
+            Self::Handle
+                | Self::Arc
+                | Self::Arrow
+                | Self::Point
+                | Self::Box
+                | Self::Drag
+                | Self::PartPosition
+                | Self::Label
         )
     }
 }
@@ -803,6 +816,8 @@ const EDITOR_READS: &[&str] = &[
     "guest:handle",
     "guest:handle.arc",
     "guest:handle.arrow",
+    "guest:handle.point",
+    "guest:handle.box",
     "guest:vec.up",
     "guest:vec.down",
     "guest:vec.north",
@@ -830,6 +845,8 @@ pub const EDITOR_TARGETS: &[&str] = &[
     "guest:handle",
     "guest:handle.arc",
     "guest:handle.arrow",
+    "guest:handle.point",
+    "guest:handle.box",
     "guest:handle.drag",
     "guest:vec.up",
     "guest:vec.down",

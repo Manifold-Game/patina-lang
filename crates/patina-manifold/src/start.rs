@@ -96,6 +96,17 @@ pub fn cells(
             }
             v
         }
+        // A place setting, `Vec3(x:, y:, z:)`: its three axes in metres, in the
+        // entity's frame [A2; the owner's decision, 2026-12-05].
+        (Ty::Host(h), Const::Struct(axes))
+            if h.repr == patina_sema::Repr::Point && axes.len() == 3 =>
+        {
+            let mut v = Vec::new();
+            for c in axes {
+                v.extend(cells(Ty::Distance, c, text)?);
+            }
+            v
+        }
         // A map starts empty: no rows, anywhere [A5].
         (Ty::Map(_), Const::Empty) => vec![Cell::I32(0), Cell::I32(0)],
         // A list setting: its items, each as its own value is.

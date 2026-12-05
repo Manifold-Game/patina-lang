@@ -155,10 +155,12 @@ fn a_kept_area_starts_as_none_and_the_engine_knows_its_shape() {
 #[test]
 fn a_var_keeps_an_area_or_a_place_only_as_one_that_may_be_missing() {
     // As a `Vec3`: nothing to start one at but `none`.
-    for ty in ["BlockPos", "Area"] {
-        let src = format!("component Plot {{\n    var at: {ty}\n}}\n");
-        assert!(errors(&src).contains(&"P0407"), "{ty}: {:?}", errors(&src));
-    }
+    let src = "component Plot {\n    var at: BlockPos\n}\n";
+    assert!(errors(src).contains(&"P0407"), "{:?}", errors(src));
+    // An enum whose cases carry values is kept [A9], starting at a case that carries
+    // nothing: every case of an `Area` carries values, so nothing starts one.
+    let src = "component Plot {\n    var at: Area\n}\n";
+    assert_eq!(errors(src), ["P0434"]);
 }
 
 // ---- 2. `==` on two areas, and on two places -------------------------------------

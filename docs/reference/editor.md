@@ -109,15 +109,18 @@ browser.
 - `handle.arrow(from:, along:, length:)` is an arrow from a place along a direction,
   `length` long; `.drag(sets: setting, snap:)` ties it to a distance setting, which
   dragging its tip along the direction sets.
+- `handle.point(at:)` is a point at a place; `.drag(sets: setting, snap:)` ties it to a
+  place setting (a `Vec3`), which dragging it sets, each axis snapping to `snap`.
+- `handle.box(at:, size:)` is a box of a size centred on a place; `.drag(sets: setting,
+  snap:)` ties it to a place setting holding its size, which dragging a face sets (the
+  opposite face moves with it, so the box stays centred).
 - `draw.label(text, at:)` puts words in the world for the frame.
 
 A gizmo reads its component's settings, never its vars (the running game's state isn't
 on the editor's machine), and not a setting that names an asset. A handle is tied where
 it is drawn. Each drawing is worked out from what the editor hands it that tick, a
-handle being dragged at its dragged value. `handle.arc` and `handle.arrow` are built;
-`handle.point` and `handle.box`, which set a place or a size, are not, since a setting
-can't hold a place yet. Nothing calls a gizmo yet: gizmos wait for the studio that will
-host them. The game never runs one.
+handle being dragged at its dragged value. Nothing calls a gizmo yet: gizmos wait for
+the studio that will host them. The game never runs one.
 
 ```patina
 component Hinge {
@@ -155,6 +158,25 @@ gizmo for Lamp {
     on draw(selected: bool) {
         handle.arrow(from: bulb.position, along: .down, length: reach)
             .drag(sets: reach, snap: 0)
+    }
+}
+```
+
+A point and a box set places. A place setting is written `Vec3(x:, y:, z:)`, each axis a
+distance from the entity in its own frame (x east, y up and z south of the entity as it
+was placed, turned with it), so a point and a box are drawn in the entity's frame too:
+the editor places them by where the entity stands and how it faces.
+
+```patina
+component Spawner {
+    let spawn_at = Vec3(x: 0m, y: 1m, z: 2m)   // where a wave appears
+    let area = Vec3(x: 6m, y: 3m, z: 6m)       // the box a wave fills
+}
+
+gizmo for Spawner {
+    on draw(selected: bool) {
+        handle.point(at: spawn_at).drag(sets: spawn_at, snap: 0.5m)
+        handle.box(at: spawn_at, size: area).drag(sets: area, snap: 1m)
     }
 }
 ```
