@@ -1,0 +1,68 @@
+// Calls on another entity and components added at run time (proofs_e_calls.rs).
+
+enum Oops {
+    bad
+}
+
+// On the caller's entity: what a call on another entity did to it.
+component Tally {
+    sync var touched = 0
+
+    pub fn add() {
+        touched += 1
+    }
+}
+
+// Called on its entity: it changes itself and the caller's entity, then fails if
+// asked to.
+component Callee {
+    sync var n = 0
+
+    pub fn bump(caller: Entity with Tally, broken: int) -> int fails Oops {
+        n += 1
+        caller.Tally.add()
+        if broken == 1 {
+            fail .bad
+        }
+        return n
+    }
+}
+
+// Calls every callee, handling a failure, before and after changing itself.
+component Caller {
+    sync var before = 0
+    sync var got = 0
+    sync var failed = 0
+    sync var after = 0
+
+    on request poke(player: Player, broken: int) {
+        before += 1
+        for e: Entity with Callee in world.all(Callee) {
+            let r = e.Callee.bump(caller: entity, broken: broken) ?? -1
+            if r < 0 {
+                failed += 1
+            } else {
+                got += r
+            }
+        }
+        after += 1
+    }
+}
+
+// Added at run time: by itself in a run that goes on, and in one that fails.
+component Extra {
+    sync var lit = 1
+}
+
+component Grower {
+    sync var grown = 0
+
+    on request grow(player: Player, broken: int) {
+        entity.add(Extra)
+        grown += 1
+        if broken == 1 {
+            var xs = [1]
+            xs[5] = 1
+        }
+    }
+}
