@@ -4926,8 +4926,13 @@ fn var_sig(
                 );
                 None
             }
-            // A map keyed by an item's id: the ids last the session [O6].
-            Some(Ty::Map(kv)) if is_item_id(cx.prelude, kv.0) => {
+            // A map keyed by an item's id: the ids last the session, so a server
+            // component's var can't keep one; a client component's, which doesn't
+            // save, may [O6; item-id].
+            Some(ty) if matches!(ty, Ty::Map(kv) if is_item_id(cx.prelude, kv.0)) => {
+                if client {
+                    return Some((ty, at));
+                }
                 diags.push(
                     Diagnostic::error(
                         "P0407",

@@ -187,6 +187,9 @@ enum Op {
     Start,
     /// `world.all(…)`: a question of the server's world.
     Query,
+    /// `if mod x`: whether a dependency loaded, which the engine answers the server
+    /// alone (`calls.is-loaded`, E2).
+    ModLoaded(String),
     /// A call through a trait, by its name (`Freezable.freeze`).
     Trait(String),
     Amount,
@@ -652,6 +655,9 @@ impl Pass<'_> {
                 w.stmt,
             ),
             ExprKind::Query { .. } => (w.found)(Op::Query, at, w.in_server, w.stmt),
+            ExprKind::ModLoaded(id) => {
+                (w.found)(Op::ModLoaded(id.clone()), at, w.in_server, w.stmt)
+            }
             ExprKind::TraitCall { name, .. } => {
                 (w.found)(Op::Trait(name.clone()), at, w.in_server, w.stmt)
             }
@@ -827,6 +833,7 @@ pub fn check(
                     Op::Emit(e) => Some(format!("emits `{e}`")),
                     Op::Start => Some("starts a task".into()),
                     Op::Query => Some("asks `world.all`".into()),
+                    Op::ModLoaded(id) => Some(format!("asks whether `{id}` loaded")),
                     Op::Trait(f) => {
                         let what = format!("calls `{f}` through a trait");
                         if s.through_trait.is_none() {
@@ -1316,6 +1323,18 @@ pub fn check(
                             "`world.all` asks the server's world, so in predicted code it goes in `server { }`",
                         )
                         .help("The player's machine has only what it can see."),
+                    )),
+                    // Whether a mod loaded is the engine's answer to the server
+                    // (`calls.is-loaded`, E2): the player's machine isn't asked.
+                    Op::ModLoaded(id) if !in_server => out.push(wrap_fix(
+                        Diagnostic::error(
+                            "P0835",
+                            at,
+                            format!(
+                                "`if mod` asks the engine whether `{id}` loaded, which only the server answers, so in predicted code it goes in `server {{ }}`"
+                            ),
+                        )
+                        .help("Wrap it in `server { }`, so the player's machine skips it and the server runs it once."),
                     )),
                     // A thing may be another mod's, and the engine gives a predicted
                     // run only the presser's own components: outside `server { }`

@@ -70,7 +70,8 @@ component Fountain {
 `if mod pumps { … } else { … }` runs its block when the optional dependency `pumps` is
 loaded, and its `else` when it isn't; the dependency's names exist only in the first
 block. Whether it loaded is the engine's answer for the load
-([Mods and dependencies](mods.md#dependencies)).
+([Mods and dependencies](mods.md#dependencies)), which only the server is given: in a
+`predicted` handler an `if mod` goes in `server { }` (P0835).
 
 ## `match`
 
