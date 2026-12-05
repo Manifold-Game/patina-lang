@@ -2974,6 +2974,12 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   [the owner's decision, 2026-12-05; built 2026-12-05, r6/cross-mod, on the engine as it
   was: its E5 keys an offer by the type and the method, a block's offer id as a
   component's type id, and calls the offering mod's block export with the cell]. <!-- proof: test crates/patina-db/tests/crossmod.rs::g_a_glue_mod_offers_a_dependencys_trait_for_another_dependencys_component; test crates/patina-db/tests/crossmod.rs::g_a_glue_mod_names_a_dependencys_pub_component_and_writes_the_trait; test e2e/manifold/tests/crossmod.rs::a_glue_mod_offers_a_trait_for_another_mods_component; test e2e/manifold/tests/crossmod.rs::a_second_glue_mods_clashing_offer_is_refused_at_load; test crates/patina-db/tests/audit_deps.rs::a_glue_extend_reads_a_dependencys_pub_var; test crates/patina-db/tests/crossmod.rs::g_a_glue_mod_offers_a_trait_for_a_dependencys_block_type; test crates/patina-db/tests/crossmod.rs::g_a_glue_mod_names_a_dependencys_pub_block_and_writes_the_trait; test e2e/manifold/tests/crossmod.rs::a_glue_mod_offers_a_trait_for_another_mods_block_type; test e2e/manifold/tests/crossmod.rs::a_second_glue_mods_clashing_offer_for_a_block_type_is_refused_at_load; ladder conformance/X3/emberrails__glue.pta -->
+- A found block has `.cell`, its `BlockPos` (`self.cell` in such a glue, so
+  `world.set_block(self.cell.above, …)` works), as well as `.position`, its centre; and
+  where there is no entity (a glue on a block, a block's own code) a bare function that
+  acts at a place it is given and on no entity, `play_cue(@sound, at:)`, reaches the
+  world, as it would from an entity; one that acts on an entity (`make_noise`) stays
+  P0438 [A6; decided by the owner, 2026-12-05]. <!-- proof: test crates/patina-db/tests/crossmod.rs::g_a_glue_on_a_block_has_its_cell_and_plays_a_cue_at_a_place; test crates/patina-db/tests/blocks_backend.rs::a_blocks_own_code_plays_a_cue_at_a_place; test e2e/manifold/tests/crossmod.rs::a_glue_on_a_block_plays_a_cue_at_it_and_knows_its_cell; ladder conformance/X3/emberrails__glue.pta -->
 - Built for blocks 2026-11-16. `world.all(Freezable, within:, of:)` finds blocks and
   entities in one search, nearest first, at any distance the region query takes (up to
   256 m), and costs nothing for chunks that hold no offering block. A thing found is

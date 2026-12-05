@@ -1841,6 +1841,74 @@ fn g_a_glue_mod_offers_a_trait_for_a_dependencys_block_type() {
     }
 }
 
+/// Inside a glue on a dependency's block type there is no entity: a found block's
+/// `self.cell` is where it is, a `BlockPos` (`world.set_block` takes it), and a bare
+/// `play_cue(…, at:)` reaches the world, as it would from an entity, through the
+/// host's sound at a place [A6; the owner's decision, 2026-12-05]. A function that
+/// acts on an entity is still no block's (P0438), and `.cell` is no function.
+#[test]
+fn g_a_glue_on_a_block_has_its_cell_and_plays_a_cue_at_a_place() {
+    let Some(backend) = backend() else { return };
+    const FLARE: &str = "pub trait Flares {
+    fn flare() acts
+}
+";
+    let surfaces = || {
+        vec![
+            beltworks_surface(),
+            provider(&backend, "sheen", SHINE),
+            provider(&backend, "flaring", FLARE),
+        ]
+    };
+    let b = dependent(
+        &backend,
+        "extend Conveyor: Shiny {
+    fn shine() -> int {
+        let at: BlockPos = self.cell
+        if let belt = self.beltworks.Conveyor {
+            return belt.cell.y * 10 + at.above.y
+        }
+        return 0
+    }
+}
+
+extend Conveyor: Flares {
+    fn flare() acts {
+        play_cue(@game:arrow_shot, at: self.position)
+        world.tell(\"A conveyor at {self.cell.y} flares.\")
+    }
+}
+",
+        surfaces(),
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let linked = b.linked.expect("it links");
+    let pir = format!("{:?}", linked.pir);
+    assert!(pir.contains("patina.host.play_cue"), "the world's sound at a place");
+    assert!(
+        linked.contract_toml.contains("name = \"play-sound\"")
+            || linked.contract_toml.contains("play_sound")
+            || linked.contract_toml.contains("play-sound"),
+        "{}",
+        linked.contract_toml
+    );
+
+    // An entity's own function is still no block's; `.cell` is no function.
+    let got = errors(&dependent(
+        &backend,
+        "extend Conveyor: Flares {
+    fn flare() acts {
+        make_noise(3)
+    }
+}
+",
+        surfaces(),
+    ));
+    assert_eq!(got.len(), 1, "{got:#?}");
+    assert_eq!(got[0].0, "P0438", "{got:#?}");
+    assert_eq!(got[0].1, "A block has no `make_noise`.");
+}
+
 /// What a glue mod's `extend` of a dependency's block names and writes: a block no
 /// dependency gives (P0424), one whose surface names no key (P0424), the trait's
 /// function (P0425), and the block's state, which stays its own mod's (P0438).

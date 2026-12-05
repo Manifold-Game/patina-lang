@@ -3120,7 +3120,7 @@ impl Lw<'_> {
             TK::Query { .. } => self.expr_query(e),
             TK::TraitCall { .. } => self.expr_trait_call(e),
             TK::ThingEntity(..) => self.expr_thing_entity(e),
-            TK::ThingBlock(..) | TK::BlockAs { .. } | TK::BlockCentre(..) => {
+            TK::ThingBlock(..) | TK::BlockAs { .. } | TK::BlockCentre(..) | TK::BlockCell(..) => {
                 self.expr_found_block(e)
             }
             TK::ThingOn(..) => self.expr_thing_on(e),
@@ -3282,6 +3282,23 @@ impl Lw<'_> {
                             ValTy::F64,
                             Expr::Bin(BinOp::Add, ValTy::F64, at, Operand::F64(0.5f64.to_bits())),
                         )
+                    })
+                    .collect()
+            }
+            // Its cell: x, y and z as the search keeps them, each a whole number
+            // [A6; the owner's decision, 2026-12-05].
+            TK::BlockCell(value) => {
+                let v = self.expr(value);
+                let (xy, zc) = (v[3].clone(), v[4].clone());
+                let y = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::ShrU, ValTy::I64, xy.clone(), Operand::I64(32)),
+                );
+                [xy, y, zc]
+                    .into_iter()
+                    .map(|w| {
+                        let k = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, w));
+                        self.set(ValTy::I64, Expr::Un(UnOp::ExtendS, ValTy::I32, k))
                     })
                     .collect()
             }
