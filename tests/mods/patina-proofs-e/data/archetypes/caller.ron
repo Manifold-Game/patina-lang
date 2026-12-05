@@ -1,0 +1,6 @@
+Archetype(id: "patina-proofs-e:caller", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "patina-proofs-e:caller": (),
+        "patina-proofs-e:tally": (),
+    })

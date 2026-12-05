@@ -186,7 +186,7 @@ fn a_saved_world_served_twice_draws_the_same() {
     let kept = tempfile::tempdir().unwrap();
     // The saved world, kept before anything is drawn in it.
     let mut r = r.restart_with(|dir| copy_dir(&dir.join("saves"), kept.path()));
-    let mut draws = |r: &mut proofs_e_rig::Rig| {
+    let draws = |r: &mut proofs_e_rig::Rig| {
         r.play(7.0);
         let dicer = r.by_id(id).expect("the dicer");
         support::ints(&r.bytes(dicer, "dicer--public"))
