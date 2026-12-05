@@ -680,6 +680,12 @@ pub struct Resolved {
     /// `timer_runs`, `catch_ups` and `script_event`, from the bundle; `None` from
     /// an engine with no block events [B3, B4, B5; reach-1].
     pub block_bits: Option<BlockBits>,
+    /// Block-timer guards (feature `block_timer_guards`): `Block.timer_held`'s
+    /// host bit and `HostEvent::BlockTimerHeld`'s variant. A block timer whose
+    /// code opens with a check of the world is then held in a world where the
+    /// check is false (`block-ticks.pause-in`), and asked again when the engine
+    /// says it would have run there. `None` on an engine without it.
+    pub block_timer_held: Option<(u32, u32)>,
     /// `on screen_closed`: the prelude's event and `HostEvent::ScreenClosed`'s
     /// variant [C5; items-screens-1].
     pub screen_closed: Option<(BindingId, u32)>,
@@ -1916,6 +1922,17 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         }),
         _ => None,
     };
+    let block_timer_held = if d.features.get("block_timer_guards") == Some(&true) {
+        match (
+            d.event("Block", "timer_held"),
+            bundle.schemas.variant("HostEvent", "BlockTimerHeld"),
+        ) {
+            (Ok(ev), Ok(v)) => Some((ev.bit, v.index)),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let script_event = bundle
         .schemas
         .variant("HostEvent", "ScriptEvent")
@@ -2004,6 +2021,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         component_catch_up,
         request_event,
         block_bits,
+        block_timer_held,
         screen_closed,
         asset_registries: d.assets.clone(),
         server_assets: d

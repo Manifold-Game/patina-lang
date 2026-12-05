@@ -3124,11 +3124,19 @@ impl Backend {
                         .iter()
                         .any(|(c, which, _)| *c == ci && *which == BodyRef::Check(hi))
                         .then(|| patina_sema::blocks::world_check_name(&h.qualified));
+                    // Held in a world where the check is false, on an engine with
+                    // block-timer guards; a range timer keeps a due per block and is
+                    // asked for each record instead.
+                    let guard = (check.is_some()
+                        && self.resolved.block_timer_held.is_some()
+                        && !matches!(form, patina_sema::items::BlockTimer::Range(..)))
+                    .then(|| h.qualified.clone());
                     r.timers.push(blocks::BlockTimer {
                         key: format!("{}:{}", input.mod_id, h.qualified),
                         function: f.qualified.clone(),
                         label,
                         check,
+                        guard,
                     });
                     block_timer_decls.push(decls::BlockTimerDecl {
                         name: h.qualified.clone(),
@@ -3227,6 +3235,13 @@ impl Backend {
             }
             if block_runs.iter().any(|r| !r.events.is_empty()) {
                 bits |= 1 << bb.script_event;
+            }
+            if let Some((held, _)) = self.resolved.block_timer_held
+                && block_runs
+                    .iter()
+                    .any(|r| r.timers.iter().any(|t| t.guard.is_some()))
+            {
+                bits |= 1 << held;
             }
             handlers.push(HandlerDecl {
                 system: blocks::SYSTEM_BLOCKS.into(),

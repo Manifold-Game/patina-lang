@@ -2136,6 +2136,12 @@ pub struct BlockTimer {
     /// the type's blocks due in one world in a record, whose code runs only where
     /// it says the code goes on (the engine note of B4).
     pub check: Option<String>,
+    /// Its name (the handler's), when the engine holds it in a world where its
+    /// check is false (block-timer guards): `block-ticks.pause-in` there, and
+    /// `resume-in` once the check, asked again when the engine says the timer
+    /// would have run there (`HostEvent::BlockTimerHeld`), lets the code go on.
+    /// Never a range timer's.
+    pub guard: Option<String>,
 }
 
 impl BlockRuns<'_> {
@@ -2221,6 +2227,11 @@ impl Glue<'_> {
     /// order, a world's together, so a record is asked once for each world its
     /// cells are in, not once for each cell (the engine note of B4). Every cell's
     /// code still opens with the check, so a cell that goes on reads it again.
+    ///
+    /// `hold`: on an engine with block-timer guards, `block-ticks.pause-in` and
+    /// the timer's name, called where the check returns, so the engine holds the
+    /// timer in that world until the check, asked again, lets it go
+    /// ([`Glue::held_timer`]).
     #[allow(clippy::too_many_arguments)]
     fn world_check(
         &self,
@@ -2231,6 +2242,7 @@ impl Glue<'_> {
         cell: [Local; 5],
         ty: Local,
         ctx: Local,
+        hold: Option<(&patina_ir::Callee, &(Operand, Operand))>,
     ) -> Result<Local, String> {
         let [known, hi, lo, returns] = asked;
         let same_hi = b.bin64(BinOp::Eq, l(cell[0]), l(hi));
@@ -2252,12 +2264,58 @@ impl Glue<'_> {
             b.assign(returns, Expr::Op(l(r)));
             let g = self.cell_global(m);
             b.emit(Inst::SetGlobal(g, l(before)));
+            if let Some((pause_in, (name, len))) = hold {
+                b.if_(l(r), |b| {
+                    let args = vec![name.clone(), len.clone(), l(cell[0]), l(cell[1])];
+                    b.call(pause_in.clone(), args, &[ValTy::I32]);
+                });
+            }
             b.assign(known, Expr::Op(i32c(1)));
             b.assign(hi, Expr::Op(l(cell[0])));
             b.assign(lo, Expr::Op(l(cell[1])));
         });
         said?;
         Ok(b.un(UnOp::Eqz, ValTy::I32, l(returns)))
+    }
+
+    /// A timer held in world (`hi`, `lo`) would have run there
+    /// (`HostEvent::BlockTimerHeld`, block-timer guards): its check (`check`),
+    /// asked in that world, and where it now lets the code go on,
+    /// `block-ticks.resume-in` (`resume_in`, with the timer's name) so the timer
+    /// runs there again. The check reads only the world: the cell it is asked in
+    /// is the world's, at no place, of type `ty`, read from no chunk.
+    #[allow(clippy::too_many_arguments)]
+    fn held_timer(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        check: &str,
+        space: (Local, Local),
+        ty: Local,
+        ctx: Local,
+        resume_in: (&patina_ir::Callee, &(Operand, Operand)),
+    ) {
+        let (hi, lo) = space;
+        let g = self.cell_global(m);
+        let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let rec = Self::alloc(b, CELL_SIZE.next_multiple_of(8), 8);
+        b.store(MemTy::I64, l(rec), CELL_SPACE_HIGH, l(hi));
+        b.store(MemTy::I64, l(rec), CELL_SPACE_LOW, l(lo));
+        for at in [CELL_X, CELL_Y, CELL_Z, CELL_VALUE, CELL_BY, CELL_BROKEN] {
+            b.store(MemTy::I32, l(rec), at, i32c(0));
+        }
+        b.store(MemTy::I32, l(rec), CELL_TYPE, l(ty));
+        b.emit(Inst::SetGlobal(g, l(rec)));
+        let zero = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let subject = cell_subject(b, [hi, lo, zero, zero, zero]);
+        let r = b.call_fn(check, vec![l(ctx), i64c(0), l(subject)], &[ValTy::I32])[0];
+        b.emit(Inst::SetGlobal(g, l(before)));
+        let goes = b.un(UnOp::Eqz, ValTy::I32, l(r));
+        let (resume_in, (name, len)) = resume_in;
+        b.if_(l(goes), |b| {
+            let args = vec![name.clone(), len.clone(), l(hi), l(lo)];
+            b.call(resume_in.clone(), args, &[ValTy::I32]);
+        });
     }
 
     /// One handler of a block's, on `cell` of type `ty`: the cell entered, the
@@ -2575,6 +2633,38 @@ impl Glue<'_> {
         let (commit, _) = self.import(m, &journal, "commit")?;
         let (enter, _) = self.import(m, &diag, "enter")?;
         let (leave, _) = self.import(m, &diag, "leave")?;
+        // Block-timer guards: a timer held in a world where its check is false.
+        let guarded = runs
+            .iter()
+            .any(|r| r.timers.iter().any(|t| t.guard.is_some()));
+        let guards = if guarded {
+            let ticks = format!("manifold:world/block-ticks@{v}");
+            let (pause_in, pause_sig) = self.import(m, &ticks, "pause-in")?;
+            let (resume_in, resume_sig) = self.import(m, &ticks, "resume-in")?;
+            // `(name, len, space high, space low) -> bool`.
+            for sig in [&pause_sig, &resume_sig] {
+                if sig.params != [ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I64]
+                    || sig.results != [ValTy::I32]
+                {
+                    return Err(format!(
+                        "the host's {}#{} changed shape: this compiler's glue does not call it (a compiler bug)",
+                        sig.module, sig.name
+                    ));
+                }
+            }
+            Some((pause_in, resume_in))
+        } else {
+            None
+        };
+        let guard_names: Vec<Vec<Option<(Operand, Operand)>>> = runs
+            .iter()
+            .map(|r| {
+                r.timers
+                    .iter()
+                    .map(|t| t.guard.as_ref().map(|name| Self::text(m, name)))
+                    .collect()
+            })
+            .collect();
         let catch_ups = runs.iter().any(|r| r.catch_up.is_some());
         let rate = if catch_ups {
             Some(self.import(m, &time, "tick-rate")?.0)
@@ -2608,6 +2698,12 @@ impl Glue<'_> {
         ]
         .into_iter()
         .filter_map(|(v, heard)| heard.then_some(v))
+        .chain(
+            self.resolved
+                .block_timer_held
+                .filter(|_| guarded)
+                .map(|(_, v)| v),
+        )
         .collect();
         skips.only.insert("HostEvent".into(), declared);
         let mut b = FnBuilder::new(SYSTEM_BLOCKS_FN, vec![ValTy::I32], vec![]);
@@ -2852,11 +2948,15 @@ impl Glue<'_> {
                                         let cell = read_owner_cell(b, p);
                                         read_varint(b, p);
                                         b.call(begin.clone(), vec![], &[ValTy::I32]);
+                                        let hold = guards
+                                            .as_ref()
+                                            .zip(guard_names[k][t].as_ref())
+                                            .map(|((pause_in, _), name)| (pause_in, name));
                                         let goes = match (&timer.check, asked) {
                                             (Some(check), Some(asked)) => {
-                                                match self
-                                                    .world_check(m, b, check, asked, cell, id, ctx)
-                                                {
+                                                match self.world_check(
+                                                    m, b, check, asked, cell, id, ctx, hold,
+                                                ) {
                                                     Ok(goes) => Some(goes),
                                                     Err(e) => {
                                                         failure = Err(e);
@@ -2893,6 +2993,54 @@ impl Glue<'_> {
                                         b.emit(Inst::Br(0));
                                     });
                                     b.call(begin.clone(), vec![], &[ValTy::I32]);
+                                });
+                            }
+                        }
+                    });
+                }
+                // `BlockTimerHeld { timer, space }` (block-timer guards, 34): the
+                // timer, held in that world, would have run there; its check is
+                // asked again in it.
+                if let (Some((_, resume_in)), Some((_, held))) =
+                    (&guards, self.resolved.block_timer_held)
+                {
+                    let is_held = is(b, held as i32);
+                    b.if_(l(is_held), |b| {
+                        let (name, n) = text_at(b, p);
+                        let hi = crate::requests::read_be64(b, p);
+                        let lo = crate::requests::read_be64(b, p);
+                        for (k, r) in runs.iter().enumerate() {
+                            for (t, timer) in r.timers.iter().enumerate() {
+                                let (Some(check), Some(guard)) =
+                                    (&timer.check, guard_names[k][t].as_ref())
+                                else {
+                                    continue;
+                                };
+                                let this = same(b, name, n, &timer_keys[k][t]);
+                                b.if_(l(this), |b| {
+                                    let id = match self.block_type_id(m, b, &runs[k].key) {
+                                        Ok(id) => id,
+                                        Err(e) => {
+                                            failure = Err(e);
+                                            return;
+                                        }
+                                    };
+                                    let ctx = match self.block_ctx(m, b, frames, r.component) {
+                                        Ok(ctx) => b.set(ValTy::I32, Expr::Op(ctx)),
+                                        Err(e) => {
+                                            failure = Err(e);
+                                            return;
+                                        }
+                                    };
+                                    self.held_timer(
+                                        m,
+                                        b,
+                                        check,
+                                        (hi, lo),
+                                        id,
+                                        ctx,
+                                        (resume_in, guard),
+                                    );
                                 });
                             }
                         }

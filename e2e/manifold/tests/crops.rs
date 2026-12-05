@@ -49,6 +49,13 @@
 //!   test-only sprig's code opens with `if world.clock.is_night { return }`, a check
 //!   of the world the compiled code asks once for a record's world: by day two sprigs
 //!   count on, at night neither does, and by day again both go on.
+//! - `a_world_check_holds_the_types_timer_while_it_returns` (block-timer guards,
+//!   owner 2026-12-05): where the sprig's check returns, the engine holds its timer
+//!   in that world (`pause-in`) and runs it no more there; when it would have run,
+//!   the mod asks the check again, and by day lets it go (`resume-in`).
+//! - `a_paused_game_holds_block_timers` (Time and waiting): `/time freeze` holds a
+//!   block's `on every`: a sprig counts on by day, stands while the game is paused,
+//!   and counts on after the resume.
 //! - `a_broken_pinata_drops_its_loot_tables_stacks` (blocks-1b, E2): the test-only
 //!   piñata's `on broken` rolls its loot table (`Loot.roll`) and drops the stack it
 //!   gives, minted under the table.
@@ -1246,6 +1253,107 @@ fn a_world_check_stops_a_types_cells_at_night() {
         count(&mut r, a) > night_a && count(&mut r, b) > night_b,
         "by day again both count on"
     );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// The sprig's timer, as the engine registered it.
+const SPRIG_TIMER: &str = "patina-crops:Sprig.every 2t";
+
+/// The worlds the engine holds the sprig's timer in.
+fn sprig_held_in(r: &mut Rig) -> Vec<WorldSpaceId> {
+    r.server
+        .with_world(|world| {
+            let ticks = world.resource::<manifold_server_state::block_ticks::BlockTicks>();
+            let id = ticks
+                .timer_by_key(SPRIG_TIMER)
+                .unwrap_or_else(|| panic!("the engine registered {SPRIG_TIMER}"));
+            ticks.paused_in(id)
+        })
+        .unwrap()
+}
+
+/// Block-timer guards (owner, 2026-12-05): the sprig's code opens with a check of
+/// the world. At night it returns, and the engine holds the timer in this world
+/// (`block-ticks.pause-in`): no sprig counts, and the engine hands the mod no runs
+/// of it. When a sprig would have run, the mod asks the check again; by day it goes
+/// on, the timer is let go (`resume-in`), and both sprigs count on.
+#[test]
+fn a_world_check_holds_the_types_timer_while_it_returns() {
+    let mut r = rig();
+    assert!(!r.time_of_day(0.5), "noon is day");
+    let (a, b) = (r.cell(5), r.cell(6));
+    r.put(a, SPRIG);
+    r.put(b, SPRIG);
+    r.step(10);
+    assert!(sprig_held_in(&mut r).is_empty(), "by day it runs");
+    let count = |r: &mut Rig, at: [i32; 3]| -> i64 {
+        r.prop(at, "count").expect("a sprig").parse().unwrap()
+    };
+    assert!(r.time_of_day(0.0), "midnight is night");
+    r.step(4);
+    assert_eq!(
+        sprig_held_in(&mut r),
+        [WorldSpaceId::DEFAULT],
+        "held where its check returns"
+    );
+    let night = (count(&mut r, a), count(&mut r, b));
+    r.step(20);
+    assert_eq!((count(&mut r, a), count(&mut r, b)), night, "held: none counts");
+    assert!(!r.time_of_day(0.5), "noon again");
+    r.step(6);
+    assert!(sprig_held_in(&mut r).is_empty(), "let go by day");
+    r.step(10);
+    assert!(
+        count(&mut r, a) > night.0 && count(&mut r, b) > night.1,
+        "by day again both count on"
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// Time and waiting: a paused game (`/time freeze`) holds a block's `on every` as
+/// it holds waits and entity timers. A sprig counts on by day, stands still for as
+/// long as the game is paused, and counts on after the resume.
+#[test]
+fn a_paused_game_holds_block_timers() {
+    let mut r = rig();
+    assert!(!r.time_of_day(0.5), "noon is day");
+    let a = r.cell(5);
+    r.put(a, SPRIG);
+    r.step(10);
+    let count = |r: &mut Rig| -> i64 { r.prop(a, "count").expect("a sprig").parse().unwrap() };
+    let pause = |r: &mut Rig, paused: bool| {
+        r.server
+            .with_world(move |world| {
+                if !world.contains_resource::<manifold_engine::sim::SimulationControl>() {
+                    world.insert_resource(manifold_engine::sim::SimulationControl::default());
+                }
+                world
+                    .resource_mut::<manifold_engine::sim::SimulationControl>()
+                    .paused = paused;
+            })
+            .unwrap();
+    };
+    let before = count(&mut r);
+    assert!(before > 0, "it counts by day: {before}");
+    pause(&mut r, true);
+    r.step(2);
+    let paused = count(&mut r);
+    r.step(30);
+    assert_eq!(count(&mut r), paused, "a paused game holds it");
+    let held = r
+        .server
+        .with_world(|world| {
+            world
+                .resource::<manifold_server_state::block_ticks::BlockTicks>()
+                .held_ticks()
+        })
+        .unwrap();
+    assert!(held >= 30, "the timers' clock stood: {held}");
+    pause(&mut r, false);
+    r.step(10);
+    assert!(count(&mut r) > paused, "it counts on after the resume");
     r.no_problems();
     r.server.shutdown().unwrap();
 }

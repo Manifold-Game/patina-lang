@@ -185,7 +185,12 @@ that has no `name:` at its top, is a warning, and the block's script has no defi
   A timer whose code opens with a check that reads only the world
   (`if !world.clock.is_night { return }`: the world's own values, such as its clock's,
   values written out and comparisons) has the check asked once for the blocks due in one
-  world in one tick, and the code of those blocks runs only where it goes on.
+  world in one tick, and the code of those blocks runs only where it goes on. Where the
+  check returns, the timer is held in that world: none of its blocks there runs, and the
+  check is asked again, once a tick, when some of them would have run; once it goes on,
+  the timer runs there again. A random wait (`on every 6min..10min`) is not held: its
+  check is asked each tick it has blocks due. Every timer of a block stops while the
+  game is paused, and each block keeps the time it had left.
 - **`needs` on a block** keeps a component of the mod on the block's cell, read when the
   block's run starts and written back when it changed; the block calls its functions. The
   component keeps plain vars, hears no events, has no settings and doesn't wait (P0456),

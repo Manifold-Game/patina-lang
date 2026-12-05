@@ -1132,7 +1132,9 @@ call below decided within the rules, owner to confirm, with its alternative]:
   - real-world time, `now()`, which keeps going while the server is off;
   - play time, used by `wait` and `on every`, which stops while the server is off or the
     game is paused;
-  - time of day, `world.clock.now` and `on dawn` [A8]. (Not built yet: a block's `on every` runs on while the game is paused; waits and entity timers stop.) <!-- proof: test crates/patina-db/tests/lang_core_3.rs::dawn_and_dusk_are_heard_as_the_world_s_events; test e2e/manifold/tests/lang_core_3.rs::dawn_is_heard_and_the_clock_reads_the_time_of_day; test crates/patina-db/tests/auction_sema.rs::moments; test e2e/manifold/tests/proofs_b_engine.rs::now_runs_on_while_the_server_is_off_and_play_time_does_not; test e2e/manifold/tests/proofs_b_engine.rs::a_held_world_holds_its_waits; test e2e/manifold/tests/proofs_e_waits.rs::a_paused_game_pauses_waits; not-built a block timer stopping while the game is paused: the engine's block ticks run on -->
+  - time of day, `world.clock.now` and `on dawn` [A8]. A block's `on every` stops while
+    the game is paused too: the engine's block timers keep the time each block had left
+    [built 2026-12-05, r6/block-pause; owner 2026-12-05]. <!-- proof: test crates/patina-db/tests/lang_core_3.rs::dawn_and_dusk_are_heard_as_the_world_s_events; test e2e/manifold/tests/lang_core_3.rs::dawn_is_heard_and_the_clock_reads_the_time_of_day; test crates/patina-db/tests/auction_sema.rs::moments; test e2e/manifold/tests/proofs_b_engine.rs::now_runs_on_while_the_server_is_off_and_play_time_does_not; test e2e/manifold/tests/proofs_b_engine.rs::a_held_world_holds_its_waits; test e2e/manifold/tests/proofs_e_waits.rs::a_paused_game_pauses_waits; test e2e/manifold/tests/crops.rs::a_paused_game_holds_block_timers -->
 - `now()` gives a `Moment`. A Moment plus a time is a Moment, and a Moment minus a Moment is a
   time. Moments are saved as absolute times. The time units include `h` and `d`, but not
   months or years. Moments and times shown to players are formatted per reader. `now()` is
@@ -1881,9 +1883,18 @@ owner, 2026-11-20, accepting the provisional call]:
   function of its own, asked once for each world a timer record's cells are in (the
   check reads the run's world), and the cells of a world where it returns run nothing;
   each cell that goes on reads it again in its own code [built 2026-12-05, r5/blocks].
-  Not built: pausing the type's timer while the check is false. The engine's
-  `block-ticks.pause` stops a timer in every world, and nothing calls a mod while its
-  timer is paused, so it could check again. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::a_world_check_is_asked_once_for_each_world_in_a_record; test crates/patina-db/tests/blocks_backend.rs::only_an_opening_check_of_the_world_is_made_a_check; test e2e/manifold/tests/crops.rs::a_world_check_stops_a_types_cells_at_night; not-built the type's timer paused while the check is false: the engine's pause stops a timer in every world, and nothing calls a paused timer's mod to check again -->
+  Where the check returns, the type's timer is held in that world only (owner,
+  2026-12-05): the block system calls the engine's `block-ticks.pause-in` for the timer
+  and the world, and the engine runs none of its blocks there. When some would have run,
+  the engine tells the mod (host event `BlockTimerHeld`, once a tick per timer and
+  world, never while the game is paused), and the block system asks the check again in
+  that world, reading no block; once it goes on, `resume-in` lets the timer run there
+  again, its blocks drawn afresh from the tick before. A random-wait timer
+  (`on every 6min..10min`) keeps a due per block and is not held: its check is asked for
+  each record. A code reload lets every held timer run, and the new code asks its own
+  check; a replay checkpoint carries the held worlds. On an engine without block-timer
+  guards (`block_timer_guards`) the check is asked for each record, as before
+  [built 2026-12-05, r6/block-pause]. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::a_world_check_is_asked_once_for_each_world_in_a_record; test crates/patina-db/tests/blocks_backend.rs::only_an_opening_check_of_the_world_is_made_a_check; test e2e/manifold/tests/crops.rs::a_world_check_stops_a_types_cells_at_night; test crates/patina-db/tests/blocks_backend.rs::a_world_check_holds_the_timer_in_a_world_where_it_returns; test crates/patina-db/tests/blocks_backend.rs::a_held_timer_runs_again_once_its_check_goes_on; test crates/patina-db/tests/blocks_backend.rs::only_a_checked_timer_that_is_not_a_range_is_held; test e2e/manifold/tests/crops.rs::a_world_check_holds_the_types_timer_while_it_returns -->
 - `on catch_up(missed: int, away: time)` runs once per block when its chunk loads, as part
   of loading on the server, before anyone sees the chunk. `missed` is drawn for each block
   from the world seed using its timer's chance (exact timers get the exact count, range
