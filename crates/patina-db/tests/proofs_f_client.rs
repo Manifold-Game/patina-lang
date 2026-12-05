@@ -74,8 +74,11 @@ fn may_of(hi: i64, lo: i64) -> (Vec<Val>, usize, Vec<usize>) {
     let mut run = Run::new(&linked, h);
     run.m.mem.ensure(INPUT + 64);
     run.m.mem.write(INPUT, &[1, 1]).unwrap();
-    run.call("patina.export.start", &[Val::I32(INPUT as i32), Val::I32(2)])
-        .unwrap();
+    run.call(
+        "patina.export.start",
+        &[Val::I32(INPUT as i32), Val::I32(2)],
+    )
+    .unwrap();
     let node = b"game.open";
     run.m.mem.write(INPUT + 16, node).unwrap();
     let before = run.m.globals.clone();
@@ -139,10 +142,8 @@ fn a_refused_analytics_event_is_dropped_and_the_run_goes_on() {
     let linked = linked(build(&backend, &[("waves.pta", WAVES)]));
     let mut h = Scripted::new();
     h.server = true;
-    h.parts.insert(
-        (4, part("waves")),
-        Bytes::default().int(3).int(0).done(),
-    );
+    h.parts
+        .insert((4, part("waves")), Bytes::default().int(3).int(0).done());
     h.on("manifold:core/analytics#emit", |cx, args| {
         // A refusal, its case the first, its words empty.
         let rp = args[args.len() - 1].i32() as u32;

@@ -21,9 +21,9 @@ use proofs_f_rig::rig;
 #[test]
 fn a_gone_reference_fails_the_run_at_its_line() {
     let mut r = rig();
-    let text = std::fs::read_to_string(support::repo().join(
-        "tests/mods/patina-proofs-f/scripts/runs.pta",
-    ))
+    let text = std::fs::read_to_string(
+        support::repo().join("tests/mods/patina-proofs-f/scripts/runs.pta"),
+    )
     .unwrap();
     let line = support::line_of(&text, "let p = foe.position");
     // Kept and still there: the call reads it and ends.
@@ -128,7 +128,10 @@ fn a_cancel_that_runs_out_of_fuel_too_is_dropped() {
     r.play(4.0);
     let n = r.notices();
     eprintln!("{n:#?}");
-    assert!(n.len() >= 2, "the stretch and its cancel both failed: {n:#?}");
+    assert!(
+        n.len() >= 2,
+        "the stretch and its cancel both failed: {n:#?}"
+    );
     assert!(
         n.iter().any(|w| w.contains("dropped")),
         "the problem says the call was dropped: {n:#?}"

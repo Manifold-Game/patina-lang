@@ -50,7 +50,11 @@ fn as_the_mod(r: &mut Rig, mason: u64, aim: i64) {
 /// The cell `dx` east of the player's feet, at floor level.
 fn cell(r: &mut Rig, dx: i32) -> [i32; 3] {
     let at = r.at;
-    [at.x.floor() as i32 + dx, at.y.floor() as i32, at.z.floor() as i32 + 2]
+    [
+        at.x.floor() as i32 + dx,
+        at.y.floor() as i32,
+        at.z.floor() as i32 + 2,
+    ]
 }
 
 /// The two cells a trowel at `at` fills.
@@ -64,7 +68,9 @@ fn prop(r: &mut Rig, pos: [i32; 3], name: &'static str) -> Option<String> {
         .with_world(move |world| {
             let registry = {
                 let resources = world.resources_ref();
-                std::sync::Arc::clone(&*resources.get::<std::sync::Arc<manifold_world::BlockRegistry>>())
+                std::sync::Arc::clone(
+                    &*resources.get::<std::sync::Arc<manifold_world::BlockRegistry>>(),
+                )
             };
             let value = manifold_server_state::script_edit::block_at(
                 world,
@@ -107,9 +113,17 @@ fn a_fill_acts_as_the_mod_in_a_call_nobody_caused() {
     let at = cell(&mut r, 3);
     r.server.set_block(at, TROWEL).unwrap();
     r.ticks(10);
-    assert_eq!(prop(&mut r, at, "filled").as_deref(), Some("true"), "as the mod");
+    assert_eq!(
+        prop(&mut r, at, "filled").as_deref(),
+        Some("true"),
+        "as the mod"
+    );
     for c in over(at) {
-        assert_eq!(r.server.block_at(c).unwrap().as_deref(), Some(SLAB), "at {c:?}");
+        assert_eq!(
+            r.server.block_at(c).unwrap().as_deref(),
+            Some(SLAB),
+            "at {c:?}"
+        );
     }
 
     // Used by ada: the call her use started fills as the mod too (as her, it would be
@@ -117,7 +131,11 @@ fn a_fill_acts_as_the_mod_in_a_call_nobody_caused() {
     use_block(&mut r, at);
     r.ticks(10);
     let log: Vec<String> = r.log().into_iter().map(|(_, w)| w).collect();
-    assert_eq!(log, ["filled: 2", "filled: 0"], "both filled, nothing refused");
+    assert_eq!(
+        log,
+        ["filled: 2", "filled: 0"],
+        "both filled, nothing refused"
+    );
 
     // An entity's code acts as the mod, a call a request started included.
     let m = r.spawn("mason", 1.0);
@@ -125,7 +143,11 @@ fn a_fill_acts_as_the_mod_in_a_call_nobody_caused() {
     let ada = r.ada();
     r.request(ada, m, "mason", "pave", int(1), false).unwrap();
     r.ticks(10);
-    assert_eq!(r.ints(m, "mason--public"), [1, 2], "the mason's fill as the mod");
+    assert_eq!(
+        r.ints(m, "mason--public"),
+        [1, 2],
+        "the mason's fill as the mod"
+    );
     r.no_problems();
     r.server.shutdown().unwrap();
 }
@@ -144,7 +166,10 @@ fn a_refusal_at_the_call_doesnt_pause() {
         r.ticks(1);
         ticks += 1;
         let t = support::tasks(&mut r.server, MOD);
-        assert!(!waits_on_an_event(&t), "nothing paused on the fill, tick {ticks}: {t:#?}");
+        assert!(
+            !waits_on_an_event(&t),
+            "nothing paused on the fill, tick {ticks}: {t:#?}"
+        );
     }
     assert_eq!(r.ints(m, "mason--public")[0], 2, "the wait failed");
     // A fill the engine takes pauses until it is done.
@@ -220,7 +245,9 @@ fn a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name() {
     assert_eq!(r.ints(m, "mason--public")[0], 2, "refused");
     let words = said(&mut r);
     assert!(
-        words.last().is_some_and(|w| w.ends_with("refused: other: too-large")),
+        words
+            .last()
+            .is_some_and(|w| w.ends_with("refused: other: too-large")),
         "a case with a code: the case, then the code: {words:#?}"
     );
 
@@ -228,7 +255,9 @@ fn a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name() {
     assert_eq!(r.ints(m, "mason--public")[0], 2, "refused");
     let words = said(&mut r);
     assert!(
-        words.last().is_some_and(|w| w.ends_with("refused: unloaded")),
+        words
+            .last()
+            .is_some_and(|w| w.ends_with("refused: unloaded")),
         "a case with nothing: its name: {words:#?}"
     );
     assert_eq!(words.len(), 3, "{words:#?}");
@@ -245,7 +274,11 @@ fn a_requests_own_edit_acts_as_the_mod() {
     let m = r.spawn("mason", 1.0);
     r.ticks(4);
     let h = support::position(&mut r.server, m);
-    let at = [h.x.floor() as i32, h.y.floor() as i32 + 5, h.z.floor() as i32];
+    let at = [
+        h.x.floor() as i32,
+        h.y.floor() as i32 + 5,
+        h.z.floor() as i32,
+    ];
     let ada = r.ada();
     r.request(ada, m, "mason", "place", vec![], false).unwrap();
     r.ticks(6);

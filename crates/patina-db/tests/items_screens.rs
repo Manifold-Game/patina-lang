@@ -1060,8 +1060,14 @@ fn a_request_sent_on_another_entity_is_about_it() {
     frame(&mut run);
     let sent = sent.borrow().clone();
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0].0, 6, "about the entity `on:` names, not the sender's own");
-    assert_eq!((sent[0].1.as_str(), sent[0].2.as_str()), ("game:shop", "buy"));
+    assert_eq!(
+        sent[0].0, 6,
+        "about the entity `on:` names, not the sender's own"
+    );
+    assert_eq!(
+        (sent[0].1.as_str(), sent[0].2.as_str()),
+        ("game:shop", "buy")
+    );
 }
 
 /// A request's values at [`VALUES`], to `name` on entity 4 from player (1, 2).

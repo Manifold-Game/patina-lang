@@ -104,9 +104,17 @@ fn a_seals_paused_call_lets_it_go_after_a_restart() {
     let mut r = r.restart_after(std::time::Duration::from_millis(0));
     let s = r.by_id(lasting).expect("the seal's entity is back");
     assert_eq!(r.ints(s, "seal--public"), [1], "still waiting");
-    assert_eq!(r.protections().len(), 1, "the seal was saved with the world");
+    assert_eq!(
+        r.protections().len(),
+        1,
+        "the seal was saved with the world"
+    );
     r.play(5.0);
-    assert_eq!(r.ints(s, "seal--public"), [2], "the call woke after the restart");
+    assert_eq!(
+        r.ints(s, "seal--public"),
+        [2],
+        "the call woke after the restart"
+    );
     assert!(r.protections().is_empty(), "and let the seal go");
     r.no_problems();
     r.server.shutdown().unwrap();
@@ -194,9 +202,11 @@ fn a_kept_sphere_and_column_come_back_by_case() {
     let k = r.spawn("keepsake", 1.0);
     r.ticks(4);
     let ada = r.ada();
-    r.request(ada, k, "keepsake", "keep", vec![], false).unwrap();
+    r.request(ada, k, "keepsake", "keep", vec![], false)
+        .unwrap();
     r.ticks(4);
-    r.request(ada, k, "keepsake", "check", vec![], false).unwrap();
+    r.request(ada, k, "keepsake", "check", vec![], false)
+        .unwrap();
     r.ticks(4);
     assert_eq!(r.ints(k, "keepsake--public"), [1111], "kept");
     let lasting = r.durable(k);
@@ -205,7 +215,8 @@ fn a_kept_sphere_and_column_come_back_by_case() {
     let mut r = r.restart_after(std::time::Duration::from_millis(0));
     let k = r.by_id(lasting).expect("the keepsake is back");
     let ada = r.ada();
-    r.request(ada, k, "keepsake", "check", vec![], false).unwrap();
+    r.request(ada, k, "keepsake", "check", vec![], false)
+        .unwrap();
     r.ticks(4);
     assert_eq!(
         r.ints(k, "keepsake--public"),

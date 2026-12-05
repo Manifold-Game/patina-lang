@@ -110,7 +110,10 @@ client component Peek {
 #[test]
 fn no_script_call_pushes_to_a_screen() {
     let all = imports(&[("stall.pta", EVERY_SCREEN_CALL)]);
-    let ui: Vec<&String> = all.iter().filter(|i| i.starts_with("manifold:ui/")).collect();
+    let ui: Vec<&String> = all
+        .iter()
+        .filter(|i| i.starts_with("manifold:ui/"))
+        .collect();
     eprintln!("{ui:#?}");
     assert!(!ui.is_empty(), "the mod opens screens: {all:#?}");
     for i in &ui {
@@ -342,7 +345,11 @@ fn predicted_code_keeps_the_default_world_on_both_machines() {
             *asked.borrow(),
             [(0, 0)],
             "the default world, on the {}",
-            if server { "server" } else { "presser's machine" }
+            if server {
+                "server"
+            } else {
+                "presser's machine"
+            }
         );
         assert!(
             run.host().asked(SPACE_OF).is_empty(),
@@ -362,4 +369,3 @@ fn predicted_code_keeps_the_default_world_on_both_machines() {
 ";
     assert_eq!(codes(&built(&[("gate.pta", client)])), ["P0854"]);
 }
-
