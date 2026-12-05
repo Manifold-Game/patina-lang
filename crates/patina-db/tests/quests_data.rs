@@ -1031,3 +1031,104 @@ fn a_quest_that_can_never_open_stops_the_build() {
     };
     assert!(o.errors().is_empty(), "{:#?}", o.errors());
 }
+
+/// [`TYPES`] with `requires_any` marked `any`: one of the quests it names is enough
+/// [Q39; the owner's decision, 2026-12-05].
+fn marked() -> String {
+    TYPES.replace("    requires_any:", "    any requires_any:")
+}
+
+/// Q39: a circle with a way out builds once `requires_any` is marked `any`. `b` needs
+/// `c` or `a`, and `c` needs `b`: `a` waits on nothing, so `b` opens after it and `c`
+/// after `b`. Unmarked, the same chapter is refused at its circle, the check taking
+/// `requires_any` as a hard edge.
+#[test]
+fn a_circle_with_a_way_out_through_an_any_field_builds() {
+    let escape =
+        "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], requires_any: [\"c\", \"a\"]),
+        (id: \"c\", title: \"C\", at: (x: 2, y: 0), tasks: [], requires: [\"b\"]),";
+    let Some(o) = build_types(&marked(), &[("quests/one.ron", &with(escape))]) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
+    let Some(o) = build(&[("quests/one.ron", &with(escape))]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.message.as_str()),
+        ("P0619", "b requires_any c, which requires b.")
+    );
+    // A way out further off: `d` needs `e` or `f`, `e` needs `d`, and `f` needs `a`.
+    let longer =
+        "(id: \"d\", title: \"D\", at: (x: 1, y: 0), tasks: [], requires_any: [\"e\", \"f\"]),
+        (id: \"e\", title: \"E\", at: (x: 2, y: 0), tasks: [], requires: [\"d\"]),
+        (id: \"f\", title: \"F\", at: (x: 3, y: 0), tasks: [], requires: [\"a\"]),";
+    let Some(o) = build_types(&marked(), &[("quests/one.ron", &with(longer))]) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
+}
+
+/// Q39: an `any` field whose every quest waits on the record is no way out. `b` needs
+/// `c` or `d`, and both need `b`: the circle through the first is said, then the one
+/// through the second, each once. A hard `requires` beside the `any` field still holds
+/// alone: `g` needs `a` or `h`, and `h`, which needs `g`.
+#[test]
+fn a_circle_whose_any_field_has_no_way_out_is_refused() {
+    let none_out =
+        "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], requires_any: [\"c\", \"d\"]),
+        (id: \"c\", title: \"C\", at: (x: 2, y: 0), tasks: [], requires: [\"b\"]),
+        (id: \"d\", title: \"D\", at: (x: 3, y: 0), tasks: [], requires: [\"b\"]),";
+    let Some(o) = build_types(&marked(), &[("quests/one.ron", &with(none_out))]) else {
+        return;
+    };
+    let got: Vec<(&str, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.code, e.message))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("P0619", "b requires_any c, which requires b.".to_string()),
+            ("P0619", "d requires b, which requires_any d.".to_string()),
+        ]
+    );
+    let hard = "(id: \"g\", title: \"G\", at: (x: 1, y: 0), tasks: [], requires: [\"h\"], requires_any: [\"a\", \"h\"]),
+        (id: \"h\", title: \"H\", at: (x: 2, y: 0), tasks: [], requires: [\"g\"]),";
+    let Some(o) = build_types(&marked(), &[("quests/one.ron", &with(hard))]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.message.as_str()),
+        ("P0619", "g requires h, which requires g.")
+    );
+}
+
+/// Q39: `any` marks a list of `ref`s; on any other field it is an error at the word.
+#[test]
+fn any_marks_only_a_list_of_refs() {
+    for (field, name) in [
+        ("any tags: [string] = []", "tags"),
+        ("any count: int = 0", "count"),
+    ] {
+        let types = TYPES.replace(
+            "    optional: bool = false\n",
+            &format!("    optional: bool = false\n    {field}\n"),
+        );
+        let Some(o) = build_types(&types, &[]) else {
+            return;
+        };
+        let e = o.only();
+        assert_eq!(
+            (e.code, e.token.as_str(), e.message.clone()),
+            (
+                "P0631",
+                "any",
+                format!("`any` marks a list of `ref`s, and `{name}` isn't one")
+            )
+        );
+    }
+}

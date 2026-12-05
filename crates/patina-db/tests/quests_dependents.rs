@@ -122,10 +122,15 @@ const ORCHARD: &str = "Chapter(
 
 /// The pack, built as `base-quests` keyed in `base`, and its surface.
 fn pack(backend: &Arc<Backend>) -> Interface {
+    pack_of(backend, PACK)
+}
+
+/// [`pack`], its scripts `scripts`.
+fn pack_of(backend: &Arc<Backend>, scripts: &str) -> Interface {
     let mut db = Db::new(Arc::clone(backend));
     db.set_assets(assets());
     db.set_namespace(Some("base".to_string()));
-    db.set_file("scripts/quests.pta", PACK.to_string());
+    db.set_file("scripts/quests.pta", scripts.to_string());
     let b = db.build("base-quests", &Default::default());
     let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(errors.is_empty(), "the pack builds: {errors:#?}");
@@ -134,7 +139,16 @@ fn pack(backend: &Arc<Backend>) -> Interface {
 
 /// The game of `scripts`, with `data` (path under `data/`, text), against the pack.
 fn game(backend: &Arc<Backend>, scripts: &str, data: &[(&str, &str)]) -> Build {
-    let surface = pack(backend);
+    game_on(backend, pack(backend), scripts, data)
+}
+
+/// [`game`], against the pack whose surface is `surface`.
+fn game_on(
+    backend: &Arc<Backend>,
+    surface: Interface,
+    scripts: &str,
+    data: &[(&str, &str)],
+) -> Build {
     let mut db = Db::new(Arc::clone(backend));
     db.set_verify(true);
     db.set_assets(assets());
@@ -876,5 +890,53 @@ component Badge {{
         errors(&inside),
         [],
         "inside `server {{ }}` it is the server's"
+    );
+}
+
+/// Q39: a field the pack marks `any` (`any after_one: [ref TaskEntry]`) is on its
+/// surface as written, so a dependent's chapter is checked by it as the pack's own: a
+/// circle with a way out through it builds, and one without is refused at its circle.
+#[test]
+fn a_dependencys_any_field_is_a_way_out_of_a_circle_in_the_dependents_data() {
+    let Some(backend) = backend() else { return };
+    let marked = PACK.replace(
+        "    after: [ref TaskEntry] = []
+",
+        "    after: [ref TaskEntry] = []
+    any after_one: [ref TaskEntry] = []
+",
+    );
+    let surface = pack_of(&backend, &marked);
+    assert!(
+        surface.text.contains("any after_one: [ref TaskEntry] = []"),
+        "{}",
+        surface.text
+    );
+    let chapter = |fence: &str| {
+        ORCHARD.replace(
+            "(id: \"fence\", kind: Fence()),",
+            &format!(
+                "(id: \"fence\", kind: Fence(), after_one: [\"gate\"{fence}]),
+        (id: \"gate\", kind: Fence(), after: [\"fence\"]),"
+            ),
+        )
+    };
+    let out = chapter(", \"seeds\"");
+    let b = game_on(
+        &backend,
+        surface.clone(),
+        GAME,
+        &[("quests/orchard.ron", &out)],
+    );
+    assert_eq!(errors(&b), []);
+    let shut = chapter("");
+    let b = game_on(&backend, surface, GAME, &[("quests/orchard.ron", &shut)]);
+    assert_eq!(
+        errors(&b),
+        [(
+            "data/quests/orchard.ron".to_string(),
+            "P0619",
+            "fence after_one gate, which after fence.".to_string()
+        )]
     );
 }

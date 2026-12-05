@@ -5,12 +5,14 @@
 //!
 //! - **breaking:** something a dependent built against the last one could be using is
 //!   gone or changed: a `pub` item, a function's signature or what its surface marks
-//!   (`// waits`, `// computes only`, `// predicted` lost), an enum's case, a struct's field, a trait's
+//!   (`// waits`, `// computes only`, `// predicted` lost), an enum's case, a struct's field
+//!   (or its `any` mark, Q39), a trait's
 //!   function; or a trait function or a struct field added with no default, which an
 //!   offerer or a data file must now write;
 //! - **compatible:** only additions: an item, a function, an event, an enum's case (a
 //!   `match` on another mod's enum needs `else`), a field or a trait function with a
-//!   default, a `pub var`;
+//!   default, a `pub var`, a struct field's `any` mark (a way out of a circle: data
+//!   that built still builds, Q39);
 //! - **internal:** the surface is the same.
 //!
 //! A `pub type` alias is graded by the type it spells out, every alias it names
@@ -355,6 +357,15 @@ fn gained_marks_only(old: &str, new: &str) -> Option<()> {
     (kept && same_predicted && strip(old) == strip(new)).then_some(())
 }
 
+/// Whether struct field `new` is `old` marked `any` (Q39), and nothing else changed
+/// but its comment. Losing the mark is breaking: a circle the field was a way out of
+/// is refused.
+fn gained_any_only(old: &str, new: &str) -> bool {
+    let code = |f: &str| f.split("//").next().unwrap_or("").trim().to_string();
+    let (old, new) = (code(old), code(new));
+    !old.starts_with("any ") && new.strip_prefix("any ") == Some(old.as_str())
+}
+
 /// A function's signature as written: its text up to its body or its `=>`.
 fn signature_of(f: &SyntaxNode) -> String {
     let text = f.text();
@@ -526,6 +537,13 @@ pub fn grade(old: &str, new: &str) -> Graded {
                 // A function that keeps its signature and gains `// computes only` or
                 // a predicted mark (K3: predicted code in another mod may call it now)
                 // is still what a dependent was built against.
+                // A struct's field marked `any` (Q39) is a way out of a circle: a
+                // dependent's data that built still builds.
+                Some((t, _)) if o.kind == "struct" && gained_any_only(text, t) => note(
+                    Grade::Compatible,
+                    format!("`{name}`'s `{part}` gained `any`"),
+                    &mut grade,
+                ),
                 Some((t, _)) if t != text && gained_marks_only(text, t).is_none() => note(
                     Grade::Breaking,
                     format!("`{name}`'s `{part}` changed"),

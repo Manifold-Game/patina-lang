@@ -3896,9 +3896,24 @@ except where marked]:
   `optional` quests don't count toward a chapter; `repeat: Every("1d")` resets on real
   time. Special conditions are `Check(…)` tasks. Chapters are checked at load (circles,
   missing quests, quests that can never open, duplicate ids). The quest map draws and
-  edits them; open quests are updated when a quest completes [Q6]. (Not built at run
-  time: `visible`, `optional` and `repeat` check and build as a chapter's data, and the
-  questbook doesn't act on them yet.) <!-- proof: test crates/patina-db/tests/quests_data.rs::u2_quests_that_require_each_other; test crates/patina-db/tests/quests_data.rs::a_longer_circle_and_one_across_chapters; test crates/patina-db/tests/quests_data.rs::each_mistake_in_a_record_at_its_place; test crates/patina-db/tests/questbook_run.rs::a_player_collects_completes_and_opens_the_next; test crates/patina/tests/quests_driver.rs::u2_stops_the_build_at_its_circle; ladder examples/scripts/11-questbook/mistakes/u2.ron; error P0617; error P0618; error P0619; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; test crates/patina-db/tests/quests_options.rs::a_quest_options_mistakes_are_said_at_their_place; test crates/patina-db/tests/quests_options.rs::a_struct_of_one_field_is_written_with_its_value_alone; test crates/patina-db/tests/quests_options.rs::a_check_names_a_world_components_function; ladder conformance/Q6; not-built visible (WhenOpen, WhenDone) and optional quests shown and counted at run time; not-built repeat: Every(...) resetting on real time; test crates/patina-db/tests/quests_data.rs::a_quest_that_can_never_open_stops_the_build -->
+  edits them; open quests are updated when a quest completes [Q6]. At run time each book
+  lists what the questbook screen shows of the quests not done (`shown`: open ones but
+  secrets, and `Always` ones still waiting, each optional one marked) and each chapter's
+  count without its optional and retired quests (`chapter_counts`, and
+  `QuestProgress.chapter_done`). `repeat: Every("1d")` (a whole number and `s`, `min`, `h`
+  or `d`) resets a quest a period after it was done, on the engine's clock (`now()`): the
+  book looks each minute of play, and at its next look after that the quest is done no
+  more, who may claim it and who has go with the round (a round's rewards unclaimed then
+  are not given), and it opens again as any quest opens [built under the owner's
+  delegation, 2026-12-05: the period counts from the quest's completion, since no
+  calendar is decided; a period that isn't a number and a unit never resets].
+  A list of refs marked `any` in a data struct (`any requires_any: [ref Quest] = []`) is
+  one-of: the circle check (P0619) accepts a circle with a way out, a record coming first
+  once each of its other refs can and one of each `any` list can, and still refuses one
+  that has none; `any` on a field that isn't a list of refs is P0631. base-quests marks
+  `requires_any` so; marking a field `any` is a compatible release, and unmarking it
+  breaking [Q39; decided (owner, 2026-12-05); the `any` spelling is provisional, after
+  `sum`]. <!-- proof: test crates/patina-db/tests/questbook_run.rs::base_visible_quests_are_listed_and_optional_ones_not_counted; test e2e/manifold/tests/base_questbook/runtime.rs::the_book_lists_quests_by_visible_and_counts_a_chapter_without_its_optional_ones; test crates/patina-db/tests/questbook_run.rs::base_a_repeating_quest_resets_on_real_time_and_is_claimed_again; test e2e/manifold/tests/base_questbook/runtime.rs::a_repeating_quest_resets_on_the_engines_clock_and_is_claimed_again; test crates/patina-db/tests/quests_data.rs::a_circle_with_a_way_out_through_an_any_field_builds; test crates/patina-db/tests/quests_data.rs::a_circle_whose_any_field_has_no_way_out_is_refused; test crates/patina-db/tests/quests_data.rs::any_marks_only_a_list_of_refs; test crates/patina-db/tests/quests_dependents.rs::a_dependencys_any_field_is_a_way_out_of_a_circle_in_the_dependents_data; test crates/patina-syntax/tests/gaps_parser.rs::a_struct_field_is_marked_any; test crates/patina-sema/tests/src/grade_test.rs::a_field_gaining_any_is_compatible_and_losing_it_breaks; test e2e/manifold/tests/base_questbook/runtime.rs::a_chapter_whose_circle_has_a_way_out_builds_and_opens_through_it; error P0631; test crates/patina-db/tests/quests_data.rs::u2_quests_that_require_each_other; test crates/patina-db/tests/quests_data.rs::a_longer_circle_and_one_across_chapters; test crates/patina-db/tests/quests_data.rs::each_mistake_in_a_record_at_its_place; test crates/patina-db/tests/questbook_run.rs::a_player_collects_completes_and_opens_the_next; test crates/patina/tests/quests_driver.rs::u2_stops_the_build_at_its_circle; ladder examples/scripts/11-questbook/mistakes/u2.ron; error P0617; error P0618; error P0619; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; test crates/patina-db/tests/quests_options.rs::a_quest_options_mistakes_are_said_at_their_place; test crates/patina-db/tests/quests_options.rs::a_struct_of_one_field_is_written_with_its_value_alone; test crates/patina-db/tests/quests_options.rs::a_check_names_a_world_components_function; ladder conformance/Q6; test crates/patina-db/tests/quests_data.rs::a_quest_that_can_never_open_stops_the_build -->
 - Quests, tasks and rewards have stable ids (made once from the title, kept on retitle),
   and progress is saved by id. Retitling, moving and reordering change nothing; a lowered
   goal completes tasks already past it; a raised goal or an added task keeps completed
@@ -3977,10 +3992,10 @@ except where marked]:
   mint has a reason and shows as a `granted` faucet naming its minter). It deposits through
   the purse's own function, a call into another mod (X4). A player without a purse fails the
   claim in the engine's words, which is the experience's setup error, so there is no `fails`
-  on the trait. (Not built in the base library: base-quests' `CoinReward` still gives a
-  player without a purse nothing and the claim's other rewards, since base's players
-  aren't known to carry base-items' purse, so `to.CoinPurse` doesn't build (P0212), and a
-  function without `fails` has no way to fail the run; open owner question, round 7.) <!-- proof: test crates/patina-db/tests/questbook_run.rs::a_coins_reward_is_minted_into_the_players_purse; test e2e/manifold/tests/quests_x4.rs::a_dependents_mint_reaches_the_owners_purse; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_for_a_player_without_a_purse_fails_the_claim; test e2e/manifold/tests/base_questbook.rs::a_games_own_task_and_reward_run_in_base_questbook_and_are_claimed_once; not-built base-quests' CoinReward failing the claim for a player without a purse -->
+  on the trait. Every player carries a purse because base-quests' patch to the player
+  archetype adds `base:coin_purse`, so its `CoinReward` asks `to.CoinPurse` with no check
+  (without the patch line it is P0212); a game whose player has no purse fails the claim
+  at that line, and nothing is given or marked [Q37; decided (owner, 2026-12-05)]. <!-- proof: test crates/patina/tests/quests_driver.rs::base_quests_patch_tells_its_code_every_player_carries_a_purse; test crates/patina-db/tests/questbook_run.rs::base_a_coin_reward_for_a_player_without_a_purse_fails_the_claim; test e2e/manifold/tests/base_questbook/runtime.rs::a_coin_reward_for_a_player_without_a_purse_fails_the_claim; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_is_minted_into_the_players_purse; test e2e/manifold/tests/quests_x4.rs::a_dependents_mint_reaches_the_owners_purse; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_for_a_player_without_a_purse_fails_the_claim; test e2e/manifold/tests/base_questbook.rs::a_games_own_task_and_reward_run_in_base_questbook_and_are_claimed_once -->
 - **The stream's zones and its report key** (Patina 1.0 item 657, batch V; PROVISIONAL
   under the owner's delegation, 2026-11-22):
   - **Zones.** A zone is watched by the engine's trigger volume (10 Hz, no search of

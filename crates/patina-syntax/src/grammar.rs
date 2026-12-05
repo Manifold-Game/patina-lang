@@ -238,6 +238,13 @@ impl Parser {
         self.peek().is_some_and(|t| t.kind == kind)
     }
 
+    /// At `any name:`, a struct's field marked as one of several records [Q39].
+    fn at_any_field(&mut self) -> bool {
+        self.at("any")
+            && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident)
+            && self.peek_nth(2).is_some_and(|t| t.text == ":")
+    }
+
     fn at_eof(&mut self) -> bool {
         self.peek().is_none()
     }
@@ -1039,9 +1046,17 @@ impl Parser {
                     || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
                 {
                     self.fn_member();
-                } else if self.at_kind(K::Ident) && self.peek_nth(1).is_some_and(|t| t.text == ":")
+                } else if self.at_any_field()
+                    || self.at_kind(K::Ident) && self.peek_nth(1).is_some_and(|t| t.text == ":")
                 {
                     self.start(K::FieldMember);
+                    // `any requires_any: [ref Quest]`: one of the records it names is
+                    // enough, so the circle check takes it as a way out [Q39; the
+                    // owner's decision, 2026-12-05]. A word only before a name and its
+                    // `:`: `any: int` is a field called `any`.
+                    if self.at_any_field() {
+                        self.bump();
+                    }
                     self.name();
                     self.bump();
                     self.type_ref();

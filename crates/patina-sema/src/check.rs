@@ -13765,6 +13765,7 @@ impl Cx<'_> {
             name_range: t.range,
             refs: vec![None; 3],
             scripts: vec![false; 3],
+            any_of: vec![false; 3],
         };
         let mut e = self.struct_lit(&sig, t, args, range);
         // Its three numbers, as the place's flat values are.
