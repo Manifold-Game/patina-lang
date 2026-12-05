@@ -688,6 +688,41 @@ mod write_tests;
 #[path = "../tests/src/package_test.rs"]
 mod tests;
 
+/// The script host's nodes, which every game module holds without listing them (the
+/// engine's `SCRIPT_HOST_NODES`; script-host-access spec decision 13). Any other mod
+/// lists them under `[permissions] uses`, and the server operator grants them.
+pub const GAME_MODULE_HOLDS: [&str; 4] = [
+    "world.manage",
+    "world.set-time",
+    "team.manage",
+    "message.send",
+];
+
+/// The platform nodes a mod holds without listing them under `[permissions] uses`, by
+/// its `mod.toml`'s `[package] kind`: a game module's [`GAME_MODULE_HOLDS`] (a mod
+/// naming no kind is one, as the engine reads it), and none for any other kind.
+pub fn held_without_asking(text: &str) -> &'static [&'static str] {
+    let mut section = "";
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            section = line;
+            continue;
+        }
+        if section.replace(' ', "") == "[package]"
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "kind"
+        {
+            return if value.trim().trim_matches('"') == "game-module" {
+                &GAME_MODULE_HOLDS
+            } else {
+                &[]
+            };
+        }
+    }
+    &GAME_MODULE_HOLDS
+}
+
 /// `[permissions] uses` from a `mod.toml`'s text: the platform nodes the mod's own
 /// operations use, which its declarations carry.
 pub fn uses_of_mod_toml(text: &str) -> Vec<String> {

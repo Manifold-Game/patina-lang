@@ -11,7 +11,9 @@
 //
 // `needs "item.give"` after a function's signature: the engine refuses the call unless
 // the mod lists that permission node under `[permissions] uses` in its `mod.toml`, and
-// the build says so first (P0445). `when owner`: only a call that gives that argument
+// the build says so first (P0445). A node the mod holds without asking (a game
+// module's script host nodes: `world.manage`, `world.set-time`, `team.manage`,
+// `message.send`) is not asked of it. `when owner`: only a call that gives that argument
 // something other than `none`. Only what always needs a node is marked: a node a call
 // needs for some runs only (who caused it, whose entity, a bag's layout) is refused by
 // the engine alone.
@@ -475,14 +477,14 @@ host fn Experience.worlds(kind: WorldKind) -> [WorldSpace] = "World.of_kind"
 host type Realm: unit
 host let realm: Realm = "guest:realm"
 
-// Opening, closing and sending between worlds take the engine's `world.manage`, which
-// every game module holds without asking (another mod is granted it by the operator),
-// so the build holds no call of them to `uses`: the engine refuses one it must.
+// Opening, closing and sending between worlds need the engine's `world.manage`. A game
+// module holds it without asking; any other mod lists it under `[permissions] uses`,
+// and the server operator grants it (the build asks it of those only, P0445).
 //
 // Open a world of `kind`: it joins its kind's realm. Its id is given now, and it opens
 // once the run succeeds, at the end of the tick; a failed run opens nothing. A kind
 // the engine doesn't know, or one that can't be opened by code, fails the run.
-host fn Realm.open_world(kind: WorldKind) -> WorldSpace = "World.open"
+host fn Realm.open_world(kind: WorldKind) -> WorldSpace needs "world.manage" = "World.open"
 
 // Whether the world is open now (not opening, closing or closed).
 host let WorldSpace.is_open: bool = "World.info"
@@ -492,11 +494,11 @@ host let WorldSpace.is_open: bool = "World.info"
 // permanent world can be opened again with `reopen`; an instance is gone. Closing the
 // save's own world, or a home world with players, is refused when it applies, after
 // the run.
-host fn WorldSpace.close() = "World.close"
-host fn WorldSpace.reopen() = "World.reopen"
+host fn WorldSpace.close() needs "world.manage" = "World.close"
+host fn WorldSpace.reopen() needs "world.manage" = "World.reopen"
 
 // Send the player, with their body, to an open world, where its kind says they arrive.
-host fn Player.send_to(world: WorldSpace) = "World.send_player"
+host fn Player.send_to(world: WorldSpace) needs "world.manage" = "World.send_player"
 
 // The world opened, or started closing (still readable): heard by its own world
 // components, on its carrier.
@@ -1472,7 +1474,8 @@ host let Clock.day_length: time = "guest:clock.day_length"
 // Set the time of day, keeping the day: `world.clock.set(.noon)`, `set(20:00)`. A
 // time of day may be named: `.midnight`, `.dawn` (06:00), `.noon` and `.dusk`
 // (18:00). It lands after the tick's scripts, and a failed run's is dropped. Needs
-// `world.set-time` in mod.toml.
+// `world.set-time`: a game module holds it without asking; any other mod lists it in
+// mod.toml.
 host fn Clock.set(to: TimeOfDay) needs "world.set-time" = "guest:clock.set"
 
 // ---- Area edits [TIER-2 A6] ----------------------------------------------------------

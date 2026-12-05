@@ -2416,6 +2416,7 @@ impl Db {
                 &ins,
                 &patina_sema::permissions::Asked {
                     uses: &self.uses,
+                    held: patina_manifold::package::held_without_asking(manifest),
                     manifest: Some(manifest),
                     block_state: patina_manifold::blocks::BUILD_STATE,
                 },

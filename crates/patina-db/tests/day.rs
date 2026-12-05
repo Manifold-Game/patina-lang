@@ -5,7 +5,9 @@ mod review_sema_support;
 use review_sema_support::{Out, assets, backend};
 
 const ASKS: &str = "[package]\nid = \"game\"\n\n[permissions]\nuses = [\"world.set-time\"]\n";
-const ASKS_NOT: &str = "[package]\nid = \"game\"\n\n[permissions]\nuses = []\n";
+// A mod that isn't a game module: a game module holds `world.set-time` without asking.
+const ASKS_NOT: &str =
+    "[package]\nid = \"game\"\nkind = \"client-plugin\"\n\n[permissions]\nuses = []\n";
 
 /// Build `body` in a component's `on every 1s` as the mod `game`, with `manifest` as
 /// its `mod.toml`.
@@ -46,7 +48,8 @@ fn the_day_reads_and_a_named_time_of_day() {
         return;
     };
     assert_eq!(codes(&o), ["P0209"]);
-    // Setting the time needs `world.set-time` in mod.toml.
+    // Setting the time needs `world.set-time` in mod.toml, of a mod that isn't a game
+    // module.
     let Some(o) = build("world.clock.set(.noon)", ASKS_NOT) else {
         return;
     };

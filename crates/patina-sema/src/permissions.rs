@@ -10,10 +10,11 @@
 //! `request`, a block's placing, breaking or neighbour's change, and every call
 //! those make or start): it acts as that player [B6], which needs
 //! `build.act-as-player`, and `build.edit` lent to them for an edit that changes
-//! cells. What depends on the run otherwise is the engine's to refuse: whose
-//! creature it is (`look_at`'s `entity.others`), a bag's layout
-//! (`container.access`), and the nodes a game module holds without asking
-//! (`message.send` and the script host's others).
+//! cells. A node the mod holds without asking ([`Asked::held`]: a game module's
+//! script host nodes, such as `world.manage`) is never asked of it; any other mod
+//! lists it. What depends on the run otherwise is the engine's to refuse: whose
+//! creature it is (`look_at`'s `entity.others`) and a bag's layout
+//! (`container.access`).
 
 use patina_syntax::TextRange;
 
@@ -126,6 +127,9 @@ const ACTING: [(&str, bool); 6] = [
 pub struct Asked<'a> {
     /// The nodes its `mod.toml` lists under `[permissions] uses`.
     pub uses: &'a [String],
+    /// The nodes it holds without listing them, by the kind of mod it is (the host's
+    /// say: a Manifold game module's script host nodes): never asked of it.
+    pub held: &'a [&'a str],
     /// Its `mod.toml`, for the fix that adds a node; none when the build has no file.
     pub manifest: Option<&'a str>,
     /// The node a write to a block's properties needs (Manifold's `build.state`).
@@ -213,7 +217,7 @@ pub fn check(
             true
         });
         for (node, range, what) in found {
-            if asked.uses.contains(&node) {
+            if asked.uses.contains(&node) || asked.held.contains(&node.as_str()) {
                 continue;
             }
             match first
