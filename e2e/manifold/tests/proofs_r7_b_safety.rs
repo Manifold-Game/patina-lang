@@ -79,10 +79,7 @@ fn managed(toml: &str, strip: bool) -> (Rig, [u64; 3]) {
     let things = ["teller", "former", "opener"].map(|n| {
         archetype(
             n,
-            &[
-                &format!("{MANAGER}:{n}"),
-                &format!("{MANAGER}:{n}--public"),
-            ],
+            &[&format!("{MANAGER}:{n}"), &format!("{MANAGER}:{n}--public")],
         )
     });
     let mut r = rig_between(&[m], &[], &things, |_| {});
@@ -145,7 +142,11 @@ fn a_mod_not_granted_the_nodes_is_refused_them() {
         "[permissions]\nuses = [\"message.send\", \"team.manage\", \"world.manage\"]\n",
         true,
     );
-    assert_eq!(try_all(&mut r, ids), [1, 1, 1], "granted, each goes through");
+    assert_eq!(
+        try_all(&mut r, ids),
+        [1, 1, 1],
+        "granted, each goes through"
+    );
     let n = r.notices();
     assert!(n.is_empty(), "no problem: {n:#?}");
     r.server.shutdown().unwrap();
@@ -241,8 +242,14 @@ component Deaf {
         &[
             archetype("ringer", &as_strs(&ringer)),
             archetype("chimer", &as_strs(&chimer)),
-            archetype("lonely", &[&format!("{BELL}:lonely"), &format!("{BELL}:lonely--public")]),
-            archetype("deaf", &[&format!("{EAR}:deaf"), &format!("{EAR}:deaf--public")]),
+            archetype(
+                "lonely",
+                &[&format!("{BELL}:lonely"), &format!("{BELL}:lonely--public")],
+            ),
+            archetype(
+                "deaf",
+                &[&format!("{EAR}:deaf"), &format!("{EAR}:deaf--public")],
+            ),
         ],
     )
 }
@@ -256,7 +263,9 @@ fn caused(r: &mut Rig, module: &str, ticks: u32, f: impl FnOnce(&mut Rig)) -> Ve
     f(r);
     let c = r.runs(module);
     let at = |v: &[(String, u64)], name: &str| {
-        v.iter().find(|(n, _)| n == name).map_or(0, |(_, c)| *c as i64)
+        v.iter()
+            .find(|(n, _)| n == name)
+            .map_or(0, |(_, c)| *c as i64)
     };
     let mut out = Vec::new();
     for (name, _) in &c {
@@ -284,14 +293,21 @@ fn a_handler_hears_only_the_keys_it_declares() {
         support::use_entity(&mut r.server, body, chimer);
         r.ticks(4);
     });
-    assert!(chimed.is_empty(), "nothing of the ear's ran for `chimed`: {chimed:?}");
+    assert!(
+        chimed.is_empty(),
+        "nothing of the ear's ran for `chimed`: {chimed:?}"
+    );
     assert_eq!(r.ints(chimer, &format!("{EAR}:ear--public")), [0]);
     let rang = caused(&mut r, EAR, 4, |r| {
         support::use_entity(&mut r.server, body, ringer);
         r.ticks(4);
     });
     assert!(!rang.is_empty(), "the ear ran for `rang`");
-    assert_eq!(r.ints(ringer, &format!("{EAR}:ear--public")), [1], "and heard it");
+    assert_eq!(
+        r.ints(ringer, &format!("{EAR}:ear--public")),
+        [1],
+        "and heard it"
+    );
     let n = r.notices();
     assert!(n.is_empty(), "no problem: {n:#?}");
     r.server.shutdown().unwrap();
@@ -335,6 +351,25 @@ fn running_of(r: &mut Rig, entity: u64, owner: &str) -> usize {
                 )
                 .map(|c| c.get().running_of(owner, tick).len())
                 .unwrap_or(0)
+        })
+        .unwrap()
+}
+
+/// How many times the feed has problem `id`: one, or its latest repeat's count.
+fn times(r: &mut Rig, id: u64) -> u32 {
+    use manifold_wasm_host_core::diagnostics::FeedRecord;
+    r.server
+        .with_world(move |world| {
+            world
+                .resource::<manifold_wasm_host_core::diagnostics::ScriptFeedLog>()
+                .backlog()
+                .into_iter()
+                .filter_map(|(_, rec)| match rec {
+                    FeedRecord::Repeated { problem, count, .. } if problem == id => Some(count),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(1)
         })
         .unwrap()
 }
@@ -423,9 +458,19 @@ fn each_mod_holds_its_own_32_cooldowns_keyed_by_its_id() {
     r.use_on(coil);
     let n = r.notices();
     eprintln!("{n:#?}");
-    assert_eq!(n.len(), 2, "each mod's 33rd refused, its own problem: {n:#?}");
-    assert!(n.iter().any(|p| p.starts_with(COOL_A) && p.contains("charge_32")));
-    assert!(n.iter().any(|p| p.starts_with(COOL_B) && p.contains("charge_32")));
+    assert_eq!(
+        n.len(),
+        2,
+        "each mod's 33rd refused, its own problem: {n:#?}"
+    );
+    assert!(
+        n.iter()
+            .any(|p| p.starts_with(COOL_A) && p.contains("charge_32"))
+    );
+    assert!(
+        n.iter()
+            .any(|p| p.starts_with(COOL_B) && p.contains("charge_32"))
+    );
     assert_eq!(running_of(&mut r, coil, COOL_A), 32);
     assert_eq!(running_of(&mut r, coil, COOL_B), 32);
     r.server.shutdown().unwrap();
@@ -486,16 +531,31 @@ fn a_base_packs_cooldown_is_its_callers() {
     let body = r.body;
     r.use_on(gong);
     let n = r.notices();
-    assert!(n.is_empty(), "64 started through base-logic, no problem: {n:#?}");
+    assert!(
+        n.is_empty(),
+        "64 started through base-logic, no problem: {n:#?}"
+    );
     assert_eq!(running_of(&mut r, body, GAME_A), 32);
     assert_eq!(running_of(&mut r, body, GAME_B), 32);
-    assert_eq!(running_of(&mut r, body, "base-logic"), 0, "none base-logic's");
+    assert_eq!(
+        running_of(&mut r, body, "base-logic"),
+        0,
+        "none base-logic's"
+    );
     assert!(holds(&mut r, body, &format!("{GAME_A}:g0")));
     r.use_on(gong);
-    let n = r.notices();
-    eprintln!("{n:#?}");
-    assert_eq!(n.len(), 2, "each game's 33rd refused: {n:#?}");
-    assert!(n.iter().all(|p| p.contains("g32")), "{n:#?}");
+    // Both refusals are base-logic's one problem (same entry and line), the second its
+    // repeat; each game's run is undone and neither game holds a 33rd.
+    let problems = r.problems();
+    eprintln!(
+        "{:#?}",
+        problems.iter().map(|p| p.notice()).collect::<Vec<_>>()
+    );
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert!(problems[0].notice().contains("g32"), "{problems:#?}");
+    assert_eq!(times(&mut r, problems[0].id), 2, "each game's 33rd refused");
+    assert_eq!(r.ints(gong, &format!("{GAME_A}:striker--public")), [1]);
+    assert_eq!(r.ints(gong, &format!("{GAME_B}:striker--public")), [1]);
     assert_eq!(running_of(&mut r, body, GAME_A), 32);
     assert_eq!(running_of(&mut r, body, GAME_B), 32);
     r.server.shutdown().unwrap();

@@ -81,7 +81,10 @@ fn lamps() -> Mod<'static> {
 )
 ",
             ),
-            ("data/declarations/blocks.ron", "[\n    \"blocks/lamp.ron\",\n]\n"),
+            (
+                "data/declarations/blocks.ron",
+                "[\n    \"blocks/lamp.ron\",\n]\n",
+            ),
         ],
     }
 }
@@ -193,7 +196,10 @@ fn a_search_reaches_256_m_and_reads_only_chunks_holding_an_offering_block() {
     eprintln!("{n:#?}");
     assert_eq!(r.ints(wide, &format!("{FINDER}:wide--public")), [0]);
     assert_eq!(n.len(), 1, "the 257 m search failed its run: {n:#?}");
-    assert!(n[0].contains("256 m") || n[0].contains("too wide"), "{n:#?}");
+    assert!(
+        n[0].contains("256 m") || n[0].contains("too wide"),
+        "{n:#?}"
+    );
     // The lamp gone: the walk reads no chunk at all.
     r.server
         .set_block(cell, &format!("{}:floor", proofs_r7_b_rig::PACK))

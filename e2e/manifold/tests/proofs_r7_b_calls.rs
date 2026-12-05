@@ -196,6 +196,15 @@ fn a_callee_without_the_permission_is_refused_whatever_the_caller_holds() {
     );
     let desk = r.spawn("desk", 1.0);
     r.ticks(2);
+    for m in [MAKER, CLERK] {
+        let held = r
+            .server
+            .with_world(move |world| {
+                manifold_server_state::permissions::mod_self_has_node(world, m, "entity.spawn")
+            })
+            .unwrap();
+        eprintln!("DIAG {m} holds entity.spawn: {held}");
+    }
     r.use_on(desk);
     let problems = r.problems();
     for p in &problems {
@@ -225,7 +234,18 @@ fn a_callee_without_the_permission_is_refused_whatever_the_caller_holds() {
 /// running for its other components.
 #[test]
 fn a_crash_is_counted_against_the_callees_function() {
-    let mut r = rig(&[maker(""), clerk("")], &[], &desks());
+    let mut r = rig(
+        &[
+            maker(
+                "[permissions]
+uses = [\"entity.spawn\"]
+",
+            ),
+            clerk(""),
+        ],
+        &[],
+        &desks(),
+    );
     let anvil = r.spawn("anvil", 1.0);
     let tally = r.spawn("tally", -1.0);
     r.ticks(2);
@@ -242,11 +262,18 @@ fn a_crash_is_counted_against_the_callees_function() {
         "each crash undid the clerk's run"
     );
     let makers: Vec<_> = problems.iter().filter(|p| p.module == MAKER).collect();
-    assert_eq!(makers.len(), 3, "three problems of the maker's: {problems:#?}");
+    assert_eq!(
+        makers.len(),
+        3,
+        "three problems of the maker's: {problems:#?}"
+    );
     assert_eq!(makers[0].outcome.strike, Some((1, 3)));
     assert_eq!(makers[1].outcome.strike, Some((2, 3)));
     assert!(makers[2].outcome.entry_disabled, "the third strikes it out");
-    assert!(makers.iter().all(|p| p.reason.contains("zero")), "{makers:#?}");
+    assert!(
+        makers.iter().all(|p| p.reason.contains("zero")),
+        "{makers:#?}"
+    );
     assert!(
         problems
             .iter()
@@ -281,7 +308,9 @@ fn calls_nest_at_most_32_deep() {
     for n in (0..=LAST).rev() {
         let (id, comp) = hop(n);
         let script = if n == LAST {
-            format!("pub component {comp} {{\n    pub fn hop(n: int) -> int {{\n        return 0\n    }}\n}}\n")
+            format!(
+                "pub component {comp} {{\n    pub fn hop(n: int) -> int {{\n        return 0\n    }}\n}}\n"
+            )
         } else if n == 0 {
             let (_, next) = hop(1);
             format!(
@@ -313,7 +342,11 @@ fn calls_nest_at_most_32_deep() {
 "
             )
         };
-        let deps = if n == LAST { vec![] } else { vec![hop(n + 1).0] };
+        let deps = if n == LAST {
+            vec![]
+        } else {
+            vec![hop(n + 1).0]
+        };
         scripts.push((id, deps, script));
     }
     let deps: Vec<Vec<&str>> = scripts
@@ -346,28 +379,49 @@ fn calls_nest_at_most_32_deep() {
     r.use_on(stack);
     let n = r.notices();
     assert!(n.is_empty(), "32 deep is answered: {n:#?}");
-    assert_eq!(r.ints(stack, &public), [1, 31], "tries, and 31 hops counted");
+    assert_eq!(
+        r.ints(stack, &public),
+        [1, 31],
+        "tries, and 31 hops counted"
+    );
     r.use_on(stack);
     let problems = r.problems();
     for p in &problems {
         eprintln!("{} [{}]", p.notice(), p.module);
     }
     assert_eq!(r.ints(stack, &public), [1, 31], "the 33-deep run undone");
-    assert_eq!(problems.len(), 1, "{problems:#?}");
+    // The 33rd call is refused in the 32nd mod's run, which names the limit; the
+    // failure comes back out through every call of the chain, each a failed run of
+    // its own function, and the first caller's `use` is never one of them.
+    let (deepest, _) = hop(32);
+    assert_eq!(problems.len(), 32, "{problems:#?}");
+    assert_eq!(problems[0].module, deepest, "{problems:#?}");
     assert!(
-        problems[0].notice().contains("32"),
+        problems[0].reason.contains("more than 32 deep"),
         "it says the limit: {problems:#?}"
     );
+    for (i, p) in problems.iter().enumerate() {
+        let (id, comp) = hop(32 - i);
+        assert_eq!(p.module, id);
+        assert_eq!(
+            p.entry,
+            manifold_wasm_host_core::diagnostics::EntryLabel::Call(
+                format!("{id}::{comp}.hop").into()
+            ),
+        );
+    }
+    assert!(!problems.iter().any(|p| p.module == id0), "{problems:#?}");
     r.server.shutdown().unwrap();
 }
 
 const ECHO: &str = "patina-r7-proofs-4-b-echo";
 const PING: &str = "patina-r7-proofs-4-b-ping";
 
-/// [X4] A chain may come back into a mod already in it at most twice: the pinger
-/// calls the relay, which calls back the pinger through a trait, and so on. A relay
-/// of 2 enters the pinger twice more and the relay three times, and is answered; a
-/// relay of 3 would come back into the pinger a third time, and is refused.
+/// [X4] A chain may come back into a mod already in it at most twice: the pinger's
+/// `use` calls the relay, which calls the pinger back through `Echo`, which calls the
+/// relay back through `Back`, and so on, each call one hop less. Four hops come back
+/// into each mod twice and are answered; five would come back into the pinger a third
+/// time, and that call is refused, naming the pinger.
 #[test]
 fn a_chain_comes_back_into_a_mod_at_most_twice() {
     let echo = Mod {
@@ -378,12 +432,26 @@ fn a_chain_comes_back_into_a_mod_at_most_twice() {
     fn echo(n: int) -> int acts
 }
 
-pub component Relay {
+pub trait Back {
+    fn back(n: int) -> int acts
+}
+
+pub component Relay: Back {
     pub fn relay(n: int) -> int {
         if n == 0 {
             return 0
         }
-        for t in world.all(Echo, within: 1m, of: entity.position) {
+        for t in world.all(Echo) {
+            return t.echo(n - 1) + 1
+        }
+        return -100
+    }
+
+    fn back(n: int) -> int acts {
+        if n == 0 {
+            return 0
+        }
+        for t in world.all(Echo) {
             return t.echo(n - 1) + 1
         }
         return -100
@@ -402,12 +470,18 @@ pub component Relay {
     sync var depth = 0
 
     fn echo(n: int) -> int acts {
-        return relay.relay(n)
+        if n == 0 {
+            return 0
+        }
+        for b in world.all(Back) {
+            return b.back(n - 1) + 1
+        }
+        return -100
     }
 
     on use(user: Entity) {
         tries += 1
-        depth = relay.relay(tries + 1)
+        depth = relay.relay(tries + 3)
     }
 }
 ",
@@ -431,18 +505,93 @@ pub component Relay {
     r.use_on(bounce);
     let n = r.notices();
     assert!(n.is_empty(), "twice back into each is answered: {n:#?}");
-    assert_eq!(r.ints(bounce, &key), [1, 2], "tries, and the relay's depth");
+    assert_eq!(r.ints(bounce, &key), [1, 4], "tries, and the hops answered");
     r.use_on(bounce);
     let problems = r.problems();
     for p in &problems {
         eprintln!("{} [{}]", p.notice(), p.module);
     }
-    assert_eq!(r.ints(bounce, &key), [1, 2], "the third re-entry's run undone");
-    assert!(!problems.is_empty());
+    assert_eq!(
+        r.ints(bounce, &key),
+        [1, 4],
+        "the third re-entry's run undone"
+    );
     assert!(
-        problems.iter().any(|p| p.notice().contains(PING)),
+        problems[0]
+            .reason
+            .contains(&format!("re-enters `{PING}` more than 2 times")),
         "the refusal names the mod re-entered: {problems:#?}"
     );
     let _ = PACK;
+    r.server.shutdown().unwrap();
+}
+
+/// DIAG (not a proof): a function another mod called through a trait calls through
+/// `needs` with its own entity.
+#[test]
+fn diag_a_needs_call_inside_a_trait_offer() {
+    let echo = Mod {
+        id: ECHO,
+        deps: &[],
+        toml: "",
+        script: "pub trait Echo {
+    fn echo(n: int) -> int acts
+}
+
+pub component Relay {
+    pub fn relay(n: int) -> int {
+        return n + 1
+    }
+
+    pub fn ask() -> int {
+        for t in world.all(Echo) {
+            return t.echo(5)
+        }
+        return -100
+    }
+}
+",
+        files: &[],
+    };
+    let ping = Mod {
+        id: PING,
+        deps: &[ECHO],
+        toml: "",
+        script: "component Pinger: Echo {
+    needs relay: Relay
+    sync var got = 0
+
+    fn echo(n: int) -> int acts {
+        return relay.relay(n)
+    }
+
+    on use(user: Entity) {
+        got = relay.ask()
+    }
+}
+",
+        files: &[],
+    };
+    let mut r = rig(
+        &[echo, ping],
+        &[],
+        &[archetype(
+            "bounce",
+            &[
+                "patina-r7-proofs-4-b-echo:relay",
+                "patina-r7-proofs-4-b-ping:pinger",
+                "patina-r7-proofs-4-b-ping:pinger--public",
+            ],
+        )],
+    );
+    let bounce = r.spawn("bounce", 1.0);
+    r.ticks(2);
+    r.use_on(bounce);
+    let n = r.notices();
+    eprintln!("DIAG notices {n:#?}");
+    eprintln!(
+        "DIAG got {:?}",
+        r.ints(bounce, &format!("{PING}:pinger--public"))
+    );
     r.server.shutdown().unwrap();
 }
