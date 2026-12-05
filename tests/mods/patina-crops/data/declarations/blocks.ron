@@ -14,4 +14,5 @@
     "blocks/hoard.ron",
     "blocks/jar.ron",
     "blocks/chest.ron",
+    "blocks/sprig.ron",
 ]

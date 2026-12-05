@@ -2103,9 +2103,8 @@ pub struct BlockRuns<'a> {
     pub key: String,
     /// `on use(player: Player)`, and its label.
     pub on_use: Option<(&'a patina_sema::HandlerSig, u32)>,
-    /// Each `on every`: its timer's key (`<mod>:<name>`), the function its code
-    /// is (`…#run`), and its label.
-    pub timers: Vec<(String, String, u32)>,
+    /// Each `on every` ([`BlockTimer`]).
+    pub timers: Vec<BlockTimer>,
     /// `on catch_up(missed:, away:)`, and its label.
     pub catch_up: Option<(&'a patina_sema::HandlerSig, u32)>,
     /// Each `on <event>` of an event the block raises on its cells (`emit`): the
@@ -2122,6 +2121,21 @@ pub struct BlockRuns<'a> {
     pub screen_closed: Option<(&'a patina_sema::HandlerSig, u32)>,
     /// The components the block needs, kept on its cells [B3; blocks-1b].
     pub held: Vec<HeldNeed>,
+}
+
+/// One `on every` of a block, as the block system runs it.
+pub struct BlockTimer {
+    /// Its timer's key (`<mod>:<name>`).
+    pub key: String,
+    /// The function its code is (`…#run`).
+    pub function: String,
+    /// Its label.
+    pub label: u32,
+    /// The check its code opens with when that reads only the world, made a
+    /// function (`…#check`, [`patina_sema::blocks::world_check`]): asked once for
+    /// the type's blocks due in one world in a record, whose code runs only where
+    /// it says the code goes on (the engine note of B4).
+    pub check: Option<String>,
 }
 
 impl BlockRuns<'_> {
@@ -2197,6 +2211,53 @@ impl Glue<'_> {
         said?;
         b.ret(vec![l(id)]);
         Ok(builder.finish())
+    }
+
+    /// Whether a timer's code goes on at `cell` (of type `ty`), by the world check
+    /// it opens with (`check`, [`patina_sema::blocks::world_check`]): asked in the
+    /// cell's world, once for each world in turn (`asked`: whether it was asked
+    /// yet, the world's two halves, and what it said), and the answer kept for the
+    /// cells after it in that world. A record's cells come in the engine's queue
+    /// order, a world's together, so a record is asked once for each world its
+    /// cells are in, not once for each cell (the engine note of B4). Every cell's
+    /// code still opens with the check, so a cell that goes on reads it again.
+    #[allow(clippy::too_many_arguments)]
+    fn world_check(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        check: &str,
+        asked: [Local; 4],
+        cell: [Local; 5],
+        ty: Local,
+        ctx: Local,
+    ) -> Result<Local, String> {
+        let [known, hi, lo, returns] = asked;
+        let same_hi = b.bin64(BinOp::Eq, l(cell[0]), l(hi));
+        let same_lo = b.bin64(BinOp::Eq, l(cell[1]), l(lo));
+        let same = b.bin32(BinOp::And, l(same_hi), l(same_lo));
+        let same = b.bin32(BinOp::And, l(same), l(known));
+        let new = b.un(UnOp::Eqz, ValTy::I32, l(same));
+        let mut said = Ok(());
+        b.if_(l(new), |b| {
+            let before = match self.enter_cell(m, b, cell, l(ty)) {
+                Ok(before) => before,
+                Err(e) => {
+                    said = Err(e);
+                    return;
+                }
+            };
+            let subject = cell_subject(b, cell);
+            let r = b.call_fn(check, vec![l(ctx), i64c(0), l(subject)], &[ValTy::I32])[0];
+            b.assign(returns, Expr::Op(l(r)));
+            let g = self.cell_global(m);
+            b.emit(Inst::SetGlobal(g, l(before)));
+            b.assign(known, Expr::Op(i32c(1)));
+            b.assign(hi, Expr::Op(l(cell[0])));
+            b.assign(lo, Expr::Op(l(cell[1])));
+        });
+        said?;
+        Ok(b.un(UnOp::Eqz, ValTy::I32, l(returns)))
     }
 
     /// One handler of a block's, on `cell` of type `ty`: the cell entered, the
@@ -2523,7 +2584,7 @@ impl Glue<'_> {
         let keys: Vec<(Operand, Operand)> = runs.iter().map(|r| Self::text(m, &r.key)).collect();
         let timer_keys: Vec<Vec<(Operand, Operand)>> = runs
             .iter()
-            .map(|r| r.timers.iter().map(|(k, _, _)| Self::text(m, k)).collect())
+            .map(|r| r.timers.iter().map(|t| Self::text(m, &t.key)).collect())
             .collect();
         let event_keys: Vec<Vec<(Operand, Operand)>> = runs
             .iter()
@@ -2749,7 +2810,7 @@ impl Glue<'_> {
                     b.if_(l(timed), |b| {
                         let (name, n) = text_at(b, p);
                         for (k, r) in runs.iter().enumerate() {
-                            for (t, (_, function, label)) in r.timers.iter().enumerate() {
+                            for (t, timer) in r.timers.iter().enumerate() {
                                 let this = same(b, name, n, &timer_keys[k][t]);
                                 b.if_(l(this), |b| {
                                     let id = match self.block_type_id(m, b, &runs[k].key) {
@@ -2770,6 +2831,16 @@ impl Glue<'_> {
                                     let ctx = b.set(ValTy::I32, Expr::Op(ctx));
                                     let cells = read_varint32(b, p);
                                     let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                                    // The world its check was last asked in, and what
+                                    // it said (`returns`: the code returns there).
+                                    let asked = timer.check.as_ref().map(|_| {
+                                        [
+                                            b.set(ValTy::I32, Expr::Op(i32c(0))),
+                                            b.set(ValTy::I64, Expr::Op(i64c(0))),
+                                            b.set(ValTy::I64, Expr::Op(i64c(0))),
+                                            b.set(ValTy::I32, Expr::Op(i32c(0))),
+                                        ]
+                                    });
                                     part_runs_open(b, &commit, parts.as_ref());
                                     b.loop_(|b| {
                                         let done = b.bin32(BinOp::GeS, l(j), l(cells));
@@ -2781,22 +2852,42 @@ impl Glue<'_> {
                                         let cell = read_owner_cell(b, p);
                                         read_varint(b, p);
                                         b.call(begin.clone(), vec![], &[ValTy::I32]);
-                                        if let Err(e) = self.run_block_handler(
-                                            m,
-                                            b,
-                                            &enter,
-                                            &leave,
-                                            function,
-                                            *label,
-                                            cell,
-                                            id,
-                                            vec![],
-                                            By::Nobody,
-                                            l(ctx),
-                                            None,
-                                            (&r.held, r.component, frames),
-                                        ) {
-                                            failure = Err(e);
+                                        let goes = match (&timer.check, asked) {
+                                            (Some(check), Some(asked)) => {
+                                                match self
+                                                    .world_check(m, b, check, asked, cell, id, ctx)
+                                                {
+                                                    Ok(goes) => Some(goes),
+                                                    Err(e) => {
+                                                        failure = Err(e);
+                                                        return;
+                                                    }
+                                                }
+                                            }
+                                            _ => None,
+                                        };
+                                        let mut run = |b: &mut FnBuilder| {
+                                            if let Err(e) = self.run_block_handler(
+                                                m,
+                                                b,
+                                                &enter,
+                                                &leave,
+                                                &timer.function,
+                                                timer.label,
+                                                cell,
+                                                id,
+                                                vec![],
+                                                By::Nobody,
+                                                l(ctx),
+                                                None,
+                                                (&r.held, r.component, frames),
+                                            ) {
+                                                failure = Err(e);
+                                            }
+                                        };
+                                        match goes {
+                                            Some(goes) => b.if_(l(goes), |b| run(b)),
+                                            None => run(b),
                                         }
                                         part_run_close(b, &commit, parts.as_ref(), j);
                                         b.emit(Inst::Br(0));

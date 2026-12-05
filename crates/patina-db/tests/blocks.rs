@@ -413,17 +413,21 @@ const GATES: &[(&str, i64)] = &[
     // theirs, which every mod's shared walker held before. Each mod is smaller:
     // 9,318, 10,949 and 12,350 bytes shipped (a timer only, with a catch-up, with a
     // use), from 12,997, 14,348 and 15,492.
-    ("on catch_up", 1794),                       // measured 1631 (1343 before)
-    ("a block's on use(player)", 3335),          // measured 3032 (2493 before)
-    ("world.block_at, first", 2354),             // measured 2140
-    ("world.block_at, further", 79),             // measured 72
-    ("world.is_empty, first", 613),              // measured 558
-    ("world.is_empty, further", 39),             // measured 36
-    ("world.set_block, first", 2638),            // measured 2399
-    ("world.set_block, further", 71),            // measured 65
-    ("block.near, first", 1272),                 // measured 1157
-    ("block.near, further", 27),                 // measured 25
-    ("world.clock.is_night, first", 478),        // measured 435
+    ("on catch_up", 1794),              // measured 1631 (1343 before)
+    ("a block's on use(player)", 3335), // measured 3032 (2493 before)
+    ("world.block_at, first", 2354),    // measured 2140
+    ("world.block_at, further", 79),    // measured 72
+    ("world.is_empty, first", 613),     // measured 558
+    ("world.is_empty, further", 39),    // measured 36
+    ("world.set_block, first", 2638),   // measured 2399
+    ("world.set_block, further", 71),   // measured 65
+    ("block.near, first", 1272),        // measured 1157
+    ("block.near, further", 27),        // measured 25
+    // r5/blocks, 2026-12-05: a timer opening with a check of the world alone has
+    // the check made a function of its own, asked once for each world in a record
+    // before the cells run (Blocks' engine note, docs/decisions.md): 347 bytes more than
+    // the check read in each cell's code alone (435, gate 478 before).
+    ("world.clock.is_night, first", 860),        // measured 782
     ("world.clock.is_night, further", 19),       // measured 18
     ("random(in:), first", 572),                 // measured 520
     ("random(in:), further", 75),                // measured 69

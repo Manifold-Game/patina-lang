@@ -8,8 +8,9 @@
 # its cells, data/block_components/, which the build writes), mason.pta (a fill) and
 # hoard.pta (a roll kept in a list, with data/loot_tables/hoard.ron), jar.pta
 # (coins and stacks kept in its cells, and the purse its break pays into, which the
-# test's player body carries) and chest.pta (the container its cell holds, its
-# layout data/container_layouts/chest.ron) are for the tests alone.
+# test's player body carries), chest.pta (the container its cell holds, its
+# layout data/container_layouts/chest.ron) and sprig.pta (a timer that opens with a
+# check of the world) are for the tests alone.
 [package]
 id = "patina-crops"
 name = "patina-crops"

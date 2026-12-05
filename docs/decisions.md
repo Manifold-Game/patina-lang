@@ -1814,8 +1814,13 @@ owner, 2026-11-20, accepting the provisional call]:
   the same `component` as on entities; the compiler writes the engine's declaration. A
   component that uses `entity.` can't be needed by a block. Unique contents drop at the
   spot when the block breaks unless `on broken` moves them. Blocks get no automatic
-  entity; one that wants a body spawns an entity and links it [B3]. The undo choice is not
-  built: no script chooses it, and every cell component takes the engine's default. <!-- proof: test crates/patina-db/tests/blocks_1b.rs::a_component_a_block_needs_is_declared_on_its_cells; test crates/patina-db/tests/blocks_1b.rs::a_component_kept_on_a_cell_runs_only_when_its_block_calls_it; test e2e/manifold/tests/crops.rs::a_needed_component_is_kept_on_the_cell; test e2e/manifold/tests/crops.rs::a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest; error P0465; not-built the undo choice: the compiler's declaration writes no `undo`, so every cell component takes the engine's default -->
+  entity; one that wants a body spawns an entity and links it [B3]. The undo choice
+  follows what the component keeps, and no script writes it: an editor's revert brings
+  back the record of one that keeps only plain vars (`undo: Include`, the engine's
+  default, written out in the declaration), never that of one keeping coins or items
+  (`undo: Exclude`), whose cells the engine keeps out of undo as it keeps every
+  container's contents, so a revert can't bring back rows whose items dropped [built
+  2026-12-05, r5/blocks]. <!-- proof: test crates/patina-db/tests/blocks_1b.rs::a_component_a_block_needs_is_declared_on_its_cells; test crates/patina-db/tests/blocks_1b.rs::a_component_kept_on_a_cell_runs_only_when_its_block_calls_it; test e2e/manifold/tests/crops.rs::a_needed_component_is_kept_on_the_cell; test e2e/manifold/tests/crops.rs::a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest; error P0465; test crates/patina-db/tests/blocks_1b.rs::a_cell_component_holding_items_is_kept_out_of_undo; test e2e/manifold/tests/crops.rs::a_cell_component_holding_items_is_kept_out_of_undo -->
 - Block timers are `on every` in four forms [B4]:
   - `on every 2s`: exactly, each block offset by a hash of its position (nothing stored).
   - `on every ~8min`: the same small chance on every tick, averaging 8 min. The spread
@@ -1846,7 +1851,16 @@ owner, 2026-11-20, accepting the provisional call]:
   D06)]. <!-- proof: test e2e/manifold/tests/crops.rs::a_failing_cell_is_undone_alone; test crates/patina-db/tests/blocks_backend.rs::a_timers_cells_each_run_alone -->
 - Engine note: a handler that opens with a check reading only the world
   (`if !world.clock.is_night { return }`) can be checked once per type, with its timer
-  paused while the check is false. Not built: nothing notices such a check yet. <!-- proof: not-built a handler opening with a world-only check checked once per type with its timer paused: nothing in the compiler or the engine notices such a check -->
+  paused while the check is false. The compiler notices such a check: a block timer
+  whose code's first statement is `if … { return }`, with no `else`, reading only the
+  world's own values (a `host let` on `world`, or on a scope of it such as its clock),
+  values written out, `!`, `&&`, `||`, `min`, `max` and comparisons. The check is made a
+  function of its own, asked once for each world a timer record's cells are in (the
+  check reads the run's world), and the cells of a world where it returns run nothing;
+  each cell that goes on reads it again in its own code [built 2026-12-05, r5/blocks].
+  Not built: pausing the type's timer while the check is false. The engine's
+  `block-ticks.pause` stops a timer in every world, and nothing calls a mod while its
+  timer is paused, so it could check again. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::a_world_check_is_asked_once_for_each_world_in_a_record; test crates/patina-db/tests/blocks_backend.rs::only_an_opening_check_of_the_world_is_made_a_check; test e2e/manifold/tests/crops.rs::a_world_check_stops_a_types_cells_at_night; not-built the type's timer paused while the check is false: the engine's pause stops a timer in every world, and nothing calls a paused timer's mod to check again -->
 - `on catch_up(missed: int, away: time)` runs once per block when its chunk loads, as part
   of loading on the server, before anyone sees the chunk. `missed` is drawn for each block
   from the world seed using its timer's chance (exact timers get the exact count, range

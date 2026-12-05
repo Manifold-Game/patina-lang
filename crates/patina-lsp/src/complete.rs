@@ -700,7 +700,7 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
         .iter()
         .filter(|(_, which, b, f)| {
             f == rel
-                && !matches!(which, BodyRef::Getter(_))
+                && !matches!(which, BodyRef::Getter(_) | BodyRef::Check(_))
                 && holds(b.range.cover(b.header), offset)
         })
         .min_by_key(|(_, _, b, _)| b.range.len());

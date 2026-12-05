@@ -81,8 +81,9 @@ fn target<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<Target<'a>> {
         }
     };
     for (_, which, body, file) in &a.bodies {
-        // A getter or a held call is made by the compiler: no code of its own.
-        if file != rel || matches!(which, BodyRef::Getter(_)) {
+        // A getter, a held call or a world check is made by the compiler: no code of
+        // its own (a check's code is its timer's, found there).
+        if file != rel || matches!(which, BodyRef::Getter(_) | BodyRef::Check(_)) {
             continue;
         }
         let whole = body.range.cover(body.header);

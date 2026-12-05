@@ -165,6 +165,11 @@ pub enum BodyRef {
     /// The function the compiler made for a setting or `var` a brain names as a
     /// target, by its place in `patina_sema::brains::target_getters` [H2].
     Getter(usize),
+    /// The check a block timer's code opens with when it reads only the world, by
+    /// its handler's index: the block system asks it once for the type's blocks
+    /// due in one world in one tick (`patina_sema::blocks::world_check`, the engine
+    /// note of B4).
+    Check(usize),
     /// A copy of generic function `.0` for the struct types a call gives it, the
     /// mod's `.1`th copy [X3; generics per type].
     Instance(usize, usize),
@@ -3102,11 +3107,18 @@ impl Backend {
                         ));
                     }
                     let label = labels.get(&(ci, BodyRef::Fn(fi))).copied().unwrap_or(0);
-                    r.timers.push((
-                        format!("{}:{}", input.mod_id, h.qualified),
-                        f.qualified.clone(),
+                    // The world check its code opens with, when the compiler made one.
+                    let check = input
+                        .bodies
+                        .iter()
+                        .any(|(c, which, _)| *c == ci && *which == BodyRef::Check(hi))
+                        .then(|| patina_sema::blocks::world_check_name(&h.qualified));
+                    r.timers.push(blocks::BlockTimer {
+                        key: format!("{}:{}", input.mod_id, h.qualified),
+                        function: f.qualified.clone(),
                         label,
-                    ));
+                        check,
+                    });
                     block_timer_decls.push(decls::BlockTimerDecl {
                         name: h.qualified.clone(),
                         block_type: key.clone(),
