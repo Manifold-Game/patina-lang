@@ -540,7 +540,8 @@ confirm, with its alternative]:
   see them [C4; `viewers` agreed with the screens-from-scripts engine spec, 2026-11-09].
   Each audience is a part of its own the engine sends to its players (`--viewers`);
   client code reads neither a `sync(viewers)` var nor a `sync(Party)` one (P0856), and an
-  item has neither (P0406) [built 2026-12-04, gaps/engine-backed]. <!-- proof: test e2e/manifold/tests/lang_core_2.rs::a_synced_entity_var_names_its_entity_on_a_players_machine; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; test crates/patina-db/tests/screen_rows.rs::the_owners_part_is_sent_and_the_servers_is_not; test crates/patina-db/tests/sync_audiences.rs::a_viewers_var_is_a_part_of_its_own; test crates/patina-db/tests/sync_audiences.rs::client_code_reads_neither; test crates/patina-db/tests/sync_audiences.rs::an_item_has_neither; ladder conformance/C4/stall.pta; test e2e/manifold/tests/gaps_engine.rs::a_viewers_var_reaches_the_player_with_the_screen_open -->
+  item has neither (P0406) [built 2026-12-04, gaps/engine-backed; client code's refusal
+  kept by the owner's decision, 2026-12-04]. <!-- proof: test e2e/manifold/tests/lang_core_2.rs::a_synced_entity_var_names_its_entity_on_a_players_machine; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; test crates/patina-db/tests/screen_rows.rs::the_owners_part_is_sent_and_the_servers_is_not; test crates/patina-db/tests/sync_audiences.rs::a_viewers_var_is_a_part_of_its_own; test crates/patina-db/tests/sync_audiences.rs::client_code_reads_neither; test crates/patina-db/tests/sync_audiences.rs::an_item_has_neither; ladder conformance/C4/stall.pta; test e2e/manifold/tests/gaps_engine.rs::a_viewers_var_reaches_the_player_with_the_screen_open -->
 - Synced values notify clients when they change. Events stay on the server unless they
   are marked `sync` [C9]. <!-- proof: test e2e/manifold/tests/lang_core_2.rs::a_synced_entity_var_names_its_entity_on_a_players_machine; test crates/patina-db/tests/lang_core_3.rs::a_sync_event_is_declared_and_sent_to_players_machines_too; test crates/patina-db/tests/lang_core_3.rs::client_code_hears_only_sync_events; error P0853 -->
 - The UI binds to state; scripts never push to the UI [C5]. <!-- proof: test crates/patina-manifold/tests/src/screens_test.rs::a_synced_var_binds; test e2e/manifold/tests/screens_text.rs::a_block_screen_draws_its_record; untested that no script call pushes to the UI (an absence) -->
@@ -1699,7 +1700,8 @@ owner, 2026-11-20, accepting the provisional call]:
   the data's, the same on every machine. Their part goes to clients only when some
   client code of the mod reads them, so a mod that doesn't pays nothing [D2; decided
   under the owner's delegation, 2026-12-02]. Server code reads another component's
-  settings as it reads its vars: a needed component's directly (`turret.reach`) [C3]. <!-- proof: test crates/patina-db/tests/client_reads.rs::client_code_reads_the_drawn_place_and_a_needs_settings; test crates/patina-db/tests/client_reads.rs::server_code_reads_a_needed_components_settings_as_its_vars -->
+  settings as it reads its vars: a needed component's directly (`turret.reach`) [C3;
+  the owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/client_reads.rs::client_code_reads_the_drawn_place_and_a_needs_settings; test crates/patina-db/tests/client_reads.rs::server_code_reads_a_needed_components_settings_as_its_vars -->
 
 ## Functions and constants at the top of a file
 
@@ -2518,7 +2520,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   player, the press's input tick and the handler, and then counts its calls; `now()` is
   an error. Maths functions compile to the engine's deterministic versions (bit-identical
   on native and browser): `sin(angle)` is libm's `sin`, as `manifold-det` routes it,
-  ported into the module, so no host's own `sin` is asked; every collection and query has a fixed order. The studio
+  ported into the module, so no host's own `sin` is asked. Above about 1.6 million
+  radians the port skips libm's large-argument reduction: the answer is the same on every
+  host but not libm's bits, and stays so [the owner's decision, 2026-12-04]; every collection and query has a fixed order. The studio
   compares predicted runs on both sides and shows where they diverged: the first effect
   that differs, in the engine's journal order, not the source's. A run's synced writes
   come first (component by component in type-id order, each component's changed vars in
@@ -2848,7 +2852,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   major version; renamed data keys can carry an alias [X6]. There is no overloading by
   label: a name is one function, so a new form of it is a parameter with a default
   (`fn reset(hard: bool = false)`), and a second function of the name is P0402 [the
-  owner's decision, 2026-12-04]. (Built since crossmod-1:
+  owner's decision, 2026-12-04]. Adding a parameter with a default grades as breaking,
+  since a dependent's compiled call passes every argument, until the compiler keeps an
+  entry of the old arity [the owner's decision, 2026-12-04]. (Built since crossmod-1:
   `patina publish` grades the release against the last one's interface and refuses a
   version that understates it; `deprecated("…")` warns a dependent's use, P0449; public
   data keys are in the graded interface, 2026-11-22; renamed data keys keep their old keys

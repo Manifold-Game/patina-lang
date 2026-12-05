@@ -385,8 +385,9 @@ Repository: E:/manifold-worktrees/patina-combined (read only). 108 entries.
 
 ## Questions the gap build left for the owner (2026-12-04, evening)
 
-Each is something the build needed that nothing decides. The recommendation is the
-builder's; nothing below is built until decided.
+Each is something the build needed that nothing decides. The owner agreed to every
+recommendation the same evening; 8, 12, 13 and 15 change nothing built, and the rest are
+built on branches off `gaps/all` (round 3).
 
 1. **Struct fields on one line** (`Pos(x: int, y: int)` style, Q2's sketch) against A4's
    one field per line. Recommended: a `,` or a newline between fields, as enum cases
