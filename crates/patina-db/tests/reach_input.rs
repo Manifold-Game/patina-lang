@@ -311,6 +311,87 @@ fn a_press_switches_the_context_by_its_key() {
     assert_eq!(counts(&mut run), [2, 1]);
 }
 
+/// `enter`, `leave` and `in` act on this machine's input whichever entity's `input`
+/// they are called on: a frame on another entity (5, not the local player's body 4)
+/// enters the context through that entity's `input`, asks about it, and leaves it,
+/// each the same call, with the context's key, that `me.input`'s makes.
+const OTHERS: &str = "component Hook {
+    sync var n = 0
+}
+
+client component Builder {
+    needs hook: Hook
+    var step = 0
+    var on_seen = 0
+
+    on frame {
+        if entity == me { return }
+        step += 1
+        if step == 1 {
+            entity.input.enter(@game:placing)
+        } else if step == 2 {
+            if entity.input.in(@game:placing) { on_seen = 1 }
+            entity.input.leave(@game:placing)
+        }
+    }
+}
+";
+
+#[test]
+fn another_entitys_input_switches_this_machines_context() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build_with(
+        &backend,
+        &[("builder.pta", OTHERS)],
+        input_assets(),
+    ));
+    let decls = declared(&backend, &linked);
+    let frame = system_named(&decls, "patina_frame");
+    let engine: Rc<RefCell<Engine>> = Rc::default();
+    let tick = Rc::new(RefCell::new(states(1, 0, 0)));
+    let mut h = host(&decls, &engine, &tick, &backend);
+    // Entity 5, another than the local player's body, carries the builder too.
+    fresh(&mut h, &decls, 5, true);
+    h.on(QUERY, move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let mut ids = 4u64.to_le_bytes().to_vec();
+        ids.extend(5u64.to_le_bytes());
+        let p = cx.alloc(&ids);
+        cx.u32(rp, p);
+        cx.u32(rp + 4, 2);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    start(&mut run);
+    system(&mut run, frame);
+    {
+        let e = engine.borrow();
+        assert_eq!(
+            e.pushed,
+            ["game:placing"],
+            "entered through entity 5's input"
+        );
+        assert!(e.popped.is_empty() && e.asked.is_empty());
+    }
+    engine.borrow_mut().on = true;
+    system(&mut run, frame);
+    {
+        let e = engine.borrow();
+        assert_eq!(e.asked, ["game:placing"], "asked on this machine");
+        assert_eq!(e.popped, ["game:placing"], "and left");
+        assert_eq!(e.pushed, ["game:placing"]);
+        assert!(e.reported.is_empty(), "{:?}", e.reported);
+    }
+    let bytes = &run.host().parts[&(5, part("builder--client"))];
+    assert_eq!(
+        bytes.as_slice(),
+        [4, 2],
+        "entity 5's frames: step 2, the context seen on"
+    );
+    let mine = &run.host().parts[&(4, part("builder--client"))];
+    assert_eq!(mine.as_slice(), [0, 0], "the body's own frames did nothing");
+}
+
 /// Each way the engine refuses a push: the reason in the script log, with the
 /// context's key and the engine's name for the case, and the handler ends at the
 /// call (`after` isn't counted). The next press runs as before.
@@ -930,6 +1011,157 @@ fn the_device_is_read_and_its_change_heard_once() {
         show(&mut run, Some((0, Some(8)))),
         [0, 8, 3, 0, 7, 5],
         "the same device: nothing heard"
+    );
+}
+
+/// `on device_changed` isn't heard across a reload: the device last seen is kept in
+/// a global of the module, and a reload is a new instance of it, whose global starts
+/// over. The player switches to a pad while their machine reloads the mod's code: the
+/// new code's first frame reads the pad and hears no change (its client vars, which
+/// the engine keeps across the reload, still say one change); its next change is
+/// heard.
+#[test]
+fn a_device_change_is_not_heard_across_a_reload() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build_with(&backend, &[("pad.pta", PAD)], input_assets()));
+    let decls = declared(&backend, &linked);
+    let frame = system_named(&decls, "patina_frame");
+    let device: Rc<RefCell<Option<Vec<u8>>>> = Rc::default();
+    let show = |run: &mut Run<'_>, now: (u8, Option<u8>)| {
+        *device.borrow_mut() = Some(device_view(&backend, now.0, now.1));
+        system(run, frame);
+        pad_vars(run)
+    };
+    let mut run = Run::new(&linked, device_host(&decls, &backend, &device));
+    start(&mut run);
+    // [device, pad, changes, last, frames, at]
+    assert_eq!(show(&mut run, (0, None)), [0, -1, 0, -1, 1, -1]);
+    assert_eq!(
+        show(&mut run, (2, None)),
+        [2, -1, 1, 2, 2, 1],
+        "to touch, heard"
+    );
+    assert_eq!(show(&mut run, (2, None)), [2, -1, 1, 2, 3, 1]);
+
+    // The reload: the same code in a new instance, the client vars the engine kept.
+    let kept = run.host().parts.clone();
+    let mut h = device_host(&decls, &backend, &device);
+    h.parts = kept;
+    let mut run = Run::new(&linked, h);
+    start(&mut run);
+    assert_eq!(
+        show(&mut run, (1, Some(1))),
+        [1, 1, 1, 2, 4, 1],
+        "the new code's first frame reads the pad and hears nothing"
+    );
+    assert_eq!(
+        show(&mut run, (0, None)),
+        [0, -1, 2, 0, 5, 4],
+        "the next change is heard"
+    );
+}
+
+/// A notice is translated as a `tell` is: `me.notify` hands the engine the text's
+/// message, the same bytes a server's `tell` of the same text hands it (the mod's
+/// catalog key and its arguments), which each reader's machine puts in their own
+/// language [TIER-2 A3].
+const NOTICE: &str = "component Lamps {
+    sync var lit = 3
+
+    on use(by: Player) {
+        by.tell(\"{lit} lamps are lit\")
+    }
+}
+
+client component Shown {
+    needs lamps: Lamps
+    var noticed = 0
+
+    on frame {
+        if entity == me && noticed == 0 {
+            let lit = lamps.lit
+            me.notify(\"{lit} lamps are lit\", level: .info)
+            noticed = 1
+        }
+    }
+}
+";
+
+#[test]
+fn a_notice_is_the_message_a_tell_of_its_text_is() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build_with(
+        &backend,
+        &[("lamps.pta", NOTICE)],
+        input_assets(),
+    ));
+    let decls = declared(&backend, &linked);
+    // A message of the mod's catalog among a call's arguments.
+    fn message(cx: &mut patina_interp::scripted::Cx<'_>, args: &[Val]) -> Vec<u8> {
+        args.windows(2)
+            .filter(|w| matches!((&w[0], &w[1]), (Val::I32(p), Val::I32(n)) if *p > 0 && *n > 6))
+            .map(|w| cx.bytes(w[0], w[1]).to_vec())
+            .find(|b| b.get(1..6) == Some(b"game.".as_slice()))
+            .expect("a message of the mod's catalog")
+    }
+
+    // The server's tell.
+    let mut h = Scripted::new();
+    h.server = true;
+    fresh(&mut h, &decls, 4, false);
+    players_mocks(&mut h, &backend, || {
+        vec![Connected {
+            peer: 9,
+            high: 1,
+            low: 2,
+            body: Some((5, 50)),
+        }]
+    });
+    let told: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
+    let keep = Rc::clone(&told);
+    h.on("manifold:entity/messages#tell", move |cx, args| {
+        keep.borrow_mut().push(message(cx, args));
+        let rp = args.last().unwrap().i32() as u32;
+        cx.u8(rp, 0);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Lamps", "use", (4, 40), (5, 50)).unwrap();
+    let told = told.borrow().clone();
+    assert_eq!(told.len(), 1, "told once");
+
+    // The player's machine's notice.
+    let res = &backend.bundle.description.resources;
+    let me_id = res["local_player"].type_id;
+    let mut h = Scripted::new();
+    fresh(&mut h, &decls, 4, true);
+    h.on(READ, move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        assert_eq!(args[1].i64() as u64, me_id, "only the local player is read");
+        cx.list_at(rp, 1, 4, &local_player());
+        Ok(vec![])
+    });
+    h.on(QUERY, move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let p = cx.alloc(&4u64.to_le_bytes());
+        cx.u32(rp, p);
+        cx.u32(rp + 4, 1);
+        Ok(vec![])
+    });
+    let noticed: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
+    let keep = Rc::clone(&noticed);
+    h.on("manifold:ui/client-ui#notify-bytes", move |cx, args| {
+        keep.borrow_mut().push(message(cx, args));
+        Ok(vec![Val::I32(1)])
+    });
+    let mut run = Run::new(&linked, h);
+    start(&mut run);
+    system(&mut run, system_named(&decls, "patina_frame"));
+    let noticed = noticed.borrow().clone();
+    assert_eq!(noticed.len(), 1, "noticed once");
+    assert_eq!(
+        noticed[0], told[0],
+        "the notice is the message the tell is: its key and its arguments"
     );
 }
 

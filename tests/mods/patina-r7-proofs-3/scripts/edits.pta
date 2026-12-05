@@ -1,0 +1,48 @@
+// Edits [B6]: a cell that goes A to B to A in one tick, a busy chunk, and edits from a
+// catch-up into what isn't loaded [B5].
+
+// Its east neighbour to stone and back, in one run.
+block Flicker {
+    on every 10t, chance: 1.0 {
+        let at = block.position.east
+        world.set_block(at, to: @patina-r7-proofs-3:stone) ?? return
+        world.set_block(at, to: @manifold:air) ?? return
+    }
+}
+
+block Watcher {
+    on neighbour_changed(at: BlockPos, was: Block, now: Block) {
+        if block.count < 15 { block.count += 1 }
+    }
+}
+
+// Stone above it, every 10 ticks; a busy chunk is said in the world's log.
+block Pusher {
+    on every 10t, chance: 1.0 {
+        match world.set_block(block.position.above, to: @patina-r7-proofs-3:stone) {
+            .busy => { world.Log.busy_seen() }
+            .unloaded => { }
+            else => { }
+        }
+    }
+}
+
+// A timer a second; back after the server was off, it says what it missed, and tries
+// to edit a cell 4000 blocks east, which isn't loaded.
+block Hive {
+    on every 1s {
+        if block.count < 15 { block.count += 1 }
+    }
+
+    on catch_up(missed: int, away: time) {
+        world.Log.caught_up(missed)
+        var far = block.position
+        for _ in 0 until 4000 {
+            far = far.east
+        }
+        match world.set_block(far, to: @patina-r7-proofs-3:stone) {
+            .unloaded => { world.Log.far_unloaded() }
+            else => { }
+        }
+    }
+}

@@ -1,0 +1,46 @@
+// Predicted presses [P2]: a run that fails only on the presser's machine, and the
+// presser's own body's input read in predicted code.
+
+component Caster {
+    sync var casts = 0
+    sync var spun = 0
+    sync var cleanups = 0
+
+    predicted on press(@patina-r7-proofs-3:cast) {
+        defer { cleanups += 1 }
+        var k = 0
+        for _ in 1..1000000 {
+            k += 1
+        }
+        spun = k
+        casts += 1
+    }
+}
+
+component Reader {
+    sync var reads = 0
+    sync var aimed = 0
+
+    predicted on press(@patina-r7-proofs-3:read) {
+        reads += 1
+        if entity.input.held(@patina-r7-proofs-3:aim) {
+            aimed += 1
+        }
+    }
+}
+
+// This machine's pointer each frame: over the game's view or not; and the place click.
+client component Sight {
+    var over = 0
+    var off = 0
+    var placed = 0
+
+    on frame {
+        if entity != me { return }
+        if pointer.over_view { over += 1 } else { off += 1 }
+    }
+
+    on press(@patina-r7-proofs-3:place) {
+        placed += 1
+    }
+}

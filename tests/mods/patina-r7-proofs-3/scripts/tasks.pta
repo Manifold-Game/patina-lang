@@ -1,0 +1,32 @@
+// A block's tasks: owned by its cell, saved with its chunk, cancelled when the cell
+// stops being that type [blocks-for-rung-11].
+
+// A use fires it for two seconds, which the world's log is told of.
+block Kiln {
+    on use(player: Player) {
+        defer { world.Log.deferred_ran() }
+        wait 2s
+        world.Log.fire()
+    }
+}
+
+block Napper {
+    on placed(by: Player?) {
+        wait 600s
+    }
+}
+
+// Placed, it holds an 8 KiB string across a ten-minute wait: about 127 of them fill
+// a chunk's 1 MiB of paused calls.
+block Glutton {
+    on placed(by: Player?) {
+        var s = "x"
+        for _ in 0 until 13 {
+            s = "{s}{s}"
+        }
+        wait 600s
+        if s == "" {
+            world.Log.fire()
+        }
+    }
+}

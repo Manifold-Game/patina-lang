@@ -1,0 +1,28 @@
+// What screens read [screens from scripts]: scores, a dial of comparisons, offers read
+// from data.
+
+component Score {
+    sync var points = 0
+}
+
+component Dial {
+    sync var level = 5
+    sync var label = "five"
+    sync var maybe: int? = none
+}
+
+pub data Offer in "offers/"
+
+pub struct Offer {
+    id: string
+    name: string
+    cost: int
+}
+
+component Shop {
+    sync(owner) var offers: [Offer] = []
+
+    on start {
+        offers = data.all(Offer)
+    }
+}

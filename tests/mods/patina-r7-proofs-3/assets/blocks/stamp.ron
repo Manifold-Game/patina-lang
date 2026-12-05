@@ -1,0 +1,8 @@
+// A use's edit, as the player (scripts/urn.pta).
+Block(
+    name: "patina-r7-proofs-3:stamp",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-r7-proofs-3:block/plain"),
+    traits: { "manifold:usable": true },
+)

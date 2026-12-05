@@ -188,3 +188,125 @@ fn client_code_sends_a_place_and_its_entitys_id() {
     send(&mut run, 6);
     assert_eq!(sent.borrow().len(), 1);
 }
+
+const GATED: &str = "component Door {
+    var shut = 0
+}
+
+component Purse {
+    var coins = 0
+}
+
+component Aimer {
+    var height = 0m
+    var row = 0
+    var shots = 0
+
+    on request aim(player: Player with Purse, at: Vec3, cell: BlockPos, target: Entity with Door) {
+        height = at.y
+        row = cell.z
+        shots += 1
+    }
+}
+";
+
+/// A `with` on the entity a request carries is checked as the sender's is: the
+/// thing found again in the sender's view must carry what it says, or the request is
+/// let go without a word, the same as when the sender's body lacks what the player's
+/// `with` says.
+#[test]
+fn a_with_on_the_entity_is_checked_as_the_senders_is() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("aim.pta", GATED)]));
+    let decls = declared(&backend, &linked);
+    let mut h = Scripted::new();
+    h.server = true;
+    h.parts
+        .insert((4, part("aimer")), default_of(&decls, "aimer"));
+    // The sender's body (5) carries a purse; entity 77 a door, 78 none.
+    h.parts
+        .insert((5, part("purse")), default_of(&decls, "purse"));
+    h.parts
+        .insert((77, part("door")), default_of(&decls, "door"));
+    players_mocks(&mut h, &backend, || {
+        vec![Connected {
+            peer: 9,
+            high: 1,
+            low: 2,
+            body: Some((5, 50)),
+        }]
+    });
+    // The sender's client knows entity 77 by 41 and 78 by 43.
+    h.on("manifold:entity/client-ids#resolve-id", move |cx, args| {
+        let rp = args[4].i32() as u32;
+        cx.u8(rp, 0);
+        let (found, entity) = match args[3].i32() {
+            41 => (true, 77u64),
+            43 => (true, 78),
+            _ => (false, 0),
+        };
+        cx.u8(rp + 8, u8::from(found));
+        cx.u64(rp + 16, entity);
+        cx.u64(rp + 24, entity * 100);
+        Ok(vec![])
+    });
+    let lines: Rc<RefCell<Vec<String>>> = Rc::default();
+    let said = Rc::clone(&lines);
+    h.on("manifold:core/diagnostics#log", move |cx, args| {
+        said.borrow_mut()
+            .push(String::from_utf8(cx.bytes(args[1], args[2])).unwrap());
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    let shots = |run: &mut Run<'_>| {
+        let b = run.host().parts[&(4, part("aimer"))].clone();
+        let mut at = 8;
+        varint_at(&b, &mut at);
+        zigzag(varint_at(&b, &mut at))
+    };
+    aim(&mut run, &values([1.0, 2.5, 3.0], [4, 64, -2], 41)).expect("runs");
+    assert_eq!(
+        shots(&mut run),
+        1,
+        "a door, and the sender's purse: handled"
+    );
+    aim(&mut run, &values([1.0, 2.5, 3.0], [4, 64, -2], 43)).expect("let go");
+    assert_eq!(shots(&mut run), 1, "the thing has no door: let go");
+    assert!(
+        lines.borrow().is_empty(),
+        "without a word: {:?}",
+        lines.borrow()
+    );
+    // The sender's own `with`, the same way.
+    run.host().parts.remove(&(5, part("purse")));
+    aim(&mut run, &values([1.0, 2.5, 3.0], [4, 64, -2], 41)).expect("let go");
+    assert_eq!(shots(&mut run), 1, "the sender has no purse: let go");
+    assert!(
+        lines.borrow().is_empty(),
+        "without a word: {:?}",
+        lines.borrow()
+    );
+    run.host()
+        .parts
+        .insert((5, part("purse")), default_of(&decls, "purse"));
+    aim(&mut run, &values([1.0, 2.5, 3.0], [4, 64, -2], 41)).expect("runs");
+    assert_eq!(shots(&mut run), 2, "both again: handled");
+}
+
+fn varint_at(b: &[u8], at: &mut usize) -> u64 {
+    let mut v = 0u64;
+    let mut shift = 0;
+    loop {
+        let x = b[*at];
+        *at += 1;
+        v |= u64::from(x & 0x7f) << shift;
+        if x & 0x80 == 0 {
+            return v;
+        }
+        shift += 7;
+    }
+}
+
+fn zigzag(u: u64) -> i64 {
+    ((u >> 1) as i64) ^ -((u & 1) as i64)
+}

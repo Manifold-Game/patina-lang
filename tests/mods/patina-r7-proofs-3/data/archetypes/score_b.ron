@@ -1,0 +1,6 @@
+Archetype(id: "patina-r7-proofs-3:score_b", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "patina-r7-proofs-3:score": (),
+        "patina-r7-proofs-3:score--public": (points: 9),
+    })
