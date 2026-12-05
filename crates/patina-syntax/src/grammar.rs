@@ -791,12 +791,15 @@ impl Parser {
                 self.host_item();
             } else if self.at("fn")
                 || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
+                || self.internal_fn_ahead()
             {
                 // A function at the top of a file, which any of the mod's code may
-                // call by its name [D4].
+                // call by its name [D4]. `pub` or `internal` on it is read here and
+                // refused by the checker (P0419): it isn't offered to other mods yet.
                 self.fn_member();
-            } else if self.at("let") {
-                // A constant at the top of a file [D4], written as a setting is.
+            } else if self.at("let") || self.top_let_ahead() {
+                // A constant at the top of a file [D4], written as a setting is; `pub`
+                // or `internal` on it as on a function.
                 self.setting();
             } else if self.at_data_item() {
                 // `pub data Chapter in "quests/"` [Q2]. `data` is no keyword: in code it
@@ -1180,6 +1183,11 @@ impl Parser {
         }
     }
 
+    /// `pub let` or `internal let` ahead, at the top of a file [D4].
+    fn top_let_ahead(&mut self) -> bool {
+        (self.at("pub") || self.at("internal")) && self.peek_nth(1).is_some_and(|t| t.text == "let")
+    }
+
     /// `internal fn` ahead, or `pub internal fn`: a component's function every
     /// component of its mod may call, and no other mod (`internal` is a keyword only
     /// before `fn`, as `deprecated(…)` is before an item).
@@ -1466,6 +1474,10 @@ impl Parser {
     fn setting(&mut self) {
         self.start(K::SettingMember);
         self.eat("pub");
+        // `internal let` at the top of a file, which the checker refuses (P0419).
+        if self.at("internal") && self.peek_nth(1).is_some_and(|t| t.text == "let") {
+            self.bump();
+        }
         self.bump();
         self.declared_name();
         if self.eat(":") {
