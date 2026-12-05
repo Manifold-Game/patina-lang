@@ -490,13 +490,10 @@ pub component Medals {
 }
 ";
 
-/// A game's own kind of task (`Hunt`) and of reward (`Medal`) in base's questbook,
-/// beside base's own (`Kill`, `CoinReward`) in the same lists: base's code counts the
-/// game's task, steps past it to base's, and gives the game's reward when ada claims;
-/// a second claim gives nothing.
-#[test]
-fn a_games_own_task_and_reward_run_in_base_questbook_and_are_claimed_once() {
-    let chapter = format!(
+/// The game's chapter mixing its own kinds of task and reward with base's: a medal and
+/// five of base's coins for two hunts and a kill.
+fn trail_chapter() -> String {
+    format!(
         "// A chapter of base's kind, mixing the game's kinds of task and reward with base's.
 Chapter(
     id: \"{GAME}:trail\",
@@ -515,8 +512,31 @@ Chapter(
     ],
 )
 "
+    )
+}
+
+/// ada's coins: the balance in her purse's owner part.
+fn coins(r: &mut Rig) -> u64 {
+    support::varint(
+        &support::part(&mut r.server, r.body, "base:coin_purse--owner"),
+        &mut 0,
+    )
+}
+
+/// A game's own kind of task (`Hunt`) and of reward (`Medal`) in base's questbook,
+/// beside base's own (`Kill`, `CoinReward`) in the same lists: base's code counts the
+/// game's task, steps past it to base's, and gives the game's reward and base's coins
+/// (into the purse ada carries) when she claims; a second claim gives nothing.
+#[test]
+fn a_games_own_task_and_reward_run_in_base_questbook_and_are_claimed_once() {
+    let chapter = trail_chapter();
+    let medals = format!("{GAME}:medals");
+    let mut r = boot(
+        "trail",
+        &chapter,
+        KINDS,
+        &[&medals, "base:coin_purse", "base:coin_purse--owner"],
     );
-    let mut r = boot("trail", &chapter, KINDS, &[&format!("{GAME}:medals")]);
     let quest = format!("{GAME}:trail/tracks");
     let won = format!("{GAME}:medals--public");
     let opened = r.book();
@@ -525,12 +545,16 @@ Chapter(
     r.kill_prey();
     let twice = r.book();
     let before = support::first_int(&mut r.server, r.body, &won);
+    assert_eq!(coins(&mut r), 0, "no coins before the claim");
     r.claim(&quest);
     let claimed = r.whole();
     let after = support::first_int(&mut r.server, r.body, &won);
+    let earned = coins(&mut r);
     r.claim(&quest);
     let again = support::first_int(&mut r.server, r.body, &won);
     let problems = support::notices(&mut r.server);
+    assert_eq!(earned, 5, "base's coins, earned into ada's purse");
+    assert_eq!(coins(&mut r), 5, "and not again");
     assert_eq!(
         opened.0,
         vec![quest.clone()],
@@ -1005,7 +1029,10 @@ component Caller {{
         }
     }
     let problems = support::notices(&mut server);
-    assert!(screen.is_some(), "the questbook opened for ada: {problems:#?}");
+    assert!(
+        screen.is_some(),
+        "the questbook opened for ada: {problems:#?}"
+    );
     run(&mut server, &mut ada, 10);
     let book = whole_book(&support::part(
         &mut server,
@@ -1065,7 +1092,10 @@ component Caller {{
         "the option pressed: {after:?}; {problems:#?}"
     );
     assert_eq!(after.claimed.len(), 1, "{after:?}");
-    assert!(after.options.is_empty(), "claimed, its options go: {after:?}");
+    assert!(
+        after.options.is_empty(),
+        "claimed, its options go: {after:?}"
+    );
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();
 }
