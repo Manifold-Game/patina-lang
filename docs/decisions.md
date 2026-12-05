@@ -588,7 +588,11 @@ confirm, with its alternative]:
   binding a var that isn't `sync` is an error whose quick fix adds `sync`; binding a
   `sync(owner)` var under a subject other than `me` is a warning ("only its owner sees
   this"); renaming a var updates the screens; deleting or un-syncing a bound var is an
-  error in the script. (Not built yet: in the script: the build says so in the screen file, at the binding.) <!-- proof: test crates/patina-manifold/tests/src/screens_test.rs::a_misnamed_var_is_an_error_in_the_screen; test crates/patina-manifold/tests/src/screens_test.rs::an_unsynced_var_cannot_be_shown; test crates/patina-manifold/tests/src/screens_test.rs::an_owners_var_under_another_subject_is_a_warning; test crates/patina/tests/lsp_rename.rs::a_var_and_a_component_renamed_follow_into_scripts_and_screens; test crates/patina-db/tests/counter.rs::a_hud_binding_to_an_unsynced_var_is_an_error_in_the_screen; error P0602; error P0626; not-built deleting or un-syncing a bound var reported in the script (the build reports it in the screen file, P0602 and P0603) -->
+  error in the script. Built 2026-12-05 (r5/text-screens) as brain files' P0490 is: in
+  `patina watch` and the studio, which hold the last build, an edit that takes a shown var
+  away or takes its `sync` off is P0630 at the component or the var (the quick fix puts
+  `sync` back), beside the screen file's own P0602 or P0603; a single build gives the
+  screen file's alone. <!-- proof: test crates/patina-manifold/tests/src/screens_test.rs::a_misnamed_var_is_an_error_in_the_screen; test crates/patina-manifold/tests/src/screens_test.rs::an_unsynced_var_cannot_be_shown; test crates/patina-manifold/tests/src/screens_test.rs::an_owners_var_under_another_subject_is_a_warning; test crates/patina/tests/lsp_rename.rs::a_var_and_a_component_renamed_follow_into_scripts_and_screens; test crates/patina-db/tests/counter.rs::a_hud_binding_to_an_unsynced_var_is_an_error_in_the_screen; error P0602; error P0626; test crates/patina-db/tests/screens_both_ways.rs::a_shown_var_made_unsynced_is_an_error_at_the_var; test crates/patina-db/tests/screens_both_ways.rs::a_shown_var_taken_away_is_an_error_at_its_component; test crates/patina-db/tests/screens_both_ways.rs::the_script_says_nothing_without_a_build_that_showed_the_var; error P0630 -->
 - `player.open_screen(@game:auction_screen, on: house)` opens a screen for a player;
   `on:` is needed when the screen's subject is an entity, and must be one with what the
   screen needs (`Entity with AuctionHouse`). `player.close_screen(@…)` and
@@ -746,12 +750,17 @@ alternative; the engine asks E1-E7 in the screens-text-1 engine asks]:
   one that doesn't. This entry first showed them as written everywhere, with keying the
   follow-up, which is built [updated 2026-12-04]. <!-- proof: test crates/patina-db/tests/data_text_keys.rs::with_data_words_a_text_field_is_the_engines_message; test crates/patina-db/tests/data_text_keys.rs::with_component_words_a_text_setting_is_the_engines_message -->
 - **A text printed shows its key and arguments** (E5). The alternative: the module
-  carrying its texts' words to render them, which costs every mod that prints. (Not built yet: its arguments: the log shows the key alone.) <!-- proof: test crates/patina-db/tests/proofs_a_text.rs::a_printed_text_writes_its_key; not-built a printed text's arguments (only its key is printed) -->
+  carrying its texts' words to render them, which costs every mod that prints. Built
+  2026-12-05 (r5/text-screens) on the engine's `diagnostics.log-text`, which writes the
+  message language-neutral (`game.text.t1a2b3c4d {n: 3}`); on an engine without it, the
+  key alone. <!-- proof: test crates/patina-db/tests/proofs_a_text.rs::a_printed_text_writes_its_key; test crates/patina-db/tests/text_screens.rs::a_printed_text_shows_its_key_and_arguments; test e2e/manifold/tests/text_screens.rs::a_printed_text_shows_its_key_and_a_synced_map_sends_the_entry_that_changed -->
 - **A text var's kind is the engine's `List(U8)` with the role `Text`**, so a screen shows
   it translated; its part's persist version rises. The alternative: keep `String` and
   convert old saves by guessing their form. <!-- proof: test crates/patina-db/tests/lang_core_1.rs::optional_vars_of_any_type_are_saved_and_read_back; test crates/patina-db/tests/data_text_keys.rs::with_component_words_a_text_setting_is_the_engines_message; test crates/patina-db/tests/proofs_a_text.rs::a_text_var_is_declared_as_bytes_with_the_role_text; test crates/patina-db/tests/proofs_a_versions.rs::a_string_var_made_text_raises_its_parts_version -->
 - **An enum case's name is translated**, a message of the catalog. The alternative: shown
-  as written. (Not built yet: a case's name goes into text as written.) <!-- proof: not-built an enum case's name translated (it goes into text as written, a string) -->
+  as written. Built with screens-text-1 and proved 2026-12-05: in text, `{phase}` is a
+  `Text` argument whose message is the case as players read it ("Warm up"), keyed by
+  those words, and `phase.name` as text is that message; in a `string` it stays words. <!-- proof: test crates/patina-db/tests/text_screens.rs::an_enum_cases_name_in_text_is_a_message_of_the_catalog; test crates/patina-db/tests/proofs_b_enum_names.rs::an_enum_values_name_is_its_case_as_players_read_it -->
 - **A countdown's data is a `Moment` var, and its look is the screen's** (a live one asked,
   E4); in text it is a span fixed when sent. The alternative: a `Countdown` type, which
   duplicates `Moment` and still needs the client to redraw. <!-- proof: test crates/patina-manifold/tests/src/screens_test.rs::a_countdown_counts_down_to_a_moment; test e2e/manifold/tests/screens_text.rs::a_screen_counts_down_on_the_players_clock; test crates/patina-db/tests/text_per_reader.rs::floats_and_times_are_written_for_the_reader; error P0605 -->
@@ -1437,8 +1446,10 @@ call below decided within the rules, owner to confirm, with its alternative]:
   Entities are keys too, by their lasting id, and a key whose entity is gone drops out
   when the map is read (lang-core-4). <!-- proof: test crates/patina-db/tests/quests_sema.rs::a_map_is_keyed_by_ints_strings_or_players; error P0920; test crates/patina-ir/tests/maps_values.rs::maps_are_values; test crates/patina-db/tests/x4_calls.rs::a_pub_fn_of_a_team_is_no_hook; test crates/patina-ir/tests/map_index.rs::player_keys_are_found_by_their_lasting_id; test crates/patina-db/tests/lang_core_4.rs::a_gone_entity_key_drops_out_of_a_kept_map; test crates/patina-db/tests/proofs_b_maps.rs::a_player_key_persists_while_the_player_is_offline -->
 - A synced map sends only the entries that changed. A map setting is an editable table in
-  the inspector (not built yet: the inspector). (Not built yet: until the engine can send a map entry by entry (E4), a
-  synced map is sent whole, and `docs/limits.md` says so [2026-11-15].) <!-- proof: not-built a synced map sent entry by entry (docs/limits.md still says sent whole, E4); not-built a map setting as an editable table in the inspector -->
+  the inspector (not built yet: the inspector). The engine sends a synced map's rows
+  one by one since lists-seams S8 (E4); proved and `docs/limits.md` corrected
+  2026-12-05: an entry taken out moves the rows after it, which go as changed, and a
+  map whose values hold an entity goes whole. <!-- proof: test crates/patina-db/tests/sync_map_entries.rs::a_synced_maps_part_is_one_the_engine_sends_entry_by_entry; test e2e/manifold/tests/text_screens.rs::a_printed_text_shows_its_key_and_a_synced_map_sends_the_entry_that_changed; not-built a map setting as an editable table in the inspector -->
 - A map is stored as the engine's list of `{ key, value }` records in the order added.
   That is its final saved form, not a stopgap: the shape ledger names it a map, and the
   reload check treats it as one. Setting a key that is there keeps its place. A change to

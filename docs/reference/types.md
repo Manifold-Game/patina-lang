@@ -193,6 +193,8 @@ internal: keys, ids, names in data. A literal is `text` or `string` by where it 
 - **Text never goes into a `string`** (P0328): a string's words are the same for every
   reader. A `string` in text is shown as written.
 - **Words written for the log**, `print("…")`, are a string, and never in the catalog.
+  Text printed (`print(title)`) shows in the log as its key and its arguments
+  (`game.text.t1a2b3c4d {n: 3}`), the same for every reader.
 
 An enum's `.name` is its case as players read it (`in_out` is "In out"), a message of
 the catalog, so it is translated too.
@@ -344,7 +346,8 @@ map is read from its var. Struct, `float`, `text` and `bool` keys are refused.
 
 `for k, v in m` loops over both. A map is a value like a list: kept in a local, passed,
 in a struct's field or another map's value, and across a `wait`. `==` on a map, or on a
-struct holding one, is refused.
+struct holding one, is refused. A `sync var` map sends players only the entries that
+changed.
 
 ```patina
 component Tally {

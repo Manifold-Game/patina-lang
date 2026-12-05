@@ -511,7 +511,7 @@ Limits are for each mod, each tick:
   back only if it changed it, and then encodes only the entries from the first one it
   changed: adding an entry encodes that one. A run reading one key of an int map of
   65,536 entries costs 22.5 million fuel, a fifth of a mod's tick budget (100 million
-  by default). Changes are not sent entry by entry (E4).
+  by default). What a synced map sends is the entries that changed (below).
 - Finding a key in a map of fewer than 8 entries looks through them. In a larger one,
   a run's first lookups look through the entries too, until they have looked at twice
   as many as the map holds; then the run makes an index (about two looks through'
@@ -537,7 +537,13 @@ Limits are for each mod, each tick:
   more memory than a run may have: its maps hold too much to read and write in one
   run". A handler's run that fails this way is one of the engine's three strikes
   against the mod ("strike 1 of 3"). Its fuel is the limit to watch long before.
-- A `sync var` map is sent whole to those who see it, whenever it changes.
+- **A `sync var` map sends only the entries that changed** to those who see it: its
+  part is a list of `{ key, value }` rows, which the engine sends row by row (a player
+  who starts to see it is sent it whole once). An entry changed or added is that row;
+  an entry taken out moves the rows after it up one, and those are sent as changed;
+  a change touching more than half the map is sent whole. A part that holds an entity
+  in a value (`[int: Entity]`, or a struct with one) is sent whole, as every part with
+  an entity in it is: its bytes differ for each player.
 - **A map that holds items or coins** keeps each entry's in a cell of the entity's
   own, named after the var and the key (`listings/7`). An entity has 256 cells at
   most, across every component and mod: a put into the 257th fails the run at the
@@ -886,8 +892,11 @@ Limits are for each mod, each tick:
 - **A text var** is kept as the engine's message (a list of bytes to the engine, with the
   role `Text`). The kind changed with this compiler, so a part with a text var takes a
   new persist version; what an older save of it becomes is the engine's migration's.
-- **Printed text** (`print(title)`) shows its key: the log takes words only (asked of
-  the engine, screens-text-1 E5). Words written in the call are the log's own.
+- **Printed text** (`print(title)`) shows its key and its arguments, language-neutral:
+  `game.text.t1a2b3c4d {n: 3}`, a text in it as its own key, words shown as written as
+  the words (the engine's `log-text`, screens-text-1 E5). Text over 1,024 bytes shows
+  its key alone. On an engine built before `log-text`, its key alone. Words written in
+  the call are the log's own.
 - **Client code's `draw.text`** draws its words in the mod's own language when they are
   written at the call; a text value from elsewhere draws its key. The engine's world label
   takes words only (asked, E6).
