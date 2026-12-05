@@ -3556,7 +3556,11 @@ fn base_auto_claim_gives_at_once_to_the_eligible_online() {
         [("base:bread".to_string(), 3, "quest reward".to_string())],
         "the daily's bread, at once; the pick waits"
     );
-    assert_eq!(book.claimed, std::slice::from_ref(&anne), "Anne's, not Cara's");
+    assert_eq!(
+        book.claimed,
+        std::slice::from_ref(&anne),
+        "Anne's, not Cara's"
+    );
     assert!(
         book.eligible.contains(&format!("{daily}/{}", CARA.id())),
         "Cara may still claim"
