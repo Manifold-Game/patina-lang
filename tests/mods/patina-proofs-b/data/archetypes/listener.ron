@@ -1,0 +1,7 @@
+// A listener: races an arm on each of the two doors.
+Archetype(id: "patina-proofs-b:listener", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "patina-proofs-b:listener": (),
+        "patina-proofs-b:listener--public": (),
+    })

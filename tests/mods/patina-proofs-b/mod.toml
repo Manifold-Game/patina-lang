@@ -1,0 +1,20 @@
+# Test-only: decided rules of time and waiting only a running engine shows
+# (decision-proofs, unit r4/proofs-b; its e2e is e2e/manifold/tests/proofs_b_engine.rs).
+# A clock that reads `now()` and waits across a restart and a held world; a start
+# that fails and is tried again a second later; a race over a call that waits for an
+# event; an event raised before its wait began; two arms on one event told apart by
+# the raising entity; and a world component restored from a save.
+[package]
+id = "patina-proofs-b"
+name = "patina-proofs-b"
+display_name = "Patina Proofs B"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_proofs_b.component.wasm"
+data_format = 1
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

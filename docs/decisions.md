@@ -1090,12 +1090,12 @@ call below decided within the rules, owner to confirm, with its alternative]:
   name (`base:title`); `.chat` is the chat. Which styles exist and how they look is the
   experience's (its HUD layers) [decided under the owner's delegation, 2026-11-11]. <!-- proof: ladder examples/scripts/03-minigame/mistakes/m3.pta; test e2e/manifold/tests/koth.rs::the_round_end_to_end -->
 - An enum value's `.name` is its case as players read it: `red` is "Red", `in_out` is
-  "In out" [decided under the owner's delegation, 2026-11-11]. <!-- proof: untested no test reads an enum value's .name (built in patina-ir lower.rs display_name) -->
+  "In out" [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-db/tests/proofs_b_enum_names.rs::an_enum_values_name_is_its_case_as_players_read_it -->
 - There are three clocks:
   - real-world time, `now()`, which keeps going while the server is off;
   - play time, used by `wait` and `on every`, which stops while the server is off or the
     game is paused;
-  - time of day, `world.clock.now` and `on dawn` [A8]. <!-- proof: test crates/patina-db/tests/lang_core_3.rs::dawn_and_dusk_are_heard_as_the_world_s_events; test e2e/manifold/tests/lang_core_3.rs::dawn_is_heard_and_the_clock_reads_the_time_of_day; test crates/patina-db/tests/auction_sema.rs::moments; untested now() running on while the server is off and play time stopping while paused -->
+  - time of day, `world.clock.now` and `on dawn` [A8]. <!-- proof: test crates/patina-db/tests/lang_core_3.rs::dawn_and_dusk_are_heard_as_the_world_s_events; test e2e/manifold/tests/lang_core_3.rs::dawn_is_heard_and_the_clock_reads_the_time_of_day; test crates/patina-db/tests/auction_sema.rs::moments; test e2e/manifold/tests/proofs_b_engine.rs::now_runs_on_while_the_server_is_off_and_play_time_does_not; test e2e/manifold/tests/proofs_b_engine.rs::a_held_world_holds_its_waits; untested play time stopping while a game (not a world held for debugging) is paused -->
 - `now()` gives a `Moment`. A Moment plus a time is a Moment, and a Moment minus a Moment is a
   time. Moments are saved as absolute times. The time units include `h` and `d`, but not
   months or years. Moments and times shown to players are formatted per reader. `now()` is
@@ -1107,7 +1107,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   held for debugging (`/scripts hold`, in a development session) pauses waits exactly as a
   paused game does [M2]. Code that schedules a later call instead (`after(7s, then: f)`)
   is refused with an explanation of M2: code waits where it stands (P0861) [built
-  2026-11-19, rung 17; decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-sema/tests/check.rs::a_scheduled_call_is_taught_as_a_wait; error P0861; test e2e/manifold/tests/probes_server.rs::a_handler_that_waits_finishes_later; test crates/patina/tests/lsp_protocol.rs::a_fill_hovers_as_a_wait; not-built `wait 20t` and other tick counts (P0902); untested /scripts hold and a paused game pausing waits -->
+  2026-11-19, rung 17; decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-sema/tests/check.rs::a_scheduled_call_is_taught_as_a_wait; error P0861; test e2e/manifold/tests/probes_server.rs::a_handler_that_waits_finishes_later; test crates/patina/tests/lsp_protocol.rs::a_fill_hovers_as_a_wait; not-built `wait 20t` and other tick counts (P0902); test e2e/manifold/tests/proofs_b_engine.rs::a_held_world_holds_its_waits; untested a paused game pausing waits -->
 - A paused call waits with its owner. While the owner is away (unloaded, its player
   offline, its mod not running) nothing of it runs and play time goes on; going away
   cancels nothing, so no `defer` runs. Back after its time, the call wakes once, at the
@@ -1127,7 +1127,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   the first written of them wins, as any tie does (O4), not the one due first [decided
   2026-11-20 as built (`patina-ir/src/lower.rs` `race_check`, "among arms that have
   happened, the first written wins"), writing criterion 7's notes; the alternative: the
-  arm due first wins, which needs the race to compare due ticks when it resumes]. <!-- proof: test crates/patina-ir/tests/review_race_order.rs::an_arm_that_already_holds_wins_before_the_call_starts; untested a late wake with several passed time arms -->
+  arm due first wins, which needs the race to compare due ticks when it resumes]. <!-- proof: test crates/patina-ir/tests/review_race_order.rs::an_arm_that_already_holds_wins_before_the_call_starts; test crates/patina-ir/tests/proofs_b_time.rs::a_late_wake_with_several_passed_time_arms_goes_to_the_first_written -->
 - Calling a function that waits makes the caller wait. `start f()` runs it alongside
   instead and returns a `Task` you can keep and `cancel()`. A component's tasks stop when
   it, or its entity, goes away [M3]. <!-- proof: test e2e/manifold/tests/koth.rs::the_race_and_the_cancel; test e2e/manifold/tests/m3_waiting_calls.rs::removing_the_component_a_waiting_call_runs_in_cancels_the_caller; test crates/patina-db/tests/minigame.rs::the_minigame_checks_and_links_with_its_waits -->
@@ -1147,8 +1147,8 @@ call below decided within the rules, owner to confirm, with its alternative]:
   the call.) <!-- proof: test e2e/manifold/tests/crossmod.rs::a_call_between_mods_waits_with_the_callee; test e2e/manifold/tests/crossmod.rs::a_call_between_mods_that_waits_is_started_cancelled_and_raced; test e2e/manifold/tests/m3_waiting_calls.rs::a_call_on_another_entitys_waiting_function_makes_the_caller_wait; test e2e/manifold/tests/m3_waiting_calls.rs::removing_the_component_a_waiting_call_runs_in_cancels_the_caller -->
 - `wait until condition` pauses until the condition is true. It is rechecked only when
   something it reads changes. Anything the engine can't track is checked once a tick, and
-  the studio shows the cost per handler (from the engine's cost ledger, not per entity).
-  Rechecks happen at a fixed point in the tick [T6]. <!-- proof: test e2e/manifold/tests/lang_core_3.rs::a_wait_until_is_rechecked_only_when_what_it_reads_changes; test crates/patina-db/tests/lang_core_3.rs::a_watched_wait_names_its_parts_and_any_other_is_checked_every_tick; untested the studio's cost per handler -->
+  the studio shows the cost per handler (from the engine's cost ledger, not per entity; not built yet: there is no studio).
+  Rechecks happen at a fixed point in the tick [T6]. <!-- proof: test e2e/manifold/tests/lang_core_3.rs::a_wait_until_is_rechecked_only_when_what_it_reads_changes; test crates/patina-db/tests/lang_core_3.rs::a_watched_wait_names_its_parts_and_any_other_is_checked_every_tick; not-built the studio's cost per handler -->
 - `wait mover.arrived` waits for an event and gives back its values: one as itself, several
   as named fields. If the thing being waited on goes away, the wait ends with `none`; a
   wait whose event can't fail to come (the component's own, a needed component's) is not
@@ -1159,7 +1159,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   arrow.landed ?? return` waits, then handles `none`, and so do `wait until a ?? b` and
   `wait x, at_most: 5s ?? return`. `wait (cooldown ?? 1s)` writes the other meaning.
   `try x ?? y` is read the same way, as `(try x) ?? y` [decided by the owner, 2026-11-20,
-  accepting the provisional call]. <!-- proof: test crates/patina-syntax/tests/review_grammar.rs::or_else_after_a_wait_is_what_the_wait_gives; untested try x ?? y read as (try x) ?? y -->
+  accepting the provisional call]. <!-- proof: test crates/patina-syntax/tests/review_grammar.rs::or_else_after_a_wait_is_what_the_wait_gives; test crates/patina-syntax/tests/proofs_b_syntax.rs::try_then_or_else_is_read_as_the_try_first -->
 - `wait first { … }` waits for whichever arm happens first: an event (its arm names none
   of its values; lang-core-3's calls, below), `until` a condition, a time, or a call to
   a function that waits. The winning arm gives the value (it is an expression, like
@@ -1186,7 +1186,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   resume at the wrong one. Reordering or adding an enum's cases changes the layouts that
   keep one. Two waits of one function that come out with one id stop the build
   [decided under the owner's delegation, 2026-11-11; groups, names in layouts and
-  `wait first`'s name after the foundation review, 2026-11-13]. <!-- proof: test crates/patina-ir/tests/review_sites.rs::adding_a_wait_of_the_same_text_retires_its_group_and_no_other; test crates/patina-ir/tests/review_sites.rs::edits_elsewhere_keep_ids_and_layouts; test crates/patina-ir/tests/review_sites.rs::an_enums_cases_are_part_of_a_layout_that_keeps_it; test crates/patina-ir/tests/review_sites.rs::a_race_is_named_by_its_arms; test crates/patina-db/tests/minigame.rs::wait_sites_keep_their_ids_across_edits_elsewhere; untested two waits with one id stopping the build (P0817) -->
+  `wait first`'s name after the foundation review, 2026-11-13]. <!-- proof: test crates/patina-ir/tests/review_sites.rs::adding_a_wait_of_the_same_text_retires_its_group_and_no_other; test crates/patina-ir/tests/review_sites.rs::edits_elsewhere_keep_ids_and_layouts; test crates/patina-ir/tests/review_sites.rs::an_enums_cases_are_part_of_a_layout_that_keeps_it; test crates/patina-ir/tests/review_sites.rs::a_race_is_named_by_its_arms; test crates/patina-db/tests/minigame.rs::wait_sites_keep_their_ids_across_edits_elsewhere; test crates/patina-db/tests/proofs_b_waits.rs::two_waits_of_one_function_with_one_id_stop_the_build -->
 - A resumed call whose saved frame matches none of its function's waits fails the run; it
   never runs from the function's first line. A task cancelled before its first lines run
   never runs them [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-ir/tests/review_sites.rs::a_frame_that_matches_no_site_fails_the_run; test crates/patina-ir/tests/review_sites.rs::a_task_cancelled_before_it_runs_never_runs -->
@@ -1222,7 +1222,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   field's base, a branch of an `if` used as a value, or the way out of a `??`
   [decided under the owner's delegation, 2026-11-13]. <!-- proof: test crates/patina-ir/tests/review_wait_places.rs::a_wait_inside_an_expression_is_refused; test crates/patina-ir/tests/review_wait_places.rs::a_wait_at_the_top_of_a_statement_is_allowed; test crates/patina-ir/tests/review_wait_places.rs::a_wait_in_a_starts_arguments_is_refused; test crates/patina-db/tests/minigame.rs::waits_stand_where_they_can; error P0805; error P0807 -->
 - `wait until c` checks `c` first and doesn't pause when it already holds
-  [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-ir/tests/review_race_order.rs::an_arm_that_already_holds_wins_before_the_call_starts; untested a plain wait until whose condition holds not pausing -->
+  [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-ir/tests/review_race_order.rs::an_arm_that_already_holds_wins_before_the_call_starts; test crates/patina-ir/tests/proofs_b_time.rs::a_wait_until_that_already_holds_does_not_pause -->
 - `on load` runs on a component whose paused call the engine dropped: a reload or a
   release changed where the call waited, or changed the fields the call's code ran over,
   so it could not carry on (M4). It runs once per component that lost calls, on the
@@ -1247,7 +1247,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   rule, because look-alike fields would otherwise swap silently. <!-- proof: test crates/patina-db/tests/review_sema_rules.rs::s12_a_struct_value_that_names_no_field_is_one_error; error P0430; ladder examples/scripts/05-auction-house/auction_house.pta -->
 - Structs are values. A struct holding something unique is unique too. `==` compares every
   field. A struct is saved and synced as part of whatever holds it, and a struct setting is
-  a small form in the inspector. <!-- proof: test crates/patina-db/tests/equality.rs::two_structs_are_equal_when_every_field_is; test crates/patina-ir/tests/lang_core_4_maps.rs::a_struct_s_amounts_are_held_as_coins_are; test e2e/manifold/tests/lang_core_1.rs::optional_vars_and_struct_defaults_through_a_save_and_a_load; untested a struct synced as part of its holder and a struct setting as an inspector form -->
+  a small form in the inspector (not built yet: a struct setting, and the inspector). <!-- proof: test crates/patina-db/tests/equality.rs::two_structs_are_equal_when_every_field_is; test crates/patina-ir/tests/lang_core_4_maps.rs::a_struct_s_amounts_are_held_as_coins_are; test e2e/manifold/tests/lang_core_1.rs::optional_vars_and_struct_defaults_through_a_save_and_a_load; test crates/patina-db/tests/proofs_b_records.rs::a_struct_is_synced_as_a_record_of_its_fields_in_its_holders_part; not-built a struct setting (a setting's default must be written out) and the inspector's form for one -->
 - A struct may have functions that compute from its fields, never ones that change it: if it
   acts, it's a component. The one exception is a trait function declared `acts`
   (`fn give(to: Player, choice: int?) acts`), which may change the world. It runs inside the
@@ -1263,7 +1263,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   under the owner's delegation, 2026-11-16; replaces the 2026-11-11 text that made reading
   the world from one an error, which conflicted with the owner's Q3]. A struct is carried as
   its fields' values, one after another, never by reference, so a struct can't hold
-  itself. Fields may hold plain values, places, enum cases and other structs [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-db/tests/quests_sema.rs::a_struct_function_reads_anything_and_changes_nothing; test crates/patina-db/tests/review_sema_rules.rs::s10_a_struct_s_function_reaches_the_world_through_nothing; error P0491; untested self as the whole value and random as a change and a struct unable to hold itself -->
+  itself. Fields may hold plain values, places, enum cases and other structs [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-db/tests/quests_sema.rs::a_struct_function_reads_anything_and_changes_nothing; test crates/patina-db/tests/review_sema_rules.rs::s10_a_struct_s_function_reaches_the_world_through_nothing; error P0491; test crates/patina-db/tests/proofs_b_records.rs::a_structs_function_reads_the_whole_value_as_self; test crates/patina-db/tests/proofs_b_records.rs::random_is_a_change_and_a_struct_cant_hold_itself -->
 - An enum whose cases carry values (`enum Step { keep(velocity: Vec3), end(why:
   MotionEnd) }`) is built with `.case(values)` where its type is known, the first value
   bare and the rest labelled as for a call; a case with no values is `.case`. `match`
@@ -1284,15 +1284,15 @@ call below decided within the rules, owner to confirm, with its alternative]:
 - Reading parts of a unique value is always fine. Reading one out of a list or map gives a
   read-only look; `remove` takes it out so it can be handed over. <!-- proof: test crates/patina-db/tests/auction_unique.rs::each_rule; test crates/patina-db/tests/auction_unique.rs::a1_a2_a3_word_for_word; error P0720 -->
 - A value given away in only one branch counts as "might be gone" afterwards. The editor
-  greys out spent values. <!-- proof: test crates/patina-db/tests/auction_unique.rs::each_rule; error P0722; untested the editor greying out spent values -->
+  greys out spent values (not built yet: the editor's greying). <!-- proof: test crates/patina-db/tests/auction_unique.rs::each_rule; error P0722; not-built the editor greying out spent values -->
 - Stacks `split` and `merge` and keep their counts. A failure (A2) undoes handovers. <!-- proof: test e2e/manifold/tests/auction.rs::each_failed_purchase_says_why_and_changes_nothing; test e2e/manifold/tests/coin.rs::a_refused_op_fails_the_run_at_the_call; test crates/patina-db/tests/stack_split.rs::a_stack_splits_and_merges_as_an_amount_does; test crates/patina-db/tests/stack_split.rs::a_split_and_a_merge_keep_the_counts; test crates/patina-db/tests/stack_split.rs::a_merged_stack_is_handed_over; test e2e/manifold/tests/gaps_engine.rs::a_stack_is_split_and_merged_in_a_bag; ladder conformance/A6/trade.pta -->
 - The engine provides conserved amounts, not a currency. A conserved amount is unique, keeps
   its total through `split` and `merge`, and only appears through `mint` and disappears
   through `burn`, each with a reason. Item stacks use the same mechanism. The base library
   builds `Coins` and `CoinPurse` on it as a reference, and experiences define their own
-  currencies. Named faucets and sinks give the studio an economy report.
+  currencies. Named faucets and sinks give the studio an economy report (not built yet: the studio's report).
   `withdraw(amount) -> Coins fails AmountError` replaces `spend -> bool`, and beginners use
-  `earn(value, from: "coin pickup")` [A9]. <!-- proof: test e2e/manifold/tests/auction.rs::nothing_is_made_or_lost; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; test crates/patina-ir/tests/lang_core_4_maps.rs::each_amount_of_an_entry_is_in_its_own_cell; untested the studio's economy report of named faucets and sinks -->
+  `earn(value, from: "coin pickup")` [A9]. <!-- proof: test e2e/manifold/tests/auction.rs::nothing_is_made_or_lost; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; test crates/patina-ir/tests/lang_core_4_maps.rs::each_amount_of_an_entry_is_in_its_own_cell; not-built the studio's economy report of named faucets and sinks -->
 - `pub amount Coins` declares a conserved amount type. Every one has `Name.mint(n,
   reason:)`, `burn(reason)`, `split(n) fails AmountError`, `merge(other)`, `value`
   (read-only) and `Name.zero`. `split`, `take` and `withdraw` fail at the call, with
@@ -1300,10 +1300,10 @@ call below decided within the rules, owner to confirm, with its alternative]:
   amounts a run moves are drafted, like block edits, and apply together when it
   succeeds. Amounts are unique, compare with plain numbers but never do arithmetic, are
   whole numbers (a currency with cents counts cents), and each gets its own section of
-  the economy report. `amount` is a declaration word only, still usable as a name. Script
+  the economy report (not built yet: the studio's report). `amount` is a declaration word only, still usable as a name. Script
   2's purse holds `balance: Coins` with `earn`, `deposit` and `withdraw`; its cap is gone,
   because conserved coins can't vanish [O7; `.busy` and failing at the call agreed with
-  the script-host-access engine spec, 2026-11-10]. <!-- proof: test crates/patina-db/tests/auction_sema.rs::split_of_a_held_value; test crates/patina-db/tests/auction_sema.rs::players_and_amounts_compare; test crates/patina-db/tests/auction_sema.rs::a_count_with_decimals; test crates/patina-db/tests/coin.rs::each_mistake_gives_its_designed_diagnostic; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; error P0330; ladder examples/scripts/02-coin/coin_purse.pta; untested .busy and each amount's section of the economy report -->
+  the script-host-access engine spec, 2026-11-10]. <!-- proof: test crates/patina-db/tests/auction_sema.rs::split_of_a_held_value; test crates/patina-db/tests/auction_sema.rs::players_and_amounts_compare; test crates/patina-db/tests/auction_sema.rs::a_count_with_decimals; test crates/patina-db/tests/coin.rs::each_mistake_gives_its_designed_diagnostic; test e2e/manifold/tests/coin.rs::the_coin_end_to_end; error P0330; ladder examples/scripts/02-coin/coin_purse.pta; test crates/patina-db/tests/proofs_b_amounts.rs::a_split_of_a_var_fails_at_the_call_with_busy; not-built each amount's section of the studio's economy report -->
 - Every item and amount op a run makes is checked at its call against what this tick's
   earlier runs did and what the run itself did, and it applies with the run: an op
   accepted at the call is never refused later. So "another run is holding that amount"
@@ -1320,7 +1320,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
 - None of an amount is a value of its own: a mint, a take or a split of 0 gives it at
   once, and a put, burn or merge of it does nothing, so a 5% fee on 9 coins can't fail
   the run. Merging into it fails the run [decided under the owner's delegation,
-  2026-11-15]. <!-- proof: test e2e/manifold/tests/auction.rs::nothing_is_made_or_lost; ladder examples/scripts/05-auction-house/auction_house.pta; untested a mint or take of 0 and merging into a zero amount failing the run -->
+  2026-11-15]. <!-- proof: test e2e/manifold/tests/auction.rs::nothing_is_made_or_lost; ladder examples/scripts/05-auction-house/auction_house.pta; test crates/patina-db/tests/proofs_b_amounts.rs::none_of_an_amount_asks_the_engine_nothing; test crates/patina-db/tests/proofs_b_amounts.rs::merging_into_none_of_an_amount_fails_the_run -->
 - A creator's function parameter of a unique type takes what it is given, always: the
   body must hand it on, on every path, or it "would vanish". The mode is never worked
   out from the body, since then editing a `pub fn`'s body could change what another mod
@@ -1334,7 +1334,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   fix inserts the hand-over there [the place decided under the owner's delegation,
   2026-11-15]. An amount, and more than one item stack, may be a struct's fields: such a
   struct is kept in flight and in a map's entry, each unique field in a cell of its own,
-  not in a plain `var` or a list (lang-core-4, below). <!-- proof: test crates/patina-db/tests/auction_unique.rs::nothing_held_across_a_wait; test crates/patina-db/tests/blocks_check.rs::an_item_never_given_vanishes_where_nothing_can_give_it; test crates/patina-db/tests/lang_core_4.rs::a_struct_with_coins_and_two_stacks_is_kept_in_a_map; test crates/patina-ir/tests/lang_core_4_maps.rs::a_struct_s_amounts_are_held_as_coins_are; error P0724; untested the might-vanish message at the way out and a struct of amounts refused in a plain var or a list -->
+  not in a plain `var` or a list (lang-core-4, below). <!-- proof: test crates/patina-db/tests/auction_unique.rs::nothing_held_across_a_wait; test crates/patina-db/tests/blocks_check.rs::an_item_never_given_vanishes_where_nothing_can_give_it; test crates/patina-db/tests/lang_core_4.rs::a_struct_with_coins_and_two_stacks_is_kept_in_a_map; test crates/patina-ir/tests/lang_core_4_maps.rs::a_struct_s_amounts_are_held_as_coins_are; error P0724; test crates/patina-db/tests/proofs_b_refusals.rs::a_value_given_on_one_branch_might_be_gone_at_the_way_out; test crates/patina-db/tests/proofs_b_refusals.rs::a_unique_struct_of_coins_isnt_destroyed_or_kept_in_a_var_or_a_list -->
 
 ## Lists
 
@@ -1351,11 +1351,11 @@ call below decided within the rules, owner to confirm, with its alternative]:
   data like any setting (an override replaces the whole list). A `let` list of placed
   things, entities or text stays refused, each with words; a `var` list is kept (below).
   `list.contains(x)` asks by `==`, on any list [decided under the owner's delegation,
-  2026-11-16; not verified: the editor's control for a list setting]. <!-- proof: test crates/patina-db/tests/list_settings.rs::a_list_setting_reads_what_the_entity_holds; test crates/patina-db/tests/list_settings.rs::a_list_setting_the_entity_lacks_reads_its_declared_items; test crates/patina-db/tests/list_settings.rs::a_list_of_placed_things_or_entities_is_refused; test crates/patina-db/tests/list_settings.rs::a_var_list_is_kept; test crates/patina-db/tests/list_settings.rs::contains_takes_one_value_of_the_lists_items; error P0418; untested a let list of bools and the editor's control for a list setting -->
+  2026-11-16; not verified: the editor's control for a list setting]. (Not built yet: the editor's control for a list setting.) <!-- proof: test crates/patina-db/tests/list_settings.rs::a_list_setting_reads_what_the_entity_holds; test crates/patina-db/tests/list_settings.rs::a_list_setting_the_entity_lacks_reads_its_declared_items; test crates/patina-db/tests/list_settings.rs::a_list_of_placed_things_or_entities_is_refused; test crates/patina-db/tests/list_settings.rs::a_var_list_is_kept; test crates/patina-db/tests/list_settings.rs::contains_takes_one_value_of_the_lists_items; error P0418; test crates/patina-db/tests/proofs_b_lists.rs::a_let_list_of_bools_is_a_setting; not-built the editor's control for a list setting -->
 - The list functions take closures: `filter`, `sort_by`, `max_by`, `min_by`, `any`. <!-- proof: test crates/patina-db/tests/tower_backend.rs::what_a_list_is_asked_runs; test crates/patina-ir/tests/lists_values.rs::sort_by_is_stable_and_matches_rust -->
 - Closures compute a value and nothing else. They can't `wait` or assign to variables
   outside themselves (they may call functions). There is no `each`: to do something to
-  every item, use `for`. <!-- proof: test crates/patina-db/tests/tower_defense.rs::a_closure_is_only_what_a_list_function_takes; error P0822; untested a closure assigning to a variable outside it and the absence of each -->
+  every item, use `for`. <!-- proof: test crates/patina-db/tests/tower_defense.rs::a_closure_is_only_what_a_list_function_takes; error P0822; test crates/patina-db/tests/proofs_b_refusals.rs::a_list_has_no_each_clear_reversed_or_sum_and_a_closure_assigns_nothing -->
 - A `string` has `length`, `trimmed`, `lowercased` and `uppercased` (ASCII letters only),
   `starts_with`, `ends_with`, `contains`, `after(prefix)` and `before(suffix)` (each `none`
   when it doesn't apply), `first(n)` and `last(n)` (clamped), and `split(by:)` into a list.
@@ -1372,14 +1372,14 @@ call below decided within the rules, owner to confirm, with its alternative]:
   (`fn min(values: ..int)`) is a list of its arguments [built 2026-11-19]; it is taken by
   the functions of a mod's components and structs only, not by a trait's, a handler, an
   event, a request, an enum case or a host item [decided by the owner, 2026-11-20,
-  accepting the provisional call]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::lists_cross_a_wait_and_start_a_task; test crates/patina-db/tests/lang_core_2.rs::a_list_var_is_kept_from_run_to_run; test crates/patina-db/tests/lang_core_2.rs::a_list_var_is_declared_as_the_engines_list; test crates/patina-db/tests/lang_core_2.rs::a_gone_entity_drops_out_of_a_kept_list; test crates/patina-ir/tests/variadics.rs::values_given_bare_are_the_list_inside; test crates/patina-ir/tests/variadics.rs::what_a_parameter_of_any_number_refuses; error P0319; untested the 65536-item cap on a kept list and a ..T refused on a request, an enum case or a host item -->
+  accepting the provisional call]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::lists_cross_a_wait_and_start_a_task; test crates/patina-db/tests/lang_core_2.rs::a_list_var_is_kept_from_run_to_run; test crates/patina-db/tests/lang_core_2.rs::a_list_var_is_declared_as_the_engines_list; test crates/patina-db/tests/lang_core_2.rs::a_gone_entity_drops_out_of_a_kept_list; test crates/patina-ir/tests/variadics.rs::values_given_bare_are_the_list_inside; test crates/patina-ir/tests/variadics.rs::what_a_parameter_of_any_number_refuses; error P0319; test crates/patina-db/tests/proofs_b_lists.rs::a_kept_list_holds_at_most_65536_items; test crates/patina-db/tests/proofs_b_refusals.rs::any_number_of_values_is_refused_on_a_request_an_enum_case_and_a_host_item -->
 - `xs[i]` counts from 0 and gives a `T?`, `none` outside the list. `xs[i] = v` (and
   `xs[i] += v`) and `insert(v, at: i)` (`i` from 0 to the count) fail the run at the line
   when the place is outside the list; `remove(at: i)` gives the item, or `none`
   [decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::changes_by_place_match_a_vec; test crates/patina-ir/tests/lists_values.rs::a_set_outside_the_list_fails_the_run; test crates/patina-ir/tests/lists_values.rs::a_copy_keeps_its_own_items -->
 - A list changes by `add(v)`, `insert(v, at: i)`, `remove(at: i)` and `xs[i] = v`. There
   is no `remove(v)` by value, `clear` or `reversed`: `xs = xs.filter(…)` and `xs = []` do
-  the first two [decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::changes_by_place_match_a_vec; test crates/patina-ir/tests/lists_values.rs::what_list_changes_refuse; untested that clear and reversed are absent -->
+  the first two [decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::changes_by_place_match_a_vec; test crates/patina-ir/tests/lists_values.rs::what_list_changes_refuse; test crates/patina-db/tests/proofs_b_refusals.rs::a_list_has_no_each_clear_reversed_or_sum_and_a_closure_assigns_nothing -->
 - `sort_by(key)` gives a new list, least key first, and items with equal keys keep their
   order. A key is a number, a quantity, a moment or a string (by its bytes); a float that
   is not a number goes last; a `bool` or an enum key is refused. There is no descending
@@ -1387,13 +1387,13 @@ call below decided within the rules, owner to confirm, with its alternative]:
   new list of what `f` gives. Two lists are `==` when they have as many items and each
   is `==` to the other's at its place; a list compares when its items do, and two
   structs when every field does (dec:1001), a field or an item `==` doesn't compare
-  (a map, a `Vec3`, an `int?`) being P0903 still [built 2026-12-01, equality]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::sort_by_is_stable_and_matches_rust; test crates/patina-ir/tests/lists_values.rs::sort_by_strings_floats_and_map; test crates/patina-ir/tests/lists_values.rs::what_list_changes_refuse; test crates/patina-db/tests/equality.rs::two_lists_are_equal_when_their_items_are_at_each_place; test crates/patina-db/tests/equality.rs::two_structs_are_equal_when_every_field_is; test crates/patina-db/tests/equality.rs::a_list_of_what_eq_does_not_compare_is_refused; error P0903; untested a NaN key going last, an enum key refused, and moment or quantity keys -->
+  (a map, a `Vec3`, an `int?`) being P0903 still [built 2026-12-01, equality]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::sort_by_is_stable_and_matches_rust; test crates/patina-ir/tests/lists_values.rs::sort_by_strings_floats_and_map; test crates/patina-ir/tests/lists_values.rs::what_list_changes_refuse; test crates/patina-db/tests/equality.rs::two_lists_are_equal_when_their_items_are_at_each_place; test crates/patina-db/tests/equality.rs::two_structs_are_equal_when_every_field_is; test crates/patina-db/tests/equality.rs::a_list_of_what_eq_does_not_compare_is_refused; error P0903; test crates/patina-ir/tests/proofs_b_time.rs::sort_by_puts_a_nan_last_and_orders_quantities_and_moments; test crates/patina-ir/tests/proofs_b_time.rs::sort_by_refuses_an_enum_key -->
 - A `for` over a list may `wait` inside it, and goes on over the list as it was when it
   began; over a list of entities or things it may not, since one gone while it waits
   would move the items after it [decided by the owner, 2026-11-20, accepting the
-  provisional call]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::lists_cross_a_wait_and_start_a_task; test crates/patina-ir/tests/lists_values.rs::a_loop_over_entities_that_waits_is_refused; untested that the loop goes on over the list as it was when it began -->
+  provisional call]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::lists_cross_a_wait_and_start_a_task; test crates/patina-ir/tests/lists_values.rs::a_loop_over_entities_that_waits_is_refused; test crates/patina-ir/tests/proofs_b_time.rs::a_loop_goes_over_the_list_as_it_was_when_it_began -->
 - `upgrade(old)` can't read an older list, map or thing var, and says so with words
-  [decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: untested upgrade(old) refusing an older list or map or thing var in words (only an optional var's refusal is tested) -->
+  [decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-db/tests/proofs_b_lists.rs::an_upgrade_cant_read_an_older_list_map_or_thing_var -->
 - `entity.nearby(X, within: r)` is a list, nearest first, without the entity itself. A
   list is asked `count`, `first`, `last`, `max_by`, `min_by`, `any`, `filter`,
   `contains`, `sort_by` and `map`; on a tie `max_by` and `min_by` keep the earlier item.
@@ -1401,7 +1401,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   stand for one [decided under the owner's delegation, 2026-11-14; widened 2026-11-19]. A
   closure can't be passed, returned or kept in a `var`; a kept one reads its names when it
   runs, and its mistakes are reported at its first use. There is no built-in `sum`
-  [lang-core-1; decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-db/tests/tower_backend.rs::what_a_list_is_asked_runs; test crates/patina-db/tests/tower_defense.rs::a_list_is_asked; test crates/patina-ir/tests/ranges.rs::a_kept_closure_and_a_named_function_fit_where_a_closure_does; test crates/patina-ir/tests/ranges.rs::what_a_kept_closure_refuses; error P0914; untested a closure refused as a return value and no built-in sum -->
+  [lang-core-1; decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-db/tests/tower_backend.rs::what_a_list_is_asked_runs; test crates/patina-db/tests/tower_defense.rs::a_list_is_asked; test crates/patina-ir/tests/ranges.rs::a_kept_closure_and_a_named_function_fit_where_a_closure_does; test crates/patina-ir/tests/ranges.rs::what_a_kept_closure_refuses; error P0914; test crates/patina-db/tests/proofs_b_refusals.rs::a_closure_is_refused_as_a_return_value; test crates/patina-db/tests/proofs_b_refusals.rs::a_list_has_no_each_clear_reversed_or_sum_and_a_closure_assigns_nothing -->
 
 ## Maps
 
@@ -1412,19 +1412,19 @@ call below decided within the rules, owner to confirm, with its alternative]:
   `values`. `scores[team, or: 0] += 1` supplies a default for a missing key.
   `for key, value in map` loops over both. <!-- proof: test crates/patina-ir/tests/maps.rs::an_entry_is_read_by_its_key; test crates/patina-ir/tests/maps.rs::an_entry_set_again_keeps_its_place; test crates/patina-ir/tests/maps.rs::an_entry_taken_out_is_gone_and_the_rest_keep_their_order; test crates/patina-ir/tests/maps.rs::keys_and_values_are_lists; test crates/patina-ir/tests/maps.rs::a_map_of_ints; test crates/patina-ir/tests/maps_values.rs::a_map_and_its_copies_match_an_ordered_map; test crates/patina-ir/tests/maps.rs::what_a_map_is_not -->
 - Maps keep the order things were added, so loops, saves and replays match. Maps are values.
-  Unique values follow A6, and loops run over a snapshot. <!-- proof: test crates/patina-ir/tests/maps.rs::an_entry_taken_out_is_gone_and_the_rest_keep_their_order; test crates/patina-db/tests/auction_backend.rs::a_maps_part_travels_as_its_rows; test crates/patina-ir/tests/maps_values.rs::maps_are_values; test crates/patina-ir/tests/maps.rs::a_loop_reads_the_map_it_began_with; test crates/patina-ir/tests/lang_core_4_maps.rs::a_unique_struct_is_held_as_coins_are; untested that replays match by the map's order -->
+  Unique values follow A6, and loops run over a snapshot. <!-- proof: test crates/patina-ir/tests/maps.rs::an_entry_taken_out_is_gone_and_the_rest_keep_their_order; test crates/patina-db/tests/auction_backend.rs::a_maps_part_travels_as_its_rows; test crates/patina-ir/tests/maps_values.rs::maps_are_values; test crates/patina-ir/tests/maps.rs::a_loop_reads_the_map_it_began_with; test crates/patina-ir/tests/lang_core_4_maps.rs::a_unique_struct_is_held_as_coins_are; test crates/patina-db/tests/proofs_b_maps.rs::a_replay_sees_the_maps_order -->
 - Keys are ints, strings, enum cases, players or teams (P0920); a player key persists
   while the player is offline [corrected to the compiler and the line below, 2026-11-20].
   Entities are keys too, by their lasting id, and a key whose entity is gone drops out
-  when the map is read (lang-core-4). <!-- proof: test crates/patina-db/tests/quests_sema.rs::a_map_is_keyed_by_ints_strings_or_players; error P0920; test crates/patina-ir/tests/maps_values.rs::maps_are_values; test crates/patina-db/tests/x4_calls.rs::a_pub_fn_of_a_team_is_no_hook; test crates/patina-ir/tests/map_index.rs::player_keys_are_found_by_their_lasting_id; test crates/patina-db/tests/lang_core_4.rs::a_gone_entity_key_drops_out_of_a_kept_map; untested a player key persisting while the player is offline -->
+  when the map is read (lang-core-4). <!-- proof: test crates/patina-db/tests/quests_sema.rs::a_map_is_keyed_by_ints_strings_or_players; error P0920; test crates/patina-ir/tests/maps_values.rs::maps_are_values; test crates/patina-db/tests/x4_calls.rs::a_pub_fn_of_a_team_is_no_hook; test crates/patina-ir/tests/map_index.rs::player_keys_are_found_by_their_lasting_id; test crates/patina-db/tests/lang_core_4.rs::a_gone_entity_key_drops_out_of_a_kept_map; test crates/patina-db/tests/proofs_b_maps.rs::a_player_key_persists_while_the_player_is_offline -->
 - A synced map sends only the entries that changed. A map setting is an editable table in
-  the inspector. (Not built yet: until the engine can send a map entry by entry (E4), a
-  synced map is sent whole, and `docs/limits.md` says so [2026-11-15].) <!-- proof: not-built a synced map sent entry by entry (docs/limits.md still says sent whole, E4); untested a map setting as an editable table in the inspector -->
+  the inspector (not built yet: the inspector). (Not built yet: until the engine can send a map entry by entry (E4), a
+  synced map is sent whole, and `docs/limits.md` says so [2026-11-15].) <!-- proof: not-built a synced map sent entry by entry (docs/limits.md still says sent whole, E4); not-built a map setting as an editable table in the inspector -->
 - A map is stored as the engine's list of `{ key, value }` records in the order added.
   That is its final saved form, not a stopgap: the shape ledger names it a map, and the
   reload check treats it as one. Setting a key that is there keeps its place. A change to
   a map is made in place, or in new rows while a loop is reading it
-  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-db/tests/auction_backend.rs::a_map_is_declared_as_rows_with_roles_at_their_paths; test crates/patina-db/tests/auction_backend.rs::a_maps_part_travels_as_its_rows; test crates/patina-ir/tests/maps.rs::an_entry_set_again_keeps_its_place; test crates/patina-db/tests/auction_reload.rs::a_field_added_to_a_maps_value_applies_live; test crates/patina-ir/tests/maps.rs::a_loop_that_changes_every_entry_reads_what_it_began_with; untested the shape ledger naming the var a map -->
+  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-db/tests/auction_backend.rs::a_map_is_declared_as_rows_with_roles_at_their_paths; test crates/patina-db/tests/auction_backend.rs::a_maps_part_travels_as_its_rows; test crates/patina-ir/tests/maps.rs::an_entry_set_again_keeps_its_place; test crates/patina-db/tests/auction_reload.rs::a_field_added_to_a_maps_value_applies_live; test crates/patina-ir/tests/maps.rs::a_loop_that_changes_every_entry_reads_what_it_began_with; test crates/patina-db/tests/proofs_b_maps.rs::the_shape_ledger_names_a_map_var_a_map -->
 - A unique value in a map (an item stack, coins) is kept in the entry's own cell, named
   after the var and the key (`listings/7`), or, in a struct with more than one unique
   field, each field's own (`sales/7/price`, lang-core-4); the row shows a stack's kind and count, and
@@ -1433,14 +1433,14 @@ call below decided within the rules, owner to confirm, with its alternative]:
   cell holds less than its row shows fails the run that takes it out, in its own words.
   An entity holds at most 256 cells (each amount it holds, each map entry's item or
   coins); the 257th put fails the run at the line, in words that name map entries
-  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/auction_lower.rs::an_entrys_coins_are_in_its_cell; test crates/patina-ir/tests/lang_core_4_maps.rs::each_amount_of_an_entry_is_in_its_own_cell; test crates/patina-ir/tests/auction_lower.rs::putting_an_entry_where_one_holds_coins_fails_the_run; test e2e/manifold/tests/auction.rs::the_house_under_load_and_its_257th_listing; untested the row showing a stack's kind and count and coins as 0; untested an entry whose cell holds less than its row failing the run that takes it out; untested the 257th put's words naming map entries -->
+  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/auction_lower.rs::an_entrys_coins_are_in_its_cell; test crates/patina-ir/tests/lang_core_4_maps.rs::each_amount_of_an_entry_is_in_its_own_cell; test crates/patina-ir/tests/auction_lower.rs::putting_an_entry_where_one_holds_coins_fails_the_run; test e2e/manifold/tests/auction.rs::the_house_under_load_and_its_257th_listing; test crates/patina-db/tests/proofs_b_cells.rs::a_map_entrys_row_shows_coins_as_0; untested the row showing a stack's kind and count; test crates/patina-db/tests/proofs_b_cells.rs::an_entry_whose_cell_holds_less_fails_the_run_that_takes_it_out; test crates/patina-db/tests/proofs_b_cells.rs::the_257th_puts_words_name_map_entries -->
 - `remove(k)` may stand alone as a statement. A run that runs out of memory over its
-  maps says so in words; a mod with no maps pays nothing for that
-  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/maps.rs::a_loop_reads_the_map_it_began_with; test crates/patina-db/tests/auction_backend.rs::a_map_written_back_keeps_the_rows_a_run_did_not_change; untested a run out of memory over its maps saying so in words; untested a mod with no maps paying nothing for it -->
+  maps says so in words (not built yet: the allocator traps without words); a mod with no maps pays nothing for that
+  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/maps.rs::a_loop_reads_the_map_it_began_with; test crates/patina-db/tests/auction_backend.rs::a_map_written_back_keeps_the_rows_a_run_did_not_change; not-built a run out of memory over its maps saying so in words (the allocator traps without words); test crates/patina-db/tests/proofs_b_maps.rs::only_a_mod_with_maps_carries_the_map_functions; test crates/patina-db/tests/proofs_b_maps.rs::only_a_mod_with_maps_carries_the_faster_map_part_reader -->
 - A run writes back only what it changed: a part none of whose vars the run wrote is
   left as it is, and a map is written back from its first changed row. Map parts are
   read with a faster reader, and only a mod with maps carries it [built at the owner's
-  request and kept by the owner, 2026-11-15]. <!-- proof: test crates/patina-db/tests/access.rs::a_call_reads_and_writes_the_parts_its_function_touches; test crates/patina-db/tests/lang_core_4.rs::a_gone_entity_key_drops_out_of_a_kept_map; test crates/patina-db/tests/auction_backend.rs::a_map_written_back_keeps_the_rows_a_run_did_not_change; untested the faster map-part reader carried only by a mod with maps -->
+  request and kept by the owner, 2026-11-15]. <!-- proof: test crates/patina-db/tests/access.rs::a_call_reads_and_writes_the_parts_its_function_touches; test crates/patina-db/tests/lang_core_4.rs::a_gone_entity_key_drops_out_of_a_kept_map; test crates/patina-db/tests/auction_backend.rs::a_map_written_back_keeps_the_rows_a_run_did_not_change; test crates/patina-db/tests/proofs_b_maps.rs::only_a_mod_with_maps_carries_the_faster_map_part_reader -->
 - A map's keys are ints, strings, players, enum cases, teams or entities. A map is a value: kept in a local, passed, given back, in a struct's field, a
   list's item or another map's value, copied at its first change after a copy, and kept
   across a `wait` and into a task. `m[k, or: d]` gives a `V` and is a place
@@ -1449,11 +1449,11 @@ call below decided within the rules, owner to confirm, with its alternative]:
   start is `[:]`, filled with `m[k] = v`; a map of unique values isn't written out (P0920).
   A map that holds items or coins stays in its component's `var` with `int`
   keys (A6) [decided under the owner's delegation, 2026-11-15 and 2026-11-16; built
-  2026-11-19, lang-core-2]. <!-- proof: test crates/patina-db/tests/quests_sema.rs::a_map_is_keyed_by_ints_strings_or_players; test crates/patina-ir/tests/maps_values.rs::maps_are_values; test crates/patina-ir/tests/maps_values.rs::a_map_and_its_copies_match_an_ordered_map; test crates/patina-ir/tests/maps_values.rs::maps_cross_a_wait_and_start_a_task; test crates/patina-ir/tests/lang_core_4_maps.rs::a_map_written_out_puts_its_entries_in_order; test crates/patina-ir/tests/maps.rs::what_a_map_is_not; error P0920; untested a map of unique values written out being refused (P0920) -->
+  2026-11-19, lang-core-2]. <!-- proof: test crates/patina-db/tests/quests_sema.rs::a_map_is_keyed_by_ints_strings_or_players; test crates/patina-ir/tests/maps_values.rs::maps_are_values; test crates/patina-ir/tests/maps_values.rs::a_map_and_its_copies_match_an_ordered_map; test crates/patina-ir/tests/maps_values.rs::maps_cross_a_wait_and_start_a_task; test crates/patina-ir/tests/lang_core_4_maps.rs::a_map_written_out_puts_its_entries_in_order; test crates/patina-ir/tests/maps.rs::what_a_map_is_not; error P0920; test crates/patina-db/tests/proofs_b_refusals.rs::struct_bool_float_and_text_keys_and_a_unique_map_written_out_are_refused -->
 - `==` on a map, or on a struct holding one, is refused, and so are struct, float,
   `text` and `bool` keys ("text" above is `string`) [decided by the owner, 2026-11-20,
   accepting the provisional call]. A `for` over a map may not `wait` inside it: a loop
-  over its keys (`for k in m.keys { … m[k] … }`) may [built 2026-11-19]. <!-- proof: test crates/patina-db/tests/equality.rs::a_struct_holding_a_map_is_still_refused; test crates/patina-db/tests/equality.rs::a_list_of_what_eq_does_not_compare_is_refused; error P0903; test crates/patina-ir/tests/maps.rs::what_a_map_is_not; test crates/patina-ir/tests/maps_values.rs::a_loop_over_a_map_that_waits_is_refused; test crates/patina-ir/tests/maps_values.rs::maps_cross_a_wait_and_start_a_task; untested struct and bool and string-text keys refused (only a float key is tested) -->
+  over its keys (`for k in m.keys { … m[k] … }`) may [built 2026-11-19]. <!-- proof: test crates/patina-db/tests/equality.rs::a_struct_holding_a_map_is_still_refused; test crates/patina-db/tests/equality.rs::a_list_of_what_eq_does_not_compare_is_refused; error P0903; test crates/patina-ir/tests/maps.rs::what_a_map_is_not; test crates/patina-ir/tests/maps_values.rs::a_loop_over_a_map_that_waits_is_refused; test crates/patina-ir/tests/maps_values.rs::maps_cross_a_wait_and_start_a_task; test crates/patina-db/tests/proofs_b_refusals.rs::struct_bool_float_and_text_keys_and_a_unique_map_written_out_are_refused -->
 
 How lang-core-4 built maps in full, unique structs, things as fields, generic functions and
 amounts as fields [built 2026-11-20; each call below decided by the owner, 2026-11-20,
@@ -1470,14 +1470,14 @@ accepting the provisional call, with its alternative]:
   holding coins or a stack isn't destroyed (P0727), and a unique struct isn't kept in a
   plain `var` (P0407), since nothing takes it out of one. It is kept in flight and in a
   map's entry. The alternatives: `destroy()` burning what the struct holds; a `var` of one
-  with a way to take it out. <!-- proof: test crates/patina-ir/tests/lang_core_4_maps.rs::a_unique_struct_is_held_as_coins_are; test crates/patina-ir/tests/lang_core_4_maps.rs::a_unique_struct_is_kept_handed_over_and_destroyed; test crates/patina-db/tests/lang_core_4.rs::a_unique_struct_in_a_map_is_taken_out_and_destroyed; test crates/patina-db/tests/lang_core_4.rs::where_a_unique_struct_is_kept; error P0721; error P0727; error P0407; untested a unique struct holding coins refused destroy (only a stack is tested) -->
+  with a way to take it out. <!-- proof: test crates/patina-ir/tests/lang_core_4_maps.rs::a_unique_struct_is_held_as_coins_are; test crates/patina-ir/tests/lang_core_4_maps.rs::a_unique_struct_is_kept_handed_over_and_destroyed; test crates/patina-db/tests/lang_core_4.rs::a_unique_struct_in_a_map_is_taken_out_and_destroyed; test crates/patina-db/tests/lang_core_4.rs::where_a_unique_struct_is_kept; error P0721; error P0727; error P0407; test crates/patina-db/tests/proofs_b_refusals.rs::a_unique_struct_of_coins_isnt_destroyed_or_kept_in_a_var_or_a_list -->
 - **A thing as a struct's field or a map's value** (`[int: Hot]`, `struct Pair { t: Hot }`).
   A gone thing's map entry drops out; a struct's thing field kept in a `var` is `Hot?`,
   reading `none` once gone (a required one is P0407). The alternative: a required field
-  that fails the read once its thing is gone. <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_thing_is_a_map_s_value_and_a_struct_s_field; test crates/patina-db/tests/lang_core_4.rs::a_gone_thing_drops_out_of_a_kept_map; error P0407; untested a struct's thing field kept in a var reading none once gone at run time -->
+  that fails the read once its thing is gone. <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_thing_is_a_map_s_value_and_a_struct_s_field; test crates/patina-db/tests/lang_core_4.rs::a_gone_thing_drops_out_of_a_kept_map; error P0407; test crates/patina-db/tests/proofs_b_maps.rs::a_structs_thing_field_kept_in_a_var_reads_none_once_gone -->
 - **A trait any struct offers is a value of any struct offering it**, as a field and as a
   parameter; a trait only components or blocks offer is a thing. The alternative (the
-  spec's): a trait offered by both stays a thing. <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_mod_s_generic_function_takes_any_struct_offering_its_trait; test crates/patina-db/tests/quests_data.rs::a_kept_kinds_trait_values_are_decoded_once_a_revision; ladder examples/scripts/11-questbook/quests.pta; test crates/patina-db/tests/lang_core_4.rs::a_thing_is_a_map_s_value_and_a_struct_s_field; untested a trait offered by both structs and components being a value -->
+  spec's): a trait offered by both stays a thing. <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_mod_s_generic_function_takes_any_struct_offering_its_trait; test crates/patina-db/tests/quests_data.rs::a_kept_kinds_trait_values_are_decoded_once_a_revision; ladder examples/scripts/11-questbook/quests.pta; test crates/patina-db/tests/lang_core_4.rs::a_thing_is_a_map_s_value_and_a_struct_s_field; test crates/patina-db/tests/proofs_b_generics.rs::a_trait_offered_by_both_structs_and_components_is_a_value -->
 - **A mod's own generic functions** (`fn add(s: Shape)` takes any struct offering `Shape`;
   one that doesn't is P0423) were built as the host's trait parameters are: the value is
   the struct's name and its bytes, and each trait call branches on the name. The owner
@@ -1491,7 +1491,7 @@ accepting the provisional call, with its alternative]:
   ItemStack, extra: ItemStack }`): kept in flight and in a map's entry, each unique field
   in a cell of its own (`sales/7/price`), one of the entity's 256; a struct with one keeps
   the entry's cell (`sales/7`), so saves are unchanged. Not in a plain `var` or a list.
-  The alternative: in a plain `var` too. <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_struct_with_coins_and_two_stacks_is_kept_in_a_map; test crates/patina-ir/tests/lang_core_4_maps.rs::each_amount_of_an_entry_is_in_its_own_cell; test crates/patina-db/tests/auction_reload.rs::a_save_that_moves_a_maps_items_to_other_cells_is_refused; test crates/patina-ir/tests/lang_core_4_maps.rs::a_struct_s_amounts_are_held_as_coins_are; untested such a struct refused in a plain var or a list -->
+  The alternative: in a plain `var` too. <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_struct_with_coins_and_two_stacks_is_kept_in_a_map; test crates/patina-ir/tests/lang_core_4_maps.rs::each_amount_of_an_entry_is_in_its_own_cell; test crates/patina-db/tests/auction_reload.rs::a_save_that_moves_a_maps_items_to_other_cells_is_refused; test crates/patina-ir/tests/lang_core_4_maps.rs::a_struct_s_amounts_are_held_as_coins_are; test crates/patina-db/tests/proofs_b_refusals.rs::a_unique_struct_of_coins_isnt_destroyed_or_kept_in_a_var_or_a_list -->
 
 How generics per type built the owner's per-type copies [built 2026-11-20; the copies are
 the owner's decision of 2026-11-20; each other call below decided by the owner,
@@ -1503,9 +1503,9 @@ the owner's decision of 2026-11-20; each other call below decided by the owner,
   set: they are named by the mod's own struct types, and no struct is generic. <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_mod_s_generic_function_takes_any_struct_offering_its_trait; test crates/patina-db/tests/lang_core_4.rs::a_copy_calls_copies -->
 - **The function itself stays only for a call with no struct type**: a trait value passed
   on, a `pub fn`'s entry, a function that waits (a `start` too). It is left out of the
-  module when nothing calls it so. The alternative: always kept. <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_trait_value_calls_the_generic_function_itself; test crates/patina-db/tests/lang_core_4.rs::a_mod_s_generic_function_takes_any_struct_offering_its_trait; untested a function that waits (or is started) keeping the generic function itself -->
+  module when nothing calls it so. The alternative: always kept. <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_trait_value_calls_the_generic_function_itself; test crates/patina-db/tests/lang_core_4.rs::a_mod_s_generic_function_takes_any_struct_offering_its_trait; test crates/patina-db/tests/proofs_b_generics.rs::a_function_that_waits_or_is_started_keeps_the_generic_function -->
 - **A function with two trait parameters has a copy only for a call that gives a struct
-  for each**; another call uses the function itself. The alternative: partial copies. <!-- proof: untested a function with two trait parameters copied only for a call giving a struct for each (no test has two trait parameters) -->
+  for each**; another call uses the function itself. The alternative: partial copies. <!-- proof: test crates/patina-db/tests/proofs_b_generics.rs::two_trait_parameters_are_copied_only_for_a_struct_each -->
 - **A trait value may be passed where the same trait is wanted** (it was P0423), so one
   generic function calls another (`twice(s)` calling `add(s)`). The alternative: refused,
   with no nested generic functions. A trait value passed to a host function stays P0423,
@@ -1515,7 +1515,7 @@ the owner's decision of 2026-11-20; each other call below decided by the owner,
 - **A struct's own function reads its parameters, `self` among them**: a call leaves the
   value where it was, and handing one on inside is P0720. `extend` functions keep the
   move rules, since they may change things. The alternative: parameters taken, as
-  before, which made a unique struct's trait function uncallable (P0706). <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_unique_struct_isn_t_passed_as_a_trait; error P0720; untested extend functions keeping the move rules -->
+  before, which made a unique struct's trait function uncallable (P0706). <!-- proof: test crates/patina-db/tests/lang_core_4.rs::a_unique_struct_isn_t_passed_as_a_trait; error P0720; test crates/patina-db/tests/proofs_b_refusals.rs::extend_functions_keep_the_move_rules -->
 
 ## Counting
 
@@ -1528,22 +1528,22 @@ the owner's decision of 2026-11-20; each other call below decided by the owner,
   empty; `down_to` and `step` on a float range are refused; a step worked out below 1
   fails the run at the line; a draw from `random(in: a until b)` that rounds onto `b`
   gives `a` [lang-core-1, built 2026-11-19; decided by the owner, 2026-11-20, accepting
-  the provisional call]. <!-- proof: test crates/patina-ir/tests/ranges.rs::a_range_is_kept_across_a_wait; test crates/patina-ir/tests/ranges.rs::what_a_range_refuses; test crates/patina-ir/tests/ranges.rs::a_for_over_every_range_counts_what_it_holds; test crates/patina-ir/tests/ranges.rs::random_draws_from_every_range; error P0921; untested a step worked out below 1 failing the run at the line, and a range refused as a parameter, field or var -->
+  the provisional call]. <!-- proof: test crates/patina-ir/tests/ranges.rs::a_range_is_kept_across_a_wait; test crates/patina-ir/tests/ranges.rs::what_a_range_refuses; test crates/patina-ir/tests/ranges.rs::a_for_over_every_range_counts_what_it_holds; test crates/patina-ir/tests/ranges.rs::random_draws_from_every_range; error P0921; test crates/patina-ir/tests/proofs_b_time.rs::a_step_worked_out_below_1_fails_the_run_at_the_line; test crates/patina-db/tests/proofs_b_refusals.rs::a_range_is_no_var_field_or_parameter -->
 - The hover always says whether the end is included, and the studio warns about
-  `0..list.count`, which Rust developers write expecting the end to be left out. <!-- proof: test crates/patina/tests/lsp_protocol.rs::the_core_1_syntax_hovers_goes_to_its_cases_and_formats; untested the warning about 0..list.count (no such warning exists in the checker or the language server) -->
+  `0..list.count` (not built yet: no such warning), which Rust developers write expecting the end to be left out. <!-- proof: test crates/patina/tests/lsp_protocol.rs::the_core_1_syntax_hovers_goes_to_its_cases_and_formats; not-built the warning about 0..list.count (no such warning exists in the checker or the language server) -->
 - `..` before a type means "any number of these" (C12). `..` between two values is a range. <!-- proof: test crates/patina-ir/tests/variadics.rs::values_given_bare_are_the_list_inside; test crates/patina-ir/tests/variadics.rs::what_a_parameter_of_any_number_refuses; test crates/patina-ir/tests/ranges.rs::a_for_over_every_range_counts_what_it_holds -->
 
 ## Loops
 
 - There are two loops: `for … in` and `while`, plus `break` and `continue`. There is no
-  `loop`, no C-style `for` and no `repeat` [M8]. <!-- proof: test crates/patina-ir/tests/loop_exits.rs::a_range_goes_on_and_ends; test crates/patina-ir/tests/loop_exits.rs::a_while_ends_from_inside; test crates/patina-db/tests/auction_sema.rs::break_and_continue_in_loops; test crates/patina-syntax/tests/src/lib_test.rs::rejected_syntax_is_refused; untested that loop and repeat are refused -->
+  `loop`, no C-style `for` and no `repeat` [M8]. <!-- proof: test crates/patina-ir/tests/loop_exits.rs::a_range_goes_on_and_ends; test crates/patina-ir/tests/loop_exits.rs::a_while_ends_from_inside; test crates/patina-db/tests/auction_sema.rs::break_and_continue_in_loops; test crates/patina-syntax/tests/src/lib_test.rs::rejected_syntax_is_refused; test crates/patina-syntax/tests/proofs_b_syntax.rs::loop_and_repeat_are_no_statements -->
 - The `name: Type` filter works in `for`: `for foe: Entity with Effects in hill.entities`
   skips anything that doesn't match. A trait in the filter is allowed, as in an `if let`:
   `for f: Freezable in things { f.freeze(5s) }` runs for the items that offer it, `f` the
   thing on each, and `for e: Entity with Freezable in …` with `e.Freezable` the thing; `if
   let f: Freezable = e` binds the thing likewise [the owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/traits_with.rs::a_loops_filter_may_name_a_trait; test crates/patina-db/tests/traits_with.rs::what_a_loops_trait_filter_refuses; test e2e/manifold/tests/crossmod.rs::a_loops_filter_runs_for_the_items_that_offer_its_trait; test crates/patina-syntax/tests/gaps_parser.rs::a_for_loop_filters_by_a_type; test crates/patina-db/tests/gaps_types_with.rs::a_for_loop_runs_for_the_items_its_filter_matches; test crates/patina-db/tests/gaps_types_with.rs::what_a_loops_filter_refuses; ladder conformance/M8; error P0906; untested a filtered loop skipping a non-matching entity at run time -->
 - A loop goes over the list as it was when the loop started, so despawning things while
-  looping over them is safe. <!-- proof: test crates/patina-ir/tests/maps.rs::a_loop_reads_the_map_it_began_with; untested a list changed, or things despawned, while a for loop goes over it -->
+  looping over them is safe. <!-- proof: test crates/patina-ir/tests/maps.rs::a_loop_reads_the_map_it_began_with; test crates/patina-ir/tests/proofs_b_time.rs::a_loop_goes_over_the_list_as_it_was_when_it_began; untested things despawned while a for loop goes over them -->
 - `for x in [a, b]` works every item out once, in order, before the first pass. In a
   function that waits, the items are kept with the paused call
   [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-ir/tests/review_values.rs::a_loops_items_are_worked_out_before_its_first_pass -->
@@ -1555,8 +1555,8 @@ the owner's decision of 2026-11-20; each other call below decided by the owner,
   that nothing in the loop changes what its condition reads; nothing is said of any
   other loop. The studio's warning below stands beside it
   [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-db/tests/tower_defense.rs::a_loop_that_cannot_end_is_an_error; test crates/patina-db/tests/tower_defense.rs::a_loop_that_can_end_is_left_alone; error P0821; ladder examples/scripts/04-tower-defense/mistakes/t4.pta -->
-- The studio warns about a `while` that never waits. Fuel metering stops any loop that
-  slips through, and the rest of the world keeps running. <!-- proof: test e2e/manifold/tests/freeze.rs::a_shipped_build_fails_with_its_lines; untested the studio's warning about a while that never waits (only P0821 for a loop that can't end exists) -->
+- The studio warns about a `while` that never waits (not built yet: no such warning). Fuel metering stops any loop that
+  slips through, and the rest of the world keeps running. <!-- proof: test e2e/manifold/tests/freeze.rs::a_shipped_build_fails_with_its_lines; not-built the studio's warning about a while that never waits (only P0821 for a loop that can't end exists) -->
 
 How lang-core-3 built time and events [built 2026-11-20; each call below decided by the
 owner, 2026-11-20, accepting the provisional call]:
@@ -1564,7 +1564,7 @@ owner, 2026-11-20, accepting the provisional call]:
   per tick (`2/t`) is refused. <!-- proof: test crates/patina-db/tests/lang_core_3.rs::a_rate_or_a_speed_over_any_time_unit_is_kept_a_second; test crates/patina-db/tests/lang_core_3.rs::a_rate_a_minute_compiles_to_its_rate_a_second; test crates/patina-db/tests/lang_core_3.rs::a_rate_a_tick_is_refused_with_words; error P0902 -->
 - **Time of day** is the type `TimeOfDay`, written `20:00`. `world.clock.now` gives it, and a
   world with no day reads `12:00`. `on dawn` and `on dusk` are heard by the world's components
-  only. <!-- proof: test crates/patina-db/tests/lang_core_3.rs::a_time_of_day_is_written_from_00_00_to_23_59; test crates/patina-db/tests/lang_core_3.rs::a_moment_and_a_time_of_day_stand_in_text; test crates/patina-db/tests/lang_core_3.rs::dawn_and_dusk_are_heard_as_the_world_s_events; test e2e/manifold/tests/lang_core_3.rs::dawn_is_heard_and_the_clock_reads_the_time_of_day; untested a world with no day reading 12:00, and on dawn and on dusk heard only by the world's components -->
+  only. <!-- proof: test crates/patina-db/tests/lang_core_3.rs::a_time_of_day_is_written_from_00_00_to_23_59; test crates/patina-db/tests/lang_core_3.rs::a_moment_and_a_time_of_day_stand_in_text; test crates/patina-db/tests/lang_core_3.rs::dawn_and_dusk_are_heard_as_the_world_s_events; test e2e/manifold/tests/lang_core_3.rs::dawn_is_heard_and_the_clock_reads_the_time_of_day; test crates/patina-db/tests/proofs_b_clock.rs::a_world_with_no_day_reads_noon; untested on dawn and on dusk heard only by the world's components (the engine's world-events system) -->
 - **A `Moment` in text** shows as `2026-11-20 14:05 UTC` for every reader, and a `Moment?` can
   be a setting. <!-- proof: test crates/patina-db/tests/lang_core_3.rs::a_moment_and_a_time_of_day_stand_in_text; test crates/patina-db/tests/lang_core_3.rs::a_moment_setting_is_declared_with_the_moment_role -->
 - **`on tick`** is a timer of one tick and is handed nothing. <!-- proof: test crates/patina-db/tests/lang_core_3.rs::on_tick_is_a_timer_of_one_tick; test crates/patina-db/tests/lang_core_3.rs::on_tick_takes_nothing; error P0506; test e2e/manifold/tests/lang_core_3.rs::on_tick_runs_each_tick_and_a_waiting_timer_skips_while_it_waits -->
@@ -1575,11 +1575,11 @@ owner, 2026-11-20, accepting the provisional call]:
   and an event wait only: a time, a call or a `wait first` races a time arm instead. <!-- proof: test crates/patina-ir/tests/lang_core_3_races.rs::at_most_ends_a_wait_until_with_whether_it_came_true; test crates/patina-ir/tests/lang_core_3_races.rs::at_most_is_for_a_wait_until; error P0908; test e2e/manifold/tests/lang_core_3_events.rs::a_task_waits_for_events_and_gets_their_values -->
 - **`wait first`** races any number of calls. A race checks every tick when one of its calls
   waits on something other than time. Before this, a second call arm was accepted and never
-  ran. <!-- proof: test crates/patina-ir/tests/lang_core_3_races.rs::the_second_call_wins_and_the_first_is_cancelled; test crates/patina-ir/tests/lang_core_3_races.rs::a_call_that_returns_at_once_wins_and_later_calls_do_not_start; test crates/patina-ir/tests/lang_core_3_races.rs::calls_keep_their_frames_across_passes_in_either_order; untested a race checking every tick when one of its calls waits on something other than time -->
+  ran. <!-- proof: test crates/patina-ir/tests/lang_core_3_races.rs::the_second_call_wins_and_the_first_is_cancelled; test crates/patina-ir/tests/lang_core_3_races.rs::a_call_that_returns_at_once_wins_and_later_calls_do_not_start; test crates/patina-ir/tests/lang_core_3_races.rs::calls_keep_their_frames_across_passes_in_either_order; test crates/patina-ir/tests/proofs_b_time.rs::a_race_over_a_call_that_waits_until_checks_every_tick -->
 - **`sync` and `sync(owner)` events** reach players' machines, where a client component hears
   them. They carry plain values only (no entity or player), and a client handler of one
   can't draw. The declaration's audience is the event's: there is no per-emit audience
-  (`emit … to: player`). No other audiences are built. <!-- proof: test crates/patina-db/tests/lang_core_3.rs::a_sync_event_is_declared_and_sent_to_players_machines_too; test crates/patina-db/tests/lang_core_3.rs::client_code_hears_only_sync_events; test e2e/manifold/tests/lang_core_3.rs::a_sync_event_reaches_client_code_on_a_player_s_machine; error P0853; error P0406; untested that a client handler of a sync event can't draw, and that there is no per-emit audience -->
+  (`emit … to: player`). No other audiences are built. <!-- proof: test crates/patina-db/tests/lang_core_3.rs::a_sync_event_is_declared_and_sent_to_players_machines_too; test crates/patina-db/tests/lang_core_3.rs::client_code_hears_only_sync_events; test e2e/manifold/tests/lang_core_3.rs::a_sync_event_reaches_client_code_on_a_player_s_machine; error P0853; error P0406; test crates/patina-db/tests/proofs_b_refusals.rs::a_sync_events_client_handler_cant_draw_and_an_emit_has_no_audience -->
 - **`wait until c` is rechecked only when what it reads changes** when `c` reads only its
   component's own vars and settings, locals, parameters and constants, through pure
   operations: the task pauses with a watch on each part that holds them [built 2026-11-20
@@ -1612,9 +1612,9 @@ owner, 2026-11-20, accepting the provisional call]:
   needs one sets a var there and waits `until` it. <!-- proof: test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_dependencys_event; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_host_event_other_than_arrived; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_in_a_blocks_code; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_placed_things_event; test crates/patina-db/tests/error_codes.rs::p0492_a_brains_task_waiting_for_an_event; error P0820; error P0492; ladder conformance/T6 -->
 - **An event raised before the wait began is not seen**, and a wait matches its event by
   the event's key, two arms on one event told apart by the raise's entity: none is kept
-  for a wait that comes after it. <!-- proof: untested that an event raised before the wait began is not seen, and that two arms on one event are told apart by the raise's entity -->
+  for a wait that comes after it. <!-- proof: test e2e/manifold/tests/proofs_b_engine.rs::a_race_sees_an_event_its_call_waits_for_at_once; test e2e/manifold/tests/proofs_b_engine.rs::two_arms_on_one_event_are_told_apart_by_the_raiser -->
 - **A race over a call that waits for an event looks at that call every tick**, as a race
-  over a watched `wait until` does. <!-- proof: untested a race over a call that waits for an event being looked at every tick -->
+  over a watched `wait until` does. <!-- proof: test e2e/manifold/tests/proofs_b_engine.rs::a_race_sees_an_event_its_call_waits_for_at_once -->
 
 ## Timers
 
@@ -1645,9 +1645,9 @@ owner, 2026-11-20, accepting the provisional call]:
   due timers run the next tick; that is not a failure. Cost is told for each declared
   timer. Until this a timer was a paused call for each component; that, and its
   exception to the rule about a task cancelled before its first lines, is gone
-  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-db/tests/timer_system.rs::a_due_timer_runs_and_says_its_interval; test crates/patina-db/tests/timer_system.rs::the_timers_stop_at_one_of_the_ticks_limits; test crates/patina-db/tests/timer_system.rs::what_the_engine_is_told; test e2e/manifold/tests/catch_up.rs::a_sleeping_hive_catches_up_when_it_wakes; test e2e/manifold/tests/towers.rs::a_towers_timer_after_a_restart; untested the cost told for each declared timer -->
+  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-db/tests/timer_system.rs::a_due_timer_runs_and_says_its_interval; test crates/patina-db/tests/timer_system.rs::the_timers_stop_at_one_of_the_ticks_limits; test crates/patina-db/tests/timer_system.rs::what_the_engine_is_told; test e2e/manifold/tests/catch_up.rs::a_sleeping_hive_catches_up_when_it_wakes; test e2e/manifold/tests/towers.rs::a_towers_timer_after_a_restart; test e2e/manifold/tests/auction.rs::the_house_under_load_and_its_257th_listing -->
 - Per-tick work for hundreds of entities belongs in engine-backed components (PathFollower).
-  `on tick` stays available, and the studio shows its cost. <!-- proof: test crates/patina-db/tests/lang_core_3.rs::on_tick_is_a_timer_of_one_tick; test e2e/manifold/tests/towers.rs::the_engines_follower_walks_a_placed_path; untested the studio showing on tick's cost -->
+  `on tick` stays available, and the studio shows its cost (not built yet: there is no studio). <!-- proof: test crates/patina-db/tests/lang_core_3.rs::on_tick_is_a_timer_of_one_tick; test e2e/manifold/tests/towers.rs::the_engines_follower_walks_a_placed_path; not-built the studio showing on tick's cost -->
 - `on start { … }` runs once for each entity, on its component's first tick: after a
   spawn, an add, or a live edit that adds the component or the handler. A copy a save
   restores has started already and doesn't run it again; one saved before the mod had
@@ -1658,7 +1658,7 @@ owner, 2026-11-20, accepting the provisional call]:
   whose component needs something still missing waits and is asked again the next
   tick. Its code may wait, as a timer's does. It is given nothing (P0506), a block has
   none (P0475: a block's cells start at its type's values), and neither has a client
-  component [D5; decided under the owner's delegation, 2026-12-02]. <!-- proof: test crates/patina-db/tests/timer_system.rs::on_start_runs_on_the_starting_row_alone; test e2e/manifold/tests/d_rules.rs::the_language_rules_d1_to_d5_on_the_engine; untested a restored copy not starting again, a failed start retried a second later, on start given values (P0506) or written in a block (P0475) or a client component -->
+  component [D5; decided under the owner's delegation, 2026-12-02]. <!-- proof: test crates/patina-db/tests/timer_system.rs::on_start_runs_on_the_starting_row_alone; test e2e/manifold/tests/d_rules.rs::the_language_rules_d1_to_d5_on_the_engine; test e2e/manifold/tests/proofs_b_engine.rs::now_runs_on_while_the_server_is_off_and_play_time_does_not; test e2e/manifold/tests/proofs_b_engine.rs::a_failed_start_is_tried_again_a_second_later; test crates/patina-db/tests/proofs_b_refusals.rs::on_start_takes_nothing_and_client_code_has_none; test crates/patina-db/tests/proofs_b_top_level.rs::a_block_has_no_on_start -->
 - A world component's `on start` runs once the world's ground is loaded where its players
   arrive, never on a first tick with nothing loaded. The engine holds a world carrier's
   first timer runs (every timer's, `on start`'s included) until the chunk columns around
@@ -1668,7 +1668,7 @@ owner, 2026-11-20, accepting the provisional call]:
   a world's ground is and when it has loaded: a start that waited in Patina would have
   to poll, and could only guess what to wait for. Ground beyond those columns is the
   script's own to wait for, as anywhere [catch-ups, Circuit's GAPS.md; decided under
-  the owner's delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/catch_up.rs::a_world_starts_once_its_ground_is_loaded; test e2e/manifold/tests/catch_up.rs::a_world_nobody_entered_still_starts; untested that a world restored from a save is never held -->
+  the owner's delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/catch_up.rs::a_world_starts_once_its_ground_is_loaded; test e2e/manifold/tests/catch_up.rs::a_world_nobody_entered_still_starts; test e2e/manifold/tests/proofs_b_engine.rs::a_world_restored_from_a_save_is_never_held -->
 
 ## What a request carries
 
@@ -1683,7 +1683,7 @@ owner, 2026-11-20, accepting the provisional call]:
   the request is let go without a word. Client code holding an entity the server never
   sent sends nothing. A `with` on the value is checked as the sender's is. <!-- proof: test crates/patina-db/tests/request_places.rs::a_request_carries_a_place_and_a_thing_found_again; test crates/patina-db/tests/request_places.rs::client_code_sends_a_place_and_its_entitys_id; untested a with on the entity value checked as the sender's is -->
 - None of the three is optional or has a default yet, and a screen sends none: its
-  bindings carry no place or entity. <!-- proof: test crates/patina-db/tests/request_values.rs::a_screen_sends_no_place_or_thing; untested that an optional or defaulted Vec3, BlockPos or Entity in a request is refused -->
+  bindings carry no place or entity. <!-- proof: test crates/patina-db/tests/request_values.rs::a_screen_sends_no_place_or_thing; test crates/patina-db/tests/proofs_b_refusals.rs::an_optional_or_defaulted_place_or_entity_in_a_request_is_refused -->
 
 ## What client code reads
 
@@ -1736,21 +1736,21 @@ owner, 2026-11-20, accepting the provisional call]:
   calls such a function and reads such a constant by its bare name, from any file: a
   component's, a struct's, an `extend`'s, a block's, an item's, editor code and another
   top-level function. Shared helpers no longer have to live in `extend Vec3` [D4; decided
-  under the owner's delegation, 2026-12-02]. <!-- proof: test crates/patina-db/tests/top_level.rs::a_top_level_function_and_constant_run_from_any_file; test e2e/manifold/tests/d_rules.rs::the_language_rules_d1_to_d5_on_the_engine; untested calls from an extend, a block, an item and editor code -->
+  under the owner's delegation, 2026-12-02]. <!-- proof: test crates/patina-db/tests/top_level.rs::a_top_level_function_and_constant_run_from_any_file; test e2e/manifold/tests/d_rules.rs::the_language_rules_d1_to_d5_on_the_engine; test crates/patina-db/tests/proofs_b_top_level.rs::an_extends_function_calls_a_top_level_function; test crates/patina-db/tests/proofs_b_top_level.rs::a_blocks_code_calls_a_top_level_function; test crates/patina-db/tests/proofs_b_top_level.rs::an_item_and_editor_code_call_a_top_level_function -->
 - The closest name wins: a local, then the component's (or struct's) own member, then
   the top of the files, then a function of the entity (`play_sound`). A top-level
   function may not take the name of one of the language's own (`min`, `max`, `random`,
   `now`, `print`, `round`, …): that is P0420 where it is declared, as is a name two
-  files declare at their tops, or one file twice. <!-- proof: test crates/patina-db/tests/top_level.rs::a_components_own_name_is_closer_than_the_top_of_the_file; test crates/patina-db/tests/top_level.rs::refused_top_level_declarations; error P0420; untested a local winning over a member and an entity's function coming last -->
+  files declare at their tops, or one file twice. <!-- proof: test crates/patina-db/tests/top_level.rs::a_components_own_name_is_closer_than_the_top_of_the_file; test crates/patina-db/tests/top_level.rs::refused_top_level_declarations; error P0420; test crates/patina-db/tests/proofs_b_top_level.rs::a_local_wins_and_an_entitys_function_comes_last -->
 - A top-level function only computes: it has no `self` and no `entity`, and it can't
-  wait (P0815). Client code may call one that only computes, as it calls a struct's. <!-- proof: test crates/patina-db/tests/top_level.rs::refused_top_level_declarations; error P0815; untested client code calling a top-level function -->
+  wait (P0815). Client code may call one that only computes, as it calls a struct's. <!-- proof: test crates/patina-db/tests/top_level.rs::refused_top_level_declarations; error P0815; test crates/patina-db/tests/proofs_b_top_level.rs::client_code_calls_a_top_level_function -->
 - A top-level constant is a value written out, worked out when the mod is built: a
   number with its unit, a word, a yes or no, an asset or an enum case. A list, a slider
   range or a placed thing is a component's setting (P0419). Its name is lowercase, as
-  every value's is [C8]. It is not a setting: no data file changes it. <!-- proof: test crates/patina-db/tests/top_level.rs::a_top_level_function_and_constant_run_from_any_file; test crates/patina-db/tests/top_level.rs::refused_top_level_declarations; error P0419; untested the lowercase name and that no data file changes one -->
+  every value's is [C8]. It is not a setting: no data file changes it. <!-- proof: test crates/patina-db/tests/top_level.rs::a_top_level_function_and_constant_run_from_any_file; test crates/patina-db/tests/top_level.rs::refused_top_level_declarations; error P0419; test crates/patina-db/tests/proofs_b_top_level.rs::a_top_level_constants_name_is_lowercase; test crates/patina-db/tests/proofs_b_top_level.rs::a_top_level_constant_is_no_setting -->
 - Neither is offered to other mods yet: `pub` (or `internal`) on one is P0419. A mod
   shares helpers through a `pub` component's functions until a design says how a top-level
-  function crosses mods. <!-- proof: test crates/patina-db/tests/top_level.rs::refused_top_level_declarations; error P0419; untested internal on a top-level item -->
+  function crosses mods. <!-- proof: test crates/patina-db/tests/top_level.rs::refused_top_level_declarations; error P0419; test crates/patina-db/tests/proofs_b_top_level.rs::internal_on_a_top_level_item_is_refused; test crates/patina-db/tests/proofs_b_refusals.rs::pub_or_internal_on_a_top_level_constant_is_refused; test crates/patina-syntax/tests/proofs_b_syntax.rs::pub_and_internal_on_a_top_level_item_are_read; error P0419 -->
 
 ## Blocks
 
