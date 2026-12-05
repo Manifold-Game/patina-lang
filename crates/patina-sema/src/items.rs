@@ -3524,6 +3524,21 @@ fn top_level(
         if reserved(name, diags) {
             continue;
         }
+        // Not offered to other mods yet, as a top-level function isn't [D4].
+        if l.is_pub() || l.internal().is_some() {
+            diags.push(
+                Diagnostic::error(
+                    "P0419",
+                    name.range,
+                    format!(
+                        "`{}` is written at the top of a file: it is its own mod's, and isn't offered to others yet",
+                        name.text
+                    ),
+                )
+                .help("leave out `pub` and `internal`; another mod reads a `pub` component's settings"),
+            );
+            continue;
+        }
         let Some(s) = setting_sig(*l, cx, diags) else {
             continue;
         };

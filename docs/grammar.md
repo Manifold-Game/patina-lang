@@ -61,7 +61,9 @@ item         = deprecated? ( component | block | item_kind | brush | gizmo | str
              | enum | trait | extend | data_kind | amount | type_alias | function
              | constant ) ;
 deprecated   = 'deprecated' '(' text_lit ')' ;                     (* X6: its line or the one before *)
-constant     = 'let' name [ ':' type ] '=' expr NL ;               (* D4 *)
+constant     = ( 'pub' | 'internal' )? 'let' name [ ':' type ] '=' expr NL ;  (* D4 *)
+(* `pub` or `internal` on a constant or a function at the top of a file is read, and   *)
+(* refused by the checker (P0419): neither is offered to other mods yet.              *)
 
 component    = 'pub'? 'client'? 'component' Name traits? '{' { member } '}' ;
 block        = 'pub'? 'block' Name traits? '{' { member } '}' ;

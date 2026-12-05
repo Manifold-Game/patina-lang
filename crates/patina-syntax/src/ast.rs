@@ -1022,6 +1022,13 @@ impl<'a> SettingMember<'a> {
     pub fn is_pub(self) -> bool {
         has_pub(self.0)
     }
+    /// `internal let` at the top of a file, which the checker refuses [D4].
+    pub fn internal(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .tokens()
+            .take_while(|t| t.text != "let")
+            .find(|t| t.kind == K::Ident && t.text == "internal")
+    }
     pub fn ty(self) -> Option<TypeRef<'a>> {
         self.0.nodes().find_map(TypeRef::cast)
     }
