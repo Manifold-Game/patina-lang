@@ -276,12 +276,12 @@ fn a_non_modal_screens_pointer_is_over_the_ui_not_the_view() {
             us += 16_000;
             let mut frame = RawInputFrame::at(us).mouse(MouseButton::Left, i < n / 2);
             frame.pointer_over_ui = over_ui;
-            r.viewer.world_mut().insert_resource(
-                manifold_client_state::input::RawInputThisFrame {
+            r.viewer
+                .world_mut()
+                .insert_resource(manifold_client_state::input::RawInputThisFrame {
                     frame,
                     cursor_pos: glam::Vec2::new(100.0, 100.0),
-                },
-            );
+                });
             r.server
                 .step_with_viewers(&mut [], &mut [&mut r.viewer], 1)
                 .unwrap();
@@ -295,12 +295,18 @@ fn a_non_modal_screens_pointer_is_over_the_ui_not_the_view() {
     let over_panel = sight(&r.viewer);
     eprintln!("start {start:?}, over the panel {over_panel:?}");
     assert_eq!(over_panel[0], start[0], "not over the view");
-    assert!(over_panel[1] >= start[1] + 10, "off the view: {over_panel:?}");
+    assert!(
+        over_panel[1] >= start[1] + 10,
+        "off the view: {over_panel:?}"
+    );
     assert_eq!(over_panel[2], start[2], "the click placed nothing");
     frames(&mut r, false, 20);
     let over_view = sight(&r.viewer);
     eprintln!("over the view {over_view:?}");
-    assert!(over_view[0] >= over_panel[0] + 10, "over the view: {over_view:?}");
+    assert!(
+        over_view[0] >= over_panel[0] + 10,
+        "over the view: {over_view:?}"
+    );
     assert_eq!(over_view[2], over_panel[2] + 1, "the click is the game's");
     r.server.shutdown().unwrap();
 }

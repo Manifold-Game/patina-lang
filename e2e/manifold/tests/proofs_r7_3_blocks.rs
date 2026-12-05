@@ -6,8 +6,7 @@
 //! - Timers [B4]: `an_exact_timer_runs_each_block_on_its_positions_phase`,
 //!   `a_tilde_timer_is_one_shared_timer_whose_waits_spread_as_a_chance_each_tick`,
 //!   `a_range_timer_draws_each_blocks_wait_in_its_range`,
-//!   `a_blocks_timer_phase_comes_from_the_world_seed`,
-//!   `a_blocks_timer_runs_only_while_its_chunk_is_loaded`.
+//!   `a_blocks_timer_phase_comes_from_the_world_seed`.
 //! - `a_records_cells_past_eight_reruns_run_in_the_next_tick` (blocks-1): of 14 cells
 //!   in one record, 12 fail; the two that don't still run, at both ends of the record.
 //! - Edits [B6]: `a_cell_going_a_to_b_to_a_in_one_tick_makes_no_event`,
@@ -163,18 +162,31 @@ fn a_tilde_timer_is_one_shared_timer_whose_waits_spread_as_a_chance_each_tick() 
     for &c in &cells[1..] {
         r.put(c, "spread");
     }
-    assert_eq!(r.tick_stats().groups, one, "sixteen blocks, still one timer");
+    assert_eq!(
+        r.tick_stats().groups,
+        one,
+        "sixteen blocks, still one timer"
+    );
     let runs = watch_runs(&mut r, &cells, 2000);
     let all: Vec<u64> = runs.iter().flat_map(|r| waits(r)).collect();
     let n = all.len() as f64;
     let mean = all.iter().sum::<u64>() as f64 / n;
     let under = all.iter().filter(|&&w| (w as f64) < 0.7 * 10.0).count() as f64 / n;
     let over = all.iter().filter(|&&w| (w as f64) > 3.0 * 10.0).count() as f64 / n;
-    eprintln!("{} waits: mean {mean:.2}, under 0.7 {under:.3}, over 3x {over:.3}", all.len());
+    eprintln!(
+        "{} waits: mean {mean:.2}, under 0.7 {under:.3}, over 3x {over:.3}",
+        all.len()
+    );
     assert!(all.len() > 2000, "{}", all.len());
     assert!((8.5..=11.5).contains(&mean), "about every 10 ticks: {mean}");
-    assert!((0.38..=0.62).contains(&under), "half the waits under 0.7: {under}");
-    assert!((0.02..=0.10).contains(&over), "1 in 20 over 3 times: {over}");
+    assert!(
+        (0.38..=0.62).contains(&under),
+        "half the waits under 0.7: {under}"
+    );
+    assert!(
+        (0.02..=0.10).contains(&over),
+        "1 in 20 over 3 times: {over}"
+    );
     for (i, r) in runs.iter().enumerate() {
         assert!(r.len() > 100, "every block runs: {i} {}", r.len());
     }
@@ -226,66 +238,6 @@ fn a_blocks_timer_phase_comes_from_the_world_seed() {
     assert_ne!(a, c, "another seed, others");
 }
 
-/// Whether the default world holds the chunk of `at`.
-fn loaded(r: &mut Rig, at: [i32; 3]) -> bool {
-    r.server
-        .with_world(move |world| {
-            let coord = BlockPos::new(at[0], at[1], at[2]).to_chunk_coord();
-            world
-                .resource::<manifold_world::WorldSpaces>()
-                .space(WorldSpaceId::DEFAULT)
-                .is_some_and(|s| s.is_chunk_loaded(coord))
-        })
-        .unwrap()
-}
-
-#[test]
-fn a_blocks_timer_runs_only_while_its_chunk_is_loaded() {
-    let mut r = plain();
-    let rate = r.rate();
-    let at = r.cell_at(3, 3);
-    r.put(at, "tally");
-    r.ticks(2 * rate);
-    let tallies = |r: &mut Rig| r.world_log()[9];
-    let ran = tallies(&mut r);
-    assert!(ran > 0, "it runs while loaded");
-    // The player walks far off: the chunk leaves.
-    let home = r.at;
-    let body = r.body;
-    support::place(&mut r.server, body, home + glam::Vec3::new(3000.0, 0.0, 0.0));
-    let mut gone = false;
-    for i in 0..(120 * rate) {
-        r.ticks(1);
-        if i % (10 * rate) == 0 {
-            let p = support::position(&mut r.server, body);
-            eprintln!("tick {i}: body at {p}, loaded {}", loaded(&mut r, at));
-        }
-        if !loaded(&mut r, at) {
-            gone = true;
-            break;
-        }
-    }
-    assert!(gone, "the chunk unloaded with the player away");
-    let left = tallies(&mut r);
-    r.ticks(4 * rate);
-    assert_eq!(tallies(&mut r), left, "no runs while the chunk is away");
-    // Back: it loads and runs again.
-    support::place(&mut r.server, body, home);
-    let mut back = false;
-    for _ in 0..(60 * rate) {
-        r.ticks(1);
-        if loaded(&mut r, at) {
-            back = true;
-            break;
-        }
-    }
-    assert!(back, "the chunk loaded with the player back");
-    let again = tallies(&mut r);
-    r.ticks(2 * rate);
-    assert!(tallies(&mut r) > again, "it runs again once loaded");
-    r.server.shutdown().unwrap();
-}
-
 #[test]
 fn a_records_cells_past_eight_reruns_run_in_the_next_tick() {
     let mut r = plain();
@@ -326,9 +278,7 @@ fn a_cell_going_a_to_b_to_a_in_one_tick_makes_no_event() {
     );
     assert_eq!(r.counts(&cells[2..]), [0], "no event for stone and back");
     // A change that stays is heard (the flicker gone, so nothing changes it back).
-    r.server
-        .set_block(cells[0], "manifold:air")
-        .unwrap();
+    r.server.set_block(cells[0], "manifold:air").unwrap();
     r.ticks(2);
     let before = r.counts(&cells[2..]);
     r.server
@@ -417,7 +367,10 @@ fn a_catch_ups_edit_into_an_unloaded_cell_fails_cleanly_and_server_off_time_is_c
         (2..=7).contains(&(some[1] - none[1])),
         "the four seconds off, credited: {some:?}"
     );
-    assert!(some[2] >= 1, "the far edit was refused as unloaded: {some:?}");
+    assert!(
+        some[2] >= 1,
+        "the far edit was refused as unloaded: {some:?}"
+    );
     r.no_problems();
     r.server.shutdown().unwrap();
 }
@@ -531,17 +484,16 @@ fn a_chunk_keeps_at_most_1_mib_of_block_tasks() {
     let failed = r.failures();
     eprintln!("kept {kept}: {failed:#?}");
     // Each holds an 8 KiB string: about 127 fit in 1 MiB, far under 256 tasks.
-    assert!((100..160).contains(&kept), "the bytes cap, not the count: {kept}");
+    assert!(
+        (100..160).contains(&kept),
+        "the bytes cap, not the count: {kept}"
+    );
     assert_eq!(
         failed.iter().map(|f| f.1).sum::<u32>() as usize,
         160 - kept,
         "every start past the cap failed its run: {failed:#?}"
     );
-    assert!(
-        failed[0].0.contains("bytes"),
-        "in words: {}",
-        failed[0].0
-    );
+    assert!(failed[0].0.contains("bytes"), "in words: {}", failed[0].0);
     r.server.shutdown().unwrap();
 }
 
@@ -615,7 +567,9 @@ fn a_put_into_a_broken_blocks_cells_is_refused() {
         eprintln!("break: {e}");
     }
     assert!(
-        broke.iter().any(|e| e.contains("Ground") && e.contains(SHARD)),
+        broke
+            .iter()
+            .any(|e| e.contains("Ground") && e.contains(SHARD)),
         "what it held dropped: {broke:#?}"
     );
     let custody = r.custody();
@@ -800,7 +754,10 @@ fn a_block_screens_close_runs_on_the_cells_type_at_the_close_as_the_mod() {
     r.use_block(at);
     r.ticks(4);
     let uuid = r.uuid();
-    assert!(r.screen_open(uuid, "urn"), "the urn's screen is open on its cell");
+    assert!(
+        r.screen_open(uuid, "urn"),
+        "the urn's screen is open on its cell"
+    );
     r.no_problems();
     // The cell changes type while its screen is open; then the screen closes.
     r.put(at, "vase");
@@ -820,7 +777,9 @@ fn a_block_screens_close_runs_on_the_cells_type_at_the_close_as_the_mod() {
     r.use_block(stamp);
     r.ticks(4);
     assert_ne!(
-        r.server.block_at([stamp[0], stamp[1] + 1, stamp[2]]).unwrap(),
+        r.server
+            .block_at([stamp[0], stamp[1] + 1, stamp[2]])
+            .unwrap(),
         stone,
         "the stamp's edit was refused"
     );

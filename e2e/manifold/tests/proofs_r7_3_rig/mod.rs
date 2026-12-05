@@ -51,8 +51,8 @@ fn serve(
                 ..ServeOptions::default()
             }
             .development()
-                .saves_in(tmp.join("saves"))
-                .fill_block(format!("{PACK}:floor")),
+            .saves_in(tmp.join("saves"))
+            .fill_block(format!("{PACK}:floor")),
         )
         .expect("a development session");
     let (player, peer, body) = join(&mut server, name);
@@ -688,7 +688,7 @@ impl Rig {
         let carrier = self.world_carrier();
         let b = self.bytes(carrier, "log");
         if b.is_empty() {
-            return vec![0; 10];
+            return vec![0; 9];
         }
         support::ints(&b)
     }

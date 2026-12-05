@@ -71,7 +71,11 @@ fn a_realms_player_component_is_its_own_copy_swapped_in_on_entering() {
     ask(&mut r, "go_vault");
     let body = body_of(&mut r, peer);
     eprintln!("in the vault: badge {:?}", r.bytes(body, "badge"));
-    assert_eq!(first(&mut r, body, "badge"), Some(1), "the badge came along");
+    assert_eq!(
+        first(&mut r, body, "badge"),
+        Some(1),
+        "the badge came along"
+    );
     assert_eq!(
         first(&mut r, body, "wallet"),
         Some(0),
@@ -117,7 +121,11 @@ fn an_unloaded_world_reads_none_and_refuses_edits() {
     ask(&mut r, "open", 2);
     ask(&mut r, "mark", 1);
     // open_read, reread, pokes
-    assert_eq!(r.ints(cellarer, "cellarer--public"), [1, 0, 0], "marked open");
+    assert_eq!(
+        r.ints(cellarer, "cellarer--public"),
+        [1, 0, 0],
+        "marked open"
+    );
     r.no_problems();
     ask(&mut r, "close", 40);
     ask(&mut r, "peek", 1);
@@ -125,7 +133,11 @@ fn an_unloaded_world_reads_none_and_refuses_edits() {
     ask(&mut r, "poke", 1);
     let failed = r.failures();
     eprintln!("poke: {failed:#?}");
-    assert_eq!(failed.len(), 1, "the plain call failed its run: {failed:#?}");
+    assert_eq!(
+        failed.len(),
+        1,
+        "the plain call failed its run: {failed:#?}"
+    );
     assert_eq!(
         r.ints(cellarer, "cellarer--public"),
         [1, 0, 0],
@@ -234,7 +246,11 @@ fn an_event_raised_while_its_waiter_is_away_is_not_seen() {
     r.request(ada, ringer, "ringer", "ring", vec![], false)
         .expect("asked");
     r.ticks(rate);
-    assert_eq!(r.ints(body, "ear--public"), [1, 1], "heard, and waits again");
+    assert_eq!(
+        r.ints(body, "ear--public"),
+        [1, 1],
+        "heard, and waits again"
+    );
     let lasting = r.durable(body);
 
     // Away: Bo stands in as the rig's client, and rings.
@@ -276,7 +292,11 @@ fn an_event_raised_while_its_waiter_is_away_is_not_seen() {
     r.request(ada, ringer, "ringer", "ring", vec![], false)
         .expect("asked");
     r.ticks(rate);
-    assert_eq!(r.ints(body, "ear--public"), [2, 1], "the next ring is heard");
+    assert_eq!(
+        r.ints(body, "ear--public"),
+        [2, 1],
+        "the next ring is heard"
+    );
     r.no_problems();
     r.server.shutdown().unwrap();
 }

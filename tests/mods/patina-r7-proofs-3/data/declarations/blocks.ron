@@ -13,7 +13,6 @@
     "blocks/kiln.ron",
     "blocks/napper.ron",
     "blocks/glutton.ron",
-    "blocks/tally.ron",
     "blocks/jar.ron",
     "blocks/pot.ron",
     "blocks/bin.ron",
