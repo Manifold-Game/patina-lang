@@ -718,6 +718,26 @@ pub struct Check: QuestTask {{
             );
         }
     }
+    // It looks at the world and changes nothing: it runs with the entity domain
+    // to read only, where a function another mod calls has it to write.
+    let script = items(at(at(&decls, "script"), "function_domains"))
+        .iter()
+        .find(|d| uint(at(d, "function")) == uint(at(f, "id")))
+        .map(|d| items(at(d, "domains")).to_vec())
+        .expect("the script's domains are declared");
+    assert_eq!(script.len(), 1, "{script:?}");
+    assert!(
+        matches!(at(&script[0], "domain"), patina_host::Value::Variant(n, None) if n == "Entity"),
+        "{script:?}"
+    );
+    assert!(matches!(
+        at(&script[0], "read"),
+        patina_host::Value::Bool(true)
+    ));
+    assert!(
+        matches!(at(&script[0], "write"), patina_host::Value::Bool(false)),
+        "a script writes nothing: {script:?}"
+    );
     // The name is still checked against the game's own functions.
     let b = game(&chapter("world.Farm.rip"));
     assert_eq!(

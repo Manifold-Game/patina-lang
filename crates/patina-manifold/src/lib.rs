@@ -3681,7 +3681,7 @@ impl Backend {
                 writes: vec![],
                 predicted: false,
                 callers: None,
-                domains: false,
+                domains: decls::FnDomains::None,
             })
             .collect();
         // Predicted handlers [P2]: each a function the engine calls through
@@ -3887,7 +3887,7 @@ impl Backend {
                 writes: all_writes.clone(),
                 predicted: true,
                 callers: None,
-                domains: true,
+                domains: decls::FnDomains::System,
             });
             for &c in &p.reach {
                 let s = decls::snake(&input.components[c].name);
@@ -4070,7 +4070,7 @@ impl Backend {
                     writes: vec![],
                     predicted: true,
                     callers: None,
-                    domains: false,
+                    domains: decls::FnDomains::None,
                 });
             }
         }
@@ -4291,7 +4291,7 @@ impl Backend {
                 writes,
                 predicted: false,
                 callers: None,
-                domains: true,
+                domains: decls::FnDomains::System,
             });
             offer_decls.push(decls::OfferDecl {
                 component: offer_id(o.comp)?,
@@ -4348,7 +4348,7 @@ impl Backend {
                 predicted: false,
                 // A trait's offer is called through the trait, by any mod [K5].
                 callers: None,
-                domains: true,
+                domains: decls::FnDomains::System,
             });
             offer_decls.push(decls::OfferDecl {
                 component: offer,
@@ -4396,7 +4396,9 @@ impl Backend {
                 writes: Vec::new(),
                 predicted: false,
                 callers: None,
-                domains: true,
+                // A script computes only [Q1]: it may look at the world, never
+                // change it.
+                domains: decls::FnDomains::Read,
             });
             offer_decls.push(decls::OfferDecl {
                 component: offers::script_offer_id(&format!("{}::{written}", input.mod_id)),
@@ -4472,7 +4474,7 @@ impl Backend {
                         writes,
                         predicted: input.predictable.contains(&f.qualified),
                         callers: internal.then(Vec::new),
-                        domains: true,
+                        domains: decls::FnDomains::System,
                     });
                 }
             }
@@ -4509,7 +4511,7 @@ impl Backend {
                         predicted: input.predictable.contains(&f.qualified),
                         // A dependency's free function: any mod that lists it [K2c].
                         callers: None,
-                        domains: true,
+                        domains: decls::FnDomains::System,
                     });
                 }
             }
@@ -4590,7 +4592,7 @@ impl Backend {
                     writes: writes.clone(),
                     predicted: false,
                     callers: None,
-                    domains: true,
+                    domains: decls::FnDomains::System,
                 });
             }
             for name in &h.names {

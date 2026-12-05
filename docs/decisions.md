@@ -3587,7 +3587,8 @@ marked]:
   struct's offer is, and refuses one that declares a write. The dependent offers each
   `Script` its data names in a dependency's struct, checked as its own (P0624), under
   that id, for one shape (the calling run's entity, then a `Player`; a `bool` back),
-  declaring the reads of its component and no write; the dependency declares the
+  declaring the reads of its component and no write, and its platform domains to read
+  only (it may look at the world, never change it); the dependency declares the
   shape with its calls, so the host stages those reads. The call runs inside the
   caller's run on the authoritative tick, as any call between mods does, so it is as
   deterministic; the function runs as the calling run's entity's, so `world` is the
