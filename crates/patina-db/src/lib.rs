@@ -625,6 +625,10 @@ pub struct Analysis {
     /// The mod's screen and HUD files as this check read them, by path in the mod
     /// (`assets/ui/hud/counter.ui.ron`): what a rename follows into [C5].
     pub screens: Vec<(String, String)>,
+    /// The mod's archetype files and patches of archetypes as this check read them,
+    /// by path in the mod (`data/archetypes/magpie.ron`): a renamed component's keys
+    /// follow into them [the owner's decision, 2026-12-05].
+    pub archetypes: Vec<(String, String)>,
 }
 
 impl Analysis {
@@ -2305,6 +2309,12 @@ impl Db {
                         .screens
                         .iter()
                         .map(|(p, t)| (p.clone(), t.clone()))
+                        .collect(),
+                    archetypes: self
+                        .data
+                        .iter()
+                        .filter(|(p, _)| p.starts_with("archetypes/") && p.ends_with(".ron"))
+                        .map(|(p, t)| (format!("data/{p}"), t.clone()))
                         .collect(),
                 }));
             }

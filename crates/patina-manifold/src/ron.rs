@@ -266,6 +266,29 @@ pub fn component_strings(toks: &[Token]) -> Vec<(&str, Vec<(&str, &Token)>)> {
     out
 }
 
+/// Every string that names a component in an archetype or a patch of one: a map's
+/// key holding a `:` (`"game:crow": ()`, `"game:crow--settings": (…)`), or a path's
+/// step after `"components"` (`Remove(path: ["components", "game:crow"])`). The
+/// archetype's own id and the keys its components' fields hold are values, not these.
+pub fn component_keys(toks: &[Token]) -> Vec<&Token> {
+    let mut out = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        let Some(key) = t.text() else { continue };
+        if !key.contains(':') {
+            continue;
+        }
+        let map_key = toks.get(i + 1).is_some_and(|n| n.punct(':'));
+        let path_step = i >= 2
+            && toks[i - 1].punct(',')
+            && toks[i - 2].text() == Some("components")
+            && toks[i - 2].depth == t.depth;
+        if map_key || path_step {
+            out.push(t);
+        }
+    }
+    out
+}
+
 /// Whether a token stands directly in an entry of the file: inside the file's one
 /// value (`ItemKind(id: …)`), or inside an item of the list the file is
 /// (`[ItemKind(id: …), …]`).

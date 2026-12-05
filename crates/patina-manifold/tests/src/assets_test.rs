@@ -177,3 +177,30 @@ fn profiles_and_models_name_hit_regions() {
         ]
     );
 }
+
+/// The strings that name an archetype's components, which a renamed component's
+/// keys follow into [the owner's decision, 2026-12-05]: a map's keys and a patch's
+/// path step after `"components"`; never the archetype's id, a component's field
+/// value or a comment.
+#[test]
+fn an_archetypes_component_keys_are_its_maps_keys_and_a_patchs_path() {
+    let keys = |text: &str| -> Vec<String> {
+        let toks = crate::ron::tokens(text);
+        crate::ron::component_keys(&toks)
+            .iter()
+            .map(|t| t.text().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        keys(
+            "Archetype(id: \"game:crow\", components: {\n  \"manifold-ai:brain\": (def: \"game:crow\"),\n  // \"game:old\": (),\n  \"game:crow\": (),\n  \"game:crow--settings\": (nest: \"game:nest\"),\n})"
+        ),
+        ["manifold-ai:brain", "game:crow", "game:crow--settings"]
+    );
+    assert_eq!(
+        keys(
+            "[Patch(target: \"game:crow\", ops: [\n  Remove(path: [\"components\", \"game:crow--public\"]),\n  Merge(path: [\"components\"], value: { \"game:crow\": () }),\n  Set(path: [\"tags\", \"game:x\"], value: ()),\n])]"
+        ),
+        ["game:crow--public", "game:crow"]
+    );
+}

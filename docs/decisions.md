@@ -2274,7 +2274,9 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   condition a compute-only function returning `bool`, an impulse an `event` [H2]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_name_two_components_have_is_written_with_its_component; test crates/patina-db/tests/creatures_check.rs::each_place_takes_its_shape; test crates/patina-db/tests/creatures_check.rs::a_hooks_signature_is_the_scripts_error; test crates/patina-db/tests/creatures_check.rs::an_event_is_heard; error P0481; error P0482; test crates/patina-db/tests/creatures_check.rs::a_world_components_function_is_a_hook; test crates/patina-db/tests/creatures_check.rs::a_world_hook_is_checked_both_ways; test crates/patina-db/tests/creatures_backend.rs::a_world_components_function_is_a_hook_on_no_component; ladder conformance/H2; untested a world hook running in the engine (its call on the world's carrier) -->
 - The compiler reads brain files and checks both ways: wrong names and shapes are errors
   in the brain file, deleting a used function is an error in the script, renaming a var,
-  a function or a component updates both (the language server's rename). Shared and
+  a function or a component updates both (the language server's rename), and a
+  component's rename its keys in the archetypes too [the owner's decision, 2026-12-05].
+  Shared and
   parent brains are checked per creature: a brain's names are resolved against every
   archetype that runs it, directly or through a child brain merged as the engine merges
   it, and a name some such archetype lacks is an error naming it [the owner's decision,
@@ -3698,8 +3700,8 @@ except where marked]:
   can't be converted and has no upgrade falls back to its starting value, with a warning
   before publishing [O5]. <!-- proof: test e2e/manifold/tests/fields.rs::a_var_renamed_with_was; test e2e/manifold/tests/fields.rs::a_var_renamed_without_was_starts_again; test e2e/manifold/tests/fields.rs::a_type_changed_with_an_upgrade; test crates/patina-db/tests/fields.rs::upgrade_mistakes_give_their_diagnostics; test crates/patina-db/tests/fields.rs::a_was_name_must_be_free; test crates/patina/tests/lsp_rename.rs::a_var_and_a_component_renamed_follow_into_scripts_and_screens; error P0966; error P0971 -->
 - **The language server's rename** (C5's "renaming a var updates the screens"; built
-  2026-12-04, compiler-fixes) renames a component or a component's var, from a script or
-  a screen's binding. A var always gets `was <old>` at the head of its list, released or
+  2026-12-04, compiler-fixes) renames a component or a component's var or function, from
+  a script, a screen's binding, a brain file's `Script("…")` or an archetype's key. A var always gets `was <old>` at the head of its list, released or
   not (a rename back takes its name out of the list, and an empty list goes), since the
   server can't know which builds a game saved. A component gets no `was`: the language
   has none for a component, and its saved values don't follow (the engine's D10); the
@@ -3709,6 +3711,15 @@ except where marked]:
   like one). The alternatives: refuse a component's rename while it has vars; add `was`
   only to a var a release recorded (the ledger) [decided under the owner's delegation,
   2026-12-04]. <!-- proof: test crates/patina/tests/lsp_rename.rs::a_var_and_a_component_renamed_follow_into_scripts_and_screens; untested an upgrade's old.<var> keeping the released name -->
+- **A renamed component's archetype keys follow**: in the mod's archetype files and its
+  patches of archetypes (`data/archetypes/`), the component's key and its parts' keys
+  (`game:magpie--settings`, `game:magpie--public`), each where a `components` map's key
+  or a patch's path step after `"components"` writes it, so a creature still carries
+  what its brain names. The archetype's own id and the keys its components' values hold
+  (a brain's `def`, a profile) are other things' and stay. The rename warns, as the
+  editor's other rename notes do (a warning message), that creatures and things a game
+  already saved keep the old key; a rename can start from such a key too [the owner's
+  decision, 2026-12-05]. <!-- proof: test crates/patina/tests/lsp_rename.rs::a_var_and_a_component_renamed_follow_into_scripts_and_screens; test crates/patina/tests/lsp_rename.rs::a_function_renamed_follows_into_the_brain_files_that_name_it; test crates/patina-manifold/tests/src/assets_test.rs::an_archetypes_component_keys_are_its_maps_keys_and_a_patchs_path -->
 - Changing who sees a var (`var` to `sync var`, or `sync` to `sync(owner)`) resets it to
   its starting value, because each audience is saved separately, unless an `upgrade`
   sets it from the copy the other audience saved; the studio warns on the edit and the
