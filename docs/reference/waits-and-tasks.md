@@ -103,9 +103,10 @@ component Porter {
 }
 ```
 
-Waiting for another mod's component's events, for a host event other than
-`PathFollower.arrived`, or from a block's code is refused (P0820), and
-waiting for a placed thing's event (`wait listing.bought`) isn't built either. A brain's
+Waiting for another mod's component's events, for a placed thing's event
+(`wait listing.bought`), for a host event other than `PathFollower.arrived`, or from a
+block's code is refused (P0820): a handler hears each (`on listing.bought`), and a task
+that needs one waits `until` a var the handler sets. A brain's
 task can't wait for an event (P0492). A mod that waits for an event needs an engine with `task_event_waits`, or it
 doesn't build.
 

@@ -627,7 +627,7 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   request is the mod's own component's (P0863) and handler's (P0864), named written out
   (P0862); its values go by their names, and `on:` is the entity it is about, this
   component's own when left out. A record of a kind of data isn't sent from client code
-  yet (P0865). The alternative: the request named by a string. <!-- proof: test crates/patina-db/tests/items_screens.rs::client_code_sends_a_request_its_handler_reads; test crates/patina-db/tests/items_screens.rs::a_request_sent_is_named_written_out_and_is_the_mods_own; test e2e/manifold/tests/client_team.rs::client_code_s_request_reaches_the_server_s_handler; error P0862; error P0863; error P0864; test crates/patina-db/tests/reference.rs::every_example_in_the_reference_compiles; untested on: naming another entity -->
+  yet (P0865). The alternative: the request named by a string. <!-- proof: test crates/patina-db/tests/items_screens.rs::client_code_sends_a_request_its_handler_reads; test crates/patina-db/tests/items_screens.rs::a_request_sent_is_named_written_out_and_is_the_mods_own; test e2e/manifold/tests/client_team.rs::client_code_s_request_reaches_the_server_s_handler; error P0862; error P0863; error P0864; test crates/patina-db/tests/error_codes.rs::p0865_client_code_sends_a_record; error P0865; untested on: naming another entity -->
 - **A dropped request** is said in the mod's script log, one warning text at its handler,
   not a reported problem. The alternative: a `report`ed problem. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_request_whose_values_are_not_its_handlers_is_dropped_in_words -->
 - **A server `on release`'s `held`** comes through the press's relay, a tick after the
@@ -1567,7 +1567,7 @@ owner, 2026-11-20, accepting the provisional call]:
   This refusal is O4's last part for 1.0: `wait` on another mod's `pub` event or a placed
   thing's event stays refused with P0820's words, and O4 is closed [the owner's decision,
   2026-12-04]. Handlers hear both (`on hinge.opened`, `on listing.bought`); a task that
-  needs one sets a var there and waits `until` it. <!-- proof: untested every P0820 refusal (another mod's component's event, a host event other than PathFollower.arrived, from a block's code, a placed thing's event) and a brain's task waiting for an event: no test or expected mistake names P0820 -->
+  needs one sets a var there and waits `until` it. <!-- proof: test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_dependencys_event; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_host_event_other_than_arrived; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_in_a_blocks_code; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_placed_things_event; test crates/patina-db/tests/error_codes.rs::p0492_a_brains_task_waiting_for_an_event; error P0820; error P0492; ladder conformance/T6 -->
 - **An event raised before the wait began is not seen**, and a wait matches its event by
   the event's key, two arms on one event told apart by the raise's entity: none is kept
   for a wait that comes after it. <!-- proof: untested that an event raised before the wait began is not seen, and that two arms on one event are told apart by the raise's entity -->
@@ -3150,7 +3150,7 @@ with its alternative]:
   `pub fn` on the same entity through the host, with a mod call's checks; `on
   hinge.opened` hears its `pub event`. Client code and a block can't yet (P0223), nor can
   a wait for such an event (P0820). The alternative: a dependency's component reached
-  only on an entity value, as before (`entity.Hinge.toggle()`). <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_component_needs_a_dependencys_and_hears_its_event; test e2e/manifold/tests/needs_across_mods.rs::a_component_needs_another_mods_and_hears_its_event; test crates/patina-db/tests/x4_calls.rs::client_code_needs_only_its_own_mods; error P0223; untested a block refused a dependency's component, and a wait for a needed dependency's event (P0820, which no test names) -->
+  only on an entity value, as before (`entity.Hinge.toggle()`). <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_component_needs_a_dependencys_and_hears_its_event; test e2e/manifold/tests/needs_across_mods.rs::a_component_needs_another_mods_and_hears_its_event; test crates/patina-db/tests/x4_calls.rs::client_code_needs_only_its_own_mods; error P0223; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_dependencys_event; error P0820; untested a block refused a dependency's component -->
 - **A `pub component` is on its mod's surface with its `pub event`s**, even with no
   `pub fn`, so `with Hinge` names it. <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_pub_component_and_its_pub_events_are_on_the_surface -->
 - **The base library's packs are what the examples build on**: the ladder and the

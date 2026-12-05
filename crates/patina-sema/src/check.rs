@@ -15147,6 +15147,30 @@ impl Cx<'_> {
                     }
                     _ => None,
                 };
+                // A placed thing's event (`wait listing.bought`, `let listing:
+                // Listing`): a handler hears it (`on listing.bought`), a wait isn't
+                // built [O4 closed, the owner's decision 2026-12-04].
+                if need.is_none()
+                    && let AK::Name(t) = b.kind()
+                    && self.lookup(&t.text).is_none()
+                    && let Some(s) = me.settings.iter().find(|s| s.name == t.text && s.carries)
+                    && let Some((cn, _)) = &s.named
+                    && comps
+                        .iter()
+                        .find(|c| &c.name == cn)
+                        .is_some_and(|c| c.events.iter().any(|ev| ev.name == n.text))
+                {
+                    let (thing, event) = (t.text.clone(), n.text.clone());
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0820",
+                            range,
+                            format!("waiting for an event of `{thing}`, a placed thing, isn't built in this compiler"),
+                        )
+                        .help(format!("hear it with a handler instead: `on {thing}.{event}`, and wait `until` a var it sets"))
+                    }));
+                    return Some(Err(()));
+                }
                 match need {
                     // A host part's event (`mover.arrived`): only `arrived` is
                     // waited on in this compiler.
