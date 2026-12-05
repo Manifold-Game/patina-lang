@@ -4,13 +4,13 @@
 //! refuses such a call first (its classes are the engine's, from the host
 //! description), so the engine's check is a backstop no build of ours reaches. To
 //! reach it, this test builds against a description that says one server-only call is
-//! predictable: `entity.play_animation` (`Entity.play`, the engine's
-//! `manifold:entity/model-pose#play`, class `server`) read as `route`. The engine, which
-//! keeps its own classes, then meets the call outside a block.
+//! predictable: `entity.position`, the engine's `manifold:entity/entity#read-entities`
+//! (class `server`), read as `route`. The engine, which keeps its own classes, then
+//! meets the call outside a block.
 //!
 //! - `the_engine_fails_a_predicted_run_that_makes_a_server_only_call`: against the
 //!   real description the build refuses the call (P0835); against the changed one it
-//!   builds, and a press of `stamp` (`stamps += 1`, then the call) fails on the
+//!   builds, and a press of `stamp` (`stamps += 1`, then the read) fails on the
 //!   presser's machine, naming the interface as not predictable outside `server { }`,
 //!   and on the server alike: neither keeps the count.
 
@@ -32,19 +32,19 @@ const STAMP: &str =
     "// Test-only (proofs_r7_a_refused.rs): a server-only call outside `server { }`.
 component Stamp {
     sync var stamps = 0
+    sync var seen: Vec3? = none
 
     predicted on press(@patina-r7-proofs-4-a:stamp) {
         stamps += 1
-        entity.play_animation(@patina-r7-proofs-4-a:wave)
+        seen = entity.position
     }
 }
 ";
 
-/// The animation the stamp names.
-const ASSETS: &str = "animation patina-r7-proofs-4-a:wave\n";
+/// The engine's function `entity.position` reads.
+const READ: &str = "manifold:entity/entity#read-entities";
 
-/// The engine checkout's host bundle, with `Entity.play`'s predicted class read as
-/// `route`.
+/// The engine checkout's host bundle, with [`READ`]'s predicted class read as `route`.
 struct Flipped(PathBuf);
 
 impl Host for Flipped {
@@ -54,17 +54,19 @@ impl Host for Flipped {
 
     fn backend(&self) -> Result<Arc<Backend>, String> {
         let mut bundle = patina_host::HostBundle::read_manifold_checkout(&self.0)?;
-        let play = bundle
+        let mut flipped = 0;
+        for m in bundle
             .description
             .kinds
-            .get_mut("Entity")
-            .and_then(|k| k.members.get_mut("play"))
-            .ok_or("the engine describes no Entity.play")?;
-        assert_eq!(
-            play.predicted, "server",
-            "the engine's class for Entity.play"
-        );
-        play.predicted = "route".into();
+            .values_mut()
+            .flat_map(|k| k.members.values_mut())
+            .filter(|m| m.function == READ)
+        {
+            assert_eq!(m.predicted, "server", "the engine's class for {READ}");
+            m.predicted = "route".into();
+            flipped += 1;
+        }
+        assert!(flipped > 0, "the engine describes {READ}");
         Ok(Arc::new(Backend::new(bundle)?))
     }
 }
@@ -93,7 +95,6 @@ fn the_engine_fails_a_predicted_run_that_makes_a_server_only_call() {
         let dir = tmp.path().join(proofs_r7_a_rig::MOD);
         support::copy_sources(proofs_r7_a_rig::MOD, &dir);
         std::fs::write(dir.join("scripts/stamp.pta"), STAMP).unwrap();
-        std::fs::write(dir.join("assets.txt"), ASSETS).unwrap();
         let errors = support::Session::open(&dir, &support::standins_and_base(&[]))
             .build()
             .expect_err("the compiler refuses a server-only call outside server { }");
@@ -106,7 +107,7 @@ fn the_engine_fails_a_predicted_run_that_makes_a_server_only_call() {
     }
 
     let mut r = rig_built(
-        &[("scripts/stamp.pta", STAMP), ("assets.txt", ASSETS)],
+        &[("scripts/stamp.pta", STAMP)],
         &["stamp"],
         false,
         &[],

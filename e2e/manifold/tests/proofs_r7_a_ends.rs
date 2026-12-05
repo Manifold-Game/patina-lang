@@ -34,7 +34,8 @@ fn hook_of(b: &[u8]) -> (i64, Option<[f64; 3]>, Option<i64>) {
     let met = vec3_option(b, &mut at);
     let tag = b[at];
     at += 1;
-    let why = (tag == 1).then(|| support::int_at(b, &mut at));
+    // An enum's case is a plain varint (one byte here), not a zigzagged int.
+    let why = (tag == 1).then(|| i64::from(b[at]));
     (shoves, met, why)
 }
 
