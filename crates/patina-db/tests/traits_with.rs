@@ -142,3 +142,113 @@ fn a_name_that_is_neither_is_still_p0210() {
     let e = errors(&b);
     assert!(e.iter().any(|(c, _)| *c == "P0210"), "{e:#?}");
 }
+
+/// A trait in a loop's filter [M8, X3; the owner's decision 3, 2026-12-04]: `for w:
+/// Watched in entities` runs for the items that offer it, `w` the thing on each that
+/// does, and `for e: Entity with Watched in …` the same with `e.Watched` the thing.
+/// `if let w: Watched = e` binds the thing likewise. Each item is asked as
+/// `e.Watched?` asks it.
+#[test]
+fn a_loops_filter_may_name_a_trait() {
+    let Some(backend) = backend() else { return };
+    let b = build_with(
+        &backend,
+        "component Poker {
+    sync var looped = 0
+    sync var filtered = 0
+    sync var asked = 0
+    var kept: [Entity] = []
+
+    on use(user: Entity) {
+        kept.add(user)
+        for w: Watched in [user, entity] {
+            looped += 1
+            w.poke()
+        }
+        for e: Entity with Watched in kept {
+            filtered += 1
+            e.Watched.poke()
+        }
+        if let w: Watched = user {
+            asked += 1
+            w.poke()
+        } else {
+            asked -= 1
+        }
+    }
+}
+",
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let use_fn = pir(&b, "Poker.use");
+    assert!(
+        use_fn.matches("patina.thing_on.").count() >= 3,
+        "each loop and the `if let` ask: {use_fn}"
+    );
+    // e2e/manifold/tests/crossmod.rs's
+    // `a_loops_filter_runs_for_the_items_that_offer_its_trait`.
+    let b = build_with(
+        &backend,
+        "component Poker {
+    sync var looped = 0
+    sync var filtered = 0
+    sync var asked = 0
+
+    on use(user: Entity) {
+        for w: Watched in [user, entity] {
+            looped += 1
+            w.poke()
+        }
+        for e: Entity with Watched in [user] {
+            filtered += 1
+            e.Watched.poke()
+        }
+        if let w: Watched = user {
+            asked += 1
+        }
+    }
+}
+",
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+}
+
+/// What a trait in a loop's filter refuses: things of another trait (a block can't be
+/// asked for another trait), and a trait over items that aren't entities.
+#[test]
+fn what_a_loops_trait_filter_refuses() {
+    let Some(backend) = backend() else { return };
+    let b = build_with(
+        &backend,
+        "pub trait Other {
+    fn nudge() acts
+}
+
+component Poker {
+    on use(user: Entity) {
+        for w: Watched in world.all(Other) {
+            let x = 1
+        }
+        for n: Watched in [1, 2] {
+            let x = n
+        }
+    }
+}
+",
+    );
+    let e = errors(&b);
+    assert_eq!(
+        e,
+        [
+            (
+                "P0906",
+                "this loop's items are an Other, so its filter can't be a Watched".to_string()
+            ),
+            (
+                "P0906",
+                "this loop's items are an int, so its filter can't be a Watched".to_string()
+            ),
+        ],
+        "{e:#?}"
+    );
+}

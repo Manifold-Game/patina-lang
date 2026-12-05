@@ -2039,8 +2039,7 @@ impl Cx<'_> {
                     return None;
                 };
                 self.scopes.push(Vec::new());
-                self.local_name(name);
-                let local = self.declare(&name.text, item, false, name.range, None);
+                let (local, thing) = self.loop_local(f, name, item);
                 // What a query for a component found has that component, however
                 // the list came here; and what the loop's filter says each item it
                 // runs for has [M8].
@@ -2059,7 +2058,17 @@ impl Cx<'_> {
                 // list it kept, which would move the items after it.
                 let drops = matches!(item, Ty::Entity | Ty::Thing(_));
                 self.list_loops.push((name.range, false, drops));
+                let traits_before = self.trait_withs.len();
+                let traits = self.loop_traits(f, name, local, item);
                 let body = self.loop_body(f.body());
+                self.trait_withs.truncate(traits_before);
+                let body = offered(
+                    local,
+                    item,
+                    thing.into_iter().chain(traits),
+                    body,
+                    name.range,
+                );
                 let body = filtered(local, item, filter, body, name.range);
                 self.list_loops.pop();
                 self.scopes.pop();
@@ -2100,14 +2109,17 @@ impl Cx<'_> {
             }));
         }
         self.scopes.push(Vec::new());
-        self.local_name(name);
-        let local = self.declare(&name.text, ty, false, name.range, None);
+        let (local, thing) = self.loop_local(f, name, ty);
         let filter = self.loop_filter(f, ty);
         if !filter.is_empty() {
             let at = f.filter().map_or(name.range.end, |t| t.range().end);
             self.withs.push((local, filter.clone(), at));
         }
+        let traits_before = self.trait_withs.len();
+        let traits = self.loop_traits(f, name, local, ty);
         let body = self.loop_body(f.body());
+        self.trait_withs.truncate(traits_before);
+        let body = offered(local, ty, thing.into_iter().chain(traits), body, name.range);
         let body = filtered(local, ty, filter, body, name.range);
         self.scopes.pop();
         Some(Stmt::For {
@@ -2127,6 +2139,11 @@ impl Cx<'_> {
         let Some(t) = f.filter() else {
             return Vec::new();
         };
+        // `for f: Freezable in entities`: the thing on each that offers it
+        // ([`Self::loop_thing`]).
+        if self.loop_thing(f, item).is_some() {
+            return Vec::new();
+        }
         if let Some(declared) = self.type_ref(t)
             && !declared.is_error()
             && !item.is_error()
@@ -2167,20 +2184,101 @@ impl Cx<'_> {
             } else if self.cx.prelude.with_from_alias(t, &w) {
                 // Said at the alias.
             } else if self.with_trait(&w).is_some() {
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0906",
-                        at,
-                        format!("`{w}` is a trait: a loop's filter names components"),
-                    )
-                    .help(format!(
-                        "ask each item for it in the loop: `if let it: Entity with {w} = foe`"
-                    ))
-                }));
+                // Asked of each item, as an `if let`'s `with` asks it
+                // ([`Self::loop_traits`]).
             } else {
                 let d = self.no_component(&w, at);
                 self.diags.push(d);
             }
+        }
+        out
+    }
+
+    /// The trait an `if let`'s type is when it is one alone (`if let f: Freezable =
+    /// e`), with no `with`, no list and no `?`: bound over an entity or a player as
+    /// the thing on it that offers the trait [X3; the owner's decision, 2026-12-04].
+    fn let_thing(&self, t: ast::TypeRef<'_>) -> Option<u16> {
+        if !t.with().is_empty() || t.item().is_some() || t.optional() {
+            return None;
+        }
+        self.with_trait(&t.name()?.text)
+    }
+
+    /// `for f: Freezable in entities` [M8, X3; the owner's decision, 2026-12-04]: a
+    /// loop's filter that is a trait, over entities or players, runs for the items
+    /// that offer it, its name the thing on each that does. The trait; none for any
+    /// other filter (a trait over things of that trait is their own type).
+    fn loop_thing(&self, f: ast::ForStmt<'_>, item: Ty) -> Option<u16> {
+        let t = f.filter()?;
+        if !matches!(item, Ty::Entity | Ty::Player) {
+            return None;
+        }
+        self.let_thing(t)
+    }
+
+    /// The loop's local, and for a filter that is a trait ([`Self::loop_thing`]) the
+    /// local its name is, the thing, and the trait. The item is then in a local no
+    /// source names (`f#item`).
+    fn loop_local(
+        &mut self,
+        f: ast::ForStmt<'_>,
+        name: &SyntaxToken,
+        item: Ty,
+    ) -> (LocalId, Option<(LocalId, u16)>) {
+        let Some(t) = self.loop_thing(f, item) else {
+            self.local_name(name);
+            return (
+                self.declare(&name.text, item, false, name.range, None),
+                None,
+            );
+        };
+        let local = self.declare(
+            &format!("{}#item", name.text),
+            item,
+            false,
+            name.range,
+            None,
+        );
+        self.local_name(name);
+        let thing = self.declare(&name.text, Ty::Thing(t), false, name.range, None);
+        (local, Some((thing, t)))
+    }
+
+    /// The traits a loop's filter names in its `with` (`for e: Entity with
+    /// Freezable in …`), each the thing on the item that offers it, `e.Freezable`,
+    /// in a local of its own: asked of each item as an `if let`'s `with` asks it
+    /// [M8, X3; the owner's decision, 2026-12-04]. Over items that aren't entities
+    /// the filter's own check says so.
+    fn loop_traits(
+        &mut self,
+        f: ast::ForStmt<'_>,
+        name: &SyntaxToken,
+        local: LocalId,
+        item: Ty,
+    ) -> Vec<(LocalId, u16)> {
+        let Some(t) = f.filter() else {
+            return Vec::new();
+        };
+        if !matches!(item, Ty::Entity | Ty::Player) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (w, _) in self.cx.prelude.with_of(t) {
+            let Some(tr) = self.with_trait(&w) else {
+                continue;
+            };
+            if out.iter().any(|&(_, x)| x == tr) {
+                continue;
+            }
+            let hidden = self.declare(
+                &format!("{}.{w}", name.text),
+                Ty::Thing(tr),
+                false,
+                name.range,
+                None,
+            );
+            self.trait_withs.push((local, w, hidden, tr));
+            out.push((hidden, tr));
         }
         out
     }
@@ -2876,7 +2974,7 @@ impl Cx<'_> {
         // always there, narrowed by the components it must have [F2].
         let narrows = i
             .let_type()
-            .is_some_and(|t| !self.cx.prelude.with_of(t).is_empty());
+            .is_some_and(|t| !self.cx.prelude.with_of(t).is_empty() || self.let_thing(t).is_some());
         let inner = match value.ty {
             Ty::Opt(t) => *t,
             Ty::Error => Ty::Error,
@@ -2902,7 +3000,13 @@ impl Cx<'_> {
         let mut with = Vec::new();
         let mut traits: Vec<String> = Vec::new();
         let mut with_at = name.map_or(range.start, |n| n.range.end);
-        if let Some(t) = i.let_type() {
+        // `if let f: Freezable = e`: the thing on the entity that offers the trait
+        // [X3; the owner's decision, 2026-12-04].
+        let thing = i
+            .let_type()
+            .and_then(|t| self.let_thing(t))
+            .filter(|_| matches!(inner, Ty::Entity | Ty::Player));
+        if let Some(t) = i.let_type().filter(|_| thing.is_none()) {
             with_at = t.range().end;
             if let Some(declared) = self.type_ref(t)
                 && !declared.is_error()
@@ -2946,6 +3050,19 @@ impl Cx<'_> {
             }
         }
         self.scopes.push(Vec::new());
+        let mut bound = Vec::new();
+        if let Some(t) = thing {
+            // The entity in a local no source names, the thing in the name's.
+            let n = name.map_or("_", |n| n.text.as_str());
+            let local = self.declare(&format!("{n}#entity"), inner, false, range, None);
+            if let Some(n) = name {
+                self.local_name(n);
+            }
+            let at = name.map_or(range, |n| n.range);
+            let hidden = self.declare(n, Ty::Thing(t), false, at, None);
+            bound.push((local, inner, hidden, t));
+            return (local, with, bound);
+        }
         let local = match name {
             Some(n) => {
                 self.local_name(n);
@@ -2953,7 +3070,6 @@ impl Cx<'_> {
             }
             None => self.declare("_", inner, false, range, None),
         };
-        let mut bound = Vec::new();
         if matches!(inner, Ty::Entity | Ty::Player) {
             for tname in traits {
                 let Some(t) = self.with_trait(&tname) else {
@@ -16529,6 +16645,28 @@ fn filtered(
         otherwise: Vec::new(),
         range,
     }]
+}
+
+/// A loop's body run only for an item that offers each trait its filter names, the
+/// thing on it bound in that trait's local ([`Cx::loop_traits`]) [M8, X3].
+fn offered(
+    item: LocalId,
+    ty: Ty,
+    traits: impl DoubleEndedIterator<Item = (LocalId, u16)>,
+    body: Vec<Stmt>,
+    range: TextRange,
+) -> Vec<Stmt> {
+    traits.rev().fold(body, |body, (hidden, t)| {
+        vec![with_trait_stmt(
+            item,
+            ty,
+            hidden,
+            t,
+            body,
+            Vec::new(),
+            range,
+        )]
+    })
 }
 
 fn with_trait_stmt(

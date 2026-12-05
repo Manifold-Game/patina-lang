@@ -304,6 +304,8 @@ component Hill {
         for k: int with Hill in [1, 2] {
             n += 1
         }
+        // A trait in the filter is asked of each item [the owner's decision,
+        // 2026-12-04]: `traits_with.rs`.
         for e: Entity with Cold in entities {
             n += 1
         }
@@ -332,14 +334,8 @@ component Hill {
                 "only an entity carries components, and this loop's items are an int".to_string()
             ),
             (
-                "P0906",
-                16,
-                "Cold".to_string(),
-                "`Cold` is a trait: a loop's filter names components".to_string()
-            ),
-            (
                 "P0210",
-                19,
+                21,
                 "Nothing".to_string(),
                 "there is no component `Nothing`".to_string()
             ),
