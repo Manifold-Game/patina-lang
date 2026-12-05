@@ -2314,7 +2314,7 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   checked; a count that left out what isn't loaded would be wrong without saying so.
   `world.count` with an `in:` is the block count; without one it counts things, as
   before. `place.block` rounds each number down and `cell.centre` adds half a block on
-  each axis [decided under the owner's delegation, 2026-12-02]. <!-- proof: test e2e/manifold/tests/area_reads.rs::an_area_is_counted_and_searched_for_a_type_of_block; test e2e/manifold/tests/proofs_e_blocks.rs::an_area_too_big_or_not_loaded_fails_the_run; untested a type the game lacks failing the run -->
+  each axis [decided under the owner's delegation, 2026-12-02]. <!-- proof: test e2e/manifold/tests/area_reads.rs::an_area_is_counted_and_searched_for_a_type_of_block; test e2e/manifold/tests/proofs_e_blocks.rs::an_area_too_big_or_not_loaded_fails_the_run; test crates/patina-db/tests/blocks_backend.rs::counting_a_type_the_game_lacks_fails_the_run -->
 
 ## Creatures
 
