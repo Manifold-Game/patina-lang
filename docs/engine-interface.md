@@ -45,7 +45,7 @@ as left out on purpose.
 | `manifold:world/world-edit` | `broken-component-at` | A component a block needs, read in the `on broken` of the block that stood there as it was when the block broke (B3). |
 | `manifold:ecs/plugin-block-calls` | `call-on-block` | A trait a block type offers. |
 | `manifold:ecs/plugin-item-calls` | `call-on-item` | A trait an item offers. |
-| `manifold:interop/calls` | `call`, `offers`, `call-waiting`, `wait-in`, `finish-waiting`, `call-struct` | Calls between mods, the ones that wait, and a dependent's struct. |
+| `manifold:interop/calls` | `call`, `offers`, `call-waiting`, `wait-in`, `finish-waiting`, `call-struct`, `call-script` | Calls between mods, the ones that wait, a dependent's struct, and a `Script` a dependent's data names. |
 | `manifold:interop/plugin-extensions` | `describe`, `invoke` | A `brush`, compiled as an extender of the editor's point. |
 | `manifold:entity/entity` | `archetype-id`, `players`, `submit`, `take-results`, `take-events` | Entity ops as a run's batch, their results, and the engine's events. |
 | `manifold:entity/teams` | `create` | `world.create_team`. |

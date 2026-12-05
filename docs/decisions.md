@@ -3571,10 +3571,25 @@ marked]:
   for one-off conditions [Q1]. Code calls a `Script` as a host call taking a player and
   giving a `bool` (`condition(player)`, `check.condition(player)`): the function data
   names, on the world's carrier, so data names only a function given a `Player` that
-  gives a `bool`. Only the mod whose struct holds a `Script` calls it, so a dependent's
-  data can't put one in a dependency's struct (P0627) until the engine can call from a
-  dependency into the mod whose data names the function [the owner's decision,
-  2026-12-04]. <!-- proof: test crates/patina-db/tests/quests_data.rs::the_harvest_chapter_checks_and_its_kind_is_declared; test e2e/manifold/tests/questbook.rs::a_player_collects_kills_and_claims; test e2e/manifold/tests/base_questbook.rs::a_games_own_task_and_reward_run_in_base_questbook_and_are_claimed_once; test e2e/manifold/tests/data_text_keys.rs::a_games_chapter_title_reads_in_a_second_language; ladder examples/scripts/11-questbook; test crates/patina-db/tests/quests_options.rs::a_check_names_a_world_components_function; test crates/patina-db/tests/quests_options.rs::a_checks_function_is_checked_both_ways; error P0624; ladder conformance/Q1; test crates/patina-db/tests/quests_options.rs::a_script_is_called_with_a_player_for_a_bool; test crates/patina-db/tests/quests_options.rs::a_script_called_wrongly_is_an_error_at_the_call; test crates/patina-db/tests/quests_options.rs::a_scripts_function_is_given_a_player_and_gives_a_bool; test crates/patina-db/tests/quests_dependents.rs::a_dependencys_script_named_by_a_dependents_data_is_refused; error P0627; test crates/patina-db/tests/quests_options.rs::the_e2e_rules_mod_builds; test e2e/manifold/tests/script_calls.rs::a_rules_script_is_called_with_a_player -->
+  gives a `bool` [the owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/quests_data.rs::the_harvest_chapter_checks_and_its_kind_is_declared; test e2e/manifold/tests/questbook.rs::a_player_collects_kills_and_claims; test e2e/manifold/tests/base_questbook.rs::a_games_own_task_and_reward_run_in_base_questbook_and_are_claimed_once; test e2e/manifold/tests/data_text_keys.rs::a_games_chapter_title_reads_in_a_second_language; ladder examples/scripts/11-questbook; test crates/patina-db/tests/quests_options.rs::a_check_names_a_world_components_function; test crates/patina-db/tests/quests_options.rs::a_checks_function_is_checked_both_ways; error P0624; ladder conformance/Q1; test crates/patina-db/tests/quests_options.rs::a_script_is_called_with_a_player_for_a_bool; test crates/patina-db/tests/quests_options.rs::a_script_called_wrongly_is_an_error_at_the_call; test crates/patina-db/tests/quests_options.rs::a_scripts_function_is_given_a_player_and_gives_a_bool; test crates/patina-db/tests/quests_options.rs::the_e2e_rules_mod_builds; test e2e/manifold/tests/script_calls.rs::a_rules_script_is_called_with_a_player -->
+- **A dependent's data may name its own `Script` in a dependency's struct**, and the
+  dependency's code calls it as its own (`condition(player)`); P0627 is retired, its
+  number kept unused. The engine reads a `Script` field as its own data type, keyed by
+  the mod whose data wrote it when that isn't the kind's mod (`game::world.Farm.ripe`),
+  and offers a call on the existing table of calls between mods: `calls.call-script`
+  takes the key and a shape and routes to the function offered under the key's script
+  id (`<key>#script`) for that shape, as a free call any mod reaches, as a data
+  struct's offer is, and refuses one that declares a write. The dependent offers each
+  `Script` its data names in a dependency's struct, checked as its own (P0624), under
+  that id, for one shape (the calling run's entity, then a `Player`; a `bool` back),
+  declaring the reads of its component and no write; the dependency declares the
+  shape with its calls, so the host stages those reads. The call runs inside the
+  caller's run on the authoritative tick, as any call between mods does, so it is as
+  deterministic; the function runs as the calling run's entity's, so `world` is the
+  world the caller is in and the function is called on its carrier. A name no mod
+  offers as a script, a refused call and an engine without `features.script_calls`
+  give `false`, as a name none of the mod's functions is; a dependent built against
+  such an engine is an error at build [the owner's decision, 2026-12-05]. <!-- proof: test crates/patina-db/tests/quests_dependents.rs::a_dependents_script_in_a_dependencys_struct_is_offered_for_the_engines_call; test crates/patina-db/tests/quests_options.rs::a_name_none_of_the_mods_functions_is_goes_to_the_engine; test crates/patina-db/tests/quests_options.rs::a_check_names_a_world_components_function; test crates/patina-db/tests/quests_dependents.rs::the_e2e_script_dependents_mods_build; test e2e/manifold/tests/script_dependents.rs::a_dependencys_rule_calls_its_dependents_script -->
 - `pub data Chapter in "quests/"` declares a kind of data file (every file there is a
   `Chapter`); code reads them with `data.all(Chapter)`. Data files build pub structs by
   name (`Collect(item: "base:wheat_seeds", count: 16)`); a trait-typed field takes any pub

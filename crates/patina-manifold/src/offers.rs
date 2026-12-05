@@ -202,6 +202,30 @@ pub fn struct_offer_id(key: &str) -> u64 {
     type_id(&format!("{key}#struct"))
 }
 
+/// The id a `Script` the mod's data names is offered under: `script_offer_id(key)`,
+/// the type id of `<key>#script`, its key `<mod id>::<name>` (the engine's
+/// `manifold_mod_types::calls::script_offer_id`). The dependency whose struct holds
+/// the value reaches it with `calls.call-script` [Q1; the owner's decision,
+/// 2026-12-05].
+pub fn script_offer_id(key: &str) -> u64 {
+    type_id(&format!("{key}#script"))
+}
+
+/// The shape a `Script` is offered and called with, the offer's method: given a
+/// `Player`, it gives a `bool`; the call's bytes are the calling run's entity (its
+/// handle, then its lasting id, eight bytes each: the world the script reads is the
+/// one it is in), then the player as any call between mods writes one, and the
+/// answer a `bool` as one [Q1].
+pub fn script_shape() -> u64 {
+    type_id("patina::Script(here: Entity, player: Player) -> bool")
+}
+
+/// The name a `Script`'s offered function has in the mod (`script.world.Homes.has_bed`)
+/// and its entry's, from the name data writes.
+pub fn script_fn_name(written: &str) -> String {
+    format!("script.{written}")
+}
+
 /// One function a struct of the mod offers for a dependency's trait whose fields a
 /// dependency's kind of data has: the library reaches it through the host, its
 /// struct written in the mod's own data files [K5].
@@ -339,6 +363,49 @@ impl Glue<'_> {
         let reply = crate::xcalls::answer_bytes(&mut b, tf.ret, tf.fails, &r);
         b.ret(reply.to_vec());
         Ok(b.finish())
+    }
+
+    /// `patina.offer.script.<name>(bundle, entity, args, len) -> (reply, len)`: a
+    /// world component's function the mod's data names in a dependency's struct
+    /// (`world.Homes.has_bed`), as the host runs it for the dependency's
+    /// `calls.call-script` [Q1; the owner's decision, 2026-12-05]. A free call: the
+    /// calling run's entity comes first in its bytes, and the function made for the
+    /// name ([`patina_sema::brains::target_getters`]) runs as that entity's, so
+    /// `world` is the world the caller is in and the function is called on its
+    /// carrier, as the mod's own code calls it. It computes only: nothing is written
+    /// back.
+    pub fn script_offer_entry(
+        &self,
+        frames: &[Frame<'_>],
+        written: &str,
+        getter: &str,
+    ) -> Function {
+        let mut b = FnBuilder::new(
+            entry_name(&script_fn_name(written)),
+            vec![ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let (bundle, args) = (b.param(0), b.param(2));
+        b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        self.no_timer_runs(&mut b);
+        let entity = b.load(MemTy::I64, l(args), 0);
+        let id = b.load(MemTy::I64, l(args), 8);
+        let p = b.bin32(BinOp::Add, l(args), i32c(16));
+        let player: Vec<patina_ir::Local> = flat(patina_sema::Ty::Player)
+            .into_iter()
+            .map(|t| b.local(t))
+            .collect();
+        wire::decode(&mut b, patina_sema::Ty::Player, &player, &mut 0, p);
+        // The function reads its component on the world's carrier, through the
+        // host: none of the entity's frames is loaded.
+        let touch = crate::frames::Touch::all(frames);
+        let ctx = self.open_frames_touching(&mut b, frames, &[], &touch, l(bundle), l(entity));
+        let mut call_args = vec![l(ctx), l(entity), l(id)];
+        call_args.extend(player.into_iter().map(l));
+        let r = b.call_fn(getter, call_args, &[ValTy::I32]);
+        let reply = reply_bytes(&mut b, patina_sema::Ty::Bool, &r);
+        b.ret(reply.to_vec());
+        b.finish()
     }
 
     /// [`LASTING_ID`], added to the module once.

@@ -340,6 +340,11 @@ pub struct HostPrelude {
     /// each: what a `Script` value can be when its code calls it
     /// (`condition(player)`) [Q1; the owner's decision, 2026-12-04].
     pub data_scripts: Vec<String>,
+    /// The `Script("…")` names the mod's data files write in a dependency's struct,
+    /// in name order, once each: that dependency's code calls them through the
+    /// engine (`calls.call-script`), so the mod offers each [Q1; the owner's
+    /// decision, 2026-12-05].
+    pub scripts_offered: Vec<String>,
 }
 
 /// `pub type Critter = Entity with Stats, Brain`: a name for a type and the

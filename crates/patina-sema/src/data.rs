@@ -480,8 +480,9 @@ pub struct ScriptUse {
     pub range: TextRange,
     pub file: String,
     /// The struct that holds it and the dependency it is from, when it is a
-    /// dependency's: that dependency's code calls it, and can't call this mod's
-    /// function (the engine routes a call to dependencies only) [Q1].
+    /// dependency's: that dependency's code calls it through the engine
+    /// (`calls.call-script`), so this mod offers the function for it [Q1; the
+    /// owner's decision, 2026-12-05].
     pub held_by: HeldBy,
 }
 
@@ -1533,11 +1534,6 @@ impl Cx<'_> {
     }
 }
 
-/// What the engine would need for a dependency's code to call a `Script` this mod's
-/// data names: a call from a dependency into the mod whose data entry names the
-/// function. `calls.call` reaches only the caller's dependencies [Q1].
-pub const SCRIPT_CALL_MISSING: &str = "an engine call from a dependency into the mod whose data names the function (`calls.call` reaches only the caller's own dependencies)";
-
 /// A function of the mod's own a `Script` can name: one its source writes (not one
 /// the build makes).
 fn own_script_fn(f: &crate::items::FnSig) -> bool {
@@ -1553,9 +1549,9 @@ fn script_shaped(f: &crate::items::FnSig) -> bool {
 /// The functions a `Script` value can be in a run of this build: each name the mod's
 /// data writes (`world.Homes.has_bed`) that is one of its own components' functions
 /// given a `Player` and giving a `bool`, as `(name, component, function)` by index,
-/// in name order, once each. What code calls a `Script` with is one of these, or
-/// none: a dependent's data can't name one, since only this mod's code calls it
-/// [Q1; the owner's decision, 2026-12-04].
+/// in name order, once each. What code calls a `Script` with is one of these, or a
+/// function another mod's data names, which the engine calls in that mod
+/// (`calls.call-script`) [Q1; the owner's decisions, 2026-12-04 and 2026-12-05].
 pub fn script_targets(
     names: &[String],
     components: &[crate::items::ComponentSig],
@@ -1592,8 +1588,11 @@ pub fn script_targets(
 /// What calling a `Script` value is in a run (`condition(player)`): the value's name,
 /// held in local `name`, against each of `targets` ([`script_targets`]) in turn; the
 /// one it is, called on the world's carrier with the player in local `player`, as
-/// `world.Homes.has_bed(player)` would be. A name none of them is gives `false`.
-/// None on a host whose world has no carrier [Q1; the owner's decision, 2026-12-04].
+/// `world.Homes.has_bed(player)` would be. A name none of them is goes to the host
+/// ([`crate::thir::ExprKind::ScriptCall`]): a name another mod's data wrote, keyed by
+/// that mod (`<mod>::world.Farm.ripe`), is that mod's function, which the engine
+/// calls in it; any other gives `false`. None on a host whose world has no carrier
+/// [Q1; the owner's decisions, 2026-12-04 and 2026-12-05].
 pub fn script_call(
     prelude: &HostPrelude,
     components: &[crate::items::ComponentSig],
@@ -1610,7 +1609,13 @@ pub fn script_call(
         ty,
         range: at,
     };
-    let mut out = expr(ExprKind::Bool(false), Ty::Bool);
+    let mut out = expr(
+        ExprKind::ScriptCall {
+            name: Box::new(expr(ExprKind::Local(name), Ty::Str)),
+            player: Box::new(expr(ExprKind::Local(player), Ty::Player)),
+        },
+        Ty::Bool,
+    );
     for (written, ci, fi) in targets.iter().rev() {
         let f = &components[*ci].fns[*fi];
         let world = expr(
@@ -1670,9 +1675,10 @@ pub fn script_call(
 /// rule, as `computes_only` says, `(component, function)` by index, given a `Player`
 /// and giving a `bool`, as code calls it [the owner's decision, 2026-12-04]. The
 /// data file is checked against the scripts it names, both ways: a function deleted
-/// or renamed is an error in the data file. Errors are P0624, at the name; a
-/// `Script` a dependency's struct holds is P0627, since only that dependency's code
-/// calls it.
+/// or renamed is an error in the data file. Errors are P0624, at the name. A `Script`
+/// in a dependency's struct is checked alike: it names this mod's function, which the
+/// dependency's code calls through the engine [Q1; the owner's decision,
+/// 2026-12-05].
 pub fn check_scripts(
     uses: &[ScriptUse],
     components: &[crate::items::ComponentSig],
@@ -1686,21 +1692,6 @@ pub fn check_scripts(
     for u in uses {
         let (written, at) = (u.name.as_str(), u.range);
         let mut say = |d: Diagnostic| out.push(d.in_file(&u.file));
-        // A dependency's struct: its code calls the value, in its own mod, and can't
-        // reach this one's functions [Q1].
-        if let Some((holder, module)) = &u.held_by {
-            say(
-                Diagnostic::error(
-                    "P0627",
-                    at,
-                    format!(
-                        "`{holder}` is `{module}`'s struct, so `{module}`'s code calls this `Script`, and it can't call this mod's functions"
-                    ),
-                )
-                .help(format!("calling it needs {SCRIPT_CALL_MISSING}, which isn't built: declare a struct of this mod's own that offers the same trait, and name the function there")),
-            );
-            continue;
-        }
         let Some(rest) = written.strip_prefix("world.") else {
             // A bare name: the world component that has it, when one does.
             let has: Vec<&str> = comps

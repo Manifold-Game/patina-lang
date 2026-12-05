@@ -667,6 +667,9 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                             _ => format!("calls `{qualified}` on an entity"),
                         })
                     }
+                    ExprKind::ScriptCall { .. } => {
+                        Some("calls a `Script` another mod's data names".to_string())
+                    }
                     ExprKind::Start { qualified, .. } => {
                         Some(format!("starts `{qualified}` as a task"))
                     }

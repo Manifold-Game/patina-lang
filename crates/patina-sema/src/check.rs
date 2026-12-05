@@ -17797,6 +17797,7 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
             Node::Expr(e) => match &e.kind {
                 ExprKind::HostCall { .. }
                 | ExprKind::RemoteCall { .. }
+                | ExprKind::ScriptCall { .. }
                 | ExprKind::AddComponent { .. }
                 | ExprKind::OptChain { .. } => (e.range, "call the host"),
                 ExprKind::Call { .. } => (e.range, "call the component's functions"),

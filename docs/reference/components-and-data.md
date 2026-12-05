@@ -586,9 +586,12 @@ each file against it, with errors at line and column; code reads them with
   `condition(player)` in the struct's own function or `check.condition(player)` on a
   value: the function the data names, on the world's carrier, as
   `world.Homes.has_bed(player)` would be. The value read alone is the name, a `string`.
-- Only the mod's own code calls its structs' `Script`s, so a dependent's data can't put
-  one in a dependency's struct (P0627): calling it would need the engine to call from
-  the dependency into the mod whose data names the function, which it doesn't.
+- A dependent's data may put a `Script` in a dependency's struct: it names the
+  dependent's own world component's function, checked as above, and the dependency's
+  code calls it the same way, `condition(player)`. The engine keys the value by the mod
+  that wrote it and runs the call in that mod, on the world the calling code's entity is
+  in, given the player, for a `bool`; the function changes nothing. A name no mod offers
+  as a script, and an engine that can't make the call, give `false`.
 
 ```patina mod=book file=scripts/book.pta
 pub data Chapter in "quests/"

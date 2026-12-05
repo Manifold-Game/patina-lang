@@ -3021,6 +3021,7 @@ impl Lw<'_> {
             TK::ToTrait { .. } => self.expr_to_trait(e),
             TK::VecOp(..) => self.expr_vec_op(e),
             TK::VecWith(..) => self.expr_vec_with(e),
+            TK::ScriptCall { name, player } => self.expr_script_call(name, player),
             TK::Local(..) => self.expr_local(e),
             TK::Var(i) => self.expr_var(*i),
             TK::Setting(i) => self.expr_setting(*i),
@@ -5370,6 +5371,25 @@ impl Lw<'_> {
             ),
         );
         vec![Operand::Data(d), Operand::I32(len), Operand::Local(buf), n]
+    }
+
+    /// A `Script` value none of the mod's own functions answers to, called with a
+    /// player for a `bool`: [`crate::DATA_CALL_SCRIPT`], which the backend makes [Q1;
+    /// the owner's decision, 2026-12-05].
+    fn expr_script_call(&mut self, name: &TE, player: &TE) -> Vec<Operand> {
+        let mut args = self.expr(name);
+        // The run's entity, handle and lasting id: the world the script reads is
+        // the one it is in, as `world` is the run's [O8; reach].
+        args.push(Operand::Local(SELF_HANDLE));
+        args.push(Operand::Local(SELF_ID));
+        args.extend(self.expr(player));
+        let out = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::DATA_CALL_SCRIPT.into()),
+            args,
+            results: vec![out],
+        });
+        vec![Operand::Local(out)]
     }
 
     /// `v.dot(w)` and `v.without(along: w)`, each value read once [K14; base-lib-4].

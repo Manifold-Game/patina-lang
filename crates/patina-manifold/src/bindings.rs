@@ -589,6 +589,10 @@ pub struct Resolved {
     /// Items offer traits on their stacks: `plugin-item-calls`,
     /// `calls.call-on-item` (`features.item_offers`; items-1, R12.5).
     pub item_offers: bool,
+    /// A data kind's field may be a `Script`, keyed by its writer when that is not
+    /// the kind's mod, and `calls.call-script` calls a function a dependent's data
+    /// names (`features.script_calls`; Q1, the owner's decision of 2026-12-05).
+    pub script_calls: bool,
     /// The engine refuses a search past its 4,096 instead of cutting it, and says
     /// a tick's limits as `other("tick-limit")`, not `too-large`
     /// (`features.tick_limit_refused`; engine D01 + D44).
@@ -2041,6 +2045,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         item_predicted: d.features.get("item_predicted") == Some(&true),
         item_predicted_writes: d.features.get("item_predicted_writes") == Some(&true),
         item_offers: d.features.get("item_offers") == Some(&true),
+        script_calls: d.features.get("script_calls") == Some(&true),
         tick_limit_refused: d.features.get("tick_limit_refused") == Some(&true),
         equipped_bit: d.event("Entity", "equipped").map_or(0, |e| e.bit),
         unequipped_bit: d.event("Entity", "unequipped").map_or(0, |e| e.bit),

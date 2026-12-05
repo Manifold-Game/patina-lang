@@ -284,6 +284,16 @@ pub enum ExprKind {
         /// [X4, M3; crossmod-1 W]. None for any other.
         waits: Option<String>,
     },
+    /// A `Script` value none of the mod's own functions answers to, called with a
+    /// player for a `bool` [Q1; the owner's decision, 2026-12-05]: a name another
+    /// mod's data wrote, keyed by that mod (`<mod>::world.Farm.ripe`), is that mod's
+    /// function, which the engine calls in it (`calls.call-script`); any other name,
+    /// and a call the engine can't make, gives `false`. It computes only, as the
+    /// function it calls must.
+    ScriptCall {
+        name: Box<Expr>,
+        player: Box<Expr>,
+    },
     /// `block.stage`: a property of the block this run is about, by its index in
     /// the block's definition [B2].
     BlockProp(u16),
@@ -862,6 +872,7 @@ impl Clone for ExprKind {
             | K::Some(_)
             | K::VecOp(..)
             | K::VecWith(..)
+            | K::ScriptCall { .. }
             | K::ThingEntity(_)
             | K::ThingBlock(_)
             | K::BlockAs { .. }
@@ -953,6 +964,10 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::Some(x) => K::Some(x.clone()),
         K::VecOp(op, x) => K::VecOp(*op, x.clone()),
         K::VecWith(op, a, b) => K::VecWith(*op, a.clone(), b.clone()),
+        K::ScriptCall { name, player } => K::ScriptCall {
+            name: name.clone(),
+            player: player.clone(),
+        },
         K::ThingEntity(x) => K::ThingEntity(x.clone()),
         K::ThingBlock(x) => K::ThingBlock(x.clone()),
         K::BlockAs { value, key } => K::BlockAs {
@@ -2050,7 +2065,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
             ex(entity);
             args.iter().for_each(&mut *ex);
         }
-        ExprKind::VecWith(_, a, b) => {
+        ExprKind::VecWith(_, a, b) | ExprKind::ScriptCall { name: a, player: b } => {
             ex(a);
             ex(b);
         }
@@ -2508,7 +2523,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         | ExprKind::CaseField { value: x, .. }
         | ExprKind::Has { value: x, .. }
         | ExprKind::RandomIn(x) => map_expr(x, f),
-        ExprKind::VecWith(_, a, b) => {
+        ExprKind::VecWith(_, a, b) | ExprKind::ScriptCall { name: a, player: b } => {
             map_expr(a, f);
             map_expr(b, f);
         }
