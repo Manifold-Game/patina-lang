@@ -265,8 +265,11 @@ code reads only what the player's machine has (its own body and aim, settings, s
 vars, loaded blocks) and changes only what the engine can predict and undo (its
 component's synced vars, cooldowns, motions, cues and tags on its own body). Anything else
 goes in `server { … }`, which the player's machine skips. Predicted code can't wait,
-`random` in it is seeded the same on both machines, and maths (`sin`) is the engine's
-deterministic version, the same bits on both.
+`random` in it is seeded from the press the same on both machines (inside `server { }`
+it is the world's, as in server code), and maths (`sin`) is the engine's deterministic
+version, the same bits on both. A run has one grant of fuel, the same on both machines;
+on the server its `server { }` blocks spend from it too, so a block's heavy work goes in
+a task it starts rather than in the block.
 
 An entity's gameplay tags read like a list: `entity.tags.contains(@t)`,
 `entity.tags.add(@t)` and `entity.tags.remove(@t)`. Predicted code reads and changes its

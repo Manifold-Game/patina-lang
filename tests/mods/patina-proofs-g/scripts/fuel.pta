@@ -1,6 +1,7 @@
-// A predicted handler has its own fuel, and its `server { }` block an allowance of its
-// own on top [P2]: a block may count far past what the predicted part may, and the same
-// count in the predicted part runs out on both machines.
+// A predicted run has one grant of fuel, the same on both machines, and on the server
+// its `server { }` blocks spend from it too (the owner's decision, 2026-12-05): a block
+// that counts a million runs the server's run out, and the same count in the
+// predicted part runs out on both machines.
 
 component Burner {
     var work = 0                  // the server's alone
