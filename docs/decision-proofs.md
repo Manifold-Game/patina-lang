@@ -272,7 +272,7 @@ Decided entries with a part no test, error or ladder entry was found for, each  
 **Mods working together**
 
 - Built for blocks 2026-11-16. `world.all(Freezable, within:, of:)` finds blocks and entities…: the 256 m reach and chunks with no offering block costing nothing (the engine's)
-- A call to another mod's `pub fn` runs as that mod: everything it does is that mod's doing,…: the call running under the callee's permissions, a crash counted against the callee, the 32-deep nesting limit and the re-entry limit (the engine's)
+- A call to another mod's `pub fn` runs as that mod: everything it does is that mod's doing,…: the call running under the callee's permissions, a crash counted against the callee and the re-entry limit (the engine's)
 - Opening worlds, changing teams and sending messages need the engine's `world.manage`,…: the engine refusing world.manage, team.manage and message.send to a mod not granted them, and a game mod holding them by default
 - Optional dependencies are marked `optional = true` in `mod.toml` and used inside `if mod…: optional data patches (their test is in the engine) and an installed optional dependency loading first
 - Each release publishes its interface (everything `pub` with its types, trait contracts,…: servers checking dependents at load and refusing a breaking provider with a clear message
