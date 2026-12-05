@@ -76,7 +76,7 @@ impl Item {
         }
     }
 
-    fn doc(mut self, doc: Option<String>) -> Self {
+    pub(crate) fn doc(mut self, doc: Option<String>) -> Self {
         self.doc = doc.filter(|d| !d.is_empty());
         self
     }

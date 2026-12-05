@@ -2155,16 +2155,21 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   asset key is. The alternative: the engine's data stage, at load. <!-- proof: test crates/patina-db/tests/block_states.rs::a_states_loot_is_a_table_the_mod_knows; error P0615 -->
 - **The rest of a state stays the engine's**: light values, models, textures, the
   shape-kind rule. The alternative: the loader's rules mirrored, two copies that drift. <!-- proof: test crates/patina-db/tests/block_states.rs::a_definitions_states_are_read_and_a_good_one_passes -->
-- **The hover on a property lists the states and parts that switch on it.** The
-  alternative: a hover inside the definition, which the language server doesn't read
-  (no declared data kind); not built. <!-- proof: test crates/patina/tests/lsp_protocol.rs::a_block_property_hovers_with_its_states; not-built a hover inside the block definition (the language server reads only .ui.ron screens and declared data kinds) -->
+- **The hover on a property lists the states and parts that switch on it**, in the
+  script and inside the definition, where a property is declared and where a `when`
+  names it. <!-- proof: test crates/patina/tests/lsp_protocol.rs::a_block_property_hovers_with_its_states; test crates/patina/tests/lsp_protocol.rs::a_block_definition_hovers_and_completes -->
 - **The corpus's `nightbloom.block.ron` is in the engine's form** (a cross per stage,
   light and a loot table at 4), not the design's (`models`, `light`, `drops`). <!-- proof: test crates/patina-manifold/tests/src/block_defs_test.rs::the_examples_definition_is_read; ladder examples/scripts/06-crops/nightbloom.pta -->
 - **The e2e is a test-only glowcap in `patina-crops`**, broken grown as a hit breaks
   (`submit_cell_break`); its script's own break was an ignored test until the engine
   planned a script break's yield (bulk-15; it runs since screens-text-1 `044d30c`). The
   alternative: a test mod of its own, a second rig. <!-- proof: test e2e/manifold/tests/crops.rs::a_scripts_break_rolls_the_states_loot_table; test e2e/manifold/tests/crops.rs::a_break_rolls_the_states_loot_table -->
-- Not built: a hover or completion inside a block definition. <!-- proof: not-built a hover or completion inside a block definition -->
+- **Inside a block definition the language server reads what the checker reads**: a
+  property hovers as above; the key with the script typed from it; a `settings` key
+  with the script's setting it gives a value (its definition goes there); a state's
+  loot table with whether the catalog has it. Completion, inside a string, offers a
+  `when`'s properties and then their values, the script's settings the definition
+  doesn't give yet, and the loot tables [built 2026-12-04, gaps/data-brains]. <!-- proof: test crates/patina/tests/lsp_protocol.rs::a_block_definition_hovers_and_completes; test crates/patina-lsp/tests/src/data_test.rs::where_a_string_in_a_block_definition_stands -->
 
 - **Asking about an area** (TIER-2 A1): `world.count(@kind, in: area)` and
   `world.find(@kind, in: area, at_most: n)` read an area's cells one by one through the
