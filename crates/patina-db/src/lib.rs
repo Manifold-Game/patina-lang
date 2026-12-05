@@ -2385,12 +2385,23 @@ impl Db {
         // asks for in `uses` [FL C09]: in a build that read one (a mod folder's, the
         // language server's). With none there is nothing to hold the calls against.
         if let Some(manifest) = self.manifest.as_deref() {
+            use patina_sema::permissions::Of;
             let ins: Vec<patina_sema::permissions::BodyIn<'_>> = bodies
                 .iter()
-                .map(|(_, _, body, file)| patina_sema::permissions::BodyIn { body, file })
+                .map(|(ci, which, body, file)| patina_sema::permissions::BodyIn {
+                    body,
+                    file,
+                    component: *ci,
+                    of: match which {
+                        BodyRef::Handler(hi) => Of::Handler(*hi),
+                        BodyRef::Fn(fi) | BodyRef::Instance(fi, _) => Of::Fn(*fi),
+                        _ => Of::Other,
+                    },
+                })
                 .collect();
             diagnostics.extend(patina_sema::permissions::check(
                 &prelude,
+                &components,
                 &ins,
                 &patina_sema::permissions::Asked {
                     uses: &self.uses,
