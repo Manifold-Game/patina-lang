@@ -76,3 +76,26 @@ fn an_int_made_a_float_keeps_its_value() {
         said(&b)
     );
 }
+
+/// O5: a wider range widens by itself: a setting of `1..8` made `0..16` keeps the
+/// saved value, and the save says nothing of starting it again (a range is a
+/// setting's type, never a var's: P0933).
+#[test]
+fn a_wider_range_keeps_its_value() {
+    let Some(backend) = backend() else { return };
+    let mut s = Saves::new(&backend);
+    let first = s.save(
+        "component Tally {
+    let size: 1..8 = 2
+}
+",
+    );
+    assert!(said(&first).is_empty(), "{:?}", said(&first));
+    let b = s.save(
+        "component Tally {
+    let size: 0..16 = 2
+}
+",
+    );
+    assert!(said(&b).is_empty(), "1..8 to 0..16: {:?}", said(&b));
+}

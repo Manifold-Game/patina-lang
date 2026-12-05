@@ -1,0 +1,41 @@
+// One mod holds at most 32 running cooldowns on one entity; a predicted start past
+// that fails the run on both machines.
+
+component Stacker {
+    sync var stacks = 0
+    sync var more = 0
+
+    predicted on press(@patina-proofs-g:stack) {
+        for i in 0 until 32 {
+            entity.start_cooldown("s{i}", for: 60s)
+        }
+        stacks += 1
+    }
+
+    predicted on press(@patina-proofs-g:one_more) {
+        entity.start_cooldown("t", for: 60s)
+        more += 1
+    }
+}
+
+// A cooldown server code starts is the engine cooldown predicted code reads, held
+// from the player's next press, so the player's machine predicts against it once it
+// arrives. The server's own timer starts it six seconds in.
+component Gate {
+    var seconds = 0               // the server's alone
+    sync var passes = 0
+
+    on every 1s {
+        seconds += 1
+        if seconds == 6 {
+            entity.start_cooldown("gate", for: 60s)
+        }
+    }
+
+    predicted on press(@patina-proofs-g:pass) {
+        if !entity.cooldown_ready("gate") {
+            return
+        }
+        passes += 1
+    }
+}

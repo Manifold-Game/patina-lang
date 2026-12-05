@@ -203,8 +203,13 @@ fn rig_with_parts(edit: impl FnOnce(&Path), parts: &[&str]) -> Rig {
 /// Serve the mods built under `tmp`, the world saved under it too, with the
 /// set's models loaded, and join Ada.
 fn serve(tmp: &Path) -> (Server, Player, glam::Vec3) {
+    serve_with(tmp, &[])
+}
+
+/// [`serve`], with `more` dev mods beside the base packs.
+fn serve_with(tmp: &Path, more: &[std::path::PathBuf]) -> (Server, Player, glam::Vec3) {
     let mut test = ModTest::at(tmp.join(MAGPIE));
-    for d in base() {
+    for d in base().into_iter().chain(more.iter().cloned()) {
         test = test.with_dev_mod(d);
     }
     let booted = test
@@ -1793,5 +1798,413 @@ fn the_engine_asks_in_a_session() {
         r.carried(magpie) == Some(his)
     });
     assert!(r.shininess_of(magpie, his).contains(&ONE));
+    r.no_problems();
+}
+
+// ---- Decision proofs, round 6 (r6/proofs-2) --------------------------------------
+
+/// Replace the first `from` in `rel` of the mod at `dir` with `to`.
+fn edit_file(dir: &Path, rel: &str, from: &str, to: &str) {
+    let p = dir.join(rel);
+    let text = std::fs::read_to_string(&p).unwrap();
+    assert!(text.contains(from), "{rel} has `{from}`");
+    std::fs::write(&p, text.replacen(from, to, 1)).unwrap();
+}
+
+/// The magpie's notices so far that contain `words`.
+fn notices_with(r: &mut Rig, words: &str) -> Vec<String> {
+    support::notices(&mut r.server)
+        .into_iter()
+        .filter(|n| n.contains(words))
+        .collect()
+}
+
+/// [H1] A scripted brain stays deterministic: a steal recorded from the tick its nugget
+/// lies there replays tick for tick, its score and its hide (a script's hooks) included,
+/// in a fresh session from the recording's start.
+#[test]
+fn a_scripted_brain_replays_the_same() {
+    support::home();
+    let mut r = rig();
+    r.step(2);
+    // Recording from before anything is placed, so the replay places it too.
+    r.server
+        .replay_start("magpie-steal", Default::default(), false)
+        .expect("recording starts");
+    let (_magpie, nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let _nugget = r.drop_at(NUGGET, 1, v(7.0, 0.0), None);
+    r.until(1_200, "the nugget is in the nest", |r| {
+        r.holds(nest, NUGGET) == 1
+    });
+    r.step(5);
+    let recording = r.server.replay_stop().expect("the recording");
+    let outcome = r.server.replay_verify(recording);
+    assert!(outcome.is_ok(), "every recorded tick verifies: {outcome:?}");
+    r.no_problems();
+}
+
+/// [H3] A score out of fuel scores 0 and is flagged: `shininess` spinning past the
+/// hook's fuel is traced `OutOfFuel`, weighs every drop 0 (the nugget is left), and
+/// after its strikes its mod is told in words.
+#[test]
+fn a_score_out_of_fuel_scores_zero_and_is_flagged() {
+    support::home();
+    let mut r = rig_with(|dir| {
+        edit_file(
+            dir,
+            "scripts/magpie.pta",
+            "    fn shininess(drop: ItemDrop) -> float {\n",
+            "    fn shininess(drop: ItemDrop) -> float {\n        var spin = 0\n        for _ in 0..10000000 { spin += 1 }\n        if spin < 0 { return 1.0 }\n",
+        );
+    });
+    let (magpie, _nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let nugget = r.drop_at(NUGGET, 1, v(7.0, 0.0), None);
+    r.until(600, "its score ran out of fuel", |r| {
+        r.trace(magpie).iter().any(|(_, rec)| {
+            matches!(
+                rec,
+                TraceRecord::HookFallback {
+                    reason: HookFallbackReason::OutOfFuel,
+                    ..
+                }
+            )
+        })
+    });
+    r.until(600, "it is flagged", |r| {
+        !notices_with(r, "in a row").is_empty()
+    });
+    let weighed = r.shininess_of(magpie, nugget);
+    assert!(weighed.iter().all(|i| *i == 0), "scored 0: {weighed:?}");
+    assert_eq!(r.carried(magpie), None, "the nugget is left");
+    let flagged = notices_with(&mut r, "in a row");
+    assert!(
+        flagged.iter().any(|n| n.contains("shininess")),
+        "{flagged:#?}"
+    );
+}
+
+/// [H4] A task's `.failed` counts toward the thrash rule: a hide that fails `full`
+/// again and again on its nugget blocks the steal of it (the trace's `Thrash`).
+#[test]
+fn a_tasks_failures_count_toward_the_thrash_rule() {
+    support::home();
+    let mut r = rig();
+    let (magpie, nest) = r.place(v(4.0, 0.0), v(4.0, 2.0));
+    r.fill(nest, COIN, 1);
+    let _nugget = r.drop_at(NUGGET, 1, v(5.0, 0.0), None);
+    r.until(3_000, "the steal thrashes", |r| {
+        r.trace(magpie)
+            .iter()
+            .any(|(_, rec)| matches!(rec, TraceRecord::Thrash { .. }))
+    });
+    let fails = r
+        .trace(magpie)
+        .iter()
+        .filter(|(_, rec)| {
+            matches!(
+                rec,
+                TraceRecord::Task {
+                    event: TaskEvent::Failed(FailCode::Full),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert!(fails >= 3, "three failed hides before the block: {fails}");
+}
+
+/// [H4, D13] A task's paused state is at most 16 KiB: a hide that waits holding a
+/// 32 KiB string fails `other`, its `defer` lets the nugget go, and its mod is told in
+/// words.
+#[test]
+fn a_task_paused_past_16_kib_fails_in_words() {
+    support::home();
+    let mut r = rig_with(|dir| {
+        edit_file(
+            dir,
+            "scripts/magpie.pta",
+            "        let loot = beak.held ?? return .failed\n",
+            "        let loot = beak.held ?? return .failed\n        var pad = \"abcdefghabcdefgh\"\n        for _ in 0..11 { pad = \"{pad}{pad}\" }\n",
+        );
+        edit_file(
+            dir,
+            "scripts/magpie.pta",
+            "        wait 0.6s\n",
+            "        wait 0.6s\n        if pad.length == 0 { return .failed }\n",
+        );
+    });
+    let (magpie, nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let _nugget = r.drop_at(NUGGET, 1, v(7.0, 0.0), None);
+    r.until(1_200, "the hide fails `other`", |r| {
+        r.hide_event(magpie, |e| *e == TaskEvent::Failed(FailCode::Other))
+    });
+    r.step(2);
+    assert_eq!(r.holds(nest, NUGGET), 0, "nothing hidden");
+    let said = notices_with(&mut r, "16,384 bytes");
+    assert!(
+        said.iter().any(|n| n.contains("hide_treasure")),
+        "{:#?}",
+        support::notices(&mut r.server)
+    );
+}
+
+/// [decided under the owner's delegation, 2026-11-16] A despawned creature's running
+/// task stops at the engine's next flush point in the same tick, seeing the creature
+/// as it was: the hide's `defer` lets the nugget go where the magpie stood.
+#[test]
+fn a_despawned_magpies_task_stops_and_lets_go_where_it_stood() {
+    support::home();
+    let mut r = rig();
+    let (magpie, nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let _nugget = r.drop_at(NUGGET, 1, v(7.0, 0.0), None);
+    r.until(1_200, "the hide waits", |r| {
+        r.hide_event(magpie, |e| *e == TaskEvent::Enter)
+    });
+    r.step(4);
+    assert!(r.carried(magpie).is_some(), "it carries the nugget");
+    let stood = support::position(&mut r.server, magpie);
+    r.server
+        .with_world(move |world| {
+            world
+                .despawn_with(
+                    Entity::from_bits(magpie).unwrap(),
+                    manifold_ecs::DespawnReason::Destroyed,
+                    manifold_ecs::Cause::Console,
+                )
+                .expect("despawned");
+            world.flush(manifold_ecs::Cause::Console);
+        })
+        .unwrap();
+    r.step(3);
+    assert!(!support::alive(&mut r.server, magpie), "the magpie is gone");
+    let lies = r
+        .drops()
+        .into_iter()
+        .find(|d| d.1 == NUGGET)
+        .expect("the nugget is on the ground");
+    assert!(
+        lies.3.distance(stood) < 1.5,
+        "where it stood: {} from {stood}",
+        lies.3
+    );
+    assert_eq!(r.holds(nest, NUGGET), 0);
+    r.no_problems();
+}
+
+/// [E24] While the steal carries the drop its own pick-up took, the steal's other
+/// targets aren't candidates: the second nugget is weighed before and after the
+/// carry, never during it.
+#[test]
+fn while_it_carries_one_the_steals_other_targets_are_no_candidates() {
+    support::home();
+    let mut r = rig();
+    let (magpie, nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let first = r.drop_at(NUGGET, 1, v(6.0, 0.0), None);
+    let second = r.drop_at(NUGGET, 1, v(6.0, -3.0), None);
+    let tick = |r: &mut Rig| {
+        r.server
+            .with_world(|world| world.resource::<manifold_server_state::WorldTime>().tick)
+            .unwrap()
+    };
+    r.until(1_200, "it carries a nugget", |r| {
+        r.carried(magpie).is_some()
+    });
+    let carried = r.carried(magpie).unwrap();
+    let other = if carried == first { second } else { first };
+    let from = tick(&mut r);
+    r.until(1_200, "it is in the nest", |r| r.holds(nest, NUGGET) == 1);
+    let to = tick(&mut r);
+    let key = support::durable(&mut r.server, other);
+    let during: Vec<u64> = r
+        .trace(magpie)
+        .into_iter()
+        .filter_map(|(t, rec)| match rec {
+            TraceRecord::Candidate {
+                activity: 0,
+                target: Some(k),
+                ..
+            } if k == key && t > from && t < to => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        during.is_empty(),
+        "the other nugget was weighed while it carried: {during:?}"
+    );
+    // Once the first is hidden, the other is the steal's again.
+    r.until(1_200, "the other is carried", |r| {
+        r.carried(magpie) == Some(other)
+    });
+    r.no_problems();
+}
+
+/// [decided under the owner's delegation, 2026-11-16] `on given` that names its stack
+/// lifts it from its slot inside the run, so a run that fails puts it back: the coin
+/// stays in the crop, nothing reaches the nest, and the failure is told with its line.
+#[test]
+fn a_failed_gift_run_puts_the_lifted_stack_back() {
+    support::home();
+    let mut r = rig_with(|dir| {
+        edit_file(
+            dir,
+            "scripts/magpie.pta",
+            "        emit befriended(by)                // for other scripts: a quest, an achievement\n",
+            "        emit befriended(by)                // for other scripts: a quest, an achievement\n        var bad = [1]\n        bad[5] = 2\n",
+        );
+    });
+    let (magpie, nest) = r.place(v(2.0, 0.0), v(2.0, 6.0));
+    let (ada, peer) = (r.ada.body, r.ada.peer);
+    r.step(20);
+    r.hold("ada", ada, COIN, 1);
+    r.give(ada, peer, magpie);
+    r.step(2);
+    assert_eq!(r.holds(nest, COIN), 0, "nothing reached the nest");
+    assert_eq!(r.holds(magpie, COIN), 1, "the coin is back in the crop");
+    assert_eq!(r.log(magpie)[2], 0, "`befriended` undone with the run");
+    assert!(r.memory(magpie, FRIEND).is_none(), "nothing remembered");
+    let script =
+        std::fs::read_to_string(r.tmp.path().join(MAGPIE).join("scripts/magpie.pta")).unwrap();
+    let line = support::line_of(&script, "bad[5] = 2");
+    let problems = support::problems(&mut r.server);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.notice().contains(&format!(":{line}"))),
+        "{:#?}",
+        support::notices(&mut r.server)
+    );
+}
+
+/// [creatures-1] A tag memory is kept by the tag's key in a save: remembered at a gift,
+/// it is the same tag after a restart, which a run reads back by its key.
+#[test]
+fn a_tag_memory_keeps_its_key_across_a_restart() {
+    support::home();
+    let mut r = rig_with_parts(
+        |dir| {
+            asks(dir);
+            edit_file(
+                dir,
+                "data/memories/magpie.ron",
+                "MemoryKind(id: \"patina-magpie:mark\", value: Tag)",
+                "MemoryKind(id: \"patina-magpie:mark\", value: Tag, persist: true)",
+            );
+            edit_file(
+                dir,
+                "scripts/magpie_log.pta",
+                "            marked = 1\n",
+                "            marked += 1\n",
+            );
+        },
+        &["patina-magpie:fan", "patina-magpie:fan--settings"],
+    );
+    let (magpie, _nest) = r.place(v(2.0, 0.0), v(2.0, 6.0));
+    let (ada, peer) = (r.ada.body, r.ada.peer);
+    r.step(20);
+    r.hold("ada", ada, COIN, 1);
+    r.give(ada, peer, magpie);
+    r.until(40, "the tag reads back", |r| r.log(magpie)[4] >= 1);
+    let key = support::durable(&mut r.server, magpie);
+    let Rig {
+        session,
+        server,
+        ada,
+        tmp,
+        ..
+    } = r;
+    drop(ada);
+    server.shutdown().unwrap();
+    let (server, ada, at) = serve(tmp.path());
+    let mut r = Rig {
+        session,
+        server,
+        ada,
+        others: Vec::new(),
+        at,
+        tmp,
+    };
+    let magpie = found(&mut r.server, key).expect("the magpie is back");
+    match r.memory(magpie, "patina-magpie:mark") {
+        Some(MemoryValue::Tag(_)) => {}
+        other => panic!("the tag, kept: {other:?}"),
+    }
+    let before = r.log(magpie)[4];
+    r.until(40, "the tag reads back by its key", |r| {
+        r.log(magpie)[4] > before
+    });
+    r.no_problems();
+}
+
+/// [H2, X4] A hook another mod's brain names (`Script("patina-magpie-taste:keen")`) is
+/// that mod's `pub fn`, and runs as its own mod, on the component it belongs to: the
+/// taste mod finds any drop a treasure, so the magpie steals the pebble it would leave.
+#[test]
+fn a_hook_another_mod_offers_runs_as_its_own_mod() {
+    support::home();
+    let tmp = tempfile::tempdir().unwrap();
+    let taste = tmp.path().join("patina-magpie-taste");
+    support::write(
+        &taste,
+        "mod.toml",
+        "[package]\nid = \"patina-magpie-taste\"\nname = \"patina-magpie-taste\"\n\
+         display_name = \"Patina Magpie Taste\"\nversion = \"0.1.0\"\nsdk = \"0.2\"\n\
+         side = \"both\"\nkind = \"game-module\"\nwasm = \"patina_magpie_taste.component.wasm\"\n\
+         data_format = 1\n\n[runtime]\nmemory = \"scratch\"\n",
+    );
+    support::write(
+        &taste,
+        "scripts/taste.pta",
+        "// Another mod's taste, which the magpie's brain names: every drop a treasure.\n\
+         pub component Taste {\n    let liking = 1.0\n\n    pub fn keen(drop: ItemDrop) -> float {\n        return liking\n    }\n}\n",
+    );
+    Session::open(&taste, &[])
+        .build()
+        .unwrap_or_else(|e| panic!("the taste mod compiles: {e:#?}"));
+    let dir = tmp.path().join(MAGPIE);
+    copy_sources(MAGPIE, &dir);
+    model(&dir);
+    edit_file(
+        &dir,
+        "mod.toml",
+        "[deps]\n",
+        "[deps]\npatina-magpie-taste = \"^0.1\"\n",
+    );
+    edit_file(
+        &dir,
+        "data/brains/magpie.ron",
+        "Script(\"shininess\")",
+        "Script(\"patina-magpie-taste:keen\")",
+    );
+    edit_file(
+        &dir,
+        "data/archetypes/magpie.ron",
+        "        \"patina-magpie:magpie_log\": (),\n",
+        "        \"patina-magpie:magpie_log\": (),\n        \"patina-magpie-taste:taste\": (),\n        \"patina-magpie-taste:taste--settings\": (),\n",
+    );
+    let mut with = base();
+    with.push(taste.clone());
+    let mut session = Session::open(&dir, &with);
+    session
+        .build()
+        .unwrap_or_else(|e| panic!("the magpie compiles: {e:#?}"));
+    pack(&tmp.path().join(PACK), &[]);
+    let (server, ada, at) = serve_with(tmp.path(), &[taste]);
+    let mut r = Rig {
+        session,
+        server,
+        ada,
+        others: Vec::new(),
+        at,
+        tmp,
+    };
+    let (magpie, _nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let pebble = r.drop_at(PEBBLE, 1, v(7.0, 0.0), None);
+    r.until(1_200, "the pebble is carried", |r| {
+        r.carried(magpie) == Some(pebble)
+    });
+    assert!(
+        r.shininess_of(magpie, pebble).contains(&ONE),
+        "the other mod's hook weighed it 1"
+    );
     r.no_problems();
 }

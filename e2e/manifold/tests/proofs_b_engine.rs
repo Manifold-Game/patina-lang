@@ -364,3 +364,153 @@ fn a_world_restored_from_a_save_is_never_held() {
     r.no_problems();
     r.server.shutdown().unwrap();
 }
+
+/// The console lines the player was sent, each as its debug text.
+fn said(player: &Client) -> Vec<String> {
+    player.console().iter().map(|c| format!("{c:?}")).collect()
+}
+
+/// The world ticker's timer runs (its `every 0.25s`).
+fn runs(r: &mut Rig) -> i64 {
+    let w = world_carrier(&mut r.server);
+    r.ints(w, "ticker")[1]
+}
+
+/// `/scripts step [n]` runs n ticks of a held world (one by default) and holds again
+/// (decision-proofs r6/proofs-2, Debugging).
+#[test]
+fn a_held_world_steps_n_ticks_and_holds_again() {
+    let mut r = rig();
+    r.play(2.0);
+    r.player.send_console("/scripts hold");
+    r.play(1.0);
+    let held = runs(&mut r);
+    r.play(3.0);
+    assert_eq!(runs(&mut r), held, "held, the timer doesn't run");
+    // A quarter second's timer: n ticks of a rate R run it about n / (R / 4) times.
+    let quarter = (r.rate() / 4).max(1) as i64;
+    let n = 10 * quarter;
+    r.player.send_console(&format!("/scripts step {n}"));
+    r.play(3.0);
+    let stepped = runs(&mut r);
+    assert!(
+        (9..=11).contains(&(stepped - held)),
+        "{n} ticks stepped run the timer about ten times: {held} to {stepped}"
+    );
+    r.play(3.0);
+    assert_eq!(runs(&mut r), stepped, "and the world holds again");
+    r.player.send_console("/scripts step");
+    r.play(2.0);
+    let one = runs(&mut r);
+    assert!(
+        (0..=1).contains(&(one - stepped)),
+        "one tick by default: {stepped} to {one}"
+    );
+    r.play(2.0);
+    assert_eq!(runs(&mut r), one, "held again");
+    let lines = said(&r.player);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains(&format!("Stepping {n} ticks")))
+            && lines.iter().any(|l| l.contains("Stepped 1 tick")),
+        "{lines:#?}"
+    );
+    r.player.send_console("/scripts resume");
+    r.play(2.0);
+    assert!(runs(&mut r) > one + 4, "resumed, it runs");
+    r.server.shutdown().unwrap();
+}
+
+/// `/scripts break on` holds the world after a tick in which a run failed
+/// (decision-proofs r6/proofs-2, Debugging).
+#[test]
+fn break_on_holds_after_a_tick_in_which_a_run_failed() {
+    let mut r = rig();
+    r.play(2.0);
+    r.player.send_console("/scripts watch on");
+    r.player.send_console("/scripts break on");
+    r.play(1.0);
+    let before = runs(&mut r);
+    r.play(1.0);
+    assert!(runs(&mut r) > before, "nothing failed, so it runs");
+    // Its start fails while no Mark is in the world.
+    r.spawn("fussy", 2.0);
+    r.play(2.0);
+    let held = runs(&mut r);
+    r.play(3.0);
+    assert_eq!(runs(&mut r), held, "a run failed, so the world holds");
+    let lines = said(&r.player);
+    assert!(
+        lines.iter().any(|l| l.contains("Break on failure on")),
+        "{lines:#?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.contains("a run failed")),
+        "the watcher is told why it holds: {lines:#?}"
+    );
+    r.player.send_console("/scripts break off");
+    r.player.send_console("/scripts resume");
+    r.play(3.0);
+    assert!(runs(&mut r) > held, "resumed, with break off, it runs");
+    r.server.shutdown().unwrap();
+}
+
+/// Outside a development session the hold commands are refused, so players in a
+/// normal game are never held (decision-proofs r6/proofs-2, Debugging).
+#[test]
+fn outside_a_development_session_the_hold_commands_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(MOD);
+    copy_sources(MOD, &dir);
+    let mut session = Session::open(&dir, &[]);
+    session
+        .build()
+        .unwrap_or_else(|e| panic!("the mod compiles: {e:#?}"));
+    player_pack(&tmp.path().join(PACK), PACK, &[], true);
+    let booted = ModTest::at(tmp.path().join(MOD))
+        .with_dev_mod(tmp.path().join(PACK))
+        .boot()
+        .expect("the mods boot");
+    let mut server = booted
+        .serve_with(
+            ServeOptions::default()
+                .saves_in(tmp.path().join("saves"))
+                .fill_block(format!("{PACK}:floor")),
+        )
+        .expect("a session");
+    let mut player = server.join("ada").expect("ada joins");
+    server.step_with(&mut [&mut player], 200).unwrap();
+    let rate = support::tick_rate(&mut server);
+    let w = world_carrier(&mut server);
+    let ticker = |server: &mut Server| {
+        let b =
+            support::part_or_none(server, w, &format!("{MOD}:ticker--public")).expect("the ticker");
+        let mut at = 0;
+        let _starts = support::int_at(&b, &mut at);
+        support::int_at(&b, &mut at)
+    };
+    for line in ["/scripts hold", "/scripts step", "/scripts break on"] {
+        player.send_console(line);
+    }
+    server.step_with(&mut [&mut player], rate).unwrap();
+    let before = ticker(&mut server);
+    server.step_with(&mut [&mut player], 2 * rate).unwrap();
+    let after = ticker(&mut server);
+    assert!(after >= before + 6, "never held: {before} to {after}");
+    let lines = said(&player);
+    let refused = lines
+        .iter()
+        .filter(|l| {
+            l.contains("is not a development session")
+                || l.contains("needs the `dev.scripts` permission")
+        })
+        .count();
+    assert_eq!(refused, 3, "each is refused in words: {lines:#?}");
+    assert!(
+        !lines.iter().any(|l| l.contains("Held at tick")),
+        "{lines:#?}"
+    );
+    drop(player);
+    server.shutdown().unwrap();
+}

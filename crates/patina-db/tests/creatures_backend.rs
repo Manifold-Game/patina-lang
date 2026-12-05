@@ -289,6 +289,50 @@ fn hooks_are_declared_with_their_functions() {
     assert!(linked.pir.function("patina.sys.tasks").is_none());
 }
 
+/// H3: a score, a condition and a target compute only, so each runs with its mod's
+/// platform domains to read only (it may look at the world, never change it), as a
+/// data entry's `Script` does; a task acts, with a system's domains, written too.
+#[test]
+fn a_score_and_a_target_run_with_their_domains_to_read_only() {
+    let Some(backend) = backend() else { return };
+    let linked = bird(&backend);
+    let decls = declared(&backend, &linked);
+    let id = |f: &str| type_id(&format!("{MOD}::Bird.{f}"));
+    let domains = items(at(&decls, "script.function_domains"));
+    let of = |f: &str| -> Vec<(String, bool, bool)> {
+        let row = domains
+            .iter()
+            .find(|d| uint(at(d, "function")) == id(f))
+            .unwrap_or_else(|| panic!("{f} declares its domains: {domains:?}"));
+        items(at(row, "domains"))
+            .iter()
+            .map(|d| {
+                let name = match at(d, "domain") {
+                    Value::Variant(n, None) => n.clone(),
+                    other => format!("{other:?}"),
+                };
+                let flag = |k: &str| matches!(at(d, k), Value::Bool(true));
+                (name, flag("read"), flag("write"))
+            })
+            .collect()
+    };
+    for f in ["weigh#hook", "tired#hook", "perch#hook"] {
+        let ds = of(f);
+        assert!(!ds.is_empty(), "{f}");
+        assert!(
+            ds.iter().all(|(_, read, write)| *read && !*write),
+            "{f} reads only: {ds:?}"
+        );
+    }
+    for f in ["fetch#start", "fetch#resume", "fetch#stop", "nap#start"] {
+        let ds = of(f);
+        assert!(
+            ds.iter().all(|(_, read, write)| *read && *write),
+            "{f} acts: {ds:?}"
+        );
+    }
+}
+
 /// Engine final list D13, D15: each hook names the component it belongs to (its
 /// base part, which the engine checks an archetype has before it links the hook),
 /// and a task hook every wait its frames may be at (the ones `fit` accepts, which
@@ -1112,4 +1156,44 @@ fn a_drop_read_before_a_wait_is_the_one_read_after_it() {
         1,
         "`hid` raised"
     );
+}
+
+/// [H2, X4] A `pub` component's `pub` function another mod's brain may name is
+/// declared as a hook by its own name: one taking the drop a brain noticed (an
+/// `ItemDrop`, as the brain check takes it) is offered as a score, so the engine
+/// links `Script("taste:keen")` to it; one taking any other value is no hook.
+#[test]
+fn a_pub_score_taking_a_drop_is_offered_to_other_mods() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "taste.pta",
+            "pub component Taste {
+    let liking = 1.0
+
+    pub fn keen(drop: ItemDrop) -> float {
+        return liking
+    }
+
+    pub fn near(thing: Entity) -> float {
+        return liking
+    }
+
+    pub fn of(team: Team) -> float {
+        return liking
+    }
+}
+",
+        )],
+    ));
+    let decls = declared(&backend, &linked);
+    let names: Vec<String> = items(at(&decls, "script.brain_hooks"))
+        .iter()
+        .map(|r| text(at(r, "name")).to_string())
+        .collect();
+    for offered in ["keen", "Taste.keen", "near", "Taste.near"] {
+        assert!(names.iter().any(|n| n == offered), "{offered}: {names:?}");
+    }
+    assert!(!names.iter().any(|n| n == "of"), "{names:?}");
 }

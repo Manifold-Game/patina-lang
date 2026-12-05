@@ -281,3 +281,66 @@ fn p_a_contract_given_as_its_published_package_is_built_against() {
         out.diagnostics
     );
 }
+
+/// A published package is read as the folder it was packed from (2026-11-22): its
+/// `data/` is the dependency's data, so an action it declares is a name the dependent
+/// may use, and the same package without that file leaves the name unknown.
+#[test]
+fn p_a_packages_data_is_read_as_the_dependencys_data() {
+    let Some(backend) = backend() else { return };
+    let disk = Rc::new(MemDisk::new());
+    let host = Rc::new(FixedHost::new(std::sync::Arc::clone(&backend)));
+    let component = shipped(&disk, &host, TALLY);
+    let actions = "[
+    (
+        key: \"prov:go\",
+        kind: Button,
+        scope: Simulation,
+        contexts: [],
+        defaults: [],
+        category: Some(\"interaction\"),
+        order: 10,
+        sampling: State,
+        accumulation: None,
+        consume: true,
+        a11y: (toggle: false, repeat_to_hold: None),
+        remappable: true,
+        shares_with: [],
+        command: None,
+        processors_ron: [],
+    ),
+]
+";
+    disk.put("game/mod.toml", manifest("game", "prov = \"^0.1\"\n"));
+    disk.put(
+        "game/scripts/clerk.pta",
+        "component Clerk {\n    var goes = 0\n\n    on press(@prov:go) {\n        goes += 1\n    }\n}\n",
+    );
+    let build = |data: bool| {
+        let mut files: Vec<(&str, &[u8])> = vec![
+            ("mod.toml", manifest("prov", "").leak().as_bytes()),
+            ("mod.wasm", &component),
+        ];
+        if data {
+            files.push(("data/declarations/actions.ron", actions.as_bytes()));
+        }
+        disk.put("deps/prov.mod", zip_of(&files));
+        let mut game = Session::open(
+            Rc::clone(&disk) as Rc<dyn Disk>,
+            Rc::clone(&host) as _,
+            Path::new("game"),
+            &[PathBuf::from("deps/prov.mod")],
+        )
+        .expect("the dependent opens");
+        game.build(false, false).expect("it builds")
+    };
+    let out = build(true);
+    assert!(out.built, "{:#?}", out.diagnostics);
+    let out = build(false);
+    assert!(!out.built, "no data, no action");
+    assert!(
+        out.diagnostics.iter().any(|d| d.contains("prov:go")),
+        "{:#?}",
+        out.diagnostics
+    );
+}
