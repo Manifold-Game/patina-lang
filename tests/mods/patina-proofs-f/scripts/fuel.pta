@@ -1,0 +1,33 @@
+// A predicted handler has its own fuel, and its `server { }` block an allowance of its
+// own on top [P2]: a block may count far past what the predicted part may, and the same
+// count in the predicted part runs out on both machines.
+
+component Burner {
+    var work = 0                  // the server's alone
+    sync var casts = 0
+
+    predicted on press(@patina-proofs-f:burn) {
+        casts += 1
+        server {
+            var k = 0
+            for _ in 1..1000000 {
+                k += 1
+            }
+            work = k
+        }
+    }
+}
+
+component Spinner {
+    sync var casts = 0
+    sync var spun = 0
+
+    predicted on press(@patina-proofs-f:spin) {
+        var k = 0
+        for _ in 1..1000000 {
+            k += 1
+        }
+        spun = k
+        casts += 1
+    }
+}
