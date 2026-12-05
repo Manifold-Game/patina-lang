@@ -1889,6 +1889,8 @@ impl Cx<'_> {
                 }
                 d
             }));
+        } else if !cond.ty.is_error() && self.could_wait() && !waits_in(&body) {
+            self.never_waits(range);
         }
         Some(Stmt::While {
             cond,
@@ -1896,6 +1898,80 @@ impl Cx<'_> {
             step: Vec::new(),
             range,
         })
+    }
+
+    /// P0922: `0..xs.count`, a list's places counted with its count in, one past
+    /// its last item. Patina's `..` keeps its end in, where Rust's `0..n` leaves it
+    /// out; the fix writes `until`, which leaves it out [T4]. Out of line, as the
+    /// diagnostics are.
+    #[inline(never)]
+    fn count_past_end(
+        &mut self,
+        from: &Expr,
+        to: &Expr,
+        from_written: ast::Expr<'_>,
+        to_written: ast::Expr<'_>,
+    ) {
+        if !matches!(from.kind, ExprKind::Int(0)) {
+            return;
+        }
+        let ExprKind::Count(list) = &to.kind else {
+            return;
+        };
+        // A list's count, not a count of things in the world.
+        if matches!(list.kind, ExprKind::Query { .. }) || list.ty.item().is_none() {
+            return;
+        }
+        let start = from_written.0.text().trim().to_string();
+        let end = to_written.0.text().trim().to_string();
+        let at = TextRange::new(from_written.range().start, to_written.range().end);
+        self.report(diag(|| {
+            Diagnostic::warning(
+                "P0922",
+                at,
+                format!("`{start}..{end}` counts `{end}` too, one past the last item"),
+            )
+            .help(format!(
+                "`..` keeps its end in. A list's places go from 0 up to one less than its count: `{start} until {end}`"
+            ))
+            .fix(
+                format!("Write {start} until {end}"),
+                at,
+                format!("{start} until {end}"),
+            )
+        }));
+    }
+
+    /// Whether a `wait` could stand in the code being checked: a component's own
+    /// code on the server, outside a closure, a `defer`, predicted code, `on
+    /// catch_up`, a started call's arguments and a function that can fail. Where none
+    /// can, a loop that never waits is no mistake to warn about [M8].
+    fn could_wait(&self) -> bool {
+        self.component.is_component()
+            && self.component.client.is_none()
+            && !self.predicted
+            && self.closure.is_none()
+            && !self.in_defer
+            && !self.catch_up
+            && !self.start_args
+            && self.fails.is_none()
+    }
+
+    /// P0890: a `while` none of whose turns waits, beside P0821 (one that can't
+    /// end). Its turns all run in the one tick, so one that waits for something to
+    /// happen, or runs long, stops at the run's fuel [M8]. Out of line, as the
+    /// diagnostics are.
+    #[inline(never)]
+    fn never_waits(&mut self, range: TextRange) {
+        let at = TextRange::new(range.start, range.start + "while".len() as u32);
+        self.report(diag(|| {
+            Diagnostic::warning(
+                "P0890",
+                at,
+                "this loop never waits, so all its turns run in one tick",
+            )
+            .help("to wait for something to happen, use `wait until`, or `wait` inside the loop; to count, use `for i in a..b`")
+        }));
     }
 
     /// Whether a `while` can never end inside the run that reaches it: nothing in
@@ -2401,8 +2477,12 @@ impl Cx<'_> {
             me.expect(&x, Ty::Int, what);
             x
         };
+        let written = from.zip(to);
         let from = end_of(self, from, "a range's start");
         let to = end_of(self, to, "a range's end");
+        if let Some((a, b)) = written {
+            self.count_past_end(&from, &to, a, b);
+        }
         let at = name.range;
         let int = |kind: ExprKind| Expr {
             kind,
@@ -14445,6 +14525,7 @@ impl Cx<'_> {
         }
         // Two ints written in the call: as before lang-core-1.
         if low.ty == Ty::Int && high.ty == Ty::Int {
+            self.count_past_end(&low, &high, l, r);
             return Expr {
                 kind: ExprKind::Random {
                     low: Box::new(low),
@@ -15392,6 +15473,9 @@ impl Cx<'_> {
             "until" => RangeKind::Until,
             _ => RangeKind::DownTo,
         };
+        if kind == RangeKind::To {
+            self.count_past_end(&a, &b, from, to);
+        }
         if of != Ty::Int && (kind == RangeKind::DownTo || step.is_some()) {
             let what = if step.is_some() {
                 "`step`"
@@ -17315,6 +17399,26 @@ fn is_count(e: ast::Expr<'_>) -> bool {
         } => matches!(c.kind(), AK::Field { name: Some(n), .. } if n.text == "count"),
         _ => false,
     }
+}
+
+/// Whether a turn of a loop with code `body` may pause: a `wait` in it, or a call
+/// of a function that waits (the mod's, or a dependency's) [M8].
+fn waits_in(body: &[Stmt]) -> bool {
+    let mut waits = false;
+    crate::thir::walk(body, &mut |n| {
+        if let Node::Expr(e) = n
+            && matches!(
+                &e.kind,
+                ExprKind::Wait(_)
+                    | ExprKind::Call { waits: Some(_), .. }
+                    | ExprKind::RemoteCall { waits: Some(_), .. }
+            )
+        {
+            waits = true;
+        }
+        !waits
+    });
+    waits
 }
 
 /// A number of seconds as a message writes it: `0.5`, `2`, `0.333`.

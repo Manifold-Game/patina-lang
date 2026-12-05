@@ -220,7 +220,7 @@ it comes in the next. If the last run fails too, the call is dropped without the
 its `defer`s, and the problem says the call is gone. Other paused calls of the same
 function go on.
 
-```patina
+```patina warns=P0890
 component Kiln {
     let turns = 1000
     sync var firing = false
@@ -240,7 +240,8 @@ component Kiln {
 ```
 
 If `turns` is set so high that the loop runs out of fuel, `fired` stays as it was, and
-the cancelled call's `defer` puts `firing` back to `false`.
+the cancelled call's `defer` puts `firing` back to `false`. The loop never waits, so the
+build warns about it (P0890).
 
 ## Paused calls through saves and edits
 

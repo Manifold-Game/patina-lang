@@ -16,6 +16,7 @@
 //! - [`data`]: the same in data and screen files.
 //! - [`complete`]: completion and signature help.
 //! - [`rename`]: a component, or a component's var, renamed in scripts and screens.
+//! - [`tokens`]: semantic tokens: labels dimmed, enum values coloured.
 //! - [`convert`]: diagnostics and their fixes as the protocol says them.
 //! - [`serve`]: the two threads around a [`server::Server`].
 
@@ -37,6 +38,7 @@ pub mod rename;
 pub mod rpc;
 pub mod server;
 pub mod text;
+pub mod tokens;
 
 pub use server::Server;
 

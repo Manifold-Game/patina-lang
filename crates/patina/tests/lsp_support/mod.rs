@@ -236,6 +236,8 @@ pub struct Client {
     pending: Vec<Value>,
     /// The text of each document the client has open.
     pub texts: std::collections::BTreeMap<String, (i64, String)>,
+    /// What the server said it can do, answering `initialize`.
+    pub capabilities: Value,
 }
 
 pub const WAIT: Duration = Duration::from_secs(60);
@@ -272,6 +274,7 @@ impl Client {
             next_id: 0,
             pending: Vec::new(),
             texts: Default::default(),
+            capabilities: Value::Null,
         };
         let init = c.request(
             "initialize",
@@ -286,6 +289,7 @@ impl Client {
             init["result"]["capabilities"]["hoverProvider"], true,
             "{init}"
         );
+        c.capabilities = init["result"]["capabilities"].clone();
         c.notify("initialized", json!({}));
         c
     }

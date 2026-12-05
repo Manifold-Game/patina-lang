@@ -546,10 +546,26 @@ impl ShapeLedger {
     ///
     /// An error when the part has had every version there is.
     pub fn version(&self, part: &str, shape: &str, kinds: &str) -> Result<Persist, String> {
+        self.version_as(part, shape, kinds, &[])
+    }
+
+    /// [`ShapeLedger::version`], with the mod's renamed structs: each struct's name
+    /// now and the names it had (`struct Gather: QuestTask was Collect`). A row's
+    /// shape spells a struct-typed var's struct by the name it had when the row was
+    /// written, so the two shapes are compared with every old name read as the
+    /// struct's name now ([`shape_renamed`]): a rename changes no persist version
+    /// [Q7]. The kinds column still tells the struct's fields apart.
+    pub fn version_as(
+        &self,
+        part: &str,
+        shape: &str,
+        kinds: &str,
+        renamed: &[(String, Vec<String>)],
+    ) -> Result<Persist, String> {
         // Rows are kept in rising order ([`ShapeLedger::parse`] refuses any other).
         let newest = self.newest(part);
         if let Some(row) = newest
-            && released_as(row, shape, kinds)
+            && released_as(row, shape, kinds, renamed)
         {
             return Ok(Persist {
                 version: row.version,
@@ -582,7 +598,20 @@ impl ShapeLedger {
     /// a draft becomes the part's next row, and a row from before kinds were
     /// recorded takes these kinds. The version [`ShapeLedger::version`] gives.
     pub fn record(&mut self, part: &str, shape: &str, kinds: &str) -> Result<u16, String> {
-        let persist = self.version(part, shape, kinds)?;
+        self.record_as(part, shape, kinds, &[])
+    }
+
+    /// [`ShapeLedger::record`], with the mod's renamed structs as
+    /// [`ShapeLedger::version_as`] takes them: a part whose shape changed only by a
+    /// rename keeps its row, which still spells the struct's old name.
+    pub fn record_as(
+        &mut self,
+        part: &str,
+        shape: &str,
+        kinds: &str,
+        renamed: &[(String, Vec<String>)],
+    ) -> Result<u16, String> {
+        let persist = self.version_as(part, shape, kinds, renamed)?;
         let versions = self.rows.entry(part.to_string()).or_default();
         if persist.draft {
             versions.push(Row {
@@ -599,13 +628,46 @@ impl ShapeLedger {
     }
 }
 
-/// Whether `row` is the release of a part with `shape` and `kinds`.
-fn released_as(row: &Row, shape: &str, kinds: &str) -> bool {
-    row.shape == shape
+/// Whether `row` is the release of a part with `shape` and `kinds`, a struct a
+/// row names by an old name being the struct `renamed` names it now.
+fn released_as(row: &Row, shape: &str, kinds: &str, renamed: &[(String, Vec<String>)]) -> bool {
+    (row.shape == shape || shape_renamed(&row.shape, renamed) == shape_renamed(shape, renamed))
         && match &row.kinds {
             Some(k) => k == kinds,
             None => !declared_otherwise_before(kinds),
         }
+}
+
+/// A ledger's shape (`last:Collect?,done:[int:Collect]`) with every struct an old name
+/// names (`renamed`: each struct's name now and the names it had, `was`) named as it
+/// is now. A type's name is capitalized and a var's is not, so a word of the shape
+/// that is an old name is a struct's [Q7].
+pub fn shape_renamed(shape: &str, renamed: &[(String, Vec<String>)]) -> String {
+    if renamed.is_empty() {
+        return shape.to_string();
+    }
+    let now = |word: &str| {
+        renamed
+            .iter()
+            .find(|(_, olds)| olds.iter().any(|o| o == word))
+            .map(|(name, _)| name.as_str())
+    };
+    let mut out = String::with_capacity(shape.len());
+    let mut word = String::new();
+    for c in shape.chars().chain(std::iter::once(' ')) {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            word.push(c);
+            continue;
+        }
+        if !word.is_empty() {
+            out.push_str(now(&word).unwrap_or(&word));
+            word.clear();
+        }
+        out.push(c);
+    }
+    // The space that ended the last word.
+    out.pop();
+    out
 }
 
 /// The shape two rows of one version share, if they do (for a message that shows

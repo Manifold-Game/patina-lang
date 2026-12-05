@@ -342,6 +342,7 @@ under.
 | [P0887](p08.md#p0887-an-events-field-has-no-key-or-has-it-twice) | error | an event's field has no key, or has it twice | `patina-sema/check.rs` |
 | [P0888](p08.md#p0888-an-events-field-isnt-a-scalar) | error | an event's field isn't a scalar | `patina-sema/check.rs` |
 | [P0889](p08.md#p0889-undo-isnt-written-at-the-call) | error | `undo:` isn't written at the call | `patina-sema/check.rs` |
+| [P0890](p08.md#p0890-a-loop-never-waits) | warning | A loop never waits | `patina-sema/check.rs` |
 | [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs`, `patina-syntax/grammar.rs` |
 | [P0903](p09.md#p0903-values-of-this-kind-cant-be-compared-or-matched) | error | Values of this kind can't be compared or matched | `patina-sema/check.rs` |
 | [P0904](p09.md#p0904-only-a-function-named-by-its-name-can-be-called) | error | Only a function named by its name can be called | `patina-sema/check.rs` |
@@ -360,6 +361,7 @@ under.
 | [P0919](p09.md#p0919-break-or-continue-isnt-inside-a-loop-it-can-leave) | error | `break` or `continue` isn't inside a loop it can leave | `patina-sema/check.rs` |
 | [P0920](p09.md#p0920-a-map-is-written-or-used-in-a-way-that-isnt-built) | error | A map is written or used in a way that isn't built | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0921](p09.md#p0921-a-range-is-written-or-used-in-a-way-it-cant-be) | error | A range is written or used in a way it can't be | `patina-sema/check.rs` |
+| [P0922](p09.md#p0922-a-range-to-a-lists-count-counts-one-past-its-end) | warning | A range to a list's count counts one past its end | `patina-sema/check.rs` |
 | [P0930](p09.md#p0930-editor-code-is-written-with-pub-or-another-modifier) | error | Editor code is written with `pub` or another modifier | `patina-sema/items.rs` |
 | [P0931](p09.md#p0931-a-brush-offers-a-trait) | error | A brush offers a trait | `patina-sema/items.rs` |
 | [P0933](p09.md#p0933-a-range-is-the-type-of-something-other-than-a-setting) | error | A range is the type of something other than a setting | `patina-sema/items.rs` |

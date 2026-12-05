@@ -32,7 +32,7 @@ use crate::complete::{self, Context};
 use crate::nav::Place;
 use crate::rpc::{self, Message, code};
 use crate::text::{Encoding, Lines, apply_change};
-use crate::{Checked, Mods, convert, data, nav, rename};
+use crate::{Checked, Mods, convert, data, nav, rename, tokens};
 
 /// Interned types the server lets pile up before it asks for a collection, at the
 /// least (`initializationOptions.collectTypesAt` sets it).
@@ -383,6 +383,37 @@ impl Server {
                 self.pay(&root, out);
                 Ok(Value::Array(self.code_actions(&root, &uri, want)))
             }
+            "textDocument/semanticTokens/full" | "textDocument/semanticTokens/range" => {
+                let uri = doc_uri(params)?;
+                let Some(doc) = self.docs.get(&uri) else {
+                    return Ok(Value::Null);
+                };
+                // A script's words; a data or screen file has none.
+                if doc
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| p.extension().is_some_and(|e| e != "pta"))
+                {
+                    return Ok(json!({ "data": [] }));
+                }
+                let text = doc.text.clone();
+                let within = if method.ends_with("/range") {
+                    Some(
+                        params
+                            .get("range")
+                            .and_then(|r| Lines::new(&text).range_of(r, self.enc))
+                            .ok_or((code::INVALID_PARAMS, "no range".to_string()))?,
+                    )
+                } else {
+                    None
+                };
+                // With the mod's check, when there is one.
+                let found = self.with_analysis(&uri, out, |_, a, _, rel| {
+                    Some(tokens::tokens(&text, Some((a, rel))))
+                });
+                let found = found.unwrap_or_else(|| tokens::tokens(&text, None));
+                Ok(tokens::encode(&text, &found, within, self.enc))
+            }
             "textDocument/formatting" => {
                 let uri = doc_uri(params)?;
                 let Some(doc) = self.docs.get(&uri) else {
@@ -434,6 +465,11 @@ impl Server {
                 "codeActionProvider": { "codeActionKinds": ["quickfix"] },
                 "documentFormattingProvider": true,
                 "renameProvider": { "prepareProvider": true },
+                "semanticTokensProvider": {
+                    "legend": tokens::legend(),
+                    "full": true,
+                    "range": true,
+                },
             },
             "serverInfo": { "name": "patina", "version": env!("CARGO_PKG_VERSION") },
         })

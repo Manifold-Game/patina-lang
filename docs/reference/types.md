@@ -364,7 +364,9 @@ component Tally {
 ## Ranges
 
 `a..b` counts from `a` to `b` with both ends in; `a until b` leaves `b` out;
-`a down_to b` counts down; `step` skips. A range is used by `for`, by `in`
+`a down_to b` counts down; `step` skips. The editor's hover on a range says whether its
+end is included, and `0..xs.count`, which counts one past a list's last place, is a
+warning whose fix writes `0 until xs.count` (P0922). A range is used by `for`, by `in`
 (`if wave in 15..20`) and by `random(in:)`, and over a quantity (`random(in: 1s..3s)`).
 A setting's range type (`let density: 0.0..0.2 = 0.02`) gives the inspector a slider
 ([Components and data](components-and-data.md#settings)).
