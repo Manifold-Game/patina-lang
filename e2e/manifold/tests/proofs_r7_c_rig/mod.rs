@@ -41,7 +41,11 @@ side = \"both\"
 [deps]
 {deps}
 {}",
-            if assets { "\n[assets]\ndir = \"assets\"\n" } else { "" },
+            if assets {
+                "\n[assets]\ndir = \"assets\"\n"
+            } else {
+                ""
+            },
             if script.is_empty() {
                 ""
             } else {

@@ -199,7 +199,14 @@ fn pair(add: &str, take_fails: bool, spare: &str) -> Pair {
     support::home();
     let tmp = tempfile::tempdir().unwrap();
     let ledger = tmp.path().join(LEDGER);
-    a_mod(&ledger, LEDGER, "0.1.0", "", &ledger_src(add, take_fails, spare), false);
+    a_mod(
+        &ledger,
+        LEDGER,
+        "0.1.0",
+        "",
+        &ledger_src(add, take_fails, spare),
+        false,
+    );
     let clerk = tmp.path().join(CLERK);
     a_mod(
         &clerk,
@@ -291,8 +298,10 @@ fn a_dependent_is_checked_at_load_by_exactly_what_it_uses() {
     p.rebuild_ledger("n: int, m: int = 0", true, "x: int");
     let (got, problems) = p.used_once();
     assert!(
-        problems.iter().any(|p| p.contains("Ledger.add` changed its signature")
-            && p.contains(&format!("needs a rebuild against `{LEDGER}`"))),
+        problems
+            .iter()
+            .any(|p| p.contains("Ledger.add` changed its signature")
+                && p.contains(&format!("needs a rebuild against `{LEDGER}`"))),
         "the refusal names the function and the rebuild: {problems:#?}"
     );
     assert_ne!(
@@ -370,8 +379,10 @@ fn a_provider_built_before_f_is_refused_until_rebuilt() {
     p.rebuild_ledger("n: int", false, "");
     let (got, problems) = p.used_once();
     assert!(
-        problems.iter().any(|p| p.contains("Ledger.take` changed its signature")
-            && p.contains(&format!("needs a rebuild against `{LEDGER}`"))),
+        problems
+            .iter()
+            .any(|p| p.contains("Ledger.take` changed its signature")
+                && p.contains(&format!("needs a rebuild against `{LEDGER}`"))),
         "refused at load, in words: {problems:#?}"
     );
     assert_ne!(got, Some(USED.to_vec()), "{problems:#?}");
@@ -421,7 +432,10 @@ fn a_provider_edit_swaps_alone_or_with_its_dependents_or_is_refused() {
     // An edit that changes nothing the clerk uses swaps in alone.
     let clerk_code = reload::code_of(&mut w.server, CLERK);
     ledger
-        .save("main.pta", &ledger_src("n: int", true, "").replace("return 1", "return 2"))
+        .save(
+            "main.pta",
+            &ledger_src("n: int", true, "").replace("return 1", "return 2"),
+        )
         .unwrap_or_else(|e| panic!("{e:#?}"));
     reload::reloaded_with(&mut w.server, &mut [&mut w.ada], LEDGER);
     assert_eq!(reload::code_of(&mut w.server, CLERK), clerk_code, "alone");
@@ -448,7 +462,11 @@ fn a_provider_edit_swaps_alone_or_with_its_dependents_or_is_refused() {
             &ledger_src("n: int, m: int = 0", true, "").replace("stock += n\n", "stock += n + m\n"),
         )
         .unwrap_or_else(|e| panic!("{e:#?}"));
-    write(&p.clerk, "scripts/main.pta", &CLERK_SRC.replace("ledger.add(2)", "ledger.add(2, m: 1)"));
+    write(
+        &p.clerk,
+        "scripts/main.pta",
+        &CLERK_SRC.replace("ledger.add(2)", "ledger.add(2, m: 1)"),
+    );
     clerk.build().unwrap_or_else(|e| panic!("{e:#?}"));
     staged(&mut w.server, 2);
     let (ledger_code, clerk_code) = (
@@ -456,8 +474,17 @@ fn a_provider_edit_swaps_alone_or_with_its_dependents_or_is_refused() {
         reload::code_of(&mut w.server, CLERK),
     );
     w.step(1);
-    assert_ne!(reload::code_of(&mut w.server, LEDGER), ledger_code, "{:#?}", w.warnings());
-    assert_ne!(reload::code_of(&mut w.server, CLERK), clerk_code, "at the same tick");
+    assert_ne!(
+        reload::code_of(&mut w.server, LEDGER),
+        ledger_code,
+        "{:#?}",
+        w.warnings()
+    );
+    assert_ne!(
+        reload::code_of(&mut w.server, CLERK),
+        clerk_code,
+        "at the same tick"
+    );
     // `add(2, m: 1)` gives 6; `take(9)` fails `.few(6)`.
     assert_eq!(use_rig(&mut w), Some(vec![6, 6]));
     w.no_problems();

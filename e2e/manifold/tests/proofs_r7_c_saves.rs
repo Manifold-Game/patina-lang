@@ -5,14 +5,16 @@
 //! - `a_removed_mods_things_stay_offline_and_come_back` [X7]: the keeper's mod adds
 //!   its component to the players' pack's saved holder and has a block in the world
 //!   and a paused call, and ada holds three of its pebbles. Removed, the world loads
-//!   without it: the block is the unknown placeholder keeping its name, the holder
-//!   carries none of its component, ada's pebbles are unusable placeholders, and its
-//!   paused call is kept, run by nothing. Put back, the block, the component's values,
-//!   the pebbles and the paused call are as they were, and the call carries on.
+//!   without it: the block is the unknown placeholder keeping its name; the holder,
+//!   which carries its component, is kept offline whole with the paused call (the
+//!   engine retains an entity's record offline while a component of it is missing);
+//!   ada's pebbles are placeholders, none of them a pebble. Put back, the block, the
+//!   holder with its component's values, the pebbles and the paused call are as they
+//!   were, and the call carries on.
 //! - `newer_saves_stay_offline_in_an_older_release` [O5]: a world saved by release
 //!   0.2.0, whose jar has a var more, opened by release 0.1.0: the jar's copy is
-//!   newer than that release, so it stays offline, unchanged, and 0.2.0 reads it
-//!   back as it was.
+//!   newer than that release, so the jar stays offline, unchanged, and the engine
+//!   says so; 0.2.0 reads it back as it was.
 //! - `a_block_property_whose_range_narrows_clamps` [O5]: a sprout saved at age 9 under
 //!   `0..15`, opened under `0..7`, is a sprout at age 7.
 //! - `the_engines_publish_refuses_a_draft_component` [D09, the engine's E1]: a
@@ -95,7 +97,11 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
 "
         ),
     );
-    write(&keeper, "data/declarations/blocks.ron", "[\"blocks/stone.ron\"]\n");
+    write(
+        &keeper,
+        "data/declarations/blocks.ron",
+        "[\"blocks/stone.ron\"]\n",
+    );
     write(
         &keeper,
         "data/items/pebble.ron",
@@ -141,8 +147,15 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
     ];
     w.server.set_block(pos, &stone).unwrap();
     w.step(2);
-    assert_eq!(w.server.block_at(pos).unwrap().as_deref(), Some(stone.as_str()));
-    assert_eq!(support::tasks(&mut w.server, KEEPER).len(), 1, "its call waits");
+    assert_eq!(
+        w.server.block_at(pos).unwrap().as_deref(),
+        Some(stone.as_str())
+    );
+    assert_eq!(
+        support::tasks(&mut w.server, KEEPER).len(),
+        1,
+        "its call waits"
+    );
     w.server
         .with_world(move |world| manifold_server_state::items::probe::give(world, "ada", PEBBLE, 3))
         .unwrap()
@@ -173,9 +186,9 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
         "the stone is the unknown placeholder, its name kept: {name:?} ({:?})",
         w.server.block_at(pos)
     );
-    let (pebbles, unknown) = (holds(&mut w, PEBBLE), holds(&mut w, "manifold:unknown"));
-    eprintln!("removed: {pebbles} pebbles, {unknown} unknown; {warnings:#?}");
-    assert_eq!(pebbles, 0, "no pebble kind is known");
+    // Ada's pebbles are of a kind no loaded mod declares: placeholders, none of
+    // them a pebble.
+    assert_eq!(holds(&mut w, PEBBLE), 0, "no pebble kind is known");
     // Its paused call is kept with the holder's record, and nothing runs it.
     w.play(8.0);
     assert!(support::tasks(&mut w.server, KEEPER).is_empty());
@@ -188,9 +201,15 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
         PLAYERS,
     );
     let holder = w.by_id(id).expect("the holder loads");
-    assert_eq!(w.server.block_at(pos).unwrap().as_deref(), Some(stone.as_str()));
-    let back = holds(&mut w, PEBBLE);
-    eprintln!("back: {back} pebbles, {:#?}", w.warnings());
+    assert_eq!(
+        w.server.block_at(pos).unwrap().as_deref(),
+        Some(stone.as_str())
+    );
+    assert_eq!(
+        holds(&mut w, PEBBLE),
+        3,
+        "ada's pebbles are back in her bag"
+    );
     let now = w.ints(holder, &public);
     assert!(
         now == Some(vec![1, 0]) || now == Some(vec![1, 1]),
@@ -255,7 +274,10 @@ fn newer_saves_stay_offline_in_an_older_release() {
     write(
         &newer,
         "scripts/main.pta",
-        &src.replace("    sync var n = 0\n", "    sync var n = 0\n    sync var m = 7\n"),
+        &src.replace(
+            "    sync var n = 0\n",
+            "    sync var n = 0\n    sync var m = 7\n",
+        ),
     );
     support::Session::open(&newer, &[])
         .release()
@@ -310,7 +332,11 @@ fn sprouts(dir: &std::path::Path, max: u32) {
 "
         ),
     );
-    write(dir, "data/declarations/blocks.ron", "[\"blocks/sprout.ron\"]\n");
+    write(
+        dir,
+        "data/declarations/blocks.ron",
+        "[\"blocks/sprout.ron\"]\n",
+    );
 }
 
 /// The cell at `pos`'s type and its `age`.
@@ -371,7 +397,10 @@ fn a_block_property_whose_range_narrows_clamps() {
         })
         .unwrap();
     w.step(2);
-    assert_eq!(sprout_at(&mut w, pos), (Some(sprout.clone()), Some("9".into())));
+    assert_eq!(
+        sprout_at(&mut w, pos),
+        (Some(sprout.clone()), Some("9".into()))
+    );
     w.stop();
 
     // Its range narrows to 0..7: the saved 9 clamps to 7.
