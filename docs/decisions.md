@@ -2180,6 +2180,32 @@ How broken-record reached a held map's entries in `on broken` [built 2026-12-04,
   nothing is written back. Only what it takes from the block's item cells moves
   [decided under the owner's delegation, 2026-12-04]. <!-- proof: untested that what on broken changes in the record is not written back -->
 
+How B3 built a block's container [built 2026-12-04, Patina `r3/b3` on the engine's
+`r3/engine`]:
+- **A block that needs an `Inventory` names the container its cell holds**
+  (`needs storage: Inventory`): its code's `has`, `count`, `has_room_for`, `take(slot)`
+  and `give` on it are the run's own cell's container, its layout the one the block's
+  definition names with `manifold:container_layout`. The checker requires one: a block
+  that needs an `Inventory` and whose definition names no layout is P0629, at the need,
+  naming the trait to add [the owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::a_blocks_inventory_is_the_container_its_cell_holds; test crates/patina-db/tests/blocks_backend.rs::a_blocks_inventory_needs_a_layout_in_its_definition; error P0629; ladder conformance/B3; test e2e/manifold/tests/crops.rs::a_broken_chest_gives_its_first_slot_and_spills_the_rest -->
+- **The engine holds the block's items until its `on broken` has run, then spills the
+  rest**: when a handler hears the block's `broken`, the container's stacks are held in
+  the item state's holding record (`manifold-item:cells`, by slot), which the run of its
+  `on broken` reads and takes from; nothing is given to it; what is left spills on the
+  ground at the block before the next apply slot, as a container's spill does. Bags,
+  balance amounts and a container no handler hears spill at the break, as before
+  [the owner's decision, 2026-12-04]. <!-- proof: test e2e/manifold/tests/crops.rs::a_broken_chest_gives_its_first_slot_and_spills_the_rest; test crates/patina-db/tests/blocks_backend.rs::a_blocks_inventory_is_the_container_its_cell_holds; untested a give into what a broken block held refused, and a bag spilled at the break -->
+- **`drop_all()` spills**: every stack of the block's container on the ground at the
+  block, through the container's spill, standing or in its `on broken`; an entity's
+  inventory isn't dropped, and the run fails in words [the owner's decision,
+  2026-12-04]. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::a_blocks_inventory_is_the_container_its_cell_holds; ladder conformance/B3; untested drop_all on an entity's inventory failing the run -->
+- **A slot is numbered across the layout's sections in order**, balance sections left
+  out, and `take(slot)` of an empty slot, or one past the last, is none (the engine's
+  `not-enough(0)`). A block's container is in the run's world space, as its cells are.
+  Additive contract, no protocol bump: `block-container-ref` and five `amounts`
+  functions (`block-count`, `block-room-for`, `lift-from-block`, `place-into-block`,
+  `drop-all-from-block`), the feature `block_containers`. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::a_blocks_inventory_is_the_container_its_cell_holds; untested a slot past the last read as none, and a build against an engine without block_containers -->
+
 How blocks-e6 built per-state looks, light and loot [built 2026-11-20 on the engine's E6,
 in bulk-12; each call below decided under the owner's delegation, with its alternative]:
 - **No syntax**: a block's looks, light and loot per state stay its definition's; a script

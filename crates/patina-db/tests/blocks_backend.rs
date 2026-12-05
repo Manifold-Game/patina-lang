@@ -997,20 +997,28 @@ fn bloom_handlers() -> patina_manifold::Linked {
 
 /// The mod `m` of the bloom script `src`, against the bloom's definition.
 fn bloom_mod(src: &str) -> patina_manifold::Linked {
-    let backend = engine::backend()
-        .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
-    let mut db = Db::new(Arc::clone(&backend));
-    let mut assets = Assets::parse("block m:water\nitem m:petal\n");
-    assets.add("loot_table", "m:bloom_pick");
-    assets.add_block(
-        patina_manifold::block_defs::read("bloom.ron", BLOOM_HANDLERS_DEF).expect("a definition"),
-    );
-    db.set_assets(assets);
-    db.set_file("scripts/bloom.pta", src.to_string());
-    let built = db.build("m", &Default::default());
+    let built = bloom_built(src, BLOOM_HANDLERS_DEF);
     let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(errors.is_empty(), "{errors:#?}");
     built.linked.expect("it links")
+}
+
+/// The build of the mod `m` of the bloom script `src`, against the definition
+/// `def`.
+fn bloom_built(src: &str, def: &str) -> patina_db::Build {
+    let backend = engine::backend()
+        .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut assets = Assets::parse(
+        "block m:water
+item m:petal
+",
+    );
+    assets.add("loot_table", "m:bloom_pick");
+    assets.add_block(patina_manifold::block_defs::read("bloom.ron", def).expect("a definition"));
+    db.set_assets(assets);
+    db.set_file("scripts/bloom.pta", src.to_string());
+    db.build("m", &Default::default())
 }
 
 /// A cell in a record: the world's 16 bytes, the place's three zigzag numbers.
@@ -2586,5 +2594,110 @@ block Bloom {
     assert!(
         asked(&run, "set-component").is_empty(),
         "nothing written back"
+    );
+}
+
+/// The bloom, as a chest: its definition names the layout of the container its
+/// cell holds.
+const BLOOM_CHEST_DEF: &str = r#"Block(
+    name: "m:bloom",
+    properties: [(name: "stage", kind: Int(min: 0, max: 4), default: 0)],
+    traits: { "manifold:usable": true, "manifold:container_layout": "base:chest" },
+)"#;
+
+const BLOOM_CHEST: &str = "block Bloom {
+    needs storage: Inventory
+
+    on use(player: Player) {
+        if storage.count(@m:petal) > 0 {
+            storage.drop_all()
+        }
+    }
+
+    on broken(by: Player?) {
+        storage.drop_all()
+    }
+}
+";
+
+/// A block that needs an `Inventory` names the container its cell holds [B3; the
+/// owner's decision, 2026-12-04]: its code reads and empties the block's
+/// container through the engine's block forms (`block-count`,
+/// `drop-all-from-block`), on the run's own cell; in its `on broken`, what the
+/// block held when it broke (`broken`).
+#[test]
+fn a_blocks_inventory_is_the_container_its_cell_holds() {
+    let built = bloom_built(BLOOM_CHEST, BLOOM_CHEST_DEF);
+    let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let linked = built.linked.expect("it links");
+    let host = || {
+        let mut h = bloom_host_with_player();
+        // `result<u64, amount-error>`: the count at 8.
+        h.on("manifold:item/amounts#block-count", |cx, args| {
+            let rp = args[8].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u64(rp + 8, 3);
+            Ok(vec![])
+        });
+        // `result<u32, amount-error>`: the stacks laid down at 8.
+        h.on("manifold:item/amounts#drop-all-from-block", |cx, args| {
+            let rp = args[6].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 8, 2);
+            Ok(vec![])
+        });
+        h
+    };
+    let cell = [
+        Val::I64(0x1111),
+        Val::I64(0x2222),
+        Val::I32(5),
+        Val::I32(64),
+        Val::I32(-3),
+    ];
+    // A use: the standing block's container, counted then emptied.
+    let run = heard_on(&linked, host(), bloom_used(2));
+    let count = asked(&run, "block-count");
+    assert_eq!(count.len(), 1, "{:?}", run.host.log);
+    assert_eq!(count[0][..5], cell, "the run's own cell");
+    assert_eq!(count[0][5], Val::I32(0), "a standing block's");
+    assert_eq!(
+        String::from_utf8(bytes(&run, count[0][6], count[0][7])).unwrap(),
+        "m:petal"
+    );
+    let dropped = asked(&run, "drop-all-from-block");
+    assert_eq!(dropped.len(), 1, "{:?}", run.host.log);
+    assert_eq!(dropped[0][..6], [&cell[..], &[Val::I32(0)]].concat()[..]);
+    // `Broken { new: 0, by: none }`: what the block held when it broke.
+    let broken = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1003),
+        varint(1),
+        varint(0),
+        vec![0],
+    ]
+    .concat();
+    let run = heard_on(&linked, host(), broken);
+    let dropped = asked(&run, "drop-all-from-block");
+    assert_eq!(dropped.len(), 1, "{:?}", run.host.log);
+    assert_eq!(dropped[0][..5], cell);
+    assert_eq!(dropped[0][5], Val::I32(1), "what the broken block held");
+    assert!(asked(&run, "block-count").is_empty());
+}
+
+/// A block that needs an `Inventory` and whose definition names no layout for
+/// it is P0629, at the need, naming the trait to add [B3; the owner's decision,
+/// 2026-12-04].
+#[test]
+fn a_blocks_inventory_needs_a_layout_in_its_definition() {
+    let built = bloom_built(BLOOM_CHEST, BLOOM_HANDLERS_DEF);
+    let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0].code, "P0629", "{errors:#?}");
+    assert!(
+        format!("{errors:?}").contains("manifold:container_layout"),
+        "{errors:#?}"
     );
 }

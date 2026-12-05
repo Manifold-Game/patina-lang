@@ -73,8 +73,9 @@ Later layers add their own rows to `host.json`: `print`, faults and costs
 
 ## Still missing or different
 
-- **Five partial rows** stay follow-ups outside these layers: `Loot.roll`, `make_noise`,
-  `Inventory.drop_all`, `Mail.send_item` and `Carrier.take` / `drop_here`.
+- **Four partial rows** stay follow-ups outside these layers: `Loot.roll`, `make_noise`,
+  `Mail.send_item` and `Carrier.take` / `drop_here`. `Inventory.drop_all` drops a block's
+  own container (B3); an entity's inventory isn't dropped, and the run fails in words.
 - **Teams:** a team created in a run can't be used by that run (its id is reserved at
   the call, and the team exists from the next tick); joins, leaves and disbands are seen
   at once.
@@ -256,6 +257,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.start_motion_until_released` | `entity.motion.start(m, until: .released(@action))` [P4]. |
 | `Events.take`, `handled`, `handled_parts` | Every declared handler's events; a block's timer and catch-up cells, each run alone [D06]. |
 | `Inventory.of`, `layout`, `room_for` | `inventory.has`, `count`, `take(slot)`, `has_room_for` [A6]. |
+| `Inventory.block_count`, `block_room_for`, `lift_from_block`, `place_into_block`, `drop_all_from_block` | A block's container, which its code names by needing an `Inventory` (`needs storage: Inventory`), its layout the definition's (`manifold:container_layout`): `has`, `count`, `has_room_for`, `take(slot)`, `give` and `drop_all()` on it in a block's run are the run's own cell's, and in the `on broken` of the block that stood there read and take what it held when it broke (`crates/patina-manifold/src/block_inventory.rs`) [B3; the owner's decision, 2026-12-04]. |
 | `Item.read_state`, `write_state` | An item's vars (`item Lantern { var fuel = … }`): read from the run's stack when it starts, each changed part written back when it ends [O6; items-1]. |
 | `Item.active_with`, `state_of` | The run's item found among its holder's active items: an item task's by its lasting identity, a predicted handler's by the call's ordinal; a predicted handler's synced vars read as the player's machine shows them [O6; items-1]. |
 | `Item.call_on` | `item.Trait?.f(…)` in an item's code: a trait's function on the run's own stack, through the one item component of its kind that offers it; nothing when none does [items-1, R12.5]. |

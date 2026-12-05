@@ -4093,6 +4093,16 @@ fn needs_and_events(
                 );
                 continue;
             }
+            // The container its cell hosts [B3; the owner's decision, 2026-12-04]:
+            // its definition names the layout.
+            if c.is_block() && block_part(prelude, &n.component) {
+                out.extend(
+                    crate::blocks::container_need(c, n)
+                        .into_iter()
+                        .map(|d| (c.file.clone(), d)),
+                );
+                continue;
+            }
             if c.is_block() && host_part(prelude, &n.component) {
                 out.push((
                     c.file.clone(),
@@ -7287,6 +7297,16 @@ fn fn_sig(
 pub fn host_part(prelude: &HostPrelude, name: &str) -> bool {
     matches!(prelude.host_ty(name), Some(Ty::Host(h)) if h.repr == crate::ty::Repr::Entity)
         && prelude.member(Ty::Entity, name).is_some()
+}
+
+/// Whether `name` is something of the host's that a block has on its own cell and
+/// may need: a host type carried as an entity that `ThisBlock` has a member of by
+/// its name (`Inventory`, the container the cell hosts) [B3].
+pub fn block_part(prelude: &HostPrelude, name: &str) -> bool {
+    matches!(prelude.host_ty(name), Some(Ty::Host(h)) if h.repr == crate::ty::Repr::Entity)
+        && prelude
+            .host_ty("ThisBlock")
+            .is_some_and(|block| prelude.member(block, name).is_some())
 }
 
 /// Code as its words, spaces collapsed and comments left out: `1 / fire_rate`.

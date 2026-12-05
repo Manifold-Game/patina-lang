@@ -1607,3 +1607,17 @@ host fn Entity.start_item_cooldown(key: string, item: ItemId, for: time) = "Reac
 // its members, online or not, by the engine's team list. Sent when the run succeeds;
 // a failed run sends nothing.
 host fn Team.tell(message: text, as: Style = .chat, for: time? = none) = "guest:team.tell"
+
+// ---- A block's container [B3; the owner's decision, 2026-12-04] ----
+// (Last, so every binding above keeps its place.)
+// The container the block's own cell holds, which a block names by needing it:
+// `needs storage: Inventory`. Its definition names its layout, which says its slots
+// (`traits: { "manifold:container_layout": "base:chest" }`). Its functions are an
+// inventory's: `take`, `give`, `has`, `count`, `has_room_for`. In the block's `on
+// broken`, it is what the container held when the block broke: read and taken from,
+// never given to; what the run leaves spills at the block after it.
+host let ThisBlock.Inventory: Inventory = "guest:block.inventory"
+// Lay every stack of a block's container on the ground at the block: what a broken
+// chest does. Bags in it stay. Only a block's container drops so: an entity's
+// inventory fails the run.
+host fn Inventory.drop_all() needs "item.edit" = "guest:inventory.drop_all"

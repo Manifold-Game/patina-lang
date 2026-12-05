@@ -134,6 +134,10 @@ pub struct Glue<'a> {
     /// The mod's components a block needs that keep items or coins, by name: their
     /// cells are the block's in a block's run ([`crate::block_cells`]) [B3].
     pub block_cells: std::cell::RefCell<BTreeSet<String>>,
+    /// Whether the mod's code names a block's own container (`needs storage:
+    /// Inventory` in a block): its inventory functions begin with the block's
+    /// form ([`crate::block_inventory`]) [B3].
+    pub block_inventory: std::cell::Cell<bool>,
     /// The screens the mod knows that are about the world: a close of one is heard
     /// on the world's carrier [C5; items-screens-1].
     pub world_screens: std::cell::RefCell<Vec<String>>,
@@ -428,6 +432,7 @@ impl<'a> Glue<'a> {
             block_components: Default::default(),
             in_block: Default::default(),
             block_cells: Default::default(),
+            block_inventory: Default::default(),
             world_screens: Default::default(),
             creature_fns: Default::default(),
             cell: Default::default(),
@@ -596,6 +601,12 @@ impl<'a> Glue<'a> {
             vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
             vec![if sum { ValTy::I64 } else { ValTy::I32 }],
         );
+        let block = match sum {
+            true => crate::block_inventory::BLOCK_COUNT,
+            false => crate::block_inventory::BLOCK_HAS,
+        };
+        let gives = [if sum { ValTy::I64 } else { ValTy::I32 }];
+        self.or_block(m, &mut b, block, 4, &gives);
         let (handle, id, key, len) = (b.param(0), b.param(1), b.param(2), b.param(3));
         let rp = Self::alloc(&mut b, 8, 4);
         let args = vec![l(handle), l(id), l(rp)];
@@ -885,7 +896,14 @@ impl<'a> Glue<'a> {
                     containers_of,
                     count,
                     sum,
-                } => self.inventory_has(m, containers_of, count, *sum)?,
+                } => {
+                    let block = self.block_inventory_fns(m, false, false, false, !*sum, *sum)?;
+                    used.fail |= !block.is_empty();
+                    for f in block {
+                        add(m, f);
+                    }
+                    self.inventory_has(m, containers_of, count, *sum)?
+                }
                 Lowering::TurnPart {
                     submit,
                     tick_rate,
@@ -942,9 +960,29 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.loot_roll_fn(m)?
                 }
-                Lowering::ItemTake => self.item_take(m)?,
-                Lowering::ItemRoom => self.item_room(m)?,
-                Lowering::ItemGive => self.item_give(m)?,
+                Lowering::ItemTake => {
+                    for f in self.block_inventory_fns(m, true, false, false, false, false)? {
+                        add(m, f);
+                    }
+                    self.item_take(m)?
+                }
+                Lowering::ItemRoom => {
+                    for f in self.block_inventory_fns(m, false, true, false, false, false)? {
+                        add(m, f);
+                    }
+                    self.item_room(m)?
+                }
+                Lowering::ItemGive => {
+                    for f in self.block_inventory_fns(m, false, false, true, false, false)? {
+                        add(m, f);
+                    }
+                    self.item_give(m)?
+                }
+                Lowering::BlockInventory => self.block_inventory_fn(m),
+                Lowering::InventoryDropAll => {
+                    used.fail = true;
+                    self.inventory_drop_all_fn(m)?
+                }
                 Lowering::Position => {
                     used.fail = true;
                     self.position_fn(m)?
@@ -1450,6 +1488,25 @@ impl<'a> Glue<'a> {
                             out.push(call(to.glue(), a, results));
                         }
                         Lowering::Inventory => copy(out, &args[3..5], &results),
+                        // A block's own container [B3].
+                        Lowering::BlockInventory => {
+                            needed.insert(binding);
+                            self.block_inventory.set(true);
+                            out.push(call(
+                                crate::block_inventory::BLOCK_INVENTORY,
+                                Vec::new(),
+                                results,
+                            ));
+                        }
+                        Lowering::InventoryDropAll => {
+                            needed.insert(binding);
+                            used.fail = true;
+                            out.push(call(
+                                crate::block_inventory::INVENTORY_DROP_ALL,
+                                args,
+                                results,
+                            ));
+                        }
                         Lowering::Model | Lowering::Part => copy(out, &args, &results),
                         Lowering::InventoryHas { sum, .. } => {
                             needed.insert(binding);

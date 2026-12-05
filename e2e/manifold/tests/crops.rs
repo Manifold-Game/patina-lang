@@ -62,6 +62,12 @@
 //!   into the player's bag and four of the coins into their purse, and the engine
 //!   drops the rest where it stood, the stack of two on the ground and the coins to
 //!   lost-and-found. Nothing is made or lost.
+//! - `a_broken_chest_gives_its_first_slot_and_spills_the_rest` (B3): the test-only
+//!   chest's cell holds the container its definition names. A use puts two stacks
+//!   into it from code (three petals, two dew). The player breaks it: the engine holds
+//!   its stacks for its `on broken`, which takes the first slot's into the player's
+//!   bag, and spills the rest (the dew) on the ground where it stood once that ran.
+//!   Nothing is made or lost.
 //! - `a_fill_is_waited_for_and_gives_its_count` (world-fill): the test-only mason's
 //!   `wait world.fill` fills the box above it with grass over ticks, and its task
 //!   wakes with the count changed.
@@ -104,6 +110,7 @@ const PINATA: &str = "patina-crops:pinata";
 const KEEPER: &str = "patina-crops:keeper";
 const HOARD: &str = "patina-crops:hoard";
 const JAR: &str = "patina-crops:jar";
+const CHEST: &str = "patina-crops:chest";
 const COINS: &str = "patina-crops:coins";
 const MASON: &str = "patina-crops:mason";
 const PETAL: &str = "patina-crops:night_petal";
@@ -1370,6 +1377,81 @@ fn a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest() {
             .iter()
             .any(|c| c.starts_with("LostAndFound") && c.contains(COINS) && c.contains('6')),
         "the six coins left, in lost-and-found: {custody:#?}"
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// B3: the test-only chest (`scripts/chest.pta`) holds the container its definition
+/// names (`patina-crops:chest`, three slots). A use fills it from code: three petals,
+/// then two dew. Broken by the player, its `on broken` takes the first slot's stack
+/// from what it held into the player's bag; the engine spills the rest, the dew, on
+/// the ground where it stood.
+#[test]
+fn a_broken_chest_gives_its_first_slot_and_spills_the_rest() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, CHEST);
+    let before = r.ledger().len();
+    r.use_block(at);
+    r.step(4);
+    let filled = r.ledger();
+    for e in &filled[before..] {
+        eprintln!("fill: {e}");
+    }
+    let mut minted: Vec<_> = r
+        .minted()
+        .into_iter()
+        .filter(|(_, _, source)| source.contains("chest"))
+        .map(|(kind, count, _)| (kind, count))
+        .collect();
+    minted.sort();
+    assert_eq!(
+        minted,
+        [(DEW.to_string(), 2), (PETAL.to_string(), 3)],
+        "the use's two stacks"
+    );
+    assert_eq!(r.petals(), 0, "into the chest, not the bag");
+    assert!(
+        !filled[before..].iter().any(|e| e.contains("Ground")),
+        "nothing on the ground: {:#?}",
+        &filled[before..]
+    );
+    // A second use finds the petals there (`storage.has`) and adds nothing.
+    r.use_block(at);
+    r.step(4);
+    assert_eq!(
+        r.minted()
+            .iter()
+            .filter(|(_, _, source)| source.contains("chest"))
+            .count(),
+        2,
+        "the chest holds its petals"
+    );
+    r.no_problems();
+    let filled = r.ledger();
+    r.break_as_player(at);
+    r.step(8);
+    let after = r.ledger();
+    for e in &after[filled.len()..] {
+        eprintln!("break: {e}");
+    }
+    let broke = &after[filled.len()..];
+    assert_eq!(
+        r.petals(),
+        3,
+        "the first slot's stack, in the bag: {broke:#?}"
+    );
+    // The chest's own drop is its break's loot; what it held is moved, not made.
+    let landed: Vec<&String> = broke
+        .iter()
+        .filter(|e| e.starts_with("Transfer") && e.contains("Ground"))
+        .collect();
+    assert_eq!(landed.len(), 1, "one stack spilled: {broke:#?}");
+    assert!(
+        landed[0].contains(DEW) && landed[0].contains("count: 2") && landed[0].contains("spill"),
+        "the two dew: {}",
+        landed[0]
     );
     r.no_problems();
     r.server.shutdown().unwrap();
