@@ -57,7 +57,10 @@ block Trowel {
     fn pave() {
         let a = block.position.above.above.above
         match wait world.fill(Area.box(a, to: a.east), with: @patina-proofs-f:slab) {
-            n: int => { block.filled = true }
+            n: int => {
+                block.filled = true
+                print("filled: {n}")
+            }
             // Only said: a run acting as a player the mod may not act as can't
             // change the block either.
             .refused(reason) => { print("refused: {reason}") }

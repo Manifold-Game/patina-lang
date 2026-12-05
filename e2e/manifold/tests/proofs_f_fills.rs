@@ -109,6 +109,7 @@ fn a_fill_acts_as_the_player_who_caused_the_run_else_the_mod() {
         assert_eq!(r.server.block_at(c).unwrap().as_deref(), Some(SLAB), "at {c:?}");
     }
     assert!(said(&mut r).is_empty());
+    eprintln!("placed: {:#?}", r.log());
 
     // Used by ada: her run's fill acts as her, which the mod may not do.
     use_block(&mut r, at);
