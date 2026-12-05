@@ -889,6 +889,13 @@ enum MemberOf {
     TraitFn(u16, usize),
     /// A thing's `.entity`.
     ThingEntity,
+    /// A thing's `.block`: the block it is, or none [X3, X5].
+    ThingBlock,
+    /// A found block asked whether it is block type `.0`, by key (`.Conveyor`)
+    /// [X5].
+    BlockAs(String),
+    /// A found block's `.position`, its centre [X5].
+    BlockCentre,
     /// A member of the entity a thing is on, which a thing has too: `.position`.
     OfThingEntity(Box<crate::prelude::HostMember>),
     /// A list's `.count`.
@@ -6434,6 +6441,27 @@ impl Cx<'_> {
                 range,
             },
             MemberOf::ThingEntity => thing_entity(receiver, range),
+            MemberOf::ThingBlock => Expr {
+                kind: ExprKind::ThingBlock(receiver),
+                ty: Ty::opt(Ty::FoundBlock),
+                range,
+            },
+            MemberOf::BlockAs(key) => Expr {
+                kind: ExprKind::BlockAs {
+                    value: receiver,
+                    key,
+                },
+                ty: Ty::opt(Ty::FoundBlock),
+                range,
+            },
+            MemberOf::BlockCentre => match self.cx.prelude.host_ty("Vec3") {
+                Some(ty) => Expr {
+                    kind: ExprKind::BlockCentre(receiver),
+                    ty,
+                    range,
+                },
+                None => error_expr(range),
+            },
             MemberOf::OfThingEntity(member) => {
                 self.of_thing_entity(receiver, member, n, call, range)
             }
@@ -9100,6 +9128,10 @@ impl Cx<'_> {
             self.might_be_none(receiver);
             return MemberOf::Unknown;
         }
+        // A block a query found: what type it is, and where [X5].
+        if receiver.ty == Ty::FoundBlock {
+            return self.found_block_member(n, called);
+        }
         // A thing that offers a trait: what the trait promises, and where it is.
         if let Ty::Thing(t) = receiver.ty {
             return self.thing_member(t, n, called);
@@ -9308,6 +9340,7 @@ impl Cx<'_> {
                 return MemberOf::Unknown;
             }
             (None, false) if n.text == "entity" => return MemberOf::ThingEntity,
+            (None, false) if n.text == "block" => return MemberOf::ThingBlock,
             (None, false) if n.text == "position" => {
                 if let Some(m) = self.host_member_of(Ty::Entity, "position") {
                     return MemberOf::OfThingEntity(m);
@@ -9331,8 +9364,48 @@ impl Cx<'_> {
                     fns.join(", ")
                 )
             };
-            Diagnostic::error("P0438", n.range, format!("A `{name}` has no `{}`.", n.text))
-                .help(format!("{promises} `.entity` and `.position` work too."))
+            Diagnostic::error("P0438", n.range, format!("A `{name}` has no `{}`.", n.text)).help(
+                format!("{promises} `.entity`, `.block` and `.position` work too."),
+            )
+        }));
+        MemberOf::Unknown
+    }
+
+    /// What a found block is asked (`thing.block?…`) [X5]: whether it is a block
+    /// type, by the type's name (`.Conveyor`, the mod's own or a dependency's `pub
+    /// block`: the same block, or none), and `.position`, its centre. A dependency's
+    /// block type is keyed as its components are, `<namespace>:<snake name>`: its
+    /// surface carries no definition.
+    fn found_block_member(&mut self, n: &SyntaxToken, called: bool) -> MemberOf {
+        if !called && n.text == "position" {
+            return MemberOf::BlockCentre;
+        }
+        let block = self
+            .cx
+            .components
+            .iter()
+            .find(|c| c.is_block() && c.name == n.text);
+        if !called && let Some(c) = block {
+            let key = match &c.foreign {
+                Some(m) => Some(format!(
+                    "{}:{}",
+                    self.cx.prelude.key_ns(m),
+                    crate::predict::snake(&c.name)
+                )),
+                None => c
+                    .block
+                    .as_ref()
+                    .and_then(|b| b.def.as_ref())
+                    .map(|d| d.key.clone()),
+            };
+            // A block with no definition is reported where it is declared.
+            return key.map_or(MemberOf::Unknown, MemberOf::BlockAs);
+        }
+        self.report(diag(|| {
+            Diagnostic::error("P0438", n.range, format!("A block has no `{}`.", n.text))
+                .help(
+                    "ask it whether it is a block type by the type's name (`.Conveyor`), or where it is (`.position`)",
+                )
         }));
         MemberOf::Unknown
     }

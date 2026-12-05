@@ -640,7 +640,7 @@ pub fn optional_uses(
             .or_else(|| {
                 components
                     .iter()
-                    .find(|c| c.is_component() && c.name == name)
+                    .find(|c| (c.is_component() || c.is_block()) && c.name == name)
                     .and_then(|c| c.foreign.clone())
             })
             .filter(|m| prelude.optional.contains(m))

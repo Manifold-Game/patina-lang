@@ -1465,3 +1465,72 @@ component Ice: Freezable {
         own.diagnostics
     );
 }
+
+/// A dependency's `pub block`, named on a block a query found
+/// (`thing.block?.Conveyor`) [X5]: inside `if mod` it builds; outside, it is
+/// P0621, as the dependency's other names are.
+#[test]
+fn x5_a_dependencys_block_is_asked_of_a_found_block() {
+    let Some(backend) = backend() else { return };
+    let beltworks = || vec![beltworks_surface()];
+    let nova = |inside: bool| {
+        let lp = "for thing in world.all(Freezable, within: 6m, of: entity.position) {
+            if let belt = thing.block?.Conveyor {
+                play_cue(@game:arrow_shot, at: belt.position)
+            }
+        }";
+        let body = if inside {
+            format!("if mod beltworks {{\n        {lp}\n        }}")
+        } else {
+            lp.to_string()
+        };
+        format!("component FrostNova {{\n    on use(by: Player) {{\n        {body}\n    }}\n}}\n")
+    };
+    let b = with_optional(&backend, &nova(true), beltworks(), &["beltworks"]);
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    assert!(b.linked.is_some(), "it links");
+    let b = with_optional(&backend, &nova(false), beltworks(), &["beltworks"]);
+    assert!(
+        b.diagnostics
+            .iter()
+            .any(|d| d.code == "P0621" && d.message.contains("`Conveyor`")),
+        "{:#?}",
+        b.diagnostics
+    );
+}
+
+/// beltworks' surface: its trait, and its conveyor block, keyed in `belts`.
+fn beltworks_surface() -> patina_sema::Interface {
+    patina_sema::Interface {
+        module: "beltworks".into(),
+        text: "pub trait Freezable {\n    fn freeze(duration: time) acts\n}\n\npub block Conveyor: Freezable {\n}\n".into(),
+        namespace: Some("belts".into()),
+    }
+}
+
+/// The found block asks its type by the offer id of the dependency's key: what
+/// the engine declares a block type's offers under.
+#[test]
+fn x5_a_dependencys_block_is_keyed_in_its_namespace() {
+    let Some(backend) = backend() else { return };
+    let surfaces = vec![beltworks_surface()];
+    let b = dependent(
+        &backend,
+        "component FrostNova {
+    on use(by: Player) {
+        for thing in world.all(Freezable, within: 6m, of: entity.position) {
+            if let belt = thing.block?.Conveyor {
+                play_cue(@game:arrow_shot, at: belt.position)
+            }
+        }
+    }
+}
+",
+        surfaces,
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    let linked = b.linked.expect("it links");
+    let id = patina_manifold::blocks::block_offer_id("belts:conveyor") as i64;
+    let pir = format!("{:?}", linked.pir);
+    assert!(pir.contains(&format!("I64({id})")), "compared with {id}");
+}

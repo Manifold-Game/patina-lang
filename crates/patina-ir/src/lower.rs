@@ -448,6 +448,10 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         // A block read as a type: the cell's value [B6; blocks-1].
         Ty::BlockState(_) => vec![ValTy::I32],
+        // A block a query found: its type's offer id, then its cell as a wide
+        // thing's lasting form holds it (its world's two halves, x and y in one
+        // value, z and the case in the last) [X5].
+        Ty::FoundBlock => vec![ValTy::I64; 5],
         // A struct is its fields in order [A4].
         Ty::Struct(s) => s.fields.iter().flat_map(|(_, t)| flat(*t)).collect(),
         // An enum whose cases carry values: its case, then every case's values.
@@ -3076,6 +3080,9 @@ impl Lw<'_> {
             TK::Query { .. } => self.expr_query(e),
             TK::TraitCall { .. } => self.expr_trait_call(e),
             TK::ThingEntity(..) => self.expr_thing_entity(e),
+            TK::ThingBlock(..) | TK::BlockAs { .. } | TK::BlockCentre(..) => {
+                self.expr_found_block(e)
+            }
             TK::ThingOn(..) => self.expr_thing_on(e),
             TK::ComponentOn(..) => self.expr_component_on(e),
             TK::Count(..) => self.expr_count(e),
@@ -3140,6 +3147,71 @@ impl Lw<'_> {
         };
         let v = self.expr(thing);
         v[..2].to_vec()
+    }
+
+    /// A found block [X5]. `thing.block`: whether a wide thing's lasting form is a
+    /// cell (bit 32 of its last value), then its offer and cell; a narrow thing is
+    /// never one (a mod that asks has wide things). `found.Conveyor`: whether its
+    /// offer is the type's (`block_offer_id`, the type id of `<key>#block`), then
+    /// the same block. `found.position`: its cell's centre, as `cell.centre` is.
+    #[inline(never)]
+    fn expr_found_block(&mut self, e: &TE) -> Vec<Operand> {
+        match &e.kind {
+            TK::ThingBlock(thing) => {
+                let v = self.expr(thing);
+                if !wide_things() {
+                    let mut none = vec![Operand::I32(0)];
+                    none.extend((0..5).map(|_| Operand::I64(0)));
+                    return none;
+                }
+                let top = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::ShrU, ValTy::I64, v[5].clone(), Operand::I64(32)),
+                );
+                let top = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, top));
+                let cell = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::And, ValTy::I32, top, Operand::I32(1)),
+                );
+                let mut out = vec![cell];
+                out.extend(v[1..6].iter().cloned());
+                out
+            }
+            TK::BlockAs { value, key } => {
+                let v = self.expr(value);
+                let id =
+                    patina_host::fnv1a(format!("{key}#block").as_bytes(), patina_host::FNV_OFFSET)
+                        as i64;
+                let is = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::I64, v[0].clone(), Operand::I64(id)),
+                );
+                let mut out = vec![is];
+                out.extend(v);
+                out
+            }
+            TK::BlockCentre(value) => {
+                let v = self.expr(value);
+                let (xy, zc) = (v[3].clone(), v[4].clone());
+                let y = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::ShrU, ValTy::I64, xy.clone(), Operand::I64(32)),
+                );
+                [xy, y, zc]
+                    .into_iter()
+                    .map(|w| {
+                        let k = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, w));
+                        let k = self.set(ValTy::I64, Expr::Un(UnOp::ExtendS, ValTy::I32, k));
+                        let at = self.set(ValTy::F64, Expr::Un(UnOp::I64ToF64, ValTy::I64, k));
+                        self.set(
+                            ValTy::F64,
+                            Expr::Bin(BinOp::Add, ValTy::F64, at, Operand::F64(0.5f64.to_bits())),
+                        )
+                    })
+                    .collect()
+            }
+            _ => unreachable!("`expr_found_block` lowers its own kinds"),
+        }
     }
 
     /// A list's count: a list is where it is and how many it holds.
@@ -9291,6 +9363,8 @@ impl Lw<'_> {
             // A wide thing is kept as it is: its lasting form finds it again.
             Ty::Thing(_) if wide_things() => vec![Piece::Long; 6],
             Ty::Thing(_) => vec![Piece::Handle, Piece::Long, Piece::Long],
+            // A found block is kept as it is: its cell is lasting.
+            Ty::FoundBlock => vec![Piece::Long; 5],
             // A player is kept by who they are: where they are connected and
             // their body are asked for again when the call goes on.
             Ty::Player => vec![Piece::Player],

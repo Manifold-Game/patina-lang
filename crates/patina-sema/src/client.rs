@@ -688,6 +688,7 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                         "calls `{name}` through a trait, on code it can't see"
                     )),
                     ExprKind::ThingEntity(_)
+                    | ExprKind::ThingBlock(_)
                     | ExprKind::ThingOn(..)
                     | ExprKind::ComponentOn(..) => Some("asks what an entity offers".to_string()),
                     ExprKind::Has { with, .. } => {
@@ -730,6 +731,8 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                     | ExprKind::If { .. }
                     | ExprKind::ToInt(..)
                     | ExprKind::Maths(..)
+                    | ExprKind::BlockAs { .. }
+                    | ExprKind::BlockCentre(_)
                     | ExprKind::ToFloat(_)
                     | ExprKind::Some(_)
                     | ExprKind::OptOr { .. }

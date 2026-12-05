@@ -418,7 +418,7 @@ Decided entries with a part no test, error or ladder entry was found for, each  
 - Contracts between mods live in a mod both sides depend on: the base library for common…: the studio and registry showing who offers and uses each contract
 - A `trait` lists functions and events, no state. Defaults may use only the trait's own…: a trait refusing state (a var in a trait) and the studio stubbing missing functions
 - A trait's function that may change the world is marked `acts`, in the trait and in each…: a block type's offered function held to computing only (P0491 at a block offerer)
-- A trait is used wherever a component works: queries, `with`, `entity.Freezable?`, as a…: `.block` and `.position` read on a thing
+- A trait is used wherever a component works: queries, `with`, `entity.Freezable?`, as a…: `.position` read on a thing that is a block (it reads the entity the thing's handle names)
 - **A trait's event carries the values the trait declares** [decided under the owner's…: a value-less trait event keeping the shape it had
 - Built for blocks 2026-11-16. `world.all(Freezable, within:, of:)` finds blocks and entities…: the 256 m reach and chunks with no offering block costing nothing (the engine's)
 - Within a mod, C3 and D5 stand. Across mods only `pub` things exist (components, functions,…: the studio listing a mod's public surface

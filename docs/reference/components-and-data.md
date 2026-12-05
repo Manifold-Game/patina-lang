@@ -95,8 +95,11 @@ the trait counts). A struct's offered functions are called directly, with no tab
 component's are reached through **things**.
 
 A value whose type is a trait is a thing: one component of one entity, or one block,
-that offers it. A thing can be asked what the trait promises, plus `.entity` and
-`.position`. `world.all(Trait)` finds every thing that offers it in loaded mods, nearest
+that offers it. A thing can be asked what the trait promises, plus `.entity`,
+`.position` and `.block`: the block it is, `none` when it is an entity's component. A
+block is asked whether it is a block type by the type's name, the mod's own or a
+dependency's `pub block`, giving the same block or `none` (`thing.block?.Conveyor`),
+and where it is (`.position`, its cell's centre). `world.all(Trait)` finds every thing that offers it in loaded mods, nearest
 first with `within:` and `of:`; a thing may be kept in a `var`, a list or across a wait,
 and reads `none` once its entity is gone.
 

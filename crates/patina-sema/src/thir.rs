@@ -419,6 +419,17 @@ pub enum ExprKind {
     },
     /// The entity a thing is on: `thing.entity` [X3].
     ThingEntity(Box<Expr>),
+    /// The block a thing is, or none when it is an entity's: `thing.block` [X3,
+    /// X5]. A [`crate::Ty::FoundBlock`].
+    ThingBlock(Box<Expr>),
+    /// A found block when it is of block type `key` (`belt.Conveyor`), else none
+    /// [X5].
+    BlockAs {
+        value: Box<Expr>,
+        key: String,
+    },
+    /// Where a found block is: its cell's centre (`belt.position`) [X5].
+    BlockCentre(Box<Expr>),
     /// `entity.Freezable?`: the thing on the entity that offers trait `.1` (by its
     /// index in the prelude's traits), or none, as the engine answers
     /// (`entity.offering-on`) [C2, X3; crossmod-1 T, the engine's E6].
@@ -852,6 +863,9 @@ impl Clone for ExprKind {
             | K::VecOp(..)
             | K::VecWith(..)
             | K::ThingEntity(_)
+            | K::ThingBlock(_)
+            | K::BlockAs { .. }
+            | K::BlockCentre(_)
             | K::ThingOn(..)
             | K::ComponentOn(..)
             | K::Count(_)
@@ -940,6 +954,12 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::VecOp(op, x) => K::VecOp(*op, x.clone()),
         K::VecWith(op, a, b) => K::VecWith(*op, a.clone(), b.clone()),
         K::ThingEntity(x) => K::ThingEntity(x.clone()),
+        K::ThingBlock(x) => K::ThingBlock(x.clone()),
+        K::BlockAs { value, key } => K::BlockAs {
+            value: value.clone(),
+            key: key.clone(),
+        },
+        K::BlockCentre(x) => K::BlockCentre(x.clone()),
         K::ThingOn(x, t) => K::ThingOn(x.clone(), *t),
         K::ComponentOn(x, c) => K::ComponentOn(x.clone(), c.clone()),
         K::Count(x) => K::Count(x.clone()),
@@ -1925,6 +1945,9 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::ToInt(_, a)
         | ExprKind::ToFloat(a)
         | ExprKind::ThingEntity(a)
+        | ExprKind::ThingBlock(a)
+        | ExprKind::BlockAs { value: a, .. }
+        | ExprKind::BlockCentre(a)
         | ExprKind::ThingOn(a, _)
         | ExprKind::ComponentOn(a, _)
         | ExprKind::Count(a)
@@ -2389,6 +2412,9 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         | ExprKind::BodyOf(a)
         | ExprKind::PlacedEntity(a)
         | ExprKind::ThingEntity(a)
+        | ExprKind::ThingBlock(a)
+        | ExprKind::BlockAs { value: a, .. }
+        | ExprKind::BlockCentre(a)
         | ExprKind::ThingOn(a, _)
         | ExprKind::ComponentOn(a, _)
         | ExprKind::Count(a)

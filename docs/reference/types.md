@@ -373,7 +373,8 @@ structs, components and blocks offer. All three are declared in [Items](items.md
   (P0903): take them apart with `match`.
 - A value whose type is a trait is a **thing**: one component of one entity, or one
   block, that offers the trait. Only what the trait promises can be called on it, plus
-  `.entity` and `.position`. A thing may be a struct's field and a map's value; a struct
+  `.entity`, `.position` and `.block` (the block it is, or `none`; a block is asked its
+  type by name, `thing.block?.Conveyor`, and `.position`). A thing may be a struct's field and a map's value; a struct
   kept in a var holds one as optional (`t: Hot?`), which reads `none` once its entity is
   gone, and a map entry whose thing is gone drops out. A struct's field of a trait that a
   struct offers holds any struct offering it instead (a data record's).

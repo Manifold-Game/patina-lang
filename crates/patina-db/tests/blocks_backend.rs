@@ -1344,10 +1344,15 @@ const KEEPER: (u64, u64) = (40, 4000);
 
 /// The mod `m`: the trait, the belt block, and `keeper`.
 fn wide_mod(keeper: &str) -> patina_manifold::Linked {
+    wide_mod_with(keeper, "")
+}
+
+/// [`wide_mod`], with these assets declared too.
+fn wide_mod_with(keeper: &str, declared: &str) -> patina_manifold::Linked {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
     let mut db = Db::new(Arc::clone(&backend));
-    let mut assets = Assets::parse("");
+    let mut assets = Assets::parse(declared);
     assets.add_block(
         patina_manifold::block_defs::read("belt.ron", WIDE_BELT_DEF).expect("a definition"),
     );
@@ -2587,4 +2592,134 @@ block Bloom {
         asked(&run, "set-component").is_empty(),
         "nothing written back"
     );
+}
+
+/// One `found-thing` of a cell: a block of type `key` at `at`.
+fn found_cell(handle: u64, key: &str, at: [i32; 3]) -> Vec<u8> {
+    let mut row = vec![0u8; 88];
+    row[..8].copy_from_slice(&handle.to_le_bytes());
+    let offer = patina_manifold::blocks::block_offer_id(key);
+    row[40..48].copy_from_slice(&offer.to_le_bytes());
+    row[48] = 1;
+    row[56..64].copy_from_slice(&0x1111u64.to_le_bytes());
+    row[64..72].copy_from_slice(&0x2222u64.to_le_bytes());
+    for (k, v) in at.iter().enumerate() {
+        row[72 + 4 * k..76 + 4 * k].copy_from_slice(&v.to_le_bytes());
+    }
+    row
+}
+
+/// A thing is asked the block it is (`thing.block`, none for an entity), and that
+/// block whether it is a belt (`?.Belt`, by its type's offer) and where it is
+/// (`.position`, its cell's centre) [X3, X5]. The search finds an entity, a lamp
+/// cell and the belt; each block plays a cue at its centre, the belt a second one.
+#[test]
+fn a_things_block_is_asked_its_type_and_where_it_is() {
+    let linked = wide_mod_with(
+        "component Keeper {
+    on use(player: Player) {
+        for thing in world.all(Freezable, within: 6m, of: entity.position) {
+            if let cell = thing.block {
+                play_cue(@m:tick, at: cell.position)
+            }
+            if let belt = thing.block?.Belt {
+                play_cue(@m:rime, at: belt.position)
+            }
+        }
+    }
+}
+",
+        "sound m:tick
+sound m:rime
+",
+    );
+    let mut h = wide_host();
+    h.on("manifold:entity/entity#offering-near", |cx, args| {
+        let rp = args[1].i32() as u32;
+        // An entity first: its lasting form `entity(id)`, case 0.
+        let mut rows = vec![0u8; 88];
+        rows[..8].copy_from_slice(&50u64.to_le_bytes());
+        rows[40..48].copy_from_slice(&123u64.to_le_bytes());
+        rows[56..64].copy_from_slice(&5000u64.to_le_bytes());
+        rows.extend(found_cell(78, "lights:lamp", [1, 2, -3]));
+        rows.extend(found_cell(77, "m:belt", [5, 64, -3]));
+        cx.list_at(rp, 0, 4, &rows);
+        cx.u32(rp + 8, 3);
+        Ok(vec![])
+    });
+    h.on("manifold:audio/sound-events#emit", |_, _| Ok(vec![]));
+    let mut run = Machine::new(&linked.pir, h);
+    let mut args = vec![
+        Val::I32(0),
+        Val::I64(KEEPER.0 as i64),
+        Val::I64(KEEPER.1 as i64),
+    ];
+    args.extend([
+        Val::I64(9),
+        Val::I64(1),
+        Val::I64(2),
+        Val::I64(3),
+        Val::I64(4),
+    ]);
+    run.call("Keeper.use", &args).unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    // Each cue: its sound, then where (x and y as bits, then z).
+    let f = |v: &Val| match v {
+        Val::I64(b) => f64::from_bits(*b as u64),
+        Val::F64(x) => *x,
+        other => panic!("a coordinate {other:?}"),
+    };
+    let cues: Vec<(String, [f64; 3])> = asked(&run, "emit")
+        .iter()
+        .map(|a| {
+            let name = String::from_utf8(bytes(&run, a[0], a[1])).unwrap();
+            (name, [f(&a[5]), f(&a[6]), f(&a[7])])
+        })
+        .collect();
+    assert_eq!(
+        cues,
+        [
+            ("m:tick".to_string(), [1.5, 2.5, -2.5]),
+            ("m:tick".to_string(), [5.5, 64.5, -2.5]),
+            ("m:rime".to_string(), [5.5, 64.5, -2.5]),
+        ],
+        "the lamp's centre, then the belt's, then the belt's as a belt; none for the entity"
+    );
+}
+
+/// What a found block is asked: its type by name, or `.position`; nothing else.
+#[test]
+fn a_found_block_has_only_its_types_and_position() {
+    let backend = engine::backend()
+        .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut assets = Assets::parse("");
+    assets.add_block(
+        patina_manifold::block_defs::read("belt.ron", WIDE_BELT_DEF).expect("a definition"),
+    );
+    db.set_assets(assets);
+    db.set_file("scripts/freezable.pta", WIDE_TRAIT.to_string());
+    db.set_file("scripts/belt.pta", WIDE_BELT.to_string());
+    db.set_file(
+        "scripts/keeper.pta",
+        "component Keeper {
+    on use(player: Player) {
+        for thing in world.all(Freezable, within: 6m, of: entity.position) {
+            if let b = thing.block {
+                let s = b.speed
+            }
+        }
+    }
+}
+"
+        .to_string(),
+    );
+    let built = db.build("m", &Default::default());
+    let d = built
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error())
+        .expect("an error");
+    assert_eq!(d.code, "P0438", "{d:?}");
+    assert!(d.message.contains("A block has no `speed`"), "{d:?}");
 }

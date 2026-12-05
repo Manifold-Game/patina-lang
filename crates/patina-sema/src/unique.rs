@@ -2084,6 +2084,9 @@ impl Pass<'_> {
             | ExprKind::VecOp(_, x)
             | ExprKind::BlockOf { value: x, .. }
             | ExprKind::ThingEntity(x)
+            | ExprKind::ThingBlock(x)
+            | ExprKind::BlockAs { value: x, .. }
+            | ExprKind::BlockCentre(x)
             | ExprKind::ThingOn(x, _)
             | ExprKind::ComponentOn(x, _)
             | ExprKind::Count(x)

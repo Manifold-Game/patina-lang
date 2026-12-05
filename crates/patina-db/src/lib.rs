@@ -1390,6 +1390,24 @@ impl Db {
                 c.name = held;
                 components.push(c);
             }
+            // Its `pub block`s: the dependent asks a block a query found whether it
+            // is one (`thing.block?.Conveyor`) [X5]. Only their names: their code
+            // and definitions stay with their mod.
+            for c in items.components.iter().filter(|c| c.is_block() && c.public) {
+                if components.iter().any(|x| x.is_block() && x.name == c.name) {
+                    continue;
+                }
+                let mut c = c.clone();
+                c.foreign = Some(module.clone());
+                c.offers.clear();
+                c.fns.clear();
+                c.handlers.clear();
+                c.needs.clear();
+                if let Some(b) = &mut c.block {
+                    b.def = None;
+                }
+                components.push(c);
+            }
             // Its `extend` blocks' `pub` functions: called on the dependent's own
             // values, run as their mod, beside any `extend` of the same type the
             // dependent writes (a call finds its function by name) [K2c; base-lib-4].
@@ -2359,7 +2377,19 @@ impl Db {
             let own_offers_searched = components
                 .iter()
                 .any(|c| c.is_block() && c.offers.iter().any(|(t, _)| searched.contains(t)));
-            names.wide_things = kept || own_offers_searched;
+            // A thing asked the block it is (`thing.block`) needs its cell [X5].
+            let mut blocks_asked = false;
+            for (_, _, body, _) in &bodies {
+                patina_sema::thir::walk(&body.stmts, &mut |n| {
+                    if let Node::Expr(e) = n
+                        && let ExprKind::ThingBlock(_) = &e.kind
+                    {
+                        blocks_asked = true;
+                    }
+                    true
+                });
+            }
+            names.wide_things = kept || own_offers_searched || blocks_asked;
         }
         // The callees whose guard reads a caller's frame table, so a call on
         // another entity passes it them.

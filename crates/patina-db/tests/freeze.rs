@@ -785,7 +785,7 @@ fn a_things_help_names_what_can_be_called() {
     assert_eq!(
         first_error(&b).help.as_deref(),
         Some(
-            "You can only call what `Freezable` promises: `freeze`, `thaw`, `is_frozen`. `.entity` and `.position` work too."
+            "You can only call what `Freezable` promises: `freeze`, `thaw`, `is_frozen`. `.entity`, `.block` and `.position` work too."
         )
     );
 }
