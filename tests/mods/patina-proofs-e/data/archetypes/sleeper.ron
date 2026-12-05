@@ -1,0 +1,5 @@
+Archetype(id: "patina-proofs-e:sleeper", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "patina-proofs-e:sleeper": (),
+    })

@@ -1,0 +1,46 @@
+// Requests and screens (proofs_e_screens.rs).
+
+// A desk: a request, a pub fn no screen reaches, and a screen about it.
+component Desk {
+    sync var asks = 0
+    sync var total = 0
+    sync var opens = 0
+    sync var closes = 0
+
+    on request ask(player: Player, n: int) {
+        asks += 1
+        total += n
+    }
+
+    pub fn poke() {
+        asks += 100
+    }
+
+    on use(by: Player) {
+        by.open_screen(@patina-proofs-e:desk, on: entity)
+        opens += 1
+    }
+
+    on screen_closed(player: Player, screen: Screen) {
+        closes += 1
+    }
+}
+
+// A world component: opens the world's screen for everyone, and hears it close.
+component Hall {
+    sync var opens = 0
+    sync var closes = 0
+
+    on request show(player: Player, broken: int) {
+        world.open_screen(@patina-proofs-e:hall)
+        opens += 1
+        if broken == 1 {
+            var xs = [1]
+            xs[5] = 1
+        }
+    }
+
+    on screen_closed(player: Player, screen: Screen) {
+        closes += 1
+    }
+}

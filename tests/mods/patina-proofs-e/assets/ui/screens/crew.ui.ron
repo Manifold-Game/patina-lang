@@ -1,0 +1,6 @@
+// A screen about the player's crew.
+UiDocument(format_version: 1, root: Screen(
+    title: Literal("Crew"),
+    subject: Team("patina-proofs-e:crew"),
+    root: Label(text: Literal("The crew")),
+))
