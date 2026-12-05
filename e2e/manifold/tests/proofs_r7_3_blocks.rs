@@ -292,8 +292,9 @@ fn busy_is_a_chunk_still_applying_an_earlier_edit() {
             })
             .unwrap();
     };
-    lock(&mut r, true);
     r.server.set_block(at, &format!("{MOD}:pusher")).unwrap();
+    r.ticks(2);
+    lock(&mut r, true);
     r.ticks(40);
     let busy = r.world_log()[0];
     eprintln!("busy {busy}");
@@ -451,7 +452,7 @@ fn the_same_cells_component_on_an_entity_keeps_its_cells_there() {
     );
     let ada = r.ada();
     let before = r.ledger().len();
-    r.request(ada, hoarder, "Hoarder", "fill", vec![], false)
+    r.request(ada, hoarder, "hoarder", "fill", vec![], false)
         .expect("asked");
     r.ticks(4);
     r.no_problems();
@@ -626,7 +627,7 @@ fn a_full_bag_fails_a_give_and_custody_waits_for_the_next_login() {
     let giver = r.spawn("giver", 2.0);
     r.ticks(4);
     let ada = r.ada();
-    r.request(ada, giver, "Giver", "remember", vec![], false)
+    r.request(ada, giver, "giver", "remember", vec![], false)
         .expect("asked");
     r.ticks(4);
     let body = r.body;
@@ -645,7 +646,7 @@ fn a_full_bag_fails_a_give_and_custody_waits_for_the_next_login() {
     }
     assert!(!r.alive(body), "the body left with her");
     let bo_sender = r.sender(bo_peer);
-    r.request(bo_sender, giver, "Giver", "pay", vec![], false)
+    r.request(bo_sender, giver, "giver", "pay", vec![], false)
         .expect("asked");
     r.ticks(4);
     let custody = r.custody();
@@ -676,7 +677,7 @@ fn a_full_bag_fails_a_give_and_custody_waits_for_the_next_login() {
     );
     // The bag's one slot holds three: sixteen more don't fit, and the give fails.
     let ada = r.ada();
-    r.request(ada, giver, "Giver", "give", vec![], false)
+    r.request(ada, giver, "giver", "give", vec![], false)
         .expect("asked");
     r.ticks(4);
     assert_eq!(r.ints(giver, "giver--public"), [1], "the give failed .full");

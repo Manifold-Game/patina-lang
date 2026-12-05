@@ -62,7 +62,7 @@ fn a_realms_player_component_is_its_own_copy_swapped_in_on_entering() {
     );
     let ask = |r: &mut Rig, name: &str| {
         let body = body_of(r, peer);
-        r.request(ada, body, "Badge", name, vec![], false)
+        r.request(ada, body, "badge", name, vec![], false)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         r.ticks(20);
     };
@@ -109,7 +109,7 @@ fn an_unloaded_world_reads_none_and_refuses_edits() {
     let rate = r.rate();
     let cellarer = r.spawn("cellarer", 2.0);
     let ask = |r: &mut Rig, name: &str, secs: u32| {
-        r.request(ada, cellarer, "Cellarer", name, vec![], false)
+        r.request(ada, cellarer, "cellarer", name, vec![], false)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         r.ticks(secs * rate);
     };
@@ -146,7 +146,7 @@ fn a_refusal_seen_only_at_the_apply_is_a_warning_and_undoes_nothing() {
     let ada = r.ada();
     let ghost = r.spawn("ghost", 2.0);
     r.ticks(4);
-    r.request(ada, ghost, "Ghost", "vanish", vec![], false)
+    r.request(ada, ghost, "ghost", "vanish", vec![], false)
         .expect("asked");
     r.ticks(6);
     assert!(!r.alive(ghost), "the ghost left");
@@ -186,7 +186,7 @@ fn the_engine_refuses_a_team_change_by_a_mod_that_is_not_a_game_module() {
     let muster = r.spawn("muster", 2.0);
     r.ticks(4);
     game_module(&mut r, false);
-    r.request(ada, muster, "Muster", "make", vec![], false)
+    r.request(ada, muster, "muster", "make", vec![], false)
         .expect("asked");
     r.ticks(4);
     let failed = r.failures();
@@ -200,7 +200,7 @@ fn the_engine_refuses_a_team_change_by_a_mod_that_is_not_a_game_module() {
     assert!(r.teams("crew").is_empty(), "no team made");
     assert_eq!(r.ints(muster, "muster--public"), [0]);
     game_module(&mut r, true);
-    r.request(ada, muster, "Muster", "make", vec![], false)
+    r.request(ada, muster, "muster", "make", vec![], false)
         .expect("asked");
     r.ticks(4);
     assert_eq!(r.teams("crew").len(), 1, "a game module's run makes one");
@@ -222,7 +222,7 @@ fn an_event_raised_while_its_waiter_is_away_is_not_seen() {
     // heard, waiting
     assert_eq!(r.ints(body, "ear--public"), [0, 1], "it waits");
     let ada = r.ada();
-    r.request(ada, ringer, "Ringer", "ring", vec![], false)
+    r.request(ada, ringer, "ringer", "ring", vec![], false)
         .expect("asked");
     r.ticks(rate);
     assert_eq!(r.ints(body, "ear--public"), [1, 1], "heard, and waits again");
@@ -241,7 +241,7 @@ fn an_event_raised_while_its_waiter_is_away_is_not_seen() {
     }
     assert!(!r.alive(body), "the body left with her");
     let bo_sender = r.sender(bo_peer);
-    r.request(bo_sender, ringer, "Ringer", "ring", vec![], false)
+    r.request(bo_sender, ringer, "ringer", "ring", vec![], false)
         .expect("asked");
     r.ticks(2 * rate);
 
@@ -264,7 +264,7 @@ fn an_event_raised_while_its_waiter_is_away_is_not_seen() {
         "the ring while she was away wasn't heard; the call still waits"
     );
     let ada = r.sender(ada_peer);
-    r.request(ada, ringer, "Ringer", "ring", vec![], false)
+    r.request(ada, ringer, "ringer", "ring", vec![], false)
         .expect("asked");
     r.ticks(rate);
     assert_eq!(r.ints(body, "ear--public"), [2, 1], "the next ring is heard");
