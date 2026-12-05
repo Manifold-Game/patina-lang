@@ -147,6 +147,13 @@ pub struct Glue<'a> {
     /// The address of a block's run's cell record ([`crate::blocks`]), when the
     /// mod has a block's code that needs it.
     pub cell: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The address of the run's player record (0 in a run nobody caused): whom
+    /// the run's edits act as ([`crate::blocks::ACTOR_PEER`]) [B6].
+    pub actor: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The mod's code edits as the run's player (`set_block`, `break_block`,
+    /// `can_edit`, a fill, a revert): its runs a player caused keep them, and its
+    /// started calls carry them [B6]. A mod with none has the code it always had.
+    pub acts: bool,
     /// The entity whose world and realm `world` and `realm` were last used of in the
     /// run (its handle; 0 before one is) [O8; reach]: [`crate::blocks`]'s
     /// `run_space` asks the engine which world it is in.
@@ -436,6 +443,8 @@ impl<'a> Glue<'a> {
             world_screens: Default::default(),
             creature_fns: Default::default(),
             cell: Default::default(),
+            actor: Default::default(),
+            acts: false,
             here: Default::default(),
             item_rec: Default::default(),
             blocks: BTreeSet::new(),
@@ -5051,6 +5060,20 @@ impl<'a> Glue<'a> {
                 vec![l(b.param(5)), l(b.param(6)), l(count)],
             )
         });
+        // A use is a run its user caused, when they are a player: its edits act as
+        // them [B6].
+        let used_by = match (d.event == DispatchEvent::Use, self.acts) {
+            (true, true) => {
+                let g = self.actor_global(m);
+                let r = b.call_fn(
+                    FIND_PLAYER,
+                    vec![l(user)],
+                    &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64],
+                );
+                Some((g, [r[0], r[1], r[2], r[3]]))
+            }
+            _ => None,
+        };
         let run = |b: &mut FnBuilder, h: &HandlerSig, label: u32, args: Vec<Operand>| {
             let with = h.params.first().map(|p| p.with.clone()).unwrap_or_default();
             let fits = self.has_components(b, frames, &with, l(handle), user);
@@ -5071,7 +5094,16 @@ impl<'a> Glue<'a> {
                     call_args.extend(stack.iter().cloned());
                 }
                 call_args.extend(args);
+                let acting = used_by.map(|(g, [found, peer, hi, lo])| {
+                    (
+                        g,
+                        Self::run_player_to(g, b, l(found), [l(peer), l(hi), l(lo)]),
+                    )
+                });
                 b.call_fn(&h.qualified, call_args, &[]);
+                if let Some((g, before)) = acting {
+                    b.emit(Inst::SetGlobal(g, l(before)));
+                }
                 Self::flush_frames(b, ctx);
                 b.emit(Inst::Call {
                     callee: leave.clone(),
