@@ -2513,7 +2513,8 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
 - A component's own timers on a creature pause while it is dormant and get `on catch_up`
   on waking (dormant counts as away, as in B5). `brain.keep_awake = true` pins one awake.
   The studio, `/ai budget` and the profiler show each hook's cost, per hook rather than
-  per creature [H7]. (Not built: the studio, and a line per hook in `/ai budget`, which prints each class's totals only.) <!-- proof: test e2e/manifold/tests/catch_up.rs::a_sleeping_hive_catches_up_when_it_wakes; test crates/patina-db/tests/creatures_follow.rs::code_pins_its_creature_awake; test e2e/manifold/tests/magpie.rs::a_gift_is_remembered_as_its_kinds_say; test e2e/manifold/tests/magpie.rs::the_hook_cost_is_the_ai_budgets; not-built the studio and a line per hook in /ai budget (it prints class totals only); untested the profiler showing each hook's cost -->
+  per creature [H7]. `/ai budget` prints a line per hook under the classes' totals: its
+  calls and work units that tick (r7/engine-levers). (Not built: the studio.) <!-- proof: test e2e/manifold/tests/catch_up.rs::a_sleeping_hive_catches_up_when_it_wakes; test crates/patina-db/tests/creatures_follow.rs::code_pins_its_creature_awake; test e2e/manifold/tests/magpie.rs::a_gift_is_remembered_as_its_kinds_say; test e2e/manifold/tests/magpie.rs::the_hook_cost_is_the_ai_budgets; test e2e/manifold/tests/magpie.rs::ai_budget_prints_a_line_per_hook; not-built the studio; untested the profiler showing each hook's cost -->
 - The wake's catch-up is the reload's: the engine stamps an entity carrying a component
   with a catch-up when it goes to sleep (`Dormant` added, whatever put it down: the AI's
   LOD pass for a creature) and queues the same `Entity.catch_up` (host event 33) when it
@@ -2641,7 +2642,13 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   they serve other mods,
   running as the base library; creators write their own the same way. Movement settings
   (`entity.movement.gravity`) are a second lever [P4, revised: first decided as fixed
-  engine motions]. (Not built: `entity.movement.gravity` as a lever: the engine gives scripts no movement setting to change.) <!-- proof: test crates/patina-db/tests/grapple.rs::a_motions_step_is_as_the_trait_says; test crates/patina-db/tests/grapple.rs::the_grapple_links_with_its_motion; test e2e/manifold/tests/grapple.rs::a_grapple_is_predicted_pulls_and_ends_in_agreement; test e2e/manifold/tests/grapple.rs::the_end_handler_is_told_why; test e2e/manifold/tests/base_motions.rs::a_game_dashes_a_player_through_base_players_shortcut; test e2e/manifold/tests/base_motions.rs::a_game_launches_a_player_through_base_players_shortcut; test e2e/manifold/tests/base_motions.rs::a_game_leaps_a_player_through_base_players_shortcut; test e2e/manifold/tests/base_motions.rs::a_game_glides_a_player_through_base_players_shortcut; test crates/patina-db/tests/proofs_c_input.rs::tether_does_not_respond_to_the_movement_keys; test crates/patina-db/tests/proofs_c_input.rs::predicted_code_stops_its_bodys_motion_and_tethers_it; not-built movement settings (entity.movement.gravity) as a lever -->
+  engine motions]: a player's body's gravity as a multiple of its world's (the engine's
+  gravity scale, 0 to 4, `none` read for a body no player controls), set by server code
+  (in predicted code, in `server { }`, as the engine's design for the lever has it),
+  taking effect from the player's next press on both machines, so the player's machine
+  predicts with it; it isn't saved, and a set needs `entity.movement` (built,
+  r7/engine-levers: the engine's `motion.set-gravity-scale` and `gravity-scale`,
+  feature `movement_gravity`). <!-- proof: test crates/patina-db/tests/grapple.rs::a_motions_step_is_as_the_trait_says; test crates/patina-db/tests/grapple.rs::the_grapple_links_with_its_motion; test e2e/manifold/tests/grapple.rs::a_grapple_is_predicted_pulls_and_ends_in_agreement; test e2e/manifold/tests/grapple.rs::the_end_handler_is_told_why; test e2e/manifold/tests/base_motions.rs::a_game_dashes_a_player_through_base_players_shortcut; test e2e/manifold/tests/base_motions.rs::a_game_launches_a_player_through_base_players_shortcut; test e2e/manifold/tests/base_motions.rs::a_game_leaps_a_player_through_base_players_shortcut; test e2e/manifold/tests/base_motions.rs::a_game_glides_a_player_through_base_players_shortcut; test crates/patina-db/tests/proofs_c_input.rs::tether_does_not_respond_to_the_movement_keys; test crates/patina-db/tests/proofs_c_input.rs::predicted_code_stops_its_bodys_motion_and_tethers_it; test crates/patina-db/tests/movement_settings.rs::a_set_is_the_engines_gravity_scale_of_the_body; test crates/patina-db/tests/movement_settings.rs::a_read_is_the_engines_scale_or_none; test crates/patina-db/tests/movement_settings.rs::each_refusal_of_a_set_fails_the_run; test crates/patina-db/tests/movement_settings.rs::it_is_server_codes_and_predicted_code_sets_it_in_a_server_block; test crates/patina-db/tests/movement_settings.rs::a_set_needs_entity_movement_in_the_mods_uses; test crates/patina-db/tests/movement_settings.rs::an_engine_without_movement_settings_builds_no_mod_that_uses_them; test e2e/manifold/tests/movement_settings.rs::a_game_lowers_a_players_gravity_and_her_throw_flies_higher; test e2e/manifold/tests/movement_settings.rs::a_gravity_set_in_a_server_block_applies_from_the_input_after_the_predicted_press -->
 - `entity.aim` is the eye position and view direction from the press's input frame, so
   both machines cast the same ray: `entity.aim.trace(within:, hits:, shape:)` with
   `hits:` `.blocks`, `.entities` or `.anything` and `shape:` `.ray` or `.sphere(r)`. A
@@ -3175,7 +3182,12 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   on, and the rest are cancelled and its `on load` runs. Putting it back restores
   everything. `/mods purge` removes them after confirming, destroying items through a
   "purged" sink. The server reports what's offline on start [X7; paused calls kept, not
-  dropped, as agreed with the guest-runtime engine spec, 2026-11-09]. (Not built: `/mods purge` and the start report of what is offline.) <!-- proof: untested a removed mod's blocks, components, items and paused calls kept offline and restored (the engine's); not-built /mods purge and the start report -->
+  dropped, as agreed with the guest-runtime engine spec, 2026-11-09]. (Built since
+  r7/engine-levers: the start report, which reads the save for what no loaded mod
+  declares, by namespace: block names and the chunks that hold them, component records,
+  stacks in containers, and paused calls of a mod not running; logged, and kept as the
+  world's `OfflineReport`. Not built: `/mods purge`, waiting on when a purge reaches what
+  is not loaded: unloaded chunks and offline players' records.) <!-- proof: test e2e/manifold/tests/removed_mods.rs::a_removed_mods_things_are_kept_offline_reported_and_restored; not-built /mods purge (when a purge reaches what is not loaded is the owner's question) -->
 - Safety is the host's to enforce, never the compiler's. The rule: scope by ownership
   first, ask consent only to reach beyond, and cap every size and rate a mod controls.
   Raised messages get size and rate caps like `emit`, and handlers declare the event
@@ -3184,8 +3196,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   keys are prefixed with the calling mod's id by the host, with a cap per mod per entity
   [decided by the owner, 2026-11-11; built in the second engine wave, 2026-11-14]. A
   mod built before the wave hears its own events, and entity events about entities
-  carrying any of its components. Not built yet: the check that a mod plays only its
-  own sounds or a dependency's. <!-- proof: test crates/patina-db/tests/crossmod.rs::d_a_mod_not_under_deps_gives_no_event_to_hear; not-built the host's check that a mod plays only its own sounds or a dependency's; untested the host's size and rate caps on raised messages, handlers declaring the keys they hear, entity handlers hearing only their component's entities, and the per-mod cooldown key prefix and cap -->
+  carrying any of its components. A mod plays only its own sounds, a dependency's, or a
+  dependent's (a mod that lists it opened its sounds to its code): the host refuses
+  another mod's sound in every path, predicted, server and client, by who declared it
+  (the engine's final list D40; found built in r7/engine-levers). <!-- proof: test crates/patina-db/tests/crossmod.rs::d_a_mod_not_under_deps_gives_no_event_to_hear; test e2e/manifold/tests/sound_owners.rs::a_mod_plays_its_own_and_its_dependencies_sounds_and_no_others; untested the host's size and rate caps on raised messages, handlers declaring the keys they hear, entity handlers hearing only their component's entities, and the per-mod cooldown key prefix and cap -->
 - A value whose type is a trait is a thing: one component of one entity that offers the
   trait. It holds the entity and the offering component's type, never a pointer or a
   position, so a reload of either mod leaves it meaningful. What can be done with one:

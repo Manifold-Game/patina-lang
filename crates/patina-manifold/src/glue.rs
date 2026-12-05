@@ -1084,6 +1084,11 @@ impl<'a> Glue<'a> {
                     self.player_teleport_fn(m)?
                 }
                 Lowering::PlayerSpeeds(_) => self.player_speeds_fn(m)?,
+                Lowering::MovementGravity => self.movement_gravity_fn(m)?,
+                Lowering::SetMovementGravity => {
+                    used.fail = true;
+                    self.set_movement_gravity_fn(m)?
+                }
                 Lowering::WorldTrace { func } => self.world_trace_fn(m, func)?,
                 Lowering::Trace { func } => {
                     for f in
@@ -1822,6 +1827,15 @@ impl<'a> Glue<'a> {
                                 vec![args[0].clone(), Operand::I32(i32::from(*k))],
                                 results,
                             ));
+                        }
+                        // The body, and for a set the value [P4].
+                        Lowering::MovementGravity => {
+                            needed.insert(binding);
+                            out.push(call(crate::body::MOVEMENT_GRAVITY, args, results));
+                        }
+                        Lowering::SetMovementGravity => {
+                            needed.insert(binding);
+                            out.push(call(crate::body::SET_MOVEMENT_GRAVITY, args, results));
                         }
                         // A player: peer, durable id, body; then the range.
                         Lowering::EntityWithin { .. } => {

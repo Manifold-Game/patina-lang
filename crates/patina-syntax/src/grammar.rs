@@ -1386,6 +1386,23 @@ impl Parser {
                 if self.expect(":") {
                     self.type_ref();
                 }
+                // `needs "entity.movement"`: the node a set needs [FL C09], as a
+                // host function's.
+                while self.at("needs") {
+                    self.start(K::NeedsClause);
+                    self.bump();
+                    if self.at_kind(K::Str) {
+                        self.start(K::Literal);
+                        self.bump();
+                        self.finish();
+                    } else {
+                        let found = self.found();
+                        self.error_here(format!(
+                            "expected the permission node as a string, found {found}"
+                        ));
+                    }
+                    self.finish();
+                }
             }
             _ => {
                 if self.at("(") {

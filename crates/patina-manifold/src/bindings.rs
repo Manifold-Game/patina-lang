@@ -474,6 +474,10 @@ pub enum Lowering {
     /// `player.walk_speed`, `sprint_speed`, `sneak_speed` (0, 1, 2):
     /// `player-body.body-speeds` [tier 1].
     PlayerSpeeds(u8),
+    /// `entity.movement.gravity`, read and set: `motion.gravity-scale` and
+    /// `set-gravity-scale` (P4's movement settings).
+    MovementGravity,
+    SetMovementGravity,
     /// `thing.path`: the entity as a path, when it carries the engine's
     /// `manifold-nav:path` (`entity.offering-on` by that one component) [tier 1].
     EntityPath,
@@ -902,7 +906,8 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:entity.pending"
         | "guest:input"
         | "guest:player.input"
-        | "guest:tags" => true,
+        | "guest:tags"
+        | "guest:movement" => true,
         "guest:item.cooldown_ready" => read_mode("manifold:entity/predicted#cooldown-ready-of"),
         "guest:input.held" => read_mode("manifold:entity/entity#input-held"),
         // A tag's question: the server's, or a press's [P3; tags-and-cues].
@@ -1384,6 +1389,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:input"
                 | "guest:player.input"
                 | "guest:tags"
+                // A body's movement settings are the body [P4].
+                | "guest:movement"
                 // The run's stack: the presser's machine has its record too
                 // [items-1, I-E5].
                 | "guest:item"
@@ -1579,6 +1586,11 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:player.walk_speed") => Lowering::PlayerSpeeds(0),
             Some("guest:player.sprint_speed") => Lowering::PlayerSpeeds(1),
             Some("guest:player.sneak_speed") => Lowering::PlayerSpeeds(2),
+            // A body's movement settings are the body; its gravity is the engine's
+            // gravity scale [P4's second lever].
+            Some("guest:movement") => Lowering::Model,
+            Some("Entity.movement_gravity") => Lowering::MovementGravity,
+            Some("Entity.set_movement_gravity") => Lowering::SetMovementGravity,
             Some("guest:entity.path") => Lowering::EntityPath,
             Some("guest:path.points") => Lowering::PathPoints,
             Some("guest:inventory") => Lowering::Inventory,
