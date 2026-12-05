@@ -1969,9 +1969,12 @@ fn what_a_mods_bytes_are() {
     // r3/types (X3, X5; 38,450 and 29,206 before): the census reads `thing.position`,
     // a block thing's cell centre, so its things are wide (handle, offer, lasting
     // form) to tell a cell from an entity: 2,047 bytes, 1,670 shipped.
+    // r3/types-fix (40,497 and 30,876 before): a wide thing's handle is the search's
+    // for the tick, so its entity is found again by its lasting id
+    // (`patina.var.entity.found`): 311 bytes, 212 shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (40_497, 30_876),
+        (40_808, 31_088),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).

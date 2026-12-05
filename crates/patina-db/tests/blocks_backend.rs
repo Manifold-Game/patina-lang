@@ -2881,7 +2881,10 @@ sound m:rime
     h.on("manifold:entity/entity#read-entities", |cx, args| {
         let handles = args[0].i32() as u32;
         let asked = u64::from_le_bytes(cx.mem.read(handles, 8).unwrap().try_into().unwrap());
-        assert_eq!(asked, KEEPER.0, "the entity read by its handle, not the search's");
+        assert_eq!(
+            asked, KEEPER.0,
+            "the entity read by its handle, not the search's"
+        );
         let rp = args[3].i32() as u32;
         let mut rows = Vec::new();
         rows.extend_from_slice(&1u32.to_le_bytes());
