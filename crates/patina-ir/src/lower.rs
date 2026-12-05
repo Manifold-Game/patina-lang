@@ -444,7 +444,8 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         | Ty::Speed
         | Ty::Acceleration
         | Ty::Spin
-        | Ty::Rate => vec![ValTy::F64],
+        | Ty::Rate
+        | Ty::Squared(_) => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         // A block read as a type: the cell's value [B6; blocks-1].
         Ty::BlockState(_) => vec![ValTy::I32],
@@ -9358,7 +9359,8 @@ impl Lw<'_> {
             | Ty::Speed
             | Ty::Acceleration
             | Ty::Spin
-            | Ty::Rate => {
+            | Ty::Rate
+            | Ty::Squared(_) => {
                 vec![Piece::Float]
             }
             Ty::Struct(s) => s.fields.iter().flat_map(|(_, t)| Self::shape(*t)).collect(),

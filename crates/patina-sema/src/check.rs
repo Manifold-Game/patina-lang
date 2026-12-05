@@ -14823,14 +14823,16 @@ impl Cx<'_> {
     }
 
     /// A maths function [P7]: `sin`, `cos` and `tan` of an angle, a plain number;
-    /// `asin`, `acos` and `atan` of a plain number, an angle; `atan2(y, x)` of two plain
-    /// numbers, the angle of the point (x, y); `exp`, `ln`, `pow` and `sqrt` of plain
-    /// numbers, a plain number. A plain number is no angle: it is offered its unit,
-    /// as anywhere an angle is wanted (a bare `0` is one). A quantity is no plain
-    /// number: it is made plain by dividing by its unit, as `round`'s is.
+    /// `asin`, `acos` and `atan` of a plain number, an angle; `atan2(y, x)` of two
+    /// values of one unit, or two plain numbers, the angle of the point (x, y);
+    /// `sqrt` of a plain number, a plain number, or of a squared quantity (`d * d`),
+    /// its kind; `exp`, `ln` and `pow` of plain numbers, a plain number [the owner's
+    /// decision, 2026-12-05]. A plain number is no angle: it is offered its unit, as
+    /// anywhere an angle is wanted (a bare `0` is one). A quantity is no plain number:
+    /// it is made plain by dividing by its unit, as `round`'s is.
     fn maths_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
         use crate::thir::Maths as M;
-        let (f, angle_in, arity, ty) = match t.text.as_str() {
+        let (f, angle_in, arity, mut ty) = match t.text.as_str() {
             "sin" => (M::Sin, true, 1, Ty::Float),
             "cos" => (M::Cos, true, 1, Ty::Float),
             "tan" => (M::Tan, true, 1, Ty::Float),
@@ -14844,15 +14846,19 @@ impl Cx<'_> {
             _ => (M::Sqrt, false, 1, Ty::Float),
         };
         if args.len() != arity {
-            let what = match (angle_in, arity) {
+            let what = match (angle_in, f) {
                 (true, _) => "one angle",
-                (false, 1) => "one number",
-                _ => "two numbers",
+                (false, M::Atan2) => "two values of one unit",
+                (false, M::Pow) => "two numbers",
+                _ => "one number",
             };
             self.report(diag(|| {
                 Diagnostic::error("P0216", range, format!("`{}` takes {what}", t.text))
             }));
             return error_expr(range);
+        }
+        if f == M::Atan2 {
+            return self.atan2_call(args, range);
         }
         let mut xs = Vec::new();
         for arg in args {
@@ -14869,23 +14875,18 @@ impl Cx<'_> {
                 x
             } else {
                 let x = self.expr(v, Some(Ty::Float));
-                if x.ty.is_quantity() {
-                    let unit = unit_of(x.ty);
-                    self.report(diag(|| {
-                        Diagnostic::error(
-                            "P0217",
-                            x.range,
-                            format!(
-                                "`{}` takes a plain number, but this is {}",
-                                t.text,
-                                x.ty.a()
-                            ),
-                        )
-                        .help(format!(
-                            "make it plain first by dividing by its unit: `{}(x / 1{unit})`",
-                            t.text
-                        ))
-                    }));
+                // The square root of a squared quantity is its kind: `sqrt(dx * dx +
+                // dz * dz)` of distances is a distance [the owner's decision,
+                // 2026-12-05].
+                if f == M::Sqrt
+                    && let Some(of) = x.ty.squared_of()
+                {
+                    ty = of;
+                    xs.push(x);
+                    continue;
+                }
+                if x.ty.has_unit() {
+                    self.unit_refused(t, &x);
                     return error_expr(range);
                 }
                 let x = self.coerce(x, Ty::Float);
@@ -14908,6 +14909,107 @@ impl Cx<'_> {
         }
     }
 
+    /// P0217: a maths function of plain numbers given a quantity, or `sqrt` given one
+    /// that isn't squared. Out of line: the expression path's frames stay small.
+    #[inline(never)]
+    #[cold]
+    fn unit_refused(&mut self, t: &SyntaxToken, x: &Expr) {
+        let one = one_of(x.ty);
+        let (name, what) = (t.text.clone(), x.ty.a());
+        let sqrt = name == "sqrt";
+        self.report(diag(|| {
+            let d = Diagnostic::error(
+                "P0217",
+                x.range,
+                if sqrt {
+                    format!("`sqrt` takes a plain number or a squared quantity, but this is {what}")
+                } else {
+                    format!("`{name}` takes a plain number, but this is {what}")
+                },
+            );
+            if sqrt {
+                d.help(format!(
+                    "a quantity times its own kind is squared, and its square root is that kind again (`sqrt(dx * dx + dz * dz)`); or make it plain first by dividing by its unit: `sqrt(x / {one})`"
+                ))
+            } else {
+                d.help(format!(
+                    "make it plain first by dividing by its unit: `{name}(x / {one})`"
+                ))
+            }
+        }));
+    }
+
+    /// `atan2(y, x)`: the angle of the point (x, y), of two values of one unit (two
+    /// distances, two speeds, two squared distances) or of two plain numbers. The
+    /// unit is the same on both sides, so the angle is the engine's `atan2` of the
+    /// values as kept, the same bits [P7; the owner's decision, 2026-12-05]. A bare
+    /// `0` takes the other's unit; a number written without one beside a quantity is
+    /// offered it (P0324); two different units are P0311, as `min` of two is.
+    fn atan2_call(&mut self, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let (Some(yv), Some(xv)) = (args[0].value(), args[1].value()) else {
+            return error_expr(range);
+        };
+        let mut y = self.expr(yv, None);
+        let want = if y.ty.has_unit() { y.ty } else { Ty::Float };
+        let mut x = self.expr(xv, Some(want));
+        if y.ty.is_error() || x.ty.is_error() {
+            return error_expr(range);
+        }
+        if y.ty.is_floating() && x.ty == Ty::Int {
+            self.coerce_zero(&mut x, y.ty);
+        } else if x.ty.is_floating() && y.ty == Ty::Int {
+            self.coerce_zero(&mut y, x.ty);
+        }
+        let plain = |t: Ty| matches!(t, Ty::Int | Ty::Float);
+        for side in [&y, &x] {
+            if !plain(side.ty) && !side.ty.has_unit() {
+                self.expect(side, Ty::Float, "`atan2`'s value");
+                return error_expr(range);
+            }
+        }
+        if plain(y.ty) && plain(x.ty) {
+            let float = |e: Expr| {
+                if e.ty == Ty::Int {
+                    *to_float(Box::new(e))
+                } else {
+                    e
+                }
+            };
+            let (y, x) = (float(y), float(x));
+            return Expr {
+                kind: ExprKind::Maths(crate::thir::Maths::Atan2, vec![y, x]),
+                ty: Ty::Angle,
+                range,
+            };
+        }
+        if y.ty != x.ty {
+            // A number written without its unit beside a quantity: offered the unit.
+            if y.ty.has_unit() && self.plain_number_given(&x, y.ty) {
+                self.expect(&x, y.ty, "`atan2`'s second value");
+                return error_expr(range);
+            }
+            if x.ty.has_unit() && self.plain_number_given(&y, x.ty) {
+                self.expect(&y, x.ty, "`atan2`'s first value");
+                return error_expr(range);
+            }
+            let (ay, ax) = (self.a(y.ty), self.a(x.ty));
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0311",
+                    x.range,
+                    format!("`atan2` takes two values of one unit, and these are {ay} and {ax}"),
+                )
+                .help("give it two of a kind, as `atan2(dz, dx)` of two distances, or two plain numbers")
+            }));
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::Maths(crate::thir::Maths::Atan2, vec![y, x]),
+            ty: Ty::Angle,
+            range,
+        }
+    }
+
     /// `round(x)`, `floor(x)`, `ceil(x)` [B8].
     #[allow(clippy::wrong_self_convention)]
     fn to_int(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
@@ -14926,12 +15028,8 @@ impl Cx<'_> {
             return error_expr(range);
         };
         let x = self.expr(v, Some(Ty::Float));
-        if x.ty.is_quantity() {
-            let unit = match x.ty {
-                Ty::Time => "1s",
-                Ty::Distance => "1m",
-                _ => "1deg",
-            };
+        if x.ty.has_unit() {
+            let unit = one_of(x.ty);
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0217",
@@ -15580,7 +15678,12 @@ impl Cx<'_> {
             (x, y, BinOp::Add | BinOp::Sub) if x == y && x.is_floating() => Some(x),
             (x, Ty::Float, BinOp::Mul | BinOp::FDiv) if x.is_floating() => Some(x),
             (Ty::Float, y, BinOp::Mul) if y.is_floating() => Some(y),
-            (x, y, BinOp::FDiv) if x == y && x.is_quantity() => Some(Ty::Float),
+            (x, y, BinOp::FDiv) if x == y && x.has_unit() => Some(Ty::Float),
+            // A quantity times its own kind is that kind squared (`dx * dx`, m²), and
+            // over the kind the kind again; `sqrt` gives the kind back [P7; the
+            // owner's decision, 2026-12-05].
+            (x, y, BinOp::Mul) if x == y && x.is_quantity() => Some(Ty::squared(x)),
+            (Ty::Squared(x), y, BinOp::FDiv) if *x == y => Some(y),
             // A rate: a speed for a time is a distance, a distance over a time a
             // speed [D10].
             (Ty::Speed, Ty::Time, BinOp::Mul) | (Ty::Time, Ty::Speed, BinOp::Mul) => {
@@ -17024,6 +17127,15 @@ fn brush_edit_fix(target: &str, args: &[ast::Arg<'_>]) -> (&'static str, Vec<cra
 pub const MATHS_NAMES: [&str; 11] = [
     "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "ln", "pow", "sqrt",
 ];
+
+/// One of a quantity's unit, as a value to divide by: `1m`, or `(1m * 1m)` of a
+/// squared distance.
+fn one_of(ty: Ty) -> String {
+    match ty.squared_of() {
+        Some(of) => format!("(1{0} * 1{0})", unit_of(of)),
+        None => format!("1{}", unit_of(ty)),
+    }
+}
 
 fn unit_of(want: Ty) -> &'static str {
     match want {

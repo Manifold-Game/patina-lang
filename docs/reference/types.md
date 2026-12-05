@@ -67,6 +67,10 @@ carry through arithmetic:
   (`{round(s / 1deg/s)}`);
 - a number over a time is a `rate` (`2/s`), a number over a rate is a `time`, and a rate
   times a time is a plain number;
+- a quantity times its own kind is that kind squared (`dx * dx`, a squared distance,
+  m²): squared quantities of one kind add, compare and scale as their kind does, over
+  their kind are that kind again, and `sqrt` of one is its kind. No type is written for
+  a squared quantity: a local holds it;
 - adding or comparing two quantities needs the same kind, and a plain number is not a
   quantity, except `0`.
 
@@ -81,12 +85,16 @@ functions are these:
 |---|---|---|
 | `sin(a)`, `cos(a)`, `tan(a)` | an angle | a `float` |
 | `asin(x)`, `acos(x)`, `atan(x)` | a `float` | an angle |
-| `atan2(y, x)` | two `float`s | the angle of the point (x, y) from the x axis, -180° to 180° |
-| `exp(x)`, `ln(x)`, `sqrt(x)` | a `float` | a `float` |
+| `atan2(y, x)` | two values of one unit, or two `float`s | the angle of the point (x, y) from the x axis, -180° to 180° |
+| `sqrt(x)` | a `float`, or a squared quantity | a `float`, or the quantity's kind |
+| `exp(x)`, `ln(x)` | a `float` | a `float` |
 | `pow(x, y)` | two `float`s | `x` to the `y` |
 
-A whole number is taken as a float (`sqrt(n)`); a quantity is made plain first, by
-dividing by its unit (`sqrt(d / 1m)`). Each is the engine's deterministic version, the
+A whole number is taken as a float (`sqrt(n)`). `atan2` takes two values of the same
+unit, whatever it is (`atan2(dz, dx)` of two distances), and a bare `0` takes the
+other's. `sqrt` of a squared quantity is its kind: `sqrt(dx * dx + dz * dz)` of two
+distances is a distance. Any other quantity is made plain first, by dividing by its
+unit (`exp(t / 1s)`, `ln(d / 1m)`). Each is the engine's deterministic version, the
 same bits on every machine, so predicted code may use them ([Predicted
 handlers](events.md#predicted-handlers)).
 
@@ -100,6 +108,20 @@ component Runner {
         let lap_time = lap / speed          // a time
         let per_minute = 1min / lap_time    // a float
         laps = floor(per_minute)
+    }
+}
+```
+
+```patina
+component Compass {
+    var heading = 0deg
+    var reach = 0m
+
+    on use(by: Player) {
+        let dx = 3m
+        let dz = 4m
+        heading = atan2(dz, dx)               // an angle
+        reach = sqrt(dx * dx + dz * dz)       // a distance: 5m
     }
 }
 ```

@@ -104,7 +104,8 @@ pub fn stored(ty: Ty) -> Stored {
         | Ty::Speed
         | Ty::Acceleration
         | Ty::Spin
-        | Ty::Rate => Stored::F64,
+        | Ty::Rate
+        | Ty::Squared(_) => Stored::F64,
         Ty::Bool | Ty::Enum(_) => Stored::I32,
 
         _ => Stored::Bytes,

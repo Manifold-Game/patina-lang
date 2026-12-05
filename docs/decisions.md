@@ -254,8 +254,9 @@ not listed here is still open.
   as a type [the owner's decision, 2026-12-04]). A bare `0` works for any unit. Game time
   is an API, not a unit (`on dawn`, `world.clock.now > 20:00`) [`h` and `d` listed to
   match the compiler, 2026-11-20]. A block timer's interval counts in ticks (`on every
-  20t`, blocks-1b, below). (Not built yet: a time or a rate counted in ticks anywhere else,
-  `wait 20t` or `2/t`, P0902: how long a tick lasts is the world's.) <!-- proof: test crates/patina-db/tests/blocks_1b.rs::a_block_timer_in_ticks_is_the_engines_count_of_ticks; test crates/patina-db/tests/spin.rs::a_spin_is_kept_in_radians_a_second; test crates/patina-db/tests/spin.rs::a_spin_for_a_time_is_an_angle; test crates/patina-db/tests/spin.rs::a_spin_and_an_angle_do_not_add; test crates/patina-db/tests/spin.rs::a_spin_is_written_spin; ladder conformance/D10; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_plain_number_where_a_quantity_is_wanted_is_offered_its_own_unit; test crates/patina-syntax/tests/src/lex_test.rs::quantities_and_errors; ladder examples/scripts/03-minigame/mistakes/m2.pta; not-built a time or rate counted in ticks outside a block timer (P0902) -->
+  20t`, blocks-1b, below); a time or a rate counted in ticks anywhere else (`wait 20t`,
+  `2/t`) is refused, P0902: how long a tick lasts is the world's (blocks-1b: ticks are
+  taken only in a block timer's interval, the owner's decision of 2026-11-20). <!-- proof: test crates/patina-db/tests/blocks_1b.rs::a_block_timer_in_ticks_is_the_engines_count_of_ticks; test crates/patina-db/tests/spin.rs::a_spin_is_kept_in_radians_a_second; test crates/patina-db/tests/spin.rs::a_spin_for_a_time_is_an_angle; test crates/patina-db/tests/spin.rs::a_spin_and_an_angle_do_not_add; test crates/patina-db/tests/spin.rs::a_spin_is_written_spin; ladder conformance/D10; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_plain_number_where_a_quantity_is_wanted_is_offered_its_own_unit; test crates/patina-syntax/tests/src/lex_test.rs::quantities_and_errors; ladder examples/scripts/03-minigame/mistakes/m2.pta; test crates/patina-db/tests/blocks_1b.rs::ticks_are_refused_outside_a_block_timer_and_when_not_whole; test crates/patina-db/tests/lang_core_3.rs::a_rate_a_tick_is_refused_with_words; error P0902 -->
 - `2/s` is a rate: a number over a time is a rate, a number over a rate is a time, and a
   rate times a time is a number [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-db/tests/tower_defense.rs::a_rate_and_a_time; ladder examples/scripts/04-tower-defense/mistakes/t1.pta -->
 - `+=`, `-=`, `*=` and `/=` exist; `++` and `--` don't [C6]. <!-- proof: test crates/patina-sema/tests/check.rs::the_counter_checks; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_quantity_is_scaled_by_a_plain_number; test crates/patina-syntax/tests/src/lib_test.rs::rejected_syntax_is_refused -->
@@ -1103,11 +1104,12 @@ call below decided within the rules, owner to confirm, with its alternative]:
 
 - `wait 7s` pauses only that code. Nothing else runs between two of your lines, so there
   are no races. No `async` is needed: the studio marks functions that wait. Waits use game
-  time, `t` counts ticks (not built yet, P0902), and pausing the game pauses them. A world
+  time, `t` counts ticks (in a block timer's interval only, blocks-1b below: `wait 20t` is
+  refused, P0902), and pausing the game pauses them. A world
   held for debugging (`/scripts hold`, in a development session) pauses waits exactly as a
   paused game does [M2]. Code that schedules a later call instead (`after(7s, then: f)`)
   is refused with an explanation of M2: code waits where it stands (P0861) [built
-  2026-11-19, rung 17; decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-sema/tests/check.rs::a_scheduled_call_is_taught_as_a_wait; error P0861; test e2e/manifold/tests/probes_server.rs::a_handler_that_waits_finishes_later; test crates/patina/tests/lsp_protocol.rs::a_fill_hovers_as_a_wait; not-built `wait 20t` and other tick counts (P0902); untested /scripts hold and a paused game pausing waits -->
+  2026-11-19, rung 17; decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-sema/tests/check.rs::a_scheduled_call_is_taught_as_a_wait; error P0861; test e2e/manifold/tests/probes_server.rs::a_handler_that_waits_finishes_later; test crates/patina/tests/lsp_protocol.rs::a_fill_hovers_as_a_wait; test crates/patina-db/tests/blocks_1b.rs::ticks_are_refused_outside_a_block_timer_and_when_not_whole; error P0902; untested /scripts hold and a paused game pausing waits -->
 - A paused call waits with its owner. While the owner is away (unloaded, its player
   offline, its mod not running) nothing of it runs and play time goes on; going away
   cancels nothing, so no `defer` runs. Back after its time, the call wakes once, at the
@@ -2583,7 +2585,17 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   it: `cos(angle)` and `tan(angle)` give a `float` (skipping the large reduction as `sin`
   does); `asin`, `acos` and `atan` of a `float` and `atan2(y, x)` of two give an angle;
   `exp`, `ln` (libm's `log`), `pow(x, y)` and `sqrt` are of plain floats, and a quantity
-  is made plain first by dividing by its unit [the owner's decision, 2026-12-04]; every collection and query has a fixed order. The studio
+  is made plain first by dividing by its unit [the owner's decision, 2026-12-04].
+  Quantities go through two of them: `atan2(y, x)` takes two values of the same unit
+  (any unit, or both plain) and gives an angle, and `sqrt` takes a squared unit (m², a
+  distance times a distance) and gives the unit; the others stay of plain numbers [the
+  owner's decision, 2026-12-05]. (Built 2026-12-05, r4/units: a quantity times its own
+  kind is a squared quantity, which adds, compares and scales as its kind does, is its
+  kind again over its kind, and has no written type, so a local holds it; `atan2` of
+  two different units is P0311, as `min` of two is, and a number written without its
+  unit beside a quantity is offered it, P0324; `sqrt` of a quantity that isn't squared
+  is P0217. A value is kept in its kind's own unit, so the answers are the engine's
+  `atan2` and `sqrt` of the values as kept, the same bits.) Every collection and query has a fixed order. The studio
   compares predicted runs on both sides and shows where they diverged: the first effect
   that differs, in the engine's journal order, not the source's. A run's synced writes
   come first (component by component in type-id order, each component's changed vars in
@@ -2596,7 +2608,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   pinned by the compiler's `e2e/manifold/tests/frost.rs`, where `casts += 1` is effect
   0 below the cooldown it started]. The same rules
   keep server code repeatable for replays; only `now()` and client code may differ per
-  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; untested random in predicted code seeded from the prediction salt; test crates/patina-ir/tests/maths.rs::sin_is_the_engines_to_the_bit; test crates/patina-db/tests/maths.rs::sin_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::sin_of_an_angle_is_a_number; test crates/patina-ir/tests/maths.rs::cos_and_tan_are_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::the_inverse_trig_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::atan2_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::exp_ln_and_sqrt_are_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::pow_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::each_function_brings_only_what_it_calls; test crates/patina-db/tests/maths.rs::each_maths_function_runs_with_its_units; test crates/patina-db/tests/maths.rs::the_maths_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::a_quantity_is_made_plain_first; ladder conformance/P7 -->
+  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; untested random in predicted code seeded from the prediction salt; test crates/patina-ir/tests/maths.rs::sin_is_the_engines_to_the_bit; test crates/patina-db/tests/maths.rs::sin_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::sin_of_an_angle_is_a_number; test crates/patina-ir/tests/maths.rs::cos_and_tan_are_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::the_inverse_trig_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::atan2_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::exp_ln_and_sqrt_are_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::pow_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::each_function_brings_only_what_it_calls; test crates/patina-db/tests/maths.rs::each_maths_function_runs_with_its_units; test crates/patina-db/tests/maths.rs::the_maths_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::a_quantity_is_made_plain_first; test crates/patina-db/tests/maths.rs::atan2_takes_two_values_of_one_unit; test crates/patina-db/tests/maths.rs::sqrt_of_a_squared_quantity_is_its_kind; test crates/patina-db/tests/maths.rs::quantities_go_through_the_maths_in_predicted_code; test crates/patina-db/tests/maths.rs::atan2_of_two_units_or_sqrt_of_one_unsquared_is_refused; test crates/patina-sema/tests/check.rs::a_quantity_times_its_kind_is_squared_and_sqrt_gives_it_back; test crates/patina-sema/tests/check.rs::atan2_takes_two_values_of_one_unit; error P0311; error P0217; ladder conformance/P7 -->
 
 - Predicted code is checked where it is written (P3), at the line, outside `server
   { }`: reading a plain `var`, changing one, calling the host for what only the server
@@ -4088,6 +4100,8 @@ time of day is the same for every reader, the owner's decisions of 2026-12-04); 
 trait function that `fails`; a mod's type named like an engine enum whose cases carry
 values; `with Brain` against the engine; qualifying a clashing name; a narrower
 type on a mod's own event; another entity's waiting function, and another mod's
-started or raced; times in ticks outside a block timer. Functions and constants outside a component,
+started or raced. Times in ticks outside a block timer, listed here until 2026-12-05,
+are a decided refusal (P0902; blocks-1b: ticks are taken only in a block timer's
+interval). Functions and constants outside a component,
 open here until 2026-12-02, are decided and built (D4, under "Functions and constants at the
 top of a file").

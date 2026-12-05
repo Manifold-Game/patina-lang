@@ -166,6 +166,7 @@ static OPTS: Store<Ty> = store();
 static LISTS: Store<Ty> = store();
 static MAPS: Store<(Ty, Ty)> = store();
 static RANGES: Store<Ty> = store();
+static SQUARES: Store<Ty> = store();
 static STRUCTS: Store<StructTy> = store();
 static PAYLOADS: Store<PayloadTy> = store();
 static BLOCK_STATES: Store<String> = store();
@@ -216,6 +217,7 @@ pub fn interned() -> usize {
         + lock(&LISTS).count
         + lock(&MAPS).count
         + lock(&RANGES).count
+        + lock(&SQUARES).count
         + lock(&STRUCTS).count
         + lock(&PAYLOADS).count
         + lock(&BLOCK_STATES).count
@@ -249,6 +251,7 @@ pub unsafe fn collect() {
         lock(&PAYLOADS),
     );
     let mut block_states = lock(&BLOCK_STATES);
+    let mut squares = lock(&SQUARES);
     GENERATION.fetch_add(1, Ordering::Relaxed);
     free(&mut opts);
     free(&mut lists);
@@ -257,6 +260,7 @@ pub unsafe fn collect() {
     free(&mut structs);
     free(&mut payloads);
     free(&mut block_states);
+    free(&mut squares);
 }
 
 /// A type of the host's prelude (`host type Item: asset(item)`), by its index there.
@@ -291,6 +295,11 @@ pub enum Ty {
     Spin,
     /// How often (`2/s`), a second [T5]. One over a rate is a time.
     Rate,
+    /// A quantity times its own kind (`d * d`, a distance times a distance: m²), in
+    /// its kind's unit squared, by the kind [P7; the owner's decision, 2026-12-05].
+    /// No type is written for one: a local holds it, it adds, compares and scales as
+    /// its kind does, and `sqrt` gives its kind back.
+    Squared(Interned<Ty>),
     /// A point in real-world time (`now()`), in milliseconds since 1970 UTC [A8].
     Moment,
     /// A time of the world's day (`world.clock.now`, `20:00`), in whole seconds from
@@ -426,6 +435,29 @@ impl Ty {
             return of;
         }
         Ty::Range(intern(&RANGES, of))
+    }
+
+    /// A quantity times its own kind: `d * d` of a distance is a squared distance
+    /// [P7; the owner's decision, 2026-12-05]. Interned, so a type stays `Copy`.
+    pub fn squared(of: Ty) -> Ty {
+        if of.is_error() {
+            return of;
+        }
+        Ty::Squared(intern(&SQUARES, of))
+    }
+
+    /// The kind a squared quantity is the square of: what `sqrt` gives of it.
+    pub fn squared_of(self) -> Option<Ty> {
+        match self {
+            Ty::Squared(t) => Some(*t),
+            _ => None,
+        }
+    }
+
+    /// A number with a unit, or a squared one: what a function of plain numbers
+    /// refuses until it is made plain.
+    pub fn has_unit(self) -> bool {
+        self.is_quantity() || matches!(self, Ty::Squared(_))
     }
 
     /// What a range counts.
@@ -573,7 +605,7 @@ impl Ty {
         }
     }
 
-    /// A float underneath: plain floats and quantities.
+    /// A float underneath: plain floats, quantities and squared quantities.
     pub fn is_floating(self) -> bool {
         matches!(
             self,
@@ -585,6 +617,7 @@ impl Ty {
                 | Ty::Acceleration
                 | Ty::Spin
                 | Ty::Rate
+                | Ty::Squared(_)
         )
     }
 
@@ -650,6 +683,7 @@ impl Ty {
             Ty::Map(kv) => format!("[{}: {}]", kv.0.name(n), kv.1.name(n)),
             Ty::Opt(t) => format!("{}?", t.name(n)),
             Ty::Range(t) => format!("range of {}s", t.name(n)),
+            Ty::Squared(t) => format!("squared {}", t.name(n)),
             other => other.to_string(),
         }
     }
@@ -709,6 +743,7 @@ impl fmt::Display for Ty {
             Ty::List(t) => return write!(f, "[{t}]"),
             Ty::Map(kv) => return write!(f, "[{}: {}]", kv.0, kv.1),
             Ty::Range(t) => return write!(f, "range of {t}s"),
+            Ty::Squared(t) => return write!(f, "squared {t}"),
             Ty::Entity => "Entity",
             Ty::Player => "Player",
             Ty::Host(_) => "{host type}",
