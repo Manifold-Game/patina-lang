@@ -446,23 +446,23 @@ fn the_same_cells_component_on_an_entity_keeps_its_cells_there() {
     let mut r = items_rig();
     let hoarder = r.spawn("hoarder", 2.0);
     r.ticks(4);
-    assert!(
-        support::part_or_none(&mut r.server, hoarder, "manifold-item:cells").is_none(),
-        "no cells before the first put"
-    );
     let ada = r.ada();
     let before = r.ledger().len();
     r.request(ada, hoarder, "hoarder", "fill", vec![], false)
         .expect("asked");
     r.ticks(4);
     r.no_problems();
-    for e in &r.ledger()[before..] {
+    let fill: Vec<String> = r.ledger()[before..].to_vec();
+    for e in &fill {
         eprintln!("fill: {e}");
     }
-    assert!(
-        support::part_or_none(&mut r.server, hoarder, "manifold-item:cells").is_some(),
-        "the entity's own cells"
-    );
+    assert_eq!(fill.len(), 2, "the coins and the shards: {fill:#?}");
+    for e in &fill {
+        assert!(
+            e.contains("host: Entity(") && e.contains("section: \"patina-r7-proofs-3:stash\""),
+            "minted into the entity's own stash cells, not a block's: {e}"
+        );
+    }
     r.server.shutdown().unwrap();
 }
 

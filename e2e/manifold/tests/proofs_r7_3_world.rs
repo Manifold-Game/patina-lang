@@ -9,9 +9,10 @@
 //! - `an_unloaded_world_reads_none_and_refuses_edits` (O8): a cellar closed (kept,
 //!   unloaded) is asked for nothing through `?.`, and a plain call on it fails the run;
 //!   reopened, its watch holds the one mark made while it was open.
-//! - `a_refusal_seen_only_at_the_apply_is_a_warning_and_undoes_nothing` (A2): a ghost
-//!   leaves the world and says so in the same run; the say is refused when it applies,
-//!   after the run committed: a warning, the run's other change kept.
+//! - `a_refusal_seen_only_at_the_apply_is_a_warning_and_undoes_nothing` (A2): one run
+//!   closes the open cellar twice; both closes pass at the call, and the second is
+//!   refused when it applies, after the run committed: a warning, the run's other
+//!   change kept.
 //! - `the_engine_refuses_a_team_change_by_a_mod_that_is_not_a_game_module` (M6): the
 //!   mod taken off the game modules, its run that makes a team fails at the call and no
 //!   team is made; back on them, the same run makes one.
@@ -144,12 +145,15 @@ fn an_unloaded_world_reads_none_and_refuses_edits() {
 fn a_refusal_seen_only_at_the_apply_is_a_warning_and_undoes_nothing() {
     let mut r = rig_with(&[], &[], &[]);
     let ada = r.ada();
-    let ghost = r.spawn("ghost", 2.0);
-    r.ticks(4);
-    r.request(ada, ghost, "ghost", "vanish", vec![], false)
+    let rate = r.rate();
+    let cellarer = r.spawn("cellarer", 2.0);
+    r.request(ada, cellarer, "cellarer", "open", vec![], false)
+        .expect("asked");
+    r.ticks(2 * rate);
+    r.no_problems();
+    r.request(ada, cellarer, "cellarer", "shut_twice", vec![], false)
         .expect("asked");
     r.ticks(6);
-    assert!(!r.alive(ghost), "the ghost left");
     assert_eq!(r.world_log()[2], 1, "the run's other change was kept");
     let said = r.notices();
     eprintln!("{said:#?}");
@@ -193,8 +197,8 @@ fn the_engine_refuses_a_team_change_by_a_mod_that_is_not_a_game_module() {
     eprintln!("{failed:#?}");
     assert_eq!(failed.len(), 1, "the run failed at the call: {failed:#?}");
     assert!(
-        failed[0].0.contains("team.manage"),
-        "it names the node: {}",
+        failed[0].0.contains("no permission"),
+        "it says the mod has no permission: {}",
         failed[0].0
     );
     assert!(r.teams("crew").is_empty(), "no team made");

@@ -1,5 +1,0 @@
-Archetype(id: "patina-r7-proofs-3:ghost", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "patina-r7-proofs-3:ghost": (),
-    })

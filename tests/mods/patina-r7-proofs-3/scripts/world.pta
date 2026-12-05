@@ -84,16 +84,14 @@ component Cellarer {
         let w = cellar ?? return
         reread = w.WorldWatch.count()
     }
-}
 
-// Leaves the world and says so in the same run: the say is refused at the apply.
-component Ghost {
-    sync event gone
-
-    on request vanish(player: Player) {
+    // Both closes pass at the call (the world is open then); the second is
+    // refused when it applies, after the first closed it.
+    on request shut_twice(player: Player) {
+        let w = cellar ?? return
         world.Log.vanish()
-        entity.despawn()
-        emit gone
+        w.close()
+        w.close()
     }
 }
 
