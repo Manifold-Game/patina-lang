@@ -136,6 +136,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         loops: 0,
         server_loops: 0,
         map_ok: false,
+        block_mod: None,
         task: None,
         cell: false,
         mask: false,
@@ -570,6 +571,10 @@ struct Cx<'a> {
     /// The next expression checked is where a map may stand: what it is asked of,
     /// an entry's key, or the map a loop goes over [A5]. Taken by [`Self::expr`].
     map_ok: bool,
+    /// The dependency the next member of a found block names its block type by
+    /// (`thing.block?.beltworks.Conveyor`) [X1, X5]. Taken by
+    /// [`Self::found_block_member`].
+    block_mod: Option<String>,
     /// The function is one a brain names as a task [H4]: its name. Every way out
     /// says how it went.
     task: Option<String>,
@@ -4250,9 +4255,121 @@ impl Cx<'_> {
         {
             return e;
         }
+        // `thing.block?.beltworks.Conveyor`: a found block asked whether it is a
+        // dependency's block type, named by its mod, as `beltworks.Speed` names a
+        // type [X1, X5].
+        if let AK::Field {
+            base: Some(inner),
+            name: Some(m),
+        } = b.kind()
+            && let Some(id) = self.mod_member(inner, m)
+        {
+            return self.mod_member_field(inner, m, id, b, n, node, range);
+        }
+        if let AK::OptField {
+            base: Some(inner),
+            name: Some(m),
+        } = b.kind()
+            && let Some(id) = self.mod_member(inner, m)
+        {
+            return self.mod_member_opt_field(inner, m, id, b, n, range);
+        }
         let receiver = self.receiver(b);
         let said = self.diags.len();
         let out = self.chained(b, receiver, n, None, range, How::default());
+        if out.ty.is_error() && self.diags.len() == said + 1 {
+            self.continued_case(node, n, said);
+        }
+        out
+    }
+
+    /// The mod `m` names in `inner.m`, where that may be a dependency's name before
+    /// one of its types (`thing.block?.beltworks.Conveyor`): `m` names exactly one
+    /// mod, no local, and `inner.m` is none of what [`Self::field`] tells apart
+    /// before it reads its receiver [X1, X5].
+    fn mod_member(&self, inner: ast::Expr<'_>, m: &SyntaxToken) -> Option<String> {
+        if self.lookup(&m.text).is_some() {
+            return None;
+        }
+        if let AK::Name(t) = inner.kind()
+            && self.lookup(&t.text).is_none()
+            && (self.old.as_deref() == Some(t.text.as_str())
+                || (t.text == "block" && self.component.is_block()))
+        {
+            return None;
+        }
+        if self.type_expr(inner).is_some() || self.engine_type(inner).is_some() {
+            return None;
+        }
+        match self.cx.prelude.mods_written(&m.text)[..] {
+            [one] => Some(one.to_string()),
+            _ => None,
+        }
+    }
+
+    /// `inner?.m.n`, `m` naming mod `id` ([`Self::mod_member`]): on a block that
+    /// may be there (`thing.block?.rollers.Conveyor`), whether it is that mod's
+    /// block type `n`, `none` when there is no block; on anything else,
+    /// `inner?.m` as [`Self::opt_member`] reads it, then its `n`. `inner` is
+    /// checked once.
+    #[inline(never)]
+    fn mod_member_opt_field(
+        &mut self,
+        inner: ast::Expr<'_>,
+        m: &SyntaxToken,
+        id: String,
+        b: ast::Expr<'_>,
+        n: &SyntaxToken,
+        range: TextRange,
+    ) -> Expr {
+        let value = self.asked_base(inner);
+        if matches!(value.ty, Ty::Opt(t) if *t == Ty::FoundBlock) {
+            self.block_mod = Some(id);
+            let out = self.opt_member_on(value, n, None, range, How::default());
+            self.block_mod = None;
+            return out;
+        }
+        let mut mid = self.opt_member_on(value, m, None, b.0.range, How::default());
+        self.expr_end(&mut mid, true, None);
+        self.chained(b, Box::new(mid), n, None, range, How::default())
+    }
+
+    /// `inner.m.n`, `m` naming mod `id` ([`Self::mod_member`]): on a found block,
+    /// whether it is that mod's block type `n`; on anything else, `inner.m` read
+    /// as [`Self::field`] reads it, then its `n`. `inner` is checked once.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn mod_member_field(
+        &mut self,
+        inner: ast::Expr<'_>,
+        m: &SyntaxToken,
+        id: String,
+        b: ast::Expr<'_>,
+        n: &SyntaxToken,
+        node: &SyntaxNode,
+        range: TextRange,
+    ) -> Expr {
+        let receiver = self.receiver(inner);
+        // As [`Self::chained`] goes on after a `?.`.
+        let found_block = receiver.ty == Ty::FoundBlock
+            || (!matches!(inner.kind(), AK::Paren(_))
+                && matches!(receiver.ty, Ty::Opt(_))
+                && matches!(&receiver.kind, ExprKind::OptChain { then, .. }
+                    if then.ty == Ty::FoundBlock));
+        if found_block {
+            self.block_mod = Some(id);
+            let out = self.chained(inner, receiver, n, None, range, How::default());
+            self.block_mod = None;
+            return out;
+        }
+        let said = self.diags.len();
+        let mut mid = self.chained(inner, receiver, m, None, b.0.range, How::default());
+        if mid.ty.is_error() && self.diags.len() == said + 1 {
+            self.continued_case(b.0, m, said);
+        }
+        self.expr_end(&mut mid, true, None);
+        let said = self.diags.len();
+        let out = self.chained(b, Box::new(mid), n, None, range, How::default());
         if out.ty.is_error() && self.diags.len() == said + 1 {
             self.continued_case(node, n, said);
         }
@@ -9508,17 +9625,27 @@ impl Cx<'_> {
     /// block type is asked by the key its surface names; a name two dependencies
     /// share, written bare, is P0609, as a component's is.
     fn found_block_member(&mut self, n: &SyntaxToken, called: bool) -> MemberOf {
-        if !called && n.text == "position" {
+        // `thing.block?.beltworks.Conveyor`: the type named by its mod [X1].
+        let module = self.block_mod.take();
+        if !called && module.is_none() && n.text == "position" {
             return MemberOf::BlockCentre;
         }
         // The mod's own block type of the name, a dependency's the file imports
-        // under it, or the one dependency's that has it [X1].
-        let held = self.held(&n.text);
-        let block = self
-            .cx
-            .components
-            .iter()
-            .find(|c| c.is_block() && c.name == held);
+        // under it, or the one dependency's that has it [X1]; named by its mod,
+        // that mod's.
+        let held = match &module {
+            Some(m) => self.cx.prelude.component_name("", Some(m), &n.text),
+            None => self.held(&n.text),
+        };
+        let block = self.cx.components.iter().find(|c| {
+            c.is_block()
+                    && c.name == held
+                    // Named by its mod, that mod's: a dependency's, or the mod's own.
+                    && module.as_ref().is_none_or(|m| match &c.foreign {
+                        Some(f) => f == m,
+                        None => *m == self.cx.prelude.module,
+                    })
+        });
         if !called && let Some(c) = block {
             // Its type's key: its definition's, or the one its mod's surface names.
             let key = c.block.as_ref().and_then(|b| b.key.clone());
@@ -9540,6 +9667,17 @@ impl Cx<'_> {
             // A block of the mod's own with no definition is reported where it is
             // declared.
             return key.map_or(MemberOf::Unknown, MemberOf::BlockAs);
+        }
+        if let Some(m) = module {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0438",
+                    n.range,
+                    format!("`{}` has no block type `{}`.", m.replace('-', "_"), n.text),
+                )
+                .help("a mod's block type is named by its mod when it is a `pub block` of that mod")
+            }));
+            return MemberOf::Unknown;
         }
         if !called && let Some((a, b)) = self.cx.prelude.component_clash(&n.text) {
             let d = crate::items::clash_error(&n.text, "block type", a, b, n.range);
@@ -13102,6 +13240,18 @@ impl Cx<'_> {
         how: How,
     ) -> Expr {
         let value = self.asked_base(base);
+        self.opt_member_on(value, name, call, range, how)
+    }
+
+    /// [`Self::opt_member`] of the value before the `?.`, already checked.
+    fn opt_member_on(
+        &mut self,
+        value: Expr,
+        name: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
         let inner = match value.ty {
             Ty::Opt(t) => *t,
             Ty::Error => {

@@ -29,7 +29,8 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
 - A name two dependencies share, a component's or a type's, is in scope from neither,
   and using it bare is an error where it is used (P0609). Say which by its mod (`needs
   belt: beltworks.Conveyor`, `world.all(minecarts.Conveyor)`, `beltworks.Speed.fast`,
-  `beltworks.Pos(x: 1)`), or rename one for a file. Each dependency's own surface still
+  `beltworks.Pos(x: 1)`, a found block's `thing.block?.beltworks.Conveyor`), or rename
+  one for a file. Each dependency's own surface still
   names its types bare: `beltworks`' `fn set(s: Speed)` takes beltworks' `Speed`, and its
   `pub type Pace = Speed` is beltworks' `Speed` too. A value a qualified query
   found carries the qualification: in `for belt in world.all(beltworks.Conveyor)`,
