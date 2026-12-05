@@ -1,0 +1,53 @@
+// Fills (proofs_f_fills.rs): a fill acts as the player who caused the run, else the
+// mod; a refusal's words; a refusal at the call doesn't pause.
+component Mason {
+    sync var outcome = 0
+    sync var count = 0
+    var armed = 0
+    var target = 0
+
+    // 1: the two cells three above; 2: a cell far off, not loaded.
+    fn area(aim: int) -> Area {
+        let h = entity.position.block
+        if aim == 2 {
+            let far = BlockPos(x: h.x + 4000, y: h.y + 3, z: h.z)
+            return Area.box(far, to: far)
+        }
+        let a = BlockPos(x: h.x, y: h.y + 3, z: h.z)
+        return Area.box(a, to: BlockPos(x: h.x + 1, y: h.y + 3, z: h.z))
+    }
+
+    fn pave(aim: int) {
+        match wait world.fill(area(aim), with: @patina-proofs-f:slab) {
+            n: int => {
+                count = n
+                outcome = 1
+            }
+            .refused(reason) => {
+                outcome = 2
+                print("refused: {reason}")
+            }
+            .conflict => { outcome = 3 }
+        }
+    }
+
+    // As the player who asked.
+    on request pave(player: Player, aim: int) {
+        outcome = 0
+        start pave(aim)
+    }
+
+    // As the mod: the timer's run, nobody's.
+    on request arm(player: Player, aim: int) {
+        outcome = 0
+        target = aim
+        armed = 1
+    }
+
+    on every 100ms {
+        if armed == 1 {
+            armed = 0
+            start pave(target)
+        }
+    }
+}

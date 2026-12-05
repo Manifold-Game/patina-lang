@@ -12,13 +12,17 @@ kind = "game-module"
 wasm = "patina_proofs_f.component.wasm"
 data_format = 1
 
+[assets]
+dir = "assets"
+
 # Patina modules keep nothing in their own memory between calls.
 [runtime]
 memory = "scratch"
 
-# The keeper and the hatch spawn; the mover moves a player.
+# The keeper and the hatch spawn; the mover moves a player; the mason fills, as the
+# mod (it may not act as a player: a player's fill is refused for it).
 [permissions]
-uses = ["entity.others", "entity.spawn", "entity.teleport"]
+uses = ["entity.others", "entity.spawn", "entity.teleport", "build.edit"]
 
 # The node a protection lets through: admins hold it.
 [[permissions.declare]]

@@ -12,6 +12,10 @@
 //! - `an_every_keeps_its_place_while_its_player_is_away`: a timer on a player's body
 //!   runs nothing while the player is away, and back after its time runs once, at the
 //!   same place in its interval as before, never twice to make up.
+//! - `a_kept_sphere_and_column_come_back_by_case` (`scripts/keeps.pta`): a sphere and a
+//!   column kept in `Area?` vars, saved and loaded through a restart, are equal to the
+//!   same areas made again, the sphere still matching `.sphere` and the column not
+//!   equal to the sphere.
 
 mod proofs_f_rig;
 mod support;
@@ -179,6 +183,34 @@ fn an_every_keeps_its_place_while_its_player_is_away() {
     assert!(
         after.iter().all(|t| t % rate == place),
         "at the same place in its interval: {after:?} vs {ran:?}"
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_kept_sphere_and_column_come_back_by_case() {
+    let mut r = rig();
+    let k = r.spawn("keepsake", 1.0);
+    r.ticks(4);
+    let ada = r.ada();
+    r.request(ada, k, "keepsake", "keep", vec![], false).unwrap();
+    r.ticks(4);
+    r.request(ada, k, "keepsake", "check", vec![], false).unwrap();
+    r.ticks(4);
+    assert_eq!(r.ints(k, "keepsake--public"), [1111], "kept");
+    let lasting = r.durable(k);
+    r.no_problems();
+
+    let mut r = r.restart_after(std::time::Duration::from_millis(0));
+    let k = r.by_id(lasting).expect("the keepsake is back");
+    let ada = r.ada();
+    r.request(ada, k, "keepsake", "check", vec![], false).unwrap();
+    r.ticks(4);
+    assert_eq!(
+        r.ints(k, "keepsake--public"),
+        [1111],
+        "loaded: each the same area, by its case"
     );
     r.no_problems();
     r.server.shutdown().unwrap();
