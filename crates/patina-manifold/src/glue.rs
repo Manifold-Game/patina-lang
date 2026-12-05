@@ -992,7 +992,7 @@ impl<'a> Glue<'a> {
                     }
                     self.item_give(m)?
                 }
-                Lowering::BlockInventory => self.block_inventory_fn(m),
+                Lowering::BlockInventory => self.block_inventory_fn(m)?,
                 Lowering::InventoryDropAll => {
                     used.fail = true;
                     self.inventory_drop_all_fn(m)?
@@ -4654,8 +4654,15 @@ impl<'a> Glue<'a> {
         text: Option<&patina_ir::text::TextForm>,
     ) -> Result<(), String> {
         use crate::start::Cell;
-        for (k, cell) in crate::start::cells(ty, c, text)?.into_iter().enumerate() {
-            let at = offset + patina_ir::frame::SLOT * k as u32;
+        use patina_ir::frame::{SLOT, Stored};
+        // In the cell format (a struct, an optional) text takes two cells, where
+        // its bytes are and how many, as the part's decoder leaves it; alone in its
+        // slot, both share the one.
+        let in_cells = matches!(patina_ir::frame::stored(ty), Stored::Cells(_));
+        let mut k = 0u32;
+        for cell in crate::start::cells(ty, c, text)? {
+            let at = offset + SLOT * k;
+            k += 1;
             match cell {
                 Cell::I32(n) => b.store(MemTy::I32, l(frame), at, i32c(n)),
                 Cell::I64(n) => b.store(MemTy::I64, l(frame), at, i64c(n)),
@@ -4664,7 +4671,12 @@ impl<'a> Glue<'a> {
                     let n = s.len() as i32;
                     let d = m.data(s);
                     b.store(MemTy::I32, l(frame), at, Operand::Data(d));
-                    b.store(MemTy::I32, l(frame), at + 4, i32c(n));
+                    if in_cells {
+                        b.store(MemTy::I32, l(frame), at + SLOT, i32c(n));
+                        k += 1;
+                    } else {
+                        b.store(MemTy::I32, l(frame), at + 4, i32c(n));
+                    }
                 }
                 // A list setting's declared items, built in this run's memory as a
                 // list's rows are: each item's flat values eight bytes apart, a

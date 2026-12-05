@@ -464,5 +464,17 @@ fn const_ron(prelude: &HostPrelude, c: &patina_sema::items::Const, ty: Ty) -> St
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        Const::Struct(fields) => match inner {
+            Ty::Struct(s) => format!(
+                "({})",
+                fields
+                    .iter()
+                    .zip(&s.fields)
+                    .map(|(c, (n, t))| format!("{n}: {}", const_ron(prelude, c, *t)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            _ => String::new(),
+        },
     }
 }

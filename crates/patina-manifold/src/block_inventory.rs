@@ -55,12 +55,23 @@ impl Glue<'_> {
         id
     }
 
+    /// A block's container is the engine's to hold (`block_containers`, B3): a
+    /// mod that names one isn't built against an engine without it, and says so
+    /// [the owner's decision, 2026-12-05].
+    fn block_containers(&self) -> Result<(), String> {
+        if self.bundle.description.features.get("block_containers") == Some(&true) {
+            return Ok(());
+        }
+        Err("this engine holds no container for a block (`block_containers`, B3): a block's `Inventory` (`needs storage: Inventory`) and `drop_all()` aren't built against it".into())
+    }
+
     /// [`BLOCK_INVENTORY`].
-    pub fn block_inventory_fn(&self, m: &mut Module) -> Function {
+    pub fn block_inventory_fn(&self, m: &mut Module) -> Result<Function, String> {
+        self.block_containers()?;
         let mut b = FnBuilder::new(BLOCK_INVENTORY, vec![], vec![ValTy::I64, ValTy::I64]);
         let id = self.own_subject(m, &mut b);
         b.ret(vec![i64c(0), l(id)]);
-        b.finish()
+        Ok(b.finish())
     }
 
     /// Whether the inventory `(handle, id)` (the function's values 0 and 1) is the
@@ -135,6 +146,7 @@ impl Glue<'_> {
         if !self.block_inventory.get() {
             return Ok(out);
         }
+        self.block_containers()?;
         if take {
             out.push(self.block_take(m)?);
         }
@@ -289,6 +301,7 @@ impl Glue<'_> {
     /// [`INVENTORY_DROP_ALL`]: the block's container's stacks on the ground at
     /// it; an entity's inventory fails the run.
     pub fn inventory_drop_all_fn(&self, m: &mut Module) -> Result<Function, String> {
+        self.block_containers()?;
         let entity = Self::text(
             m,
             "`drop_all()` drops a block's own container: an entity's inventory isn't dropped",

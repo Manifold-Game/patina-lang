@@ -87,6 +87,15 @@ pub fn cells(
         (t, Const::Str(s) | Const::Asset(s) | Const::Part(s)) if stored(t) == Stored::Bytes => {
             vec![Cell::Text(text_bytes(t, s, text))]
         }
+        // A struct setting: each field's cells in turn, in the struct's order [the
+        // owner's decision, 2026-12-05].
+        (Ty::Struct(st), Const::Struct(fields)) if fields.len() == st.fields.len() => {
+            let mut v = Vec::new();
+            for (c, (_, t)) in fields.iter().zip(&st.fields) {
+                v.extend(cells(*t, c, text)?);
+            }
+            v
+        }
         // A map starts empty: no rows, anywhere [A5].
         (Ty::Map(_), Const::Empty) => vec![Cell::I32(0), Cell::I32(0)],
         // A list setting: its items, each as its own value is.

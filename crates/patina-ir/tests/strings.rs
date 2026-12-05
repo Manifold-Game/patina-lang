@@ -1,6 +1,7 @@
 //! A `string`'s operations [C02], run by the interpreter: `length`, `trimmed`,
 //! `lowercased`, `uppercased`, `ends_with`, `before`, `contains`, `first(n)`,
-//! `last(n)`, `split(by:)`, beside rung 13's `starts_with` and `after`.
+//! `last(n)`, `split(by:)`, beside rung 13's `starts_with` and `after`, and a
+//! character by its place, `s[i]`.
 //!
 //! Three readings:
 //! - through the real parser, checker and lowering, on cases picked by hand;
@@ -193,6 +194,20 @@ fn each_operation_on_cases_picked_by_hand() {
         text("𝄞𝄞𝄞", "s.last(2)", "𝄞𝄞"),
         text("𝄞𝄞𝄞", "s.first(2)", "𝄞𝄞"),
         text("abcdef", "s.first(5).last(3)", "cde"),
+        // A character by its place, from 0 [the owner's decision, 2026-12-05].
+        opt("Zoë!", "s[0]", Some("Z")),
+        opt("Zoë!", "s[2]", Some("ë")),
+        opt("Zoë!", "s[3]", Some("!")),
+        opt("Zoë!", "s[4]", None),
+        opt("Zoë!", "s[-1]", None),
+        opt("Zoë!", "s[5]", None),
+        opt("", "s[0]", None),
+        opt("€𝄞a", "s[1]", Some("𝄞")),
+        opt("abcdefghijklmnopqrstuvwxyzé", "s[26]", Some("é")),
+        opt("abcdefghijklmnopqrstuvwxyzé", "s[9]", Some("j")),
+        opt("ab", "s[9223372036854775807]", None),
+        text("Zoë!", "s[1] ?? \"-\"", "o"),
+        text("Zoë!", "s[7] ?? \"-\"", "-"),
         // Pieces.
         list(
             "game:harvest/first",
@@ -286,6 +301,9 @@ fn every_operation_agrees_with_rusts_strings() {
                 .collect();
             cases.push(text(&s, &format!("s.first({n})"), &first));
             cases.push(text(&s, &format!("s.last({n})"), &last));
+            let at = usize::try_from(n).ok().and_then(|n| chars.get(n));
+            let at = at.map(|c| c.to_string());
+            cases.push(opt(&s, &format!("s[{n}]"), at.as_deref()));
         }
         cases.push(int(&s, "s.length", k));
         cases.push(text(&s, "s.trimmed", s.trim()));
@@ -690,7 +708,7 @@ fn a_string_is_asked_in_its_own_words() {
     assert_eq!(help, "did you mean `lowercased`?");
     let (_, _, help) = one("        n = key.substring(1, 2).length");
     assert!(
-        help.starts_with("a string isn't indexed or sliced by place"),
+        help.starts_with("a string's character at a place is `name[i]`"),
         "{help}"
     );
     let (_, msg, help) = one("        n = key.wibble");
@@ -819,4 +837,38 @@ fn utf8_is_what_rust_says() {
     }
     // Both answers were seen often.
     assert!(seen[0] > 100_000 && seen[1] > 10_000, "{seen:?}");
+}
+
+/// `s[i]` takes one index, an int alone, and is read, never set [the owner's
+/// decision, 2026-12-05].
+#[test]
+fn a_strings_index_is_one_int_and_is_only_read() {
+    assert!(refused("        n = (key[1] ?? \"\").length").is_empty());
+    let (code, msg, _) = one("        n = (key[0, 1] ?? \"\").length");
+    assert_eq!(
+        (code, msg.as_str()),
+        ("P0918", "a string takes one index: `name[2]`")
+    );
+    let (code, msg, _) = one("        n = (key[at: 0] ?? \"\").length");
+    assert_eq!(
+        (code, msg.as_str()),
+        ("P0918", "a string's index stands alone: `name[2]`")
+    );
+    let (code, _, _) = one("        n = (key[\"a\"] ?? \"\").length");
+    assert_eq!(code, "P0301");
+    // What it gives is a `string?`: read through `??` or `if let`.
+    let (code, _, _) = one("        n = key[0].length");
+    assert!(code.starts_with("P0"), "{code}");
+    let (code, msg, help) = one("        key[0] = \"x\"");
+    assert_eq!(
+        (code, msg.as_str()),
+        (
+            "P0920",
+            "only a map is set by a key in brackets, and this is a string"
+        )
+    );
+    assert!(
+        help.starts_with("a string's `name[i]` is read, never set"),
+        "{help}"
+    );
 }

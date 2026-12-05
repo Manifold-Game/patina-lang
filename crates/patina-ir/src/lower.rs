@@ -5871,6 +5871,7 @@ impl Lw<'_> {
                 args.extend(self.expr(x));
                 call(self, rt::SPLIT, args, &pair)
             }
+            (StrOp::At, Some(i)) => self.expr_str_at(s, i),
             (StrOp::Length, _) => {
                 let args = self.expr(s);
                 call(self, rt::LENGTH, args, &[ValTy::I64])
@@ -5908,6 +5909,78 @@ impl Lw<'_> {
             // The checker gives every function its argument.
             (_, None) => unreachable!("`{}` without its argument", op.name()),
         }
+    }
+
+    /// `s[i]`: the character at place `i` from 0, a `string?` of that one character,
+    /// `none` outside the string [the owner's decision, 2026-12-05]. The first `i`
+    /// characters (`str_first`) end at the byte where character `i` starts; when
+    /// they end before the string does, that character is the rest's first. A
+    /// slice of `s`, as `first(n)` is: nothing is copied, nothing traps.
+    #[inline(never)]
+    fn expr_str_at(&mut self, s: &TE, index: &TE) -> Vec<Operand> {
+        use crate::strings as rt;
+        let sv = self.expr(s);
+        let iv = self.expr(index);
+        let (sp, sl, i) = (sv[0].clone(), sv[1].clone(), iv[0].clone());
+        let (yes, ptr, len) = (
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+        );
+        for l in [yes, ptr, len] {
+            self.emit(Inst::Set(l, Expr::Op(Operand::I32(0))));
+        }
+        let placed = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GeS, ValTy::I64, i.clone(), Operand::I64(0)),
+        );
+        let (fp, fl) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        let more = self.temp(ValTy::I32);
+        let (rp, rl) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        let (cp, cl) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        let inside = vec![
+            Inst::Set(
+                rp,
+                Expr::Bin(BinOp::Add, ValTy::I32, sp.clone(), Operand::Local(fl)),
+            ),
+            Inst::Set(
+                rl,
+                Expr::Bin(BinOp::Sub, ValTy::I32, sl.clone(), Operand::Local(fl)),
+            ),
+            Inst::Call {
+                callee: Callee::Func(rt::FIRST.into()),
+                args: vec![Operand::Local(rp), Operand::Local(rl), Operand::I64(1)],
+                results: vec![cp, cl],
+            },
+            Inst::Set(yes, Expr::Op(Operand::I32(1))),
+            Inst::Set(ptr, Expr::Op(Operand::Local(cp))),
+            Inst::Set(len, Expr::Op(Operand::Local(cl))),
+        ];
+        self.emit_if(
+            placed,
+            vec![
+                Inst::Call {
+                    callee: Callee::Func(rt::FIRST.into()),
+                    args: vec![sp, sl.clone(), i],
+                    results: vec![fp, fl],
+                },
+                Inst::Set(
+                    more,
+                    Expr::Bin(BinOp::LtU, ValTy::I32, Operand::Local(fl), sl),
+                ),
+                Inst::If {
+                    cond: Operand::Local(more),
+                    then: inside,
+                    otherwise: vec![],
+                },
+            ],
+            vec![],
+        );
+        vec![
+            Operand::Local(yes),
+            Operand::Local(ptr),
+            Operand::Local(len),
+        ]
     }
 
     /// `s.ends_with(x)`: `x` no longer than `s` and the same as its end; and
@@ -8527,22 +8600,31 @@ impl Lw<'_> {
             return self.binary_cells(op, aty, av, bv);
         }
         // `min`, `max`: one of the two, whichever the comparison picks; the first
-        // of two alike.
+        // of two alike. Of floats a NaN never wins (IEEE maxNum, minNum): the first
+        // when the second is NaN, and the comparison of a NaN first fails, so the
+        // second; NaN only when both are [the owner's decision, 2026-12-05].
         if matches!(op, TB::Min | TB::Max) {
-            let ty = if aty.is_floating() || bty.is_floating() {
-                ValTy::F64
-            } else {
-                ValTy::I64
-            };
+            let float = aty.is_floating() || bty.is_floating();
+            let ty = if float { ValTy::F64 } else { ValTy::I64 };
             let pick = if op == TB::Max {
                 BinOp::GeS
             } else {
                 BinOp::LeS
             };
-            let first = self.set(
+            let mut first = self.set(
                 ValTy::I32,
                 Expr::Bin(pick, ty, av[0].clone(), bv[0].clone()),
             );
+            if float {
+                let second_nan = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Ne, ty, bv[0].clone(), bv[0].clone()),
+                );
+                first = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Or, ValTy::I32, first, second_nan),
+                );
+            }
             let out = self.temp(ty);
             self.emit_if(
                 first,

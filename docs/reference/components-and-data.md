@@ -40,6 +40,7 @@ type picks the inspector's control:
 | `let sound = @base:door_creak` | a picker of that kind of asset |
 | `let hill: Zone`, `let spawn: Marker` | a thing placed in the world, chosen in the viewport |
 | `let ids: [int] = [1, 2]` | a list of written-out values |
+| `let rule: Rule = Rule(count: 3, delay: 2s)` | a struct, field by field |
 
 A setting with no value points at a placed thing. The studio flags it until it is set,
 and the engine won't let code despawn a thing a setting points at. Its type stays `Zone`,
@@ -47,6 +48,33 @@ never `Zone?`: reading one that is unset, or whose thing is gone, fails the run 
 message naming the setting. `let goblin: Prefab with Enemy` holds a prefab to what its
 things must carry. A setting may be a list of numbers, asset keys, bools or enum cases;
 a list of placed things, entities or text is refused.
+
+A setting may be a struct whose fields are values written out (numbers with their units,
+bools, enum cases, strings, ones that may be `none`, and structs of those). Its default
+is the struct written out, each field labelled: `let rule: Rule = Rule(count: 3, delay:
+2s)`, and a field left out takes the struct's default; a field with no default must be
+given (P0433). A struct holding anything else, such as a place or an asset, isn't a
+setting (P0418), and a struct setting is never `none` (P0414). The engine keeps it as a
+record of its fields, which data sets like any setting; the inspector's form for one
+comes with the Studio.
+
+```patina
+struct Wave {
+    count: int
+    gap: time = 2s
+    boss: bool = false
+}
+
+component Gate {
+    let first: Wave = Wave(count: 3)
+    let last = Wave(count: 10, boss: true)
+    var sent = 0
+
+    on use(by: Player) {
+        sent += first.count + last.count
+    }
+}
+```
 
 A setting tuned while the game runs takes effect at once: code reads the new value next
 time, and timers re-read their intervals. The component then hears `on settings_changed`

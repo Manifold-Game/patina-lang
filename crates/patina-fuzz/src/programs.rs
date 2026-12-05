@@ -1638,12 +1638,13 @@ fn float_op(op: Op, a: f64, b: f64) -> f64 {
     }
 }
 
-/// `max`/`min` of two floats as the lowering has them: the first when the comparison
-/// (`>=`, `<=`) picks it, else the second. So `-0` and `0` give the first, and a NaN
-/// gives the second (`max(NaN, 1.0)` is `1.0`, `max(1.0, NaN)` NaN).
+/// `max`/`min` of two floats as the language has them: the first when the comparison
+/// (`>=`, `<=`) picks it or the second is NaN, else the second. So `-0` and `0` give
+/// the first, and a NaN never wins (IEEE maxNum, minNum): `max(NaN, 1.0)` and
+/// `max(1.0, NaN)` are both `1.0`, NaN only of two NaNs.
 fn fminmax(max: bool, a: f64, b: f64) -> f64 {
     let first = if max { a >= b } else { a <= b };
-    if first { a } else { b }
+    if first || b.is_nan() { a } else { b }
 }
 
 fn cmp<T: PartialOrd>(c: Cmp, a: T, b: T) -> bool {

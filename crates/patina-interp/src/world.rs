@@ -710,6 +710,17 @@ impl<'m> World<'m> {
                 }
                 vec![Val::I32(rows as i32), Val::I32(items.len() as i32)]
             }
+            // A struct setting: each field's values in turn.
+            Const::Struct(fields) => {
+                let Ty::Struct(st) = inner else {
+                    panic!("a struct's type: {ty:?}")
+                };
+                let mut v = Vec::new();
+                for (c, (_, t)) in fields.iter().zip(&st.fields) {
+                    v.extend(self.const_vals(*t, c));
+                }
+                v
+            }
             Const::Int(n) => vec![Val::I64(*n)],
             Const::Bool(b) => vec![Val::I32(i32::from(*b))],
             Const::Float(b) => vec![Val::F64(f64::from_bits(*b))],

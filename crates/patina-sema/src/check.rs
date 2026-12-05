@@ -4962,6 +4962,28 @@ impl Cx<'_> {
         }
     }
 
+    /// The one index in a string's brackets: an int, bare, as a list's
+    /// [the owner's decision, 2026-12-05].
+    fn str_index(&mut self, args: &[ast::Arg<'_>], range: TextRange) -> Option<Expr> {
+        let [one] = args else {
+            self.report(diag(|| {
+                Diagnostic::error("P0918", range, "a string takes one index: `name[2]`")
+            }));
+            self.args_alone(Some(args));
+            return None;
+        };
+        if let Some(l) = one.label() {
+            let at = l.range;
+            self.report(diag(|| {
+                Diagnostic::error("P0918", at, "a string's index stands alone: `name[2]`")
+            }));
+        }
+        let v = one.value()?;
+        let index = self.expr(v, Some(Ty::Int));
+        self.expect(&index, Ty::Int, "a string's index");
+        Some(index)
+    }
+
     /// The one index in a list's brackets: an int, bare [lang-core-2].
     fn list_index(&mut self, args: &[ast::Arg<'_>], range: TextRange) -> Option<Expr> {
         let [one] = args else {
@@ -7395,7 +7417,7 @@ impl Cx<'_> {
                     .help(format!("did you mean `{m}`?"))
                     .fix(format!("change it to `{m}`"), range, m.to_string()),
                 _ if by_place => d.help(
-                    "a string isn't indexed or sliced by place in this compiler yet: `first(n)` and `last(n)` take characters from either end",
+                    "a string's character at a place is `name[i]`, from 0 (a `string?`, `none` outside it); it isn't sliced by place: `first(n)` and `last(n)` take characters from either end",
                 ),
                 _ => d.help(format!("a string has {all}")),
             }
@@ -13705,6 +13727,22 @@ impl Cx<'_> {
             self.args_alone(Some(args));
             return error_expr(range);
         }
+        // `name[2]`: the character at that place, from 0, as a one-character
+        // string, if there is one [the owner's decision, 2026-12-05].
+        if m.ty == Ty::Str {
+            let Some(index) = self.str_index(args, range) else {
+                return error_expr(range);
+            };
+            return Expr {
+                kind: ExprKind::StrOp {
+                    op: StrOp::At,
+                    s: m,
+                    arg: Some(Box::new(index)),
+                },
+                ty: Ty::opt(Ty::Str),
+                range,
+            };
+        }
         let Some((key_ty, value_ty)) = m.ty.map_types() else {
             let what = self.a(m.ty);
             let at = m.range;
@@ -13980,12 +14018,19 @@ impl Cx<'_> {
             if !m.ty.is_error() && !matches!(m.ty, Ty::Map(_)) && m.ty.item().is_none() {
                 let what = self.a(m.ty);
                 let at = m.range;
+                let string = m.ty == Ty::Str;
                 self.report(diag(|| {
-                    Diagnostic::error(
+                    let d = Diagnostic::error(
                         "P0920",
                         at,
                         format!("only a map is set by a key in brackets, and this is {what}"),
-                    )
+                    );
+                    // `name[2]` reads a character; a string is never changed in place.
+                    if string {
+                        d.help("a string's `name[i]` is read, never set: make the new string from its pieces, `first(n)` and `last(n)`")
+                    } else {
+                        d
+                    }
                 }));
             }
             self.args_alone(Some(args));
@@ -17800,8 +17845,10 @@ fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
             case: *i,
             args: Vec::new(),
         },
-        // (No parameter's default is a map or a list.)
-        Const::Part(_) | Const::None | Const::Empty | Const::List(_) => ExprKind::None,
+        // (No parameter's default is a map, a list or a struct.)
+        Const::Part(_) | Const::None | Const::Empty | Const::List(_) | Const::Struct(_) => {
+            ExprKind::None
+        }
     };
     Expr { kind, ty, range }
 }

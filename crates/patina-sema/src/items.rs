@@ -82,6 +82,10 @@ pub enum Const {
     /// (`let liked: [Item] = [@base:diamond, @base:glass_bead]`) [T3; rung 12,
     /// decided A under the owner's delegation, 2026-11-16].
     List(Vec<Const>),
+    /// A struct written out, each field's value in the struct's declared order,
+    /// those left out at their defaults: a struct setting (`let rule: Rule =
+    /// Rule(count: 3, delay: 2s)`) [the owner's decision, 2026-12-05].
+    Struct(Vec<Const>),
 }
 
 impl Const {
@@ -3577,7 +3581,7 @@ fn top_level(
             || s.range.is_some()
             || matches!(
                 s.init,
-                Const::Part(_) | Const::None | Const::Empty | Const::List(_)
+                Const::Part(_) | Const::None | Const::Empty | Const::List(_) | Const::Struct(_)
             )
         {
             diags.push(
@@ -6094,7 +6098,8 @@ fn setting_sig_in(
             // value written out (a number, an asset, an enum case) [rung 13].
             Some(ty)
                 if t.optional()
-                    && !matches!(ty, Ty::Host(h) if h.repr != crate::ty::Repr::Asset) =>
+                    && !matches!(ty, Ty::Host(h) if h.repr != crate::ty::Repr::Asset)
+                    && !matches!(ty, Ty::Struct(_)) =>
             {
                 Some(Ty::opt(ty))
             }
@@ -6205,7 +6210,20 @@ fn setting_sig_in(
     if declared.is_none() && s.ty().is_some_and(|t| t.range_type().is_some()) {
         return None;
     }
-    let (init, ty, plain) = setting_value(e, declared, cx, diags)?;
+    // A struct setting: its default written out, field by field [the owner's
+    // decision, 2026-12-05].
+    let as_struct = match declared {
+        Some(d @ Ty::Struct(_)) => Some(d),
+        Some(_) => None,
+        None => struct_named(e, cx),
+    };
+    let (init, ty, plain) = match as_struct {
+        Some(sty) => {
+            let c = struct_setting(e, sty, &name.text, cx, diags)?;
+            (c, sty, false)
+        }
+        None => setting_value(e, declared, cx, diags)?,
+    };
     let (init, ty) = match declared {
         None => (init, ty),
         Some(d) => match fit(init.clone(), ty, d) {
@@ -6623,6 +6641,239 @@ pub(crate) fn no_team_kind(name: &SyntaxToken, key: &str) -> Diagnostic {
     .help(format!(
         "a team's kind is its component, keyed like it: declare `data/team_kinds/{file}.ron` with `id: \"{key}\"`"
     ))
+}
+
+/// The struct a setting's default names by building one (`Rule(count: 3)`), when
+/// no type is written.
+fn struct_named(e: ast::Expr<'_>, cx: &ItemCx<'_>) -> Option<Ty> {
+    let ExprKind::Call {
+        callee: Some(c), ..
+    } = e.kind()
+    else {
+        return None;
+    };
+    let ExprKind::Name(t) = c.kind() else {
+        return None;
+    };
+    cx.prelude.strukt(&t.text).map(|sig| sig.ty)
+}
+
+/// Whether a field of a struct setting holds a value written out: a number (with
+/// its unit), a bool, an enum case, a string, one of those that may be `none`, or
+/// a struct of those.
+pub(crate) fn struct_setting_field(ty: Ty) -> bool {
+    match ty {
+        Ty::Int
+        | Ty::Float
+        | Ty::Bool
+        | Ty::Enum(_)
+        | Ty::Str
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate => true,
+        Ty::Opt(t) => !matches!(*t, Ty::Opt(_) | Ty::Struct(_)) && struct_setting_field(*t),
+        Ty::Struct(s) => s.fields.iter().all(|(_, t)| struct_setting_field(*t)),
+        _ => false,
+    }
+}
+
+/// A struct setting's default, `Rule(count: 3, delay: 2s)`: each field labelled
+/// and written out, a field left out at the struct's default, the fields in the
+/// struct's order. A field with no default must be given; a struct of anything
+/// but values written out isn't a setting [the owner's decision, 2026-12-05].
+fn struct_setting(
+    e: ast::Expr<'_>,
+    ty: Ty,
+    setting: &str,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Const> {
+    let Some(sig) = cx.prelude.struct_of(ty) else {
+        return not_constant(e, diags);
+    };
+    let shape = sig.shape();
+    if let Some((f, fty)) = shape.fields.iter().find(|(_, t)| !struct_setting_field(*t)) {
+        diags.push(
+            Diagnostic::error(
+                "P0418",
+                e.range(),
+                format!(
+                    "a struct setting holds values written out: numbers, bools, enum cases, strings and structs of those, and `{}`'s `{f}` holds {}",
+                    sig.name,
+                    a_type(cx.prelude, *fty)
+                ),
+            )
+            .help(format!("keep `{setting}` in a `var`, or give it a setting of its own for each value")),
+        );
+        return None;
+    }
+    let (callee, args) = match e.kind() {
+        ExprKind::Paren(Some(inner)) => return struct_setting(inner, ty, setting, cx, diags),
+        ExprKind::Call {
+            callee: Some(c),
+            args,
+        } => (c, args),
+        _ => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    e.range(),
+                    format!(
+                        "a struct setting's default is the struct written out: `{}(field: value, …)`",
+                        sig.name
+                    ),
+                )
+                .help("each field labelled and written out; one left out takes the struct's default"),
+            );
+            return None;
+        }
+    };
+    match callee.kind() {
+        ExprKind::Name(t) if cx.prelude.strukt(&t.text).is_some_and(|s| s.ty == ty) => {}
+        _ => {
+            diags.push(Diagnostic::error(
+                "P0301",
+                e.range(),
+                format!(
+                    "`{setting}` is {}, and its default isn't one: write `{}(field: value, …)`",
+                    a_type(cx.prelude, ty),
+                    sig.name
+                ),
+            ));
+            return None;
+        }
+    }
+    let mut given: Vec<Option<Const>> = vec![None; shape.fields.len()];
+    let mut ok = true;
+    for a in args {
+        let (Some(label), Some(v)) = (a.label(), a.value()) else {
+            diags.push(
+                Diagnostic::error(
+                    "P0430",
+                    a.range(),
+                    format!("each value of a `{}` says which field it is", sig.name),
+                )
+                .help(format!(
+                    "write `field: value`; the fields are {}",
+                    shape
+                        .fields
+                        .iter()
+                        .map(|(f, _)| format!("`{f}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+            );
+            ok = false;
+            continue;
+        };
+        let Some((i, want)) = shape.field(&label.text) else {
+            let mut d = Diagnostic::error(
+                "P0431",
+                label.range,
+                format!("`{}` has no field `{}`", sig.name, label.text),
+            );
+            if let Some(c) = closest(&label.text, shape.fields.iter().map(|(f, _)| f.as_str())) {
+                d = d.help(format!("did you mean `{c}`?"));
+            }
+            diags.push(d);
+            ok = false;
+            continue;
+        };
+        if given[i].is_some() {
+            diags.push(Diagnostic::error(
+                "P0432",
+                label.range,
+                format!("`{}` is given twice", label.text),
+            ));
+            ok = false;
+            continue;
+        }
+        match field_setting_value(v, want, &label.text, cx, diags) {
+            Some(c) => given[i] = Some(c),
+            None => ok = false,
+        }
+    }
+    if !ok {
+        return None;
+    }
+    let mut out = Vec::with_capacity(given.len());
+    for (i, slot) in given.into_iter().enumerate() {
+        match slot.or_else(|| sig.defaults.get(i).cloned().flatten()) {
+            Some(c) => out.push(c),
+            // Its default is a mistake, reported where it is written.
+            None if sig.broken.get(i) == Some(&true) => return None,
+            None => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0433",
+                        e.range(),
+                        format!("this `{}` needs its `{}`", sig.name, shape.fields[i].0),
+                    )
+                    .help("a field with no default is written in the setting's default"),
+                );
+                return None;
+            }
+        }
+    }
+    Some(Const::Struct(out))
+}
+
+/// One field's value in a struct setting's default: written out, as the field's
+/// type; a struct field is itself written out.
+fn field_setting_value(
+    v: ast::Expr<'_>,
+    want: Ty,
+    field: &str,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Const> {
+    if let Ty::Struct(_) = want {
+        return struct_setting(v, want, field, cx, diags);
+    }
+    match written(v, Some(want), cx.prelude, diags) {
+        Written::Value(c, vty, range) => match fit(c, vty, want) {
+            Some((c, _)) => Some(c),
+            None => {
+                diags.push(Diagnostic::error(
+                    "P0301",
+                    range,
+                    format!(
+                        "`{field}` is {}, and this is {}",
+                        a_type(cx.prelude, want),
+                        a_type(cx.prelude, vty)
+                    ),
+                ));
+                None
+            }
+        },
+        Written::Reported => None,
+        Written::BareCase(case, range) => {
+            diags.push(
+                Diagnostic::error(
+                    "P0209",
+                    range,
+                    format!("`.{case}` doesn't say which enum it comes from."),
+                )
+                .help("write the enum's name before it: `Phase.waiting`"),
+            );
+            None
+        }
+        Written::Not => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    v.range(),
+                    "a struct setting's fields are values written out in this compiler",
+                )
+                .help("write the value itself: a number with its unit, a bool, an enum case or a string"),
+            );
+            None
+        }
+    }
 }
 
 fn not_constant<T>(e: ast::Expr<'_>, diags: &mut Vec<Diagnostic>) -> Option<T> {

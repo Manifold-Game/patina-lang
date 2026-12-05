@@ -62,19 +62,23 @@ pub fn check(prelude: &HostPrelude, bodies: &[BodyIn<'_>], asked: &Asked<'_>) ->
                 Node::Expr(e) => {
                     if let ExprKind::HostCall { binding, args, .. } = &e.kind
                         && let Some(m) = prelude.binding(*binding)
-                        && let Some(needs) = &m.needs
-                        && needs.when.is_none_or(|i| {
-                            args.get(i)
-                                .is_some_and(|a| !matches!(a.kind, ExprKind::None))
-                        })
                     {
-                        let what = match (needs.when, m.params.get(needs.when.unwrap_or(0))) {
-                            (Some(_), Some(p)) => {
-                                format!("`{}` with `{}:`", call_name(prelude, m), p.name)
+                        for needs in &m.needs {
+                            let given = needs.when.is_none_or(|i| {
+                                args.get(i)
+                                    .is_some_and(|a| !matches!(a.kind, ExprKind::None))
+                            });
+                            if !given {
+                                continue;
                             }
-                            _ => format!("`{}`", call_name(prelude, m)),
-                        };
-                        found.push((needs.node.clone(), e.range, what));
+                            let what = match (needs.when, m.params.get(needs.when.unwrap_or(0))) {
+                                (Some(_), Some(p)) => {
+                                    format!("`{}` with `{}:`", call_name(prelude, m), p.name)
+                                }
+                                _ => format!("`{}`", call_name(prelude, m)),
+                            };
+                            found.push((needs.node.clone(), e.range, what));
+                        }
                     }
                 }
                 Node::Stmt(Stmt::Assign {

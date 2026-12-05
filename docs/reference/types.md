@@ -206,7 +206,10 @@ the catalog, so it is translated too.
 A `string` has `length`, `trimmed`, `lowercased` and `uppercased` (ASCII letters only),
 `starts_with(s)`, `ends_with(s)`, `contains(s)`, `after(prefix)` and `before(suffix)`
 (each `none` when it doesn't apply), `first(n)` and `last(n)` (clamped to the string),
-and `split(by:)`, a list. Lengths count Unicode scalar values.
+and `split(by:)`, a list. Lengths count Unicode scalar values. `s[i]` is the character
+at place `i`, counted from 0 in those same characters, as a one-character `string?`:
+`"Zoë"[2]` is `"ë"`, and a place outside the string gives `none`. A string isn't
+sliced by place: `first(n)` and `last(n)` take characters from either end.
 
 ```patina
 component Nameplate {
@@ -216,7 +219,8 @@ component Nameplate {
     on use(by: Player) {
         let clean = label.trimmed.lowercased
         code = clean.after("tower-") ?? clean
-        by.tell("Tower {code} has {clean.length} letters.")
+        let initial = clean[0] ?? "?"
+        by.tell("Tower {code} has {clean.length} letters, from {initial}.")
     }
 }
 ```
