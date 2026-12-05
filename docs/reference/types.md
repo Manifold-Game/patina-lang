@@ -69,6 +69,11 @@ carry through arithmetic:
 A quantity becomes plain by dividing by its unit: `round(t / 1s)` is the whole seconds
 in `t`.
 
+`sin(a)` is the sine of an angle, a plain `float`: `sin(30deg)` is `0.5`. It takes an
+angle, not a plain number (`sin(x * 1rad)` reads a number as radians). It is the
+engine's deterministic sine, the same bits on every machine, so predicted code may use
+it ([Predicted handlers](events.md#predicted-handlers)). `sin` is the language's only maths function yet.
+
 ```patina
 component Runner {
     let speed = 6m/s

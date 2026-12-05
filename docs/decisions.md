@@ -2496,7 +2496,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   prediction salt (a per-world value every player receives; never the terrain seed), the
   player, the press's input tick and the handler, and then counts its calls; `now()` is
   an error. Maths functions compile to the engine's deterministic versions (bit-identical
-  on native and browser); every collection and query has a fixed order. The studio
+  on native and browser): `sin(angle)` is libm's `sin`, as `manifold-det` routes it,
+  ported into the module, so no host's own `sin` is asked; every collection and query has a fixed order. The studio
   compares predicted runs on both sides and shows where they diverged: the first effect
   that differs, in the engine's journal order, not the source's. A run's synced writes
   come first (component by component in type-id order, each component's changed vars in
@@ -2509,7 +2510,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   pinned by the compiler's `e2e/manifold/tests/frost.rs`, where `casts += 1` is effect
   0 below the cooldown it started]. The same rules
   keep server code repeatable for replays; only `now()` and client code may differ per
-  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; untested random in predicted code seeded from the prediction salt; untested now() refused in predicted code; untested maths compiling to the engine's deterministic versions -->
+  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; untested random in predicted code seeded from the prediction salt; test crates/patina-ir/tests/maths.rs::sin_is_the_engines_to_the_bit; test crates/patina-db/tests/maths.rs::sin_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::sin_of_an_angle_is_a_number; ladder conformance/P7 -->
 
 - Predicted code is checked where it is written (P3), at the line, outside `server
   { }`: reading a plain `var`, changing one, calling the host for what only the server

@@ -11893,6 +11893,10 @@ impl Cx<'_> {
         if matches!(t.text.as_str(), "max" | "min") {
             return Some(self.min_max(t, args, range));
         }
+        // `sin(angle)`: the engine's deterministic maths on every host [P7].
+        if t.text == "sin" {
+            return Some(self.maths_call(t, args, range));
+        }
         // `random(in: 2..4)`: a whole number in a range, drawn from the world's seed
         // [T4].
         if t.text == "random" {
@@ -13756,6 +13760,32 @@ impl Cx<'_> {
         Expr {
             kind: ExprKind::OldField(n.text.clone()),
             ty: Ty::opt(*ty),
+            range,
+        }
+    }
+
+    /// `sin(angle)`: the sine of an angle, a plain number [P7]. A plain number is no
+    /// angle: it is offered its unit, as anywhere an angle is wanted (a bare `0` is
+    /// one).
+    fn maths_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let [arg] = args else {
+            self.report(diag(|| {
+                Diagnostic::error("P0216", range, format!("`{}` takes one angle", t.text))
+            }));
+            return error_expr(range);
+        };
+        let Some(v) = arg.value() else {
+            return error_expr(range);
+        };
+        let x = self.expr(v, Some(Ty::Angle));
+        let x = self.coerce(x, Ty::Angle);
+        if !x.ty.fits(Ty::Angle) {
+            self.expect(&x, Ty::Angle, &format!("`{}`'s value", t.text));
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::Maths(crate::thir::Maths::Sin, Box::new(x)),
+            ty: Ty::Float,
             range,
         }
     }

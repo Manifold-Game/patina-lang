@@ -12,3 +12,6 @@ patina-syntax = { path = "../patina-syntax" }
 
 [dev-dependencies]
 patina-interp = { path = "../patina-interp" }
+# The engine's deterministic maths (`manifold-det` pins this version): the oracle the
+# maths runtime is compared with, bit for bit [P7].
+libm = "=0.2.16"

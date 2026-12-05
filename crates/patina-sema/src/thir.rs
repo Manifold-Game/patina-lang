@@ -351,6 +351,9 @@ pub enum ExprKind {
     OldField(String),
     /// `round(x)`, `floor(x)`, `ceil(x)`: a float made a whole number [B8].
     ToInt(RoundMode, Box<Expr>),
+    /// `sin(angle)`: one of the maths functions, the engine's deterministic version
+    /// on every host [P7].
+    Maths(Maths, Box<Expr>),
     /// An int as the float of the same value: `/` divides exactly, and a quantity
     /// is scaled by a plain number, whole or not (`total / among`, `t * n`) [B8].
     ToFloat(Box<Expr>),
@@ -839,6 +842,7 @@ impl Clone for ExprKind {
             | K::TraitNames(_)
             | K::Try(_)
             | K::ToInt(..)
+            | K::Maths(..)
             | K::ToFloat(_)
             | K::Some(_)
             | K::VecOp(..)
@@ -925,6 +929,7 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::TraitNames(x) => K::TraitNames(x.clone()),
         K::Try(x) => K::Try(x.clone()),
         K::ToInt(mode, x) => K::ToInt(*mode, x.clone()),
+        K::Maths(f, x) => K::Maths(*f, x.clone()),
         K::ToFloat(x) => K::ToFloat(x.clone()),
         K::Some(x) => K::Some(x.clone()),
         K::VecOp(op, x) => K::VecOp(*op, x.clone()),
@@ -1303,6 +1308,15 @@ pub enum VecWith {
     /// `v.without(along: w)`: `v` less its part along `w` (all of `v` when `w` is
     /// zero): a swing that doesn't stretch a rope.
     Without,
+}
+
+/// A maths function of the language [P7]. Each compiles to a port of the engine's
+/// deterministic version (`manifold-det`, libm's), generated into the module, so every
+/// host computes the same bits; none is a std transcendental.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Maths {
+    /// `sin(angle)`: the sine of an angle, a plain number.
+    Sin,
 }
 
 /// How `round`, `floor` and `ceil` make a whole number [B8].
@@ -1883,6 +1897,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::TraitNames(a)
         | ExprKind::Try(a)
         | ExprKind::ToInt(_, a)
+        | ExprKind::Maths(_, a)
         | ExprKind::ToFloat(a)
         | ExprKind::ThingEntity(a)
         | ExprKind::ThingOn(a, _)
@@ -2163,6 +2178,7 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
             | K::TraitName(_)
             | K::TraitNames(_)
             | K::ToInt(..)
+            | K::Maths(..)
             | K::ToFloat(_)
             | K::Count(_)
             | K::Some(_)
@@ -2510,9 +2526,11 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
             map_expr(low, f);
             map_expr(high, f);
         }
-        ExprKind::Try(x) | ExprKind::ToInt(_, x) | ExprKind::ToFloat(x) | ExprKind::Some(x) => {
-            map_expr(x, f)
-        }
+        ExprKind::Try(x)
+        | ExprKind::ToInt(_, x)
+        | ExprKind::Maths(_, x)
+        | ExprKind::ToFloat(x)
+        | ExprKind::Some(x) => map_expr(x, f),
         ExprKind::OptOr { value, default } => {
             map_expr(value, f);
             map_expr(default, f);
