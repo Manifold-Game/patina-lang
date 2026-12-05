@@ -416,7 +416,8 @@ fn lower_all(
     module.functions.extend(patina_ir::maps::functions());
     module.functions.extend(patina_ir::lists::functions());
     module.functions.extend(patina_ir::strings::functions());
-    module.functions.extend(patina_ir::maths::functions());
+    let maths = patina_ir::maths::functions(&mut module);
+    module.functions.extend(maths);
     // A mod's own generic functions: a copy for each struct type its calls give one
     // [X3; generics per type].
     let copies: Vec<(usize, TypedBody, bool)> = patina_sema::instances::all(

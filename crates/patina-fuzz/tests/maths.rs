@@ -26,6 +26,9 @@ const SRC: &str = "component M {
 }
 ";
 
+/// The steps one call may take in the interpreter: an endless loop's bound.
+const FUEL: u64 = 10_000_000;
+
 type F1 = fn(f64) -> f64;
 type F2 = fn(f64, f64) -> f64;
 
@@ -81,14 +84,6 @@ fn input(r: &mut Rng) -> f64 {
     }
 }
 
-/// Where libm's `sin`, `cos` and `tan` switch to `rem_pio2_large` and Patina's do
-/// not (`patina_ir::maths`' doc): 2^20·π/2. Below it they are libm's bits.
-const MEDIUM_MOST: f64 = 1_647_099.0;
-
-fn trig(name: &str) -> bool {
-    matches!(name, "sin" | "cos" | "tan")
-}
-
 fn same(a: u64, b: u64) -> bool {
     a == b || (f64::from_bits(a).is_nan() && f64::from_bits(b).is_nan())
 }
@@ -110,14 +105,13 @@ fn the_maths_gives_libms_bits_everywhere() {
             (name, vec![a, b], f(a, b))
         } else {
             let (name, f) = ONE[r.index(ONE.len())];
-            let mut a = input(&mut r);
-            while trig(name) && a.abs() >= MEDIUM_MOST {
-                a = input(&mut r);
-            }
+            let a = input(&mut r);
             (name, vec![a], f(a))
         };
         let q = format!("M.{name}_of");
         let vals: Vec<Val> = args.iter().map(|x| Val::F64(*x)).collect();
+        // Each call its own fuel: a long run's calls would spend one machine's.
+        world.m.fuel = FUEL;
         let interp = world
             .call(&q, &vals)
             .map(|v| v[0].f64().to_bits())
@@ -150,46 +144,80 @@ fn the_maths_gives_libms_bits_everywhere() {
     );
 }
 
-/// Past 2^20·π/2 the sine, cosine and tangent are not libm's bits (decided, in
-/// `patina_ir::maths`' doc), but they should still be a sine, a cosine and a
-/// tangent: the same on every host, in `-1..=1` for the first two, and a number. Open:
-/// the medium reduction loses everything there, so `sin(1e109)` is NaN and
-/// `sin(-1.854715936113185e29)` 1.3e165 (libm: 0.7533, -0.8823).
+/// A huge angle, past 2^20·π/2 where libm's `sin`, `cos` and `tan` reduce with
+/// `rem_pio2_large`: any exponent up to the largest double, or next to a multiple of
+/// π/2 far out, where the reduction cancels most.
+fn huge(r: &mut Rng) -> f64 {
+    let sign = if r.chance(1, 2) { -1.0 } else { 1.0 };
+    let x = match r.below(3) {
+        0 => f64::from_bits(r.next_u64() & !(1 << 63) | 0x4140_0000_0000_0000),
+        1 => {
+            let k = r.below(1 << 53) as f64 * 2f64.powi(r.range(-20, 40) as i32);
+            let x = k * std::f64::consts::FRAC_PI_2;
+            f64::from_bits((x.to_bits() as i64 + r.range(-4, 4)) as u64)
+        }
+        _ => 10f64.powi(r.range(7, 308) as i32),
+    };
+    sign * x
+}
+
+/// Past 2^20·π/2 the sine, cosine and tangent are libm's bits too, in the interpreter
+/// and as wasm: the port reduces with libm's `rem_pio2_large` (`patina_ir::maths`).
+/// It was open while the port used the medium reduction there, which loses everything:
+/// `sin(1e109)` was NaN, `sin(-1.854715936113185e29)` 1.3e165 and `cos(-1e51)` -inf
+/// (libm: 0.7533, -0.8823, 0.2582).
 #[test]
-#[ignore = "open: sin, cos and tan of a huge angle are NaN or out of range"]
 fn a_huge_angle_still_has_a_sine() {
     let compiled = patina_interp::front::compile(SRC);
     let mut world = World::new(&compiled);
+    let mut wasm = Instance::new(&compiled).expect("the wasm");
     let n = cases(1500);
     let mut r = Rng::new(base_seed() ^ 0x51E);
     let mut wrong = Vec::new();
-    let mut least = f64::INFINITY;
-    for _ in 0..n {
-        let name = *r.pick(&["sin", "cos", "tan"]);
-        let x = input(&mut r);
-        if !x.is_finite() || x.abs() < MEDIUM_MOST {
+    let named = [1e109, -1.854_715_936_113_185e29, -1e51, f64::MAX];
+    for i in 0..n + named.len() as u64 {
+        let (name, f) = [
+            ("sin", libm::sin as F1),
+            ("cos", libm::cos),
+            ("tan", libm::tan),
+        ][r.index(3)];
+        let x = named
+            .get(i as usize)
+            .copied()
+            .unwrap_or_else(|| huge(&mut r));
+        if !x.is_finite() {
             continue;
         }
-        let got = world
-            .call(&format!("M.{name}_of"), &[Val::F64(x)])
-            .map(|v| v[0].f64())
-            .unwrap_or(f64::NAN);
-        let fine = if name == "tan" {
-            !got.is_nan()
-        } else {
-            (-1.0..=1.0).contains(&got)
+        let q = format!("M.{name}_of");
+        let want = f(x).to_bits();
+        world.m.fuel = FUEL;
+        let interp = world
+            .call(&q, &[Val::F64(x)])
+            .map(|v| v[0].f64().to_bits())
+            .map_err(|t| format!("{t:?}"));
+        let compiled_wasm = match wasm.call(&q, &[Val::F64(x)]) {
+            Ok(Called::Done(v)) => Ok(v[0]),
+            other => Err(format!("{other:?}")),
         };
-        if !fine {
-            least = least.min(x.abs());
-            if wrong.len() < 20 {
-                wrong.push(format!("{name}({x:e}) = {got:e}"));
+        let ok = |got: &Result<u64, String>| got.as_ref().is_ok_and(|g| same(*g, want));
+        if !ok(&interp) || !ok(&compiled_wasm) {
+            wrong.push(format!(
+                "{name}({x:e}) [{:#x}]: libm {:?}, the interpreter {:?}, wasm {:?}",
+                x.to_bits(),
+                f64::from_bits(want),
+                interp.map(f64::from_bits),
+                compiled_wasm.map(f64::from_bits)
+            ));
+            if wrong.len() >= 20 {
+                break;
             }
         }
     }
     assert!(
         wrong.is_empty(),
-        "the least |x| wrong: {least:e}
+        "{} differ:
 {}",
+        wrong.len(),
         wrong.join(
             "
 "

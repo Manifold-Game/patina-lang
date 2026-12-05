@@ -288,10 +288,8 @@ fn cos_takes_one_angle_and_pow_two_numbers() {
 /// The runtime's own port of `name` (libm's to the bit: `patina-ir/tests/maths.rs`),
 /// run on `args`.
 fn engine(name: &str, args: &[f64]) -> f64 {
-    let module = patina_ir::Module {
-        functions: patina_ir::maths::functions(),
-        ..patina_ir::Module::default()
-    };
+    let mut module = patina_ir::Module::new();
+    module.functions = patina_ir::maths::functions(&mut module);
     let mut m = patina_interp::Machine::new(&module, patina_interp::NoHost);
     m.fuel = u64::MAX;
     let args: Vec<patina_interp::Val> = args.iter().map(|x| patina_interp::Val::F64(*x)).collect();

@@ -27,15 +27,15 @@ runner on stable Rust, on every platform: no `cargo fuzz`, no nightly.
   with the others. Every answer must be the same bits on all four (any NaN with any
   NaN), and the same as an oracle that evaluates the program in Rust as the language
   reference says, with `libm` (the engine's deterministic maths) for `sin`, `exp`,
-  `pow` and the rest (a program that takes the sine of an angle past 2^20·π/2, where
-  Patina's are decided not to be libm's, is held only to itself). A run that fails (an overflow, a zero divisor, a write outside a
+  `pow` and the rest. A run that fails (an overflow, a zero divisor, a write outside a
   list) must fail on every path, with the same words on the compiled ones.
 - **The maths** (`tests/maths.rs`). Each maths function, compiled from Patina, gives
   `libm`'s exact bits in the interpreter and as wasm on random inputs of every kind
-  (huge, tiny, subnormal, next to multiples of π/2, infinite, NaN). `sin`, `cos` and
-  `tan` are checked below 2^20·π/2, where they are decided to be libm's; past it
-  `a_huge_angle_still_has_a_sine` (ignored while open) asks only for a sine in
-  `-1..=1`.
+  (huge, tiny, subnormal, next to multiples of π/2, infinite, NaN), and
+  `a_huge_angle_still_has_a_sine` holds `sin`, `cos` and `tan` to libm's bits past
+  2^20·π/2, where libm reduces with `rem_pio2_large`: every exponent up to the largest
+  double, and next to multiples of π/2 far out. Each call has its own fuel, so a long
+  run (`PATINA_FUZZ_CASES`) is as strict as a short one.
 
 Inputs for the never-crash tests are random text, token soup made of the corpus's
 own words, and mutations of the real corpus (`examples/`, `conformance/` and the

@@ -8,14 +8,16 @@
 //! asked.
 //!
 //! `sin`, `cos` and `tan` are libm 0.2.16's (`k_sin`, `k_cos`, `k_tan`,
-//! `rem_pio2`) bit for bit up to |x| below 2^20·π/2 (about 1.6 million radians).
-//! Past that libm reduces the argument with `rem_pio2_large` (a 1,584-bit table of
-//! 2/π); here it is the medium reduction again: the same on every host, but not
-//! libm's bits there. `asin`, `acos`, `atan`, `atan2`, `exp`, `log` (written `ln`),
-//! `pow` and `sqrt` are libm's for every argument.
+//! `rem_pio2`, `rem_pio2_large`) bit for bit for every argument: past 2^20·π/2 (about
+//! 1.6 million radians) libm reduces the argument with `rem_pio2_large`, Payne and
+//! Hanek's method on a 1,584-bit table of 2/π, and so does this port, the table and
+//! its scratch arrays in a data segment of the module (`large`). `asin`, `acos`,
+//! `atan`, `atan2`, `exp`, `log` (written `ln`), `pow` and `sqrt` are libm's for every
+//! argument too.
 //!
 //! Named `patina.rt.*`: they are the runtime's, calling nothing of the host's. Each
-//! is in a module only when its code calls it ([`used`]).
+//! is in a module only when its code calls it ([`used`]), and the large reduction's
+//! data segment only when `sin`, `cos` or `tan` is.
 
 // The constants are libm's, digit for digit, so a reader can hold them against it.
 #![allow(clippy::excessive_precision)]
@@ -23,12 +25,13 @@
 mod dsl;
 mod exp_log;
 mod inverse;
+mod large;
 mod trig;
 
 use std::collections::BTreeSet;
 
 use crate::build::{FnBuilder, i32c, i64c, l};
-use crate::{BinOp, Callee, Expr, Function, Inst, Local, Operand, UnOp, ValTy};
+use crate::{BinOp, Callee, DataId, Expr, Function, Inst, Local, Module, Operand, UnOp, ValTy};
 
 /// `sin(x: f64) -> f64`: the sine of `x` radians.
 pub const SIN: &str = "patina.rt.sin";
@@ -63,14 +66,24 @@ const TAN_K: &str = "patina.rt.tan_k";
 const REM_PIO2: &str = "patina.rt.rem_pio2";
 /// `rem_pio2_medium(x, ix: i32) -> (n, y0, y1)`: `rem_pio2` by rounding x·2/π.
 const MEDIUM: &str = "patina.rt.rem_pio2_medium";
+/// `rem_pio2_large(x, ix: i32) -> (n, y0, y1)`: `rem_pio2` past 2^20·π/2, by
+/// libm's `rem_pio2_large` (reads and writes the module's data segment [`large`]).
+const LARGE: &str = "patina.rt.rem_pio2_large";
 /// `scalbn(x, n: i32) -> f64`: libm's `x·2^n`.
 const SCALBN: &str = "patina.rt.scalbn";
 
 /// The functions the language names, as code calls them.
 pub const NAMED: [&str; 11] = [SIN, COS, TAN, ASIN, ACOS, ATAN, ATAN2, EXP, LN, POW, SQRT];
 
-/// Every one, as the interpreter's front puts them all in.
-pub fn functions() -> Vec<Function> {
+/// Every one, as the interpreter's front puts them all in, with the large reduction's
+/// data segment put in `m`.
+pub fn functions(m: &mut Module) -> Vec<Function> {
+    let table = m.data(large::data());
+    all(table)
+}
+
+/// Every one, the large reduction reading the segment `table`.
+fn all(table: DataId) -> Vec<Function> {
     vec![
         sin(),
         trig::cos(),
@@ -88,6 +101,7 @@ pub fn functions() -> Vec<Function> {
         trig::k_tan(),
         rem_pio2(),
         medium(),
+        large::rem_pio2_large(table),
         exp_log::scalbn(),
     ]
 }
@@ -95,18 +109,19 @@ pub fn functions() -> Vec<Function> {
 /// The functions `name` calls, all the way down.
 fn needs(name: &str) -> &'static [&'static str] {
     match name {
-        n if n == SIN || n == COS => &[SIN_K, COS_K, REM_PIO2, MEDIUM],
-        n if n == TAN => &[TAN_K, REM_PIO2, MEDIUM],
+        n if n == SIN || n == COS => &[SIN_K, COS_K, REM_PIO2, MEDIUM, LARGE, SCALBN],
+        n if n == TAN => &[TAN_K, REM_PIO2, MEDIUM, LARGE, SCALBN],
         n if n == ATAN2 => &[ATAN],
         n if n == EXP || n == POW => &[SCALBN],
         _ => &[],
     }
 }
 
-/// The maths functions `fns` call, with the ones they call, and no others.
-pub fn used(fns: &[Function]) -> Vec<Function> {
+/// The maths functions `m`'s functions call, with the ones they call, and no others;
+/// when they include the large reduction, its data segment is put in `m`.
+pub fn used(m: &mut Module) -> Vec<Function> {
     let mut called = BTreeSet::new();
-    for f in fns {
+    for f in &m.functions {
         let mut lists: Vec<&[Inst]> = vec![&f.body];
         while let Some(list) = lists.pop() {
             for i in list {
@@ -134,7 +149,16 @@ pub fn used(fns: &[Function]) -> Vec<Function> {
             called.insert(f.to_string());
         }
     }
-    functions()
+    if called.is_empty() {
+        return Vec::new();
+    }
+    // The segment only when the large reduction reads it; else no segment's id is used.
+    let table = if called.contains(LARGE) {
+        m.data(large::data())
+    } else {
+        DataId(u32::MAX)
+    };
+    all(table)
         .into_iter()
         .filter(|f| called.contains(&f.name))
         .collect()
@@ -443,14 +467,21 @@ fn rem_pio2() -> Function {
             },
         );
     });
+    // |x| ~< 2^20·π/2: medium size.
+    let c = b.bin32(BinOp::LtS, l(ix), i32c(0x4139_21fb));
+    b.if_(l(c), medium);
     // Inf or NaN (`sin` answers those itself).
     let c = b.bin32(BinOp::GeS, l(ix), i32c(0x7ff0_0000));
     b.if_(l(c), |b| {
         let d = sub(b, l(x), l(x));
         b.ret(vec![i32c(0), l(d), l(d)]);
     });
-    // |x| ~< 2^20·π/2 is libm's medium case; past it libm reduces with
-    // `rem_pio2_large`, and this stays medium (see the module's doc).
-    medium(&mut b);
+    // All other (large) arguments.
+    let r = b.call_fn(
+        LARGE,
+        vec![l(x), l(ix)],
+        &[ValTy::I32, ValTy::F64, ValTy::F64],
+    );
+    b.ret(vec![l(r[0]), l(r[1]), l(r[2])]);
     b.finish()
 }
