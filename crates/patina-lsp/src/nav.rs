@@ -401,8 +401,17 @@ pub fn hover(
                 out.markdown.push_str("\n\n");
                 out.markdown.push_str(&doc);
             }
-            if let Some(m) = a.prelude.origins.get(&tok.text) {
-                from_mod(m, version_of, &mut out.markdown);
+            // A dependency's type by its name, or its component, unless the mod's own
+            // of the name wins [X1].
+            let module = a.prelude.origins.get(&tok.text).cloned().or_else(|| {
+                let named = || a.components.iter().filter(|c| c.name == tok.text);
+                if named().any(|c| c.foreign.is_none()) {
+                    return None;
+                }
+                named().find_map(|c| c.foreign.clone())
+            });
+            if let Some(m) = module {
+                from_mod(&m, version_of, &mut out.markdown);
             }
             deprecated_note(a, &tok.text, &mut out.markdown);
         }
