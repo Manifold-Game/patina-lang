@@ -30,7 +30,10 @@ listed with their documentation in the host's prelude,
 A mod's own type may take the name of one of the host's: in the mod's code the name is
 the mod's, so a name the engine gains later never breaks it. `engine.` before the name
 reaches the engine's: under the mod's `struct Loot`, `engine.Loot.roll(table)` rolls a
-loot table, and `engine.Style.hint` is a case of the engine's `Style`.
+loot table, and `engine.Style.hint` is a case of the engine's `Style`. An enum whose
+cases carry values takes a name the same way: under the mod's `enum Step`, a motion's
+`step` gives an `engine.Step`. A mod's type can't yet take the name of one of the
+engine's structs or traits (P0404).
 
 ## Numbers
 

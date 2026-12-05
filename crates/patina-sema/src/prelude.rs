@@ -291,6 +291,11 @@ pub struct HostPrelude {
     /// How many of [`Self::enums`] are the host's own: the mod's and its
     /// dependencies' come after them. None until a mod's types are declared.
     pub host_enums: Option<usize>,
+    /// How many of [`Self::payloads`] are the host's own, as [`Self::host_enums`]
+    /// says of the plain enums: a mod's enum whose cases carry values may take the
+    /// name of one of the host's (`enum Step`) [X1; the owner's decision,
+    /// 2026-11-14].
+    pub host_payloads: Option<usize>,
     /// The defaults of the values a case carries, where any has one: the enum (a
     /// [`Ty::Payload`]), the case, and each value's default in order (`enum
     /// Outcome { done, failed(reason: Fail = .other) }`, so `.failed` is
@@ -491,8 +496,9 @@ impl HostPrelude {
         }
     }
 
-    /// The host's own type or plain enum called `name`, whatever the mod calls its
-    /// own: for the compiler's own lookups (`Vec3`, `AmountError`).
+    /// The host's own type, plain enum or enum whose cases carry values called
+    /// `name`, whatever the mod calls its own: for the compiler's own lookups
+    /// (`Vec3`, `AmountError`, `Outcome`) and for `engine.Step`.
     pub fn host_ty(&self, name: &str) -> Option<Ty> {
         if let Some(i) = self.types.iter().position(|t| t.name == name) {
             return Some(Ty::Host(HostTy {
@@ -501,10 +507,23 @@ impl HostPrelude {
             }));
         }
         let own = self.host_enums.unwrap_or(self.enums.len());
-        self.enums[..own]
+        if let Some(i) = self.enums[..own].iter().position(|e| e.name == name) {
+            return Some(Ty::Enum(i as u16));
+        }
+        let own = self.host_payloads.unwrap_or(self.payloads.len());
+        self.payloads[..own]
             .iter()
-            .position(|e| e.name == name)
-            .map(|i| Ty::Enum(i as u16))
+            .find(|p| matches!(p, Ty::Payload(x) if x.name == name))
+            .copied()
+    }
+
+    /// Whether `ty` is the host's enum whose cases carry values, hidden by the
+    /// mod's own of its name (`enum Step`): a message names it "the engine's
+    /// `Step`".
+    pub fn hidden_payload(&self, ty: Ty) -> bool {
+        let Ty::Payload(p) = ty else { return false };
+        let own = self.host_payloads.unwrap_or(self.payloads.len());
+        self.shadowed.contains(&p.name) && self.payloads[..own].contains(&ty)
     }
 
     /// A type named in source: a built-in or one of the prelude's.
@@ -518,8 +537,8 @@ impl HostPrelude {
             if let Some(i) = self.enums[own..].iter().position(|e| e.name == name) {
                 return Some(Ty::Enum((own + i) as u16));
             }
-            if let Some(p) = self
-                .payloads
+            let own = self.host_payloads.unwrap_or(self.payloads.len());
+            if let Some(p) = self.payloads[own..]
                 .iter()
                 .find(|p| matches!(p, Ty::Payload(x) if x.name == name))
             {
@@ -1321,6 +1340,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
     }
     // Everything declared so far is the host's own: a mod's types come after.
     p.host_enums = Some(p.enums.len());
+    p.host_payloads = Some(p.payloads.len());
     (p, diags)
 }
 
@@ -1569,12 +1589,13 @@ pub fn declare_types_from(
                 match prelude.ty(&n.text) {
                     // A host type or a plain enum is known by its number, so the
                     // mod's type can have the name [X1]: declared below, and noted.
-                    Some(Ty::Host(_) | Ty::Enum(_)) => {
+                    // So is an enum whose cases carry values, by its shape
+                    // (`enum Step`) [the owner's decision, 2026-11-14].
+                    Some(Ty::Host(_) | Ty::Enum(_) | Ty::Payload(_)) => {
                         prelude.shadowed.insert(n.text.clone());
                         None
                     }
                     Some(Ty::Struct(_)) => Some("structs"),
-                    Some(Ty::Payload(_)) => Some("enums whose cases carry values"),
                     Some(Ty::Trait(_)) => Some("traits"),
                     _ => None,
                 }

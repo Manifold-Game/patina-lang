@@ -68,6 +68,9 @@ impl Names for CheckCx<'_> {
     fn trait_name(&self, id: u16) -> String {
         self.prelude.trait_name(id)
     }
+    fn hidden(&self, ty: Ty) -> bool {
+        self.prelude.hidden_payload(ty)
+    }
 }
 
 /// The body to check: a handler or a function of component `component`.
@@ -4811,7 +4814,7 @@ impl Cx<'_> {
                 ..
             } => self.cx.prelude.host_ty("AmountError"),
             ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)) => {
-                self.cx.prelude.ty("FillError")
+                self.cx.prelude.host_ty("FillError")
             }
             _ => None,
         }
@@ -5892,13 +5895,16 @@ impl Cx<'_> {
         let add_else = |d: Diagnostic| add_arms(d, "Add `else => {}`".into(), &["else".into()]);
         // What has no fixed set of cases needs `else`: an entity, and an enum of
         // another mod, which may add a case later [O1].
+        // An area may gain shapes later, as cases of its own [world-fill]: the
+        // engine's, not a mod's own enum of the name.
+        let area = matches!(over, Over::Values(p)
+            if self.cx.prelude.host_ty("Area") == Some(Ty::Payload(p)));
         let theirs = match over {
             Over::Enum => Some(self.cx.prelude.enum_name(en)),
             Over::Values(p) => Some(p.name.clone()),
             Over::Entity | Over::Bool | Over::Plain => None,
         }
-        // An area may gain shapes later, as cases of its own [world-fill].
-        .filter(|name| self.cx.prelude.is_foreign(name) || name == "Area");
+        .filter(|name| self.cx.prelude.is_foreign(name) || area);
         if let (false, Over::Entity | Over::Plain) = (has_else || inner_all, over) {
             let text = subject.0;
             let any = match subject.1 {
@@ -5916,9 +5922,9 @@ impl Cx<'_> {
                 )
             }));
         } else if let (false, Some(name)) = (has_else || inner_all, theirs) {
-            let said = match name.as_str() {
-                "Area" => "an `Area` may gain shapes later, each a case of its own: this match needs `else`.".to_string(),
-                _ => format!(
+            let said = match area {
+                true => "an `Area` may gain shapes later, each a case of its own: this match needs `else`.".to_string(),
+                false => format!(
                     "`{name}` belongs to `{}`, which may add a case later: this match needs `else`.",
                     self.cx.prelude.mod_of(&name)
                 ),
@@ -14351,7 +14357,7 @@ impl Cx<'_> {
         }
         let block_edit = member
             .fails
-            .is_some_and(|f| Some(f) == self.cx.prelude.ty("EditError"));
+            .is_some_and(|f| Some(f) == self.cx.prelude.host_ty("EditError"));
         let whole = TextRange::new(receiver.range.start.min(at.start), at.end);
         let name = member.name.clone();
         // The stroke's own form of the call: its callee, then its arguments' labels.

@@ -1083,7 +1083,7 @@ fn if_mod_completes_the_dependencies() {
 
 /// world-fill: `world.fill` hovers as a function that waits, with its failure, and
 /// a mod that waits for one has no error in the editor (the crops' test-only mason,
-/// `scripts/mason.pta`).
+/// `scripts/mason.pta`). Its signature carries `undo` since TIER-2 A6.
 #[test]
 fn a_fill_hovers_as_a_wait() {
     let Some(engine) = engine() else { return };
@@ -1098,7 +1098,9 @@ fn a_fill_hovers_as_a_wait() {
     let h = c.hover(&mason, at);
     let said = md(&h);
     assert!(
-        said.contains("fn World.fill(area: Area, with: Block) -> int fails FillError"),
+        said.contains(
+            "fn World.fill(area: Area, with: Block, undo: bool = false) -> int fails FillError"
+        ),
         "{h:#}"
     );
     assert!(said.contains("// waits"), "{h:#}");

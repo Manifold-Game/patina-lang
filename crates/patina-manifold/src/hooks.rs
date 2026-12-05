@@ -138,7 +138,7 @@ fn shape_of(prelude: &HostPrelude, ret: Ty) -> Option<SlotShape> {
     match ret {
         Ty::Int | Ty::Float => Some(SlotShape::Score),
         Ty::Bool => Some(SlotShape::Condition),
-        t if Some(t) == prelude.ty("Outcome") => Some(SlotShape::Task),
+        t if Some(t) == prelude.host_ty("Outcome") => Some(SlotShape::Task),
         t => {
             let inner = t.inner().unwrap_or(t);
             let target = match inner {

@@ -668,6 +668,11 @@ pub trait Names {
     fn trait_name(&self, id: u16) -> String {
         format!("trait {id}")
     }
+    /// Whether `ty` is the host's enum whose cases carry values that the mod's own
+    /// of its name hides (`enum Step`): named "the engine's `Step`".
+    fn hidden(&self, _ty: Ty) -> bool {
+        false
+    }
 }
 
 impl Ty {
@@ -684,6 +689,7 @@ impl Ty {
             Ty::Opt(t) => format!("{}?", t.name(n)),
             Ty::Range(t) => format!("range of {}s", t.name(n)),
             Ty::Squared(t) => format!("squared {}", t.name(n)),
+            Ty::Payload(p) if n.hidden(self) => crate::diag::engines(&p.name),
             other => other.to_string(),
         }
     }
