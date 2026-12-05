@@ -4615,7 +4615,13 @@ impl Backend {
                     writes: writes.clone(),
                     predicted: false,
                     callers: None,
-                    domains: decls::FnDomains::System,
+                    // A score, a condition and a target compute only [H3]: they may
+                    // look at the world, never change it. A task acts.
+                    domains: if h.shape == patina_sema::brains::SlotShape::Task {
+                        decls::FnDomains::System
+                    } else {
+                        decls::FnDomains::Read
+                    },
                 });
             }
             for name in &h.names {

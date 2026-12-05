@@ -1287,12 +1287,12 @@ pub enum FnDomains {
     /// step), which reaches nothing through the host.
     None,
     /// A system's domains, to read only: a function that computes only but may
-    /// look at the world (a `Script` a data entry names [Q1]), and the calls of
-    /// the mod's own code.
+    /// look at the world (a `Script` a data entry names [Q1], a creature's score,
+    /// condition or target hook [H3]), and the calls of the mod's own code.
     Read,
     /// The domains a system of the mod has: a predicted handler, whose
     /// `server { }` blocks have an ordinary handler's powers, a function another
-    /// mod calls, a creature's hook.
+    /// mod calls, a creature's task.
     System,
 }
 

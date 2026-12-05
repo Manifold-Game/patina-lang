@@ -289,6 +289,50 @@ fn hooks_are_declared_with_their_functions() {
     assert!(linked.pir.function("patina.sys.tasks").is_none());
 }
 
+/// H3: a score, a condition and a target compute only, so each runs with its mod's
+/// platform domains to read only (it may look at the world, never change it), as a
+/// data entry's `Script` does; a task acts, with a system's domains, written too.
+#[test]
+fn a_score_and_a_target_run_with_their_domains_to_read_only() {
+    let Some(backend) = backend() else { return };
+    let linked = bird(&backend);
+    let decls = declared(&backend, &linked);
+    let id = |f: &str| type_id(&format!("{MOD}::Bird.{f}"));
+    let domains = items(at(&decls, "script.function_domains"));
+    let of = |f: &str| -> Vec<(String, bool, bool)> {
+        let row = domains
+            .iter()
+            .find(|d| uint(at(d, "function")) == id(f))
+            .unwrap_or_else(|| panic!("{f} declares its domains: {domains:?}"));
+        items(at(row, "domains"))
+            .iter()
+            .map(|d| {
+                let name = match at(d, "domain") {
+                    Value::Variant(n, None) => n.clone(),
+                    other => format!("{other:?}"),
+                };
+                let flag = |k: &str| matches!(at(d, k), Value::Bool(true));
+                (name, flag("read"), flag("write"))
+            })
+            .collect()
+    };
+    for f in ["weigh#hook", "tired#hook", "perch#hook"] {
+        let ds = of(f);
+        assert!(!ds.is_empty(), "{f}");
+        assert!(
+            ds.iter().all(|(_, read, write)| *read && !*write),
+            "{f} reads only: {ds:?}"
+        );
+    }
+    for f in ["fetch#start", "fetch#resume", "fetch#stop", "nap#start"] {
+        let ds = of(f);
+        assert!(
+            ds.iter().all(|(_, read, write)| *read && *write),
+            "{f} acts: {ds:?}"
+        );
+    }
+}
+
 /// Engine final list D13, D15: each hook names the component it belongs to (its
 /// base part, which the engine checks an archetype has before it links the hook),
 /// and a task hook every wait its frames may be at (the ones `fit` accepts, which
