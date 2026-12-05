@@ -226,7 +226,12 @@ fn schema(prelude: &HostPrelude) -> Option<Schema> {
 fn trait_name(prelude: &HostPrelude, t: u16) -> String {
     let name = &prelude.traits[t as usize].name;
     if prelude.is_foreign(name) {
-        format!("{}::{name}", crate::offers::owner(prelude, t))
+        // By its own name, though the mod holds it as `mod.Name` [X1].
+        format!(
+            "{}::{}",
+            crate::offers::owner(prelude, t),
+            HostPrelude::bare(name)
+        )
     } else {
         name.clone()
     }
@@ -253,7 +258,7 @@ fn offers(
             out.push(trait_name(prelude, *t));
         }
         for module in dependency.get(t).into_iter().flatten() {
-            let key = format!("{}::{name}", prelude.key_ns(module));
+            let key = format!("{}::{}", prelude.key_ns(module), HostPrelude::bare(name));
             if !out.contains(&key) {
                 out.push(key);
             }

@@ -1000,11 +1000,15 @@ pub fn spell(ty: Ty, prelude: &patina_sema::HostPrelude) -> String {
             .collect::<Vec<_>>()
             .join(",")
     };
+    // A type by its name as its own mod declares it: the mod holds a dependency's
+    // type whose name another also has as `beltworks.Speed`, and both sides of a call
+    // spell it alike [X1].
+    let bare = patina_sema::HostPrelude::bare;
     match ty {
-        Ty::Struct(s) => format!("struct {}{{{}}}", s.name, fields(&s.fields)),
+        Ty::Struct(s) => format!("struct {}{{{}}}", bare(&s.name), fields(&s.fields)),
         Ty::Payload(p) => format!(
             "enum {}{{{}}}",
-            p.name,
+            bare(&p.name),
             p.cases
                 .iter()
                 .map(|(c, values)| format!("{c}({})", fields(values)))
@@ -1012,7 +1016,7 @@ pub fn spell(ty: Ty, prelude: &patina_sema::HostPrelude) -> String {
                 .join(",")
         ),
         Ty::Enum(e) => match prelude.enums.get(e as usize) {
-            Some(sig) => format!("enum {}{{{}}}", sig.name, sig.cases.join(",")),
+            Some(sig) => format!("enum {}{{{}}}", bare(&sig.name), sig.cases.join(",")),
             None => "enum ?".into(),
         },
         Ty::Host(h) => prelude.type_name(h.id),

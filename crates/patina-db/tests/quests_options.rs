@@ -409,3 +409,174 @@ fn a_mods_own_struct_named_script_is_that_struct() {
         .unwrap_or_default();
     assert!(script.contains("(name: \"at\", ty: Int)"), "{schema}");
 }
+
+/// TYPES with `Check` asked whether its condition holds, by its own function and
+/// from a component, and a function of `Homes` that isn't a `Script`'s shape.
+fn calling(check_fn: &str, reader: &str) -> String {
+    TYPES
+        .replace(
+            "pub struct Check: QuestTask {\n    condition: Script\n}",
+            &format!("pub struct Check: QuestTask {{\n    condition: Script\n\n    {check_fn}\n}}"),
+        )
+        .replace(
+            "component Homes {",
+            &format!("{reader}\n\ncomponent Homes {{\n    fn beds(player: Player) -> int => player.inventory.count(bed)\n"),
+        )
+}
+
+const READER: &str = "component Board {
+    fn holds(check: Check, player: Player) -> bool => check.condition(player)
+}";
+
+#[test]
+fn a_script_is_called_with_a_player_for_a_bool() {
+    // The owner's decision, 2026-12-04 [Q1]: code calls a `Script` as a host call,
+    // `(Player) -> bool`; it is the world component's function data names, called on
+    // the world's carrier.
+    let Some(o) = build_types(
+        &calling(
+            "fn met(player: Player) -> bool => condition(player)",
+            READER,
+        ),
+        &with(
+            "(id: \"home\", title: \"A Place to Sleep\", at: (x: 2, y: 0),
+         tasks: [(id: \"bed\", kind: Check(Script(\"world.Homes.has_bed\")))]),",
+        ),
+    ) else {
+        return;
+    };
+    o.clean();
+    for f in ["Check.met", "Board.holds"] {
+        let pir = o.pir(f);
+        // The name data gave it, against the one function data names (its text is
+        // the module's data), called on the world's carrier.
+        for part in [
+            "call patina.rt.str_eq(",
+            "call patina.host.world.carrier()",
+            "call patina.remote.Homes.has_bed(",
+        ] {
+            assert!(pir.contains(part), "{f}: {part}\n{pir}");
+        }
+    }
+}
+
+#[test]
+fn a_script_called_wrongly_is_an_error_at_the_call() {
+    let data = with(
+        "(id: \"home\", title: \"Home\", at: (x: 2, y: 0), tasks: [(id: \"bed\", kind: Check(Script(\"world.Homes.has_bed\")))]),",
+    );
+    for (call, want) in [
+        (
+            "condition()",
+            (
+                "condition",
+                "P0313",
+                "`condition` is a `Script`: it is called with a player, `condition(player)`",
+            ),
+        ),
+        (
+            "condition(player, 2)",
+            ("2", "P0318", "`condition` takes 1 argument(s)"),
+        ),
+        (
+            "condition(player: player)",
+            (
+                "player",
+                "P0314",
+                "a `Script` is given its player without a label",
+            ),
+        ),
+    ] {
+        let Some(o) = build_types(
+            &calling(&format!("fn met(player: Player) -> bool => {call}"), ""),
+            &data,
+        ) else {
+            return;
+        };
+        let e = o.errors();
+        let first = e.first().unwrap_or_else(|| panic!("an error for {call}"));
+        assert_eq!(
+            (first.token.as_str(), first.code, first.message.as_str()),
+            want,
+            "{call}"
+        );
+    }
+    // A number where the player goes.
+    let Some(o) = build_types(
+        &calling("fn met(n: int) -> bool => condition(n)", ""),
+        &data,
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    assert_eq!(e.first().map(|e| e.code), Some("P0301"), "{e:#?}");
+}
+
+#[test]
+fn a_scripts_function_is_given_a_player_and_gives_a_bool() {
+    let Some(o) = build_types(
+        &calling("fn met(player: Player) -> bool => condition(player)", ""),
+        &with(
+            "(id: \"home\", title: \"Home\", at: (x: 2, y: 0), tasks: [(id: \"bed\", kind: Check(Script(\"world.Homes.beds\")))]),",
+        ),
+    ) else {
+        return;
+    };
+    assert_eq!(
+        errors(&o),
+        [(
+            6,
+            "world.Homes.beds".to_string(),
+            "P0624",
+            "code calls a `Script` with a player for a `bool`, and `Homes.beds` isn't `fn beds(player: Player) -> bool`".to_string()
+        )]
+    );
+}
+
+/// The mod of `e2e/manifold/tests/script_calls.rs` builds: a kind of data whose
+/// `check` is a `Script`, called from a body's component with each of its players.
+#[test]
+fn the_e2e_rules_mod_builds() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../e2e/manifold/tests/script_calls.rs"),
+    )
+    .expect("the e2e test");
+    // Its `SRC`, as the test writes it.
+    let src = text
+        .split("const SRC: &str = \"")
+        .nth(1)
+        .and_then(|s| s.split("\";\n").next())
+        .expect("its SRC")
+        .replace("\\\"", "\"");
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(backend);
+    let mut a = assets();
+    a.add("item", "patina-e2e-script:pebble");
+    a.add("action", "patina-e2e-script:go");
+    db.set_assets(a);
+    db.set_file("scripts/rules.pta", src);
+    db.set_data(
+        "rules/pebble.ron",
+        "Rule(id: \"patina-e2e-script:pebble\", check: Script(\"world.Homes.has_pebble\"))\n"
+            .to_string(),
+    );
+    let build = db.build("patina-e2e-script", &Default::default());
+    let o = Out { db, build };
+    o.clean();
+    // The press's handler calls the function the rule names.
+    let linked = o.build.linked.as_ref().expect("it links");
+    let badge: Vec<String> = linked
+        .pir
+        .functions
+        .iter()
+        .filter(|f| f.name.starts_with("Badge."))
+        .map(patina_ir::print::function)
+        .collect();
+    assert!(
+        badge
+            .iter()
+            .any(|f| f.contains("call patina.remote.Homes.has_pebble(")),
+        "{badge:#?}"
+    );
+}

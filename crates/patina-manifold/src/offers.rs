@@ -50,6 +50,9 @@ pub fn crosses(prelude: &HostPrelude, t: u16) -> bool {
 /// The id of function `method` of trait `name` of mod `owner`
 /// (`base::Freezable::freeze`): what a call through the trait names.
 pub fn method_id(owner: &str, name: &str, method: &str) -> u64 {
+    // The trait by its name as its mod declares it (`Freezable` of a held
+    // `beltworks.Freezable`) [X1].
+    let name = HostPrelude::bare(name);
     type_id(&format!("{owner}::{name}::{method}"))
 }
 
@@ -112,7 +115,11 @@ pub fn signature(prelude: &HostPrelude, f: &patina_sema::prelude::TraitFn) -> u6
 /// `base::Freezable`, its mod named by the namespace it keys what it declares in
 /// (`base` for `base-logic`) [K1].
 pub fn trait_key(prelude: &HostPrelude, t: u16) -> String {
-    format!("{}::{}", owner(prelude, t), prelude.traits[t as usize].name)
+    format!(
+        "{}::{}",
+        owner(prelude, t),
+        HostPrelude::bare(&prelude.traits[t as usize].name)
+    )
 }
 
 /// A trait's id where a search names it: the type id of its key.

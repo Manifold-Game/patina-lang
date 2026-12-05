@@ -813,7 +813,8 @@ enum Callee<'a> {
     /// `round(x)`, `floor(x)`, `ceil(x)`.
     ToInt(&'a SyntaxToken),
     /// `Pull(…)`: a struct.
-    Struct(&'a SyntaxToken),
+    /// The struct as written, and its type.
+    Struct(&'a SyntaxToken, Ty),
     /// `BlockPos(x: 4, y: 64, z: -2)`: a block's place from its numbers [B6; areas].
     Place(&'a SyntaxToken),
     /// `.keep(…)`: a case of the enum the context wants.
@@ -847,6 +848,8 @@ enum MemberOf {
     VecCall,
     /// A struct's field: its index and type.
     Field(usize, Ty),
+    /// A struct's `Script` field called with a player: `condition(player)` [Q1].
+    Script(usize),
     /// A function of a struct or of a type an `extend` added to, by its holder.
     HolderFn(usize),
     /// A place's coordinate, length or direction.
@@ -2780,12 +2783,18 @@ impl Cx<'_> {
     /// always runs (P0623).
     fn if_mod_stmt(&mut self, i: ast::IfStmt<'_>, m: &SyntaxToken, range: TextRange) -> Stmt {
         let prelude = self.cx.prelude;
-        let dep = prelude
-            .deps
-            .iter()
-            .find(|d| **d == m.text || d.replace('-', "_") == m.text)
-            .cloned();
+        // Its id, a `-` written `_` (`if mod base_logic`) [the owner's decision,
+        // 2026-12-04]; two ids it could be are an error.
+        let (dep, clashed) = match prelude.mod_named(m) {
+            Ok(id) => (prelude.deps.iter().find(|d| *d == id).cloned(), false),
+            Err(d) if d.code == "P0609" => {
+                self.report(d);
+                (None, true)
+            }
+            Err(_) => (None, false),
+        };
         let cond = match dep {
+            None if clashed => ExprKind::Bool(false),
             None => {
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -3515,6 +3524,11 @@ impl Cx<'_> {
     }
 
     fn unknown_name(&mut self, t: &SyntaxToken) {
+        // A type two dependencies share, written bare: which is meant? [X1]
+        if self.cx.prelude.clash(&t.text).is_some() {
+            self.diags.push(crate::items::no_type(self.cx.prelude, t));
+            return;
+        }
         let mut names: Vec<String> = self
             .scopes
             .iter()
@@ -4210,18 +4224,18 @@ impl Cx<'_> {
         {
             return self.old_field(n, range);
         }
-        // `Axis.yaw`: an enum case.
-        if let AK::Name(t) = b.kind()
-            && self.lookup(&t.text).is_none()
-            && let Some(Ty::Enum(id)) = self.cx.prelude.ty(&t.text)
-        {
+        // `Axis.yaw`: an enum case; `beltworks.Speed.fast` of a dependency's enum
+        // by its mod [X1].
+        if let Some(Ty::Enum(id)) = self.type_expr(b) {
+            return self.enum_case(id, n, range);
+        }
+        // `engine.Axis.yaw`: a case of the engine's enum the mod's own type of the
+        // name hides [the owner's decision, 2026-12-04].
+        if let Some(Ty::Enum(id)) = self.engine_type(b) {
             return self.enum_case(id, n, range);
         }
         // `MotionEnd.arrived` of an enum whose cases carry values.
-        if let AK::Name(t) = b.kind()
-            && self.lookup(&t.text).is_none()
-            && let Some(ty @ Ty::Payload(_)) = self.cx.prelude.ty(&t.text)
-        {
+        if let Some(ty @ Ty::Payload(_)) = self.type_expr(b) {
             return self.case_value(ty, n, None, range);
         }
         // `block.stage`: a property of the block this run is about [B2].
@@ -6412,6 +6426,9 @@ impl Cx<'_> {
                 }
                 field_of(receiver, index, ty, range)
             }
+            MemberOf::Script(index) => {
+                self.script_call(receiver, index, n, call.unwrap_or_default(), range)
+            }
             MemberOf::Place => self.vec_member(receiver, n, range),
             MemberOf::VecCall => self.vec_call(receiver, n, call.unwrap_or_default(), range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
@@ -7288,12 +7305,17 @@ impl Cx<'_> {
                     return None;
                 };
                 let prelude = self.cx.prelude;
-                if !prelude.deps.contains(&q.text) && q.text != prelude.module {
-                    self.report(diag(|| crate::items::no_dependency(prelude, q)));
-                    return None;
-                }
+                // `base_logic.Zone`: the mod's id, its `-`s written `_` [the owner's
+                // decision, 2026-12-04].
+                let id = match prelude.mod_named(q) {
+                    Ok(id) => id,
+                    Err(d) => {
+                        self.report(d);
+                        return None;
+                    }
+                };
                 // A dependency's component, as the mod holds it [X1].
-                let held = prelude.component_name("", Some(&q.text), &name.text);
+                let held = prelude.component_name("", Some(id), &name.text);
                 if let Some(c) = self
                     .cx
                     .components
@@ -7302,11 +7324,12 @@ impl Cx<'_> {
                 {
                     return Some(QueryOf::Component(c as u16));
                 }
+                let tname = prelude.type_of_mod(id, &name.text);
                 if let Some(t) = prelude
                     .traits
                     .iter()
-                    .position(|x| x.name == name.text)
-                    .filter(|_| prelude.mod_of(&name.text) == q.text)
+                    .position(|x| x.name == tname)
+                    .filter(|_| prelude.mod_of(tname) == id)
                 {
                     return Some(QueryOf::Trait(t as u16));
                 }
@@ -9168,6 +9191,18 @@ impl Cx<'_> {
             if !called && let Some((index, ty)) = s.field(&n.text) {
                 return MemberOf::Field(index, ty);
             }
+            // A `Script` data names, called: `condition(player)` [Q1; the owner's
+            // decision, 2026-12-04].
+            if called
+                && let Some((index, Ty::Str)) = s.field(&n.text)
+                && self
+                    .cx
+                    .prelude
+                    .strukt(&s.name)
+                    .is_some_and(|sig| sig.scripts.get(index).copied().unwrap_or(false))
+            {
+                return MemberOf::Script(index);
+            }
             // A held item's plain var: the server's alone [items-1, R12.3].
             if !called && let Some(m) = self.held_plain_var(s, n) {
                 return m;
@@ -9246,6 +9281,16 @@ impl Cx<'_> {
         {
             let held = self.cx.components[ci].name.clone();
             self.require_with(receiver, &held);
+            return MemberOf::EntityComponent(ci as u16);
+        }
+        // After a qualified query (`for belt in world.all(beltworks.Conveyor)`) the
+        // value carries the qualification: `belt.Conveyor` is beltworks', where the
+        // value is known to carry exactly one component of that name [X1; the
+        // owner's decision, 2026-12-04].
+        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+            && !called
+            && let Some(ci) = self.carried_qualified(receiver, &n.text)
+        {
             return MemberOf::EntityComponent(ci as u16);
         }
         // A component's name two dependencies share: which is meant? [X1]
@@ -10107,9 +10152,11 @@ impl Cx<'_> {
             .filter(|b| component.brains.contains(&b.key))
             .collect();
         if let Some(b) = brains.first()
-            && !brains
-                .iter()
-                .any(|b| b.memories.iter().any(|(m, _)| m == key))
+            && !brains.iter().any(|b| {
+                crate::brains::memories_of(assets, &b.key)
+                    .iter()
+                    .any(|m| m == key)
+            })
         {
             let creature = b.key.rsplit(':').next().unwrap_or(&b.key).replace('_', " ");
             let (file, at) = (b.file_name().to_string(), t.range);
@@ -10370,6 +10417,94 @@ impl Cx<'_> {
         self.diags.push(d);
     }
 
+    /// `condition(player)`: a struct's `Script` field, which data names
+    /// (`Script("world.Homes.has_bed")`), called with a player for a `bool`: the
+    /// world component's function the value names, on the world's carrier [Q1; the
+    /// owner's decision, 2026-12-04]. Which functions it can be is what the mod's
+    /// data names ([`crate::data::script_targets`]).
+    #[inline(never)]
+    fn script_call(
+        &mut self,
+        receiver: Box<Expr>,
+        index: usize,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        let Some(first) = args.first() else {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0313",
+                    n.range,
+                    format!(
+                        "`{}` is a `Script`: it is called with a player, `{}(player)`",
+                        n.text, n.text
+                    ),
+                )
+            }));
+            return error_expr(range);
+        };
+        if let Some(l) = first.label() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0314",
+                    l.range,
+                    "a `Script` is given its player without a label",
+                )
+            }));
+        }
+        self.extra_args(&n.text, 1, &args[1..]);
+        let player = match first.value() {
+            Some(v) => self.expr(v, Some(Ty::Player)),
+            None => error_expr(range),
+        };
+        self.expect(&player, Ty::Player, "a `Script`'s player");
+        let targets =
+            crate::data::script_targets(&self.cx.prelude.data_scripts, self.cx.components);
+        let name = self.declare("script#", Ty::Str, false, n.range, None);
+        let who = self.declare("player#", Ty::Player, false, n.range, None);
+        let Some(pick) = crate::data::script_call(
+            self.cx.prelude,
+            self.cx.components,
+            &targets,
+            name,
+            who,
+            range,
+        ) else {
+            return error_expr(range);
+        };
+        Expr {
+            kind: ExprKind::If {
+                cond: Box::new(Expr {
+                    kind: ExprKind::Bool(true),
+                    ty: Ty::Bool,
+                    range,
+                }),
+                then: vec![
+                    Stmt::Let {
+                        local: name,
+                        init: field_of(receiver, index, Ty::Str, range),
+                        range,
+                    },
+                    Stmt::Let {
+                        local: who,
+                        init: player,
+                        range,
+                    },
+                ],
+                then_value: Box::new(pick),
+                otherwise: Vec::new(),
+                else_value: Box::new(Expr {
+                    kind: ExprKind::Bool(false),
+                    ty: Ty::Bool,
+                    range,
+                }),
+            },
+            ty: Ty::Bool,
+            range,
+        }
+    }
+
     /// `v.dot(w)`: a plain number; `v.without(along: w)`: `v` less its part along
     /// `w` [K14; base-lib-4].
     #[inline(never)]
@@ -10450,6 +10585,22 @@ impl Cx<'_> {
             n.range,
             format!("`{}` has no field or function `{}`", s.name, n.text),
         );
+        // The engine's type of the name has it: the mod's own hides it, and
+        // `engine.` reaches it [the owner's decision, 2026-12-04].
+        let prelude = self.cx.prelude;
+        if prelude.shadowed.contains(&s.name)
+            && prelude
+                .host_ty(&s.name)
+                .is_some_and(|h| prelude.member(h, &n.text).is_some())
+        {
+            self.diags.push(d.help(format!(
+                "`{0}` here is this mod's own struct, which hides the engine's: write `{1}.{0}.{2}` for the engine's",
+                s.name,
+                crate::prelude::ENGINE,
+                n.text
+            )));
+            return;
+        }
         if let Some(c) = closest(&n.text, known.into_iter()) {
             d = d.help(format!("did you mean `{c}`?")).fix(
                 format!("change it to `{c}`"),
@@ -11004,6 +11155,52 @@ impl Cx<'_> {
             }
             _ => known(self.carried(e)),
         }
+    }
+
+    /// What value `e` is known to carry, by the names the mod holds components
+    /// under: a local's `with` (a query's, a filter's, an `if let`'s, a
+    /// parameter's), or what the expression itself found. Empty when nothing is
+    /// known.
+    fn carried_by(&self, e: &Expr) -> Vec<String> {
+        match &e.kind {
+            ExprKind::Local(id) => {
+                let mut id = *id;
+                // A copy of a parameter is the parameter.
+                while let Some((_, of)) = self.copies.iter().find(|(copy, _)| *copy == id) {
+                    id = *of;
+                }
+                if let Some((_, with, _)) = self.withs.iter().find(|(x, _, _)| *x == id) {
+                    return with.clone();
+                }
+                match self.inits.get(id.0 as usize) {
+                    Some(Some(init)) => self.carried(init),
+                    _ => Vec::new(),
+                }
+            }
+            _ => self.carried(e),
+        }
+    }
+
+    /// The dependency's component `e.bare` is, where `e` is known to carry exactly
+    /// one component of that name and it is held qualified (`beltworks.Conveyor`,
+    /// two dependencies having a `Conveyor`): the qualification its query or `with`
+    /// wrote carries to the value [X1; the owner's decision, 2026-12-04].
+    fn carried_qualified(&self, e: &Expr, bare: &str) -> Option<usize> {
+        let carried = self.carried_by(e);
+        let mut of = self
+            .cx
+            .prelude
+            .dep_components
+            .iter()
+            .filter(|(_, n, held)| n == bare && held != n && carried.contains(held));
+        let (_, _, held) = of.next()?;
+        if of.next().is_some() {
+            return None;
+        }
+        self.cx
+            .components
+            .iter()
+            .position(|c| c.is_component() && c.name == *held)
     }
 
     /// `entity.Component` where the entity may lack it: an error at the parameter
@@ -12257,10 +12454,13 @@ impl Cx<'_> {
         // function names the struct as the mod declares it, below [X3].
         // (Checked with no mod, as the IR's own tests are, it is the bare name.)
         let name = match e.ty {
-            Ty::Struct(s) => match self.cx.prelude.mod_of(&s.name) {
-                "" => crate::predict::snake(&s.name),
-                m => format!("{m}:{}", crate::predict::snake(&s.name)),
-            },
+            Ty::Struct(s) => {
+                let bare = crate::prelude::HostPrelude::bare(&s.name);
+                match self.cx.prelude.mod_of(&s.name) {
+                    "" => crate::predict::snake(bare),
+                    m => format!("{m}:{}", crate::predict::snake(bare)),
+                }
+            }
             _ => String::new(),
         };
         out.push(Expr {
@@ -12359,7 +12559,7 @@ impl Cx<'_> {
             }
             Callee::OptMethod(base, name) => self.opt_call(base, name, args, range, how),
             Callee::ToInt(t) => self.to_int(t, args, range),
-            Callee::Struct(t) => self.struct_call(t, args, range),
+            Callee::Struct(t, ty) => self.struct_call(t, ty, args, range),
             Callee::Place(t) => self.place_call(t, args, range),
             Callee::DotCase(n) => self.dot_case_call(n, args, expected, range),
             Callee::HolderOwn(t) => self.holder_own_call(t, args, range, how),
@@ -12397,11 +12597,7 @@ impl Cx<'_> {
             AK::Field {
                 base: Some(base),
                 name: Some(n),
-            } if matches!(base.kind(), AK::Name(t) if self.lookup(&t.text).is_none()
-                && matches!(self.cx.prelude.ty(&t.text), Some(Ty::Payload(_)))) =>
-            {
-                Callee::Case(base, n)
-            }
+            } if matches!(self.type_expr(base), Some(Ty::Payload(_))) => Callee::Case(base, n),
             // `print.warn(…)`, `print.error(…)` (debugging decisions, 2026-11-09).
             AK::Field {
                 base: Some(base),
@@ -12422,6 +12618,17 @@ impl Cx<'_> {
             {
                 Callee::TypeFn(base, m)
             }
+            // `beltworks.Pos(x: 1, y: 2)`: a dependency's struct by its mod [X1].
+            AK::Field {
+                base: Some(_),
+                name: Some(n),
+            } if let Some(ty @ Ty::Struct(_)) = self.type_expr(callee) => Callee::Struct(n, ty),
+            // `engine.Loot.roll(…)`: the engine's type, which the mod's own of the
+            // name hides [the owner's decision, 2026-12-04].
+            AK::Field {
+                base: Some(base),
+                name: Some(m),
+            } if self.engine_type(base).is_some() => Callee::TypeFn(base, m),
             AK::Field {
                 base: Some(base),
                 name: Some(name),
@@ -12447,9 +12654,12 @@ impl Cx<'_> {
             AK::Name(t)
                 if self.lookup(&t.text).is_none()
                     && self.component.func(&t.text).is_none()
-                    && self.cx.prelude.strukt(&t.text).is_some() =>
+                    && let Some(sig) = self
+                        .cx
+                        .prelude
+                        .strukt(self.cx.prelude.type_name_in(&self.component.file, &t.text)) =>
             {
-                Callee::Struct(t)
+                Callee::Struct(t, sig.ty)
             }
             // `BlockPos(x: 4, y: 64, z: -2)` [B6; areas].
             AK::Name(t)
@@ -12612,6 +12822,11 @@ impl Cx<'_> {
 
     /// There is no function `t` to call by its bare name.
     fn no_function(&mut self, t: &SyntaxToken) {
+        // A struct two dependencies share, built bare: which is meant? [X1]
+        if self.cx.prelude.clash(&t.text).is_some() {
+            self.diags.push(crate::items::no_type(self.cx.prelude, t));
+            return;
+        }
         let mut known: Vec<&str> = self.component.fns.iter().map(|f| f.name.as_str()).collect();
         known.extend(
             self.cx
@@ -12705,8 +12920,14 @@ impl Cx<'_> {
         }
     }
 
-    fn struct_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
-        let Some(sig) = self.cx.prelude.strukt(&t.text) else {
+    fn struct_call(
+        &mut self,
+        t: &SyntaxToken,
+        ty: Ty,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        let Some(sig) = self.cx.prelude.struct_of(ty) else {
             return error_expr(range);
         };
         self.struct_lit(sig, t, args, range)
@@ -13670,10 +13891,7 @@ impl Cx<'_> {
         args: &[ast::Arg<'_>],
         range: TextRange,
     ) -> Expr {
-        let AK::Name(t) = base.kind() else {
-            unreachable!()
-        };
-        let ty = self.cx.prelude.ty(&t.text).unwrap_or(Ty::Error);
+        let ty = self.type_expr(base).unwrap_or(Ty::Error);
         self.case_value(ty, n, Some(args), range)
     }
 
@@ -13747,10 +13965,12 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        let AK::Name(t) = base.kind() else {
-            return error_expr(range);
+        // `ItemStack`, or `engine.Loot` for the engine's type the mod's own hides.
+        let (ty, at) = match base.kind() {
+            AK::Name(t) => (self.cx.prelude.ty(&t.text), t.range),
+            _ => (self.engine_type(base), base.range()),
         };
-        let Some(ty) = self.cx.prelude.ty(&t.text) else {
+        let Some(ty) = ty else {
             return error_expr(range);
         };
         if m.text == "mint" {
@@ -13774,7 +13994,7 @@ impl Cx<'_> {
         let receiver = Box::new(Expr {
             kind: ExprKind::Error,
             ty,
-            range: t.range,
+            range: at,
         });
         let mut out = self.member(receiver, m, Some(args), range, how);
         // Called on the type, it is given no value of it: nothing goes first.
@@ -13782,10 +14002,68 @@ impl Cx<'_> {
             **receiver = Expr {
                 kind: ExprKind::Error,
                 ty: Ty::Unit,
-                range: t.range,
+                range: at,
             };
         }
         out
+    }
+
+    /// The type expression `e` names, where it names one rather than a value:
+    /// `Speed`, as this file names it (its own, or what it imports), or
+    /// `beltworks.Speed`, a dependency's by its mod (a `-` of its id written `_`)
+    /// [X1; the owner's decisions, 2026-12-04].
+    fn type_expr(&self, e: ast::Expr<'_>) -> Option<Ty> {
+        let prelude = self.cx.prelude;
+        match e.kind() {
+            AK::Name(t) if self.lookup(&t.text).is_none() => {
+                prelude.ty(prelude.type_name_in(&self.component.file, &t.text))
+            }
+            AK::Field {
+                base: Some(b),
+                name: Some(n),
+            } => {
+                let AK::Name(q) = b.kind() else {
+                    return None;
+                };
+                let a_value = self.lookup(&q.text).is_some()
+                    || self.component.var(&q.text).is_some()
+                    || self.component.setting(&q.text).is_some()
+                    || self.component.need(&q.text).is_some();
+                let [id] = prelude.mods_written(&q.text)[..] else {
+                    return None;
+                };
+                if a_value {
+                    return None;
+                }
+                let held = prelude.type_of_mod(id, &n.text);
+                prelude.ty(held).filter(|_| prelude.mod_of(held) == id)
+            }
+            _ => None,
+        }
+    }
+
+    /// `engine.Loot` (`e`): the engine's type of the name, which the mod's own type
+    /// of the name hides in its code (`struct Loot`) [the owner's decision,
+    /// 2026-12-04]. `engine` is no keyword: a local or member so named is that.
+    fn engine_type(&self, e: ast::Expr<'_>) -> Option<Ty> {
+        let AK::Field {
+            base: Some(b),
+            name: Some(n),
+        } = e.kind()
+        else {
+            return None;
+        };
+        let AK::Name(q) = b.kind() else {
+            return None;
+        };
+        let named_otherwise = self.lookup(&q.text).is_some()
+            || self.component.var(&q.text).is_some()
+            || self.component.setting(&q.text).is_some()
+            || self.component.need(&q.text).is_some();
+        if q.text != crate::prelude::ENGINE || named_otherwise {
+            return None;
+        }
+        self.cx.prelude.host_ty(&n.text)
     }
 
     /// Whether `v` is fixed text: a string literal with nothing worked into it, or

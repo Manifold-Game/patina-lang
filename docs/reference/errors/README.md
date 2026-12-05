@@ -212,7 +212,7 @@ under.
 | [P0605](p06.md#p0605-a-screen-counts-down-to-something-that-isnt-a-moment) | error | A screen counts down to something that isn't a `Moment` | `patina-manifold/screens.rs` |
 | [P0606](p06.md#p0606-an-asset-is-declared-only-by-a-mod-this-one-doesnt-depend-on) | error | An asset is declared only by a mod this one doesn't depend on | `patina-sema/items.rs` |
 | [P0608](p06.md#p0608-a-type-is-named-from-a-mod-this-one-doesnt-depend-on) | error | A type is named from a mod this one doesn't depend on | `patina-sema/items.rs` |
-| [P0609](p06.md#p0609-two-dependencies-both-have-a-type-by-that-name) | error | Two dependencies both have a type by that name | `patina-sema/items.rs` |
+| [P0609](p06.md#p0609-two-dependencies-both-have-a-type-by-that-name) | error | Two dependencies both have a type by that name | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0610](p06.md#p0610-a-data-file-cant-be-read) | error | A data file can't be read | `patina-sema/data.rs` |
 | [P0611](p06.md#p0611-a-data-files-value-is-not-of-the-fields-type) | error | A data file's value is not of the field's type | `patina-sema/data.rs` |
 | [P0612](p06.md#p0612-a-data-file-writes-a-field-the-struct-doesnt-have) | error | A data file writes a field the struct doesn't have | `patina-sema/data.rs` |
@@ -230,6 +230,8 @@ under.
 | [P0624](p06.md#p0624-a-data-files-script-names-no-world-components-function-that-computes-only) | error | A data file's `Script` names no world component's function that computes only | `patina-sema/data.rs` |
 | [P0625](p06.md#p0625-a-blocks-state-names-a-property-or-value-its-definition-doesnt-declare) | error | A block's state names a property or value its definition doesn't declare | `patina-sema/blocks.rs` |
 | [P0626](p06.md#p0626-a-screen-shows-an-owners-var-under-another-subject) | warning | A screen shows an owner's var under another subject | `patina-manifold/screens.rs` |
+| [P0627](p06.md#p0627-a-dependencys-struct-holds-a-script-this-mods-data-names) | error | A dependency's struct holds a `Script` this mod's data names | `patina-sema/data.rs` |
+| [P0628](p06.md#p0628-a-brain-names-something-a-creature-running-it-doesnt-carry) | error | A brain names something a creature running it doesn't carry | `patina-sema/brains.rs` |
 | [P0701](p07.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/items.rs` |
 | [P0702](p07.md#p0702-a-function-fails-with-something-other-than-an-enum) | error | A function fails with something other than an enum | `patina-sema/items.rs` |
 | [P0703](p07.md#p0703-a-call-that-can-fail-isnt-handled) | error | A call that can fail isn't handled | `patina-sema/check.rs` |

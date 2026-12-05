@@ -1285,8 +1285,16 @@ impl Db {
         // The words its data files write for `text` fields: the mod's catalog's
         // [data-text-keys].
         let data_texts = data_check.texts;
-        // Its `Script("…")`s, checked once the components are known [Q1].
+        // Its `Script("…")`s, checked once the components are known [Q1]. Their
+        // names are what its code's `Script` values can be: a call of one picks
+        // among them [the owner's decision, 2026-12-04].
         let data_scripts = data_check.scripts;
+        prelude.data_scripts = data_scripts
+            .iter()
+            .map(|u| u.name.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         // The types every file sees, positions aside: what a file's items read.
         let types_shape = {
             let mut sides = Sides::default();

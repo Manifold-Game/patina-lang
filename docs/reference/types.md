@@ -27,6 +27,11 @@ The host's types, functions and events (everything a script can ask of Manifold)
 listed with their documentation in the host's prelude,
 [`crates/patina-manifold/prelude/manifold.pta`](../../crates/patina-manifold/prelude/manifold.pta).
 
+A mod's own type may take the name of one of the host's: in the mod's code the name is
+the mod's, so a name the engine gains later never breaks it. `engine.` before the name
+reaches the engine's: under the mod's `struct Loot`, `engine.Loot.roll(table)` rolls a
+loot table, and `engine.Style.hint` is a case of the engine's `Style`.
+
 ## Numbers
 
 An `int` used where a `float` is wanted becomes that float. A float never quietly

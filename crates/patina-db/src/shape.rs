@@ -440,6 +440,8 @@ pub fn host(prelude: &HostPrelude) -> Key {
         publics: _,
         deprecated: _,
         clashes: _,
+        held_types: _,
+        type_files: _,
         shadowed: _,
         host_enums: _,
         // Hashed with the payloads they belong to ([`types`]).
@@ -455,6 +457,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         text_per_reader,
         imports: _,
         dep_components: _,
+        data_scripts: _,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
@@ -486,6 +489,8 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         publics,
         deprecated,
         clashes,
+        held_types,
+        type_files,
         shadowed,
         host_enums: _,
         case_defaults,
@@ -499,6 +504,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         text_per_reader: _,
         imports,
         dep_components,
+        data_scripts,
     } = prelude;
     // Whose the mod is, what it depends on, and whose each type is: a body's check
     // names them and resolves by them. And the screens it knows: where a close is
@@ -517,8 +523,11 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         component_keys,
         screens,
         key_namespaces,
-        (imports, dep_components),
+        (imports, dep_components, data_scripts),
     ));
+    // The mod's table of its dependencies' types held by their mod's name, and which
+    // file is whose surface [X1].
+    s.what(&(held_types, type_files));
     // A mod's files add only enums, structs, traits and enums with values; the rest
     // is the host's, hashed once. Their lengths say so if that ever changes.
     s.what(&(

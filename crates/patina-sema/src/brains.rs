@@ -57,6 +57,13 @@ pub struct Slot {
     /// The activity it belongs to, by key: a consideration's, or an activity's
     /// `targets`. None in a state tree.
     pub activity: Option<String>,
+    /// Where it stands in its brain, as a child brain's merge reads it: the
+    /// brain's field (`kind`, `impulses`), the field of the brain's kind
+    /// (`activities`) when that is `kind`, and its activity's field
+    /// (`considerations`, `targets`) when it is in one. Empty in a state tree.
+    pub field: String,
+    pub kind_field: Option<String>,
+    pub activity_field: Option<String>,
 }
 
 /// Where an activity's candidate targets come from.
@@ -81,6 +88,9 @@ pub struct ActivityDef {
     pub id: String,
     pub tree: String,
     pub targets: TargetSource,
+    /// The fields it writes: a child brain's activity patches its parent's field
+    /// by field.
+    pub fields: Vec<String>,
 }
 
 /// One `Brain(…)`.
@@ -97,6 +107,17 @@ pub struct BrainDef {
     pub drop_memories: Vec<String>,
     pub activities: Vec<ActivityDef>,
     pub slots: Vec<Slot>,
+    /// The brain it extends (`parent: "game:bird"`), and where the key is written.
+    pub parent: Option<(String, TextRange)>,
+    /// `abstract: true`: no creature runs it but through a brain that extends it.
+    pub is_abstract: bool,
+    /// The fields it writes, as a merge over its parent reads them.
+    pub fields: Vec<String>,
+    /// Its kind's variant (`Full`), and the fields that kind writes.
+    pub kind: Option<String>,
+    pub kind_fields: Vec<String>,
+    /// The activities it removes from its parent's (`"-game:roost"`).
+    pub removed_activities: Vec<String>,
 }
 
 /// One `StateTree(…)`.
@@ -164,6 +185,207 @@ impl TreeDef {
     }
 }
 
+// ---- Parent brains, merged as the engine merges them [H2] ----------------------------
+
+/// A brain as the creatures that run it have it: its own and its parents' fields,
+/// merged root first as the engine's inheritance step merges them (`manifold-ai`'s
+/// `inherit_brains`): a child's activity patches its parent's field by field, an
+/// activity written `"-key"` is removed, memories merge by key, a kind of another
+/// variant replaces the parent's, and any other field the child writes replaces the
+/// parent's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergedBrain<'a> {
+    pub key: String,
+    pub is_abstract: bool,
+    pub memories: Vec<String>,
+    pub drop_memories: Vec<String>,
+    pub activities: Vec<ActivityDef>,
+    /// Every `Script` it has, each with the file it is written in.
+    pub slots: Vec<(&'a str, &'a Slot)>,
+    /// Its kind's variant, after the merge.
+    kind: Option<String>,
+}
+
+impl MergedBrain<'_> {
+    pub fn activity(&self, id: &str) -> Option<&ActivityDef> {
+        self.activities.iter().find(|a| a.id == id)
+    }
+}
+
+/// The brains `key` extends, root first, ending with `key`'s own: as far as the
+/// chain is the mod's own brains and has no circle (the engine reports either).
+fn chain<'a>(assets: &'a Assets, key: &str) -> Vec<&'a BrainDef> {
+    let mut out: Vec<&BrainDef> = Vec::new();
+    let mut at = assets.brain(key);
+    while let Some(b) = at {
+        if out.iter().any(|o| o.key == b.key) {
+            break;
+        }
+        out.push(b);
+        at = b.parent.as_ref().and_then(|(p, _)| assets.brain(p));
+    }
+    out.reverse();
+    out
+}
+
+/// Whether a slot of the merge so far stays once `child` is merged over it.
+fn slot_stays(slot: &Slot, kind_now: Option<&str>, child: &BrainDef) -> bool {
+    if slot.field == "kind" {
+        if !child.fields.iter().any(|f| f == "kind") {
+            return true;
+        }
+        // A kind of another variant replaces the parent's whole.
+        if child.kind.is_none() || child.kind.as_deref() != kind_now {
+            return false;
+        }
+        return match slot.kind_field.as_deref() {
+            Some("activities") => {
+                let Some(id) = slot.activity.as_deref() else {
+                    return true;
+                };
+                if child.removed_activities.iter().any(|r| r == id) {
+                    return false;
+                }
+                match child.activity(id) {
+                    // The child's activity patches its parent's field by field.
+                    Some(a) => !slot
+                        .activity_field
+                        .as_ref()
+                        .is_some_and(|f| a.fields.contains(f)),
+                    None => true,
+                }
+            }
+            // Merged by key: the parent's stay beside the child's.
+            Some("behaviours") => true,
+            Some(f) => !child.kind_fields.iter().any(|k| k == f),
+            None => true,
+        };
+    }
+    // Merged by key.
+    if matches!(slot.field.as_str(), "params" | "senses" | "memories") {
+        return true;
+    }
+    !child.fields.contains(&slot.field)
+}
+
+/// Brain `key` merged over the brains it extends ([`MergedBrain`]); none when the
+/// mod has no brain `key`.
+pub fn merged<'a>(assets: &'a Assets, key: &str) -> Option<MergedBrain<'a>> {
+    let chain = chain(assets, key);
+    let (root, rest) = chain.split_first()?;
+    let mut m = MergedBrain {
+        key: root.key.clone(),
+        is_abstract: root.is_abstract,
+        memories: root
+            .memories
+            .iter()
+            .map(|(k, _)| k.clone())
+            .filter(|k| !k.starts_with('-'))
+            .collect(),
+        drop_memories: root.drop_memories.clone(),
+        activities: root.activities.clone(),
+        slots: root.slots.iter().map(|s| (root.file.as_str(), s)).collect(),
+        kind: root.kind.clone(),
+    };
+    for c in rest {
+        let writes = |f: &str| c.fields.iter().any(|w| w == f);
+        m.slots.retain(|(_, s)| slot_stays(s, m.kind.as_deref(), c));
+        m.slots.extend(c.slots.iter().map(|s| (c.file.as_str(), s)));
+        if writes("memories") {
+            for (k, _) in &c.memories {
+                match k.strip_prefix('-') {
+                    Some(gone) => m.memories.retain(|have| have != gone),
+                    None if !m.memories.contains(k) => m.memories.push(k.clone()),
+                    None => {}
+                }
+            }
+        }
+        if writes("senses") && !c.drop_memories.is_empty() {
+            m.drop_memories = c.drop_memories.clone();
+        }
+        if writes("kind") {
+            if c.kind.is_none() || c.kind != m.kind {
+                m.activities = c.activities.clone();
+            } else {
+                m.activities
+                    .retain(|a| !c.removed_activities.contains(&a.id));
+                for a in &c.activities {
+                    match m.activities.iter_mut().find(|have| have.id == a.id) {
+                        Some(have) => {
+                            if a.fields.iter().any(|f| f == "tree") {
+                                have.tree = a.tree.clone();
+                            }
+                            if a.fields.iter().any(|f| f == "targets") {
+                                have.targets = a.targets.clone();
+                            }
+                            for f in &a.fields {
+                                if !have.fields.contains(f) {
+                                    have.fields.push(f.clone());
+                                }
+                            }
+                        }
+                        None => m.activities.push(a.clone()),
+                    }
+                }
+            }
+            m.kind = c.kind.clone();
+        }
+        m.key = c.key.clone();
+        m.is_abstract = c.is_abstract;
+    }
+    Some(m)
+}
+
+/// The memory kinds brain `key` lists, its parents' merged in [H6].
+pub fn memories_of(assets: &Assets, key: &str) -> Vec<String> {
+    merged(assets, key).map(|m| m.memories).unwrap_or_default()
+}
+
+/// The archetypes that run brain `key` (their `manifold-ai:brain` names it, a patch's
+/// over the archetype's own), by key, in key order.
+pub fn archetypes_running(assets: &Assets, key: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let patched: Vec<(&str, &str)> = assets
+        .iter()
+        .filter(|(_, k)| *k == ARCHETYPE_BRAIN_PATCH)
+        .filter_map(|(v, _)| v.split_once('#'))
+        .collect();
+    for (v, kind) in assets.iter() {
+        let Some((owner, brain)) = v.split_once('#') else {
+            continue;
+        };
+        let runs = match kind {
+            ARCHETYPE_BRAIN => brain == key && !patched.iter().any(|(o, _)| *o == owner),
+            ARCHETYPE_BRAIN_PATCH => brain == key,
+            _ => false,
+        };
+        if runs && !out.iter().any(|o: &String| o == owner) {
+            out.push(owner.to_string());
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The bookkeeping kind of an archetype's brain, `"<archetype>#<brain>"`, as its
+/// own data names it; and as a patch of it (`.update.ron`) does, which wins.
+pub const ARCHETYPE_BRAIN: &str = "archetype_brain";
+pub const ARCHETYPE_BRAIN_PATCH: &str = "archetype_brain_patch";
+
+/// Whether archetype `archetype` carries the component keyed `key` (`game:crow`),
+/// or, with no key known, one named `snake` in any namespace.
+fn carries(assets: &Assets, archetype: &str, key: Option<&str>, snake: &str) -> bool {
+    assets
+        .iter()
+        .filter(|(_, k)| *k == "archetype_component")
+        .filter_map(|(v, _)| v.split_once('#'))
+        .filter(|(owner, _)| *owner == archetype)
+        .any(|(_, c)| match key {
+            Some(key) => c == key,
+            None => c.split_once(':').is_some_and(|(_, n)| n == snake),
+        })
+}
+
 // ---- Checked both ways [H2] -------------------------------------------------------
 
 use crate::diag::Diagnostic;
@@ -227,15 +449,66 @@ struct Place<'a> {
     candidate: Candidate,
     /// It is an activity's `targets`: it gives the candidates, entities only.
     gives_candidates: bool,
+    /// The archetypes that run it, each with the brain it runs it through: the
+    /// brain it is written in, or one that extends it. Each must carry what it
+    /// names [H2].
+    runs: Vec<(String, String)>,
 }
 
 /// What an activity's hooks are given: the activity's target, from where its
-/// candidates come.
-fn candidate_of(b: &BrainDef, a: &ActivityDef) -> Candidate {
+/// candidates come, in the brain as merged with its parents.
+fn candidate_of_merged(b: &MergedBrain<'_>, a: &ActivityDef) -> Candidate {
     match &a.targets {
         TargetSource::None => Candidate::None,
         TargetSource::Memory(k) if b.drop_memories.contains(k) => Candidate::Drop,
         _ => Candidate::Entity,
+    }
+}
+
+/// A name a brain file writes stands on component `component` of whichever creature
+/// runs it: each archetype that runs the brain, directly or through a brain that
+/// extends it, must carry that component. An error at the name for each one that
+/// doesn't, naming it (P0628) [H2; shared and parent brains checked per creature].
+fn on_each_creature(
+    place: &Place<'_>,
+    prelude: &HostPrelude,
+    assets: &Assets,
+    component: &str,
+    out: &mut Vec<(String, Diagnostic)>,
+) {
+    let key = prelude.component_keys.get(component).map(String::as_str);
+    let snake = crate::predict::snake(component.rsplit('.').next().unwrap_or(component));
+    let written = place.slot.name.as_str();
+    let own = place.brains.first().map(String::as_str);
+    for (archetype, brain) in &place.runs {
+        if carries(assets, archetype, key, &snake) {
+            continue;
+        }
+        let through = if place.slot.field.is_empty() {
+            format!("`{brain}`, whose activity runs this state tree,")
+        } else if Some(brain.as_str()) == own {
+            "this brain".to_string()
+        } else {
+            format!("`{brain}`, which extends this brain,")
+        };
+        let what = key.map_or_else(
+            || format!("`{component}`"),
+            |k| format!("`{component}` (`{k}`)"),
+        );
+        out.push((
+            place.file.to_string(),
+            Diagnostic::error(
+                "P0628",
+                place.slot.range,
+                format!(
+                    "`{archetype}` runs {through} and doesn't carry `{component}`, which `{written}` is on"
+                ),
+            )
+            .help(format!(
+                "add {what} to `{archetype}`'s components, or name something a component it carries has"
+            ))
+            .in_file(place.file),
+        ));
     }
 }
 
@@ -897,41 +1170,104 @@ pub fn check_mod(
     if brains.is_empty() && trees.is_empty() {
         return out;
     }
+    // Each brain as the creatures that run it have it: its parents merged in
+    // [H2; shared and parent brains checked per creature].
+    let merged: Vec<MergedBrain<'_>> = brains
+        .iter()
+        .filter_map(|b| crate::brains::merged(assets, &b.key))
+        .collect();
+    let running: Vec<Vec<String>> = merged
+        .iter()
+        .map(|m| archetypes_running(assets, &m.key))
+        .collect();
     let mut places: Vec<Place<'_>> = Vec::new();
+    // Each `Script` once, in the order the files write them: a brain's, then a
+    // state tree's.
     for b in &brains {
         for slot in &b.slots {
-            let activity = slot.activity.as_deref().and_then(|id| b.activity(id));
             places.push(Place {
                 slot,
                 file: &b.file,
                 brains: vec![b.key.clone()],
-                candidate: activity.map_or(Candidate::None, |a| candidate_of(b, a)),
-                gives_candidates: slot.shape == SlotShape::Target && activity.is_some(),
+                candidate: Candidate::None,
+                gives_candidates: slot.shape == SlotShape::Target && slot.activity.is_some(),
+                runs: Vec::new(),
             });
         }
     }
+    let first_tree = places.len();
     for t in &trees {
-        let mut runs = Vec::new();
-        let mut candidate: Option<Candidate> = None;
-        for b in &brains {
-            for a in b.activities.iter().filter(|a| a.tree == t.key) {
-                if !runs.contains(&b.key) {
-                    runs.push(b.key.clone());
-                }
-                let c = candidate_of(b, a);
-                candidate = Some(candidate.map_or(c, |had| merge(had, c)));
-            }
-        }
         for slot in &t.slots {
             places.push(Place {
                 slot,
                 file: &t.file,
-                brains: runs.clone(),
-                // A tree no brain of the mod runs: any entity.
-                candidate: candidate.unwrap_or(Candidate::Entity),
+                brains: Vec::new(),
+                candidate: Candidate::Entity,
                 gives_candidates: false,
+                runs: Vec::new(),
             });
         }
+    }
+    let at = |places: &[Place<'_>], file: &str, slot: &Slot| {
+        places
+            .iter()
+            .position(|p| p.file == file && p.slot.range == slot.range)
+    };
+    // A brain's `Script` serves every brain whose merge keeps it: what it is given is
+    // its activity's target in each.
+    let mut given: Vec<Option<Candidate>> = vec![None; places.len()];
+    for (m, archetypes) in merged.iter().zip(&running) {
+        for (file, slot) in &m.slots {
+            let Some(i) = at(&places, file, slot) else {
+                continue;
+            };
+            let p = &mut places[i];
+            if !p.brains.contains(&m.key) {
+                p.brains.push(m.key.clone());
+            }
+            for a in archetypes {
+                p.runs.push((a.clone(), m.key.clone()));
+            }
+            let c = slot
+                .activity
+                .as_deref()
+                .and_then(|id| m.activity(id))
+                .map_or(Candidate::None, |a| candidate_of_merged(m, a));
+            given[i] = Some(given[i].map_or(c, |had| merge(had, c)));
+        }
+    }
+    // A state tree's serves the brains whose activities run it.
+    for t in &trees {
+        let mut runs: Vec<String> = Vec::new();
+        let mut archetypes: Vec<(String, String)> = Vec::new();
+        let mut candidate: Option<Candidate> = None;
+        for (m, by) in merged.iter().zip(&running) {
+            for a in m.activities.iter().filter(|a| a.tree == t.key) {
+                if !runs.contains(&m.key) {
+                    runs.push(m.key.clone());
+                    archetypes.extend(by.iter().map(|x| (x.clone(), m.key.clone())));
+                }
+                let c = candidate_of_merged(m, a);
+                candidate = Some(candidate.map_or(c, |had| merge(had, c)));
+            }
+        }
+        for slot in &t.slots {
+            let Some(i) = at(&places[first_tree..], &t.file, slot) else {
+                continue;
+            };
+            let p = &mut places[first_tree + i];
+            p.brains = runs.clone();
+            p.runs = archetypes.clone();
+            // A tree no brain of the mod runs: any entity.
+            given[first_tree + i] = Some(candidate.unwrap_or(Candidate::Entity));
+        }
+    }
+    for (p, g) in places.iter_mut().zip(given) {
+        if let Some(g) = g {
+            p.candidate = g;
+        }
+        p.runs.sort();
+        p.runs.dedup();
     }
     let comps: Vec<usize> = (0..components.len())
         .filter(|&i| components[i].is_component())
@@ -942,14 +1278,19 @@ pub fn check_mod(
         // An event the brain hears [H6]: one a component declares.
         if place.slot.shape == SlotShape::Event {
             if let Some((ci, ei)) = resolve_event(place, components, &comps, &mut out) {
+                on_each_creature(place, prelude, assets, &components[ci].name, &mut out);
                 heard.push((ci, ei, place.slot.name.clone(), place.brains.clone()));
             }
             continue;
         }
         let (ci, m, world) = match resolve(place, prelude, components, &comps, deps, &mut out) {
-            Found::Member(ci, m) => (ci, m, false),
+            Found::Member(ci, m) => {
+                on_each_creature(place, prelude, assets, &components[ci].name, &mut out);
+                (ci, m, false)
+            }
             Found::World(ci, fi) => (ci, HookMember::Fn(fi), true),
             Found::Dep(i) => {
+                on_each_creature(place, prelude, assets, &deps[i].component, &mut out);
                 fits_dep(place, &deps[i], prelude, &mut out);
                 continue;
             }
