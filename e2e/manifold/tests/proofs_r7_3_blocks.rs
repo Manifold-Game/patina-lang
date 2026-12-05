@@ -25,7 +25,8 @@
 //! - Gifts [B7]: `a_full_bag_fails_a_give_and_custody_waits_for_the_next_login`.
 //! - Screens [E3]: `a_block_screens_close_runs_on_the_cells_type_at_the_close_as_the_mod`:
 //!   the urn's screen, open on its cell, closes after the cell became a vase: the
-//!   vase hears it, and its edit applies as the mod, which may not act as a player.
+//!   vase hears it, and its edit applies as the mod, though the player may not build;
+//!   a stamp's use edits as her, and the engine refuses it.
 
 mod proofs_r7_3_rig;
 mod support;
@@ -747,6 +748,8 @@ fn a_full_bag_fails_a_give_and_custody_waits_for_the_next_login() {
 #[test]
 fn a_block_screens_close_runs_on_the_cells_type_at_the_close_as_the_mod() {
     let mut r = plain();
+    // Ada may not build, so an edit that applies wasn't made as her.
+    unbuilt(&mut r);
     let cells = row(&r, 3);
     let (at, stamp) = (cells[0], cells[2]);
     let stone = Some(format!("{MOD}:stone"));
@@ -770,9 +773,10 @@ fn a_block_screens_close_runs_on_the_cells_type_at_the_close_as_the_mod() {
     assert_eq!(
         r.server.block_at([at[0], at[1] + 1, at[2]]).unwrap(),
         stone,
-        "the vase heard the close, and its edit, the mod's, applied"
+        "the vase heard the close, and its edit, the mod's, applied (not ada's)"
     );
-    // A use's edit is the player's, which the mod may not make.
+    // A use's edit is the player's: the mod may act as her, and the engine refuses
+    // it at the call, for she may not build.
     r.put(stamp, "stamp");
     r.use_block(stamp);
     r.ticks(4);
@@ -786,8 +790,30 @@ fn a_block_screens_close_runs_on_the_cells_type_at_the_close_as_the_mod() {
     let failed = r.failures();
     eprintln!("{failed:#?}");
     assert!(
-        failed.iter().any(|f| f.0.contains("act-as-player")),
-        "as the player: {failed:#?}"
+        failed.iter().any(|f| f.0.contains("build.edit")),
+        "as the player, who may not build: {failed:#?}"
     );
     r.server.shutdown().unwrap();
+}
+
+/// Ada becomes a plain player who may not build: no level's nodes, no `build.edit`.
+fn unbuilt(r: &mut Rig) {
+    use manifold_engine::PermissionLevel;
+    use manifold_server_state::connection_permission::ConnectionPermission;
+    let peer = r.peer;
+    let changed = r
+        .server
+        .with_world(move |world| {
+            let mut table = world.resource_mut::<ConnectionPermission>();
+            let Some(mut grant) = table.grant_of(peer).cloned() else {
+                return false;
+            };
+            grant.level = PermissionLevel::Player;
+            grant.local_host = false;
+            grant.grant.retain(|n| n != "build.edit");
+            table.insert_connection(peer, grant);
+            !table.has_node(peer, "build.edit")
+        })
+        .unwrap();
+    assert!(changed, "ada may not build");
 }

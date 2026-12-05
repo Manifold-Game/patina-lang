@@ -20,8 +20,9 @@ dir = "assets"
 memory = "scratch"
 
 # Spawned things act on others and spawn; blocks set blocks and their states as the
-# mod; cells and containers mint and take. Not `build.act-as-player`: an edit a player
-# causes is refused. Runs open, close and reopen worlds and send players to them
-# (`world.manage`), so an edit that applies was made as the mod (`By::Nobody`).
+# mod, and a use's edit as its player (`build.act-as-player`), which the engine refuses
+# when that player may not build; cells and containers mint and take. Runs open, close
+# and reopen worlds and send players to them (`world.manage`), so an edit that applies
+# was made as the mod (`By::Nobody`).
 [permissions]
-uses = ["entity.others", "entity.spawn", "build.edit", "build.state", "item.give", "item.edit", "world.manage"]
+uses = ["entity.others", "entity.spawn", "build.edit", "build.state", "build.act-as-player", "item.give", "item.edit", "world.manage"]
