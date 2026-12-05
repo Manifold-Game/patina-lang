@@ -26,6 +26,10 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
   (`import base_logic.Zone`, `base_logic.Zone`, `if mod base_logic`), since `-` is
   subtraction in code. Two mods it could be, one with `_` there and one with `-`, are an
   error where named (P0609).
+- A mod's name, its own or a dependency's as code writes it, is reserved: no local,
+  parameter, var, setting, function, `needs` name or event takes it (`let base_logic =
+  3` is P0232), since `base_logic.Zone` names that mod's type. A field, a case and a
+  label may be any word.
 - A name two dependencies share, a component's or a type's, is in scope from neither,
   and using it bare is an error where it is used (P0609). Say which by its mod (`needs
   belt: beltworks.Conveyor`, `world.all(minecarts.Conveyor)`, `beltworks.Speed.fast`,

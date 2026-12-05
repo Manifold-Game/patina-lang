@@ -32,8 +32,12 @@ the mod's, so a name the engine gains later never breaks it. `engine.` before th
 reaches the engine's: under the mod's `struct Loot`, `engine.Loot.roll(table)` rolls a
 loot table, and `engine.Style.hint` is a case of the engine's `Style`. An enum whose
 cases carry values takes a name the same way: under the mod's `enum Step`, a motion's
-`step` gives an `engine.Step`. A mod's type can't yet take the name of one of the
-engine's structs or traits (P0404).
+`step` gives an `engine.Step`. So do a struct and a trait: under the mod's `struct Body`
+and `trait Motion`, `engine.Body` and `engine.Motion` name the engine's wherever a type
+is written, `engine.Body(…)` builds one, and `struct Fall: engine.Motion` offers the
+engine's trait. The engine's struct and the mod's are two types, even with the same
+fields. Only the language's own words (`int`, `Entity`, `Player`…) can't be taken
+(P0404).
 
 ## Numbers
 
