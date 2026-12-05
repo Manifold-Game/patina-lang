@@ -85,8 +85,9 @@ fn host(backend: &Backend, linked: &Linked, seen: i64, naps: i64) -> Scripted {
     );
     h.parts.insert(
         (AGENT, part("bird--settings")),
-        // A placed thing's lasting id is an `I64`.
-        Bytes::default().int(77).done(),
+        // A placed thing is the engine's entity reference: a handle (none here),
+        // then its lasting id.
+        Bytes::default().uint(0).uint(77).done(),
     );
     h.on("manifold:entity/entity#ref-of", |cx, args| {
         let rp = args[1].i32() as u32;
@@ -692,11 +693,11 @@ fn magpie_host(backend: &Backend, linked: &Linked) -> Scripted {
         cx.list_at(rp + 4, 1, 4, b"base:gold_nugget");
         Ok(vec![])
     });
-    // The nest is the placed thing 77: the settings part's first field.
+    // The nest is the placed thing 77: the settings part's first field, a handle
+    // (none here) and then its lasting id.
     let decls = declared(backend, linked);
     let mut settings = default_of(&decls, "magpie--settings");
-    settings[0] = 154;
-    settings.insert(1, 1);
+    settings[1] = 77;
     h.parts.insert((AGENT, part("magpie--settings")), settings);
     h
 }
@@ -814,7 +815,7 @@ fn crow_host(backend: &Backend, linked: &Linked, room: bool) -> Scripted {
     fresh(&mut h, &declared(backend, linked), AGENT, false);
     h.parts.insert(
         (AGENT, part("crow--settings")),
-        Bytes::default().int(77).done(),
+        Bytes::default().uint(0).uint(77).done(),
     );
     h.on("manifold:entity/brain#carried", |cx, args| {
         let rp = args[1].i32() as u32;

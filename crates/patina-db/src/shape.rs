@@ -139,8 +139,18 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         carries,
         range,
         public,
+        placed,
     } = x;
-    s.what(&(name, ty, init, init_text, plain_number, tooltip, public));
+    s.what(&(
+        name,
+        ty,
+        init,
+        init_text,
+        plain_number,
+        tooltip,
+        public,
+        placed,
+    ));
     s.what(&range.as_ref().map(|r| (&r.low, &r.high, &r.step, &r.text)));
     s.what(&(
         with.iter().map(|w| &w.0).collect::<Vec<_>>(),

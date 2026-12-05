@@ -7,9 +7,8 @@
 //! - `moments_are_saved_as_absolute_times_and_now_is_fixed_for_a_run`: a `Moment` kept
 //!   in a var across a restart reads the real time the server was off; `now()` read
 //!   twice around a long loop in one run is the same moment.
-//! - `a_paused_game_pauses_waits` (ignored: the rule is not built): `/time freeze`
-//!   pauses the game, and with it a 10s wait and a timer; `/time resume` lets them go
-//!   on. The engine pauses only the world clock today.
+//! - `a_paused_game_pauses_waits`: `/time freeze` pauses the game, and with it a 10s
+//!   wait and a timer; `/time resume` lets them go on.
 //! - `on_load_runs_only_for_a_component_that_lost_a_call`: a reload that loses nothing
 //!   runs no `on load`; one that changes a paused call's fields and what its wait keeps
 //!   drops the call, and `on load` finds its `Task?` var still holding it, and
@@ -104,7 +103,6 @@ fn moments_are_saved_as_absolute_times_and_now_is_fixed_for_a_run() {
 }
 
 #[test]
-#[ignore = "not built: `/time freeze` pauses the world clock alone; the server runs waits and timers on"]
 fn a_paused_game_pauses_waits() {
     let mut r = rig();
     let s = r.spawn("sleeper", 2.0);

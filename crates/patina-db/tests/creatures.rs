@@ -431,10 +431,13 @@ const GATES: &[(&str, i64)] = &[
     ("the hook entry and a first score", 2556), // measured 2324
     ("a score hook, further", 581),             // measured 529
     ("a condition hook, further", 422),         // measured 384
-    ("a target hook from a setting, first", 851), // measured 774
-    ("a target hook from a setting, further", 535), // measured 487
+    // r5/engine-fixes (2026-12-05): a perch is the engine's entity reference, and
+    // read unset (or gone) it fails the run naming it (851 and 535 before, measured
+    // 774 and 487).
+    ("a target hook from a setting, first", 1031), // measured 938
+    ("a target hook from a setting, further", 675), // measured 614
     ("a task hook (frames and wake), first, no entity task", 4297), // measured 3907
-    ("a task hook, further", 2361),             // measured 2147
+    ("a task hook, further", 2361),                // measured 2147
     ("a task hook beside entity tasks, first", 3539), // measured 3218
     // measured 44: from perf-opt-1 the build without the failure folds its
     // constant checks further than the one with it (37 before; both smaller).

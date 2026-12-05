@@ -2630,10 +2630,39 @@ impl Lw<'_> {
 
     /// A setting's value. (A function of its own: the dispatcher's frame is paid at
     /// every level of nesting, so a kind's locals live in its own function.)
-    fn expr_setting(&mut self, i: usize) -> Vec<Operand> {
+    fn expr_setting(&mut self, i: usize, at: TextRange) -> Vec<Operand> {
         let slot = self.layout.setting(i);
         self.asset_setting(slot);
-        self.load_slot(slot)
+        let v = self.load_slot(slot);
+        // A setting pointing at a placed thing (or a team) is never optional: read
+        // unset, it fails the run naming it [M1]. Not a read the checker made itself
+        // (an empty range: whether an event came from it), which only compares.
+        if !self.layout.brush
+            && !at.is_empty()
+            && matches!(slot.ty, Ty::Host(h) if h.repr == Repr::Placed)
+        {
+            let unset = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Eq, ValTy::I64, v[0].clone(), Operand::I64(0)),
+            );
+            let name = self.setting_name(i);
+            self.fault_if(
+                unset,
+                format!("`{name}` is not set: it points at a placed thing, picked in the viewport"),
+                at,
+            );
+        }
+        v
+    }
+
+    /// The name of setting `i` of the component being lowered.
+    fn setting_name(&self, i: usize) -> String {
+        let ci = self.body.component_index as usize;
+        self.names
+            .settings
+            .get(ci)
+            .and_then(|s| s.get(i).cloned())
+            .unwrap_or_else(|| format!("setting {i}"))
     }
 
     /// Before a setting is read: when it is an asset (or an optional asset, or a
@@ -3024,7 +3053,7 @@ impl Lw<'_> {
             TK::ScriptCall { name, player } => self.expr_script_call(name, player),
             TK::Local(..) => self.expr_local(e),
             TK::Var(i) => self.expr_var(*i),
-            TK::Setting(i) => self.expr_setting(*i),
+            TK::Setting(i) => self.expr_setting(*i, e.range),
             TK::SelfEntity => vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)],
             // A team is its entity by lasting id [base-lib-4].
             TK::OwnTeam => vec![Operand::Local(SELF_ID)],
@@ -6385,6 +6414,28 @@ impl Lw<'_> {
             args: vec![Operand::I64(task_rt::GONE), Operand::Local(id)],
             results: vec![handle],
         });
+        // A setting's thing gone before the engine cleared the setting fails the run
+        // naming the setting, as an unset one does [M1].
+        if let TK::Setting(i) = p.kind
+            && !self.layout.brush
+            && !p.range.is_empty()
+        {
+            let gone = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I64,
+                    Operand::Local(handle),
+                    Operand::I64(task_rt::GONE),
+                ),
+            );
+            let name = self.setting_name(i);
+            self.fault_if(
+                gone,
+                format!("`{name}` points at a placed thing that is gone"),
+                p.range,
+            );
+        }
         vec![Operand::Local(handle), Operand::Local(id)]
     }
 

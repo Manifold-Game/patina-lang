@@ -3,10 +3,9 @@
 //! `tests/mods/patina-proofs-e` (`scripts/world.pta`):
 //!
 //! - `settings_hear_a_new_default_and_an_unset_read_fails_the_run`: a setting
-//!   pointing at a beacon is read; an unset one fails the run; a
+//!   pointing at a beacon is read; an unset one fails the run naming it; a
 //!   live edit's new default reaches a thing nobody tuned (`.new_default`).
-//! - `a_pointed_at_thing_is_not_despawned_by_code_and_destroyed_clears_the_setting`
-//!   (ignored: not built):
+//! - `a_pointed_at_thing_is_not_despawned_by_code_and_destroyed_clears_the_setting`:
 //!   the beacon can't despawn itself while it is pointed at; destroyed, the setting is
 //!   cleared (`.cleared`), and reading it fails naming it.
 //! - `a_loop_goes_over_the_list_as_it_began_and_a_filter_skips_what_does_not_match`: a
@@ -60,6 +59,10 @@ fn settings_hear_a_new_default_and_an_unset_read_fails_the_run() {
     let n = r.notices();
     eprintln!("the unset read: {n:#?}");
     assert_eq!(n.len(), 1, "the unset read failed the run: {n:#?}");
+    assert!(
+        n[0].contains("`mark`"),
+        "the words name the setting: {n:#?}"
+    );
     assert_eq!(tuned(&mut r, unset)[4], 0);
     // A live edit gives a new default.
     r.edit("world.pta", |s| {
@@ -82,7 +85,6 @@ fn settings_hear_a_new_default_and_an_unset_read_fails_the_run() {
 }
 
 #[test]
-#[ignore = "not built: a placed-thing setting is declared to the engine as `FromKind`, not `Reference`, so the engine neither protects nor clears what it points at, and a read's failure names the component, not the setting"]
 fn a_pointed_at_thing_is_not_despawned_by_code_and_destroyed_clears_the_setting() {
     let mut r = rig();
     let pointed = r.spawn("tuned", 2.0);

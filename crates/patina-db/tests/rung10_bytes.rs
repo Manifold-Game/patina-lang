@@ -152,7 +152,11 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // takes a style (`as:`) and a time (`for:`, turned into the engine's
     // milliseconds) as the world's and a team's do, its glue built the same way: the
     // coin 234 bytes more, the towers 100.
-    assert_eq!((coin, towers), (33_791, 71_056));
+    // r5/engine-fixes (2026-12-05; 71,056 before): a setting pointing at a placed
+    // thing is the engine's entity reference, decoded as a handle and then the lasting
+    // id, and a read of one unset or gone fails the run naming it: the towers, whose
+    // waves read a marker, a road and a lever, 370 bytes more; the coin has none.
+    assert_eq!((coin, towers), (33_791, 71_426));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

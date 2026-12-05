@@ -89,3 +89,26 @@ component Dicer {
         }
     }
 }
+
+// Cooldowns started on a placed thing by server code: one mod holds at most 32 running
+// on one entity, and a start past them is a problem of the mod's.
+component Charger {
+    sync var started = 0
+    sync var running = 0
+
+    on request charge(player: Player, n: int) {
+        for i in 0 until n {
+            entity.start_cooldown("charge_{i}", for: 60s)
+        }
+        started += n
+    }
+
+    on request count(player: Player, n: int) {
+        running = 0
+        for i in 0 until n {
+            if !entity.cooldown_ready("charge_{i}") {
+                running += 1
+            }
+        }
+    }
+}

@@ -419,6 +419,11 @@ pub struct SettingSig {
     pub range: Option<SettingRange>,
     /// `pub let`: other mods' code reads it [X4].
     pub public: bool,
+    /// It points at a placed thing an editor picks in the viewport (`let hill: Zone`,
+    /// `let road: Path`, `let lever: Button`), not a team [M1]: the engine's
+    /// `Reference`, which protects what it points at from code's despawns and is
+    /// cleared when the thing is destroyed. Read unset, it fails the run naming it.
+    pub placed: bool,
 }
 
 /// A setting's range [E6]: inclusive ends and the notches values snap to, counted
@@ -2731,6 +2736,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         carries: false,
                         range: None,
                         public: s.is_pub(),
+                        placed: false,
                     })),
                 },
                 Member::Needs(n) => {
@@ -6177,6 +6183,10 @@ fn setting_sig_in(
             carries: false,
             range: None,
             public: s.is_pub(),
+            // A team's lasting id is kept as a placed thing's is, but no editor
+            // places a team.
+            placed: !matches!(ty, Ty::Host(h)
+                if cx.prelude.types.get(h.id as usize).is_some_and(|t| t.name == "Team")),
         });
     }
     let Some(e) = s.init() else {
@@ -6238,6 +6248,7 @@ fn setting_sig_in(
         carries: false,
         range,
         public: s.is_pub(),
+        placed: false,
     })
 }
 

@@ -12,8 +12,11 @@
 //! - `a_line_printed_by_a_run_that_fails_stays_in_the_log_marked_undone`.
 //! - `a_saved_world_served_twice_draws_the_same`: a dicer drawing from a range draws
 //!   the same when the same saved world is served twice.
-//! - `draws_and_now_replay_the_same` (ignored: the engine fails to verify it): a dicer drawing from a range and a stamp reading
+//! - `draws_and_now_replay_the_same`: a dicer drawing from a range and a stamp reading
 //!   `now()`, recorded and re-simulated: every tick verifies.
+//! - `a_mod_holds_at_most_32_running_cooldowns_on_one_entity`: server code starting
+//!   32 cooldowns on a placed charger holds them all; a 33rd is not started and is a
+//!   problem of the mod's, naming the most.
 
 mod proofs_e_rig;
 mod support;
@@ -164,6 +167,43 @@ fn a_line_printed_by_a_run_that_fails_stays_in_the_log_marked_undone() {
     r.server.shutdown().unwrap();
 }
 
+#[test]
+fn a_mod_holds_at_most_32_running_cooldowns_on_one_entity() {
+    let mut r = rig();
+    let c = r.spawn("charger", 1.0);
+    r.ticks(4);
+    let ada = r.ada();
+    r.request(ada, c, "charger", "charge", int(32), false)
+        .unwrap();
+    r.ticks(4);
+    r.request(ada, c, "charger", "count", int(33), false)
+        .unwrap();
+    r.ticks(4);
+    // [started, running]
+    assert_eq!(r.ints(c, "charger--public"), [32, 32], "32 run at once");
+    r.no_problems();
+    // A 33rd, by another name: past the most one mod holds on one entity.
+    r.request(ada, c, "charger", "charge", int(33), false)
+        .unwrap();
+    r.ticks(4);
+    r.request(ada, c, "charger", "count", int(33), false)
+        .unwrap();
+    r.ticks(4);
+    let n = r.notices();
+    eprintln!("{n:#?}");
+    assert_eq!(
+        r.ints(c, "charger--public"),
+        [65, 32],
+        "the 33rd was not started"
+    );
+    assert_eq!(n.len(), 1, "the start past the most is a problem: {n:#?}");
+    assert!(
+        n[0].contains("charge_32") && n[0].contains("32"),
+        "it names the cooldown and the most: {n:#?}"
+    );
+    r.server.shutdown().unwrap();
+}
+
 /// Copy the folder `from` to `to`, all of it.
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -208,7 +248,6 @@ fn a_saved_world_served_twice_draws_the_same() {
 }
 
 #[test]
-#[ignore = "engine: verifying a development session's recording fails to restore its checkpoint (the fresh session's scope carriers hold `manifold:resolved-entity-links`, the checkpoint's don't)"]
 fn draws_and_now_replay_the_same() {
     let mut r = rig();
     r.ticks(2);
