@@ -52,7 +52,18 @@ const BOOKKEEPING: &[&str] = &[
     "action_local",
     "action_button",
     "screen_subject",
+    SCREEN_BIND,
+    SCREEN_WITH,
 ];
+
+/// What a screen binds, `<key>#<path>` for each path its document binds: client code
+/// opening a screen that shows an entity's `sync(viewers)` state is refused at the
+/// call [P6; the owner's decision, 2026-12-05].
+pub const SCREEN_BIND: &str = "screen_bind";
+
+/// What a screen about an entity needs it to carry, `<key>#<component key>` from its
+/// `subject: Entity(with: "…")`: the `on:` it opens on carries it [C5].
+pub const SCREEN_WITH: &str = "screen_with";
 
 /// Whether `(kind, key)` of a mod's own data, in its namespace `ns`, is one of its
 /// public data keys: a key of a registry, which a dependent's data, scripts and saves
@@ -251,7 +262,28 @@ pub fn add_screen_file(assets: &mut Assets, mod_id: &str, stem: &str, text: &str
         }
     }
     assets.add("screen_subject", format!("{key}#{subject}"));
+    if subject == "entity"
+        && let Some(with) = entity_with(&toks)
+    {
+        assets.add(SCREEN_WITH, format!("{key}#{with}"));
+    }
+    for (path, _) in crate::screens::bound_paths(text) {
+        assets.add(SCREEN_BIND, format!("{key}#{path}"));
+    }
     assets.add("screen", key);
+}
+
+/// The component key of a screen document's `subject: Entity(with: "…")`.
+fn entity_with(toks: &[ron::Token]) -> Option<String> {
+    let at = toks
+        .windows(3)
+        .position(|w| w[0].ident("subject") && w[1].punct(':') && w[2].ident("Entity"))?;
+    toks[at + 3..]
+        .windows(3)
+        .take_while(|w| !w[0].punct(')'))
+        .find(|w| w[0].ident("with") && w[1].punct(':'))
+        .and_then(|w| w[2].text())
+        .map(str::to_string)
 }
 
 /// The first string that is the value of field `name`.

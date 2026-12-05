@@ -12,6 +12,9 @@
 //! - `the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world`:
 //!   `world.open_screen` opens the world's screen for the player, a run that fails after
 //!   opening it opens nothing, and its close is heard by the world's component.
+//! - `a_realms_screen_close_is_heard_on_the_realms_carrier`: a realm component opens the
+//!   realm's screen for the player who asks, and its close is heard by the realm's
+//!   component on the realm's carrier (the owner's decision of 2026-12-05).
 
 mod proofs_e_rig;
 mod support;
@@ -149,5 +152,32 @@ fn the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world() {
         "its close heard on the world's carrier"
     );
     assert_eq!(r.notices().len(), 1, "{:#?}", r.notices());
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_realms_screen_close_is_heard_on_the_realms_carrier() {
+    let mut r = rig();
+    let carrier = support::realm_carrier(&mut r.server);
+    let world = r.world_carrier();
+    let ada = r.ada();
+    let uuid = ada.1;
+    // [opens, closes]
+    assert_eq!(r.ints(carrier, "lodge--public"), [0, 0]);
+    r.request(ada, carrier, "lodge", "show", Vec::new(), false)
+        .unwrap();
+    r.ticks(4);
+    assert!(r.screen_open(uuid, "lodge"), "the realm's screen is open");
+    assert_eq!(r.ints(carrier, "lodge--public"), [1, 0]);
+    assert!(r.close_screen(uuid, "lodge"));
+    r.ticks(4);
+    assert_eq!(
+        r.ints(carrier, "lodge--public"),
+        [1, 1],
+        "its close heard on the realm's carrier"
+    );
+    // The world's hall heard nothing of it.
+    assert_eq!(r.ints(world, "hall--public"), [0, 0]);
+    assert!(r.notices().is_empty(), "{:#?}", r.notices());
     r.server.shutdown().unwrap();
 }

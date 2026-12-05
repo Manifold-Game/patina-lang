@@ -345,6 +345,7 @@ under.
 | [P0888](p08.md#p0888-an-events-field-isnt-a-scalar) | error | an event's field isn't a scalar | `patina-sema/check.rs` |
 | [P0889](p08.md#p0889-undo-isnt-written-at-the-call) | error | `undo:` isn't written at the call | `patina-sema/check.rs` |
 | [P0890](p08.md#p0890-a-loop-never-waits) | warning | A loop never waits | `patina-sema/check.rs` |
+| [P0891](p08.md#p0891-client-code-opens-a-screen-that-shows-syncviewers-state) | error | Client code opens a screen that shows `sync(viewers)` state | `patina-sema/check.rs` |
 | [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs`, `patina-syntax/grammar.rs` |
 | [P0903](p09.md#p0903-values-of-this-kind-cant-be-compared-or-matched) | error | Values of this kind can't be compared or matched | `patina-sema/check.rs` |
 | [P0904](p09.md#p0904-only-a-function-named-by-its-name-can-be-called) | error | Only a function named by its name can be called | `patina-sema/check.rs` |

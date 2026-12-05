@@ -999,7 +999,7 @@ host type Screen: asset(screen)
 // Open a screen for the player. A screen about an entity takes it `on:`, one with what
 // the screen needs. It opens when the run succeeds, and not if the run fails. In client
 // code (`me.open_screen(…)`) it opens on this machine at once, about what this machine
-// has: never a screen about a team.
+// has: never a screen about a team, nor one that shows an entity's `sync(viewers)` vars.
 host fn Player.open_screen(screen: Screen, on: Entity? = none) = "guest:screen.open"
 
 // Close the screen the player has open: in client code, on this machine.
@@ -1017,8 +1017,8 @@ host fn Team.open_screen(screen: Screen, on: Entity? = none) = "guest:screen.ope
 host fn World.open_screen(screen: Screen, on: Entity? = none) = "guest:screen.open_world"
 
 // A screen the server opened has closed, for any reason: heard by the components of
-// what it is about (the entity, the team's, the player's for a screen about them, the
-// world's) [C5].
+// what it is about (the entity, the team's, the world's, the realm's, the player's for a
+// screen about them or the experience) [C5].
 host event screen_closed(player: Player, screen: Screen) = "Entity.screen_closed"
 // ---- Vitals [base-lib-2] ------------------------------------------------------------
 // The engine's damage receiver (`manifold-gameplay:damage-receiver`): what the damage

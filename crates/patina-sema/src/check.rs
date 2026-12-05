@@ -10418,6 +10418,30 @@ impl Cx<'_> {
             }));
             return error_expr(range);
         }
+        if subject == "entity" {
+            // Client code opens a screen about an entity with what this machine has:
+            // never one that shows a `sync(viewers)` var, which only the players the
+            // server opened a screen for have [P6; the owner's decision, 2026-12-05].
+            if client && let Some((comp, var)) = self.screen_shows_viewers(&key) {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0891",
+                        at,
+                        format!(
+                            "`@{key}` shows `{comp}.{var}`, which is `sync(viewers)`: only the players the server opened a screen for have it, so client code doesn't open this screen"
+                        ),
+                    )
+                    .help(format!(
+                        "open it from server code: send a request whose handler calls `player.open_screen(@{key}, on: …)`"
+                    ))
+                }));
+                return error_expr(range);
+            }
+            // `on:` carries what the screen needs, as a parameter's `with` asks [C5].
+            if let Some(on) = checked.get(1) {
+                self.on_carries(&key, on);
+            }
+        }
         let place = SCREEN_SUBJECTS
             .iter()
             .position(|s| *s == subject)
@@ -10434,6 +10458,95 @@ impl Cx<'_> {
             defaults: Vec::new(),
         });
         self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// The mod's component (own or a dependency's, by the name the mod holds it under)
+    /// whose engine key is `key` (`game:auction_house`).
+    fn component_keyed(&self, key: &str) -> Option<String> {
+        let prelude = self.cx.prelude;
+        let own = prelude.key_ns(&prelude.module);
+        self.cx
+            .components
+            .iter()
+            .filter(|c| c.is_component() && c.foreign.is_none())
+            .find(|c| format!("{own}:{}", crate::predict::snake(&c.name)) == key)
+            .map(|c| c.name.clone())
+            .or_else(|| {
+                prelude
+                    .dep_components
+                    .iter()
+                    .find(|(m, n, _)| {
+                        format!("{}:{}", prelude.key_ns(m), crate::predict::snake(n)) == key
+                    })
+                    .map(|(_, _, held)| held.clone())
+            })
+    }
+
+    /// The first `sync(viewers)` var screen `key` shows, by its component's name and
+    /// the var's: what the build read of the screen's bindings, against the mod's own
+    /// components (a dependency's surface names no vars) [P6].
+    fn screen_shows_viewers(&self, key: &str) -> Option<(String, String)> {
+        let prefix = format!("{key}#");
+        let mut paths: Vec<&str> = self
+            .cx
+            .assets
+            .iter()
+            .filter(|(_, kind)| *kind == "screen_bind")
+            .filter_map(|(k, _)| k.strip_prefix(prefix.as_str()))
+            .collect();
+        paths.sort_unstable();
+        paths.into_iter().find_map(|path| {
+            // A list source (`all(game:score, …)`) shows no var of its own.
+            if path.starts_with("all(") || path.starts_with("members(") {
+                return None;
+            }
+            let bound = path.rsplit('/').next().unwrap_or(path);
+            let mut chain = bound.split('.');
+            let comp = self.component_keyed(chain.next()?)?;
+            let var = chain.next()?;
+            let c = self
+                .cx
+                .components
+                .iter()
+                .find(|c| c.is_component() && c.foreign.is_none() && c.name == comp)?;
+            let (_, v) = c.var(var)?;
+            (v.audience == crate::items::Audience::Viewers).then(|| (comp, var.to_string()))
+        })
+    }
+
+    /// `open_screen(@key, on: x)`: `x` carries the component the screen's document
+    /// says it is about (`subject: Entity(with: "game:stall")`), as a parameter's
+    /// `with` asks: P0212 where it is known not to [C5].
+    fn on_carries(&mut self, key: &str, on: &Expr) {
+        let prefix = format!("{key}#");
+        let Some(with) = self
+            .cx
+            .assets
+            .iter()
+            .filter(|(_, kind)| *kind == "screen_with")
+            .find_map(|(k, _)| k.strip_prefix(prefix.as_str()))
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let Some(comp) = self.component_keyed(&with) else {
+            return;
+        };
+        let on = match &on.kind {
+            ExprKind::Some(x) => x.as_ref(),
+            _ => on,
+        };
+        if on.ty == Ty::Error || self.carries(on, &comp) != Some(false) {
+            return;
+        }
+        let needs = format!("`@{key}` is about an entity with a {comp}");
+        if !self.missing_with_at_local(on, &comp, Some((on.range, needs.clone()))) {
+            self.missing_with_here(
+                on.range,
+                &comp,
+                format!("this might not have a {comp}, and {needs}"),
+            );
+        }
     }
 
     /// The prelude's `Player.open_block_screen`, when this is `player.open_screen(@s,

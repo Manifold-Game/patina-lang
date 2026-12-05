@@ -3312,6 +3312,23 @@ impl Backend {
                 }
             }
         }
+        // A realm's screen closing is heard on the realm's carrier, which the engine
+        // names as its subject (`realm_screen_closed`; the owner's decision,
+        // 2026-12-05). An engine that names none tells the player's body instead,
+        // where the realm's components never hear it.
+        if !closes.is_empty()
+            && input
+                .prelude
+                .screens
+                .iter()
+                .any(|(_, about)| about == "realm")
+            && self.bundle.description.features.get("realm_screen_closed") != Some(&true)
+        {
+            return Err(format!(
+                "this engine doesn't tell a realm's components its screen closed (`realm_screen_closed`): `{}` isn't built against it",
+                closes[0].handler.qualified
+            ));
+        }
         if !closes.is_empty() {
             for d in &closes {
                 let f = glue.close_fn(&mut m, d, &frames)?;
