@@ -3186,8 +3186,27 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   r7/engine-levers: the start report, which reads the save for what no loaded mod
   declares, by namespace: block names and the chunks that hold them, component records,
   stacks in containers, and paused calls of a mod not running; logged, and kept as the
-  world's `OfflineReport`. Not built: `/mods purge`, waiting on when a purge reaches what
-  is not loaded: unloaded chunks and offline players' records.) <!-- proof: test e2e/manifold/tests/removed_mods.rs::a_removed_mods_things_are_kept_offline_reported_and_restored; not-built /mods purge (when a purge reaches what is not loaded is the owner's question) -->
+  world's `OfflineReport`. Built since r8/purge, as the owner agreed on 2026-12-05: an
+  entity with one component of a removed mod is restored without it, the component kept
+  as an offline record beside it (as a player's held entries are) and written back by
+  every save, so a world carrier with a removed mod's component stays the world's one
+  carrier, its other components working, and gets the component back with its values when
+  the mod returns; an entity whose components are all the mod's, or with an engine key
+  the build does not know, stays offline whole. And `/mods purge <mod>`: admins and the
+  server console only; it first says what the purge drops and asks for `/mods purge <mod>
+  confirm`, which records it; `/mods purge <mod> cancel` takes it back before the next
+  start, and `/mods purge` lists the pending ones; only a mod the start report keeps
+  offline can be purged. The purge is saved with the world and applied at the next native
+  start, before anything loads, in one transaction over the whole save, unloaded chunks
+  and offline players' records included: the mod's blocks become air with their block
+  components, its component records go from entities, players and blocks, an entity of
+  its archetypes goes whole, its paused calls go, and every stack of its item kinds is
+  destroyed and logged in the item ledger as a burn under the `purged` sink. The start
+  report marks a mod with a pending purge as dropped now and the start logs what each
+  purge dropped; a purge of a mod that is loaded again is cancelled with a warning, and a
+  sweep that fails stops the start with the purge still pending. Not built: a purge in
+  the browser host, whose save has no sweep, so the command is native-only; and a purge
+  reaching assembly grids, the LOD cache and chunk prop layers.) <!-- proof: test e2e/manifold/tests/removed_mods.rs::a_removed_mods_things_are_kept_offline_reported_and_restored; test e2e/manifold/tests/removed_mods.rs::a_purged_mods_things_are_gone_for_good; not-built /mods purge in the browser host (its save has no sweep, so the command is native-only); not-built a purge reaching assembly grids, the LOD cache and chunk prop layers -->
 - Safety is the host's to enforce, never the compiler's. The rule: scope by ownership
   first, ask consent only to reach beyond, and cap every size and rate a mod controls.
   Raised messages get size and rate caps like `emit`, and handlers declare the event
