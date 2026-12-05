@@ -557,6 +557,94 @@ struct Rec {
     depth: usize,
 }
 
+/// The `id` a record in a list writes, when it writes one as a string.
+fn written_id(item: &Node) -> Option<String> {
+    let Value::Record { fields, .. } = &item.value else {
+        return None;
+    };
+    fields.iter().find_map(|(f, _, v)| match &v.value {
+        Value::Str(s) if f == "id" => Some(s.clone()),
+        _ => None,
+    })
+}
+
+/// The id a record that leaves its out is given by P0613's fix, made once from what
+/// it writes [Q7]: its `title` (`"Seeds of Change"` is `seeds_of_change`), else the
+/// struct of its first value of a trait's (a task's `kind: Collect(…)` is
+/// `collect`), else its own struct's name. Letters and digits are kept, in lower
+/// case; an apostrophe goes; anything else separates words.
+fn made_id(fields: &[(String, TextRange, Node)], struct_name: &str) -> Option<String> {
+    let from_title = fields.iter().find_map(|(f, _, v)| match &v.value {
+        Value::Str(s) if f == "title" => Some(s.clone()),
+        _ => None,
+    });
+    let from_kind = || {
+        fields.iter().find_map(|(_, _, v)| match &v.value {
+            Value::Record {
+                name: Some((n, _)), ..
+            } => Some(n.clone()),
+            Value::Call { name, .. } if name.0 != "Some" => Some(name.0.clone()),
+            _ => None,
+        })
+    };
+    [
+        from_title,
+        from_kind(),
+        Some(HostPrelude::bare(struct_name).to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|words| slug(&words))
+    .find(|s| !s.is_empty())
+}
+
+/// `words` as an id: ASCII letters and digits in lower case, a capital starting a
+/// new word (`CoinReward` is `coin_reward`), an apostrophe dropped, and any other
+/// run of characters one `_`.
+fn slug(words: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    let mut prev_lower = false;
+    for c in words.chars() {
+        if c == '\'' || c == '\u{2019}' {
+            continue;
+        }
+        if c.is_ascii_alphanumeric() {
+            if (gap || (c.is_ascii_uppercase() && prev_lower)) && !out.is_empty() {
+                out.push('_');
+            }
+            gap = false;
+            prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+            out.push(c.to_ascii_lowercase());
+        } else {
+            gap = true;
+            prev_lower = false;
+        }
+    }
+    out
+}
+
+/// [`Diagnostic`] `d` with the fix that writes `id: "<id>"` first in `node`'s record,
+/// when it is one written in brackets.
+fn with_made_id(d: Diagnostic, node: &Node, id: &str) -> Diagnostic {
+    let (at, text) = match &node.value {
+        Value::Record { fields, .. } if !fields.is_empty() => {
+            (fields[0].1.start, format!("id: \"{id}\", "))
+        }
+        Value::Record {
+            name: Some((_, r)), ..
+        } => (r.end + 1, format!("id: \"{id}\"")),
+        Value::Record { name: None, .. } => (node.range.start + 1, format!("id: \"{id}\"")),
+        _ => return d,
+    };
+    d.help("an id is made once, from the title, and kept when the title changes: progress is saved by it")
+        .fix(
+            format!("Add `id: \"{id}\"`"),
+            TextRange::new(at, at),
+            text,
+        )
+}
+
 fn plural(words: &str) -> String {
     match words.strip_suffix('y') {
         Some(stem) => format!("{stem}ies"),
@@ -598,6 +686,9 @@ struct Cx<'a> {
     scripts: Vec<(String, TextRange, HeldBy)>,
     /// How many records the value being read is inside.
     depth: usize,
+    /// The ids written in each list being read, innermost last: an id a missing
+    /// one's fix makes is none of its siblings' [Q7].
+    taken: Vec<Vec<String>>,
 }
 
 /// The kinds a data file of the mod may be: its own, then its dependencies'
@@ -757,6 +848,7 @@ pub fn check(
                 texts: Vec::new(),
                 scripts: Vec::new(),
                 depth: 0,
+                taken: Vec::new(),
             };
             if let Some(key) = cx.root(&node, root) {
                 cx.entry = key.clone();
@@ -874,7 +966,8 @@ impl Cx<'_> {
         let key = match fields.iter().find(|(f, _, _)| f == "id") {
             None => {
                 let at = name.as_ref().map_or(node.range, |(_, r)| *r);
-                self.err(
+                let made = made_id(fields, &root.name).map(|id| format!("{module}:{id}"));
+                let d = self.err(
                     "P0613",
                     at,
                     format!(
@@ -882,6 +975,9 @@ impl Cx<'_> {
                         HostPrelude::bare(&root.name)
                     ),
                 );
+                if let Some(id) = made {
+                    *d = with_made_id(d.clone(), node, &id);
+                }
                 None
             }
             Some((_, _, v)) => {
@@ -1049,7 +1145,28 @@ impl Cx<'_> {
                 _ => TextRange::new(node.range.start, node.range.start + 1),
             };
             let sname = HostPrelude::bare(&sig.name).to_string();
-            self.err("P0613", at, format!("`{sname}` needs `{fname}`"));
+            // A record's id, made once from its title (or its kind) by the fix and
+            // kept in the file, so a retitle changes nothing [Q7].
+            let made = (fname == "id" && *ty == Ty::Str)
+                .then(|| made_id(fields, &sig.name))
+                .flatten()
+                .map(|id| {
+                    let taken = self.taken.last().cloned().unwrap_or_default();
+                    let mut unique = id.clone();
+                    let mut n = 2;
+                    while taken.contains(&unique) {
+                        unique = format!("{id}_{n}");
+                        n += 1;
+                    }
+                    if let Some(t) = self.taken.last_mut() {
+                        t.push(unique.clone());
+                    }
+                    unique
+                });
+            let d = self.err("P0613", at, format!("`{sname}` needs `{fname}`"));
+            if let Some(id) = made {
+                *d = with_made_id(d.clone(), node, &id);
+            }
         }
         self.depth -= 1;
         if let Some((id, range)) = &id
@@ -1096,9 +1213,12 @@ impl Cx<'_> {
             Ty::List(inner) => match &v.value {
                 Value::List(items) => {
                     let from = self.recs.len();
+                    self.taken
+                        .push(items.iter().filter_map(written_id).collect());
                     for item in items {
                         self.value(item, *inner, field, target, owner);
                     }
+                    self.taken.pop();
                     self.siblings(from, &owner.name);
                 }
                 _ => wrong(self, "a list, `[…]`"),

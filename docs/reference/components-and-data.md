@@ -591,6 +591,11 @@ each file against it, with errors at line and column; code reads them with
 - An asset is its key as a string (`icon: "game:wheat"`), an enum case its name.
 - A `ref T` field names a record of the same kind by its `id`; a reference to nothing, a
   duplicate id, or a circle of references is an error at the reference.
+- A record whose struct has an `id: string` and leaves it out is an error (P0613) whose
+  fix writes one, made once from the record's `title` (`"Seeds of Change"` is
+  `seeds_of_change`), else from the struct it builds in a trait's field (a task's
+  `kind: Collect(…)` is `collect`), and none of its list's others (`collect_2`). Once
+  written it is the file's, so a retitle keeps it: saved progress is keyed by ids.
 - A struct of one field may be written with its value alone: `repeat: Every("1d")` is
   `Every(period: "1d")`. A struct of more fields names each.
 - A `Script` field names a world component's function that computes only, given a
