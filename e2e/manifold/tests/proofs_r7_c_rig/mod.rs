@@ -9,7 +9,7 @@ use manifold_mod_test::{Booted, Client, ModTest, ServeOptions, Server};
 
 use crate::support::{self, Session, player_pack, write};
 
-/// The players' pack every rig serves: a body, a floor, and `holder`, a saved thing
+/// The players' pack every rig serves: a body with a bag, a floor, and `holder`, a saved thing
 /// with a position and nothing else, which another mod's data may add to.
 pub const PLAYERS: &str = "patina-r7-proofs-4-c-players";
 
@@ -67,7 +67,25 @@ pub fn build(dir: &Path, with: &[PathBuf]) -> Session {
 /// `components` (bare keys at their declared values).
 pub fn players(tmp: &Path, components: &[&str]) -> PathBuf {
     let dir = tmp.join(PLAYERS);
-    player_pack(&dir, PLAYERS, &[], true);
+    let bag = format!("\"manifold-item:container\": (layout: \"{PLAYERS}:bag\")");
+    player_pack(&dir, PLAYERS, &[bag.as_str()], true);
+    write(
+        &dir,
+        "data/container_layouts/bag.ron",
+        &format!(
+            "[
+    ContainerLayout(
+        id: \"{PLAYERS}:bag\",
+        hosts: [Entity],
+        audience: Owner,
+        acl: Entries([(principal: Owner, allow: [View, Deposit, Withdraw, Manage])]),
+        sections: [Section(name: \"bag\", topology: List(6))],
+        aliases: {{}},
+    ),
+]
+"
+        ),
+    );
     write(
         &dir,
         "data/archetypes/holder.ron",

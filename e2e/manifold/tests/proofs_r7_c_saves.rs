@@ -4,10 +4,11 @@
 //!
 //! - `a_removed_mods_things_stay_offline_and_come_back` [X7]: the keeper's mod adds
 //!   its component to the players' pack's saved holder and has a block in the world
-//!   and a paused call. Removed, the world loads without it: the block is the unknown
-//!   placeholder keeping its name, the holder carries none of its component, and its
-//!   paused call is kept, run by nothing. Put back, the block, the component's values
-//!   and the paused call are as they were, and the call carries on.
+//!   and a paused call, and ada holds three of its pebbles. Removed, the world loads
+//!   without it: the block is the unknown placeholder keeping its name, the holder
+//!   carries none of its component, ada's pebbles are unusable placeholders, and its
+//!   paused call is kept, run by nothing. Put back, the block, the component's values,
+//!   the pebbles and the paused call are as they were, and the call carries on.
 //! - `newer_saves_stay_offline_in_an_older_release` [O5]: a world saved by release
 //!   0.2.0, whose jar has a var more, opened by release 0.1.0: the jar's copy is
 //!   newer than that release, so it stays offline, unchanged, and 0.2.0 reads it
@@ -46,6 +47,24 @@ const KEEPER_SRC: &str = "component Keeper {
 }
 ";
 
+const PEBBLE: &str = "patina-r7-proofs-4-c6:pebble";
+
+/// How many items of `kind` ada's bag holds.
+fn holds(w: &mut proofs_r7_c_rig::World, kind: &'static str) -> u64 {
+    let body = w.body;
+    w.server
+        .with_world(move |world| {
+            manifold_server_state::items::query::count_on(
+                world,
+                manifold_ecs::Entity::from_bits(body).unwrap(),
+                kind,
+                &manifold_item::ops::SectionSel::All,
+            )
+        })
+        .unwrap()
+        .unwrap_or(0)
+}
+
 /// The original name the unknown placeholder at `pos` keeps, if it is one.
 fn unknown_name(w: &mut proofs_r7_c_rig::World, pos: [i32; 3]) -> Option<String> {
     w.server
@@ -77,6 +96,13 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
         ),
     );
     write(&keeper, "data/declarations/blocks.ron", "[\"blocks/stone.ron\"]\n");
+    write(
+        &keeper,
+        "data/items/pebble.ron",
+        &format!(
+            "[\n    ItemKind(id: \"{PEBBLE}\", components: {{ \"manifold:max_stack\": 64 }}),\n]\n"
+        ),
+    );
     // Its component on the players' pack's holder: the pack names none of it.
     write(
         &keeper,
@@ -117,6 +143,12 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
     w.step(2);
     assert_eq!(w.server.block_at(pos).unwrap().as_deref(), Some(stone.as_str()));
     assert_eq!(support::tasks(&mut w.server, KEEPER).len(), 1, "its call waits");
+    w.server
+        .with_world(move |world| manifold_server_state::items::probe::give(world, "ada", PEBBLE, 3))
+        .unwrap()
+        .expect("ada is given three pebbles");
+    w.step(2);
+    assert_eq!(holds(&mut w, PEBBLE), 3);
     w.no_problems();
     w.stop();
 
@@ -134,6 +166,12 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
         "the stone is the unknown placeholder, its name kept: {name:?} ({:?})",
         w.server.block_at(pos)
     );
+    assert_eq!(holds(&mut w, PEBBLE), 0, "no pebble kind is known");
+    assert_eq!(
+        holds(&mut w, "manifold:unknown"),
+        3,
+        "ada's pebbles are kept as unusable placeholders"
+    );
     w.play(8.0);
     assert_eq!(
         support::tasks(&mut w.server, KEEPER).len(),
@@ -150,6 +188,7 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
     );
     let holder = w.by_id(id).expect("the holder loads");
     assert_eq!(w.server.block_at(pos).unwrap().as_deref(), Some(stone.as_str()));
+    assert_eq!(holds(&mut w, PEBBLE), 3, "ada's pebbles are back");
     let now = w.ints(holder, &public);
     assert!(
         now == Some(vec![1, 0]) || now == Some(vec![1, 1]),
