@@ -318,8 +318,9 @@ is a `Chapter`, a struct the mod declares. Code reads them with `data.all(Chapte
 
 `type Critter = Entity with Stats, Mood` names a type and its components. The name stands
 wherever a type is written: a parameter, a `var`, an `if let`, a match arm, a loop's
-filter. An alias may build on another (`type StoneCritter = Critter with Stone`) and
-may be optional (`type Maybe = Critter?`). Its `with` list is checked once, where it
+filter, a struct's field, an enum case's value. An alias may build on another (`type
+StoneCritter = Critter with Stone`), may be optional (`type Maybe = Critter?`) and may
+name a struct whose fields name aliases, in any order in any file. Its `with` list is checked once, where it
 is declared. `pub type` puts it on the mod's surface, and a dependent names it like a
 dependency's struct. An alias names no value filter: `where` goes on a match arm
 (P0101 at a `where` in an alias).
@@ -348,8 +349,9 @@ component Trainer {
 }
 ```
 
-An alias takes a name no other type of the mod has (P0404) and can't name itself
-(P0201).
+An alias takes a name no other type of the mod has (P0404) and can't name itself,
+through other aliases or through a struct that holds it (P0201):
+`type Chain = Link` with `struct Link { next: Chain? }` names no type.
 
 ## Extending a type
 

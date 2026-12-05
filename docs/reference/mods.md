@@ -205,9 +205,12 @@ keeps in `.patina/interface.pta` with the version it went out as:
 - **breaking:** something a dependent may use is gone or changed: a `pub` item, a
   function's signature or its marks, an enum's case, a struct's field, a trait's
   function, or a trait function or struct field added with no default; a `pub fn` made
-  `internal` is gone; a public data key is gone;
+  `internal` is gone; a public data key is gone; a `pub type` alias gone, no longer
+  `pub`, or naming another type;
 - **compatible:** only additions (a public data key among them), or something newly
-  marked `deprecated("…")`;
+  marked `deprecated("…")`; a `pub type` alias written another way that spells out the
+  same type (`Entity with Mood, Stats` for `Entity with Stats, Mood`, or an alias it
+  names written out);
 - **internal:** the interface is the same (an `internal fn` added or changed is).
 
 A version that understates the grade is refused before anything is packed: breaking

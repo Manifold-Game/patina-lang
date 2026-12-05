@@ -317,3 +317,68 @@ fn deprecating_a_field_or_a_trait_function_is_compatible() {
         assert_eq!(grade(&marked, &marked).grade, Grade::Internal, "{to}");
     }
 }
+
+/// A surface with `pub type` aliases [F12, F16].
+const TYPES: &str = "pub type Critter = Entity with Stats, Mood
+pub type Stony = Critter with Stone
+
+pub component Stats {
+    pub var health = 100
+}
+";
+
+#[test]
+fn a_pub_type_added_is_compatible_and_one_gone_breaks() {
+    let added = format!("{TYPES}pub type Maybe = Critter?\n");
+    assert_eq!(grade(TYPES, &added).grade, Grade::Compatible);
+    // Gone, or made private: a dependent named it.
+    let gone = TYPES.replace("pub type Stony = Critter with Stone\n", "");
+    let g = grade(TYPES, &gone);
+    assert_eq!(g.grade, Grade::Breaking);
+    assert_eq!(g.why.as_deref(), Some("the type alias `Stony` is gone"));
+}
+
+#[test]
+fn a_pub_type_naming_another_type_breaks_and_one_written_another_way_does_not() {
+    for to in [
+        "pub type Critter = Entity with Stats",
+        "pub type Critter = Player with Stats, Mood",
+        "pub type Critter = Entity with Stats, Mood, Brain",
+        "pub type Critter = Entity? with Stats, Mood",
+        "pub type Critter = [Entity]",
+    ] {
+        let v2 = TYPES.replace("pub type Critter = Entity with Stats, Mood", to);
+        let g = grade(TYPES, &v2);
+        assert_eq!(g.grade, Grade::Breaking, "{to}");
+        assert_eq!(
+            g.why.as_deref(),
+            Some("the type alias `Critter` changed"),
+            "{to}"
+        );
+    }
+    // Spelled out the same: its components a set, an alias it names spelled out.
+    for (from, to) in [
+        (
+            "pub type Critter = Entity with Stats, Mood",
+            "pub type Critter = Entity with Mood, Stats",
+        ),
+        (
+            "pub type Stony = Critter with Stone",
+            "pub type Stony = Entity with Stone, Mood, Stats",
+        ),
+        (
+            "pub type Stony = Critter with Stone",
+            "pub type Stony = Critter with Stone, Stats",
+        ),
+    ] {
+        let v2 = TYPES.replace(from, to);
+        let g = grade(TYPES, &v2);
+        assert_eq!(g.grade, Grade::Compatible, "{to}");
+        assert!(
+            g.why
+                .as_deref()
+                .is_some_and(|w| w.ends_with("is written another way")),
+            "{to}: {g:?}"
+        );
+    }
+}

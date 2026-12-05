@@ -1210,7 +1210,10 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
 /// `prelude`, after its own: plain enums first, then the enums whose cases carry
 /// values and the structs, each once every type it names is known (so they may
 /// name each other in any order, but never themselves), then the traits and what
-/// each struct offers. Each diagnostic comes with the path of its file.
+/// each struct offers, then the type aliases. An alias's name is known before any
+/// struct's field is read, and a field naming one reads it spelled out, so a struct
+/// and an alias may name each other in any order too [F12, F16]. Each diagnostic
+/// comes with the path of its file.
 pub fn declare_types(
     prelude: &mut HostPrelude,
     files: &[(&str, &patina_syntax::SyntaxNode)],
@@ -1452,6 +1455,13 @@ pub fn declare_types_from(
     let out = |file: &str, n: &patina_syntax::SyntaxToken| {
         left_out.iter().any(|(f, r)| *f == file && *r == n.range)
     };
+    // The type aliases, each name checked against the types' before any struct's
+    // field is read: a field may name one, spelled out where it is read [F12, F16].
+    let alias_decls = kept_aliases(prelude, all, &taken, &mut diags);
+    let alias_types: AliasTypes<'_> = alias_decls
+        .iter()
+        .filter_map(|(_, _, a)| Some((a.name()?.text.clone(), a.ty()?)))
+        .collect();
     // One name, one case or field: the second is an error and is left out.
     let twice = |n: &patina_syntax::SyntaxToken, owner: &str| {
         Diagnostic::error(
@@ -1568,15 +1578,18 @@ pub fn declare_types_from(
         p: &HostPrelude,
         offered: &std::collections::BTreeSet<String>,
         script: bool,
+        aliases: &AliasTypes<'_>,
+        depth: usize,
         t: Option<ast::TypeRef<'_>>,
     ) -> Option<(Ty, Option<String>, bool)> {
         let t = t?;
         let wrap = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
+        let field = |t| resolve_field(p, offered, script, aliases, depth, t);
         // A map whose keys a map takes and whose values hold nothing unique
         // [A5; lang-core-2].
         if t.is_map() {
-            let (key, _, _) = resolve_field(p, offered, script, t.item())?;
-            let (value, r, sc) = resolve_field(p, offered, script, t.map_value())?;
+            let (key, _, _) = field(t.item())?;
+            let (value, r, sc) = field(t.map_value())?;
             let key_ok = matches!(key, Ty::Int | Ty::Str | Ty::Player | Ty::Enum(_))
                 || matches!(key, Ty::Host(h) if h.repr == crate::ty::Repr::Placed);
             if !key_ok || value.is_unique() {
@@ -1585,7 +1598,7 @@ pub fn declare_types_from(
             return Some((wrap(Ty::map(key, value)), r, sc));
         }
         if t.is_list() {
-            let (inner, r, sc) = resolve_field(p, offered, script, t.item())?;
+            let (inner, r, sc) = field(t.item())?;
             if matches!(inner, Ty::List(_) | Ty::Opt(_)) {
                 return None;
             }
@@ -1594,6 +1607,18 @@ pub fn declare_types_from(
         let n = t.name()?;
         if t.is_ref() {
             return Some((wrap(Ty::Str), Some(n.text.clone()), false));
+        }
+        // A type alias, spelled out [F12, F16]; one that names itself, through
+        // others or not, never is.
+        if let Some(at) = alias_named(p, aliases, t) {
+            if depth >= aliases.len() {
+                return None;
+            }
+            let (ty, r, sc) = resolve_field(p, offered, script, aliases, depth + 1, Some(at))?;
+            if t.optional() && matches!(ty, Ty::Trait(_)) {
+                return None;
+            }
+            return Some((wrap(ty), r, sc));
         }
         // A world component's function data names, `Script("world.Homes.has_bed")`:
         // its name in a run [Q1]. A type of the mod's named `Script` is that type.
@@ -1615,9 +1640,22 @@ pub fn declare_types_from(
             ty => Some((wrap(ty), None, false)),
         }
     }
-    fn resolve(p: &HostPrelude, t: Option<ast::TypeRef<'_>>) -> Option<Ty> {
+    fn resolve(
+        p: &HostPrelude,
+        aliases: &AliasTypes<'_>,
+        depth: usize,
+        t: Option<ast::TypeRef<'_>>,
+    ) -> Option<Ty> {
         let t = t?;
         let n = t.name()?;
+        // A type alias, spelled out [F12, F16].
+        if let Some(at) = alias_named(p, aliases, t) {
+            if depth >= aliases.len() {
+                return None;
+            }
+            let ty = resolve(p, aliases, depth + 1, Some(at))?;
+            return Some(if t.optional() { Ty::opt(ty) } else { ty });
+        }
         match p.ty(&n.text)? {
             Ty::Trait(_) => None,
             ty if t.optional() => Some(Ty::opt(ty)),
@@ -1650,7 +1688,7 @@ pub fn declare_types_from(
                         let mut summed: Option<(u16, &patina_syntax::SyntaxToken)> = None;
                         for prm in c.params() {
                             let Some(pn) = prm.name() else { continue };
-                            match resolve(prelude, prm.ty()) {
+                            match resolve(prelude, &alias_types, 0, prm.ty()) {
                                 Some(ty) => {
                                     given.push(prm.default().and_then(|d| {
                                         field_default(d, &pn.text, ty, prelude, &mut found)
@@ -1728,7 +1766,14 @@ pub fn declare_types_from(
                             found.push(twice(fname, &owner));
                             continue;
                         }
-                        match resolve_field(prelude, &struct_offered, script_builtin, f.ty()) {
+                        match resolve_field(
+                            prelude,
+                            &struct_offered,
+                            script_builtin,
+                            &alias_types,
+                            0,
+                            f.ty(),
+                        ) {
                             Some((ty, r, sc)) => {
                                 let default = f.default().and_then(|d| {
                                     field_default(d, &fname.text, ty, prelude, &mut found)
@@ -1827,6 +1872,7 @@ pub fn declare_types_from(
         };
         let is_struct = matches!(item, Pending::Struct(..));
         for t in types {
+            let whole = t;
             // What a list holds is what is looked for: `[Quest]` waits on `Quest`.
             let mut t = t;
             let mut lists = 0;
@@ -1867,6 +1913,35 @@ pub fn declare_types_from(
             let Some(n) = t.and_then(|t| t.name()) else {
                 continue;
             };
+            // A type alias: where what it names is wrong, that is said at the alias;
+            // where it isn't, this can't hold what the alias spells out.
+            if let Some(at) = t.and_then(|t| alias_named(prelude, &alias_types, t)) {
+                if alias_broken(prelude, &alias_types, at, 0) {
+                    continue;
+                }
+                let (at_range, shown) = match whole {
+                    Some(w) => (w.range(), w.syntax().text().trim().to_string()),
+                    None => (n.range, n.text.clone()),
+                };
+                diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0201",
+                        at_range,
+                        format!(
+                            "{} can't be `{shown}` in this compiler: `{}` is `{}`",
+                            if is_struct {
+                                "a struct's field"
+                            } else {
+                                "a case's value"
+                            },
+                            n.text,
+                            at.syntax().text().trim(),
+                        ),
+                    ),
+                ));
+                break;
+            }
             let msg = match prelude.ty(&n.text) {
                 Some(Ty::Trait(_)) if is_struct => format!(
                     "a field that may be missing can't be a trait in this compiler: `{}` names any struct that offers it",
@@ -1945,7 +2020,9 @@ pub fn declare_types_from(
                     name: name.text.clone(),
                     params,
                     ret,
-                    fails: f.fails().and_then(|t| resolve(prelude, Some(t))),
+                    fails: f
+                        .fails()
+                        .and_then(|t| resolve(prelude, &alias_types, 0, Some(t))),
                     has_default: f.body().is_some() || f.arrow_value().is_some(),
                     acts: f.acts(),
                     doc: ast::doc_before(t.0, f.0),
@@ -2128,23 +2205,83 @@ pub fn declare_types_from(
         }
     }
     data_kinds(prelude, files, &origin_of, &out, &mut diags);
-    declare_aliases(prelude, all, &mut diags);
+    // The structs and enums never declared, by what their fields and values name: an
+    // alias naming one may name itself through it.
+    let stuck: Vec<(String, Vec<ast::TypeRef<'_>>)> = pending
+        .iter()
+        .filter_map(|item| match *item {
+            Pending::Struct(_, s) => Some((
+                s.name()?.text.clone(),
+                s.fields().filter_map(|f| f.ty()).collect(),
+            )),
+            Pending::Payload(_, e) => Some((
+                e.name()?.text.clone(),
+                e.cases()
+                    .flat_map(|c| c.params().filter_map(|p| p.ty()).collect::<Vec<_>>())
+                    .collect(),
+            )),
+        })
+        .collect();
+    declare_aliases(prelude, &alias_decls, &stuck, &mut diags);
     diags.retain(|(file, _)| origin_of(file).is_none());
     diags
 }
 
-/// The mod's type aliases and its dependencies' `pub` ones [F12, F16], each spelled
-/// out as the type it names, an alias it names first. Declared after every other
-/// type, so an alias may name any of them (a struct's field doesn't name an alias in
-/// this compiler). A name already a type's is P0404; an alias that names itself,
-/// through others or not, names no type (P0201). The mod's own names win over a
-/// dependency's, as a type's do.
-fn declare_aliases(
+/// A type alias's declaration: its file, the dependency it is from (none for the
+/// mod's own), and its syntax.
+type AliasDecl<'a> = (&'a str, Option<&'a str>, ast::TypeAlias<'a>);
+
+/// Each type alias kept, by name, and the type it names as written.
+type AliasTypes<'a> = std::collections::BTreeMap<String, ast::TypeRef<'a>>;
+
+/// The type alias a written type names, as it is written: none where the name is a
+/// type's (an alias never takes one) or the type is another mod's (`beltworks.X`).
+fn alias_named<'a>(
+    p: &HostPrelude,
+    aliases: &AliasTypes<'a>,
+    t: ast::TypeRef<'_>,
+) -> Option<ast::TypeRef<'a>> {
+    let n = t.name().filter(|_| t.qualifier().is_none())?;
+    if p.ty(&n.text).is_some() {
+        return None;
+    }
+    aliases.get(&n.text).copied()
+}
+
+/// Whether what alias type `t` names, other aliases spelled out, is wrong where the
+/// alias is declared: a name that is no type (or a struct never declared), or the
+/// alias itself.
+fn alias_broken(
+    p: &HostPrelude,
+    aliases: &AliasTypes<'_>,
+    t: ast::TypeRef<'_>,
+    depth: usize,
+) -> bool {
+    let mut names = Vec::new();
+    type_names(Some(t), &mut names);
+    names.into_iter().any(|n| {
+        if p.ty(&n.text).is_some() || p.amount_names.contains(&n.text) || n.text == SCRIPT {
+            return false;
+        }
+        match aliases.get(&n.text) {
+            Some(at) => depth >= aliases.len() || alias_broken(p, aliases, *at, depth + 1),
+            None => true,
+        }
+    })
+}
+
+/// The mod's type aliases and its dependencies' `pub` ones [F12, F16] that keep
+/// their names, the mod's own first: known before any struct's field is read, so
+/// a field may name one. A name already a type's is P0404, as is one declared
+/// twice. The mod's own names win over a dependency's, as a type's do, and a
+/// dependency's alias whose name is taken is left out without a word.
+fn kept_aliases<'a>(
     prelude: &mut HostPrelude,
-    all: &[TypeFile<'_>],
+    all: &[TypeFile<'a>],
+    types: &[(&str, &str, TextRange)],
     diags: &mut Vec<(String, Diagnostic)>,
-) {
-    let mut decls: Vec<(&str, Option<&str>, ast::TypeAlias<'_>)> = Vec::new();
+) -> Vec<AliasDecl<'a>> {
+    let mut decls: Vec<AliasDecl<'a>> = Vec::new();
     for f in all {
         let Some(sf) = ast::SourceFile::cast(f.tree) else {
             continue;
@@ -2157,17 +2294,16 @@ fn declare_aliases(
     }
     // The mod's own first: its names win.
     decls.sort_by_key(|(_, origin, _)| origin.is_some());
-    let mut keep: Vec<usize> = Vec::new();
-    for (i, (file, origin, a)) in decls.iter().enumerate() {
+    let mut keep: Vec<AliasDecl<'a>> = Vec::new();
+    for (file, origin, a) in decls {
         let Some(n) = a.name() else { continue };
         let earlier = keep
             .iter()
-            .copied()
-            .find(|&k| decls[k].2.name().is_some_and(|x| x.text == n.text));
-        let taken = Ty::builtin(&n.text).is_some() || prelude.ty(&n.text).is_some();
+            .find(|(_, _, k)| k.name().is_some_and(|x| x.text == n.text));
+        let taken = prelude.ty(&n.text).is_some() || types.iter().any(|(t, _, _)| *t == n.text);
         if origin.is_some() {
             if !taken && earlier.is_none() {
-                keep.push(i);
+                keep.push((file, origin, a));
             }
             continue;
         }
@@ -2184,34 +2320,86 @@ fn declare_aliases(
                 )
                 .help("give the alias another name"),
             ));
-        } else if let Some(k) = earlier {
-            let (first_file, _, first) = &decls[k];
+        } else if let Some((first_file, _, first)) = earlier {
             let d = Diagnostic::error("P0404", n.range, format!("`{}` is declared twice", n.text));
             let at = first.name().map_or(first.syntax().range, |x| x.range);
             diags.push((
                 file.to_string(),
-                if first_file == file {
+                if *first_file == file {
                     d.label(at, "first declared here")
                 } else {
                     d.help(format!("the first is in {first_file}"))
                 },
             ));
         } else {
-            keep.push(i);
+            // A `pub` struct's field may name it: it is on the surface [X4].
+            if a.is_pub() {
+                prelude.publics.insert(n.text.clone());
+            }
+            keep.push((file, origin, a));
         }
     }
+    keep
+}
+
+/// Declare the kept aliases ([`kept_aliases`]), each spelled out as the type it
+/// names, an alias it names first. Declared after every other type, so an alias
+/// may name any of them, and a struct's field may name an alias (it is spelled out
+/// where the field is read). An alias that names itself, through other aliases or
+/// through a struct or enum that holds it, names no type (P0201). `stuck` is each
+/// struct and enum never declared, by what its fields and values name.
+fn declare_aliases(
+    prelude: &mut HostPrelude,
+    decls: &[AliasDecl<'_>],
+    stuck: &[(String, Vec<ast::TypeRef<'_>>)],
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
     let mut done: Vec<Option<bool>> = vec![None; decls.len()];
     let mut visiting = Vec::new();
-    for &i in &keep {
-        resolve_alias(prelude, &decls, &keep, i, &mut done, &mut visiting, diags);
+    for i in 0..decls.len() {
+        resolve_alias(prelude, decls, stuck, i, &mut done, &mut visiting, diags);
     }
 }
 
-/// Declare alias `i` of `decls`, an alias it names first; whether it names a type.
+/// The aliases of `decls` that alias type `t` names, directly or through what a
+/// struct or enum never declared holds, each once.
+fn aliases_named(
+    decls: &[AliasDecl<'_>],
+    stuck: &[(String, Vec<ast::TypeRef<'_>>)],
+    t: ast::TypeRef<'_>,
+) -> Vec<usize> {
+    let mut names = Vec::new();
+    type_names(Some(t), &mut names);
+    let mut todo: Vec<String> = names.into_iter().map(|n| n.text.clone()).collect();
+    let mut through: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    while let Some(n) = todo.pop() {
+        if let Some(k) = decls
+            .iter()
+            .position(|(_, _, a)| a.name().is_some_and(|x| x.text == n))
+        {
+            if !out.contains(&k) {
+                out.push(k);
+            }
+        } else if let Some((s, holds)) = stuck.iter().find(|(s, _)| *s == n)
+            && !through.contains(&s.as_str())
+        {
+            through.push(s);
+            for h in holds {
+                let mut names = Vec::new();
+                type_names(Some(*h), &mut names);
+                todo.extend(names.into_iter().map(|n| n.text.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// Declare alias `i` of `decls`, the aliases it names first; whether it names a type.
 fn resolve_alias(
     prelude: &mut HostPrelude,
-    decls: &[(&str, Option<&str>, ast::TypeAlias<'_>)],
-    keep: &[usize],
+    decls: &[AliasDecl<'_>],
+    stuck: &[(String, Vec<ast::TypeRef<'_>>)],
     i: usize,
     done: &mut Vec<Option<bool>>,
     visiting: &mut Vec<usize>,
@@ -2241,15 +2429,10 @@ fn resolve_alias(
         done[i] = Some(false);
         return false;
     }
-    // An alias it names, declared first.
-    let named = t.name().and_then(|n| {
-        keep.iter()
-            .copied()
-            .find(|&k| decls[k].2.name().is_some_and(|x| x.text == n.text))
-    });
-    if let Some(k) = named {
+    // The aliases it names, declared first.
+    for k in aliases_named(decls, stuck, t) {
         visiting.push(i);
-        let ok = resolve_alias(prelude, decls, keep, k, done, visiting, diags);
+        let ok = resolve_alias(prelude, decls, stuck, k, done, visiting, diags);
         visiting.pop();
         if !ok {
             done[i] = Some(false);
@@ -2311,8 +2494,6 @@ fn resolve_alias(
             .origins
             .entry(name.text.clone())
             .or_insert_with(|| o.to_string());
-    } else if a.is_pub() {
-        prelude.publics.insert(name.text.clone());
     }
     done[i] = Some(true);
     true
