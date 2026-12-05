@@ -571,11 +571,17 @@ each file against it, with errors at line and column; code reads them with
   duplicate id, or a circle of references is an error at the reference.
 - A struct of one field may be written with its value alone: `repeat: Every("1d")` is
   `Every(period: "1d")`. A struct of more fields names each.
-- A `Script` field names a world component's function that computes only, as
-  `Script("world.Homes.has_bed")`: a quest's one-off condition. The data file is checked
-  against the scripts it names, both ways: a misspelled or deleted function, or one that
-  changes something, is an error in the data file (P0624). Code reads the field as the
-  name it gives, a `string`; calling it from code isn't built yet.
+- A `Script` field names a world component's function that computes only, given a
+  `Player` and giving a `bool`, as `Script("world.Homes.has_bed")`: a quest's one-off
+  condition. The data file is checked against the scripts it names, both ways: a
+  misspelled or deleted function, one that changes something, or one of another shape is
+  an error in the data file (P0624). Code calls the field with a player for a `bool`,
+  `condition(player)` in the struct's own function or `check.condition(player)` on a
+  value: the function the data names, on the world's carrier, as
+  `world.Homes.has_bed(player)` would be. The value read alone is the name, a `string`.
+- Only the mod's own code calls its structs' `Script`s, so a dependent's data can't put
+  one in a dependency's struct (P0627): calling it would need the engine to call from
+  the dependency into the mod whose data names the function, which it doesn't.
 
 ```patina mod=book file=scripts/book.pta
 pub data Chapter in "quests/"
@@ -636,6 +642,9 @@ pub trait QuestTask {
 
 pub struct Check: QuestTask {
     condition: Script
+
+    // Code calls it with a player, for a `bool`.
+    fn met(player: Player) -> bool => condition(player)
 }
 
 component Homes {

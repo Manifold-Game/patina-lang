@@ -230,6 +230,7 @@ under.
 | [P0624](p06.md#p0624-a-data-files-script-names-no-world-components-function-that-computes-only) | error | A data file's `Script` names no world component's function that computes only | `patina-sema/data.rs` |
 | [P0625](p06.md#p0625-a-blocks-state-names-a-property-or-value-its-definition-doesnt-declare) | error | A block's state names a property or value its definition doesn't declare | `patina-sema/blocks.rs` |
 | [P0626](p06.md#p0626-a-screen-shows-an-owners-var-under-another-subject) | warning | A screen shows an owner's var under another subject | `patina-manifold/screens.rs` |
+| [P0627](p06.md#p0627-a-dependencys-struct-holds-a-script-this-mods-data-names) | error | A dependency's struct holds a `Script` this mod's data names | `patina-sema/data.rs` |
 | [P0701](p07.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/items.rs` |
 | [P0702](p07.md#p0702-a-function-fails-with-something-other-than-an-enum) | error | A function fails with something other than an enum | `patina-sema/items.rs` |
 | [P0703](p07.md#p0703-a-call-that-can-fail-isnt-handled) | error | A call that can fail isn't handled | `patina-sema/check.rs` |

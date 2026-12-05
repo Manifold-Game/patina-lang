@@ -847,6 +847,8 @@ enum MemberOf {
     VecCall,
     /// A struct's field: its index and type.
     Field(usize, Ty),
+    /// A struct's `Script` field called with a player: `condition(player)` [Q1].
+    Script(usize),
     /// A function of a struct or of a type an `extend` added to, by its holder.
     HolderFn(usize),
     /// A place's coordinate, length or direction.
@@ -6289,6 +6291,9 @@ impl Cx<'_> {
                 }
                 field_of(receiver, index, ty, range)
             }
+            MemberOf::Script(index) => {
+                self.script_call(receiver, index, n, call.unwrap_or_default(), range)
+            }
             MemberOf::Place => self.vec_member(receiver, n, range),
             MemberOf::VecCall => self.vec_call(receiver, n, call.unwrap_or_default(), range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
@@ -9020,6 +9025,18 @@ impl Cx<'_> {
             if !called && let Some((index, ty)) = s.field(&n.text) {
                 return MemberOf::Field(index, ty);
             }
+            // A `Script` data names, called: `condition(player)` [Q1; the owner's
+            // decision, 2026-12-04].
+            if called
+                && let Some((index, Ty::Str)) = s.field(&n.text)
+                && self
+                    .cx
+                    .prelude
+                    .strukt(&s.name)
+                    .is_some_and(|sig| sig.scripts.get(index).copied().unwrap_or(false))
+            {
+                return MemberOf::Script(index);
+            }
             // A held item's plain var: the server's alone [items-1, R12.3].
             if !called && let Some(m) = self.held_plain_var(s, n) {
                 return m;
@@ -10179,6 +10196,94 @@ impl Cx<'_> {
             );
         }
         self.diags.push(d);
+    }
+
+    /// `condition(player)`: a struct's `Script` field, which data names
+    /// (`Script("world.Homes.has_bed")`), called with a player for a `bool`: the
+    /// world component's function the value names, on the world's carrier [Q1; the
+    /// owner's decision, 2026-12-04]. Which functions it can be is what the mod's
+    /// data names ([`crate::data::script_targets`]).
+    #[inline(never)]
+    fn script_call(
+        &mut self,
+        receiver: Box<Expr>,
+        index: usize,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        let Some(first) = args.first() else {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0313",
+                    n.range,
+                    format!(
+                        "`{}` is a `Script`: it is called with a player, `{}(player)`",
+                        n.text, n.text
+                    ),
+                )
+            }));
+            return error_expr(range);
+        };
+        if let Some(l) = first.label() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0314",
+                    l.range,
+                    "a `Script` is given its player without a label",
+                )
+            }));
+        }
+        self.extra_args(&n.text, 1, &args[1..]);
+        let player = match first.value() {
+            Some(v) => self.expr(v, Some(Ty::Player)),
+            None => error_expr(range),
+        };
+        self.expect(&player, Ty::Player, "a `Script`'s player");
+        let targets =
+            crate::data::script_targets(&self.cx.prelude.data_scripts, self.cx.components);
+        let name = self.declare("script#", Ty::Str, false, n.range, None);
+        let who = self.declare("player#", Ty::Player, false, n.range, None);
+        let Some(pick) = crate::data::script_call(
+            self.cx.prelude,
+            self.cx.components,
+            &targets,
+            name,
+            who,
+            range,
+        ) else {
+            return error_expr(range);
+        };
+        Expr {
+            kind: ExprKind::If {
+                cond: Box::new(Expr {
+                    kind: ExprKind::Bool(true),
+                    ty: Ty::Bool,
+                    range,
+                }),
+                then: vec![
+                    Stmt::Let {
+                        local: name,
+                        init: field_of(receiver, index, Ty::Str, range),
+                        range,
+                    },
+                    Stmt::Let {
+                        local: who,
+                        init: player,
+                        range,
+                    },
+                ],
+                then_value: Box::new(pick),
+                otherwise: Vec::new(),
+                else_value: Box::new(Expr {
+                    kind: ExprKind::Bool(false),
+                    ty: Ty::Bool,
+                    range,
+                }),
+            },
+            ty: Ty::Bool,
+            range,
+        }
     }
 
     /// `v.dot(w)`: a plain number; `v.without(along: w)`: `v` less its part along

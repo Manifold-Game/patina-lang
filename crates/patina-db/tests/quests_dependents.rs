@@ -619,3 +619,63 @@ component Tally {{
         );
     }
 }
+
+/// A pack's struct that holds a `Script`, named by a dependent's chapter: the pack's
+/// code calls the value, in the pack, and can't reach the game's functions. Until
+/// the engine has a call from a dependency into the mod whose data names the
+/// function, it is an error in the game's data [Q1; the owner's decision,
+/// 2026-12-04].
+#[test]
+fn a_dependencys_script_named_by_a_dependents_data_is_refused() {
+    let Some(backend) = backend() else { return };
+    let pack_text = format!(
+        "{PACK}
+pub struct Check: QuestTask {{
+    condition: Script
+
+    fn counts(what: Happened) -> int => 0
+}}
+"
+    );
+    let surface = {
+        let mut db = Db::new(Arc::clone(&backend));
+        db.set_assets(assets());
+        db.set_namespace(Some("base".to_string()));
+        db.set_file("scripts/quests.pta", pack_text);
+        let b = db.build("base-quests", &Default::default());
+        assert_eq!(errors(&b), [], "the pack builds");
+        db.interface("base-quests")
+    };
+    assert!(
+        surface.text.contains("condition: Script"),
+        "{}",
+        surface.text
+    );
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_interfaces(vec![surface]);
+    db.set_file(
+        "scripts/farm.pta",
+        "component Farm {\n    fn ripe(player: Player) -> bool => true\n}\n".to_string(),
+    );
+    db.set_data(
+        "quests/orchard.ron",
+        "Chapter(
+    id: \"game:orchard\",
+    title: \"The Orchard\",
+    icon: \"game:wheat\",
+    tasks: [(id: \"ripe\", kind: Check(Script(\"world.Farm.ripe\")))],
+)
+"
+        .to_string(),
+    );
+    let b = db.build(MOD, &Default::default());
+    assert_eq!(
+        errors(&b),
+        [(
+            "data/quests/orchard.ron".to_string(),
+            "P0627",
+            "`Check` is `base-quests`'s struct, so `base-quests`'s code calls this `Script`, and it can't call this mod's functions".to_string()
+        )]
+    );
+}
