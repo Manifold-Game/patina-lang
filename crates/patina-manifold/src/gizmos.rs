@@ -8,6 +8,10 @@
 //! brush API's (`brushes.rs`), and versioned by its first two varints: a host reads a
 //! reply of its major, and a later minor appends to the end only.
 //!
+//! The kernel keeps nothing between calls: each `invoke` is one drawing of each row,
+//! from the row alone, so the editor calls it each editor tick and a drag's value,
+//! given in the row, draws at once [E5; the owner, 2026-11-20].
+//!
 //! - **`describe(POINT)`** lists the mod's gizmos, each:
 //!   - its id, `<mod>:<snake component>` (`game:hinge`);
 //!   - the settings component it reads, `<mod>:<snake component>--settings`;
@@ -29,10 +33,14 @@
 //!
 //!   then a list of extensions. The reply is its version, then a row for each:
 //!   the entity, then
-//!   - `0`, drawn: the labels (text, and where, three `f64`s), then the handles. An
-//!     arc (`0`) is where it turns about, its axis (three `f64`s each), from and to
-//!     (radians), its radius (metres), and an option of the field it ties with its
-//!     snap (radians; 0 is the field's step, from `describe`, or none);
+//!   - `0`, drawn: the labels (text, and where, three `f64`s), then the handles,
+//!     each its case and its numbers, then an option of the field it ties with its
+//!     snap (in the field's unit; 0 is the field's step, from `describe`, or none):
+//!     - an arc (`0`): where it turns about, its axis (three `f64`s each), from and
+//!       to (radians, in the entity's frame: 0 is its facing about the axis, which
+//!       the editor turns by; the request carries no facing), its radius (metres);
+//!     - an arrow (`1`, since 1.1): where it starts, its direction (three `f64`s
+//!       each, as written), its length (metres), the tip dragged along it;
 //!   - `1`, wants: the names of the parts it read and was given no pose for. The
 //!     host calls again with them: nothing is drawn until it has every one;
 //!   - `2`, a fault: `file:line: reason`. Nothing is drawn for that entity.
@@ -43,9 +51,9 @@
 //! the component's own codec. A setting that names an asset is left at its declared
 //! value: the sandbox can't look its key up, so the checker refuses reading one
 //! (P0969). A gizmo reads no var (P0959). Its code calls only its members
-//! (`handle.arc(…).drag(sets:)`, a part's `position`, `draw.label`) and what the
-//! compiled code works out itself; the editor runs it in a sandbox (the `pure`
-//! kernel profile) where the host has nothing else to answer.
+//! (`handle.arc(…)` and `handle.arrow(…)`, each `.drag(sets:)`, a part's `position`,
+//! `draw.label`) and what the compiled code works out itself; the editor runs it in a
+//! sandbox (the `pure` kernel profile) where the host has nothing else to answer.
 
 use std::collections::BTreeMap;
 
@@ -69,7 +77,8 @@ use crate::glue::{self, Glue};
 pub const POINT: &str = "enki:gizmo";
 /// The gizmo calls' version this compiler writes and reads.
 pub const API_MAJOR: u64 = 1;
-pub const API_MINOR: u64 = 0;
+/// 1.1 adds the arrow, a handle's case 1 [r6/editor]: a reply with no arrow is 1.0's.
+pub const API_MINOR: u64 = 1;
 
 const APPLY: &str = "patina.gizmo.apply.";
 const DECODE: &str = "patina.gizmo.decode.";
@@ -79,16 +88,24 @@ const NO_KEY: &str = "patina.gizmo.no_key";
 const RESERVE: &str = "patina.gizmo.reserve";
 const ROW_REPLY: &str = "patina.gizmo.row_reply";
 const ARC: &str = "patina.gizmo.arc";
+const ARROW: &str = "patina.gizmo.arrow";
 const DRAG: &str = "patina.gizmo.drag";
 const PART_POSITION: &str = "patina.gizmo.part_position";
 const LABEL: &str = "patina.gizmo.label";
 
-/// A handle as a row keeps it until its reply: the arc's nine numbers (where it
-/// turns about, its axis, from, to, its radius), the field it ties (-1: none) at
-/// [`TIED`], and its snap at [`SNAP`].
+/// A handle as a row keeps it until its reply: its numbers (an arc's nine: where it
+/// turns about, its axis, from, to, its radius; an arrow's seven: where it starts,
+/// its direction, its length), the field it ties (-1: none) at [`TIED`], its case
+/// at [`CASE`] and its snap at [`SNAP`].
 const HANDLE: i32 = 96;
 const TIED: u32 = 72;
+const CASE: u32 = 76;
 const SNAP: u32 = 80;
+/// A handle's cases on the wire, and how many numbers each is.
+const ARC_CASE: i32 = 0;
+const ARROW_CASE: i32 = 1;
+const ARC_NUMBERS: u32 = 9;
+const ARROW_NUMBERS: u32 = 7;
 /// Most bytes a handle takes in a reply: its case, nine `f64`s, the option's byte,
 /// the field's varint and the snap.
 const HANDLE_MAX: i32 = 1 + 72 + 1 + 5 + 8;
@@ -315,6 +332,7 @@ fn rewrite(
                         continue;
                     }
                     Some(Lowering::Editor(EditorMember::Arc)) => ARC,
+                    Some(Lowering::Editor(EditorMember::Arrow)) => ARROW,
                     Some(Lowering::Editor(EditorMember::Drag)) => DRAG,
                     Some(Lowering::Editor(EditorMember::PartPosition)) => PART_POSITION,
                     Some(Lowering::Editor(EditorMember::Label)) => LABEL,
@@ -410,7 +428,9 @@ pub fn export(m: &mut Module, gizmos: &[Gizmo<'_>]) -> Result<Point, String> {
     crate::client::drop_unused_fault(m);
     m.functions.push(note_fn(st));
     m.functions.push(reserve_fn());
-    m.functions.push(arc_fn(st));
+    m.functions.push(handle_fn(st, ARC, ARC_CASE, ARC_NUMBERS));
+    m.functions
+        .push(handle_fn(st, ARROW, ARROW_CASE, ARROW_NUMBERS));
     m.functions.push(drag_fn(st));
     m.functions.push(part_position_fn(st));
     m.functions.push(label_fn(st));
@@ -576,16 +596,17 @@ fn bump(b: &mut FnBuilder, n: GlobalId) {
     b.emit(Inst::SetGlobal(n, l(next)));
 }
 
-/// `arc(around x y z, axis x y z, from, to, radius)`: a handle drawn, tied to
-/// nothing yet.
-fn arc_fn(st: State) -> Function {
-    let mut b = FnBuilder::new(ARC, vec![ValTy::F64; 9], vec![]);
+/// A handle drawn, tied to nothing yet: `arc(around x y z, axis x y z, from, to,
+/// radius)` or `arrow(from x y z, along x y z, length)`, its `numbers` as given.
+fn handle_fn(st: State, name: &str, case: i32, numbers: u32) -> Function {
+    let mut b = FnBuilder::new(name, vec![ValTy::F64; numbers as usize], vec![]);
     let at = reserve(&mut b, g(st.handles), i32c(HANDLE));
-    for k in 0..9u32 {
+    for k in 0..numbers {
         let v = b.param(k as usize);
         b.store(MemTy::F64, l(at), k * 8, l(v));
     }
     b.store(MemTy::I32, l(at), TIED, i32c(-1));
+    b.store(MemTy::I32, l(at), CASE, i32c(case));
     b.store(MemTy::F64, l(at), SNAP, Operand::F64(0f64.to_bits()));
     let end = b.bin32(BinOp::Add, l(at), i32c(HANDLE));
     commit(&mut b, g(st.handles), end);
@@ -743,8 +764,15 @@ fn row_reply_fn(st: State, sites: &Sites) -> Function {
     b.loop_(|b| {
         let done = b.bin32(BinOp::GeU, l(k), g(st.handles_n));
         b.emit(Inst::BrIf(l(done), 1));
-        write_byte(b, w, i32c(0)); // an arc
-        write_bytes(b, w, l(rec), i32c(72));
+        // Its case, and its numbers: an arc's nine, an arrow's seven.
+        let case = b.load(MemTy::I32, l(rec), CASE);
+        write_byte(b, w, l(case));
+        let arrow = b.bin32(BinOp::Eq, l(case), i32c(ARROW_CASE));
+        b.if_else(
+            l(arrow),
+            |b| write_bytes(b, w, l(rec), i32c((ARROW_NUMBERS * 8) as i32)),
+            |b| write_bytes(b, w, l(rec), i32c((ARC_NUMBERS * 8) as i32)),
+        );
         let field = b.load(MemTy::I32, l(rec), TIED);
         let tied = b.bin32(BinOp::LeS, i32c(0), l(field));
         b.if_else(

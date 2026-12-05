@@ -144,9 +144,10 @@ pub struct Names {
     /// `world` and `realm`: each use is handed the run's entity, so the backend
     /// knows whose world and realm they are, the code's entity's [O8; reach].
     pub here: Vec<patina_host::BindingId>,
-    /// A handle's `drag` and the place of its `sets:` among its arguments: the
-    /// setting it ties is passed as its index, not its value [E5; rung 18].
-    pub drag: Option<(patina_host::BindingId, usize)>,
+    /// Each handle's `drag` (an arc's, an arrow's) and the place of its `sets:` among
+    /// its arguments: the setting it ties is passed as its index, not its value [E5;
+    /// rung 18].
+    pub drag: Vec<(patina_host::BindingId, usize)>,
     /// Where each component's vars and settings are kept, when the host wakes a
     /// paused call on a change to one (`task_watch_same_tick`) [I5]: by
     /// component, the engine's type id of each var's part and of the settings
@@ -373,8 +374,9 @@ impl Names {
                 .collect(),
             drag: prelude
                 .all_members()
-                .find(|m| m.target.as_deref() == Some(patina_sema::editor::DRAG))
-                .and_then(|m| Some((m.id, m.params.iter().position(|p| p.name == "sets")?))),
+                .filter(|m| m.target.as_deref() == Some(patina_sema::editor::DRAG))
+                .filter_map(|m| Some((m.id, m.params.iter().position(|p| p.name == "sets")?)))
+                .collect(),
             // Told by the host's backend when the host can wake a paused call on a
             // change: none, until then.
             watch_parts: Default::default(),
@@ -6594,8 +6596,9 @@ impl Lw<'_> {
         let sets = self
             .names
             .drag
-            .filter(|(b, _)| b == binding)
-            .map(|(_, at)| at);
+            .iter()
+            .find(|(b, _)| b == binding)
+            .map(|(_, at)| *at);
         for (k, a) in args.iter().enumerate() {
             // A handle's `sets:` is a setting (the checker holds it so): its index.
             if Some(k) == sets

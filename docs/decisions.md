@@ -3526,8 +3526,9 @@ change]:
   runs each editor frame; `handle.arc/point/arrow/box(…).drag(sets: setting, snap:)` ties a
   handle to a setting, so dragging is typing in the inspector (undoable, saved, live in a
   development session). Handles set settings only, never state; `draw.` adds lines and
-  labels [E5]. (Not built: `handle.point`, `arrow` and `box`, and an editor that shows
-  gizmos and drags their handles; gizmos wait for the Studio, below.) <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_selected_hinge_shows_its_arc_and_its_angle; test crates/patina-db/tests/gizmos_build.rs::a_dragged_handle_draws_at_its_value; test crates/patina-db/tests/brushes_check.rs::s3_a_handle_sets_a_setting_never_state; ladder examples/scripts/10-scatter-brush/mistakes/s3.pta; ladder examples/scripts/10-scatter-brush/hinge_gizmo.pta; not-built handle.point, arrow and box (only handle.arc is built) and the editor showing gizmos and dragging them (nothing calls the kernel until the Studio) -->
+  labels [E5]. (Not built: `handle.point` and `box`, which wait for a setting that holds
+  a place (r6/editor, below), and an editor that shows gizmos and drags their handles;
+  gizmos wait for the Studio, below.) <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_selected_hinge_shows_its_arc_and_its_angle; test crates/patina-db/tests/gizmos_build.rs::a_dragged_handle_draws_at_its_value; test crates/patina-db/tests/gizmos_build.rs::an_arrow_is_drawn_from_its_place_along_its_direction_as_long_as_its_setting; test crates/patina-db/tests/gizmos_build.rs::a_gizmo_draws_arcs_and_arrows_in_its_order; test crates/patina-db/tests/brushes_check.rs::s3_a_handle_sets_a_setting_never_state; test crates/patina-db/tests/gizmos_check.rs::an_arrow_sets_a_setting_never_state; ladder examples/scripts/10-scatter-brush/mistakes/s3.pta; ladder examples/scripts/10-scatter-brush/hinge_gizmo.pta; not-built handle.point and box (a setting holding a place or a size is undecided) and the editor showing gizmos and dragging them (nothing calls the kernel until the Studio) -->
 - Settings are options: a brush's settings become its Tool Options rows, as a
   component's become inspector fields. The type picks the control. A range type
   (`0.0..0.2`, `1..8`, `1m..30m`) gives a slider with those ends and keeps the value
@@ -3595,19 +3596,45 @@ marked]:
   the running game's state and not on the editor's machine (P0959), nor a setting that
   names an asset, whose key its sandbox can't look up (P0969). It calls only what its
   sandbox has (P0958). A handle is tied where it is drawn,
-  `handle.arc(…).drag(sets: …)` (P0968). Only `handle.arc` is built. <!-- proof: test crates/patina-db/tests/gizmos_check.rs::a_gizmo_reads_no_var; error P0959; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_reads_no_asset_setting; error P0969; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_calls_only_what_the_sandbox_has; error P0958; test crates/patina-db/tests/gizmos_check.rs::a_handle_is_tied_where_it_is_drawn; error P0968; test crates/patina-db/tests/brushes_check.rs::a_gizmo_reads_its_components_settings_and_entity_and_draws -->
+  `handle.arc(…).drag(sets: …)` (P0968). `handle.arc` and `handle.arrow` are built
+  (r6/editor, below). <!-- proof: test crates/patina-db/tests/gizmos_check.rs::an_arrow_is_tied_where_it_is_drawn; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_reads_no_var; error P0959; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_reads_no_asset_setting; error P0969; test crates/patina-db/tests/gizmos_check.rs::a_gizmo_calls_only_what_the_sandbox_has; error P0958; test crates/patina-db/tests/gizmos_check.rs::a_handle_is_tied_where_it_is_drawn; error P0968; test crates/patina-db/tests/brushes_check.rs::a_gizmo_reads_its_components_settings_and_entity_and_draws -->
 - **Directions** (`.up` and the others) are built everywhere, as places a metre that way
   from the origin. <!-- proof: test crates/patina-db/tests/reach_body.rs::feet_become_the_eye_in_one_move; test crates/patina-syntax/tests/format_rules.rs::a_gizmos_handle_and_directions_format -->
 - **`snap: 0`** snaps to the setting's step, or not at all when it has none (the kernel
-  ties the handle with a snap of 0 and describes the setting's step; the editor that
-  snaps is not built). <!-- proof: test crates/patina-db/tests/proofs_d_editor.rs::snap_0_leaves_the_step_to_the_setting; not-built the editor snapping a drag to the setting's step -->
+  ties the handle with a snap of 0 and describes the setting's step, an arrow's as an
+  arc's; the editor that snaps is not built). <!-- proof: test crates/patina-db/tests/proofs_d_editor.rs::snap_0_leaves_the_step_to_the_setting; test crates/patina-db/tests/gizmos_build.rs::an_arrow_ties_a_distance_and_says_its_range_and_step; not-built the editor snapping a drag to the setting's step -->
 - **An arc's angles are in the entity's frame**: 0 is the entity's facing about the
   arc's axis, so an arc follows a thing placed turned [decided by the owner, 2026-11-20,
-  accepting the provisional call]. The editor that draws an arc is not built. <!-- proof: not-built an arc's angles in the entity's frame (no editor draws a kernel's arcs) -->
+  accepting the provisional call]. The kernel answers the angles as the code wrote them,
+  wherever the entity stands; the request carries no facing, so the editor turns the arc
+  by it. That editor is not built. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::an_arcs_angles_are_the_entitys_wherever_it_stands; not-built an editor turning a kernel's arc by the entity's facing (no editor draws a kernel's arcs) -->
 - **A gizmo draws each editor tick**, not each frame: the editor drags a handle at frame
   rate, a label follows the drag a tick late, and the game sees a drag's value on
   release, where [E5] says each frame [decided by the owner, 2026-11-20, accepting the
-  provisional call]. Not built: no host calls the kernel yet. <!-- proof: not-built a gizmo drawing each editor tick (no host calls the kernel yet) -->
+  provisional call]. Each call of the kernel is one drawing of its rows from the rows
+  alone, a dragged handle at the value the row gives, and nothing is kept for the next
+  call, so the editor may call it each tick. Not built: no host calls the kernel yet,
+  each tick or otherwise, nor sets a drag's value on release. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::each_call_draws_its_rows_alone_so_the_editor_calls_it_each_tick; not-built an editor calling the kernel each editor tick and setting a drag on release (no host calls the kernel yet) -->
+
+How r6/editor built the arrow [2026-12-05; the arrow's form is a provisional call
+awaiting the owner, each with its alternative]:
+- **`handle.arrow(from: place, along: direction, length: distance)`** draws an arrow from
+  a place along a direction, `length` long; `.drag(sets: setting, snap:)` ties it to a
+  distance setting of the component, which dragging its tip along the direction sets, as
+  the studio editing design (2026-11-08, proposed) maps an arrow: a distance along an
+  axis. An arc ties an angle and an arrow a distance; another kind is a type error at
+  `sets:`. The alternatives: `at:`/`axis:` after the arc's words, or an arrow setting a
+  plain number too. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::an_arrow_ties_a_distance_and_says_its_range_and_step; test crates/patina-db/tests/gizmos_check.rs::an_arrow_builds_tied_to_a_distance_setting; test crates/patina-db/tests/gizmos_check.rs::an_arrow_sets_a_distance_not_an_angle -->
+- **An arrow's direction is as written**, in the world, as `.up` and `.north` are
+  everywhere and a part's `position` is; only an arc's angles are the entity's. The
+  alternative: the editor turning an arrow by the entity's facing, as it turns an arc. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_gizmo_draws_arcs_and_arrows_in_its_order -->
+- **The kernel's wire is 1.1**: a handle in a reply is its case (`0` an arc, `1` an
+  arrow) then its numbers (an arrow's: where it starts, its direction, its length), then
+  its tie; a reply that draws no arrow reads as 1.0's. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::an_arrow_is_drawn_from_its_place_along_its_direction_as_long_as_its_setting; test crates/patina-db/tests/gizmos_build.rs::the_hinges_gizmo_describes_the_setting_its_handle_ties -->
+- **`handle.point` and `handle.box` are not built**: a point sets a place and a box a
+  size (the studio editing design's `Vector { Distance }`), and no setting holds a place
+  or a size yet: which a setting may hold, written how, and whether in the entity's frame,
+  is the owner's question. <!-- proof: not-built handle.point and handle.box (a setting holding a place or a size is undecided) -->
 
 ## Quests
 

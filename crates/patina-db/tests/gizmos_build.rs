@@ -86,10 +86,26 @@ fn request(rows: &[Row]) -> Vec<u8> {
 enum RowReply {
     Drawn {
         labels: Vec<(String, [f64; 3])>,
-        arcs: Vec<Arc>,
+        arcs: Vec<Handle>,
     },
     Wants(Vec<String>),
     Fault(String),
+}
+
+/// A handle drawn: an arc (case 0) or an arrow (case 1, since 1.1).
+#[derive(Debug, PartialEq)]
+enum Handle {
+    Arc(Arc),
+    Arrow(Arrow),
+}
+
+/// An arrow: where it starts, its direction, its length, and its tie.
+#[derive(Debug)]
+struct Arrow {
+    from: [f64; 3],
+    along: [f64; 3],
+    length: f64,
+    tied: Option<(u64, f64)>,
 }
 
 #[derive(Debug)]
@@ -114,7 +130,7 @@ fn three(r: &mut R<'_>) -> [f64; 3] {
 
 fn read_rows(reply: &[u8]) -> Vec<(u64, RowReply)> {
     let mut r = R(reply, 0);
-    assert_eq!((r.uint(), r.uint()), (1, 0), "version 1.0");
+    assert_eq!((r.uint(), r.uint()), (1, 1), "version 1.1");
     let n = r.uint();
     let mut out = Vec::new();
     for _ in 0..n {
@@ -124,10 +140,13 @@ fn read_rows(reply: &[u8]) -> Vec<(u64, RowReply)> {
                 let labels = (0..r.uint()).map(|_| (r.str(), three(&mut r))).collect();
                 let arcs = (0..r.uint())
                     .map(|_| {
-                        assert_eq!(r.uint(), 0, "an arc");
-                        let around = three(&mut r);
-                        let axis = three(&mut r);
-                        let (from, to, radius) = (f64_at(&mut r), f64_at(&mut r), f64_at(&mut r));
+                        let case = r.uint();
+                        let (at, way) = (three(&mut r), three(&mut r));
+                        let numbers: Vec<f64> = match case {
+                            0 => (0..3).map(|_| f64_at(&mut r)).collect(),
+                            1 => vec![f64_at(&mut r)],
+                            other => panic!("no handle case {other}"),
+                        };
                         let tied = match r.0[r.1] {
                             0 => {
                                 r.1 += 1;
@@ -139,13 +158,21 @@ fn read_rows(reply: &[u8]) -> Vec<(u64, RowReply)> {
                                 Some((f, f64_at(&mut r)))
                             }
                         };
-                        Arc {
-                            around,
-                            axis,
-                            from,
-                            to,
-                            radius,
-                            tied,
+                        match case {
+                            0 => Handle::Arc(Arc {
+                                around: at,
+                                axis: way,
+                                from: numbers[0],
+                                to: numbers[1],
+                                radius: numbers[2],
+                                tied,
+                            }),
+                            _ => Handle::Arrow(Arrow {
+                                from: at,
+                                along: way,
+                                length: numbers[0],
+                                tied,
+                            }),
                         }
                     })
                     .collect();
@@ -164,7 +191,12 @@ fn read_rows(reply: &[u8]) -> Vec<(u64, RowReply)> {
 
 fn draw(linked: &patina_manifold::Linked, rows: &[Row]) -> Vec<(u64, RowReply)> {
     let mut run = Run::new(linked, Scripted::new());
-    let answer = invoke(&mut run, POINT, "game:hinge", &request(rows));
+    draw_on(&mut run, "game:hinge", rows)
+}
+
+/// One call of gizmo `id` on `run`'s instance, as the editor makes each editor tick.
+fn draw_on(run: &mut Run<'_>, id: &str, rows: &[Row]) -> Vec<(u64, RowReply)> {
+    let answer = invoke(run, POINT, id, &request(rows));
     // It called nothing of the host: the editor's sandbox has nothing to answer.
     assert!(run.host().log.is_empty(), "{:?}", run.host().log);
     match answer {
@@ -177,16 +209,30 @@ fn deg(d: f64) -> f64 {
     d.to_radians()
 }
 
+/// Two ties are the same, their snaps to a hair.
+fn same_tie(a: Option<(u64, f64)>, b: Option<(u64, f64)>) -> bool {
+    match (a, b) {
+        (Some((f, s)), Some((g, t))) => f == g && (s - t).abs() < 1e-12,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+impl PartialEq for Arrow {
+    fn eq(&self, o: &Arrow) -> bool {
+        self.from == o.from
+            && self.along == o.along
+            && (self.length - o.length).abs() < 1e-12
+            && same_tie(self.tied, o.tied)
+    }
+}
+
 /// Arcs are the same, their angles to a hair (`15deg` is worked out by the
 /// compiler, `deg(15.0)` here).
 impl PartialEq for Arc {
     fn eq(&self, o: &Arc) -> bool {
         let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
-        let tied = match (self.tied, o.tied) {
-            (Some((f, s)), Some((g, t))) => f == g && near(s, t),
-            (None, None) => true,
-            _ => false,
-        };
+        let tied = same_tie(self.tied, o.tied);
         self.around == o.around
             && self.axis == o.axis
             && near(self.from, o.from)
@@ -198,15 +244,15 @@ impl PartialEq for Arc {
 
 /// The hinge's arc: about its part, around up, from 0 to `to`, a metre out, tied
 /// to `open_angle` (field 2) snapping by 15°.
-fn arc(at: [f64; 3], to: f64) -> Arc {
-    Arc {
+fn arc(at: [f64; 3], to: f64) -> Handle {
+    Handle::Arc(Arc {
         around: at,
         axis: [0.0, 1.0, 0.0],
         from: 0.0,
         to,
         radius: 1.0,
         tied: Some((2, deg(15.0))),
-    }
+    })
 }
 
 #[test]
@@ -217,7 +263,7 @@ fn the_hinges_gizmo_describes_the_setting_its_handle_ties() {
     let mut run = Run::new(&linked, Scripted::new());
     let want = W::default()
         .uint(1)
-        .uint(0) // version 1.0
+        .uint(1) // version 1.1
         .uint(1) // one gizmo
         .str("game:hinge")
         .str("game:hinge--settings")
@@ -310,7 +356,10 @@ fn a_dragged_handle_draws_at_its_value() {
         panic!("{rows:?}")
     };
     assert_eq!(labels[0].0, "105°");
-    assert!((arcs[0].to - deg(105.0)).abs() < 1e-12, "{arcs:?}");
+    assert!(
+        matches!(&arcs[0], Handle::Arc(a) if (a.to - deg(105.0)).abs() < 1e-12),
+        "{arcs:?}"
+    );
 }
 
 #[test]
@@ -477,4 +526,276 @@ fn a_gizmo_leaves_the_games_code_as_it_was() {
             || n.starts_with("patina.pc.")),
         "only the gizmo's kernel is added: {added:?}"
     );
+}
+
+/// A lamp whose light reaches a distance down from its bulb, and its gizmo: an arrow
+/// from the bulb, down, as long as `reach`, which dragging its tip sets [E5;
+/// r6/editor]. `reach` is a slider from 1 m to 10 m in half metres.
+const LAMP: &str = "component Lamp {
+    let bulb = entity.model.part(\"bulb\")
+    let reach: 1m..10m step 0.5m = 4m
+    let brightness = 1.0
+}
+";
+const LAMP_GIZMO: &str = "gizmo for Lamp {
+    on draw(selected: bool) {
+        let at = bulb.position
+        handle.arrow(from: at, along: .down, length: reach).drag(sets: reach, snap: 0)
+        if selected {
+            draw.label(\"lamp\", at: at + 0.5m * .up)
+        }
+    }
+}
+";
+
+fn lamp() -> Option<patina_manifold::Linked> {
+    let backend = backend()?;
+    Some(linked(build(
+        &backend,
+        &[("lamp.pta", LAMP), ("lamp_gizmo.pta", LAMP_GIZMO)],
+    )))
+}
+
+/// The lamp's settings as the engine encodes them: `bulb` (a part's name), `reach`
+/// (metres) and `brightness`.
+fn lamp_settings(reach: f64) -> Vec<u8> {
+    W::default()
+        .str("bulb")
+        .raw(&reach.to_le_bytes())
+        .raw(&1.0f64.to_le_bytes())
+        .0
+}
+
+fn lamp_row(entity: u64, reach: f64, at: [f64; 3], drag: Option<f64>) -> Row {
+    Row {
+        entity,
+        settings: lamp_settings(reach),
+        poses: vec![("bulb", at)],
+        selected: false,
+        drag: drag.map(|v| (1, v)),
+    }
+}
+
+/// The lamp's arrow: from the bulb, down, `length` long, tied to `reach` (field 1)
+/// with a snap of 0 (the setting's step).
+fn arrow(at: [f64; 3], length: f64) -> Handle {
+    Handle::Arrow(Arrow {
+        from: at,
+        along: [0.0, -1.0, 0.0],
+        length,
+        tied: Some((1, 0.0)),
+    })
+}
+
+#[test]
+fn an_arrow_ties_a_distance_and_says_its_range_and_step() {
+    let Some(linked) = lamp() else { return };
+    let mut run = Run::new(&linked, Scripted::new());
+    let want = W::default()
+        .uint(1)
+        .uint(1) // version 1.1
+        .uint(1) // one gizmo
+        .str("game:lamp")
+        .str("game:lamp--settings")
+        .uint(1) // one field a handle ties
+        .uint(1)
+        .str("reach")
+        .uint(1) // a distance, in metres
+        .byte(1) // its range
+        .raw(&1.0f64.to_le_bytes())
+        .raw(&10.0f64.to_le_bytes())
+        .byte(1) // its step
+        .raw(&0.5f64.to_le_bytes())
+        .uint(0) // no extension
+        .0;
+    assert_eq!(describe(&mut run, POINT.as_bytes()), want);
+}
+
+#[test]
+fn an_arrow_is_drawn_from_its_place_along_its_direction_as_long_as_its_setting() {
+    let Some(linked) = lamp() else { return };
+    let at = [2.0, 5.0, -1.0];
+    let mut run = Run::new(&linked, Scripted::new());
+    let mut selected = lamp_row(4, 4.0, at, None);
+    selected.selected = true;
+    let rows = draw_on(
+        &mut run,
+        "game:lamp",
+        &[selected, lamp_row(5, 2.5, at, None)],
+    );
+    assert_eq!(
+        rows,
+        vec![
+            (
+                4,
+                RowReply::Drawn {
+                    labels: vec![("lamp".into(), [2.0, 5.5, -1.0])],
+                    arcs: vec![arrow(at, 4.0)],
+                }
+            ),
+            (
+                5,
+                RowReply::Drawn {
+                    labels: vec![],
+                    arcs: vec![arrow(at, 2.5)],
+                }
+            ),
+        ]
+    );
+}
+
+/// A gizmo with an arc and an arrow answers both, in the order it drew them, each
+/// with its own case and its own setting.
+#[test]
+fn a_gizmo_draws_arcs_and_arrows_in_its_order() {
+    let Some(backend) = backend() else { return };
+    let crane = "component Crane {
+    let mast = entity.model.part(\"mast\")
+    let swing = 120deg
+    let boom = 6m
+}
+";
+    let gizmo = "gizmo for Crane {
+    on draw(selected: bool) {
+        let at = mast.position
+        handle.arrow(from: at, along: .north, length: boom).drag(sets: boom, snap: 1m)
+        handle.arc(around: at, axis: .up, from: 0deg, to: swing, radius: boom)
+            .drag(sets: swing, snap: 15deg)
+    }
+}
+";
+    let linked = linked(build(
+        &backend,
+        &[("crane.pta", crane), ("crane_gizmo.pta", gizmo)],
+    ));
+    let mut run = Run::new(&linked, Scripted::new());
+    let settings = W::default()
+        .str("mast")
+        .raw(&deg(120.0).to_le_bytes())
+        .raw(&6.0f64.to_le_bytes())
+        .0;
+    let rows = draw_on(
+        &mut run,
+        "game:crane",
+        &[Row {
+            entity: 9,
+            settings,
+            poses: vec![("mast", [0.0, 10.0, 0.0])],
+            selected: false,
+            drag: Some((2, 7.5)),
+        }],
+    );
+    // The boom dragged to 7.5 m: the arrow's length and the arc's radius follow it.
+    assert_eq!(
+        rows,
+        vec![(
+            9,
+            RowReply::Drawn {
+                labels: vec![],
+                arcs: vec![
+                    Handle::Arrow(Arrow {
+                        from: [0.0, 10.0, 0.0],
+                        along: [0.0, 0.0, -1.0],
+                        length: 7.5,
+                        tied: Some((2, 1.0)),
+                    }),
+                    Handle::Arc(Arc {
+                        around: [0.0, 10.0, 0.0],
+                        axis: [0.0, 1.0, 0.0],
+                        from: 0.0,
+                        to: deg(120.0),
+                        radius: 7.5,
+                        tied: Some((1, deg(15.0))),
+                    }),
+                ],
+            }
+        )]
+    );
+}
+
+/// An arc's angles are in the entity's frame [the owner, 2026-11-20]: the kernel
+/// answers them as the code wrote them, wherever the entity stands, and the request
+/// carries no facing for it to fold in. The editor turns the arc by the entity's
+/// facing about its axis (that editor isn't built: nothing hosts the kernel yet).
+#[test]
+fn an_arcs_angles_are_the_entitys_wherever_it_stands() {
+    let Some(linked) = hinge_and_gizmo() else {
+        return;
+    };
+    // The same hinge placed three ways: the part's place moves; its angles don't.
+    let places = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 3.0, -7.0]];
+    let rows: Vec<Row> = places
+        .iter()
+        .enumerate()
+        .map(|(i, at)| Row {
+            entity: i as u64,
+            settings: settings(deg(90.0)),
+            poses: vec![("hinge", *at)],
+            selected: false,
+            drag: None,
+        })
+        .collect();
+    let drawn = draw(&linked, &rows);
+    for (i, at) in places.iter().enumerate() {
+        assert_eq!(
+            drawn[i],
+            (
+                i as u64,
+                RowReply::Drawn {
+                    labels: vec![],
+                    arcs: vec![arc(*at, deg(90.0))],
+                }
+            )
+        );
+    }
+}
+
+/// A gizmo draws each editor tick [the owner, 2026-11-20]: each call of the kernel is
+/// one drawing of its rows, from the rows alone. Called again on the same instance
+/// with a drag's new value it draws at that value; called without the drag it draws
+/// at the stored setting: nothing of a call is kept for the next. When the editor
+/// calls it, and that the game sees a drag on release, are the editor's (not built).
+#[test]
+fn each_call_draws_its_rows_alone_so_the_editor_calls_it_each_tick() {
+    let Some(linked) = hinge_and_gizmo() else {
+        return;
+    };
+    let mut run = Run::new(&linked, Scripted::new());
+    let row = |drag: Option<f64>| Row {
+        entity: 1,
+        settings: settings(deg(90.0)),
+        poses: vec![("hinge", [0.0; 3])],
+        selected: true,
+        drag: drag.map(|v| (2, v)),
+    };
+    let label = |rows: &[(u64, RowReply)]| match &rows[0].1 {
+        RowReply::Drawn { labels, .. } => labels[0].0.clone(),
+        other => panic!("{other:?}"),
+    };
+    // Three ticks of a drag, then the tick after it ends.
+    for (drag, want) in [
+        (Some(deg(95.0)), "95°"),
+        (Some(deg(100.0)), "100°"),
+        (Some(deg(120.0)), "120°"),
+        (None, "90°"),
+    ] {
+        let rows = draw_on(&mut run, "game:hinge", &[row(drag)]);
+        assert_eq!(label(&rows), want);
+    }
+    // The lamp's arrow too: its length follows the drag, then the setting.
+    let Some(lamp) = lamp() else { return };
+    let mut run = Run::new(&lamp, Scripted::new());
+    for (drag, want) in [(Some(6.5), 6.5), (None, 4.0)] {
+        let rows = draw_on(&mut run, "game:lamp", &[lamp_row(2, 4.0, [0.0; 3], drag)]);
+        assert_eq!(
+            rows,
+            vec![(
+                2,
+                RowReply::Drawn {
+                    labels: vec![],
+                    arcs: vec![arrow([0.0; 3], want)],
+                }
+            )]
+        );
+    }
 }
