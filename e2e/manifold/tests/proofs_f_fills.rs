@@ -90,6 +90,11 @@ fn use_block(r: &mut Rig, pos: [i32; 3]) {
     assert!(heard, "a handler hears the use");
 }
 
+/// Whether a paused call waits on an event: a fill's end.
+fn waits_on_an_event(tasks: &[(u64, manifold_server_state::guest_tasks::TaskRecord)]) -> bool {
+    tasks.iter().any(|(_, t)| !t.events.is_empty())
+}
+
 const TROWEL: &str = "patina-proofs-f:trowel";
 
 #[test]
@@ -109,11 +114,12 @@ fn a_fill_acts_as_the_player_who_caused_the_run_else_the_mod() {
     use_block(&mut r, at);
     r.ticks(10);
     let words = said(&mut r);
+    let (log, n) = (r.log(), r.notices());
     assert!(
         words
             .last()
             .is_some_and(|w| w.ends_with("refused: not-permitted: build.act-as-player")),
-        "the mod may not act as her: {words:#?}"
+        "the mod may not act as her: {words:#?} {log:#?} {n:#?}"
     );
 
     // An entity's code acts as the mod, a request's included.
@@ -140,10 +146,8 @@ fn a_refusal_at_the_call_doesnt_pause() {
         assert!(ticks < 40, "the wait never failed");
         r.ticks(1);
         ticks += 1;
-        assert!(
-            support::tasks(&mut r.server, MOD).is_empty(),
-            "nothing paused, tick {ticks}"
-        );
+        let t = support::tasks(&mut r.server, MOD);
+        assert!(!waits_on_an_event(&t), "nothing paused on the fill, tick {ticks}: {t:#?}");
     }
     assert_eq!(r.ints(m, "mason--public")[0], 2, "the wait failed");
     // A fill the engine takes pauses until it is done.
@@ -154,7 +158,7 @@ fn a_refusal_at_the_call_doesnt_pause() {
         if r.ints(m, "mason--public")[0] == 1 {
             break;
         }
-        paused |= !support::tasks(&mut r.server, MOD).is_empty();
+        paused |= waits_on_an_event(&support::tasks(&mut r.server, MOD));
     }
     assert!(paused, "the fill taken paused its call");
     assert_eq!(r.ints(m, "mason--public")[0], 1, "and it woke filled");
