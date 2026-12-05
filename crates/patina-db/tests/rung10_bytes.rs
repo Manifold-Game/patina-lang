@@ -161,7 +161,14 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // words when it doesn't (the engine refuses one only once the run has read the
     // component): the towers, which call base-vitals', base-logic's and base-items'
     // components, 181 bytes more; the coin calls none.
-    assert_eq!((coin, towers), (33_791, 71_607));
+    // r8/run-actor (B6, the owner's Q34, 2026-12-05; 33,791 and 71,426 before): both
+    // call other mods' functions, so a use's run keeps its player (`player-of`), each
+    // call carries them (`calls.carry-player`), and the entries other mods call take
+    // the player they carry (`calls.run-player`): the coin 147 bytes more, the towers
+    // 992.
+    // The r8 integration (2026-12-05): both merged, the towers' growth the sum of the
+    // two (COMBINED-NOTE).
+    assert_eq!((coin, towers), (33_938, 72_599));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

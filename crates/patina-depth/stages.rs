@@ -81,6 +81,7 @@ fn link(backend: &Backend, c: &Compiled) -> usize {
         memory_types: Default::default(),
         data_texts: &[],
         data: &Default::default(),
+        player_frame_kept: false,
     };
     let (linked, used) = stack_used(|| backend.link(&input).unwrap_or_else(|e| panic!("{e}")));
     assert!(!linked.component.is_empty());

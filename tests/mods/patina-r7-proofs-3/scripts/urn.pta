@@ -28,7 +28,7 @@ block Vase {
     }
 }
 
-// A use's edit is the player's, which the mod may not make.
+// A use's edit is the player's: refused by the engine for a player who may not build.
 block Stamp {
     on use(player: Player) {
         world.set_block(block.position.above, to: @patina-r7-proofs-3:stone) ?? return

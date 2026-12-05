@@ -17,6 +17,7 @@ pub mod body;
 pub mod brain_defs;
 pub mod brushes;
 pub mod calling;
+pub mod carry;
 pub mod client;
 pub mod codec;
 pub mod creature;
@@ -237,6 +238,11 @@ pub struct LinkInput<'a> {
     /// The mod's data files, by path under `data/`: the text its archetypes write
     /// for its components is read from them [data-text-keys].
     pub data: &'a std::collections::BTreeMap<String, String>,
+    /// A release of the mod declared [`tasks::PLAYER_FRAME`]'s wait site (its
+    /// shape ledger's [`tasks::PLAYER_FRAME_ROW`]): this build keeps declaring it,
+    /// and keeps reading it off a paused task's stack, so no task a release paused
+    /// is lost [B6; the owner's Q36, 2026-12-05].
+    pub player_frame_kept: bool,
 }
 
 /// A linked module: the component and what goes with it.
@@ -257,6 +263,9 @@ pub struct Linked {
     /// `enki:brush` at `^1.1`, with its fuel hint, for a mod with brushes [E1; rung
     /// 16].
     pub extends: Vec<brushes::Extends>,
+    /// The module declares [`tasks::PLAYER_FRAME`]'s wait site: a publish records
+    /// so in the shape ledger, and every later release keeps declaring it [Q36].
+    pub player_frame: bool,
 }
 
 /// Each struct's decoder, each trait's skip function, each kind's reads and each
@@ -1197,6 +1206,7 @@ impl Backend {
                             player: None,
                             other: None,
                             reach: reach(input.components, ci),
+                            pressed: h.script.is_none() && self.server_press(c, h),
                         });
                         dispatches.len() - 1
                     }
@@ -1779,8 +1789,14 @@ impl Backend {
         );
         glue.lower_host(&mut m)?;
         // Code that edits as the run's player: its player-caused runs keep them, and
-        // its started calls carry them [B6].
-        glue.acts = blocks::edits_as_player(glue.fills, &m);
+        // its started calls carry them [B6]. So is code that calls another mod's
+        // functions, against an engine that carries the player into them: the player
+        // follows the call [Q34, Q38]. A mod a release of which kept the player at a
+        // paused task's bottom keeps reading it there [Q36].
+        glue.acts = blocks::edits_as_player(glue.fills, &m)
+            || (carry::engine_carries(&self.bundle.description.features)
+                && carry::calls_other_mods(&m, input.prelude))
+            || input.player_frame_kept;
         // Whose world `world` is [O8; reach].
         if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
             let f = glue.here_set_fn(&mut m);
@@ -2776,7 +2792,9 @@ impl Backend {
         }
         // A started call keeps the player whose run started it at its stack's
         // bottom, a frame the engine keeps as any other [B6].
-        if glue.acts && !resumables.is_empty() {
+        // Once a release declares it, every later one does [Q36].
+        let player_frame = glue.acts && (!resumables.is_empty() || input.player_frame_kept);
+        if player_frame {
             wait_sites.push(tasks::player_frame_site_decl());
         }
         // `on load`: a component whose paused call was lost hears it [M4].
@@ -5099,6 +5117,18 @@ impl Backend {
         if let Some(f) = m.functions.iter_mut().find(|f| f.name == runtime::ALLOC) {
             say_at_traps(&mut f.body, &said);
         }
+        // The run's player follows each call into another mod, and the entries
+        // other mods call run as the player each call carries [Q34, Q38].
+        glue.carry_run_player(&mut m)?;
+        // A press's run finds its presser among the players [Q35].
+        if m.function(glue::FIND_PLAYER).is_none()
+            && m.functions
+                .iter()
+                .any(|f| calls(&f.body, glue::FIND_PLAYER))
+        {
+            let fp = glue.find_player_fn(&mut m)?;
+            m.functions.push(fp);
+        }
         // Glue added after the host instructions were lowered may fail the run.
         if m.function(glue_ext::FAIL_HERE).is_none() {
             let f = glue.fail_here(&mut m)?;
@@ -5322,6 +5352,7 @@ impl Backend {
         Ok(Linked {
             replicated_parts,
             extends,
+            player_frame,
             data_files: decls::amount_kind_files(
                 input.key_ns,
                 input.mod_id,

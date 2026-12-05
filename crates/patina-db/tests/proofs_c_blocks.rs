@@ -357,7 +357,7 @@ fn can_edit_by_a_player_asks_for_act_as_player_where_by_is_written() {
     assert!(
         errors[0]
             .message
-            .contains("in a run a player caused (a use or a request, or a call one starts) acts as that player")
+            .contains("in a run a player caused (a use, a touch, a gift, a press or a request, a call one starts, or a call from another mod's) acts as that player")
             && errors[0].message.contains("`build.act-as-player`"),
         "asking as a use's run asks as its player: {}",
         errors[0].message

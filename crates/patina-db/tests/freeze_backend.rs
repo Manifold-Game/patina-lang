@@ -1976,9 +1976,14 @@ fn what_a_mods_bytes_are() {
     // the call's seed and a count of the run's draws in its state block, for `random`
     // there: 42 bytes, the same shipped. r8 (2026-12-05): only a mod whose code draws
     // keeps them (rung 12); the nova draws nothing, so the 42 are gone again.
+    // r8/run-actor (B6, the owner's Q34 and Q35, 2026-12-05; 40,808 and 31,088
+    // before): the nova calls other mods' things, so its press's run keeps its presser
+    // (`player-of`), each call carries them (`calls.carry-player`), and the entry other
+    // mods call takes the player they carry (`calls.run-player`): 1,281 bytes, 978
+    // shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (40_808, 31_088),
+        (42_089, 32_066),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
@@ -2032,10 +2037,15 @@ fn what_a_mods_bytes_are() {
     // glue: against the same caster with neither, core +1,418 -> +2,118 and component
     // +2,703 -> +3,813 at lists-seams' head; the batch 15 more (+2,133 / +3,828), against
     // bulk-20. Budget the measurement (3,081 shipped; 2,300 before), held to a tenth over it.
+    // r8/run-actor (B6, the owner's Q34, 2026-12-05): a call through a `pub` trait may
+    // reach another mod, so the caster's first one also keeps the run's player
+    // (`player-of` in its press's run), carries it (`calls.carry-player`) and takes it
+    // in the entry other mods call (`calls.run-player`): 3,463 shipped, budgeted as
+    // measured (3,081 before).
     gate(
         "the caller's first trait call",
         shipped(&one) - shipped(&none),
-        3_081,
+        3_463,
     );
     gate(
         "a second trait function called",

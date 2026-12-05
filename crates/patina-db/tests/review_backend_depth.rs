@@ -113,6 +113,7 @@ fn linked_pir(backend: &Backend, c: &Compiled) -> patina_ir::Module {
         memory_types: Default::default(),
         data_texts: &[],
         data: &Default::default(),
+        player_frame_kept: false,
     };
     backend.link(&input).unwrap_or_else(|e| panic!("{e}")).pir
 }
@@ -152,6 +153,7 @@ fn link(backend: &Backend, c: &Compiled) {
         memory_types: Default::default(),
         data_texts: &[],
         data: &Default::default(),
+        player_frame_kept: false,
     };
     let linked = backend.link(&input).unwrap_or_else(|e| panic!("{e}"));
     assert!(!linked.component.is_empty());

@@ -385,13 +385,28 @@ fn mods_without_creatures_are_what_main_builds() {
 /// engine refuses one only once the run has read the component): nova 229 bytes more
 /// (208 shipped), grapple 230 (208), towers 181 (181), auction 395 (354), the mods that
 /// call another mod's component. Every other mod is byte for byte as it was.
+///
+/// r8/run-actor (2026-12-05, engine `r8/run-actor-engine`): a run's player is a
+/// press's, a touch's and a gift's as well as a use's (Q35), and follows a call into
+/// another mod, whose callable entries take the player carried to them (Q34), so a mod
+/// with those handlers or entries finds the player's body (`player-of`) and carries it
+/// (`carry-player`, `run-player`). By what each mod has, not measured apart: the nova
+/// (presses) 1,283 bytes more (980 shipped; 39,330 / 30,028 before), the grapple
+/// (predicted presses) 1,683 (1,193; 25,994 / 19,773), the towers (uses, `pub fn`s)
+/// 992 (889; 71,505 / 58,250), the coin (a touch, `pub fn`s) 147 (147; 33,697 /
+/// 25,166), the auction (a `pub fn`) 422 (319; 46,904 / 36,396). No compiler change
+/// came between r7/proofs-4's pin and this one. The belt and the beltworks are byte
+/// for byte as they were.
+///
+/// The r8 integration (2026-12-05): r8/quests and r8/run-actor merged; each mod's
+/// growth is the sum of the two above (COMBINED-NOTE).
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (39_559, 30_236)),
+    ("patina-nova", (40_842, 31_216)),
     ("patina-belt", (29_351, 21_719)),
-    ("patina-grapple", (26_224, 19_981)),
-    ("patina-towers", (71_686, 58_431)),
-    ("patina-coin", (33_697, 25_166)),
-    ("patina-auction", (47_299, 36_750)),
+    ("patina-grapple", (27_907, 21_174)),
+    ("patina-towers", (72_678, 59_320)),
+    ("patina-coin", (33_844, 25_313)),
+    ("patina-auction", (47_721, 37_069)),
     ("patina-beltworks", (35_528, 27_019)),
 ];
 
