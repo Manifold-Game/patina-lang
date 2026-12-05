@@ -1778,6 +1778,12 @@ impl Backend {
                 .collect(),
         );
         glue.lower_host(&mut m)?;
+        // Code that edits as the run's player: its player-caused runs keep them, and
+        // its started calls carry them [B6].
+        glue.acts = glue.fills
+            || [blocks::SET_BLOCK, blocks::BREAK_BLOCK, blocks::CAN_EDIT]
+                .iter()
+                .any(|name| m.functions.iter().any(|f| calls(&f.body, name)));
         // Whose world `world` is [O8; reach].
         if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
             let f = glue.here_set_fn(&mut m);
@@ -2771,6 +2777,11 @@ impl Backend {
             reaches.push(reach(input.components, *ci));
             wait_sites.extend(lowered.sites_wait.iter().cloned());
         }
+        // A started call keeps the player whose run started it at its stack's
+        // bottom, a frame the engine keeps as any other [B6].
+        if glue.acts && !resumables.is_empty() {
+            wait_sites.push(tasks::player_frame_site_decl());
+        }
         // `on load`: a component whose paused call was lost hears it [M4].
         let mut loads: Vec<tasks::WorldDispatch<'_>> = Vec::new();
         for (ci, c) in input.components.iter().enumerate() {
@@ -2923,6 +2934,14 @@ impl Backend {
                 &item_defaults,
             )?;
             system_fns.push(sys.name.clone());
+            // A resumed call finds the player its run's edits act as again [B6].
+            if calls(&sys.body, patina_ir::lower::task_rt::PLAYER_AGAIN)
+                && m.function(patina_ir::lower::task_rt::PLAYER_AGAIN)
+                    .is_none()
+            {
+                let f = glue.player_again_fn(&mut m)?;
+                m.functions.push(f);
+            }
             m.functions.push(sys);
             systems.push(SystemDecl {
                 name: tasks::SYSTEM_TASKS.into(),

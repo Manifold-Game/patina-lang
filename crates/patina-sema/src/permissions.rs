@@ -5,24 +5,122 @@
 //!
 //! Only what always needs a node is said: a host function the prelude marks
 //! `needs "node"` (with `when param`, only a call that gives that argument something
-//! other than `none`), and a write to a block's properties, which needs the node the
-//! host names for it. What depends on the run is the engine's to refuse: who caused
-//! it (`build.act-as-player`), whose creature it is (`look_at`'s `entity.others`), a
-//! bag's layout (`container.access`), and the nodes a game module holds without
-//! asking (`message.send` and the script host's others).
+//! other than `none`), a write to a block's properties, which needs the node the
+//! host names for it, and an edit in code a player's run can reach (a `use`, a
+//! `request`, a block's placing, breaking or neighbour's change, and every call
+//! those make or start): it acts as that player [B6], which needs
+//! `build.act-as-player`, and `build.edit` lent to them for an edit that changes
+//! cells. What depends on the run otherwise is the engine's to refuse: whose
+//! creature it is (`look_at`'s `entity.others`), a bag's layout
+//! (`container.access`), and the nodes a game module holds without asking
+//! (`message.send` and the script host's others).
 
 use patina_syntax::TextRange;
 
+use std::collections::BTreeSet;
+
 use crate::diag::{Diagnostic, Edit};
+use crate::items::ComponentSig;
 use crate::prelude::HostPrelude;
 use crate::thir::{ExprKind, Node, Place, Stmt, TypedBody, walk};
 use crate::ty::Ty;
 
-/// A body to check, with the file its code is in (as the mod names it).
+/// A body to check, with the file its code is in (as the mod names it), and whose
+/// it is: its component (by index) and which of its members.
 pub struct BodyIn<'a> {
     pub body: &'a TypedBody,
     pub file: &'a str,
+    pub component: usize,
+    pub of: Of,
 }
+
+/// Which member of its component a body is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Of {
+    Handler(usize),
+    /// A function, or a copy of a generic one, by the function's index.
+    Fn(usize),
+    /// Anything else: nothing a player's run reaches.
+    Other,
+}
+
+/// The node a mod lists to make an edit as a player [B6].
+pub const ACT_AS_PLAYER: &str = "build.act-as-player";
+/// The node an edit that changes cells needs, the mod's lent to the player [B6].
+pub const BUILD_EDIT: &str = "build.edit";
+
+/// Whether a run of handler `h` of `c` can be one a player caused, and so act as
+/// them: a request, a use, or a block's placing, breaking or neighbour's change,
+/// which name the player who did it [B6; blocks-1].
+pub fn caused_by_a_player(c: &ComponentSig, h: &crate::items::HandlerSig) -> bool {
+    h.request.is_some()
+        || (h.script.is_none() && h.event == "use")
+        || (c.is_block()
+            && h.script.is_none()
+            && matches!(h.event.as_str(), "placed" | "broken" | "neighbour_changed"))
+}
+
+/// For each of `bodies`, whether a run a player caused can reach it: a handler
+/// [`caused_by_a_player`], and every function such a body calls or starts, so on.
+pub fn player_runs(components: &[ComponentSig], bodies: &[BodyIn<'_>]) -> Vec<bool> {
+    let mut reached: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut todo: Vec<usize> = bodies
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| {
+            let Of::Handler(hi) = b.of else { return false };
+            components
+                .get(b.component)
+                .and_then(|c| c.handlers.get(hi).map(|h| caused_by_a_player(c, h)))
+                .unwrap_or(false)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let mut seen: Vec<bool> = vec![false; bodies.len()];
+    for &i in &todo {
+        seen[i] = true;
+    }
+    while let Some(i) = todo.pop() {
+        let mut next = Vec::new();
+        walk(&bodies[i].body.stmts, &mut |n| {
+            if let Node::Expr(e) = n
+                && let ExprKind::Call {
+                    component, func, ..
+                }
+                | ExprKind::Start {
+                    component, func, ..
+                } = &e.kind
+            {
+                next.push((*component as usize, *func));
+            }
+            true
+        });
+        for key in next {
+            if !reached.insert(key) {
+                continue;
+            }
+            for (j, b) in bodies.iter().enumerate() {
+                if !seen[j] && b.component == key.0 && b.of == Of::Fn(key.1) {
+                    seen[j] = true;
+                    todo.push(j);
+                }
+            }
+        }
+    }
+    seen
+}
+
+/// The prelude's edits that act as the run's player in a run one caused, and
+/// whether each changes cells (and so needs [`BUILD_EDIT`] lent too): `can_edit`
+/// only asks [B6; world-fill].
+const ACTING: [(&str, bool); 6] = [
+    ("guest:world.set_block", true),
+    ("guest:world.break_block", true),
+    ("guest:world.fill", true),
+    ("guest:world.replace", true),
+    ("guest:edit.revert", true),
+    ("guest:world.can_edit", false),
+];
 
 /// What the build knows of the mod's permissions.
 pub struct Asked<'a> {
@@ -36,12 +134,18 @@ pub struct Asked<'a> {
 
 /// One error for each node a file's code needs and the mod doesn't ask for, at the
 /// first place in that file that needs it.
-pub fn check(prelude: &HostPrelude, bodies: &[BodyIn<'_>], asked: &Asked<'_>) -> Vec<Diagnostic> {
+pub fn check(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+    bodies: &[BodyIn<'_>],
+    asked: &Asked<'_>,
+) -> Vec<Diagnostic> {
     // (file, node) → the first place, and what needs it there.
     let mut first: Vec<(&str, String, TextRange, String)> = Vec::new();
     // (a limit, its name, where, the file) for each node or limit named by its text.
     let mut named: Vec<(bool, String, TextRange, &str)> = Vec::new();
-    for b in bodies {
+    let players = player_runs(components, bodies);
+    for (b, player) in bodies.iter().zip(players) {
         let mut found: Vec<(String, TextRange, String)> = Vec::new();
         walk(&b.body.stmts, &mut |n| {
             match n {
@@ -63,6 +167,20 @@ pub fn check(prelude: &HostPrelude, bodies: &[BodyIn<'_>], asked: &Asked<'_>) ->
                     if let ExprKind::HostCall { binding, args, .. } = &e.kind
                         && let Some(m) = prelude.binding(*binding)
                     {
+                        // An edit a player's run reaches acts as that player [B6].
+                        if player
+                            && let Some(&(_, changes)) =
+                                ACTING.iter().find(|(t, _)| m.target.as_deref() == Some(*t))
+                        {
+                            let what = format!(
+                                "`{}` in a run a player caused (a use or a request, or a call one starts) acts as that player, so it",
+                                call_name(prelude, m)
+                            );
+                            found.push((ACT_AS_PLAYER.to_string(), e.range, what.clone()));
+                            if changes {
+                                found.push((BUILD_EDIT.to_string(), e.range, what));
+                            }
+                        }
                         for needs in &m.needs {
                             let given = needs.when.is_none_or(|i| {
                                 args.get(i)

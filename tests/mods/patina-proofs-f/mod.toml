@@ -20,10 +20,10 @@ dir = "assets"
 memory = "scratch"
 
 # The keeper and the hatch spawn; the mover moves a player; the mason and the trowel
-# fill, and the trowel says it filled, as the mod (it may not act as a player: a
-# player's fill is refused for it).
+# fill, as the player who caused the run (lent `build.edit`) or as the mod, and the
+# trowel says it filled.
 [permissions]
-uses = ["entity.others", "entity.spawn", "entity.teleport", "build.edit", "build.state"]
+uses = ["entity.others", "entity.spawn", "entity.teleport", "build.act-as-player", "build.edit", "build.state"]
 
 # The node a protection lets through: admins hold it.
 [[permissions.declare]]

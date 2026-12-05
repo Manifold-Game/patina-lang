@@ -260,7 +260,10 @@ that has no `name:` at its top, is a warning, and the block's script has no defi
   nothing back, so read `world.block_at` first to know what was there.
   `world.can_edit(pos, by: Player? = none)` asks without editing: `false` for any
   refusal, a place not loaded included. Asking `by:` a player needs
-  `build.act-as-player` in `mod.toml`'s `uses`. `world.drop(stack, at: pos)` puts items on the
+  `build.act-as-player` in `mod.toml`'s `uses`. An edit in a run a player caused (a
+  use, a request, and every call either makes or `start`s) acts as that player: the
+  mod needs `build.act-as-player`, and `build.edit` to lend them, and the build says
+  so (P0445). `world.drop(stack, at: pos)` puts items on the
   ground at the place's middle; ground that can't take them fails the run, which is
   undone. A run's edits are drafts that every later run this tick sees,
   and apply together when it succeeds.

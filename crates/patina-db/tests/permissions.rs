@@ -277,3 +277,109 @@ fn taking_and_playing_name_their_nodes() {
         "{got:#?}"
     );
 }
+
+// ---- An edit a player's run reaches acts as them [B6; r7/run-actor] -----------------
+//
+// A request's run, a use's, a block's placing, breaking or neighbour's change, and every
+// call those make or `start`, edit as the player who caused the run: the mod needs
+// `build.act-as-player`, and `build.edit` to lend them for an edit that changes cells.
+// Only where code such a run reaches edits: a timer's own edit acts as the mod.
+
+const MASON: &str = "component Mason {
+    var count = 0
+
+    on request place(player: Player) {
+        let h = entity.position.block
+        world.set_block(BlockPos(x: h.x, y: h.y + 5, z: h.z), to: @game:sprout) ?? return
+        count = 1
+    }
+
+    fn later() {
+        wait 1s
+        let h = entity.position.block
+        world.break_block(BlockPos(x: h.x, y: h.y + 3, z: h.z)) ?? return
+    }
+
+    on use(player: Player) {
+        start later()
+    }
+
+    on every 1s {
+        let h = entity.position.block
+        world.set_block(BlockPos(x: h.x, y: h.y + 9, z: h.z), to: @game:sprout) ?? return
+    }
+}
+";
+
+#[test]
+fn an_edit_a_players_run_reaches_asks_to_act_as_them() {
+    let toml = "[package]\nid = \"game\"\n\n[permissions]\n";
+    let Some(o) = build(MASON, Some(toml)) else {
+        return;
+    };
+    // Each node once for the file, at the first edit a player's run reaches: the
+    // request's own. The started call's needs the same nodes; the timer's none.
+    let acting = "`World.set_block` in a run a player caused (a use or a request, or a call one starts) acts as that player, so it needs";
+    assert_eq!(
+        said(&o),
+        [
+            (
+                "P0445",
+                6,
+                format!(
+                    "{acting} `build.act-as-player`, which mod.toml doesn't ask for under `[permissions] uses`"
+                )
+            ),
+            (
+                "P0445",
+                6,
+                format!(
+                    "{acting} `build.edit`, which mod.toml doesn't ask for under `[permissions] uses`"
+                )
+            ),
+        ]
+    );
+    let d = o
+        .build
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "P0445")
+        .unwrap();
+    assert_eq!(d.fixes[0].title, "Add build.act-as-player to mod.toml");
+    let asked = "[package]\nid = \"game\"\n\n[permissions]\nuses = [\"build.act-as-player\", \"build.edit\"]\n";
+    build(MASON, Some(asked)).expect("an engine").clean();
+}
+
+#[test]
+fn a_call_a_players_run_starts_asks_too_and_a_timers_edit_doesnt() {
+    // The request gone: the started call's `break_block` is the first.
+    let script = MASON.replace(
+        "world.set_block(BlockPos(x: h.x, y: h.y + 5, z: h.z), to: @game:sprout) ?? return",
+        "print(\"{h.x}\")",
+    );
+    let toml = "[package]\nid = \"game\"\n\n[permissions]\nuses = [\"build.edit\"]\n";
+    let Some(o) = build(&script, Some(toml)) else {
+        return;
+    };
+    let got = said(&o);
+    assert_eq!(got.len(), 1, "{got:#?}");
+    assert_eq!((got[0].0, got[0].1), ("P0445", 13));
+    assert!(
+        got[0]
+            .2
+            .starts_with("`World.break_block` in a run a player caused")
+            && got[0].2.contains("`build.act-as-player`"),
+        "{got:#?}"
+    );
+    // Only the timer edits: it acts as the mod, and needs neither node.
+    let timer = "component Mason {
+    on every 1s {
+        let h = entity.position.block
+        world.set_block(BlockPos(x: h.x, y: h.y + 9, z: h.z), to: @game:sprout) ?? return
+    }
+}
+";
+    build(timer, Some("[package]\nid = \"game\"\n\n[permissions]\n"))
+        .expect("an engine")
+        .clean();
+}

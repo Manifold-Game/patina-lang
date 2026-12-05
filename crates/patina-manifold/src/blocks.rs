@@ -20,6 +20,13 @@
 //! A write to a property sets the cell and the record's value, so the run reads
 //! back what it wrote. `world.set_block` in a run a player caused acts as that
 //! player; in any other, as the mod [B6].
+//!
+//! Whom a run's edits act as is the run's player record, whose address the global
+//! [`Glue::actor_global`] holds (0 in a run nobody caused): [`ACTOR_PEER`],
+//! [`ACTOR_HIGH`] and [`ACTOR_LOW`], the player's connection and durable id. A block's
+//! handler sets it from the player its event names, a request's from its sender,
+//! a use's from its user, and a resumed call from the player its stack keeps
+//! ([`crate::tasks`]); each puts back what it held after its run.
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::flat;
@@ -56,6 +63,13 @@ pub const CELL_PLAYER_LOW: u32 = 56;
 /// coins are what that block held, which the engine keeps for this run [B3].
 pub const CELL_BROKEN: u32 = 64;
 pub const CELL_SIZE: u32 = 72;
+
+/// The run's player record: their connection (0 when they have left since a call
+/// that keeps them paused), and their durable id's two halves [B6].
+pub const ACTOR_PEER: u32 = 0;
+pub const ACTOR_HIGH: u32 = 8;
+pub const ACTOR_LOW: u32 = 16;
+pub const ACTOR_SIZE: u32 = 24;
 
 /// A component a block needs, kept on its cell in a block component of the mod's
 /// (`data/block_components/`) [B3; blocks-1b]: its place in the run's frame table,
@@ -139,6 +153,60 @@ impl Glue<'_> {
     /// block's run), made the first time a block's code needs it.
     pub(crate) fn cell_global(&self, m: &mut Module) -> patina_ir::GlobalId {
         *self.cell.borrow_mut().get_or_insert_with(|| m.global(0))
+    }
+
+    /// The global that holds the address of the run's player record (0 in a run
+    /// nobody caused) [B6].
+    pub(crate) fn actor_global(&self, m: &mut Module) -> patina_ir::GlobalId {
+        *self.actor.borrow_mut().get_or_insert_with(|| m.global(0))
+    }
+
+    /// The run's player made `(peer, high, low)` when `has` (else nobody), in a mod
+    /// whose code acts as the run's player: what it was before, for
+    /// [`Glue::restore_run_player`] [B6].
+    pub(crate) fn set_run_player(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        has: Operand,
+        who: [Operand; 3],
+    ) -> Option<Local> {
+        if !self.acts {
+            return None;
+        }
+        let g = self.actor_global(m);
+        Some(Self::run_player_to(g, b, has, who))
+    }
+
+    /// [`Glue::set_run_player`] with the global made: what it held before.
+    pub(crate) fn run_player_to(
+        g: patina_ir::GlobalId,
+        b: &mut FnBuilder,
+        has: Operand,
+        who: [Operand; 3],
+    ) -> Local {
+        let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let rec = Self::alloc(b, ACTOR_SIZE, 8);
+        for (at, v) in [ACTOR_PEER, ACTOR_HIGH, ACTOR_LOW].into_iter().zip(who) {
+            b.store(MemTy::I64, l(rec), at, v);
+        }
+        let to = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.if_(has, |b| b.assign(to, Expr::Op(l(rec))));
+        b.emit(Inst::SetGlobal(g, l(to)));
+        before
+    }
+
+    /// The run's player put back as it was before [`Glue::set_run_player`].
+    pub(crate) fn restore_run_player(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        before: Option<Local>,
+    ) {
+        if let Some(before) = before {
+            let g = self.actor_global(m);
+            b.emit(Inst::SetGlobal(g, l(before)));
+        }
     }
 
     /// The globals that hold the entity `world` and `realm` were last used of
@@ -899,7 +967,7 @@ impl Glue<'_> {
         let (fid, site, layout, ptr, len) =
             (b.param(0), b.param(1), b.param(2), b.param(3), b.param(4));
         let c = b.set(ValTy::I32, Expr::Op(Operand::Global(cell)));
-        let room = b.bin32(BinOp::Add, l(len), i32c(96));
+        let room = b.bin32(BinOp::Add, l(len), i32c(96 + self.player_frame_room()));
         let buf = b.call_fn(
             patina_ir::runtime::ALLOC,
             vec![l(room), i32c(1)],
@@ -927,8 +995,9 @@ impl Glue<'_> {
         let ty = b.load(MemTy::I32, l(c), CELL_TYPE);
         let ty = b.un(UnOp::ExtendU, ValTy::I32, l(ty));
         w(&mut b, l(ty));
-        // The stack: one frame (function, site, layout, the frame's bytes).
-        w(&mut b, i64c(1));
+        // The stack: one frame (function, site, layout, the frame's bytes), the
+        // run's player kept at its bottom [B6].
+        self.stack_head(m, &mut b, p, 1);
         for v in [fid, site] {
             let wide = b.un(UnOp::ExtendU, ValTy::I32, l(v));
             w(&mut b, l(wide));
@@ -1014,7 +1083,7 @@ const EDIT_WORDS: [(&str, &str); 7] = [
     ("busy", "another run changed the block this tick"),
     (
         "not-permitted",
-        "the mod has no permission for it (`[permissions] uses` in mod.toml)",
+        "the mod, or the player whose run it acts as, has no permission for it (the mod's `[permissions] uses` in mod.toml, or the player's own)",
     ),
     ("unknown-space", "the block's world is not open"),
     ("invalid-value", "the game has no such block"),
@@ -1721,7 +1790,6 @@ impl Glue<'_> {
         let mod_self = self.types.case(&actor, "mod-self")?;
         let player_case = self.types.case(&actor, "player")?;
         let actor_flat = self.types.flat(&actor)?;
-        let cell = self.cell_global(m);
         let (reg, reg_len) = Self::text(m, BLOCK_REGISTRY);
         let (lacks, lacks_len) =
             Self::text(m, "the game has no block of the type `set_block` names");
@@ -1757,27 +1825,7 @@ impl Glue<'_> {
         let value = b.load(MemTy::I32, l(vp), vpo);
         let (hi, lo) = self.run_space(m, &mut b);
         // `actor`: the player who caused the run, else the mod.
-        let who = b.set(ValTy::I32, Expr::Op(i32c(mod_self as i32)));
-        let peer = b.set(ValTy::I64, Expr::Op(i64c(0)));
-        let (ph, pl) = (
-            b.set(ValTy::I64, Expr::Op(i64c(0))),
-            b.set(ValTy::I64, Expr::Op(i64c(0))),
-        );
-        let c = b.set(ValTy::I32, Expr::Op(Operand::Global(cell)));
-        b.if_(l(c), |b| {
-            let by = b.load(MemTy::I32, l(c), CELL_BY);
-            b.if_(l(by), |b| {
-                b.assign(who, Expr::Op(i32c(player_case as i32)));
-                for (to, at) in [
-                    (peer, CELL_PEER),
-                    (ph, CELL_PLAYER_HIGH),
-                    (pl, CELL_PLAYER_LOW),
-                ] {
-                    let v = b.load(MemTy::I64, l(c), at);
-                    b.assign(to, Expr::Op(l(v)));
-                }
-            });
-        });
+        let [who, peer, ph, pl] = self.run_actor(m, &mut b, mod_self, player_case);
         let mut args = fill(vec![l(who), l(peer), l(ph), l(pl)], &actor_flat);
         args.extend([l(hi), l(lo)]);
         for v in place {
@@ -1825,8 +1873,10 @@ impl Glue<'_> {
     }
 
     /// Who the run's edits act as (`world-edit.actor`'s case and a player's
-    /// connection and durable id): the player who caused the run, else the mod
-    /// [B6].
+    /// connection and durable id): the player who caused the run (a use, a request,
+    /// a block's event that names them, or the run that started a call), else the
+    /// mod [B6]. A player who has left since a call that keeps them paused is asked
+    /// for by no connection, which the engine refuses.
     pub(crate) fn run_actor(
         &self,
         m: &mut Module,
@@ -1834,27 +1884,20 @@ impl Glue<'_> {
         mod_self: u32,
         player_case: u32,
     ) -> [Local; 4] {
-        let cell = self.cell_global(m);
+        let g = self.actor_global(m);
         let who = b.set(ValTy::I32, Expr::Op(i32c(mod_self as i32)));
         let peer = b.set(ValTy::I64, Expr::Op(i64c(0)));
         let (ph, pl) = (
             b.set(ValTy::I64, Expr::Op(i64c(0))),
             b.set(ValTy::I64, Expr::Op(i64c(0))),
         );
-        let c = b.set(ValTy::I32, Expr::Op(Operand::Global(cell)));
-        b.if_(l(c), |b| {
-            let by = b.load(MemTy::I32, l(c), CELL_BY);
-            b.if_(l(by), |b| {
-                b.assign(who, Expr::Op(i32c(player_case as i32)));
-                for (to, at) in [
-                    (peer, CELL_PEER),
-                    (ph, CELL_PLAYER_HIGH),
-                    (pl, CELL_PLAYER_LOW),
-                ] {
-                    let v = b.load(MemTy::I64, l(c), at);
-                    b.assign(to, Expr::Op(l(v)));
-                }
-            });
+        let rec = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        b.if_(l(rec), |b| {
+            b.assign(who, Expr::Op(i32c(player_case as i32)));
+            for (to, at) in [(peer, ACTOR_PEER), (ph, ACTOR_HIGH), (pl, ACTOR_LOW)] {
+                let v = b.load(MemTy::I64, l(rec), at);
+                b.assign(to, Expr::Op(l(v)));
+            }
         });
         [who, peer, ph, pl]
     }
@@ -2435,13 +2478,15 @@ impl Glue<'_> {
             By::Player(p) => (Some(i32c(1)), Some(p)),
             By::Maybe(has, p) => (Some(l(has)), Some(p)),
         };
+        let mut acting = None;
         if let (Some(flag), Some([peer, hi, lo])) = (flag, by) {
             let g = self.cell_global(m);
             let rec = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
-            b.store(MemTy::I32, l(rec), CELL_BY, flag);
+            b.store(MemTy::I32, l(rec), CELL_BY, flag.clone());
             b.store(MemTy::I64, l(rec), CELL_PEER, l(peer));
             b.store(MemTy::I64, l(rec), CELL_PLAYER_HIGH, l(hi));
             b.store(MemTy::I64, l(rec), CELL_PLAYER_LOW, l(lo));
+            acting = self.set_run_player(m, b, flag, [l(peer), l(hi), l(lo)]);
         }
         // The components it needs, kept on its cell: read before its code, written
         // after it when they changed [B3; blocks-1b].
@@ -2464,6 +2509,7 @@ impl Glue<'_> {
                 }
             }
         }
+        self.restore_run_player(m, b, acting);
         let g = self.cell_global(m);
         b.emit(Inst::SetGlobal(g, l(before)));
         b.emit(Inst::Call {

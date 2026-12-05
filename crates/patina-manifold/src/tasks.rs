@@ -90,6 +90,46 @@ const MAX_WATCHES: i32 = 16;
 pub(crate) const FRAME: i32 = 24;
 pub(crate) const MAX_FRAMES: i32 = 32;
 
+/// The frame at the bottom of a paused call's stack that keeps the player whose
+/// run started it, by their durable id's two halves (16 bytes, little-endian): the
+/// call's edits act as them when it goes on [B6]. A call nobody's run started has
+/// none. Its function and site are this name's; the engine keeps it as any frame,
+/// and names a task by its innermost frame, never this one.
+pub const PLAYER_FRAME: &str = "patina.run.player";
+
+/// [`PLAYER_FRAME`]'s function number.
+pub fn player_frame_fn() -> u32 {
+    patina_ir::suspend::function_id(PLAYER_FRAME)
+}
+
+/// [`PLAYER_FRAME`]'s site.
+pub fn player_frame_site() -> u32 {
+    patina_ir::suspend::start_site_id(PLAYER_FRAME)
+}
+
+/// [`PLAYER_FRAME`]'s layout: a player's durable id.
+pub fn player_frame_layout() -> u64 {
+    u64::from(patina_ir::suspend::function_id(&format!(
+        "{PLAYER_FRAME}/id.high:u64;id.low:u64;"
+    )))
+}
+
+/// [`PLAYER_FRAME`]'s wait site, declared with the mod's others by a mod whose
+/// started calls carry it.
+pub fn player_frame_site_decl() -> patina_ir::lower::WaitSite {
+    patina_ir::lower::WaitSite {
+        function: player_frame_fn(),
+        site: player_frame_site(),
+        layout: player_frame_layout(),
+        name: patina_ir::suspend::START_SITE.into(),
+        function_name: PLAYER_FRAME.into(),
+        line: 0,
+    }
+}
+
+/// The bytes a stack's count and [`PLAYER_FRAME`] take at most.
+pub(crate) const PLAYER_FRAME_ROOM: i32 = 64;
+
 /// A resumable function the task system can resume: its engine number, its
 /// component and its parameters' flat types.
 pub struct Resumable {
@@ -191,11 +231,24 @@ impl Glue<'_> {
         );
         let s = st(&mut b, state);
         let n = b.load(MemTy::I32, l(s), 16);
-        let full = b.bin32(BinOp::GeS, l(n), i32c(MAX_FRAMES));
-        let (why, wlen) = (
-            m.data(b"calls that wait are nested too deep (at most 32)".to_vec()),
-            48,
-        );
+        // The run's player's frame is one of the engine's 32 [B6].
+        let held = match self.acts {
+            true => {
+                let g = self.actor_global(m);
+                let rec = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+                let has = b.bin32(BinOp::Ne, l(rec), i32c(0));
+                b.bin32(BinOp::Add, l(n), l(has))
+            }
+            false => n,
+        };
+        let full = b.bin32(BinOp::GeS, l(held), i32c(MAX_FRAMES));
+        let why: &[u8] = match self.acts {
+            true => {
+                b"calls that wait are nested too deep (at most 32, or 31 in a run a player caused)"
+            }
+            false => b"calls that wait are nested too deep (at most 32)",
+        };
+        let (why, wlen) = (m.data(why.to_vec()), why.len() as i32);
         b.if_(l(full), |b| {
             b.call_fn(
                 crate::glue_ext::FAIL_HERE,
@@ -338,6 +391,105 @@ impl Glue<'_> {
         Ok(out)
     }
 
+    /// A stack's count of frames, `n` and the run's player's frame when the run
+    /// has a player (in a mod whose code acts as them), then that frame
+    /// ([`PLAYER_FRAME`]): at `p`, advancing it [B6].
+    pub(crate) fn stack_head(&self, m: &mut Module, b: &mut FnBuilder, p: Local, n: i64) {
+        self.stack_head_with(m, b, p, i64c(n));
+    }
+
+    /// [`Glue::stack_head`] of `n` frames, an `i32`.
+    pub(crate) fn stack_head_of(&self, m: &mut Module, b: &mut FnBuilder, p: Local, n: Local) {
+        let n = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+        self.stack_head_with(m, b, p, l(n));
+    }
+
+    fn stack_head_with(&self, m: &mut Module, b: &mut FnBuilder, p: Local, n: Operand) {
+        let w = |b: &mut FnBuilder, v: Operand| {
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
+            b.assign(p, Expr::Op(l(next)));
+        };
+        if !self.acts {
+            w(b, n);
+            return;
+        }
+        let g = self.actor_global(m);
+        let rec = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let has = b.bin32(BinOp::Ne, l(rec), i32c(0));
+        let has = b.un(UnOp::ExtendU, ValTy::I32, l(has));
+        let count = b.bin64(BinOp::Add, l(has), n);
+        w(b, l(count));
+        b.if_(l(rec), |b| {
+            w(b, i64c(i64::from(player_frame_fn())));
+            w(b, i64c(i64::from(player_frame_site())));
+            w(b, i64c(player_frame_layout() as i64));
+            w(b, i64c(16));
+            for (k, at) in [crate::blocks::ACTOR_HIGH, crate::blocks::ACTOR_LOW]
+                .into_iter()
+                .enumerate()
+            {
+                let v = b.load(MemTy::I64, l(rec), at);
+                b.store(MemTy::I64, l(p), 8 * k as u32, l(v));
+            }
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(16)));
+        });
+    }
+
+    /// The room [`PLAYER_FRAME`] takes in a stack this mod writes: none in a mod
+    /// whose code doesn't act as the run's player.
+    pub(crate) fn player_frame_room(&self) -> i32 {
+        if self.acts { PLAYER_FRAME_ROOM } else { 0 }
+    }
+
+    /// A due task's stack read ([`read_stack`]) without its [`PLAYER_FRAME`], and
+    /// the run's player made the one it keeps, as they are now (no connection for
+    /// one who has left), or nobody: the frames left and how many [B6].
+    pub(crate) fn take_run_player(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        inp: Local,
+        nframes: Local,
+    ) -> (Local, Local) {
+        if !self.acts {
+            return (inp, nframes);
+        }
+        let g = self.actor_global(m);
+        b.emit(Inst::SetGlobal(g, i32c(0)));
+        let (rest, n) = (
+            b.set(ValTy::I32, Expr::Op(l(inp))),
+            b.set(ValTy::I32, Expr::Op(l(nframes))),
+        );
+        let some = b.bin32(BinOp::GtS, l(nframes), i32c(0));
+        b.if_(l(some), |b| {
+            let f = b.load(MemTy::I32, l(inp), 0);
+            let is = b.bin32(BinOp::Eq, l(f), i32c(player_frame_fn() as i32));
+            b.if_(l(is), |b| {
+                let at = b.load(MemTy::I32, l(inp), 16);
+                let hi = b.load(MemTy::I64, l(at), 0);
+                let lo = b.load(MemTy::I64, l(at), 8);
+                let now = b.call_fn(
+                    patina_ir::lower::task_rt::PLAYER_AGAIN,
+                    vec![l(hi), l(lo)],
+                    &[ValTy::I64, ValTy::I64, ValTy::I64],
+                );
+                Self::run_player_to(g, b, i32c(1), [l(now[0]), l(hi), l(lo)]);
+                b.assign(rest, Expr::Bin(BinOp::Add, ValTy::I32, l(inp), i32c(FRAME)));
+                b.assign(n, Expr::Bin(BinOp::Sub, ValTy::I32, l(nframes), i32c(1)));
+            });
+        });
+        (rest, n)
+    }
+
+    /// The run's player let go at a resumed stretch's end: the next task's is its
+    /// own [B6].
+    pub(crate) fn drop_run_player(&self, m: &mut Module, b: &mut FnBuilder) {
+        if self.acts {
+            let g = self.actor_global(m);
+            b.emit(Inst::SetGlobal(g, i32c(0)));
+        }
+    }
+
     fn tasks_if(&self) -> String {
         format!("manifold:core/tasks@{}", self.resolved.version)
     }
@@ -424,8 +576,9 @@ impl Glue<'_> {
                 None => b.if_(l(is), |b| b.assign(tid, Expr::Op(i64c(id)))),
             }
         }
-        // TaskSpawn { owner { entity, component }, stack: [frame] }
-        let room = b.bin32(BinOp::Add, l(len), i32c(80));
+        // TaskSpawn { owner { entity, component }, stack: [frame] }, the run's player
+        // kept at the stack's bottom [B6].
+        let room = b.bin32(BinOp::Add, l(len), i32c(80 + self.player_frame_room()));
         let buf = b.call_fn(
             patina_ir::runtime::ALLOC,
             vec![l(room), i32c(1)],
@@ -438,7 +591,7 @@ impl Glue<'_> {
         };
         w(&mut b, l(owner));
         w(&mut b, l(tid));
-        w(&mut b, i64c(1));
+        self.stack_head(m, &mut b, p, 1);
         let f64_ = b.un(UnOp::ExtendU, ValTy::I32, l(fid));
         w(&mut b, l(f64_));
         let s64 = b.un(UnOp::ExtendU, ValTy::I32, l(site));
@@ -728,6 +881,7 @@ impl Glue<'_> {
             let owner = read_varint(b, p);
             let comp = read_varint(b, p);
             let (inp, nframes) = read_stack(b, p);
+            let (inp, nframes) = self.take_run_player(m, b, inp, nframes);
             let cancelled = self.woke(b, p, s);
             // The task, for a waiting call's end; not ended yet [crossmod-1 W].
             if self.serves_waits {
@@ -831,6 +985,7 @@ impl Glue<'_> {
             if let Err(e) = self.settle(b, m, &io, s, task, status, outp) {
                 failure = Err(e);
             }
+            self.drop_run_player(m, b);
             b.emit(Inst::Br(0));
         });
         failure?;
@@ -986,7 +1141,8 @@ impl Glue<'_> {
             l(paused),
             |b| {
                 let n = b.load(MemTy::I32, l(s), 16);
-                let size = b.set(ValTy::I32, Expr::Op(i32c(32)));
+                // The run's player's frame too, at the bottom [B6].
+                let size = b.set(ValTy::I32, Expr::Op(i32c(32 + self.player_frame_room())));
                 if self.call_waits {
                     // A signal: its count and its key, varints of at most 11 bytes.
                     b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), i32c(11)));
@@ -1026,8 +1182,7 @@ impl Glue<'_> {
                     let next = b.call_fn(VARINT_WRITE, vec![l(q), v], &[ValTy::I32])[0];
                     b.assign(q, Expr::Op(l(next)));
                 };
-                let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
-                w(b, l(n64));
+                self.stack_head_of(m, b, q, n);
                 let k = b.set(ValTy::I32, Expr::Op(l(n)));
                 b.loop_(|b| {
                     b.assign(k, Expr::Bin(BinOp::Sub, ValTy::I32, l(k), i32c(1)));
@@ -1239,6 +1394,7 @@ impl Glue<'_> {
                 let cell = crate::blocks::read_owner_cell(b, p);
                 let ty = read_varint32(b, p);
                 let (inp, nframes) = read_stack(b, p);
+                let (inp, nframes) = self.take_run_player(m, b, inp, nframes);
                 let cancelled = self.woke(b, p, s);
                 let outp = begin_resume(b, s, inp, nframes, cancelled);
                 let status = b.set(ValTy::I32, Expr::Op(i32c(0)));
@@ -1289,6 +1445,7 @@ impl Glue<'_> {
                 if let Err(e) = self.settle(b, m, io, s, task, status, outp) {
                     failure = Err(e);
                 }
+                self.drop_run_player(m, b);
                 b.emit(Inst::Br(0));
             });
         });

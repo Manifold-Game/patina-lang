@@ -818,7 +818,10 @@ impl Glue<'_> {
             l(body_id),
         ];
         args.extend(outs.iter().map(|x| l(*x)));
+        // A run its sender caused: its edits act as them [B6].
+        let acting = self.set_run_player(m, &mut b, i32c(1), [l(peer), l(high), l(low)]);
         b.call_fn(&r.handler.qualified, args, &[]);
+        self.restore_run_player(m, &mut b, acting);
         Self::flush_frames(&mut b, ctx);
         b.emit(Inst::Call {
             callee: leave,

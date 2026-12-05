@@ -311,8 +311,10 @@ fn a_box_is_labelled_after_its_first_corner_and_made_where_an_area_is_wanted() {
 }
 
 /// `world.can_edit(at, by: player)` is the mod acting as that player, so the build
-/// asks for `build.act-as-player` there (P0445), and only where `by:` is written
-/// [decided under the owner's delegation, 2026-12-02].
+/// asks for `build.act-as-player` there (P0445) [decided under the owner's
+/// delegation, 2026-12-02]. Asking as the run asks as the player who caused it in a
+/// run a player caused (a use), so it asks there too; in a run nobody caused (a
+/// timer's) it asks as the mod, which needs nothing [B6; r7/run-actor].
 #[test]
 fn can_edit_by_a_player_asks_for_act_as_player_where_by_is_written() {
     let backend = engine();
@@ -351,9 +353,21 @@ fn can_edit_by_a_player_asks_for_act_as_player_where_by_is_written() {
     let as_run = by.replace(", by: player", "");
     let b = build(&as_run);
     let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert!(
+        errors[0]
+            .message
+            .contains("in a run a player caused (a use or a request, or a call one starts) acts as that player")
+            && errors[0].message.contains("`build.act-as-player`"),
+        "asking as a use's run asks as its player: {}",
+        errors[0].message
+    );
+    let timer = as_run.replace("on use(player: Player)", "on every 8s");
+    let b = build(&timer);
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(
         errors.is_empty(),
-        "asking as the run needs nothing: {errors:#?}"
+        "asking as a run nobody caused needs nothing: {errors:#?}"
     );
 }
 

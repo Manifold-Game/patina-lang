@@ -162,7 +162,8 @@ A call to a function that waits makes the caller wait with it, as one task: if t
 is stopped, every function in it stops. The function must be the component's own, or a
 `needs` component's on the same entity: a waiting function of a component on another
 entity, or of another mod, can't be called yet. Calls that wait nest at most 32 deep; the call
-that would make the 33rd fails the run at that call.
+that would make the 33rd fails the run at that call. In a mod that edits the world, a task a
+player caused keeps that player as one of the 32, so its calls nest at most 31 deep.
 
 ## `start` and `Task`
 
@@ -208,6 +209,12 @@ component Round {
 
 A handler or a timer whose code waits runs that code as a task its event starts, in the
 same way: its first lines run in the task system, not inside the event's run.
+
+A task started in a run a player caused (a use, a request, or a call one of those
+started) keeps that player: its edits (`world.set_block`, a fill) act as them, however
+many waits later, as the run's own would, so a script can't make an edit for them that
+they couldn't make. A player who has left by then is asked for by no connection, and the
+engine refuses the edit. A task a timer's run starts edits as the mod.
 
 ## When a resume fails
 

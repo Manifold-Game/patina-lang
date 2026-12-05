@@ -20,9 +20,9 @@ dir = "assets"
 memory = "scratch"
 
 # The muster calls its crew's `Crew` on the team's entity (another entity); the
-# giver spawns beacons.
+# giver spawns beacons; the mason sets a stone as the player who asked.
 [permissions]
-uses = ["entity.others", "entity.spawn"]
+uses = ["entity.others", "entity.spawn", "build.act-as-player", "build.edit"]
 
 # A node every player holds: a player who has left holds nothing.
 [[permissions.declare]]
