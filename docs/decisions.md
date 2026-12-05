@@ -1979,7 +1979,14 @@ owner, 2026-11-20, accepting the provisional call]:
   blocks-for-rung-11 engine spec, 2026-11-15 and 2026-11-16]. <!-- proof: test e2e/manifold/tests/crops.rs::a_pick_and_a_growth_in_one_tick; untested what busy means and that a cell going A to B to A in one tick makes no event -->
 - A run a player caused (`use`, `request`) is checked as that player, so a script can't
   launder an edit past a claim. Runs nobody caused are checked as the experience, and
-  protections can treat them separately [B6]. (Not built yet for requests: an entity's code acts as the mod, a request's run included, as e2e/manifold/tests/proofs_f_fills.rs::a_requests_own_edit_acts_as_the_mod shows; the compiler's run actor is the block cell's alone.) <!-- proof: test crates/patina-db/tests/blocks_backend.rs::set_block_acts_as_whoever_caused_the_run; test e2e/manifold/tests/crops.rs::a_spread_into_a_claim_is_left_alone; not-built a request's run checked as its player -->
+  protections can treat them separately [B6]. Built (r7/run-actor, 2026-12-05): a
+  request's run edits as its sender and an entity's use as its user, as a block's did
+  already, and a call such a run (or a call it started) `start`s keeps the player at
+  its stack's bottom, found again by their durable id each time it goes on: its edits
+  act as them, and a player who has left since is asked for by no connection, which
+  the engine refuses, never as the mod. The build asks for `build.act-as-player`, and
+  `build.edit` for an edit that changes cells (lent to the player), at the first edit a
+  player's run can reach (P0445). <!-- proof: test crates/patina-db/tests/blocks_backend.rs::set_block_acts_as_whoever_caused_the_run; test e2e/manifold/tests/crops.rs::a_spread_into_a_claim_is_left_alone; test crates/patina-db/tests/run_player.rs::a_requests_edit_acts_as_its_sender; test crates/patina-db/tests/run_player.rs::a_call_a_use_starts_keeps_its_player_and_edits_as_them_found_again; test crates/patina-db/tests/run_player.rs::a_call_a_request_starts_keeps_its_sender_and_one_that_keeps_nobody_acts_as_the_mod; test e2e/manifold/tests/proofs_f_fills.rs::a_requests_own_edit_acts_as_its_player; test crates/patina-db/tests/permissions.rs::an_edit_a_players_run_reaches_asks_to_act_as_them; test crates/patina-db/tests/permissions.rs::a_call_a_players_run_starts_asks_too_and_a_timers_edit_doesnt -->
 - **Superseded in part on 2026-11-16 (the entry's end says how).** Engine changes for B6: everything the engine knows natively (permission nodes, protections,
   residency, locks) answers script edits at the call, and script edits apply first at the
   edit step. A refusal from a custom reviewer mod can arrive a tick late, as a refused
@@ -2033,7 +2040,9 @@ How blocks-1 built these [built 2026-11-20; each call below decided by the owner
   (the player who caused it, else the mod), or as `by:`. Any refusal is `false`, an
   unloaded place included. Asking `by:` a player is the mod acting as that player, so it
   needs `build.act-as-player`, and the build asks for it there (P0445): found when A7's
-  test read `false` everywhere. [decided under the owner's delegation, 2026-12-02] <!-- proof: test crates/patina-db/tests/blocks_backend.rs::can_edit_asks_as_the_run_or_as_by; test e2e/manifold/tests/protect.rs::an_area_is_protected_from_players_without_the_node_and_let_go; test crates/patina-db/tests/proofs_c_blocks.rs::can_edit_by_a_player_asks_for_act_as_player_where_by_is_written -->
+  test read `false` everywhere. [decided under the owner's delegation, 2026-12-02] Asking
+  as the run in a run a player caused asks as them, so the build asks for it there too
+  (r7/run-actor). <!-- proof: test crates/patina-db/tests/blocks_backend.rs::can_edit_asks_as_the_run_or_as_by; test e2e/manifold/tests/protect.rs::an_area_is_protected_from_players_without_the_node_and_let_go; test crates/patina-db/tests/proofs_c_blocks.rs::can_edit_by_a_player_asks_for_act_as_player_where_by_is_written -->
 - **`world.break_block(at, drops: bool = true) fails EditError`** gives nothing back: what
   was there is `world.block_at` before it. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::break_block_breaks_as_the_run_and_its_refusals_reach_the_script; test e2e/manifold/tests/crops.rs::a_scripts_break_rolls_the_states_loot_table -->
 - **`world.drop(stack, at: BlockPos)`** puts the stack on the ground at the place's middle,
@@ -2122,7 +2131,7 @@ the provisional call, with its alternative]:
   nothing says its name. The alternative: a case of `FillError` per engine refusal, tying
   the language to the engine's list. <!-- proof: test e2e/manifold/tests/proofs_f_fills.rs::a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name -->
 - **A fill acts as `set_block` does**: the player who caused the run, else the mod, in the
-  run's world; the block is its type's default value. The alternative: always as the mod. (Not built yet: a fill is waited, so it is always in a started call, and a started call's runs are nobody's: a fill a player's use started acts as the mod.) <!-- proof: test e2e/manifold/tests/proofs_f_fills.rs::a_fill_acts_as_the_mod_in_a_call_nobody_caused; not-built a fill acting as the player who caused the run -->
+  run's world; the block is its type's default value. The alternative: always as the mod. A fill is waited, so it is always in a started call, which acts as the player whose run started it (built r7/run-actor, 2026-12-05). <!-- proof: test e2e/manifold/tests/proofs_f_fills.rs::a_fill_acts_as_the_mod_in_a_call_nobody_caused; test e2e/manifold/tests/proofs_f_fills.rs::a_fill_acts_as_the_player_who_caused_the_run; test crates/patina-db/tests/run_player.rs::a_call_a_use_starts_keeps_its_player_and_edits_as_them_found_again -->
 - **A shape the engine can't fill is refused at the call in words.** No such shape exists
   yet. The alternative: refused by the checker. <!-- proof: no-code no shape the engine can't fill exists yet: every case of Area (box, sphere, column) is one it fills -->
 - Built (areas, 2026-12-01): a var keeps an `Area?` and a `BlockPos?`, saved and synced,

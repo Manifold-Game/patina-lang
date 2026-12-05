@@ -1746,16 +1746,20 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `[permissions] uses` in its `mod.toml`: a block whose properties aren't its type's
   defaults needs it. Without it the run fails at the line, in the engine's words, and
   the build of a mod folder says so first (P0445).
-- **`world.set_block` in a run a player caused** (a block's `on use`, or an
-  `on placed`, `on broken` or `on neighbour_changed` whose `by` is a player) acts as
-  that player: the mod needs `build.act-as-player` and `build.edit` in its `uses` (the
-  edit is lent the mod's nodes as well as the player's), and the player's own rights and
-  the protections they pass are checked. In any other run it acts as the mod. So do
-  `world.break_block` and `world.can_edit` without `by:`. The build doesn't ask for
-  either node, since who caused a run is known only when it runs: a run that lacks one
-  fails at the call, in the engine's words. `world.can_edit(at, by: player)` always
-  asks as that player, so there the build asks for `build.act-as-player` (P0445):
-  without it every answer is `false`.
+- **`world.set_block` in a run a player caused** (an entity's or a block's `on use`, a
+  request's handler, or a block's `on placed`, `on broken` or `on neighbour_changed`
+  whose `by` is a player) acts as that player: the mod needs `build.act-as-player` and
+  `build.edit` in its `uses` (the edit is lent the mod's nodes as well as the
+  player's), and the player's own rights and the protections they pass are checked. A
+  call such a run makes, or `start`s, acts as them too, a fill included, however many
+  waits later; a player who has left by then is asked for by no connection, which the
+  engine refuses (`actor-unknown`). In any other run it acts as the mod. So do
+  `world.break_block`, `wait world.fill`, `wait world.replace`, `wait edit.revert()` and
+  `world.can_edit` without `by:`. The build asks for both nodes (only
+  `build.act-as-player` for `can_edit`) at the first such edit code a player's run can
+  reach (P0445); an edit only a timer's run reaches needs neither.
+  `world.can_edit(at, by: player)` always asks as that player, so there the build asks
+  for `build.act-as-player` (P0445): without it every answer is `false`.
 - **A screen about a block** (`subject: Block(with: …)` in its document) opens for one
   player from that block's own code, `player.open_screen(@game:oven, on: block)`;
   anywhere else it is P0869.
