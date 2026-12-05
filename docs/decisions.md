@@ -321,7 +321,7 @@ not listed here is still open.
   wrapping would corrupt game state quietly, and behaviour that differed between dev
   and release would break replays and determinism, which depend on every machine
   running the same code the same way [decided under the owner's delegation,
-  2026-11-10]. <!-- proof: test e2e/manifold/tests/probes_server.rs::each_int_operator_overflows_as_a_fault; test crates/patina-ir/tests/overflow.rs::addition_faults_past_either_end; test crates/patina-ir/tests/overflow.rs::compound_assignment_and_negation_fault_too; test e2e/manifold/tests/counter.rs::the_click_counter_end_to_end; untested the same fault on the browser host -->
+  2026-11-10]. <!-- proof: test e2e/manifold/tests/probes_server.rs::each_int_operator_overflows_as_a_fault; test crates/patina-ir/tests/overflow.rs::addition_faults_past_either_end; test crates/patina-ir/tests/overflow.rs::compound_assignment_and_negation_fault_too; test e2e/manifold/tests/counter.rs::the_click_counter_end_to_end; test e2e/manifold/tests/proofs_r8_harness_browser_overflow.rs::an_int_overflow_fails_the_run_on_the_browser_host -->
 - Assets are literals: `@base:door_creak`. <!-- proof: ladder examples/scripts/01-door/mistakes/k1.pta; test e2e/manifold/tests/door.rs::the_locked_door_end_to_end -->
 - `text` is for player-facing words: it is collected for translation automatically, and
   `{count}` becomes a variable. `string` is internal and never translated [C11]. (Built
@@ -1918,7 +1918,7 @@ owner, 2026-11-20, accepting the provisional call]:
   between runs and nothing is stored per block. A chance written as an `if` inside the
   handler runs every roll, so the studio offers to move it into the header [B4]. <!-- proof: test crates/patina-db/tests/blocks_check.rs::a_chance_written_as_an_if_is_moved_into_the_timers_header; error P0518; test e2e/manifold/tests/proofs_r7_3_blocks.rs::a_tilde_timer_is_one_shared_timer_whose_waits_spread_as_a_chance_each_tick -->
 - Timer intervals and chances use settings only, randomness comes from the world seed,
-  and block timers run while the chunk is loaded [B4]. <!-- proof: test crates/patina-db/tests/blocks_check.rs::what_a_block_cant_have; error P0471; test e2e/manifold/tests/proofs_r7_3_blocks.rs::a_blocks_timer_phase_comes_from_the_world_seed; untested block timers running only while the chunk is loaded (the harness cannot make a chunk leave: with the body 3000 blocks off the timer's chunk stayed loaded for 120 s) -->
+  and block timers run while the chunk is loaded [B4]. <!-- proof: test crates/patina-db/tests/blocks_check.rs::what_a_block_cant_have; error P0471; test e2e/manifold/tests/proofs_r7_3_blocks.rs::a_blocks_timer_phase_comes_from_the_world_seed; test e2e/manifold/tests/proofs_r8_harness_blocks.rs::a_block_timer_stands_still_while_its_chunk_is_unloaded -->
 - Built for blocks in all four forms. A `~` or `chance:` timer is a block's; a
   component's timer runs exactly and refuses them (P0451) [decided under the owner's
   delegation, 2026-11-15 and 2026-11-16]. A block timer's interval that is a setting, or
@@ -2001,7 +2001,7 @@ owner, 2026-11-20, accepting the provisional call]:
   `.busy` means only a chunk still applying an earlier large edit, a water queue full for
   this tick, or a cell held by a run that has not finished. A cell that went A to B to A
   in one tick makes no event [decided under the owner's delegation with the
-  blocks-for-rung-11 engine spec, 2026-11-15 and 2026-11-16]. <!-- proof: test e2e/manifold/tests/crops.rs::a_pick_and_a_growth_in_one_tick; test e2e/manifold/tests/proofs_r7_3_blocks.rs::a_cell_going_a_to_b_to_a_in_one_tick_makes_no_event; test e2e/manifold/tests/proofs_r7_3_blocks.rs::busy_is_a_chunk_still_applying_an_earlier_edit; untested busy for a water queue full this tick and for a cell held by a run not finished (no harness path fills the water queue or holds a cell across a run) -->
+  blocks-for-rung-11 engine spec, 2026-11-15 and 2026-11-16]. <!-- proof: test e2e/manifold/tests/crops.rs::a_pick_and_a_growth_in_one_tick; test e2e/manifold/tests/proofs_r7_3_blocks.rs::a_cell_going_a_to_b_to_a_in_one_tick_makes_no_event; test e2e/manifold/tests/proofs_r7_3_blocks.rs::busy_is_a_chunk_still_applying_an_earlier_edit; test e2e/manifold/tests/proofs_r8_harness_blocks.rs::an_edit_that_would_wake_water_is_busy_while_the_intake_is_full; test e2e/manifold/tests/proofs_r8_harness_blocks.rs::an_edit_of_a_cell_a_run_holds_is_busy_until_it_lets_go -->
 - A run a player caused (`use`, `request`) is checked as that player, so a script can't
   launder an edit past a claim. Runs nobody caused are checked as the experience, and
   protections can treat them separately [B6]. Built (r7/run-actor, 2026-12-05): a
@@ -2281,9 +2281,9 @@ How block-cells built E3's items held in a block component [built 2026-12-04, Pa
   refuses, to lost-and-found custody. A second break at the same place before the drop
   drops the first's. Nothing is lost or made twice. The alternatives: dropping at the
   break, before `on broken`; letting `on broken` put back [decided under the owner's
-  delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/crops.rs::a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest; test crates/patina-db/tests/blocks_backend.rs::coins_a_block_keeps_are_its_cells_and_on_broken_takes_what_it_held; test e2e/manifold/tests/proofs_r7_3_blocks.rs::a_put_into_a_broken_blocks_cells_is_refused; untested a second break at the same place before the drop dropping the first's (the window between the on broken walk and the next apply slot has no harness path) -->
+  delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/crops.rs::a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest; test crates/patina-db/tests/blocks_backend.rs::coins_a_block_keeps_are_its_cells_and_on_broken_takes_what_it_held; test e2e/manifold/tests/proofs_r7_3_blocks.rs::a_put_into_a_broken_blocks_cells_is_refused; test e2e/manifold/tests/proofs_r8_harness_blocks.rs::a_second_break_before_the_drop_drops_the_firsts_cells -->
 - **A run's block cells are in one world space, the run's**; another is
-  `other("other-space")` [decided under the owner's delegation, 2026-12-04]. <!-- proof: untested a cell op in another world space refused as other-space -->
+  `other("other-space")` [decided under the owner's delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/proofs_r8_harness_blocks.rs::a_containers_op_in_another_world_space_is_refused_as_other_space -->
 - **No protocol bump**: the cell's reference is in no wire or save type. The contract
   change is additive (`block-cell-ref`, `read-block-cell`, `block-value-of`,
   `take-from-block`, `put-into-block`, the feature `block_cells`), and a build whose
@@ -2307,7 +2307,7 @@ How broken-record reached a held map's entries in `on broken` [built 2026-12-04,
   are not saved: a restart between the break and its step raises no `broken` event
   either. The alternatives: keeping only records of the mod whose block broke; keeping
   them in the item save state with the broken cells [decided under the owner's
-  delegation, 2026-12-04]. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::on_broken_reads_the_record_the_block_kept_when_it_broke; test e2e/manifold/tests/proofs_r7_3_blocks.rs::a_removed_record_is_kept_only_for_the_walk_of_its_blocks_on_broken; untested a record removed by remove-component not kept, a second break before the step keeping the later one's, and a restart between a break and its step raising no event -->
+  delegation, 2026-12-04]. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::on_broken_reads_the_record_the_block_kept_when_it_broke; test e2e/manifold/tests/proofs_r7_3_blocks.rs::a_removed_record_is_kept_only_for_the_walk_of_its_blocks_on_broken; test e2e/manifold/tests/proofs_r8_harness_blocks.rs::a_record_removed_by_remove_component_is_not_kept; test e2e/manifold/tests/proofs_r8_harness_blocks.rs::a_second_break_before_the_step_keeps_the_later_ones_record; test e2e/manifold/tests/proofs_r8_harness_blocks.rs::a_restart_between_a_break_and_its_step_raises_no_event -->
 - **A run reads one with `world-edit.broken-component-at(space, pos, key)`**, beside
   `component-at`, under the feature `broken_records`. The compiler reads a needed
   component with it in the `on broken` of the block that stood there, and with
@@ -2918,7 +2918,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   it starts (`start(m, until:, reads: [@game:dive])`, `input.held(@game:dive)`), built
   later. Found playtesting the swinging grapple, which could not be steered [the owner,
   2026-12-01: "Yes, build it", on `docs/proposals/2026-12-01-motion-input.md`; the
-  names `move`/`look`/`rise` over the engine's `wish`/`aim`/`move_up`]. <!-- proof: test crates/patina-db/tests/motion_step.rs::a_step_reads_the_players_input; test crates/patina-db/tests/motion_step.rs::reading_the_input_needs_an_engine_that_sends_it; test e2e/manifold/tests/steer.rs::a_motion_moves_where_its_players_keys_point; test e2e/manifold/tests/proofs_r7_a_keys.rs::a_body_with_no_player_or_a_downed_one_has_no_keys -->
+  names `move`/`look`/`rise` over the engine's `wish`/`aim`/`move_up`]. <!-- proof: test crates/patina-db/tests/motion_step.rs::a_step_reads_the_players_input; test crates/patina-db/tests/motion_step.rs::reading_the_input_needs_an_engine_that_sends_it; test e2e/manifold/tests/steer.rs::a_motion_moves_where_its_players_keys_point; test e2e/manifold/tests/proofs_r7_a_keys.rs::a_body_with_no_player_or_a_downed_one_has_no_keys; test e2e/manifold/tests/proofs_r8_harness_keys.rs::a_motions_step_reads_jump_sprint_and_sneak_presses -->
 - An `acceleration` is a quantity: a speed over a time, written `9.8m/s/s` (any time
   units: `60m/s/min`) and kept in metres a second squared. A speed over a time is one,
   an acceleration for a time is a speed, and a speed over an acceleration is a time. A
@@ -3229,7 +3229,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   carrying any of its components. A mod plays only its own sounds, a dependency's, or a
   dependent's (a mod that lists it opened its sounds to its code): the host refuses
   another mod's sound in every path, predicted, server and client, by who declared it
-  (the engine's final list D40; found built in r7/engine-levers). <!-- proof: test crates/patina-db/tests/crossmod.rs::d_a_mod_not_under_deps_gives_no_event_to_hear; test e2e/manifold/tests/sound_owners.rs::a_mod_plays_its_own_and_its_dependencies_sounds_and_no_others; test e2e/manifold/tests/proofs_r7_b_safety.rs::a_handler_hears_only_the_keys_it_declares; test e2e/manifold/tests/proofs_r7_b_safety.rs::an_entity_handler_hears_only_about_its_components_entities; test e2e/manifold/tests/proofs_r7_b_safety.rs::each_mod_holds_its_own_32_cooldowns_keyed_by_its_id; untested the host's size and rate caps on raised messages (built in the engine: 4,096 records and 1 MiB of arguments a mod per tick) -->
+  (the engine's final list D40; found built in r7/engine-levers). <!-- proof: test crates/patina-db/tests/crossmod.rs::d_a_mod_not_under_deps_gives_no_event_to_hear; test e2e/manifold/tests/sound_owners.rs::a_mod_plays_its_own_and_its_dependencies_sounds_and_no_others; test e2e/manifold/tests/proofs_r7_b_safety.rs::a_handler_hears_only_the_keys_it_declares; test e2e/manifold/tests/proofs_r7_b_safety.rs::an_entity_handler_hears_only_about_its_components_entities; test e2e/manifold/tests/proofs_r7_b_safety.rs::each_mod_holds_its_own_32_cooldowns_keyed_by_its_id; test e2e/manifold/tests/proofs_e_caps.rs::an_events_words_and_a_ticks_raises_are_capped; test e2e/manifold/tests/proofs_r8_harness_raises.rs::each_mod_raises_up_to_4096_records_a_tick; test e2e/manifold/tests/proofs_r8_harness_raises.rs::each_mod_raises_up_to_1_mib_of_arguments_a_tick -->
 - A value whose type is a trait is a thing: one component of one entity that offers the
   trait. It holds the entity and the offering component's type, never a pointer or a
   position, so a reload of either mod leaves it meaningful. What can be done with one:
