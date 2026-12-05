@@ -270,7 +270,7 @@ fn body_found(server: &mut Server, mut ada: Client) -> (Client, u64) {
     for _ in 0..400 {
         body = ada
             .player_id()
-            .and_then(|p| support::body_of(&mut server, p));
+            .and_then(|p| support::body_of(&mut *server, p));
         if body.is_some() {
             break;
         }
