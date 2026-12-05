@@ -290,9 +290,9 @@ fn a_removed_mods_things_are_kept_offline_reported_and_restored() {
         "nothing offline: {:#?}",
         offline(&mut server)
     );
-    assert_eq!(server.block_at(AT).unwrap().as_deref(), Some(WIDGET));
     assert_eq!(calls(&mut server), paused, "the same paused call");
     let ada = join(&mut server);
+    assert_eq!(server.block_at(AT).unwrap().as_deref(), Some(WIDGET));
     assert_eq!(bags(&mut server), [(TOKEN.to_string(), 2)]);
     let carrier = waiter(&mut server).expect("the world's waiter is back");
     assert_eq!(

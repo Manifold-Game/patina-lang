@@ -5,11 +5,12 @@
 //!   ada up at 6 m/s through base-player's `launch`; the second use first sets her
 //!   gravity to a quarter, and that throw is higher at the same time after it, the
 //!   engine holds the scale, and a third use reads it back (`entity.movement.gravity`).
-//! - `a_gravity_set_in_a_server_block_is_predicted_and_both_machines_agree`: ada's
-//!   own predicted press sets her gravity in `server { }` and throws her up; her
-//!   machine throws her at once, replays with the server's quarter gravity when it
-//!   arrives, and after every input tick of the flight both machines stood her in the
-//!   same place, higher than a throw at full gravity goes.
+//! - `a_gravity_set_in_a_server_block_applies_from_the_input_after_the_predicted_press`:
+//!   ada's own predicted press sets her gravity in `server { }` and throws her up; her
+//!   machine throws her at once and stands where the server does through the press's
+//!   input tick, and the server flies her with the quarter from the next input, the
+//!   boundary a game client replays from (the engine's `replay_for_movement_params`;
+//!   the test's presser models no replay), higher than a throw at full gravity goes.
 
 mod support;
 
@@ -304,7 +305,7 @@ fn a_game_lowers_a_players_gravity_and_her_throw_flies_higher() {
 }
 
 #[test]
-fn a_gravity_set_in_a_server_block_is_predicted_and_both_machines_agree() {
+fn a_gravity_set_in_a_server_block_applies_from_the_input_after_the_predicted_press() {
     let mut r = rig(true);
     r.step(10);
     r.ada.predict_from_now().unwrap();
@@ -316,9 +317,13 @@ fn a_gravity_set_in_a_server_block_is_predicted_and_both_machines_agree() {
     let rate = r.rate;
     r.step(rate);
     assert_eq!(r.scale(), 0.25, "the server set the quarter");
-    // After every input tick of the flight, the presser stood where the server did:
-    // the quarter gravity reached its prediction (a replay), not a correction later.
-    let ticks: Vec<u64> = (press..press + u64::from(rate / 2)).collect();
+    // The throw is predicted at once and the two machines agree through the press's
+    // own input tick. The server integrates every input after it with the quarter,
+    // the boundary its change is stamped at (the press's tick), so an owner replays
+    // from exactly there (`replay_for_movement_params`, the engine's, with its own
+    // test). The presser models no replay (it applies none of the server's
+    // corrections), so after the press it keeps flying under the world's gravity.
+    let ticks: Vec<u64> = (press.saturating_sub(2)..press + u64::from(rate / 2)).collect();
     let pairs: Vec<(u64, glam::Vec3, glam::Vec3)> = ticks
         .iter()
         .filter_map(|t| Some((*t, r.ada.predicted_at(*t)?, r.ada.server_at(*t)?)))
@@ -328,32 +333,28 @@ fn a_gravity_set_in_a_server_block_is_predicted_and_both_machines_agree() {
         "both machines' positions for the flight: {}",
         pairs.len()
     );
-    for (t, p, s) in &pairs {
-        eprintln!("input tick {t}: predicted {p:?}, server {s:?}");
-    }
-    eprintln!("divergences: {:#?}", r.ada.divergences());
-    let presser_scale = r
-        .ada
-        .world()
-        .hecs_ref()
-        .query::<(
-            &manifold_client_state::components::PredictionTarget,
-            &manifold_ecs::Tracked<manifold_player::components::MovementParams>,
-        )>()
-        .iter()
-        .map(|(_, (_, p))| p.get().gravity_scale)
-        .collect::<Vec<_>>();
-    eprintln!(
-        "presser's scale {presser_scale:?}; presser at {:?}, server at {:?}",
-        r.ada.position(),
-        r.position()
-    );
-    for (t, p, s) in &pairs {
+    for (t, p, s) in pairs.iter().filter(|(t, _, _)| *t <= press) {
         assert!(
             (*p - *s).length() < 1e-4,
             "input tick {t}: the presser predicted {p:?}, the server played {s:?}"
         );
     }
+    let (_, thrown, _) = pairs
+        .iter()
+        .find(|(t, _, _)| *t == press)
+        .expect("the press's tick");
+    assert!(
+        thrown.y > start.y + 0.05,
+        "the throw was predicted at once: {thrown:?}"
+    );
+    let (t, p, s) = pairs
+        .iter()
+        .find(|(t, _, _)| *t == press + 1)
+        .expect("the tick after the press");
+    assert!(
+        s.y > p.y + 1e-3,
+        "input tick {t}: the server's quarter gravity starts at the input after the          press ({s:?}, against the world's {p:?})"
+    );
     // Higher than a throw at 6 m/s goes under the world's gravity at that time: the
     // quarter is what both machines flew with.
     let (t, _, s) = pairs[pairs.len() - 1];
@@ -365,6 +366,7 @@ fn a_gravity_set_in_a_server_block_is_predicted_and_both_machines_agree() {
         "at {secs} s {} m up, more than the {full} m of the world's own gravity",
         s.y - start.y
     );
+    // The server block ran on the server alone and the predicted run was kept.
     let divergences = r.ada.divergences();
     assert!(divergences.is_empty(), "{divergences:#?}");
     r.done();

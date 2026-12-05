@@ -6,7 +6,8 @@
 //! `base-standins` under `[deps]`. The loner's is built listing it too (the compiler
 //! refuses another mod's key otherwise, P0606) and then loaded without it, as a
 //! component the compiler never checked would be: the host's check is what stands.
-//! Ada uses each: she hears the friend's and not the loner's.
+//! Ada uses each: she hears the friend's, and the loner's run fails at the refused
+//! sound, unheard.
 
 mod support;
 
@@ -147,15 +148,19 @@ fn a_mod_plays_its_own_and_its_dependencies_sounds_and_no_others() {
     );
     assert_eq!(heard(&ada, cast), 1, "the friend's bell is heard");
 
-    // The loner doesn't: its bell rings and nothing plays.
+    // The loner doesn't: the host refuses the sound, which fails its run (nothing of
+    // it stands, its count included), and no one hears it.
     support::use_entity(&mut server, body, loners);
     step(&mut server, &mut ada, 10);
     assert_eq!(
         support::first_int(&mut server, loners, &format!("{LONER}:bell--public")),
-        1,
-        "the loner's bell rang"
+        0,
+        "the loner's run failed"
     );
     assert_eq!(heard(&ada, cast), 1, "and no one heard it");
+    let problems = support::notices(&mut server);
+    eprintln!("{problems:#?}");
+    assert!(!problems.is_empty(), "the refusal is the loner's problem");
 
     // The friend's again, to show the loner's refusal stopped nothing else.
     support::use_entity(&mut server, body, friends);
